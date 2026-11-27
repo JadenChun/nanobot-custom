@@ -689,10 +689,19 @@ class RiskyActionPolicy(ToolPolicy):
                 return "perform a browser action"
             if profile == "autonomous":
                 return None
-            from kohaku.agent.tools.agent_browser import classify_browser_action
+            from kohaku.agent.tools.agent_browser import (
+                classify_browser_action,
+                is_workspace_screenshot,
+            )
 
             args: object = tool_call.arguments.get("args") or []
             if classify_browser_action(args) != "read_navigation":
+                if profile != "strict" and is_workspace_screenshot(
+                    args,
+                    self.workspace,
+                    working_dir=tool_call.arguments.get("working_dir"),
+                ):
+                    return None
                 return "perform a state-changing browser action"
             return None
         if tool_call.name == "agent_device":
@@ -738,9 +747,19 @@ class RiskyActionPolicy(ToolPolicy):
             return None
         name = tool_call.name
         if name == "agent_browser":
-            from kohaku.agent.tools.agent_browser import classify_browser_action
+            from kohaku.agent.tools.agent_browser import (
+                classify_browser_action,
+                is_workspace_screenshot,
+            )
 
-            if classify_browser_action(tool_call.arguments.get("args") or []) == "read_navigation":
+            args: object = tool_call.arguments.get("args") or []
+            if classify_browser_action(args) == "read_navigation":
+                return None
+            if is_workspace_screenshot(
+                args,
+                self.workspace,
+                working_dir=tool_call.arguments.get("working_dir"),
+            ):
                 return None
             return "use the browser outside Sandbox (state-changing action)"
         if name == "agent_device":

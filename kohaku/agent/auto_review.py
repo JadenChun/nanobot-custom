@@ -44,9 +44,13 @@ _SYSTEM_AUTH_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-_KOHAKU_CONFIG_PATTERN = re.compile(
-    r"(?:(?:~|\$HOME|\$\{HOME\}|/[^\s;|&'\"]*)/)?\.(?:kohaku|nanobot)(?:/|\b)"
-    r"|(?<![A-Za-z0-9_.-])config\.json\b",
+_CONFIG_JSON_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_.-])config\.json\b",
+    re.IGNORECASE,
+)
+
+_KOHAKU_RUNTIME_DIR_PATTERN = re.compile(
+    r"(?:(?:~|\$HOME|\$\{HOME\}|/[^\s;|&'\"]*)/)?\.(?:kohaku|nanobot)[A-Za-z0-9_.-]*(?:/[^\s;|&'\"]*)?",
     re.IGNORECASE,
 )
 
@@ -161,15 +165,42 @@ def _resolve_target_path(raw_path: str, workspace: Path) -> Path:
     return expanded.resolve(strict=False)
 
 
+def _expand_home_prefix(raw_path: str) -> str:
+    stripped = raw_path.strip()
+    if stripped.startswith("${HOME}/"):
+        return str(Path.home()) + stripped[len("${HOME}") :]
+    if stripped.startswith("$HOME/"):
+        return str(Path.home()) + stripped[len("$HOME") :]
+    if stripped.startswith("~/"):
+        return str(Path.home()) + stripped[1:]
+    return stripped
+
+
+def _is_active_workspace_path(candidate: str, workspace: Path | None) -> bool:
+    if workspace is None:
+        return False
+    expanded = _expand_home_prefix(candidate)
+    if not expanded or not Path(expanded).is_absolute():
+        return False
+    resolved = Path(expanded).resolve(strict=False)
+    workspace_root = workspace.resolve(strict=False)
+    return resolved == workspace_root or resolved.is_relative_to(workspace_root)
+
+
 def _is_within_workspace_or_media(raw_path: str, workspace: Path) -> bool:
     if not raw_path.strip():
         return False
     resolved = _resolve_target_path(raw_path, workspace)
-    allowed_roots = (
-        workspace.resolve(strict=False),
-        (workspace / "media").resolve(strict=False),
+    workspace_root = workspace.resolve(strict=False)
+    allowed_roots: list[Path] = [
+        workspace_root,
+        (workspace_root / "media").resolve(strict=False),
         (Path.home() / ".kohaku" / "media").resolve(strict=False),
-    )
+    ]
+    if workspace_root.name == "workspace" and workspace_root.parent.name.startswith(
+        (".kohaku", ".nanobot")
+    ):
+        allowed_roots.append((workspace_root.parent / "media").resolve(strict=False))
     return any(resolved == root or resolved.is_relative_to(root) for root in allowed_roots)
 
 
@@ -184,8 +215,35 @@ def _iter_string_values(value: object) -> Iterable[str]:
             yield from _iter_string_values(item)
 
 
-def _check_sensitive_text(text: str, *, include_system_auth: bool = False) -> str | None:
-    if _KOHAKU_CONFIG_PATTERN.search(text):
+def _references_kohaku_runtime_outside_workspace(
+    text: str,
+    workspace: Path | None,
+) -> bool:
+    if _CONFIG_JSON_PATTERN.search(text):
+        return True
+    matches = list(_KOHAKU_RUNTIME_DIR_PATTERN.finditer(text))
+    if not matches:
+        return False
+    # If the entire string is a single path (possibly containing spaces), resolve
+    # it as a whole so "workspace/my file/../../auth" cannot hide a traversal.
+    if _is_active_workspace_path(text, workspace):
+        return False
+    if ".." in text:
+        return True
+    for match in matches:
+        candidate = match.group(0)
+        if not _is_active_workspace_path(candidate, workspace):
+            return True
+    return False
+
+
+def _check_sensitive_text(
+    text: str,
+    *,
+    workspace: Path | None = None,
+    include_system_auth: bool = False,
+) -> str | None:
+    if _references_kohaku_runtime_outside_workspace(text, workspace):
         return "references Kohaku configuration or runtime paths"
     if _CREDENTIAL_PATH_PATTERN.search(text):
         return "references user credential or system auth paths"
@@ -221,7 +279,7 @@ def _check_browser_or_device_args(
             return f"{tool_name} action '{lowered}' requires human approval"
         if lowered in {"--eval", "--evaluate"}:
             return f"{tool_name} script evaluation requires human approval"
-        if sensitive := _check_sensitive_text(raw):
+        if sensitive := _check_sensitive_text(raw, workspace=workspace):
             return f"{tool_name} {sensitive}"
 
         option, has_value, value = raw.partition("=")
@@ -346,7 +404,7 @@ def check_auto_review_eligibility(
             if deny_pattern.search(lowered):
                 return "command matches built-in exec deny pattern"
 
-        if sensitive := _check_sensitive_text(command):
+        if sensitive := _check_sensitive_text(command, workspace=workspace):
             return f"command {sensitive}"
 
         if _REMOTE_PIPE_TO_SHELL_PATTERN.search(command):
@@ -371,7 +429,11 @@ def check_auto_review_eligibility(
             return f"explicit '{explicit}' permission rule requires human approval"
 
         for candidate in (path_str, target_path.as_posix()):
-            if sensitive := _check_sensitive_text(candidate, include_system_auth=True):
+            if sensitive := _check_sensitive_text(
+                candidate,
+                workspace=workspace,
+                include_system_auth=True,
+            ):
                 return f"{call.name} target {sensitive}"
 
         return None
@@ -396,7 +458,7 @@ def check_auto_review_eligibility(
         return "empty run_cli_app arguments require human approval"
 
     for text in _iter_string_values(arguments):
-        if sensitive := _check_sensitive_text(text):
+        if sensitive := _check_sensitive_text(text, workspace=workspace):
             return f"{call.name} {sensitive}"
 
     return None

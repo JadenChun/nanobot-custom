@@ -200,17 +200,22 @@ async def test_delegated_browser_device_screenshot_and_cwd_overrides_are_blocked
 @pytest.mark.asyncio
 async def test_main_policy_requires_approval_for_browser_device_screenshots() -> None:
     policy = RiskyActionPolicy(workspace=Path("."))
-    for name in ("agent_browser", "agent_device"):
-        for args in (["screenshot", "screen.png"], ["open", "https://example.com", "--output-path", "screen.png"]):
-            decision = await policy.evaluate(
-                messages=[],
-                tool_calls=[ToolCallRequest(
-                    id=f"{name}-shot",
-                    name=name,
-                    arguments={"args": args},
-                )],
-            )
-            assert decision.stop_reason == RunStatus.APPROVAL_REQUIRED.value
+    cases = [
+        ("agent_browser", ["screenshot", "/tmp/screen.png"]),
+        ("agent_browser", ["open", "https://example.com", "--output-path", "screen.png"]),
+        ("agent_device", ["screenshot", "screen.png"]),
+        ("agent_device", ["open", "https://example.com", "--output-path", "screen.png"]),
+    ]
+    for name, args in cases:
+        decision = await policy.evaluate(
+            messages=[],
+            tool_calls=[ToolCallRequest(
+                id=f"{name}-shot",
+                name=name,
+                arguments={"args": args},
+            )],
+        )
+        assert decision.stop_reason == RunStatus.APPROVAL_REQUIRED.value
 
 
 @pytest.mark.asyncio

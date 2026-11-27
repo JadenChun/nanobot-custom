@@ -52,6 +52,13 @@ def test_classify_browser_action_cases(args: list[str], expected: str) -> None:
     assert classify_browser_action(args) == expected
 
 
+def test_agent_browser_description_recommends_inline_pathless_screenshot() -> None:
+    description = AgentBrowserTool().description
+    assert "['screenshot']" in description
+    assert "inline" in description.lower()
+    assert "page.png" not in description
+
+
 @pytest.mark.asyncio
 async def test_screenshot_returns_inline_png_from_json_stdout(tmp_path: Path, monkeypatch) -> None:
     shot = tmp_path / "shot.png"

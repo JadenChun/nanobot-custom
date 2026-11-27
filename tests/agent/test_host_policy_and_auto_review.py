@@ -228,6 +228,134 @@ async def test_stage1_hard_stops_force_ask_user_without_llm(
     assert provider.calls == []
 
 
+def test_stage1_allows_active_workspace_inside_dot_kohaku_or_nanobot_dir(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / ".nanobot-staging"
+    workspace = runtime_dir / "workspace"
+    workspace.mkdir(parents=True)
+    perms = ToolPermissionsConfig(sandbox_auto_review=True)
+
+    # Paths inside the active workspace (even under .nanobot-staging/) must not
+    # be falsely rejected as Kohaku config/runtime paths.
+    assert check_auto_review_eligibility(
+        ToolCallRequest(
+            id="ok-browser-shot",
+            name="agent_browser",
+            arguments={"args": ["screenshot", str(workspace / "ig-reels.png")]},
+        ),
+        permissions=perms,
+        workspace=workspace,
+    ) is None
+    assert check_auto_review_eligibility(
+        ToolCallRequest(
+            id="ok-browser-media",
+            name="agent_browser",
+            arguments={"args": ["screenshot", "--output", str(runtime_dir / "media" / "shot.png")]},
+        ),
+        permissions=perms,
+        workspace=workspace,
+    ) is None
+    assert check_auto_review_eligibility(
+        ToolCallRequest(
+            id="ok-write",
+            name="write_file",
+            arguments={"path": "notes.md", "content": "hello"},
+        ),
+        permissions=perms,
+        workspace=workspace,
+    ) is None
+
+    # Config/runtime paths outside the workspace, traversal attempts, and
+    # config.json inside the workspace must still be hard-stopped at Stage 1.
+    blocked_calls = [
+        ToolCallRequest(
+            id="blk-config",
+            name="agent_browser",
+            arguments={"args": ["screenshot", str(runtime_dir / "config.json")]},
+        ),
+        ToolCallRequest(
+            id="blk-auth",
+            name="agent_browser",
+            arguments={"args": ["screenshot", str(runtime_dir / "auth" / "token.png")]},
+        ),
+        ToolCallRequest(
+            id="blk-traversal",
+            name="agent_browser",
+            arguments={"args": ["screenshot", f"{workspace}/my dir/../../auth/token.png"]},
+        ),
+        ToolCallRequest(
+            id="blk-ws-config",
+            name="write_file",
+            arguments={"path": str(workspace / "config.json"), "content": "{}"},
+        ),
+        ToolCallRequest(
+            id="blk-exec-config",
+            name="exec",
+            arguments={"command": f"cat {runtime_dir}/config.json"},
+        ),
+    ]
+    for call in blocked_calls:
+        assert check_auto_review_eligibility(call, permissions=perms, workspace=workspace) is not None
+
+
+def test_workspace_screenshot_allowed_in_sandbox_and_balanced_but_guarded(tmp_path: Path) -> None:
+    workspace = tmp_path / ".nanobot-staging" / "workspace"
+    workspace.mkdir(parents=True)
+
+    sandbox_policy = RiskyActionPolicy(
+        workspace=workspace,
+        permissions=ToolPermissionsConfig(profile="balanced"),
+        sandbox_active=lambda: True,
+    )
+    assert sandbox_policy._risky_reason(
+        ToolCallRequest(id="w1", name="agent_browser", arguments={"args": ["screenshot", "page.png"]})
+    ) is None
+    assert sandbox_policy._risky_reason(
+        ToolCallRequest(
+            id="w2",
+            name="agent_browser",
+            arguments={"args": ["--json", "screenshot", str(workspace / "sub" / "page.png"), "--full"]},
+        )
+    ) is None
+
+    # Outside workspace, traversal, config.json, or outside working_dir still require approval.
+    for call in (
+        ToolCallRequest(id="o1", name="agent_browser", arguments={"args": ["screenshot", "/tmp/leak.png"]}),
+        ToolCallRequest(id="o2", name="agent_browser", arguments={"args": ["screenshot", "../escape.png"]}),
+        ToolCallRequest(id="o3", name="agent_browser", arguments={"args": ["screenshot", "config.json"]}),
+        ToolCallRequest(
+            id="o4",
+            name="agent_browser",
+            arguments={"args": ["screenshot", "page.png"], "working_dir": "/tmp"},
+        ),
+    ):
+        reason = sandbox_policy._risky_reason(call)
+        assert isinstance(reason, str) and "Sandbox" in reason
+
+    # Strict profile and explicit ask rules still prompt for workspace screenshots.
+    strict_policy = RiskyActionPolicy(
+        workspace=workspace,
+        permissions=ToolPermissionsConfig(profile="strict"),
+        sandbox_active=lambda: True,
+    )
+    assert isinstance(
+        strict_policy._risky_reason(
+            ToolCallRequest(id="s1", name="agent_browser", arguments={"args": ["screenshot", "page.png"]})
+        ),
+        str,
+    )
+    ask_policy = RiskyActionPolicy(
+        workspace=workspace,
+        permissions=ToolPermissionsConfig(profile="balanced", rules={"agent_browser": "ask"}),
+        sandbox_active=lambda: True,
+    )
+    assert isinstance(
+        ask_policy._risky_reason(
+            ToolCallRequest(id="a1", name="agent_browser", arguments={"args": ["screenshot", "page.png"]})
+        ),
+        str,
+    )
+
+
 def test_stage1_explicit_ask_and_deny_rules_for_non_exec_tools(tmp_path: Path) -> None:
     perms = ToolPermissionsConfig(
         sandbox_auto_review=True,

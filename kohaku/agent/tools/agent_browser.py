@@ -124,6 +124,96 @@ def _is_temp_screenshot(args: Sequence[str]) -> bool:
     return seen_screenshot and index == len(args)
 
 
+def _screenshot_output_path(args: object) -> str | None:
+    """Return the target path if *args* is a pure ``screenshot`` call with one output path.
+
+    Accepts ``[global shaping flags] screenshot [@ref] <path> [shaping options]``
+    (in either ``@ref <path>`` or ``<path> @ref`` order) while preserving path case.
+    Returns ``None`` for path-less screenshots, unknown flags, multiple targets,
+    dangerous URL schemes, or any non-screenshot command.
+    """
+    if not isinstance(args, Sequence) or isinstance(args, (str, bytes)):
+        return None
+    raw_items = list(cast(Sequence[object], args))
+    if not raw_items or any(not isinstance(item, str) for item in raw_items):
+        return None
+    str_args = [cast(str, item).strip() for item in raw_items]
+    if any(arg.lower().startswith(_NON_NAVIGATION_URL_SCHEMES) for arg in str_args):
+        return None
+
+    seen_screenshot = False
+    refs = 0
+    output_path: str | None = None
+    index = 0
+    while index < len(str_args):
+        raw = str_args[index]
+        lowered = raw.lower()
+        option, has_value, _ = lowered.partition("=")
+        if not seen_screenshot:
+            if lowered == "screenshot":
+                seen_screenshot = True
+                index += 1
+                continue
+            if option in _LEADING_TEMP_SCREENSHOT_FLAGS and not has_value:
+                index += 1
+                continue
+            if option in _TEMP_SCREENSHOT_VALUE_OPTIONS:
+                if not has_value and index + 1 >= len(str_args):
+                    return None
+                index += 1 if has_value else 2
+                continue
+            return None
+        if option in _TEMP_SCREENSHOT_FLAGS and not has_value:
+            index += 1
+            continue
+        if option in _TEMP_SCREENSHOT_VALUE_OPTIONS:
+            if not has_value and index + 1 >= len(str_args):
+                return None
+            index += 1 if has_value else 2
+            continue
+        if raw.startswith("-"):
+            return None
+        if raw.startswith("@"):
+            if refs > 0:
+                return None
+            refs += 1
+            index += 1
+            continue
+        if not raw or output_path is not None:
+            return None
+        output_path = raw
+        index += 1
+    return output_path if seen_screenshot else None
+
+
+def is_workspace_screenshot(
+    args: object,
+    workspace: Path,
+    *,
+    working_dir: object = None,
+) -> bool:
+    """Return True when *args* is a pure screenshot saved strictly inside *workspace*."""
+    raw_path = _screenshot_output_path(args)
+    if raw_path is None:
+        return False
+    workspace_root = workspace.resolve(strict=False)
+    base = workspace_root
+    if isinstance(working_dir, str) and working_dir.strip():
+        wd_path = Path(working_dir.strip()).expanduser()
+        base = wd_path if wd_path.is_absolute() else (workspace_root / wd_path)
+    candidate = Path(raw_path).expanduser()
+    resolved = (
+        candidate.resolve(strict=False)
+        if candidate.is_absolute()
+        else (base / candidate).resolve(strict=False)
+    )
+    if resolved == workspace_root or not resolved.is_relative_to(workspace_root):
+        return False
+    if resolved.name.lower() == "config.json":
+        return False
+    return True
+
+
 def _is_local_filesystem_path(arg: str) -> bool:
     """Return True if *arg* looks like a bare local filesystem path."""
     if arg.startswith(("http://", "https://")):
@@ -485,8 +575,11 @@ class AgentBrowserTool(Tool):
         return (
             "Run agent-browser CLI for browser/electron automation, web-app testing, visual QA, "
             "screenshots, and session recording. Pass CLI args as a string array (for example "
-            "['--help'], ['--headed', 'open', 'https://example.com'], ['dashboard', 'start'], "
-            "['screenshot', 'page.png', '--annotate'], or ['record', 'start', 'session.webm'])."
+            "['--help'], ['--headed', 'open', 'https://example.com'], ['snapshot'], "
+            "['screenshot'], ['screenshot', '--annotate'], or ['record', 'start', 'session.webm']). "
+            "For viewing the page, prefer path-less ['screenshot'] (or ['screenshot', '--full'] / "
+            "['screenshot', '--annotate']): it returns the image inline without writing a file or "
+            "needing read_file; only pass an output path when the user wants a saved file."
             + session_hint
         )
 
