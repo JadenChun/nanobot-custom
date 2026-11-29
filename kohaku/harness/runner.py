@@ -41,6 +41,7 @@ CLAUDE_TOOL_NAMES = {
     "Read": "read_file", "Write": "write_file", "Edit": "edit_file",
     "NotebookEdit": "edit_file", "Bash": "exec", "Glob": "find_files", "Grep": "grep",
 }
+KOHAKU_MCP_TOOL_PREFIX = "mcp__kohaku__"
 
 
 def normalize_tool_call(call: ExternalToolCall) -> ExternalToolCall:
@@ -49,7 +50,12 @@ def normalize_tool_call(call: ExternalToolCall) -> ExternalToolCall:
                      ("old_string", "old_text"), ("new_string", "new_text")):
         if old in arguments:
             arguments[new] = arguments.pop(old)
-    return ExternalToolCall(call.id, CLAUDE_TOOL_NAMES.get(call.name, call.name), arguments)
+    name = (
+        call.name.removeprefix(KOHAKU_MCP_TOOL_PREFIX)
+        if call.name.startswith(KOHAKU_MCP_TOOL_PREFIX)
+        else CLAUDE_TOOL_NAMES.get(call.name, call.name)
+    )
+    return ExternalToolCall(call.id, name, arguments)
 
 
 @dataclass(slots=True)
@@ -203,6 +209,7 @@ class ExternalHarnessRunner:
             launch_key = (
                 workspace, request.runtime, request.usage_source, request.policy,
                 binding.harness, binding.runtime_generation,
+                tuple(tool.name for tool in request.bridged_tools),
             )
             if session.launch_key != launch_key:
                 await session.close_process_inline()

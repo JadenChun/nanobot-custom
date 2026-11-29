@@ -4675,6 +4675,8 @@ class AgentLoop:
                     ) if active_session_key is not None else None,
                     drain_steer=_drain_external_steer if pending_queue is not None else None,
                     tool_permissions=self.tools_config.permissions,
+                    tools=effective_tools,
+                    disabled_tools=frozenset(session.policy.disabled_tools) if session is not None else frozenset(),
                 )
             def build_source_transcript(tools: ToolRegistry) -> SourceTranscript:
                 if run_context.source_history is None:

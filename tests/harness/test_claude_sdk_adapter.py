@@ -9,16 +9,25 @@ import pytest
 
 from kohaku.harness import claude_sdk
 from kohaku.harness.backend import (
+    ExternalBridgedTool,
     ExternalReasoning,
     ExternalSessionStarted,
     ExternalText,
+    ExternalToolCall,
     ExternalToolPolicy,
     ExternalToolResult,
+    ExternalTurnFinished,
     ExternalTurnRequest,
     HarnessCapabilityError,
     SessionHarnessBinding,
 )
-from kohaku.harness.claude_sdk import ClaudeSDKBackend
+from kohaku.harness.claude_sdk import (
+    KOHAKU_MCP_SERVER_NAME,
+    KOHAKU_MCP_TOOL_PREFIX,
+    ClaudeSDKBackend,
+)
+from kohaku.harness.direct import _collect_bridged_tools, _to_mcp_tool_result
+from kohaku.harness.runner import normalize_tool_call
 
 
 @dataclass
@@ -369,6 +378,172 @@ async def test_partial_and_complete_messages_report_only_observed_text_and_file_
         assert unchanged.file_edit is None
     finally:
         await process.close()
+
+
+async def test_mid_turn_steer_completes_on_single_result_message(tmp_path, sdk_boundary):
+    backend, _ = sdk_boundary
+    request = request_for(tmp_path)
+    process = await backend.start(request, resume=None, fork_session=False)
+    client = sdk.clients[0]
+    steered = asyncio.Event()
+    prompts: list[str] = []
+
+    orig_query = client.query
+
+    async def record_query(prompt):
+        prompts.append(prompt)
+        await orig_query(prompt)
+
+    client.query = record_query
+
+    async def script(options):
+        yield sdk.SystemMessage(subtype="init", data={"session_id": "steer-session"})
+        await steered.wait()
+        yield sdk.AssistantMessage(content=[sdk.TextBlock(text="Used browser.")])
+        yield sdk.ResultMessage(
+            session_id="steer-session", is_error=False, terminal_reason=None, result="Used browser.",
+        )
+
+    async def approve(*args):
+        pytest.fail("No approval expected")
+
+    sdk.script = script
+    try:
+        collected = []
+        async for event in process.run(request, approve):
+            collected.append(event)
+            if isinstance(event, ExternalSessionStarted):
+                assert await process.send_steer("we have the browser opening tiktok") is True
+                steered.set()
+        assert prompts == ["Continue.", "we have the browser opening tiktok"]
+        assert any(isinstance(e, ExternalTurnFinished) and e.error is None for e in collected)
+        assert await process.send_steer("too late") is False
+    finally:
+        await process.close()
+
+
+async def test_bridged_kohaku_tools_exposed_via_sdk_mcp_and_enforced_by_policy(
+    tmp_path, sdk_boundary, monkeypatch,
+):
+    backend, _ = sdk_boundary
+    executed: list[tuple[str, dict[str, object]]] = []
+    authorized = True
+
+    async def execute_bridged(name: str, arguments: dict[str, object]) -> dict[str, object]:
+        executed.append((name, arguments))
+        return {"content": [{"type": "text", "text": f"ok:{name}"}], "is_error": False}
+
+    bridged = (
+        ExternalBridgedTool(
+            name="agent_browser",
+            description="Control the user's browser.",
+            parameters={"type": "object", "properties": {"action": {"type": "string"}}},
+        ),
+    )
+    request = replace(
+        request_for(tmp_path),
+        is_authorized=lambda: authorized,
+        bridged_tools=bridged,
+        execute_bridged_tool=execute_bridged,
+    )
+
+    monkeypatch.setattr(sdk, "SdkMcpTool", lambda **kwargs: SimpleNamespace(**kwargs), raising=False)
+    monkeypatch.setattr(
+        sdk,
+        "create_sdk_mcp_server",
+        lambda name, tools=None: {"type": "sdk", "name": name, "tools": list(tools or [])},
+        raising=False,
+    )
+
+    process = await backend.start(request, resume=None, fork_session=False)
+    mcp_tool_name = f"{KOHAKU_MCP_TOOL_PREFIX}agent_browser"
+
+    async def script(options):
+        assert KOHAKU_MCP_SERVER_NAME in options.mcp_servers
+        assert "agent_browser" in options.system_prompt["append"]
+        pre = await check_tool(options, mcp_tool_name, {"action": "snapshot"}, "call-mcp")
+        assert pre["permissionDecision"] == "allow"
+        [tool_def] = options.mcp_servers[KOHAKU_MCP_SERVER_NAME]["tools"]
+        res = await tool_def.handler({"action": "snapshot"})
+        assert res == {"content": [{"type": "text", "text": "ok:agent_browser"}], "is_error": False}
+        nonlocal authorized
+        authorized = False
+        denied_res = await tool_def.handler({"action": "snapshot"})
+        assert denied_res["is_error"] is True
+        yield sdk.ResultMessage(session_id="mcp-session", is_error=False, terminal_reason=None, result="done")
+
+    async def approve(*args):
+        pytest.fail("Bridged Kohaku tools should not trigger shell approval")
+
+    sdk.script = script
+    try:
+        events = [event async for event in process.run(request, approve)]
+        assert executed == [("agent_browser", {"action": "snapshot"})]
+        assert any(isinstance(e, ExternalTurnFinished) for e in events)
+    finally:
+        await process.close()
+
+    # Read-only scoped roles must not receive bridged Kohaku tools.
+    readonly_req = replace(
+        request,
+        is_authorized=lambda: True,
+        policy=ExternalToolPolicy(write_scope=()),
+    )
+    ro_process = await backend.start(readonly_req, resume=None, fork_session=False)
+    try:
+        ro_options = sdk.clients[-1].options
+        assert getattr(ro_options, "mcp_servers", None) is None
+        assert "append" not in ro_options.system_prompt
+    finally:
+        await ro_process.close()
+
+
+def test_normalize_tool_call_and_mcp_result_conversion():
+    from kohaku.agent.tools.base import ToolResult
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.turn import ToolOutcome
+
+    normalized = normalize_tool_call(
+        ExternalToolCall("c1", f"{KOHAKU_MCP_TOOL_PREFIX}agent_browser", {"action": "snapshot"})
+    )
+    assert normalized.name == "agent_browser"
+
+    # Multimodal image_url data URI converts to MCP image block
+    mcp_res = _to_mcp_tool_result(ToolOutcome(
+        content=[
+            {"type": "text", "text": "Captured"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ],
+        stop_reason=None,
+    ))
+    assert mcp_res == {
+        "content": [
+            {"type": "text", "text": "Captured"},
+            {"type": "image", "data": "AAAA", "mimeType": "image/png"},
+        ],
+        "is_error": False,
+    }
+
+    err_res = _to_mcp_tool_result(ToolOutcome(
+        content=ToolResult.error("boom"),
+        stop_reason="tool_error",
+    ))
+    assert err_res == {"content": [{"type": "text", "text": "boom"}], "is_error": True}
+
+    # Native overlap tools are filtered out while general Kohaku tools are bridged.
+    class _DummyTool:
+        def __init__(self, name: str):
+            self.name = name
+            self.description = f"desc:{name}"
+            self.parameters = {"type": "object", "properties": {}}
+
+    reg = ToolRegistry()
+    reg._tools["read_file"] = _DummyTool("read_file")  # type: ignore[assignment]
+    reg._tools["exec"] = _DummyTool("exec")  # type: ignore[assignment]
+    reg._tools["agent_browser"] = _DummyTool("agent_browser")  # type: ignore[assignment]
+    reg._tools["web_search"] = _DummyTool("web_search")  # type: ignore[assignment]
+    bridged = _collect_bridged_tools(reg, disabled_tools=frozenset({"web_search"}))
+    assert [t.name for t in bridged] == ["agent_browser"]
 
 
 sdk = ModuleType("claude_agent_sdk")

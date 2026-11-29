@@ -29,8 +29,8 @@ from kohaku.agent.permission_rules import (
 from kohaku.agent.tools.sandbox import managed_bwrap_available
 from kohaku.harness.backend import (
     BridgeFactory,
+    ExternalBridgedTool,
     ExternalEvent,
-    ExternalQueryFinished,
     ExternalReasoning,
     ExternalSessionStarted,
     ExternalSteerAvailable,
@@ -54,11 +54,40 @@ from kohaku.utils.file_edit_events import (
 
 _READ_TOOLS = ("Read", "Glob", "Grep")
 _EDIT_TOOLS = {"Write": "write_file", "Edit": "edit_file", "NotebookEdit": "edit_file"}
+KOHAKU_MCP_SERVER_NAME = "kohaku"
+KOHAKU_MCP_TOOL_PREFIX = f"mcp__{KOHAKU_MCP_SERVER_NAME}__"
 _SAFE_ENV = {
     "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR",
     "PATHEXT", "COMSPEC", "TEMP", "TMP", "TMPDIR",
 }
+
+
+def _normalize_mcp_input_schema(schema: dict[str, object]) -> dict[str, object]:
+    normalized: dict[str, object] = dict(schema)
+    if not isinstance(normalized.get("type"), str):
+        normalized["type"] = "object"
+    if not isinstance(normalized.get("properties"), dict):
+        normalized["properties"] = {}
+    return normalized
+
+
+def _bridged_tools_guidance(tool_names: tuple[str, ...]) -> str:
+    joined = ", ".join(tool_names)
+    lines = [
+        "## Kohaku Tools",
+        f"You also have Kohaku capabilities exposed as MCP tools (`{KOHAKU_MCP_TOOL_PREFIX}*`): {joined}.",
+    ]
+    if "agent_browser" in tool_names:
+        lines.append(
+            "For interactive websites, logged-in pages, JS-rendered feeds, or inspecting the user's open browser, "
+            f"prefer `{KOHAKU_MCP_TOOL_PREFIX}agent_browser` instead of scraping with curl in Bash."
+        )
+    if "web_search" in tool_names or "web_fetch" in tool_names:
+        lines.append(
+            "Use the bridged `web_search` / `web_fetch` tools for web lookups rather than bypassing the sandbox with curl."
+        )
+    return "\n".join(lines)
 
 
 def _object(value: object) -> dict[str, object]:
@@ -157,6 +186,7 @@ class _Policy:
     exclusions: tuple[str, ...]
     exact_write_paths: frozenset[Path]
     allowed_tools: frozenset[str] | None
+    bridged_tools: frozenset[str] = frozenset()
 
     def path(self, value: object) -> Path | None:
         if not isinstance(value, str) or not value or "\0" in value:
@@ -177,6 +207,8 @@ class _Policy:
     ) -> tuple[Literal["allow", "deny", "ask"], str, dict[str, object]]:
         if self.allowed_tools is not None and name not in self.allowed_tools:
             return "deny", "This tool is outside the admitted scope.", arguments
+        if name in self.bridged_tools:
+            return "allow", "", arguments
         if name in _READ_TOOLS or name in _EDIT_TOOLS:
             search = name in {"Glob", "Grep"}
             path_key = "path" if search else "notebook_path" if name == "NotebookEdit" else "file_path"
@@ -219,7 +251,7 @@ class _SDKTurn:
     trackers: dict[str, FileEditTracker] = field(default_factory=dict)
     edits: dict[str, dict[str, object]] = field(default_factory=dict)
     denied: set[str] = field(default_factory=set)
-    pending_responses: int = 1
+    accepting_steer: bool = True
 
 
 @dataclass(slots=True)
@@ -253,6 +285,20 @@ class _ClaudeProcess:
             state_dir, *request.private_roots,
         )
         private = tuple(dict.fromkeys((*private, *(root.resolve() for root in private))))
+        bridged: tuple[ExternalBridgedTool, ...] = (
+            request.bridged_tools
+            if scope is None and request.bridged_tools and request.execute_bridged_tool is not None
+            else ()
+        )
+        bridged_mcp_names = frozenset(f"{KOHAKU_MCP_TOOL_PREFIX}{tool.name}" for tool in bridged)
+        if request.policy.allowed_tools is not None:
+            bridged_mcp_names = frozenset(
+                name for name in bridged_mcp_names if name in request.policy.allowed_tools
+            )
+            bridged = tuple(
+                tool for tool in bridged
+                if f"{KOHAKU_MCP_TOOL_PREFIX}{tool.name}" in bridged_mcp_names
+            )
         self._policy = _Policy(
             self._workspace, private,
             None if scope is None else tuple(
@@ -263,6 +309,7 @@ class _ClaudeProcess:
             request.policy.sandbox_excluded_commands if scope is None else (),
             request.policy.exact_write_paths,
             request.policy.allowed_tools,
+            bridged_mcp_names,
         )
         tools: list[str] = list(_READ_TOOLS)
         if scope != ():
@@ -296,21 +343,40 @@ class _ClaudeProcess:
                 "denyWrite": [str(root) for root in private],
             },
         }
+        mcp_servers: dict[str, Any] = {}
+        system_prompt: dict[str, Any] = {"type": "preset", "preset": "claude_code"}
+        if bridged and hasattr(sdk, "create_sdk_mcp_server") and hasattr(sdk, "SdkMcpTool"):
+            sdk_tools = [
+                sdk.SdkMcpTool(
+                    name=tool.name,
+                    description=tool.description,
+                    input_schema=_normalize_mcp_input_schema(tool.parameters),
+                    handler=self._make_bridged_handler(tool.name),
+                )
+                for tool in bridged
+            ]
+            mcp_servers[KOHAKU_MCP_SERVER_NAME] = sdk.create_sdk_mcp_server(
+                KOHAKU_MCP_SERVER_NAME, tools=sdk_tools,
+            )
+            system_prompt["append"] = _bridged_tools_guidance(tuple(tool.name for tool in bridged))
         # The CLI's exclusion matcher has different semantics from Stage 1B.
         # Apply saved exclusions in PreToolUse after the complete command matches.
-        options: Any = sdk.ClaudeAgentOptions(
-            cwd=self._workspace, model=request.runtime.model, env=env, resume=resume,
-            max_turns=request.max_turns,
-            fork_session=fork_session, setting_sources=[], strict_mcp_config=True,
-            include_partial_messages=True, tools=tools, verbatim_prompts=True,
-            system_prompt={"type": "preset", "preset": "claude_code"},
-            settings=json.dumps({"sandbox": sandbox}),
-            can_use_tool=self._can_use_tool,
-            hooks={
+        option_kwargs: dict[str, Any] = {
+            "cwd": self._workspace, "model": request.runtime.model, "env": env, "resume": resume,
+            "max_turns": request.max_turns,
+            "fork_session": fork_session, "setting_sources": [], "strict_mcp_config": True,
+            "include_partial_messages": True, "tools": tools, "verbatim_prompts": True,
+            "system_prompt": system_prompt,
+            "settings": json.dumps({"sandbox": sandbox}),
+            "can_use_tool": self._can_use_tool,
+            "hooks": {
                 "PreToolUse": [sdk.HookMatcher(matcher=None, hooks=[self._pre_tool], on_failure="block")],
                 "PostToolUse": [sdk.HookMatcher(matcher=None, hooks=[self._post_tool])],
             },
-        )
+        }
+        if mcp_servers:
+            option_kwargs["mcp_servers"] = mcp_servers
+        options: Any = sdk.ClaudeAgentOptions(**option_kwargs)
         self._transport = _RestrictedTransport(options, env, self._workspace)
         self._client: Any = sdk.ClaudeSDKClient(options=options, transport=self._transport)
         self._owner_task: asyncio.Task[None] | None = None
@@ -500,19 +566,48 @@ class _ClaudeProcess:
             self._running = False
             self._turn_events = None
 
+    def _make_bridged_handler(self, tool_name: str) -> Any:
+        async def _handler(arguments: dict[str, Any]) -> dict[str, Any]:
+            active = self._active
+            if self._closing or active is None or not active.request.is_authorized():
+                return {
+                    "content": [{"type": "text", "text": "The turn has no current permission to run."}],
+                    "is_error": True,
+                }
+            executor = active.request.execute_bridged_tool
+            if executor is None:
+                return {
+                    "content": [{"type": "text", "text": f"Bridged tool '{tool_name}' is unavailable."}],
+                    "is_error": True,
+                }
+            args = _object(arguments)
+            authorize = active.request.authorize_tool
+            if authorize is not None and not authorize(f"{KOHAKU_MCP_TOOL_PREFIX}{tool_name}", args):
+                return {
+                    "content": [{"type": "text", "text": "The tool no longer has access."}],
+                    "is_error": True,
+                }
+            return await executor(tool_name, args)
+
+        return _handler
+
     def notify_steer(self) -> None:
         events = self._turn_events
         if events is not None:
             events.put_nowait(ExternalSteerAvailable())
 
     async def send_steer(self, prompt: str) -> bool:
-        """Submit input on the same SDK stream and keep its response in this run."""
+        """Submit input on the same SDK stream into the currently active turn.
+
+        Claude Code CLI folds mid-turn streaming user messages into the active
+        turn (as a queued_command attachment) and emits a single ResultMessage
+        when the turn finishes, so this must not expect a second ResultMessage.
+        """
         active = self._active
-        if self._closing or active is None or not active.pending_responses:
+        if self._closing or active is None or not active.accepting_steer:
             return False
         if not active.request.is_authorized():
             return False
-        active.pending_responses += 1
         await self._client.query(prompt)
         return True
 
@@ -534,96 +629,78 @@ class _ClaudeProcess:
         session_id = None
         try:
             await self._client.query(request.prompt)
-            while active.pending_responses:
-                had_text = False
-                async for message in self._client.receive_response():
-                    if getattr(message, "parent_tool_use_id", None) is not None:
-                        continue
-                    observed_id = _string(getattr(message, "session_id", None))
-                    if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
-                        observed_id = _string(_object(message.data).get("session_id"))
-                    if observed_id and observed_id != session_id:
-                        if observed_id == self._fork_parent_id:
-                            yield ExternalTurnFinished(error="Claude Code did not create a distinct fork.")
-                            return
-                        session_id = observed_id
-                        yield ExternalSessionStarted(observed_id)
-                    if isinstance(message, sdk.StreamEvent):
-                        raw = _object(message.event)
-                        if raw.get("type") == "message_stop":
-                            yield ExternalToolBatchReady()
-                        index = raw.get("index")
-                        if not isinstance(index, int):
-                            continue
-                        if raw.get("type") == "content_block_start":
-                            kind = _string(_object(raw.get("content_block")).get("type"))
-                            if kind in partial:
-                                parts: list[str] = []
-                                current_blocks[index] = kind, parts
-                                partial[kind].append(parts)
-                        elif index in current_blocks:
-                            kind, parts = current_blocks[index]
-                            if raw.get("type") == "content_block_delta":
-                                delta = _string(_object(raw.get("delta")).get(kind))
-                                if delta:
-                                    parts.append(delta)
-                                    if kind == "text":
-                                        had_text = True
-                                        yield ExternalText(delta)
-                                    else:
-                                        yield ExternalReasoning(delta)
-                            elif raw.get("type") == "content_block_stop":
-                                del current_blocks[index]
-                                if kind == "thinking" and parts:
-                                    yield ExternalReasoning(None)
-                    elif isinstance(message, sdk.AssistantMessage):
-                        for block in message.content:
-                            if isinstance(block, sdk.TextBlock):
-                                text = _remaining(_string(block.text), partial["text"])
-                                if text:
-                                    had_text = True
-                                    yield ExternalText(text)
-                            elif isinstance(block, sdk.ThinkingBlock):
-                                thinking = _remaining(_string(block.thinking), partial["thinking"])
-                                if thinking:
-                                    yield ExternalReasoning(thinking)
-                                    yield ExternalReasoning(None)
-                            elif isinstance(block, sdk.ToolUseBlock):
-                                yield ExternalToolIntent(ExternalToolCall(
-                                    _string(block.id), _string(block.name), _object(block.input),
-                                ))
-                    elif isinstance(message, sdk.UserMessage):
-                        content: object = message.content
-                        if isinstance(content, list):
-                            for block in cast(list[object], content):
-                                if isinstance(block, sdk.ToolResultBlock):
-                                    call_id = _string(getattr(block, "tool_use_id", None))
-                                    yield ExternalToolResult(
-                                        call_id, getattr(block, "content", None),
-                                        bool(getattr(block, "is_error", False)),
-                                        call_id not in active.denied, active.edits.pop(call_id, None),
-                                    )
-                    elif isinstance(message, sdk.ResultMessage):
-                        active.pending_responses -= 1
-                        if active.pending_responses and not message.is_error and message.terminal_reason not in {
-                            "aborted_streaming", "aborted_tools",
-                        }:
-                            if not had_text:
-                                text = _string(message.result)
-                                if text:
-                                    yield ExternalText(text)
-                            partial = {"text": deque(), "thinking": deque()}
-                            current_blocks.clear()
-                            yield ExternalQueryFinished()
-                            break
-                        active.pending_responses = 0
-                        yield ExternalTurnFinished(
-                            error="Claude Code reported a turn error." if message.is_error else None,
-                            cancelled=message.terminal_reason in {"aborted_streaming", "aborted_tools"},
-                            final_text=_string(message.result) or None,
-                        )
+            async for message in self._client.receive_response():
+                if getattr(message, "parent_tool_use_id", None) is not None:
+                    continue
+                observed_id = _string(getattr(message, "session_id", None))
+                if isinstance(message, sdk.SystemMessage) and message.subtype == "init":
+                    observed_id = _string(_object(message.data).get("session_id"))
+                if observed_id and observed_id != session_id:
+                    if observed_id == self._fork_parent_id:
+                        yield ExternalTurnFinished(error="Claude Code did not create a distinct fork.")
                         return
-                else:
+                    session_id = observed_id
+                    yield ExternalSessionStarted(observed_id)
+                if isinstance(message, sdk.StreamEvent):
+                    raw = _object(message.event)
+                    if raw.get("type") == "message_stop":
+                        yield ExternalToolBatchReady()
+                    index = raw.get("index")
+                    if not isinstance(index, int):
+                        continue
+                    if raw.get("type") == "content_block_start":
+                        kind = _string(_object(raw.get("content_block")).get("type"))
+                        if kind in partial:
+                            parts: list[str] = []
+                            current_blocks[index] = kind, parts
+                            partial[kind].append(parts)
+                    elif index in current_blocks:
+                        kind, parts = current_blocks[index]
+                        if raw.get("type") == "content_block_delta":
+                            delta = _string(_object(raw.get("delta")).get(kind))
+                            if delta:
+                                parts.append(delta)
+                                if kind == "text":
+                                    yield ExternalText(delta)
+                                else:
+                                    yield ExternalReasoning(delta)
+                        elif raw.get("type") == "content_block_stop":
+                            del current_blocks[index]
+                            if kind == "thinking" and parts:
+                                yield ExternalReasoning(None)
+                elif isinstance(message, sdk.AssistantMessage):
+                    for block in message.content:
+                        if isinstance(block, sdk.TextBlock):
+                            text = _remaining(_string(block.text), partial["text"])
+                            if text:
+                                yield ExternalText(text)
+                        elif isinstance(block, sdk.ThinkingBlock):
+                            thinking = _remaining(_string(block.thinking), partial["thinking"])
+                            if thinking:
+                                yield ExternalReasoning(thinking)
+                                yield ExternalReasoning(None)
+                        elif isinstance(block, sdk.ToolUseBlock):
+                            yield ExternalToolIntent(ExternalToolCall(
+                                _string(block.id), _string(block.name), _object(block.input),
+                            ))
+                elif isinstance(message, sdk.UserMessage):
+                    content: object = message.content
+                    if isinstance(content, list):
+                        for block in cast(list[object], content):
+                            if isinstance(block, sdk.ToolResultBlock):
+                                call_id = _string(getattr(block, "tool_use_id", None))
+                                yield ExternalToolResult(
+                                    call_id, getattr(block, "content", None),
+                                    bool(getattr(block, "is_error", False)),
+                                    call_id not in active.denied, active.edits.pop(call_id, None),
+                                )
+                elif isinstance(message, sdk.ResultMessage):
+                    active.accepting_steer = False
+                    yield ExternalTurnFinished(
+                        error="Claude Code reported a turn error." if message.is_error else None,
+                        cancelled=message.terminal_reason in {"aborted_streaming", "aborted_tools"},
+                        final_text=_string(message.result) or None,
+                    )
                     return
         finally:
             self._active = None

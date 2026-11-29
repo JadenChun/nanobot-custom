@@ -58,6 +58,13 @@ class ExternalToolPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class ExternalBridgedTool:
+    name: str
+    description: str
+    parameters: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
 class ExternalTurnRequest:
     session_key: str
     run_id: str
@@ -82,6 +89,8 @@ class ExternalTurnRequest:
     authorize_tool: Callable[[str, dict[str, object]], bool] | None = None
     drain_steer: Callable[[Callable[[], Awaitable[None]], bool], Awaitable[list[str]]] | None = None
     auto_review: Callable[[ExternalToolCall, str], Awaitable[AutoReviewResult]] | None = None
+    bridged_tools: tuple[ExternalBridgedTool, ...] = ()
+    execute_bridged_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]] | None = None
 
 
 @dataclass(frozen=True, slots=True)

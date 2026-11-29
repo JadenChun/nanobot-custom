@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import json
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from kohaku.agent.auto_review import (
     AutoReviewResult,
@@ -13,10 +15,13 @@ from kohaku.agent.auto_review import (
     review_sandbox_escalation,
 )
 from kohaku.agent.runner import AgentRunResult
+from kohaku.agent.tools.base import ToolResult
+from kohaku.agent.turn import ToolOutcome
 from kohaku.bus.outbound_events import ExternalApprovalEvent, SessionUpdatedEvent
 from kohaku.events import NO_EVENTS
 from kohaku.harness.anthropic_bridge import LoopbackAnthropicBridge
 from kohaku.harness.backend import (
+    ExternalBridgedTool,
     ExternalToolCall,
     ExternalToolPolicy,
     ExternalTurnOutcome,
@@ -39,6 +44,7 @@ if TYPE_CHECKING:
 
     from kohaku.agent.child_backend import ChildTurnRequest
     from kohaku.agent.hook import AgentHook
+    from kohaku.agent.tools.registry import ToolRegistry
     from kohaku.agent.turn import TurnContext
     from kohaku.config.schema import ToolPermissionsConfig
     from kohaku.events import EventSink
@@ -47,6 +53,73 @@ if TYPE_CHECKING:
     from kohaku.security.desktop_permissions import DesktopPermissionOwner
     from kohaku.security.workspace_access import WorkspaceScope
     from kohaku.utils.llm_runtime import LLMRuntime
+
+
+# File/shell tools that Claude Code already provides natively under its own
+# sandbox and edit-tracking hooks, plus native-runner internal plumbing.
+_CLAUDE_NATIVE_OVERLAP_TOOLS = frozenset({
+    "read_file", "write_file", "edit_file", "list_dir", "find_files", "grep",
+    "exec", "exec_session", "list_exec_sessions",
+    "tool_search", "read_artifact", "artifact_handoff",
+})
+
+
+def _collect_bridged_tools(
+    tools: ToolRegistry | None,
+    *,
+    disabled_tools: frozenset[str] = frozenset(),
+) -> tuple[ExternalBridgedTool, ...]:
+    if tools is None:
+        return ()
+    bridged: list[ExternalBridgedTool] = []
+    for tool in tools.iter_tools():
+        if tool.name in _CLAUDE_NATIVE_OVERLAP_TOOLS or tool.name in disabled_tools:
+            continue
+        bridged.append(ExternalBridgedTool(
+            name=tool.name,
+            description=tool.description,
+            parameters=dict(tool.parameters),
+        ))
+    return tuple(bridged)
+
+
+def _to_mcp_tool_result(raw: object) -> dict[str, object]:
+    is_error = False
+    content: object = raw
+    if isinstance(raw, ToolOutcome):
+        content = raw.content
+        is_error = raw.stop_reason == "tool_error"
+    if isinstance(content, ToolResult):
+        is_error = is_error or content.is_error
+        return {"content": [{"type": "text", "text": str(content)}], "is_error": is_error}
+    if isinstance(content, str):
+        return {"content": [{"type": "text", "text": content}], "is_error": is_error}
+    if isinstance(content, list):
+        blocks: list[dict[str, Any]] = []
+        for item in cast(list[object], content):
+            if isinstance(item, dict):
+                entry = cast(dict[str, object], item)
+                kind = entry.get("type")
+                text_val = entry.get("text")
+                if kind == "text" and isinstance(text_val, str):
+                    blocks.append({"type": "text", "text": text_val})
+                    continue
+                data_val = entry.get("data")
+                mime_val = entry.get("mimeType")
+                if kind == "image" and isinstance(data_val, str) and isinstance(mime_val, str):
+                    blocks.append({"type": "image", "data": data_val, "mimeType": mime_val})
+                    continue
+                image_url = entry.get("image_url")
+                if kind == "image_url" and isinstance(image_url, dict):
+                    url = cast(dict[str, object], image_url).get("url")
+                    if isinstance(url, str) and url.startswith("data:") and ";base64," in url:
+                        header, data = url.split(";base64,", 1)
+                        mime = header.removeprefix("data:") or "image/png"
+                        blocks.append({"type": "image", "data": data, "mimeType": mime})
+                        continue
+            blocks.append({"type": "text", "text": json.dumps(item, ensure_ascii=False, default=str)})
+        return {"content": blocks or [{"type": "text", "text": ""}], "is_error": is_error}
+    return {"content": [{"type": "text", "text": str(content)}], "is_error": is_error}
 
 
 async def start_bridge(
@@ -79,7 +152,8 @@ async def run_direct_turn(
     drain_steer: Callable[[Callable[[], Awaitable[None]], bool], Awaitable[list[str]]] | None = None,
     authorize_tool: Callable[[str, dict[str, object]], bool] | None = None,
     tool_permissions: ToolPermissionsConfig | None = None,
-
+    tools: ToolRegistry | None = None,
+    disabled_tools: frozenset[str] = frozenset(),
 ) -> AgentRunResult:
     writer = context.source_writer
     if writer is None or context.session_key is None:
@@ -173,6 +247,21 @@ async def run_direct_turn(
             if policy.sandboxed and tool_permissions is not None and tool_permissions.sandbox_auto_review
             else None
         )
+        bridged_tools = (
+            _collect_bridged_tools(tools, disabled_tools=disabled_tools)
+            if child is None and policy.write_scope is None
+            else ()
+        )
+        turn_contextvars = contextvars.copy_context() if bridged_tools else None
+
+        async def _execute_bridged_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
+            assert tools is not None and turn_contextvars is not None
+            raw = await asyncio.create_task(
+                tools.execute(name, arguments, context=context),
+                context=turn_contextvars.copy(),
+            )
+            return _to_mcp_tool_result(raw)
+
         outcome = await runner.run(ExternalTurnRequest(
             context.session_key, writer.run_id, binding, workspace, prompt, runtime, hook, writer,
             is_authorized, policy=policy, usage_source=usage_source,
@@ -184,6 +273,8 @@ async def run_direct_turn(
             prior_external_session_id=child.prior_external_session_id if child is not None else None,
             on_approval_closed=approval_closed, retain_process=False, drain_steer=drain_steer,
             auto_review=auto_review_fn,
+            bridged_tools=bridged_tools,
+            execute_bridged_tool=_execute_bridged_tool if bridged_tools else None,
         ))
         acknowledge = context.followup_request_acknowledged
         if child is not None and outcome.status == "completed" and acknowledge is not None:
