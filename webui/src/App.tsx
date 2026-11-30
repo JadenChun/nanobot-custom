@@ -75,6 +75,7 @@ import {
   toRuntimeSurface,
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import {
   createTemporaryChatSession,
   deriveTemporaryChatTitle,
@@ -1080,6 +1081,8 @@ function Shell({
   } | null>(null);
   const restartSawDisconnectRef = useRef(false);
   const [restartToast, setRestartToast] = useState<string | null>(null);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
+  const copyToastTimerRef = useRef<number | null>(null);
   const [isRestarting, setIsRestarting] = useState(false);
   const [pairingRequests, setPairingRequests] = useState<PairingRequestInfo[]>([]);
   const [pairingBusyCode, setPairingBusyCode] = useState<string | null>(null);
@@ -1809,6 +1812,38 @@ function Shell({
     setPendingRename({ key, label });
   }, []);
 
+  const showCopyToast = useCallback((message: string) => {
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+    }
+    setCopyToast(message);
+    copyToastTimerRef.current = window.setTimeout(() => {
+      copyToastTimerRef.current = null;
+      setCopyToast(null);
+    }, 2_500);
+  }, []);
+
+  useEffect(() => () => {
+    if (copyToastTimerRef.current !== null) {
+      window.clearTimeout(copyToastTimerRef.current);
+    }
+  }, []);
+
+  const onCopySessionId = useCallback(
+    (key: string) => {
+      // Start the copy synchronously inside the menu-select gesture so Safari
+      // and WebViews keep the clipboard permission.
+      void copyTextToClipboard(key).then((copied) => {
+        showCopyToast(
+          copied
+            ? t("chat.sessionIdCopied", { id: key })
+            : t("chat.sessionIdCopyFailed"),
+        );
+      });
+    },
+    [showCopyToast, t],
+  );
+
   const onConfirmRename = useCallback(
     (title: string) => {
       if (!pendingRename) return;
@@ -2344,6 +2379,7 @@ function Shell({
     onRequestDeleteMany,
     onTogglePin,
     onRequestRename,
+    onCopySessionId,
     onToggleArchive,
     onToggleGroup,
     onRequestRenameProject,
@@ -2641,17 +2677,31 @@ function Shell({
             </Suspense>
           </ErrorBoundary>
         ) : null}
-        {restartToast ? (
+        {restartToast || copyToast ? (
           <div className="fixed left-1/2 top-[calc(0.75rem+env(safe-area-inset-top))] z-50 flex w-[min(32rem,calc(100vw-1rem))] -translate-x-1/2 flex-col items-center gap-2">
-            <div
-              role="status"
-              className={cn(
-                floatingSurfaceElevationClassName,
-                "max-w-full rounded-full px-4 py-2 text-sm font-medium",
-              )}
-            >
-              {restartToast}
-            </div>
+            {restartToast ? (
+              <div
+                role="status"
+                className={cn(
+                  floatingSurfaceElevationClassName,
+                  "max-w-full rounded-full px-4 py-2 text-sm font-medium",
+                )}
+              >
+                {restartToast}
+              </div>
+            ) : null}
+            {copyToast ? (
+              <div
+                role="status"
+                data-testid="copy-toast"
+                className={cn(
+                  floatingSurfaceElevationClassName,
+                  "max-w-full truncate rounded-full px-4 py-2 text-sm font-medium",
+                )}
+              >
+                {copyToast}
+              </div>
+            ) : null}
           </div>
         ) : null}
         <PairingCodePopup

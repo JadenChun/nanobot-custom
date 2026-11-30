@@ -66,6 +66,49 @@ describe("ChatList", () => {
     expect(onTogglePin).toHaveBeenCalledWith("websocket:review");
   });
 
+  it("copies a conversation's session ID from the action menu", async () => {
+    const onCopySessionId = vi.fn();
+    render(
+      <ChatList
+        sessions={[session({ chatId: "review", title: "Review the patch" })]}
+        activeKey={null}
+        onSelect={vi.fn()}
+        onRequestDelete={vi.fn()}
+        onTogglePin={vi.fn()}
+        onRequestRename={vi.fn()}
+        onCopySessionId={onCopySessionId}
+        onToggleArchive={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByRole("button", { name: "Review the patch" })
+      .closest("[data-chat-row]")!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy session ID" }));
+
+    expect(onCopySessionId).toHaveBeenCalledWith("websocket:review");
+  });
+
+  it("hides the copy session ID action when no handler is provided", async () => {
+    render(
+      <ChatList
+        sessions={[session({ chatId: "review", title: "Review the patch" })]}
+        activeKey={null}
+        onSelect={vi.fn()}
+        onRequestDelete={vi.fn()}
+        onTogglePin={vi.fn()}
+        onRequestRename={vi.fn()}
+        onToggleArchive={vi.fn()}
+      />,
+    );
+
+    const row = screen.getByRole("button", { name: "Review the patch" })
+      .closest("[data-chat-row]")!;
+    fireEvent.contextMenu(row);
+    await screen.findByRole("menuitem", { name: "Pin" });
+    expect(screen.queryByRole("menuitem", { name: "Copy session ID" })).toBeNull();
+  });
+
   it("restores the colored handle underline and animated active track", () => {
     render(
       <ChatList

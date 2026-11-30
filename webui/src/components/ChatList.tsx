@@ -14,6 +14,7 @@ import {
   ArchiveRestore,
   AlertTriangle,
   ChevronDown,
+  ClipboardCopy,
   Folder,
   ListChecks,
   MessageCircleDashed,
@@ -150,6 +151,8 @@ interface ChatListProps {
   onRequestDeleteMany?: (items: SidebarDeleteItem[]) => void;
   onTogglePin: (key: string) => void;
   onRequestRename: (key: string, label: string) => void;
+  /** Copy the session key so it can be handed to another agent for diagnosis. */
+  onCopySessionId?: (key: string) => void;
   onToggleArchive: (key: string) => void;
   onToggleGroup?: (groupId: string) => void;
   onRequestRenameProject?: (projectKey: string, label: string) => void;
@@ -184,6 +187,7 @@ export const ChatList = memo(function ChatList({
   onRequestDeleteMany,
   onTogglePin,
   onRequestRename,
+  onCopySessionId,
   onToggleArchive,
   onToggleGroup,
   onRequestRenameProject,
@@ -691,6 +695,14 @@ export const ChatList = memo(function ChatList({
                                 <Pencil className="h-4 w-4 shrink-0" />
                                 {t("chat.rename")}
                               </DropdownMenuItem>
+                              {onCopySessionId ? (
+                                <DropdownMenuItem
+                                  onSelect={() => onCopySessionId(s.key)}
+                                >
+                                  <ClipboardCopy className="h-4 w-4 shrink-0" />
+                                  {t("chat.copySessionId", { defaultValue: "Copy session ID" })}
+                                </DropdownMenuItem>
+                              ) : null}
                               <DropdownMenuItem onSelect={() => onToggleArchive(s.key)}>
                                 {isArchived ? (
                                   <ArchiveRestore className="h-4 w-4 shrink-0" />
