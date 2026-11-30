@@ -21,6 +21,7 @@ import type {
   ModelConfigurationUpdate,
   NetworkSafetySettingsUpdate,
   PairingPayload,
+  PermissionFullUnavailableReason,
   ProviderCreationUpdate,
   ProviderModelsPayload,
   ProviderModelToggle,
@@ -101,6 +102,17 @@ export class WorkspaceModeConflictError extends ApiError {
     super(409, message);
     this.conflict = conflict;
     this.name = "WorkspaceModeConflictError";
+  }
+}
+
+/** Full access could not be turned on while creating a new chat. */
+export class FullAccessSetupError extends Error {
+  reason: PermissionFullUnavailableReason | null;
+
+  constructor(reason: PermissionFullUnavailableReason | null) {
+    super(reason ?? "full_access_setup_failed");
+    this.reason = reason;
+    this.name = "FullAccessSetupError";
   }
 }
 
@@ -1361,6 +1373,25 @@ export async function prepareWorkspaceFullAccess(
     ...(preparedSourceToken ? { source_token: preparedSourceToken } : {}),
     ...(fullConfirmationId ? { full_confirmation_id: fullConfirmationId } : {}),
   };
+}
+
+/**
+ * Prepare Full for a chat that was just created from the new-chat composer.
+ *
+ * Creating a chat with a model or reasoning selection persists it right away,
+ * which binds it to a source token that preparation must present. Read that
+ * token the same way an existing chat does. A chat that is still only staged
+ * has no source and no controls view yet, so it is prepared without a token.
+ */
+export async function prepareNewChatFullAccess(
+  transport: WebUIMutationTransport,
+  token: string,
+  chatId: string,
+): Promise<WorkspaceModeActionResult> {
+  const sourceToken = await fetchWebuiThreadControls(token, `websocket:${chatId}`)
+    .then((body) => normalizeWorkspacePermissionProjection(body.workspace_permissions)?.source_token)
+    .catch(() => undefined);
+  return prepareWorkspaceFullAccess(transport, chatId, sourceToken);
 }
 
 export async function revokeWorkspaceGrant(

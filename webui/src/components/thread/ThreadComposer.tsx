@@ -304,7 +304,9 @@ interface ThreadComposerProps {
   persistentWorkspaceChat?: boolean;
   onWorkspaceAccessModeChange?: (mode: WorkspaceAccessMode) => void | Promise<void>;
   onRetryWorkspaceRestricted?: () => void | Promise<void>;
-  onDraftFullAccess?: (draft: string) => void | Promise<void>;
+  /** Access mode the new chat will start in; only offered before the chat exists. */
+  draftAccessMode?: WorkspaceAccessMode;
+  onDraftAccessModeChange?: (mode: WorkspaceAccessMode) => void;
   initialDraft?: string | null;
   onInitialDraftConsumed?: () => void;
   pendingQueueKey?: string | null;
@@ -1112,7 +1114,8 @@ export function ThreadComposer({
   persistentWorkspaceChat = false,
   onWorkspaceAccessModeChange,
   onRetryWorkspaceRestricted,
-  onDraftFullAccess,
+  draftAccessMode,
+  onDraftAccessModeChange,
   initialDraft = null,
   onInitialDraftConsumed,
   pendingQueueKey = null,
@@ -2851,12 +2854,9 @@ export function ThreadComposer({
       error={workspacePermissionsError}
       disabled={persistentWorkspaceChat && (interactionDisabled || workspaceAccessModeUnknownBlocked)}
       persistentChat={persistentWorkspaceChat}
-      draftFullAccess={!persistentWorkspaceChat && !!onDraftFullAccess}
-      onRequestFullAccess={
-        !persistentWorkspaceChat && onDraftFullAccess
-          ? () => onDraftFullAccess(value)
-          : undefined
-      }
+      draftFullAccess={!persistentWorkspaceChat && !!onDraftAccessModeChange}
+      draftMode={draftAccessMode}
+      onDraftModeChange={!persistentWorkspaceChat ? onDraftAccessModeChange : undefined}
       isHero={mobileComposer ? false : isHero}
       onModeChange={onWorkspaceAccessModeChange}
       onRetryRestricted={onRetryWorkspaceRestricted}

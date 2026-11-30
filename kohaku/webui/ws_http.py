@@ -149,6 +149,7 @@ from kohaku.webui.session_automations import (
 from kohaku.webui.session_context import session_context_payload
 from kohaku.webui.session_identity import is_webui_session_key
 from kohaku.webui.session_list_index import (
+    HAS_HISTORY_FIELD,
     WEBUI_SESSION_INDEX_INTERNAL_FIELDS,
     indexed_workspace_scope,
     list_webui_sessions,
@@ -1697,6 +1698,11 @@ class GatewayHTTPHandler:
             key = s.get("key")
             if not (isinstance(key, str) and is_webui_session_key(key)):
                 continue
+            chat_id = key.split(":", 1)[1]
+            started_at = websocket_turn_wall_started_at(chat_id)
+            # A chat appears once it has history, or while its first turn runs.
+            if s.get(HAS_HISTORY_FIELD) is False and started_at is None:
+                continue
             row = {
                 k: v
                 for k, v in s.items()
@@ -1706,8 +1712,6 @@ class GatewayHTTPHandler:
             # older clients and compact list responses stay unchanged.
             if row.get("recovery_state") is None:
                 row.pop("recovery_state", None)
-            chat_id = key.split(":", 1)[1]
-            started_at = websocket_turn_wall_started_at(chat_id)
             if started_at is not None:
                 row["run_started_at"] = started_at
             if default_scope is None:

@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "无法更新访问权限。请刷新此聊天后重试。",
+      "fullSetupFailed": "无法开启完全访问权限。请重试，或以 Sandbox 模式开始。",
       "confirmTitle": "启用完整访问？",
       "confirmDescription": "Kohaku 可以根据你的操作系统帐户权限，在所选文件夹之外读取和更改文件并运行命令。Working in 当前目录和上下文保持不变。新聊天会以沙箱模式开始。",
       "enableFull": "启用完整访问",

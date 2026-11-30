@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "Não foi possível atualizar o acesso. Atualize este chat antes de tentar novamente.",
+      "fullSetupFailed": "Não foi possível ativar o acesso total. Tente novamente ou comece no Sandbox.",
       "confirmTitle": "Ativar acesso completo?",
       "confirmDescription": "O Kohaku poderá ler e alterar arquivos e executar comandos além da pasta selecionada, conforme as permissões da sua conta do sistema operacional. O diretório e o contexto atuais de Working in serão mantidos. Novos chats começam no modo Sandbox.",
       "enableFull": "Ativar acesso completo",

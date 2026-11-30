@@ -61,10 +61,11 @@ import type {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  FullAccessSetupError,
   fetchPairingRequests,
   fetchSettings,
   fetchWorkspaces,
-  prepareWorkspaceFullAccess,
+  prepareNewChatFullAccess,
   runPairingAction,
   setWorkspaceAccessMode,
 } from "@/lib/api";
@@ -1570,22 +1571,28 @@ function Shell({
           : createChat(scope, modelPreset));
       const key = `websocket:${chatId}`;
       if (options?.fullAccess) {
-        const prepared = await prepareWorkspaceFullAccess(client, chatId);
-        if (!prepared.workspace_permissions.can_enable_full) {
-          setWorkspaceError(t("workspace.permissionV2.actionFailed", {
-            defaultValue: "Access could not be updated. Refresh this chat before retrying.",
-          }));
-          return null;
+        try {
+          const prepared = await prepareNewChatFullAccess(client, getToken(), chatId);
+          if (!prepared.workspace_permissions.can_enable_full) {
+            throw new FullAccessSetupError(
+              prepared.workspace_permissions.full_access_unavailable_reason ?? null,
+            );
+          }
+          const activated = await setWorkspaceAccessMode(client, {
+            chat_id: chatId,
+            mode: "full",
+            expected_runtime_id: prepared.workspace_permissions.runtime_id,
+            expected_permission_revision: prepared.workspace_permissions.revision,
+            source_token: prepared.workspace_permissions.source_token,
+            full_confirmation_id: prepared.full_confirmation_id,
+          });
+          acknowledgeWorkspaceScope(chatId, activated.workspace_scope);
+        } catch (error) {
+          // The first message was not sent, so the chat made for it would stay
+          // empty. Remove it rather than leave an empty chat in the sidebar.
+          void deleteChat(key).catch(() => {});
+          throw error;
         }
-        const activated = await setWorkspaceAccessMode(client, {
-          chat_id: chatId,
-          mode: "full",
-          expected_runtime_id: prepared.workspace_permissions.runtime_id,
-          expected_permission_revision: prepared.workspace_permissions.revision,
-          source_token: prepared.workspace_permissions.source_token,
-          full_confirmation_id: prepared.full_confirmation_id,
-        });
-        acknowledgeWorkspaceScope(chatId, activated.workspace_scope);
       }
       pendingCreatedSessionKeyRef.current = key;
       navigate({
@@ -1613,13 +1620,13 @@ function Shell({
           ? t("thread.harness.unavailable", { defaultValue: "Claude Code requires the Claude Agent SDK." })
           : t("thread.harness.createFailed", { defaultValue: "Claude Code could not open this chat. Try again." }));
       } else if (options?.fullAccess) {
-        setWorkspaceError(t("workspace.permissionV2.actionFailed", {
-          defaultValue: "Access could not be updated. Refresh this chat before retrying.",
-        }));
+        // The composer that asked for Full owns this message; reporting it
+        // here as well would show the same failure twice.
+        throw e instanceof FullAccessSetupError ? e : new FullAccessSetupError(null);
       }
       return null;
     }
-  }, [activeWorkspaceScope, acknowledgeWorkspaceScope, client, createChat, navigate, t, workspaces?.default_scope]);
+  }, [activeWorkspaceScope, acknowledgeWorkspaceScope, client, createChat, deleteChat, getToken, navigate, t, workspaces?.default_scope]);
 
   const onCreateTemporaryChat = useCallback(
     async (

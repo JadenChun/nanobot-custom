@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "Access could not be updated. Refresh this chat before retrying.",
+      "fullSetupFailed": "Full access could not be turned on. Try again, or start in Sandbox.",
       "confirmTitle": "Enable Full access?",
       "confirmDescription": "Full access allows writes beyond approved Sandbox folders under your OS account permissions. Working in is the default directory and context. New chats start in Sandbox mode.",
       "enableFull": "Enable Full access",

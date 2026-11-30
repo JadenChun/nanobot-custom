@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "Impossible de mettre à jour l’accès. Actualisez cette conversation avant de réessayer.",
+      "fullSetupFailed": "Impossible d’activer l’accès complet. Réessayez ou commencez en Sandbox.",
       "confirmTitle": "Activer l’accès complet ?",
       "confirmDescription": "Kohaku pourra lire et modifier des fichiers et exécuter des commandes au-delà du dossier sélectionné selon les autorisations de votre compte de système d’exploitation. Le répertoire et le contexte actuels de Working in restent inchangés. Les nouvelles conversations démarrent en mode Sandbox.",
       "enableFull": "Activer l’accès complet",

@@ -44,9 +44,11 @@ async def test_sidebar_get_projects_handles_without_authority_inventory_or_sessi
         manager = lease.manager
         key = "websocket:existing"
         manager.admit_persistent_write(key)
-        manager.update_session_metadata(key, {SESSION_HANDLE_METADATA_KEY: "luma"})
+        manager.update_session_metadata(key, {SESSION_HANDLE_METADATA_KEY: "luma", "title": "Existing"})
         manager.admit_persistent_write("websocket:other")
-        manager.upsert_session_metadata("websocket:other", {}, removals=(SESSION_HANDLE_METADATA_KEY,))
+        manager.upsert_session_metadata(
+            "websocket:other", {"title": "Other"}, removals=(SESSION_HANDLE_METADATA_KEY,),
+        )
         before = {path.name: path.read_bytes() for path in manager.sessions_dir.glob("*.jsonl")}
         list_webui_sessions(manager)
         inventory = Mock(wraps=manager.list_sessions)
@@ -68,6 +70,35 @@ async def test_sidebar_get_projects_handles_without_authority_inventory_or_sessi
     finally:
         assert lease.close is not None
         await lease.close()
+
+
+async def test_sidebar_hides_saved_chat_until_it_has_history_or_a_running_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = SessionManager(tmp_path)
+    # A chat created with a model or access selection is saved before its first message.
+    draft = manager.get_or_create("websocket:draft")
+    draft.metadata[SESSION_MODEL_PRESET_METADATA_KEY] = "fast"
+    manager.save(draft)
+    used = manager.get_or_create("websocket:used")
+    used.add_message("user", "hello")
+    manager.save(used)
+    gateway = _make_channel(tmp_path, manager).gateway
+    monkeypatch.setattr(gateway.http, "check_api_token", lambda _request: True)
+
+    async def listed() -> set[str]:
+        response = await gateway.http._handle_sessions_list(Request("/api/sessions", Headers()))
+        assert response.status_code == 200
+        rows = json.loads(response.body)["sessions"]
+        assert all("_has_history" not in row for row in rows)
+        return {row["key"] for row in rows}
+
+    assert await listed() == {"websocket:used"}
+    monkeypatch.setattr(
+        "kohaku.session.webui_turns.websocket_turn_wall_started_at",
+        lambda chat_id: "2026-11-30T00:00:00Z" if chat_id == "draft" else None,
+    )
+    assert await listed() == {"websocket:draft", "websocket:used"}
 
 
 async def test_new_managed_chat_and_fork_have_distinct_handles_before_any_list_read(tmp_path: Path):

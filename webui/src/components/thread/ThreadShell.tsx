@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FileText, Images, ListTodo, PanelRight } from "lucide-react";
+import { Bot, FileText, Images, ListTodo, PanelRight, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -58,6 +58,7 @@ import {
   fetchFilePreviewAvailability,
   fetchInstalledCliApps,
   fetchMcpPresets,
+  FullAccessSetupError,
   isCanonicalAbsolutePath,
   listSlashCommands,
   prepareWorkspaceFullAccess,
@@ -1527,7 +1528,9 @@ export function ThreadShell({
     chatId: string;
     text: string;
   } | null>(null);
-  const [preparingFull, setPreparingFull] = useState(false);
+  // Sandbox/Full chosen on the new-chat screen. It is only a draft setting:
+  // the chat is created, and Full applied to it, when the first message is sent.
+  const [draftAccessMode, setDraftAccessMode] = useState<WorkspaceAccessMode>("restricted");
   const [fullSetupError, setFullSetupError] = useState<string | null>(null);
   const viewportRef = useRef<ThreadViewportHandle | null>(null);
 
@@ -3213,15 +3216,35 @@ export function ThreadShell({
       });
       pendingFirstRef.current = { content, images, options };
       setPendingFirstTargetChatId(null);
-      const createOptions = activeHarness === "claude_sdk" || reasoningEffort
+      setFullSetupError(null);
+      const startFull = draftAccessMode === "full"
+        && !temporaryChatEnabled
+        && !temporary
+        && (!isMobileRuntimeActive() || mobileOwnerCapability());
+      const createOptions = activeHarness === "claude_sdk" || reasoningEffort || startFull
         ? {
             ...(activeHarness === "claude_sdk" ? { harness: activeHarness } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
+            ...(startFull ? { fullAccess: true } : {}),
           }
         : undefined;
-      const newId = await (createOptions
-        ? onCreateChat?.(workspaceScope, content, localModelPreset, createOptions)
-        : onCreateChat?.(workspaceScope, content, localModelPreset));
+      let newId: string | null | undefined;
+      try {
+        newId = await (createOptions
+          ? onCreateChat?.(workspaceScope, content, localModelPreset, createOptions)
+          : onCreateChat?.(workspaceScope, content, localModelPreset));
+      } catch (error) {
+        // Full could not be applied. The message stays in the composer so it
+        // can be sent again, in Full after a retry or in Sandbox.
+        const reason = error instanceof FullAccessSetupError ? error.reason : null;
+        const fallback = t("workspace.permissionV2.fullSetupFailed", {
+          defaultValue: "Full access could not be turned on. Try again, or start in Sandbox.",
+        });
+        setFullSetupError(reason
+          ? t(`workspace.permissionV2.unavailableReasons.${reason}`, { defaultValue: fallback })
+          : fallback);
+        newId = null;
+      }
       if (!newId) {
         pendingFirstRef.current = null;
         setPendingFirstTargetChatId(null);
@@ -3229,6 +3252,7 @@ export function ThreadShell({
         return false;
       }
       setDraftHarness("native");
+      setDraftAccessMode("restricted");
       const attachedPreset = typeof client.getAttachedModelPreset === "function"
         ? client.getAttachedModelPreset(newId)
         : undefined;
@@ -3257,49 +3281,8 @@ export function ThreadShell({
       setPendingFirstTargetChatId(newId);
       return true;
     },
-    [activeHarness, activeModelPreset, booting, client, draftNamespace, localModelPreset, onCreateChat, reasoningEffort, workspaceScope],
+    [activeHarness, activeModelPreset, booting, client, draftAccessMode, draftNamespace, localModelPreset, onCreateChat, reasoningEffort, t, temporary, temporaryChatEnabled, workspaceScope],
   );
-
-  const handleDraftFullAccess = useCallback(async (draft: string) => {
-    if (preparingFull || booting) return;
-    setPreparingFull(true);
-    setFullSetupError(null);
-    const snapshot = loadComposerDraft({
-      namespace: draftNamespace,
-      key: NEW_CHAT_DRAFT_KEY,
-      persist: false,
-    });
-    const draftToTransfer = draft.trim() ? draft : null;
-    try {
-      const newId = await onCreateChat?.(workspaceScope, draft, localModelPreset, {
-        fullAccess: true,
-        ...(activeHarness === "claude_sdk" ? { harness: activeHarness } : {}),
-      });
-      if (!newId) {
-        setFullSetupError(t("workspace.permissionV2.actionFailed", {
-          defaultValue: "Access could not be updated. Refresh this chat before retrying.",
-        }));
-      } else {
-        setDraftHarness("native");
-        if (reasoningEffort) {
-          setLocalReasoning({ chatId: newId, preset: activeModelPreset, effort: reasoningEffort });
-          void client
-            .sendSystemCommand(newId, modelReasoningCommand(activeModelPreset, reasoningEffort))
-            .catch(() => {});
-        } else if (activeHarness === "claude_sdk" && localModelPreset) {
-          await client.sendSystemCommand(newId, `/model ${localModelPreset}`).catch(() => {});
-        }
-        handoffComposerDraft(draftNamespace, `websocket:${newId}`, snapshot, draftToTransfer);
-        setPendingFullDraft(draftToTransfer ? { chatId: newId, text: draftToTransfer } : null);
-      }
-    } catch {
-      setFullSetupError(t("workspace.permissionV2.actionFailed", {
-        defaultValue: "Access could not be updated. Refresh this chat before retrying.",
-      }));
-    } finally {
-      setPreparingFull(false);
-    }
-  }, [activeHarness, activeModelPreset, booting, client, draftNamespace, localModelPreset, onCreateChat, preparingFull, reasoningEffort, t, workspaceScope]);
 
   const awaitNextTurnSettings = useCallback(async (): Promise<void> => {
     if (!chatId) return;
@@ -3743,7 +3726,7 @@ export function ThreadShell({
           <ApprovalRequestCard
             summary={riskyApproval.summary}
             approvalId={riskyApproval.approvalId}
-            busy={turnActive || booting || preparingFull}
+            busy={turnActive || booting}
             resetSignal={rootApprovalResetSignal}
             saveExclusionCommand={riskyApproval.save_exclusion_command}
             onApprove={() => submitRootApprovalDecision("approve")}
@@ -3832,9 +3815,22 @@ export function ThreadShell({
       ) : (
         <>
         {fullSetupError ? (
-          <p role="alert" className="px-2 pb-2 text-[11.5px] text-destructive">
-            {fullSetupError}
-          </p>
+          <div className="mx-auto mb-1.5 w-full max-w-[58rem] px-2.5">
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-md border border-destructive/35 bg-destructive/8 px-2.5 py-1.5 text-[11.5px] font-medium text-destructive"
+            >
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{fullSetupError}</span>
+              <button
+                type="button"
+                aria-label={t("thread.composer.reattachDismiss", { defaultValue: "Dismiss" })}
+                onClick={() => setFullSetupError(null)}
+                className="grid h-4 w-4 shrink-0 place-items-center rounded text-destructive/80 hover:bg-destructive/15 hover:text-destructive"
+              >
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            </div>
+          </div>
         ) : null}
         </>
       )}
@@ -3845,7 +3841,7 @@ export function ThreadShell({
             value={activeHarness}
             claudeAvailable={claudeAvailable}
             temporary={temporaryChatEnabled || temporary}
-            disabled={booting || preparingFull}
+            disabled={booting}
             onChange={setDraftHarness}
           />
         ) : null}
@@ -3860,7 +3856,7 @@ export function ThreadShell({
         disabled={
           session || historyKey
             ? historyAccessDenied
-            : (openingConversation || booting || preparingFull)
+            : (openingConversation || booting)
         }
         newTurnBlocked={session || historyKey ? (!chatId || reasoningPending) : false}
         steerDisabled={session || historyKey
@@ -3878,17 +3874,21 @@ export function ThreadShell({
             : false
         }
         stopPending={session || historyKey ? stopPending : false}
-        onDraftFullAccess={
+        draftAccessMode={draftAccessMode}
+        onDraftAccessModeChange={
           session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
             ? undefined
-            : handleDraftFullAccess
+            : (mode) => {
+                setFullSetupError(null);
+                setDraftAccessMode(mode);
+              }
         }
         placeholder={
           session || historyKey
             ? (composerVariant === "hero"
               ? t("thread.composer.placeholderHero")
               : t("thread.composer.placeholderThread"))
-            : (booting || preparingFull
+            : (booting
               ? t("thread.composer.placeholderOpening")
               : t(openingConversation
                 ? "thread.composer.placeholderThread"

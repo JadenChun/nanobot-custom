@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  prepareNewChatFullAccess,
   prepareWorkspaceFullAccess,
   setWorkspaceAccessMode,
 } from "@/lib/api";
@@ -55,6 +56,61 @@ describe("workspace v1 control payloads", () => {
         source_token: "tok-live",
       },
     });
+  });
+});
+
+describe("new chat Full preparation", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubControls(response: { status: number; body: unknown }) {
+    const fetchMock = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(async () => ({
+      ok: response.status >= 200 && response.status < 300,
+      status: response.status,
+      json: async () => response.body,
+    }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("presents the source token of a chat persisted at creation", async () => {
+    const fetchMock = stubControls({
+      status: 200,
+      body: {
+        view: "controls",
+        sessionKey: "websocket:chat-a",
+        workspace_permissions: {
+          version: 1,
+          runtime_id: "b".repeat(32),
+          revision: 1,
+          mode: "restricted",
+          state: "active",
+          can_enable_full: true,
+          full_access_unavailable_reason: null,
+          task_access: null,
+          retirement: null,
+          source_token: "a".repeat(32),
+        },
+      },
+    });
+    const { calls, transport } = capturingTransport();
+    await expect(prepareNewChatFullAccess(transport, "tok", "chat-a")).rejects.toThrow("captured");
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      `/api/sessions/${encodeURIComponent("websocket:chat-a")}/webui-thread?view=controls`,
+    );
+    expect(calls[0]?.payload).toEqual({
+      chat_id: "chat-a",
+      request_settings_version: 1,
+      source_token: "a".repeat(32),
+    });
+  });
+
+  it("prepares a staged chat without a source token", async () => {
+    stubControls({ status: 404, body: {} });
+    const { calls, transport } = capturingTransport();
+    await expect(prepareNewChatFullAccess(transport, "tok", "chat-a")).rejects.toThrow("captured");
+    expect(calls[0]?.payload).toEqual({ chat_id: "chat-a", request_settings_version: 1 });
   });
 });
 

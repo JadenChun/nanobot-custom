@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "No se pudo actualizar el acceso. Actualiza este chat antes de volver a intentarlo.",
+      "fullSetupFailed": "No se pudo activar el acceso completo. Inténtalo de nuevo o empieza en Sandbox.",
       "confirmTitle": "¿Activar el acceso completo?",
       "confirmDescription": "Kohaku podrá leer y cambiar archivos y ejecutar comandos fuera de la carpeta seleccionada según los permisos de tu cuenta del sistema operativo. El directorio y contexto actuales seguirán siendo los de Working in. Los chats nuevos empiezan en modo Sandbox.",
       "enableFull": "Activar acceso completo",

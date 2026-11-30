@@ -1620,7 +1620,7 @@ describe("ThreadComposer", () => {
     );
   });
 
-  it("enables Full for a draft through the explicit prepare callback", async () => {
+  it("switches a new chat's draft access mode without creating anything", async () => {
     const user = userEvent.setup();
     const scope = {
       project_path: "/tmp/project",
@@ -1628,28 +1628,39 @@ describe("ThreadComposer", () => {
       access_mode: "restricted" as const,
       restrict_to_workspace: true,
     };
-    const onDraftFullAccess = vi.fn().mockResolvedValue(undefined);
-    render(
+    const onSend = vi.fn();
+    const onDraftAccessModeChange = vi.fn();
+    const view = (mode: "restricted" | "full") => (
       <ThreadComposer
-        onSend={vi.fn()}
+        onSend={onSend}
         placeholder="Type your message..."
         variant="hero"
         workspaceScope={scope}
         workspaceControls={{ can_change_project: true, can_use_full_access: true, permission_v2: true }}
         workspaces={permissionV2Workspaces(scope)}
-        onDraftFullAccess={onDraftFullAccess}
-      />,
+        draftAccessMode={mode}
+        onDraftAccessModeChange={onDraftAccessModeChange}
+      />
     );
+    const { rerender } = render(view("restricted"));
 
     await user.type(screen.getByPlaceholderText("Type your message..."), "Start in Full");
     await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
     await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-    await waitFor(() => expect(onDraftFullAccess).toHaveBeenCalledWith("Start in Full"));
+    expect(onDraftAccessModeChange).toHaveBeenLastCalledWith("full");
+    expect(onSend).not.toHaveBeenCalled();
     expect(screen.queryByText(
       "Send a message to create this chat before enabling Full access.",
     )).not.toBeInTheDocument();
+
+    rerender(view("full"));
+    expect(screen.getByRole("button", { name: "Workspace access mode: Full access" })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Type your message...")).toHaveValue("Start in Full");
+
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Full access" }));
+    await user.click(screen.getByRole("menuitem", { name: /Sandbox/ }));
+    expect(onDraftAccessModeChange).toHaveBeenLastCalledWith("restricted");
   });
 
   it("blocks sends while Full access is retiring but leaves the explicit retry available", async () => {

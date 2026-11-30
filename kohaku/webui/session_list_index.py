@@ -51,7 +51,7 @@ from kohaku.webui.session_identity import (
     webui_session_key,
 )
 
-_INDEX_VERSION = 11
+_INDEX_VERSION = 12
 _MODEL_PRESET_FIELD = "model_preset"
 _ROW_SOURCE_FIELD = "_source"
 _SESSION_SOURCE = "session"
@@ -62,8 +62,11 @@ CANONICAL_ROW_SOURCE = _SESSION_SOURCE
 TRANSCRIPT_ROW_SOURCE = _TRANSCRIPT_SOURCE
 _WORKSPACE_SCOPE_PRESENT_FIELD = "_workspace_scope_present"
 _WORKSPACE_SCOPE_VALUE_FIELD = "_workspace_scope_value"
+# False for a saved chat with no visible message, title or WebUI transcript yet.
+_HAS_HISTORY_FIELD = "_has_history"
+HAS_HISTORY_FIELD = _HAS_HISTORY_FIELD
 WEBUI_SESSION_INDEX_INTERNAL_FIELDS = frozenset(
-    {_WORKSPACE_SCOPE_PRESENT_FIELD, _WORKSPACE_SCOPE_VALUE_FIELD}
+    {_WORKSPACE_SCOPE_PRESENT_FIELD, _WORKSPACE_SCOPE_VALUE_FIELD, _HAS_HISTORY_FIELD}
 )
 _INDEXED_WORKSPACE_SCOPE_KEYS = ("project_path", "path", "access_mode")
 _MAX_INDEXED_WORKSPACE_SCOPE_BYTES = 4096
@@ -317,6 +320,7 @@ def _public_row(sessions_dir: Path, webui_dir: Path, row: dict[str, Any]) -> dic
     else:
         path = sessions_dir / file
     key = row.get("key")
+    binding = external_binding(row)
     public = {
         "key": key,
         "created_at": row.get("created_at"),
@@ -328,9 +332,12 @@ def _public_row(sessions_dir: Path, webui_dir: Path, row: dict[str, Any]) -> dic
         "recovery_state": row.get("recovery_state"),
         _WORKSPACE_SCOPE_PRESENT_FIELD: row.get(_WORKSPACE_SCOPE_PRESENT_FIELD, False),
         _WORKSPACE_SCOPE_VALUE_FIELD: row.get(_WORKSPACE_SCOPE_VALUE_FIELD),
+        # Transcript-only rows exist only because they have records. Harness
+        # chats are created explicitly and must be reachable before a turn.
+        _HAS_HISTORY_FIELD: row.get(_HAS_HISTORY_FIELD) is not False or binding is not None,
         "path": str(path),
     }
-    if (binding := external_binding(row)) is not None:
+    if binding is not None:
         public["harness_binding"] = binding.payload()
     name = stored_session_handle_name(row)
     if isinstance(key, str) and is_webui_session_key(key) and name is not None:
@@ -557,11 +564,27 @@ def _visible_activity_updated_at(
     return _latest_updated_at(visible_message_at, webui_activity) or stored
 
 
+def _has_history(
+    title: str,
+    preview: str,
+    visible_message_at: str | None,
+    webui_activity: str | None,
+) -> bool:
+    """Whether a saved chat has anything to show beyond its creation metadata.
+
+    A chat is saved before its first message when it is created with a model
+    or access selection. Until that message exists it is not listed.
+    """
+    return bool(title or preview or visible_message_at or webui_activity)
+
+
 def _indexed_row_for_session(session: Session, path: Path, webui_dir: Path) -> dict[str, Any]:
     signature = _file_signature(path)
     activity_signature = _webui_activity_signature(session.key, webui_dir)
     activity_updated_at = _webui_activity_updated_at(activity_signature)
     visible_message_at = _last_visible_message_at(session.messages)
+    title = _metadata_title(session.metadata)
+    preview = _preview_from_messages(session.messages)
     return {
         "key": session.key,
         "created_at": session.created_at.isoformat(),
@@ -570,8 +593,9 @@ def _indexed_row_for_session(session: Session, path: Path, webui_dir: Path) -> d
             visible_message_at,
             activity_updated_at,
         ),
-        "title": _metadata_title(session.metadata),
-        "preview": _preview_from_messages(session.messages),
+        "title": title,
+        "preview": preview,
+        _HAS_HISTORY_FIELD: _has_history(title, preview, visible_message_at, activity_updated_at),
         _MODEL_PRESET_FIELD: model_preset_from_metadata(session.metadata),
         "reasoning_effort": reasoning_effort_from_metadata(session.metadata),
         "recovery_state": recovery_state_from_metadata(session.metadata),
@@ -873,6 +897,7 @@ def _scan_session_row(
         metadata = data.get("metadata", {})
         activity_signature = _webui_activity_signature(key, webui_dir)
         activity_updated_at = _webui_activity_updated_at(activity_signature)
+        title = _metadata_title(metadata)
         return {
             "key": key,
             "created_at": created_at_s,
@@ -881,8 +906,14 @@ def _scan_session_row(
                 visible_message_at,
                 activity_updated_at,
             ),
-            "title": _metadata_title(metadata),
+            "title": title,
             "preview": preview or fallback_preview,
+            _HAS_HISTORY_FIELD: _has_history(
+                title,
+                preview or fallback_preview,
+                visible_message_at,
+                activity_updated_at,
+            ),
             _MODEL_PRESET_FIELD: model_preset_from_metadata(metadata),
             "reasoning_effort": reasoning_effort_from_metadata(metadata),
             "recovery_state": recovery_state_from_metadata(metadata),

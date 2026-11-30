@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "無法更新存取權限。請重新整理此聊天後再試一次。",
+      "fullSetupFailed": "無法開啟完整存取權限。請再試一次，或以 Sandbox 模式開始。",
       "confirmTitle": "要啟用完整存取嗎？",
       "confirmDescription": "Kohaku 可依據你的作業系統帳戶權限，在所選資料夾之外讀取和變更檔案及執行命令。Working in 目前的目錄和內容會保持不變。新聊天會以沙箱模式開始。",
       "enableFull": "啟用完整存取",

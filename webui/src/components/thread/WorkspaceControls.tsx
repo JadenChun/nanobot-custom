@@ -411,8 +411,8 @@ export function WorkspaceProjectPicker({
           </PopoverContent>
         </Popover>
         {!open && error ? (
-          <span role="alert" className="inline-flex min-w-0 items-center gap-1 text-[11.5px] font-medium text-destructive">
-            <span className="min-w-0 max-h-24 overflow-y-auto [overflow-wrap:anywhere]">{error}</span>
+          <span role="alert" className="inline-flex min-w-0 max-w-[min(20rem,45vw)] items-center gap-1 text-[11.5px] font-medium leading-snug text-destructive">
+            <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" title={error}>{error}</span>
             {onDismissError ? (
               <button
                 type="button"
@@ -581,9 +581,10 @@ export function WorkspacePermissionV2Control({
   persistentChat,
   isHero,
   draftFullAccess = false,
+  draftMode = "restricted",
   onModeChange,
   onRetryRestricted,
-  onRequestFullAccess,
+  onDraftModeChange,
 }: {
   enabled?: boolean;
   permissions: WorkspacePermissionProjection | null;
@@ -592,10 +593,13 @@ export function WorkspacePermissionV2Control({
   disabled?: boolean;
   persistentChat: boolean;
   isHero: boolean;
+  /** The new-chat composer can choose Full before the chat exists. */
   draftFullAccess?: boolean;
+  /** Mode the new chat will start in; applied when its first message is sent. */
+  draftMode?: WorkspaceAccessMode;
   onModeChange?: (mode: WorkspaceAccessMode) => void | Promise<void>;
   onRetryRestricted?: () => void | Promise<void>;
-  onRequestFullAccess?: () => void | Promise<void>;
+  onDraftModeChange?: (mode: WorkspaceAccessMode) => void;
 }) {
   const { t } = useTranslation();
   const mobile = isMobileRuntimeActive();
@@ -622,8 +626,9 @@ export function WorkspacePermissionV2Control({
     && permissions.state === "retiring";
   const draftRestricted = enabled && !permissions && !persistentChat && !loading && !error;
   const unavailable = !enabled || (!permissions && !draftRestricted) || error;
+  const draftSelection = !persistentChat && draftFullAccess && !permissions;
   const isFull = !unavailable && !isRetiring
-    ? (optimisticMode ?? permissions?.mode) === "full"
+    ? (optimisticMode ?? permissions?.mode ?? (draftSelection ? draftMode : undefined)) === "full"
     : permissions?.mode === "full";
   const busy = loading || pending || disabled;
   const triggerDisabled = loading || disabled;
@@ -705,17 +710,9 @@ export function WorkspacePermissionV2Control({
   const selectFullAccess = () => {
     if (!fullAvailable || busy) return;
     if (!persistentChat) {
-      if (onRequestFullAccess) {
-        setOptimisticMode("full");
-        setPending(true);
-        setActionFailed(false);
-        void Promise.resolve(onRequestFullAccess())
-          .catch(() => setActionFailed(true))
-          .finally(() => {
-            setOptimisticMode(null);
-            setPending(false);
-          });
-      }
+      // Like the model picker, this only records how the new chat will start.
+      // Nothing is created until the first message is sent.
+      onDraftModeChange?.("full");
       return;
     }
     void changeMode("full");
@@ -808,7 +805,9 @@ export function WorkspacePermissionV2Control({
                 selected={!isFull && (permissions?.mode === "restricted" || draftRestricted)}
                 disabled={busy}
                 onSelect={() => {
-                  if (isFull) void changeMode("restricted");
+                  if (!isFull) return;
+                  if (draftSelection) onDraftModeChange?.("restricted");
+                  else void changeMode("restricted");
                 }}
               />
               <AccessMenuItem

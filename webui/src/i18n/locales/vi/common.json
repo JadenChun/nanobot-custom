@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "Không thể cập nhật quyền truy cập. Hãy làm mới cuộc trò chuyện này trước khi thử lại.",
+      "fullSetupFailed": "Không thể bật quyền truy cập đầy đủ. Hãy thử lại hoặc bắt đầu trong Sandbox.",
       "confirmTitle": "Bật quyền truy cập đầy đủ?",
       "confirmDescription": "Kohaku có thể đọc, thay đổi tệp và chạy lệnh bên ngoài thư mục đã chọn theo quyền tài khoản hệ điều hành của bạn. Thư mục và ngữ cảnh Working in hiện tại vẫn được giữ nguyên. Cuộc trò chuyện mới bắt đầu ở chế độ Sandbox.",
       "enableFull": "Bật quyền truy cập đầy đủ",

@@ -1712,6 +1712,7 @@
     },
     "permissionV2": {
       "actionFailed": "Akses tidak dapat diperbarui. Segarkan chat ini sebelum mencoba lagi.",
+      "fullSetupFailed": "Akses penuh tidak dapat diaktifkan. Coba lagi, atau mulai di Sandbox.",
       "confirmTitle": "Aktifkan Akses penuh?",
       "confirmDescription": "Kohaku dapat membaca dan mengubah file serta menjalankan perintah di luar folder yang dipilih sesuai izin akun sistem operasi Anda. Direktori kerja dan konteks tetap saat ini. Chat baru dimulai dalam mode Sandbox.",
       "enableFull": "Aktifkan Akses penuh",

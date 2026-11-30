@@ -7,6 +7,7 @@ import { preloadMarkdownText } from "@/components/MarkdownText";
 import { ThreadCameraController } from "@/components/thread/thread-camera";
 import { ThreadShell } from "@/components/thread/ThreadShell";
 import i18n from "@/i18n";
+import { FullAccessSetupError } from "@/lib/api";
 import { CLI_APPS_CHANGED_EVENT } from "@/lib/cli-app-events";
 import type {
   CanonicalRunSnapshot,
@@ -2709,81 +2710,109 @@ describe("ThreadShell", () => {
     });
   });
 
-  it("keeps a pending Full draft bound to the chat created for it", async () => {
-    const user = (await import("@testing-library/user-event")).default.setup();
-    const client = makeClient();
-    let resolveCreate!: (id: string) => void;
-    const onCreateChat = vi.fn(() => new Promise<string>((resolve) => {
-      resolveCreate = resolve;
-    }));
+  function fullDraftShell(
+    client: ReturnType<typeof makeClient>,
+    onCreateChat: NonNullable<Parameters<typeof ThreadShell>[0]["onCreateChat"]>,
+    current: ReturnType<typeof session> | null = null,
+  ) {
     const workspaces = legacyRecoveryWorkspaces();
     workspaces.controls.permission_v2 = true;
-    const view = (current: ReturnType<typeof session> | null) => wrap(client, (
-      <ThreadShell
-        session={current}
-        title={current ? "Existing chat" : "nanobot"}
-        onToggleSidebar={() => {}}
-        onCreateChat={onCreateChat}
-        workspaceScope={workspaces.default_scope}
-        workspaceControls={workspaces.controls}
-        workspaces={workspaces}
-      />
-    ));
-    const { rerender } = render(view(null));
-    const draft = "private draft for the new Full chat";
-    await user.type(screen.getByLabelText("Message input"), draft);
+    return {
+      workspaces,
+      element: wrap(client, (
+        <ThreadShell
+          session={current}
+          title={current ? "New chat" : "nanobot"}
+          onToggleSidebar={() => {}}
+          onCreateChat={onCreateChat}
+          workspaceScope={workspaces.default_scope}
+          workspaceControls={workspaces.controls}
+          workspaces={workspaces}
+        />
+      )),
+    };
+  }
+
+  it("switches a new chat to Full without creating it until the first send", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockResolvedValue("new-full-chat");
+    const { workspaces, element } = fullDraftShell(client, onCreateChat);
+    const { rerender } = render(element);
+
     await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
     await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    expect(screen.getByRole("button", { name: "Workspace access mode: Full access" })).toBeInTheDocument();
+    expect(onCreateChat).not.toHaveBeenCalled();
+
+    // Switching back is just as local.
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Full access" }));
+    await user.click(screen.getByRole("menuitem", { name: /Sandbox/ }));
+    expect(screen.getByRole("button", { name: "Workspace access mode: Sandbox" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
+    await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    expect(onCreateChat).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "start in Full" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
     await waitFor(() => expect(onCreateChat).toHaveBeenCalledWith(
-      workspaces.default_scope, draft, null, { fullAccess: true },
+      workspaces.default_scope, "start in Full", null, { fullAccess: true },
     ));
-
-    await act(async () => { rerender(view(session("existing-chat"))); });
-    const existingChatDraft = (screen.getByLabelText("Message input") as HTMLTextAreaElement).value;
-    expect(existingChatDraft).toBe("");
-
-    await act(async () => { resolveCreate("new-full-chat"); });
-    await act(async () => { rerender(view(session("new-full-chat"))); });
-    const createdChatInput = screen.getByLabelText("Message input") as HTMLTextAreaElement;
-    expect(createdChatInput.value).toBe(draft);
-    expect(client.sendMessage).not.toHaveBeenCalled();
-
-    fireEvent.change(createdChatInput, { target: { value: "edited after handoff" } });
-    await act(async () => { rerender(view(session("new-full-chat"))); });
-    expect((screen.getByLabelText("Message input") as HTMLTextAreaElement).value)
-      .toBe("edited after handoff");
+    await act(async () => {
+      rerender(fullDraftShell(client, onCreateChat, session("new-full-chat")).element);
+    });
+    await waitFor(() => expectSendMessageWithTurn(client, "new-full-chat", "start in Full"));
   });
 
-  it("keeps the landing draft when Full chat creation fails", async () => {
+  it("starts a new chat in Sandbox by default", async () => {
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockResolvedValue("new-chat");
+    render(fullDraftShell(client, onCreateChat).element);
+
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+    expect(onCreateChat.mock.calls[0]).toHaveLength(3);
+  });
+
+  it("keeps the message when Full cannot be applied at first send", async () => {
     const user = (await import("@testing-library/user-event")).default.setup();
     const client = makeClient();
     const onCreateChat = vi.fn().mockRejectedValue(new Error("creation failed"));
-    const workspaces = legacyRecoveryWorkspaces();
-    workspaces.controls.permission_v2 = true;
-    const view = (current: ReturnType<typeof session> | null) => wrap(client, (
-      <ThreadShell
-        session={current}
-        title={current ? "Existing chat" : "nanobot"}
-        onToggleSidebar={() => {}}
-        onCreateChat={onCreateChat}
-        workspaceScope={workspaces.default_scope}
-        workspaceControls={workspaces.controls}
-        workspaces={workspaces}
-      />
-    ));
-    const { rerender } = render(view(null));
-    const draft = "keep this landing draft";
-    await user.type(screen.getByLabelText("Message input"), draft);
+    render(fullDraftShell(client, onCreateChat).element);
+
     await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
     await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "keep me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Access could not be updated");
-    expect((screen.getByLabelText("Message input") as HTMLTextAreaElement).value).toBe(draft);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Full access could not be turned on");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect((screen.getByLabelText("Message input") as HTMLTextAreaElement).value).toBe("keep me");
     expect(client.sendMessage).not.toHaveBeenCalled();
 
-    await act(async () => { rerender(view(session("existing-chat"))); });
-    expect((screen.getByLabelText("Message input") as HTMLTextAreaElement).value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("explains why Full could not be enabled for a new chat", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockRejectedValue(
+      new FullAccessSetupError("supervisor_unavailable"),
+    );
+    render(fullDraftShell(client, onCreateChat).element);
+
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
+    await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Full access is unavailable because Kohaku cannot supervise commands safely.",
+    );
   });
 
   it("binds a pending landing message to the chat created for it", async () => {
