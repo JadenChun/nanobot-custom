@@ -16,6 +16,15 @@ def test_universal_tool_contract_is_bounded():
     assert "apply_patch" not in content
 
 
+def test_tool_contract_routes_auth_walls_to_browser_tools():
+    content = (pkg_files("kohaku") / "templates" / "agent" / "tool_contract.md").read_text(
+        encoding="utf-8",
+    )
+    assert "sign-in wall" in content
+    assert "tool_search" in content
+    assert "instruction files" in content
+
+
 def test_workspace_and_delivery_sections_follow_available_tools(tmp_path):
     builder = ContextBuilder(tmp_path)
     names = frozenset({

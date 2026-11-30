@@ -111,9 +111,60 @@ async def test_no_session_config_keeps_plain_command(monkeypatch):
 
     assert payload["command"] == [
         "npx", "--yes", "agent-browser", "--session", "nanobot-isolated-default",
-        "--pin-tab", "snapshot",
+        "snapshot",
     ]
     assert payload["browser_session"]["attached"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pin_tab", [True, False])
+async def test_isolated_session_omits_cdp_only_pin_tab_flags(monkeypatch, pin_tab):
+    process = _process()
+    _prepare(monkeypatch, process)
+    tool = AgentBrowserTool(pin_tab=pin_tab)
+
+    payload = json.loads(await tool.execute(["snapshot"]))
+
+    assert "--pin-tab" not in payload["command"]
+    assert "--no-pin-tab" not in payload["command"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_flag_failure_reports_outdated_cli_hint(monkeypatch):
+    process = AsyncMock(
+        return_value=SimpleNamespace(
+            timed_out=False,
+            stdout=b"",
+            stderr=b"Unknown command: --pin-tab\n",
+            returncode=1,
+        )
+    )
+    _prepare(monkeypatch, process)
+    tool = AgentBrowserTool(cdp_url="http://127.0.0.1:9222")
+    monkeypatch.setattr(tool, "_cdp_ready", AsyncMock(return_value=True))
+
+    payload = json.loads(await tool.execute(["snapshot"]))
+
+    assert "'--pin-tab'" in payload["hint"]
+    assert "npm i -g agent-browser@latest" in payload["hint"]
+
+
+@pytest.mark.asyncio
+async def test_ordinary_failure_has_no_outdated_cli_hint(monkeypatch):
+    process = AsyncMock(
+        return_value=SimpleNamespace(
+            timed_out=False,
+            stdout=b"",
+            stderr=b"Element not found\n",
+            returncode=1,
+        )
+    )
+    _prepare(monkeypatch, process)
+    tool = AgentBrowserTool()
+
+    payload = json.loads(await tool.execute(["click", "@e1"]))
+
+    assert "hint" not in payload
 
 
 @pytest.mark.asyncio

@@ -325,6 +325,26 @@ def _reports_stale_pinned_tab(stdout: str, stderr: str) -> bool:
     return "tab_gone" in stdout.lower() or "tab_gone" in stderr.lower()
 
 
+_UNKNOWN_FLAG_PATTERN = re.compile(
+    r"unknown (?:command|flag|option|argument)s?[:\s]+['\"`]?(--?[A-Za-z][\w-]*)",
+    re.IGNORECASE,
+)
+
+
+def _outdated_cli_hint(stdout: str, stderr: str) -> str | None:
+    """Explain an unknown-flag failure, which usually means a stale CLI install."""
+
+    match = _UNKNOWN_FLAG_PATTERN.search(stderr) or _UNKNOWN_FLAG_PATTERN.search(stdout)
+    if match is None:
+        return None
+    return (
+        f"The installed agent-browser CLI rejected '{match.group(1)}'. If that flag is "
+        "listed in ['--help'], the CLI is likely outdated (npx reuses a stale global "
+        "install): ask the user to run `npm i -g agent-browser@latest`, or fall back to "
+        "another browser tool (for example desktop_use, if available) instead of giving up."
+    )
+
+
 def classify_browser_action(args: object) -> str:
     """Classify agent-browser args for a later policy layer.
 
@@ -556,7 +576,10 @@ class AgentBrowserTool(Tool):
             session = f"nanobot-isolated-{self.session}" if self.session else "nanobot-isolated"
         if session:
             flags.extend(["--session", session])
-        flags.append("--pin-tab" if self.pin_tab else "--no-pin-tab")
+        if attached:
+            # Tab pinning is a CDP-only option; an isolated session owns its
+            # browser, and older CLIs reject the flag outright.
+            flags.append("--pin-tab" if self.pin_tab else "--no-pin-tab")
         return flags
 
     @property
@@ -752,23 +775,25 @@ class AgentBrowserTool(Tool):
         if stderr_truncated:
             stderr_text = stderr_text[: self.max_output_chars]
 
-        payload_text = json.dumps(
-            {
-                "command": command,
-                "cwd": cwd,
-                "exitCode": result.returncode,
-                "stdout": stdout_text,
-                "stderr": stderr_text,
-                "stdoutTruncated": stdout_truncated,
-                "stderrTruncated": stderr_truncated,
-                "action_class": classify_browser_action(args),
-                "browser_session": {
-                    "attached": attached,
-                    "cdp_url": self.cdp_url or None,
-                },
+        payload: dict[str, Any] = {
+            "command": command,
+            "cwd": cwd,
+            "exitCode": result.returncode,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+            "stdoutTruncated": stdout_truncated,
+            "stderrTruncated": stderr_truncated,
+            "action_class": classify_browser_action(args),
+            "browser_session": {
+                "attached": attached,
+                "cdp_url": self.cdp_url or None,
             },
-            ensure_ascii=False,
-        )
+        }
+        if result.returncode != 0:
+            hint = _outdated_cli_hint(stdout_text, stderr_text)
+            if hint is not None:
+                payload["hint"] = hint
+        payload_text = json.dumps(payload, ensure_ascii=False)
         if result.returncode == 0 and _is_screenshot_invocation(args):
             screenshot_path = _extract_screenshot_path(stdout_text, cwd)
             grants = (
