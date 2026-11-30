@@ -151,6 +151,36 @@ describe("Settings system domains", () => {
     expect(await screen.findByRole("heading", { name: "Daily summary" })).toBeInTheDocument();
   });
 
+  it("shows the last reply so a non-matching result is visible", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") return jsonResponse(settingsPayload());
+      if (url === "/api/webui/automations") {
+        return jsonResponse({
+          jobs: [{
+            id: "job-reply",
+            name: "App rotation",
+            enabled: true,
+            schedule: { kind: "every", every_ms: 60_000 },
+            payload: { message: "Rotate apps" },
+            state: { last_status: "ok", last_result: "ROTATION_UNCERTAIN" },
+          }],
+        });
+      }
+      return jsonResponse({});
+    }));
+
+    renderSettingsView({
+      initialSection: "automations",
+      initialSettings: settingsPayload(),
+      showSidebar: false,
+    });
+
+    expect(await screen.findByRole("heading", { name: "App rotation" })).toBeInTheDocument();
+    expect(screen.getByText("Last reply")).toBeInTheDocument();
+    expect(screen.getByText("ROTATION_UNCERTAIN")).toBeInTheDocument();
+  });
+
   it.each([true, false, undefined])("gates Run now on the server capability %s", async (supported) => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

@@ -820,7 +820,8 @@
         "next": "Next",
         "origin": "Linked chat",
         "created": "Created",
-        "updated": "Updated"
+        "updated": "Updated",
+        "lastReply": "Last reply"
       },
       "runNow": "Run now",
       "pause": "Pause",

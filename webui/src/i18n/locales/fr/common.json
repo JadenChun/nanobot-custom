@@ -820,7 +820,8 @@
         "next": "Prochaine",
         "origin": "Discussion liée",
         "created": "Créée",
-        "updated": "Modifiée"
+        "updated": "Modifiée",
+        "lastReply": "Dernière réponse"
       },
       "runNow": "Exécuter maintenant",
       "pause": "Mettre en pause",

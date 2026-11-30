@@ -118,6 +118,7 @@ def test_normal_gateway_runs_due_and_manual_jobs(tmp_path, monkeypatch, mode):
         assert graphs[0].status()["enabled"] is True
         view = graphs[0].service.job_runtime_status(graphs[0].service.get_job(job.id))
         assert view.state.last_status == "ok"
+        assert view.last_result == "local verified result"
         assert view.state.next_run_at_ms is not None
         assert view.delivery_status == "delivered"
         assert view.pending is False

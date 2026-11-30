@@ -820,7 +820,8 @@
         "next": "Berikutnya",
         "origin": "Chat tertaut",
         "created": "Dibuat",
-        "updated": "Diperbarui"
+        "updated": "Diperbarui",
+        "lastReply": "Balasan terakhir"
       },
       "runNow": "Jalankan sekarang",
       "pause": "Jeda",

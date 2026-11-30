@@ -1141,6 +1141,7 @@ class CronService:
         to: str | None | EllipsisType = ...,
         delete_after_run: bool | None = None,
         model_preset: str | None | EllipsisType = ...,
+        verifiers: list[CronVerifier] | None | EllipsisType = ...,
         job_instance_id: str | None = None,
         definition_revision: str | None = None,
         expected_job_instance_id: str | None = None,
@@ -1189,6 +1190,12 @@ class CronService:
             payload["to"] = to
         if delete_after_run is not None:
             changed["deleteAfterRun"] = delete_after_run
+        if verifiers is not ...:
+            # An empty list or None removes the checks; stored payloads omit empty lists.
+            if verifiers:
+                payload["verifiers"] = [verifier.to_store_dict() for verifier in verifiers]
+            else:
+                payload.pop("verifiers", None)
         result = self._commit_definition_update(current, changed)
         if result != current:
             logger.info("Cron: updated definition '{}' ({})", result.definition["name"], job_id)

@@ -30,6 +30,8 @@ from kohaku.cron.service import CronService
 from kohaku.cron.types import CRON_MODEL_PRESET_UNAVAILABLE, CronPayload, cron_thread_id
 from kohaku.session.manager import SessionManager
 
+_BLOCKED_RESULT_CHARS = 2000
+
 
 class CronCompositionPreflightError(ValueError):
     """Frozen work is outside the deliberately narrow P3 composition."""
@@ -170,11 +172,14 @@ async def compose_claimed_text_occurrence(
             blocked_reason = "quota_retry_scheduled"
 
         if blocked_reason is not None and turn.status not in {RunStatus.APPROVAL_REQUIRED, RunStatus.POLICY_BLOCKED}:
+            # Keep the reply so a failed check or tool error shows what the agent said.
+            reply = turn.content[:_BLOCKED_RESULT_CHARS] if isinstance(turn.content, str) else ""
             projection = service.complete_occurrence(
                 claim, {"status": "error", "run_status": turn.status.value,
                         "error": blocked_reason,
                         "runtime_metadata": runtime_metadata,
-                        "delivery": {"version": 1, "deliver": False, "messages": []}},
+                        "delivery": {"version": 1, "deliver": False, "messages": []},
+                        **({"result": reply} if reply.strip() else {})},
                 run_id=claim.run_id, fence=fence,
             )
             outbox = None

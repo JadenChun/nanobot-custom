@@ -510,6 +510,14 @@ function AutomationDetailPanel({
               {job.state.last_error}
             </div>
           ) : null}
+          {job.state.last_result ? (
+            <AutomationDetail
+              label={tx("settings.automations.labels.lastReply", "Last reply")}
+              title={job.state.last_result}
+            >
+              <span className="whitespace-pre-wrap break-words">{job.state.last_result}</span>
+            </AutomationDetail>
+          ) : null}
           {job.execution?.unavailable_reason ? (
             <p role="status" className="text-[12px] leading-5 text-muted-foreground">
               {job.execution.unavailable_reason}

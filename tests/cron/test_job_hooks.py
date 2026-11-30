@@ -55,6 +55,9 @@ async def test_failed_verification_blocks_client_and_alerts_only_owner(tmp_path)
     service, claim, agent, sender, calls, hooks = _setup(tmp_path, verified=False, alert=True)
     result = await compose_claimed_text_occurrence(service, agent, claim, sender, job_hooks=hooks)
     assert result.completion.status == "error" and result.outbox is None
+    # The reply is kept for the automation page but never delivered to the client.
+    assert result.completion.completion["result"] == "Exact client text"
+    assert result.completion.completion["error"] == "verifier_did_not_pass"
     assert [target for target, _ in calls] == ["owner"]
     assert result.hooks.ack_status == "blocked" and result.hooks.owner_alert.state == "succeeded"
     assert (tmp_path / "ack.txt").read_text().startswith("blocked|")

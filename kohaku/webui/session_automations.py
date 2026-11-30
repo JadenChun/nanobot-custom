@@ -220,6 +220,7 @@ def _serialize_job(
         {
             "last_run_at_ms": state.last_run_at_ms,
             "last_error": state.last_error,
+            "last_result": runtime.last_result,
             "run_history": [
                 {
                     "run_at_ms": record.run_at_ms,

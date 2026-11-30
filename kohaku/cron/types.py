@@ -341,6 +341,8 @@ class CronRuntimeStatus:
     state: CronJobState = field(default_factory=CronJobState)
     pending: bool = False
     delivery_status: str | None = None
+    # Reply text of the latest completed run, when that run recorded one.
+    last_result: str | None = None
 
 
 @dataclass

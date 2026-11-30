@@ -25,6 +25,9 @@ from kohaku.cron.types import CronJob, CronJobState, CronRuntimeStatus, cron_thr
 from kohaku.runtime_errors import RuntimeOwnedWorkError
 from kohaku.session.manager import SessionManager
 
+# The automation page shows the latest reply; it need not carry a whole transcript.
+_LAST_RESULT_CHARS = 2000
+
 
 def validate_gateway_job(job: CronJob) -> None:
     """Reject unsupported contracts before any computation or delivery."""
@@ -126,9 +129,11 @@ class GatewayCron:
             state.last_status = status
         error = completion.get("error")
         state.last_error = error if isinstance(error, str) else None
+        result = completion.get("result")
+        last_result = result[:_LAST_RESULT_CHARS] if isinstance(result, str) and result.strip() else None
         receipt = next((item for item in self.service.list_deliveries()
                         if item.occurrence_id == latest.occurrence_id), None)
-        return CronRuntimeStatus(state, pending, receipt.status if receipt else None)
+        return CronRuntimeStatus(state, pending, receipt.status if receipt else None, last_result)
 
     def _import_retry_budget(self) -> None:
         quota = self.runtime.quota_recovery

@@ -820,7 +820,8 @@
         "next": "다음",
         "origin": "연결된 채팅",
         "created": "생성",
-        "updated": "업데이트"
+        "updated": "업데이트",
+        "lastReply": "마지막 응답"
       },
       "runNow": "지금 실행",
       "pause": "일시 중지",

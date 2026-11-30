@@ -137,6 +137,33 @@ def test_definition_management_retains_contract_and_detaches_mutable_inputs(tmp_
     assert job.payload.verifiers == [verifier]
 
 
+def test_update_adds_and_removes_verifiers_on_an_existing_job(tmp_path: Path):
+    service = CronService(tmp_path / "cron" / "jobs.json")
+    job = service.add_job("rotation", CronSchedule(kind="every", every_ms=60000), "rotate")
+    verifier = CronVerifier("reply", ("/bin/sh", "-c", "exit 0", "{response_file}"), timeout=10)
+
+    added = service.update_job(
+        job.id, verifiers=[verifier],
+        job_instance_id=job.job_instance_id, definition_revision=job.definition_revision,
+    )
+    assert not isinstance(added, str)
+    assert added.payload.verifiers == [verifier]
+    assert added.payload.message == "rotate" and added.definition_revision != job.definition_revision
+    renamed = service.update_job(
+        job.id, name="renamed",
+        job_instance_id=added.job_instance_id, definition_revision=added.definition_revision,
+    )
+    assert not isinstance(renamed, str) and renamed.payload.verifiers == [verifier]
+
+    removed = service.update_job(
+        job.id, verifiers=[],
+        job_instance_id=renamed.job_instance_id, definition_revision=renamed.definition_revision,
+    )
+    assert not isinstance(removed, str) and removed.payload.verifiers == []
+    definitions = CronDefinitionStore(service.action_store).replay().candidate.definitions
+    assert "verifiers" not in definitions[0].definition["payload"]
+
+
 def test_ambiguous_contract_aliases_do_not_retire_source(tmp_path: Path):
     job = _job()
     job["payload"].update(planningMode="on", planning_mode="off")

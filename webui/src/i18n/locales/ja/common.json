@@ -820,7 +820,8 @@
         "next": "次回",
         "origin": "関連チャット",
         "created": "作成",
-        "updated": "更新"
+        "updated": "更新",
+        "lastReply": "最後の返信"
       },
       "runNow": "今すぐ実行",
       "pause": "一時停止",

@@ -391,6 +391,8 @@ export interface SessionAutomationJob {
     last_run_at_ms?: number | null;
     last_status?: "ok" | "error" | "skipped" | string | null;
     last_error?: string | null;
+    /** Reply text of the latest completed cron run, when it recorded one. */
+    last_result?: string | null;
     pending?: boolean;
     run_history?: Array<{
       run_at_ms: number;

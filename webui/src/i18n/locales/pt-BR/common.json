@@ -820,7 +820,8 @@
         "next": "Próxima",
         "origin": "Conversa vinculada",
         "created": "Criada",
-        "updated": "Atualizada"
+        "updated": "Atualizada",
+        "lastReply": "Última resposta"
       },
       "runNow": "Executar agora",
       "pause": "Pausar",

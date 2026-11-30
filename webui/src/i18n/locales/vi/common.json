@@ -820,7 +820,8 @@
         "next": "Tiếp theo",
         "origin": "Cuộc trò chuyện liên kết",
         "created": "Đã tạo",
-        "updated": "Đã cập nhật"
+        "updated": "Đã cập nhật",
+        "lastReply": "Phản hồi gần nhất"
       },
       "runNow": "Chạy ngay",
       "pause": "Tạm dừng",

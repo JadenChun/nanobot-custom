@@ -820,7 +820,8 @@
         "next": "下次",
         "origin": "关联会话",
         "created": "创建于",
-        "updated": "更新于"
+        "updated": "更新于",
+        "lastReply": "最近回复"
       },
       "runNow": "立即运行",
       "pause": "暂停",
