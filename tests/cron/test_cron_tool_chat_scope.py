@@ -114,7 +114,7 @@ async def test_chat_cannot_see_or_remove_another_chats_job(tmp_path) -> None:
     assert await _remove(tool, "admin", job_b) == f"Job {job_b} not found"
 
     # 2.9 No other model-facing mutation exists on this tool surface.
-    assert tool.parameters["properties"]["action"]["enum"] == ["add", "list", "remove"]
+    assert tool.parameters["properties"]["action"]["enum"] == ["add", "list", "remove", "run"]
 
 
 def _ids(listing: str) -> list[str]:
@@ -152,3 +152,58 @@ async def test_single_owner_local_path_keeps_explicit_global_management(tmp_path
     # No admitted request means a local single-owner process, not a chat.
     listing = tool._list_jobs()
     assert job_a in listing and job_b in listing
+
+
+@pytest.mark.asyncio
+async def test_legacy_fresh_telegram_job_visible_and_runnable_by_origin_chat_only(tmp_path) -> None:
+    from kohaku.agent.turn import DeliveryTarget, TurnRequest, TurnSource
+    from kohaku.cron.gateway import validate_gateway_job
+    from kohaku.cron.types import CronSchedule
+
+    service = CronService(tmp_path / "cron" / "jobs.json")
+    submitted: list[str] = []
+    service.configure_gateway_execution(
+        validate_gateway_job,
+        lambda: {"enabled": True},
+        manual_run=lambda job, _req: (submitted.append(job.id) or True),
+    )
+    job = service.add_job(
+        name="STAGING TikTok sync",
+        schedule=CronSchedule(kind="cron", expr="20 5 * * *", tz="Asia/Kuala_Lumpur"),
+        message="Run TikTok sync",
+        deliver=False,
+        channel="telegram",
+        to="6344587670",
+    )
+    tool = CronTool(service)
+
+    owner_turn = TurnContext(run_id="owner-run", session_key="telegram:6344587670")
+    other_turn = TurnContext(run_id="other-run", session_key="telegram:9999999999")
+    cron_turn = TurnContext(
+        run_id="cron-run",
+        session_key=f"cron:{job.id}",
+        request=TurnRequest(
+            content="Run TikTok sync",
+            session_key=f"cron:{job.id}",
+            source=TurnSource.CRON,
+            route=DeliveryTarget(channel="telegram", chat_id="6344587670"),
+        ),
+    )
+
+    assert job.id in (await tool.execute_with_context(owner_turn, action="list")).content
+    assert job.id not in (await tool.execute_with_context(other_turn, action="list")).content
+
+    # Another chat gets anti-oracle "not found" and never triggers execution.
+    denied = await tool.execute_with_context(other_turn, action="run", job_id=job.id)
+    assert denied.content == f"Job {job.id} not found"
+    assert submitted == []
+
+    # Recursive run inside a cron turn is rejected.
+    recursive = await tool.execute_with_context(cron_turn, action="run", job_id=job.id)
+    assert "cannot trigger cron jobs from within a cron job execution" in recursive.content
+    assert submitted == []
+
+    # Owner Telegram chat can trigger its own legacy_fresh job.
+    triggered = await tool.execute_with_context(owner_turn, action="run", job_id=job.id)
+    assert f"Triggered job 'STAGING TikTok sync' (id: {job.id})" in triggered.content
+    assert submitted == [job.id]

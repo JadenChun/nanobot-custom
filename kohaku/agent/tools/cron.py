@@ -67,7 +67,7 @@ _ADDITIONAL_DESTINATION = ObjectSchema(
 )
 
 _CRON_PARAMETERS = tool_parameters_schema(
-    action=StringSchema("Action to perform", enum=["add", "list", "remove"]),
+    action=StringSchema("Action to perform", enum=["add", "list", "remove", "run"]),
     name=StringSchema(
         "Optional short human-readable label for the job "
         "(e.g., 'weather-monitor', 'daily-standup'). Defaults to first 30 chars of message."
@@ -75,7 +75,7 @@ _CRON_PARAMETERS = tool_parameters_schema(
     message=StringSchema(
         "REQUIRED when action='add'. Instruction for the agent to execute when the job triggers "
         "(e.g., 'Send a reminder to WeChat: xxx' or 'Check system status and report'). "
-        "Not used for action='list' or action='remove'."
+        "Not used for action='list', action='remove', or action='run'."
     ),
     every_seconds=IntegerSchema(description="Interval in seconds (for recurring tasks)"),
     cron_expr=StringSchema("Cron expression like '0 9 * * *' (for scheduled tasks)"),
@@ -95,11 +95,13 @@ _CRON_PARAMETERS = tool_parameters_schema(
         ),
         max_items=_MAX_DESTINATIONS,
     ),
-    job_id=StringSchema("REQUIRED when action='remove'. Job ID to remove (obtain via action='list')."),
+    job_id=StringSchema(
+        "REQUIRED when action='remove' or action='run'. Job ID to remove or trigger (obtain via action='list')."
+    ),
     required=["action"],
     description=(
         "Action-specific parameters: add requires a non-empty message plus one schedule "
-        "(every_seconds, cron_expr, or at); remove requires job_id; list only needs action. "
+        "(every_seconds, cron_expr, or at); remove and run require job_id; list only needs action. "
         "Per-action requirements are enforced at runtime (see field descriptions) so the "
         "top-level schema stays compatible with providers (e.g. OpenAI Codex/Responses) that "
         "reject oneOf/anyOf/allOf/enum/not at the root of function parameters."
@@ -299,7 +301,7 @@ class CronTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Schedule reminders and recurring tasks. Actions: add, list, remove. "
+            "Schedule reminders and recurring tasks. Actions: add, list, remove, run. "
             f"If tz is omitted, cron expressions and naive ISO times default to {self._default_timezone}."
         )
 
@@ -308,8 +310,8 @@ class CronTool(Tool):
         action = params.get("action")
         if action == "add" and not str(params.get("message") or "").strip():
             errors.append("message is required when action='add'")
-        if action == "remove" and not str(params.get("job_id") or "").strip():
-            errors.append("job_id is required when action='remove'")
+        if action in {"remove", "run"} and not str(params.get("job_id") or "").strip():
+            errors.append(f"job_id is required when action='{action}'")
         additional = params.get("additional_destinations")
         if isinstance(additional, list):
             for index, item in enumerate(cast(list[object], additional)):
@@ -364,6 +366,10 @@ class CronTool(Tool):
             return self._list_jobs(scope=self._request_scope())
         elif action == "remove":
             return self._remove_job(job_id, scope=self._request_scope())
+        elif action == "run":
+            if self._in_cron_context.get():
+                return ToolResult.error("Error: cannot trigger cron jobs from within a cron job execution")
+            return await self._run_job(job_id, scope=self._request_scope())
         return f"Unknown action: {action}"
 
     async def execute_with_context(self, context: TurnContext, **kwargs: Any) -> ToolOutcome:
@@ -401,6 +407,19 @@ class CronTool(Tool):
         if action == "remove":
             return ToolOutcome(
                 content=self._remove_job(kwargs.get("job_id"), scope=self._turn_scope(context))
+            )
+        if action == "run":
+            request = context.request
+            if self._in_cron_context.get() or (
+                request is not None and request.source is TurnSource.CRON
+            ):
+                return ToolOutcome(
+                    content=ToolResult.error(
+                        "Error: cannot trigger cron jobs from within a cron job execution"
+                    )
+                )
+            return ToolOutcome(
+                content=await self._run_job(kwargs.get("job_id"), scope=self._turn_scope(context))
             )
         return ToolOutcome(content=f"Unknown action: {action}")
 
@@ -603,3 +622,27 @@ class CronTool(Tool):
                 "This is a protected system-managed cron job."
             )
         return f"Job {job_id} not found"
+
+    async def _run_job(
+        self, job_id: str | None, *, scope: tuple[str | None, bool] | None = None
+    ) -> str:
+        if not job_id:
+            return ToolResult.error("Error: job_id is required for run")
+        session_key, scoped = scope if scope is not None else self._request_scope()
+        job = self._cron.get_job(job_id)
+        if job is None:
+            return f"Job {job_id} not found"
+        if scoped and not self._cron.may_manage_job(job, session_key or ""):
+            return f"Job {job_id} not found"
+        try:
+            started = await self._cron.run_job(job_id)
+        except ValueError as exc:
+            return ToolResult.error(f"Error: could not run job {job_id}: {exc}")
+        if started:
+            return f"Triggered job '{job.name}' (id: {job.id}) to run now."
+        diagnostic = self._cron.admission_diagnostic(job)
+        if diagnostic:
+            return ToolResult.error(f"Error: could not run job {job_id}: {diagnostic}")
+        return ToolResult.error(
+            f"Error: could not run job {job_id}: cron runtime is not active"
+        )

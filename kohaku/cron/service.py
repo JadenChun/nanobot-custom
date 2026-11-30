@@ -879,7 +879,20 @@ class CronService:
         if self.is_admin_session(session_key):
             return True
         creator = job.payload.session_key
-        return bool(creator) and creator == session_key
+        if creator and creator == session_key:
+            return True
+        if job.payload.execution_mode == "legacy_fresh":
+            origin_channel = job.payload.origin_channel
+            origin_chat_id = job.payload.origin_chat_id
+            if origin_channel and origin_chat_id:
+                thread_id = (
+                    job.payload.channel_meta.get("message_thread_id")
+                    or job.payload.origin_metadata.get("message_thread_id")
+                )
+                if origin_channel == "telegram" and type(thread_id) is int:
+                    return session_key == f"telegram:{origin_chat_id}:topic:{thread_id}"
+                return session_key == f"{origin_channel}:{origin_chat_id}"
+        return False
 
     def list_jobs_for_session(self, session_key: str) -> list[CronJob]:
         """List only the jobs one chat/session creator may manage.
