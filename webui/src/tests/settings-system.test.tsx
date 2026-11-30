@@ -181,6 +181,37 @@ describe("Settings system domains", () => {
     expect(screen.getByText("ROTATION_UNCERTAIN")).toBeInTheDocument();
   });
 
+  it("labels the state action and hides Run now while an automation is paused", async () => {
+    const job = (id: string, name: string, enabled: boolean) => ({
+      id, name, enabled,
+      schedule: { kind: "every", every_ms: 60_000 },
+      payload: { message: "Check work" },
+      state: {},
+      origin: { channel: "telegram", chat_id: "42" },
+      execution: { manual_run_supported: true, unavailable_reason: null },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") return jsonResponse(settingsPayload());
+      if (url === "/api/webui/automations") {
+        return jsonResponse({ jobs: [job("on", "Active job", true), job("off", "Paused job", false)] });
+      }
+      return jsonResponse({});
+    }));
+    renderSettingsView({ initialSection: "automations", initialSettings: settingsPayload(), showSidebar: false });
+
+    expect(await screen.findByRole("heading", { name: "Active job" })).toBeInTheDocument();
+    const run = screen.getByRole("button", { name: "Run now" });
+    expect(run).toBeEnabled();
+    expect(run).toHaveTextContent("Run now");
+    expect(screen.getByRole("button", { name: "Pause" })).toHaveTextContent("Pause");
+
+    fireEvent.click(screen.getByRole("button", { name: "Paused 1" }));
+    expect(await screen.findByRole("heading", { name: "Paused job" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume" })).toHaveTextContent("Resume");
+    expect(screen.queryByRole("button", { name: "Run now" })).not.toBeInTheDocument();
+  });
+
   it.each([true, false, undefined])("gates Run now on the server capability %s", async (supported) => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

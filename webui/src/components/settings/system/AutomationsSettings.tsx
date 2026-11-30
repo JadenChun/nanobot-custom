@@ -9,11 +9,12 @@ import {
   Clipboard,
   ExternalLink,
   Loader2,
-  PauseCircle,
+  Pause,
   Pencil,
-  PlayCircle,
+  Play,
   Search,
   Trash2,
+  Zap,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -607,23 +608,21 @@ function AutomationActionGroup({
     );
   }
 
+  // Run now is a one-off trigger that only works on an active job, so it is hidden
+  // while paused; Resume is then the single, labeled primary action. Both state
+  // actions carry visible text so their icons are never the only cue.
+  const showRun = !localTrigger && job.enabled;
   return (
     <div className="flex shrink-0 items-center gap-1 rounded-full bg-background/65 p-1">
-      <AppsActionButton
-        ariaLabel={tx("settings.automations.edit", "Edit")}
-        disabled={Boolean(actionKey)}
-        onClick={() => onRequestEdit(job)}
-      >
-        <Pencil className="h-4 w-4" aria-hidden />
-      </AppsActionButton>
-      {!localTrigger ? (
+      {showRun ? (
         <AppsActionButton
           ariaLabel={tx("settings.automations.runNow", "Run now")}
+          visibleLabel={tx("settings.automations.runNow", "Run now")}
           busy={actionKey === `run:${job.id}`}
           disabled={!canRun}
           onClick={() => void onAction("run", job)}
         >
-          <PlayCircle className="h-4 w-4" aria-hidden />
+          <Zap className="h-3.5 w-3.5" aria-hidden />
         </AppsActionButton>
       ) : null}
       <AppsActionButton
@@ -632,15 +631,28 @@ function AutomationActionGroup({
             ? tx("settings.automations.pause", "Pause")
             : tx("settings.automations.resume", "Resume")
         }
+        visibleLabel={
+          job.enabled
+            ? tx("settings.automations.pause", "Pause")
+            : tx("settings.automations.resume", "Resume")
+        }
         busy={toggleBusy}
         disabled={!canToggle}
+        className={job.enabled ? undefined : "text-foreground"}
         onClick={() => void onAction(toggleAction, job)}
       >
         {job.enabled ? (
-          <PauseCircle className="h-4 w-4" aria-hidden />
+          <Pause className="h-3.5 w-3.5" aria-hidden />
         ) : (
-          <PlayCircle className="h-4 w-4" aria-hidden />
+          <Play className="h-3.5 w-3.5" aria-hidden />
         )}
+      </AppsActionButton>
+      <AppsActionButton
+        ariaLabel={tx("settings.automations.edit", "Edit")}
+        disabled={Boolean(actionKey)}
+        onClick={() => onRequestEdit(job)}
+      >
+        <Pencil className="h-4 w-4" aria-hidden />
       </AppsActionButton>
       <AppsActionButton
         ariaLabel={tx("settings.automations.delete", "Delete")}
