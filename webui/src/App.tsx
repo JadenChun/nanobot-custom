@@ -76,6 +76,7 @@ import {
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { sessionMarkdownLink } from "@/lib/session-link";
 import {
   createTemporaryChatSession,
   deriveTemporaryChatTitle,
@@ -1829,15 +1830,15 @@ function Shell({
     }
   }, []);
 
-  const onCopySessionId = useCallback(
-    (key: string) => {
+  const onCopySessionLink = useCallback(
+    (key: string, title: string) => {
       // Start the copy synchronously inside the menu-select gesture so Safari
       // and WebViews keep the clipboard permission.
-      void copyTextToClipboard(key).then((copied) => {
+      void copyTextToClipboard(sessionMarkdownLink(key, title)).then((copied) => {
         showCopyToast(
           copied
-            ? t("chat.sessionIdCopied", { id: key })
-            : t("chat.sessionIdCopyFailed"),
+            ? t("chat.sessionLinkCopied")
+            : t("chat.sessionLinkCopyFailed"),
         );
       });
     },
@@ -2379,7 +2380,7 @@ function Shell({
     onRequestDeleteMany,
     onTogglePin,
     onRequestRename,
-    onCopySessionId,
+    onCopySessionLink,
     onToggleArchive,
     onToggleGroup,
     onRequestRenameProject,

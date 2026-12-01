@@ -45,7 +45,7 @@ interface SidebarProps {
   onRequestDeleteMany?: (items: SidebarDeleteItem[]) => void;
   onTogglePin: (key: string) => void;
   onRequestRename: (key: string, label: string) => void;
-  onCopySessionId?: (key: string) => void;
+  onCopySessionLink?: (key: string, title: string) => void;
   onToggleArchive: (key: string) => void;
   onToggleGroup: (groupId: string) => void;
   onRequestRenameProject: (projectKey: string, label: string) => void;
@@ -246,7 +246,7 @@ export function Sidebar(props: SidebarProps) {
             onRequestDeleteMany={props.onRequestDeleteMany}
             onTogglePin={props.onTogglePin}
             onRequestRename={props.onRequestRename}
-            onCopySessionId={props.onCopySessionId}
+            onCopySessionLink={props.onCopySessionLink}
             onToggleArchive={props.onToggleArchive}
             onToggleGroup={props.onToggleGroup}
             onRequestRenameProject={props.onRequestRenameProject}

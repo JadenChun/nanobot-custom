@@ -66,8 +66,8 @@ describe("ChatList", () => {
     expect(onTogglePin).toHaveBeenCalledWith("websocket:review");
   });
 
-  it("copies a conversation's session ID from the action menu", async () => {
-    const onCopySessionId = vi.fn();
+  it("copies a conversation's session link from the action menu", async () => {
+    const onCopySessionLink = vi.fn();
     render(
       <ChatList
         sessions={[session({ chatId: "review", title: "Review the patch" })]}
@@ -76,7 +76,7 @@ describe("ChatList", () => {
         onRequestDelete={vi.fn()}
         onTogglePin={vi.fn()}
         onRequestRename={vi.fn()}
-        onCopySessionId={onCopySessionId}
+        onCopySessionLink={onCopySessionLink}
         onToggleArchive={vi.fn()}
       />,
     );
@@ -84,12 +84,12 @@ describe("ChatList", () => {
     const row = screen.getByRole("button", { name: "Review the patch" })
       .closest("[data-chat-row]")!;
     fireEvent.contextMenu(row);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy session ID" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy session link" }));
 
-    expect(onCopySessionId).toHaveBeenCalledWith("websocket:review");
+    expect(onCopySessionLink).toHaveBeenCalledWith("websocket:review", "Review the patch");
   });
 
-  it("hides the copy session ID action when no handler is provided", async () => {
+  it("hides the copy session link action when no handler is provided", async () => {
     render(
       <ChatList
         sessions={[session({ chatId: "review", title: "Review the patch" })]}
@@ -106,7 +106,7 @@ describe("ChatList", () => {
       .closest("[data-chat-row]")!;
     fireEvent.contextMenu(row);
     await screen.findByRole("menuitem", { name: "Pin" });
-    expect(screen.queryByRole("menuitem", { name: "Copy session ID" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Copy session link" })).toBeNull();
   });
 
   it("restores the colored handle underline and animated active track", () => {

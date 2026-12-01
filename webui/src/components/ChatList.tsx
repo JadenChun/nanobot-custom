@@ -152,7 +152,7 @@ interface ChatListProps {
   onTogglePin: (key: string) => void;
   onRequestRename: (key: string, label: string) => void;
   /** Copy the session key so it can be handed to another agent for diagnosis. */
-  onCopySessionId?: (key: string) => void;
+  onCopySessionLink?: (key: string, title: string) => void;
   onToggleArchive: (key: string) => void;
   onToggleGroup?: (groupId: string) => void;
   onRequestRenameProject?: (projectKey: string, label: string) => void;
@@ -187,7 +187,7 @@ export const ChatList = memo(function ChatList({
   onRequestDeleteMany,
   onTogglePin,
   onRequestRename,
-  onCopySessionId,
+  onCopySessionLink,
   onToggleArchive,
   onToggleGroup,
   onRequestRenameProject,
@@ -695,12 +695,12 @@ export const ChatList = memo(function ChatList({
                                 <Pencil className="h-4 w-4 shrink-0" />
                                 {t("chat.rename")}
                               </DropdownMenuItem>
-                              {onCopySessionId ? (
+                              {onCopySessionLink ? (
                                 <DropdownMenuItem
-                                  onSelect={() => onCopySessionId(s.key)}
+                                  onSelect={() => onCopySessionLink(s.key, title)}
                                 >
                                   <ClipboardCopy className="h-4 w-4 shrink-0" />
-                                  {t("chat.copySessionId", { defaultValue: "Copy session ID" })}
+                                  {t("chat.copySessionLink", { defaultValue: "Copy session link" })}
                                 </DropdownMenuItem>
                               ) : null}
                               <DropdownMenuItem onSelect={() => onToggleArchive(s.key)}>
