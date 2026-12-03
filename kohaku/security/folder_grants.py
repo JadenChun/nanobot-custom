@@ -7,6 +7,7 @@ import os
 import stat
 import tempfile
 import threading
+import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,8 +159,16 @@ class _Fingerprint:
     digest: str
 
 
-class FolderGrantView:
-    """Read-only live view shared by tools; it exposes no persistence writer."""
+class _GrantAuthority:
+    """The single in-process trusted state of one grant authority file.
+
+    Every store and view for the same canonical file shares one instance, so a
+    commit through any in-process writer is immediately the trusted state of
+    every reader. Independent per-view copies would treat a sibling writer's
+    legitimate commit as an external replacement and fail closed for the rest
+    of the process lifetime. Only changes made outside this authority (another
+    process, a tool, a hand edit) remain unexpected and latch it unavailable.
+    """
 
     def __init__(
         self,
@@ -169,54 +178,74 @@ class FolderGrantView:
         fingerprint: _Fingerprint | None,
         activation_fingerprint: _Fingerprint | None,
         *,
-        unavailable: bool = False,
+        unavailable: bool,
+    ) -> None:
+        self.path = path
+        self.activation_path = activation_path
+        self.snapshot = snapshot
+        self.fingerprint = fingerprint
+        self.activation_fingerprint = activation_fingerprint
+        self.unavailable = unavailable
+        self.lock = threading.RLock()
+        self.native_admission = NativeAdmissionLedger(
+            path.with_name(".native-process-admissions.json")
+        )
+
+
+class FolderGrantView:
+    """Read-only live view shared by tools; it exposes no persistence writer.
+
+    A view adds one owner's private-root scope to the shared authority state;
+    it never keeps its own copy of the committed snapshot or file identity.
+    """
+
+    def __init__(
+        self,
+        authority: _GrantAuthority,
+        *,
         agent_home: Path,
         private_roots: tuple[Path, ...] = (),
         instance_root: Path,
     ) -> None:
-        self._path = path
-        self._activation_path = activation_path
-        self._snapshot = snapshot
-        self._fingerprint = fingerprint
-        self._activation_fingerprint = activation_fingerprint
-        self._unavailable = unavailable
+        self._authority = authority
+        self._path = authority.path
         self._agent_home = agent_home
         self._private_roots = private_roots
         self._instance_root = instance_root
-        self._lock = threading.RLock()
-        self._native_admission = NativeAdmissionLedger(
-            path.with_name(".native-process-admissions.json")
-        )
+        self._lock = authority.lock
+        self._native_admission = authority.native_admission
 
     @property
     def is_managed(self) -> bool:
         """Whether managed access was activated or its store became suspect."""
+        authority = self._authority
         with self._lock:
             return (
-                self._snapshot.enabled
-                or self._unavailable
-                or self._path.exists()
-                or self._activation_path.exists()
+                authority.snapshot.enabled
+                or authority.unavailable
+                or authority.path.exists()
+                or authority.activation_path.exists()
             )
 
     def snapshot(self) -> FolderGrantSnapshot:
+        authority = self._authority
         with self._lock:
-            if self._unavailable:
+            if authority.unavailable:
                 raise FolderGrantsUnavailableError("folder grants are unavailable")
             try:
-                current = _fingerprint_file(self._path)
-                activation = _fingerprint_activation(self._activation_path)
+                current = _fingerprint_file(authority.path)
+                activation = _fingerprint_activation(authority.activation_path)
             except (OSError, ValueError) as exc:
-                self._unavailable = True
+                authority.unavailable = True
                 raise FolderGrantsUnavailableError("folder grants are unavailable") from exc
             if (
-                current != self._fingerprint
-                or activation != self._activation_fingerprint
-                or (self._snapshot.enabled and activation is None)
+                current != authority.fingerprint
+                or activation != authority.activation_fingerprint
+                or (authority.snapshot.enabled and activation is None)
             ):
-                self._unavailable = True
+                authority.unavailable = True
                 raise FolderGrantsUnavailableError("folder grant store changed unexpectedly")
-            return self._snapshot
+            return authority.snapshot
 
     @property
     def sandbox_private_roots(self) -> tuple[Path, ...]:
@@ -266,7 +295,7 @@ class FolderGrantView:
         try:
             return self._native_admission.begin(managed=lambda: self.is_managed)
         except (OSError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def try_begin_owned_native_process(
@@ -292,7 +321,7 @@ class FolderGrantView:
                 return None
             return reservations[0]
         except (OSError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def owned_native_process_counts(
@@ -306,14 +335,14 @@ class FolderGrantView:
         try:
             return self._native_admission.owner_counts(owner_tag)
         except (OSError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def tagged_native_process_counts(self, owner_tag: object) -> tuple[int, int]:
         try:
             return self._native_admission.owner_counts(cast(NativeOwnerTag, owner_tag))
         except (OSError, TypeError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def source_native_process_counts(
@@ -331,7 +360,7 @@ class FolderGrantView:
                 generation=cast(int, binding["generation"]),
             )
         except (KeyError, OSError, TypeError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def session_native_process_counts(
@@ -349,7 +378,7 @@ class FolderGrantView:
                 kind=cast("Literal['task_once', 'chat_full'] | None", kind),
             )
         except (OSError, TypeError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def end_native_process(self, reservation: NativeProcessReservation) -> None:
@@ -367,13 +396,13 @@ class FolderGrantView:
         except NativeAdmissionActiveError as exc:
             raise NativeProcessesActiveError("native_processes_active") from exc
         except (OSError, ValueError) as exc:
-            self._unavailable = True
+            self._authority.unavailable = True
             raise FolderGrantsUnavailableError("native process admission is unavailable") from exc
 
     def store_fingerprint_matches(self, fingerprint: _Fingerprint | None) -> bool:
         """Check the writer's observed file identity without exposing it."""
         with self._lock:
-            return fingerprint == self._fingerprint
+            return fingerprint == self._authority.fingerprint
 
     def publish_committed_snapshot(
         self,
@@ -382,11 +411,12 @@ class FolderGrantView:
         activation_fingerprint: _Fingerprint,
     ) -> None:
         """Update the reader only after the store replacement is durable."""
+        authority = self._authority
         with self._lock:
-            self._snapshot = snapshot
-            self._fingerprint = fingerprint
-            self._activation_fingerprint = activation_fingerprint
-            self._unavailable = False
+            authority.snapshot = snapshot
+            authority.fingerprint = fingerprint
+            authority.activation_fingerprint = activation_fingerprint
+            authority.unavailable = False
 
 
 class FolderGrantStore:
@@ -541,42 +571,8 @@ class FolderGrantStore:
         *,
         instance_root: Path,
     ) -> FolderGrantView:
-        if not self.path.exists() and not self.activation_path.exists():
-            return FolderGrantView(
-                self.path,
-                self.activation_path,
-                FolderGrantSnapshot(False, 0, ()),
-                None,
-                None,
-                agent_home=self.agent_home,
-                private_roots=private_roots,
-                instance_root=instance_root,
-            )
-        try:
-            fingerprint = _fingerprint_file(self.path)
-            activation_fingerprint = _fingerprint_activation(self.activation_path)
-            if fingerprint is None or activation_fingerprint is None:
-                raise ValueError("activated folder grant store is incomplete")
-            data = _parse_store(self.path.read_bytes())
-        except (OSError, ValueError):
-            return FolderGrantView(
-                self.path,
-                self.activation_path,
-                FolderGrantSnapshot(True, 0, ()),
-                None,
-                None,
-                unavailable=True,
-                agent_home=self.agent_home,
-                private_roots=private_roots,
-                instance_root=instance_root,
-            )
-        snapshot = FolderGrantSnapshot(data.enabled, data.revision, data.grants)
         return FolderGrantView(
-            self.path,
-            self.activation_path,
-            snapshot,
-            fingerprint,
-            activation_fingerprint,
+            _shared_authority(self.path, self.activation_path),
             agent_home=self.agent_home,
             private_roots=private_roots,
             instance_root=instance_root,
@@ -706,6 +702,64 @@ class FolderGrantStore:
             if isinstance(exc, FolderGrantError):
                 raise
             raise FolderGrantsUnavailableError("folder grants are unavailable") from exc
+
+
+def _shared_authority(path: Path, activation_path: Path) -> _GrantAuthority:
+    """Return the live in-process authority for a grant file, loading it once.
+
+    Keyed by the canonical file location rather than by owner scope, so stores
+    built with different agent homes, session roots or instance arguments for
+    the same file can never hold diverging trusted snapshots.
+    """
+    key = str(_canonical_file_location(path))
+    with _AUTHORITIES_LOCK:
+        existing = _AUTHORITIES.get(key)
+        if existing is not None:
+            return existing
+        authority = _load_authority(path, activation_path)
+        _AUTHORITIES[key] = authority
+        return authority
+
+
+def _load_authority(path: Path, activation_path: Path) -> _GrantAuthority:
+    if not path.exists() and not activation_path.exists():
+        return _GrantAuthority(
+            path,
+            activation_path,
+            FolderGrantSnapshot(False, 0, ()),
+            None,
+            None,
+            unavailable=False,
+        )
+    try:
+        fingerprint = _fingerprint_file(path)
+        activation_fingerprint = _fingerprint_activation(activation_path)
+        if fingerprint is None or activation_fingerprint is None:
+            raise ValueError("activated folder grant store is incomplete")
+        data = _parse_store(path.read_bytes())
+    except (OSError, ValueError):
+        return _GrantAuthority(
+            path,
+            activation_path,
+            FolderGrantSnapshot(True, 0, ()),
+            None,
+            None,
+            unavailable=True,
+        )
+    snapshot = FolderGrantSnapshot(data.enabled, data.revision, data.grants)
+    return _GrantAuthority(
+        path,
+        activation_path,
+        snapshot,
+        fingerprint,
+        activation_fingerprint,
+        unavailable=False,
+    )
+
+
+def _canonical_file_location(path: Path) -> Path:
+    requested = path.expanduser()
+    return requested.parent.resolve(strict=False) / requested.name
 
 
 def _parse_store(raw: bytes) -> _GrantStoreData:
@@ -848,3 +902,6 @@ def _unique_paths(paths: tuple[Path, ...]) -> list[Path]:
 
 _SHARED_STORES: dict[tuple[str, str, str, str, str], FolderGrantStore] = {}
 _SHARED_STORES_LOCK = threading.RLock()
+# Weak values: an authority lives exactly as long as some store or view uses it.
+_AUTHORITIES: weakref.WeakValueDictionary[str, _GrantAuthority] = weakref.WeakValueDictionary()
+_AUTHORITIES_LOCK = threading.RLock()

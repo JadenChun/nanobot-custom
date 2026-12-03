@@ -305,3 +305,65 @@ def test_missing_grant_root_remains_metadata_but_grants_no_access(tmp_path, monk
 
     assert grant_store.snapshot().grants[0].path == str(root.resolve())
     assert grant_store.effective_grant_for(root / "file.txt") is None
+
+def test_differently_scoped_stores_for_one_file_share_committed_state(tmp_path, monkeypatch):
+    """Regression: a WebUI commit must not latch the agent loop's view unavailable.
+
+    The gateway WebUI and the agent loop each obtained a store for the same
+    authority file under different factory keys. A WebUI grant commit then
+    looked like an external replacement to the agent loop's private snapshot,
+    so every later turn failed with "folder grants are unavailable".
+    """
+    instance = tmp_path / "instance"
+    monkeypatch.setattr("kohaku.security.folder_grants.get_webui_dir", lambda: instance / "webui")
+    home = tmp_path / "agent"
+    root = tmp_path / "project"
+    other = tmp_path / "other"
+    for path in (home, root, other):
+        path.mkdir()
+    config_path = instance / "config.json"
+
+    webui_store = FolderGrantStore.for_workspace(
+        home, instance_root=instance, config_path=config_path,
+    )
+    agent_store = FolderGrantStore.for_workspace(home)
+    assert webui_store is not agent_store
+    assert webui_store.path.resolve() == agent_store.path.resolve()
+    assert agent_store.snapshot().revision == 0
+
+    webui_store.upsert(
+        {"path": str(root), "file_access": "read_write", "commands": True},
+        expected_revision=0,
+    )
+
+    assert agent_store.snapshot().revision == 1
+    assert agent_store.effective_grant_for(root / "file.txt") is not None
+
+    agent_store.upsert(
+        {"path": str(other), "file_access": "read_only", "commands": False},
+        expected_revision=1,
+    )
+
+    assert webui_store.snapshot().revision == 2
+    assert webui_store.effective_grant_for(other / "file.txt") is not None
+
+
+def test_external_replacement_latches_every_store_of_the_file(tmp_path, monkeypatch):
+    first = _store(tmp_path, monkeypatch)
+    root = tmp_path / "project"
+    root.mkdir()
+    first.upsert(
+        {"path": str(root), "file_access": "read_only", "commands": False},
+        expected_revision=0,
+    )
+    second = FolderGrantStore(agent_home=tmp_path / "other-agent", instance_root=tmp_path / "instance")
+    assert second.snapshot().revision == 1
+
+    second.path.write_text(first.path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+    with pytest.raises(FolderGrantsUnavailableError):
+        first.snapshot()
+    with pytest.raises(FolderGrantsUnavailableError):
+        second.snapshot()
+    assert first.view.is_managed is True
+    assert second.view.is_managed is True
