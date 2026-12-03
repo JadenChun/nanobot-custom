@@ -1966,8 +1966,14 @@ class TelegramChannel(BaseChannel):
         argv = self.config.fast_commands.get(name)
         if not argv:
             return False
+        thread = getattr(message, "message_thread_id", None)
+        cmd_env = dict(os.environ)
+        cmd_env["KOHAKU_CHAT_ID"] = str(message.chat_id)
+        if thread is not None:
+            cmd_env["KOHAKU_THREAD_ID"] = str(thread)
         process = await asyncio.create_subprocess_exec(
             *argv, cwd=self.config.fast_command_workdir or None,
+            env=cmd_env,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             start_new_session=os.name != "nt",
         )

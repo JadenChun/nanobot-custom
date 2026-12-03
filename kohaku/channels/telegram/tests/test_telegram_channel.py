@@ -3054,3 +3054,37 @@ async def test_channel_manager_filters_compaction_and_delegated_child_for_telegr
     else:
         assert [type(m.event) for m in telegram_sent] == [type(None)]
         assert telegram_sent[0].content == "Final reply"
+
+
+@pytest.mark.asyncio
+async def test_fast_command_receives_chat_and_thread_env() -> None:
+    """Fast commands receive KOHAKU_CHAT_ID and optional KOHAKU_THREAD_ID in env."""
+    import sys
+
+    channel = TelegramChannel(
+        TelegramConfig(
+            enabled=True,
+            token="123:abc",
+            allow_from=["*"],
+            fast_commands={
+                "/whoami": [
+                    sys.executable,
+                    "-c",
+                    "import os; print(os.environ.get('KOHAKU_CHAT_ID', ''), os.environ.get('KOHAKU_THREAD_ID', ''))",
+                ],
+            },
+        ),
+        MessageBus(),
+    )
+    _install_ready_app(channel)
+
+    msg = SimpleNamespace(
+        text="/whoami",
+        chat_id=-5340461568,
+        message_id=42,
+        message_thread_id=77,
+    )
+    handled = await channel._try_fast_command(msg)
+    assert handled is True
+    assert len(channel._app.bot.sent_messages) == 1
+    assert "-5340461568 77" in channel._app.bot.sent_messages[0]["text"]
