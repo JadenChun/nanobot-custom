@@ -74,6 +74,53 @@ enum Job {
 #[derive(Default)]
 struct AdmissionGate(AtomicU8);
 
+/// Normal interval between lifecycle status polls of a known gateway.
+const STATUS_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Upper bound for the poll interval while status checks keep failing.
+const STATUS_POLL_MAX_BACKOFF: Duration = Duration::from_secs(8);
+/// Consecutive failed polls before an outage becomes user-visible.
+const STATUS_FAILURE_THRESHOLD: u32 = 3;
+
+/// Separates a transient status miss from a real gateway outage.
+///
+/// A single slow health probe, a timed-out adapter request, or an adapter
+/// process that the OS throttled while the app was in the background is not
+/// evidence that the gateway stopped. Only consecutive failures are published,
+/// and polling backs off while they continue so a real outage is not hammered.
+#[derive(Debug, Default)]
+struct StatusHealth {
+    consecutive_failures: u32,
+}
+
+impl StatusHealth {
+    fn reset(&mut self) {
+        self.consecutive_failures = 0;
+    }
+
+    /// Records one failed poll and reports whether the outage should be published.
+    fn record_failure(&mut self) -> bool {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.consecutive_failures >= STATUS_FAILURE_THRESHOLD
+    }
+
+    fn poll_interval(&self) -> Duration {
+        if self.consecutive_failures == 0 {
+            return STATUS_POLL_INTERVAL;
+        }
+        let exponent = (self.consecutive_failures - 1).min(16);
+        STATUS_POLL_INTERVAL
+            .saturating_mul(1u32 << exponent)
+            .min(STATUS_POLL_MAX_BACKOFF)
+    }
+}
+
+/// A well-formed "unavailable" answer about the gateway we already track is a
+/// candidate for debouncing. Anything else (protocol errors, identity changes,
+/// confirmed stops) is applied immediately.
+fn is_transient_status(result: &LifecycleResult, handle: &str) -> bool {
+    result.state == "unavailable" && is_bound_lifecycle(result, handle)
+}
+
 impl AdmissionGate {
     fn try_begin(&self) -> bool {
         self.0
@@ -428,6 +475,7 @@ struct Controller {
     admission_unknown: bool,
     readiness_deadline: Option<Instant>,
     last_status_poll: Instant,
+    status_health: StatusHealth,
     uncertain_stop: bool,
     pending_stop: Option<PendingResponse>,
     stop_handle: Option<String>,
@@ -453,6 +501,7 @@ impl Controller {
             admission_unknown: false,
             readiness_deadline: None,
             last_status_poll: Instant::now(),
+            status_health: StatusHealth::default(),
             uncertain_stop: false,
             pending_stop: None,
             stop_handle: None,
@@ -547,6 +596,7 @@ impl Controller {
             return;
         }
         self.preferences = Some(preferences.clone());
+        self.status_health.reset();
         self.mark_selection(&preferences, "starting", "gateway_starting");
         if let Err(code) = self.ensure_new_adapter(&preferences, persist) {
             self.admission_pending = false;
@@ -718,8 +768,11 @@ impl Controller {
                 .status(&handle)
                 .map_err(|error| error.0)?;
             if status.state == "running" {
+                // apply_lifecycle reloads chat itself when leaving a non-running
+                // state; only an already-running window needs an explicit load.
+                let reload_pending = self.shared.snapshot().state != "running";
                 self.apply_lifecycle(status);
-                if !self.chat_window_on_origin() {
+                if !reload_pending && !self.chat_window_on_origin() {
                     self.load_chat()?;
                 }
                 return Ok(());
@@ -783,12 +836,18 @@ impl Controller {
         if self.shared.snapshot().state != "running" {
             return Err("gateway_unavailable".to_owned());
         }
-        let handle = self.handle.as_deref().ok_or_else(|| "gateway_identity_unavailable".to_owned())?;
+        let handle = self
+            .handle
+            .clone()
+            .ok_or_else(|| "gateway_identity_unavailable".to_owned())?;
+        // A transient status miss may have retired the adapter while the
+        // gateway itself kept running; recreate it rather than failing.
+        self.ensure_adapter()?;
         let bootstrap = match self
             .adapter
             .as_mut()
             .ok_or_else(|| "adapter_unavailable".to_owned())?
-            .bootstrap(handle)
+            .bootstrap(&handle)
         {
             Ok(bootstrap) => bootstrap,
             Err(error) => {
@@ -1010,6 +1069,10 @@ impl Controller {
             self.publish("unavailable", "gateway_identity_unavailable");
             return;
         }
+        if state != "unavailable" {
+            // A definitive answer ends any run of transient status failures.
+            self.status_health.reset();
+        }
         match state {
             "running" => {
                 let Some(origin) = result.origin.as_deref() else {
@@ -1031,9 +1094,11 @@ impl Controller {
                     self.publish("stopping", "gateway_stopping");
                     return;
                 }
-                if self.handle.as_deref() == Some(FOREGROUND_CONNECTION_HANDLE)
-                    && self.shared.snapshot().state != "running"
-                {
+                // Returning from any non-running state (startup, or a sustained
+                // outage of a managed or attached gateway) brings the chat back.
+                // When the window still shows chat, load_chat only wakes the
+                // page's WebSocket client and never navigates away from drafts.
+                if self.shared.snapshot().state != "running" {
                     self.load_chat_when_ready = true;
                 }
                 self.publish("running", &result.code);
@@ -1107,6 +1172,7 @@ impl Controller {
         self.preferences = None;
         self.chat_origin = None;
         self.effective_workspace = None;
+        self.status_health.reset();
         self.shared.release_admission();
         let mut snapshot = Snapshot::empty();
         snapshot.tray_available = self.shared.tray_available();
@@ -1125,7 +1191,7 @@ impl Controller {
             && !self.shared.quit_requested.load(Ordering::Acquire)
             && !self.uncertain_stop
             && self.handle.is_some()
-            && now.duration_since(self.last_status_poll) >= Duration::from_secs(1)
+            && now.duration_since(self.last_status_poll) >= self.status_health.poll_interval()
         {
             self.poll_known_status();
         }
@@ -1263,26 +1329,42 @@ impl Controller {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        let foreground = handle == FOREGROUND_CONNECTION_HANDLE;
-        if foreground {
-            // An adapter crash is not the same as a gateway exit. Recreate the
-            // read-only connection using the same saved profile.
-            if let Err(code) = self.ensure_adapter() {
-                self.publish("unavailable", &code);
-                return;
-            }
+        // An adapter crash or timeout is not the same as a gateway exit. For
+        // both desktop-managed and attached gateways, recreate the private
+        // adapter pipe using the same saved profile and ask again.
+        if let Err(code) = self.ensure_adapter() {
+            self.record_status_failure(None, &code);
+            return;
         }
         let result = self
             .adapter
             .as_mut()
-            .map(|adapter| adapter.status(&handle));
+            .expect("adapter initialized")
+            .status(&handle);
         match result {
-            Some(Ok(result)) => self.apply_lifecycle(result),
-            Some(Err(error)) => {
-                self.adapter.take();
-                self.publish("unavailable", &error.0);
+            Ok(result) if is_transient_status(&result, &handle) => {
+                let code = result.code.clone();
+                self.record_status_failure(Some(result), &code);
             }
-            None => self.publish("unavailable", "adapter_unavailable"),
+            Ok(result) => self.apply_lifecycle(result),
+            Err(error) => {
+                // The pipe may still owe a late response; never reuse it.
+                self.adapter.take();
+                self.record_status_failure(None, &error.0);
+            }
+        }
+    }
+
+    /// Publish a failed poll only once it is a sustained outage. Until then the
+    /// last published state (normally "running") stays in place, so the tray,
+    /// the chat window, and activation of the app are not disturbed by a blip.
+    fn record_status_failure(&mut self, result: Option<LifecycleResult>, code: &str) {
+        if !self.status_health.record_failure() {
+            return;
+        }
+        match result {
+            Some(result) => self.apply_lifecycle(result),
+            None => self.publish("unavailable", code),
         }
     }
 
@@ -1562,5 +1644,74 @@ mod tests {
         result.handle = None;
         result.code = "gateway_start_failed".to_owned();
         assert!(!is_start_conflict(&result));
+    }
+
+    #[test]
+    fn a_single_failed_poll_is_not_published() {
+        let mut health = StatusHealth::default();
+        for _ in 1..STATUS_FAILURE_THRESHOLD {
+            assert!(!health.record_failure());
+        }
+        assert!(health.record_failure());
+        // A sustained outage keeps publishing so the failure code stays current.
+        assert!(health.record_failure());
+    }
+
+    #[test]
+    fn a_definitive_status_resets_the_failure_run() {
+        let mut health = StatusHealth::default();
+        assert!(!health.record_failure());
+        assert!(!health.record_failure());
+        health.reset();
+        for _ in 1..STATUS_FAILURE_THRESHOLD {
+            assert!(!health.record_failure());
+        }
+    }
+
+    #[test]
+    fn status_polling_backs_off_while_failing_and_recovers() {
+        let mut health = StatusHealth::default();
+        assert_eq!(health.poll_interval(), STATUS_POLL_INTERVAL);
+        health.record_failure();
+        assert_eq!(health.poll_interval(), Duration::from_secs(1));
+        health.record_failure();
+        assert_eq!(health.poll_interval(), Duration::from_secs(2));
+        health.record_failure();
+        assert_eq!(health.poll_interval(), Duration::from_secs(4));
+        for _ in 0..64 {
+            health.record_failure();
+        }
+        assert_eq!(health.poll_interval(), STATUS_POLL_MAX_BACKOFF);
+        health.reset();
+        assert_eq!(health.poll_interval(), STATUS_POLL_INTERVAL);
+    }
+
+    #[test]
+    fn only_bound_unavailable_answers_are_debounced() {
+        let mut result = LifecycleResult {
+            state: "unavailable".to_owned(),
+            code: "gateway_unavailable".to_owned(),
+            origin: None,
+            handle: Some("managed-handle".to_owned()),
+        };
+        assert!(is_transient_status(&result, "managed-handle"));
+
+        // Attached CLI gateways share the same debounce.
+        result.handle = Some(FOREGROUND_CONNECTION_HANDLE.to_owned());
+        assert!(is_transient_status(&result, FOREGROUND_CONNECTION_HANDLE));
+
+        // An answer about another gateway is an identity change, not a blip.
+        result.handle = Some("replacement".to_owned());
+        assert!(!is_transient_status(&result, "managed-handle"));
+        result.handle = None;
+        assert!(!is_transient_status(&result, "managed-handle"));
+
+        // A confirmed stop or a malformed code is applied immediately.
+        result.handle = Some("managed-handle".to_owned());
+        result.state = "stopped".to_owned();
+        assert!(!is_transient_status(&result, "managed-handle"));
+        result.state = "unavailable".to_owned();
+        result.code = "Bad Code".to_owned();
+        assert!(!is_transient_status(&result, "managed-handle"));
     }
 }
