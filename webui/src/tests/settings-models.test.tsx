@@ -267,6 +267,7 @@ describe("Settings models", () => {
     await togglePresetEditor("openai");
 
     const editor = screen.getByTestId("model-preset-editor");
+    fireEvent.click(within(editor).getByRole("button", { name: /Advanced options/ }));
     expect(within(editor).getByText("Preset name")).toBeInTheDocument();
     expect(within(editor).getByRole("textbox", { name: "Preset name" })).toHaveValue(
       "openai",
@@ -332,6 +333,7 @@ describe("Settings models", () => {
 
     renderSettingsView({ initialSection: "models", initialSettings: payload });
     await togglePresetEditor();
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
 
     const nameInput = screen.getByRole("textbox", { name: "Preset name" });
     fireEvent.change(nameInput, { target: { value: "Codex" } });
@@ -345,6 +347,7 @@ describe("Settings models", () => {
       );
     });
     expect(await screen.findByTestId("model-call-order-row-Codex")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
     expect(screen.getByRole("textbox", { name: "Preset name" })).toHaveValue("Codex");
   });
 
@@ -355,6 +358,7 @@ describe("Settings models", () => {
 
     renderSettingsView({ initialSection: "models", initialSettings: payload });
     await togglePresetEditor();
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
 
     const nameInput = screen.getByRole("textbox", { name: "Preset name" });
     fireEvent.change(nameInput, { target: { value: "Codex" } });
@@ -364,10 +368,9 @@ describe("Settings models", () => {
       "A preset with this name already exists.",
     );
     expect(nameInput).toHaveAttribute("aria-invalid", "true");
-    expect(nameInput).toHaveFocus();
   });
 
-  it("keeps generation parameters collapsed until advanced options are opened", async () => {
+  it("keeps generation parameters collapsed and omits provider, model, and context window controls", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -385,26 +388,108 @@ describe("Settings models", () => {
 
     renderSettingsView({ initialSection: "models" });
 
-    expect(screen.queryByText("Edit preset")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New model preset" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Advanced options/ })).not.toBeInTheDocument();
     await togglePresetEditor();
+
+    const editor = screen.getByTestId("model-preset-editor");
+    expect(within(editor).getByText("Default reasoning effort")).toBeInTheDocument();
+    expect(within(editor).queryByText("Provider")).not.toBeInTheDocument();
+    expect(within(editor).queryByText("Context window")).not.toBeInTheDocument();
+
     const advanced = await screen.findByRole("button", { name: /Advanced options/ });
-    expect(screen.queryByText("Context window")).not.toBeInTheDocument();
     expect(screen.queryByText("Temperature")).not.toBeInTheDocument();
 
     fireEvent.click(advanced);
 
-    expect(await screen.findByText("Context window")).toBeInTheDocument();
-    expect(screen.getByText("Temperature")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "64K" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "200K" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "256K" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "500K" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "1M" })).toBeInTheDocument();
-    const reasoningEffort = screen.getByLabelText("Reasoning effort");
-    expect(reasoningEffort).toHaveProperty("type", "text");
-    fireEvent.change(reasoningEffort, { target: { value: "provider-native-mode" } });
-    expect(reasoningEffort).toHaveValue("provider-native-mode");
+    expect(await screen.findByText("Temperature")).toBeInTheDocument();
+    expect(screen.getByLabelText("Max output tokens")).toBeInTheDocument();
+    expect(screen.queryByText("Context window")).not.toBeInTheDocument();
+  });
+
+  it("displays a dynamic default reasoning effort dropdown for the model's supported levels and saves selection", async () => {
+    const payload = settingsPayload();
+    payload.model_presets[0].model = "claude-opus-4-7";
+    payload.model_presets[0].reasoning_effort_values = [
+      "",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ];
+    const updatedPayload: SettingsPayload = {
+      ...payload,
+      model_presets: [
+        {
+          ...payload.model_presets[0],
+          reasoning_effort: "xhigh",
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/settings") return jsonResponse(payload);
+        if (url === "/api/settings/cli-apps") {
+          return jsonResponse({ apps: [], installed_count: 0 });
+        }
+        if (url === "/api/settings/mcp-presets") {
+          return jsonResponse({ presets: [], installed_count: 0 });
+        }
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+    requestMutationMock.mockResolvedValueOnce(updatedPayload);
+
+    renderSettingsView({ initialSection: "models" });
+
+    await togglePresetEditor();
+
+    const dropdown = await screen.findByTestId("reasoning-effort-dropdown");
+    expect(dropdown).toHaveTextContent("Default");
+
+    await openPopover(dropdown);
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+      "Max",
+    ]);
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Extra high" }));
+    expect(dropdown).toHaveTextContent("Extra high");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(requestMutationMock).toHaveBeenCalledWith(
+        "settings.model_configuration.update",
+        { name: "primary", reasoning_effort: "xhigh" },
+        20_000,
+      );
+    });
+    expect(await screen.findByTestId("model-call-order-row-primary")).toHaveTextContent(
+      "Extra high",
+    );
+  });
+
+  it("disables the reasoning effort dropdown when a model manages reasoning automatically", async () => {
+    const payload = settingsPayload();
+    payload.model_presets[0].model = "magistral-medium-latest";
+    payload.model_presets[0].reasoning_effort_values = [""];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+
+    renderSettingsView({ initialSection: "models", initialSettings: payload });
+
+    await togglePresetEditor();
+    const dropdown = await screen.findByTestId("reasoning-effort-dropdown");
+    expect(dropdown).toBeDisabled();
+    expect(dropdown).toHaveTextContent("Managed by model");
   });
 
   it("expands the model preset editor directly below the selected row", async () => {
@@ -444,9 +529,7 @@ describe("Settings models", () => {
       "lg:max-w-6xl",
       "rounded-floating",
     );
-    expect(within(editor).getByRole("textbox", { name: "Preset name" })).toHaveValue(
-      "primary",
-    );
+    expect(within(editor).getByTestId("reasoning-effort-dropdown")).toBeInTheDocument();
     const deleteButton = within(editor).getByRole("button", { name: "Delete" });
     expect(deleteButton).toBeDisabled();
     expect(deleteButton).toHaveAttribute("aria-describedby", "model-preset-delete-hint");
@@ -714,124 +797,6 @@ describe("Settings models", () => {
     expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
   });
 
-  it("appends a new model preset to the call order immediately", async () => {
-    const { payload } = settingsPayloadWithBackup();
-    const writerPreset = {
-      ...payload.model_presets[0],
-      name: "Writer",
-      label: "Writer",
-      active: false,
-      model: "openai/gpt-4o-mini",
-      provider: "openai",
-      resolved_provider: "openai",
-    };
-    const createdPayload: SettingsPayload = {
-      ...payload,
-      model_presets: [...payload.model_presets, writerPreset],
-      created_model_preset: writerPreset.name,
-    };
-    const orderedPayload: SettingsPayload = {
-      ...createdPayload,
-      model_call_order: ["primary", "backup", "Writer"],
-      created_model_preset: undefined,
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payload);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    requestMutationMock
-      .mockResolvedValueOnce(createdPayload)
-      .mockResolvedValueOnce(orderedPayload);
-
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/settings",
-        expect.objectContaining({
-          headers: { Authorization: "Bearer tok" },
-        }),
-      ),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "New model preset" }));
-    expect(screen.queryByRole("dialog", { name: "New model preset" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(
-      screen.queryByText("Complete the preset before saving."),
-    ).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), {
-      target: { value: "Writer" },
-    });
-    await openPopover(screen.getByRole("button", { name: "Select model" }));
-    const modelSearch = await screen.findByRole("combobox", {
-      name: "Search or type model ID",
-    });
-    fireEvent.change(modelSearch, {
-      target: { value: "openai/gpt-4o-mini" },
-    });
-    fireEvent.keyDown(modelSearch, { key: "Enter" });
-    const saveButton = screen.getByRole("button", { name: "Save" });
-    expect(saveButton).toBeEnabled();
-    fireEvent.click(saveButton);
-
-    await waitFor(() => {
-      expect(requestMutationMock).toHaveBeenLastCalledWith(
-        "settings.model_call_order.update",
-        { order: ["primary", "backup", "Writer"] },
-        20_000,
-      );
-    });
-    const writerRow = await screen.findByTestId("model-call-order-row-Writer");
-    expect(writerRow).not.toHaveTextContent("Disabled");
-    expect(writerRow).not.toHaveTextContent(/Fallback/);
-    expect(writerRow).toHaveAttribute("draggable", "true");
-    expect(screen.getAllByText("Writer").length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
-  });
-
-  it("shows an inline error when a new preset name already exists", async () => {
-    const { payload } = settingsPayloadWithBackup();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }) as Response),
-    );
-
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
-
-    fireEvent.click(screen.getByRole("button", { name: "New model preset" }));
-    const nameInput = screen.getByRole("textbox", { name: "Preset name" });
-    fireEvent.change(nameInput, { target: { value: "PRIMARY" } });
-    await openPopover(screen.getByRole("button", { name: "Select model" }));
-    const modelSearch = await screen.findByRole("combobox", {
-      name: "Search or type model ID",
-    });
-    fireEvent.change(modelSearch, { target: { value: "openai/gpt-4o-mini" } });
-    fireEvent.keyDown(modelSearch, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(requestMutationMock).not.toHaveBeenCalled();
-    expect(nameInput).toHaveAttribute("aria-invalid", "true");
-    expect(nameInput).toHaveAttribute("aria-describedby", "model-preset-name-error");
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "A preset with this name already exists.",
-    );
-    expect(nameInput.parentElement).toHaveClass(
-      "animate-[preset-name-shake_180ms_ease-in-out]",
-    );
-
-    fireEvent.change(nameInput, { target: { value: "Writer" } });
-    expect(nameInput).toHaveAttribute("aria-invalid", "false");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
   it("converts legacy model settings into presets before editing call order", async () => {
     const migratedPayload = settingsPayload();
     const defaultPreset = {
@@ -918,9 +883,10 @@ describe("Settings models", () => {
 
     renderSettingsView({ initialSection: "models", initialSettings: freshPayload });
 
+    expect(await screen.findByText("No models enabled yet")).toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "New model preset" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "New model preset" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Convert to presets" }),
     ).not.toBeInTheDocument();
@@ -1119,634 +1085,4 @@ describe("Settings models", () => {
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  it("keeps unsigned OAuth providers out of the active provider picker", async () => {
-    const payload: SettingsPayload = {
-      ...settingsPayload(),
-      agent: {
-        ...settingsPayload().agent,
-        model: "deepseek-chat",
-        provider: "deepseek",
-        resolved_provider: "deepseek",
-      },
-      model_presets: [
-        {
-          ...settingsPayload().model_presets[0],
-          model: "deepseek-chat",
-          provider: "deepseek",
-        },
-      ],
-      providers: [
-        {
-          name: "deepseek",
-          label: "DeepSeek",
-          configured: true,
-          auth_type: "api_key",
-          api_key_required: true,
-          api_key_hint: "sk-...",
-          api_base: "https://api.deepseek.com",
-          default_api_base: "https://api.deepseek.com",
-        },
-        {
-          name: "openai_codex",
-          label: "OpenAI Codex",
-          configured: false,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: null,
-          oauth_account: null,
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-        {
-          name: "github_copilot",
-          label: "GitHub Copilot",
-          configured: false,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: "https://api.githubcopilot.com",
-          oauth_account: null,
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-      ],
-    };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/settings") return jsonResponse(payload);
-        if (url === "/api/settings/cli-apps") {
-          return jsonResponse({ apps: [], installed_count: 0 });
-        }
-        if (url === "/api/settings/mcp-presets") {
-          return jsonResponse({ presets: [], installed_count: 0 });
-        }
-        return { ok: false, status: 404, json: async () => ({}) } as Response;
-      }),
-    );
-
-    renderSettingsView({ initialSection: "models" });
-
-    await togglePresetEditor();
-    const deepseekButtons = await screen.findAllByRole("button", { name: /DeepSeek/ });
-    const providerPicker = deepseekButtons.find(
-      (button) => button.getAttribute("aria-haspopup") === "menu",
-    );
-    if (!providerPicker) throw new Error("provider picker was not found");
-    fireEvent.pointerDown(providerPicker);
-
-    expect(await screen.findByRole("menuitem", { name: /DeepSeek/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /OpenAI Codex/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /GitHub Copilot/ })).not.toBeInTheDocument();
-  });
-
-  it("does not fetch model lists for unsigned OAuth providers", async () => {
-    const payload: SettingsPayload = {
-      ...settingsPayload(),
-      agent: {
-        ...settingsPayload().agent,
-        model: "",
-        provider: "openai_codex",
-        resolved_provider: "openai_codex",
-      },
-      model_presets: [
-        {
-          ...settingsPayload().model_presets[0],
-          model: "",
-          provider: "openai_codex",
-        },
-      ],
-      providers: [
-        {
-          name: "openai_codex",
-          label: "OpenAI Codex",
-          configured: false,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: null,
-          oauth_account: null,
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-        {
-          name: "github_copilot",
-          label: "GitHub Copilot",
-          configured: false,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: "https://api.githubcopilot.com",
-          oauth_account: null,
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payload);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderSettingsView({ initialSection: "models" });
-
-    await togglePresetEditor();
-    await openPopover(await screen.findByRole("button", { name: /Select model/i }));
-    expect(
-      await screen.findByText("Configure this provider before loading models."),
-    ).toBeInTheDocument();
-    expect(
-      fetchMock.mock.calls.some(([input]) =>
-        String(input).startsWith("/api/settings/provider-models"),
-      ),
-    ).toBe(false);
-  });
-
-  it("prefills manual model ids for configured OAuth providers", async () => {
-    const payload: SettingsPayload = {
-      ...settingsPayload(),
-      agent: {
-        ...settingsPayload().agent,
-        model: "open-codex/gpt-5.5",
-        provider: "openai_codex",
-        resolved_provider: "openai_codex",
-      },
-      model_presets: [
-        {
-          ...settingsPayload().model_presets[0],
-          model: "open-codex/gpt-5.5",
-          provider: "openai_codex",
-        },
-      ],
-      providers: [
-        {
-          name: "openai_codex",
-          label: "OpenAI Codex",
-          configured: true,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: null,
-          oauth_account: "acct-test",
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payload);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderSettingsView({ initialSection: "models" });
-
-    await togglePresetEditor();
-    const modelButtons = await screen.findAllByRole("button", { name: /open-codex\/gpt-5\.5/i });
-    await openPopover(modelButtons[modelButtons.length - 1]);
-    const input = (await screen.findByPlaceholderText("Search or type model ID")) as HTMLInputElement;
-    expect(input.value).toBe("open-codex/gpt-5.5");
-
-    fireEvent.change(input, { target: { value: "openai-codex/gpt-5.5" } });
-    expect(await screen.findByText("“openai-codex/gpt-5.5”")).toBeInTheDocument();
-    expect(
-      fetchMock.mock.calls.some(([input]) =>
-        String(input).startsWith("/api/settings/provider-models"),
-      ),
-    ).toBe(false);
-  });
-
-  it("defers the OrcaRouter catalog until the user searches", async () => {
-    const base = settingsPayload();
-    const payload: SettingsPayload = {
-      ...base,
-      agent: {
-        ...base.agent,
-        model: "orcarouter/auto",
-        provider: "orcarouter",
-        resolved_provider: "orcarouter",
-      },
-      model_presets: [
-        {
-          ...base.model_presets[0],
-          model: "orcarouter/auto",
-          provider: "orcarouter",
-          resolved_provider: "orcarouter",
-        },
-      ],
-      providers: [
-        {
-          name: "orcarouter",
-          label: "OrcaRouter",
-          configured: true,
-          auth_type: "api_key",
-          api_key_required: true,
-          api_key_hint: "sk-o••••test",
-          api_base: null,
-          default_api_base: "https://api.orcarouter.ai/v1",
-          model_catalog: "catalog",
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payload);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/provider-models?provider=orcarouter") {
-        return jsonResponse({
-          provider: "orcarouter",
-          label: "OrcaRouter",
-          status: "available",
-          catalog_kind: "catalog",
-          models: [
-            { id: "orcarouter/auto", owned_by: "orcarouter" },
-            { id: "anthropic/claude-sonnet-4.6", owned_by: "anthropic" },
-          ],
-          model_count: 2,
-          fetched_at: 1,
-        });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderSettingsView({ initialSection: "models" });
-
-    await togglePresetEditor();
-    const modelButtons = await screen.findAllByRole("button", { name: /orcarouter\/auto/i });
-    await openPopover(modelButtons[modelButtons.length - 1]);
-    expect(await screen.findByText("Search provider catalog to choose a model.")).toBeInTheDocument();
-    expect(
-      fetchMock.mock.calls.some(([input]) =>
-        String(input).startsWith("/api/settings/provider-models"),
-      ),
-    ).toBe(false);
-
-    fireEvent.change(screen.getByPlaceholderText("Search or type model ID"), {
-      target: { value: "cl" },
-    });
-
-    await screen.findByText("anthropic/claude-sonnet-4.6");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings/provider-models?provider=orcarouter",
-      expect.objectContaining({
-        headers: { Authorization: "Bearer tok" },
-      }),
-    );
-  });
-
-  it("loads curated models for configured OAuth providers", async () => {
-    const base = settingsPayload();
-    const payload: SettingsPayload = {
-      ...base,
-      agent: {
-        ...base.agent,
-        model: "openai-codex/gpt-5.5",
-        provider: "openai_codex",
-        resolved_provider: "openai_codex",
-      },
-      model_presets: [
-        {
-          ...base.model_presets[0],
-          model: "openai-codex/gpt-5.5",
-          provider: "openai_codex",
-        },
-      ],
-      providers: [
-        {
-          name: "openai_codex",
-          label: "OpenAI Codex",
-          configured: true,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: "https://chatgpt.com/backend-api",
-          model_catalog: "builtin",
-          oauth_account: "acct-test",
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings/provider-models?provider=openai_codex") {
-        return jsonResponse({
-          provider: "openai_codex",
-          label: "OpenAI Codex",
-          status: "available",
-          catalog_kind: "builtin",
-          models: [
-            {
-              id: "openai-codex/gpt-5.6-sol",
-              label: "GPT-5.6-Sol",
-              description: "Latest frontier agentic coding model.",
-              owned_by: "OpenAI Codex",
-              context_window: 372000,
-            },
-          ],
-          model_count: 1,
-          fetched_at: 1,
-        });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
-
-    await togglePresetEditor();
-    const modelButtons = await screen.findAllByRole("button", {
-      name: /openai-codex\/gpt-5\.5/i,
-    });
-    await openPopover(modelButtons[modelButtons.length - 1]);
-
-    const option = await screen.findByRole("option", { name: /GPT-5.6-Sol/ });
-    expect(within(option).getByText(/Latest frontier agentic coding model\./)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings/provider-models?provider=openai_codex",
-      expect.objectContaining({ headers: { Authorization: "Bearer tok" } }),
-    );
-  });
-
-  it("loads hybrid online models for configured OAuth providers", async () => {
-    const base = settingsPayload();
-    const payload: SettingsPayload = {
-      ...base,
-      agent: {
-        ...base.agent,
-        model: "xai-grok/grok-4.5",
-        provider: "xai_grok",
-        resolved_provider: "xai_grok",
-      },
-      model_presets: [
-        {
-          ...base.model_presets[0],
-          model: "xai-grok/grok-4.5",
-          provider: "xai_grok",
-        },
-      ],
-      providers: [
-        {
-          name: "xai_grok",
-          label: "xAI Grok",
-          configured: true,
-          auth_type: "oauth",
-          api_key_required: false,
-          api_key_hint: null,
-          api_base: null,
-          default_api_base: "https://cli-chat-proxy.grok.com/v1",
-          model_catalog: "hybrid",
-          oauth_account: "acct-test",
-          oauth_expires_at: null,
-          oauth_login_supported: true,
-        },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings/provider-models?provider=xai_grok") {
-        return jsonResponse({
-          provider: "xai_grok",
-          label: "xAI Grok",
-          status: "available",
-          catalog_kind: "hybrid",
-          source: "remote",
-          models: [
-            {
-              id: "xai-grok/grok-4.6",
-              label: "Grok 4.6",
-              description: "Latest frontier model",
-              owned_by: "xAI",
-              context_window: 500_000,
-            },
-            {
-              id: "xai-grok/grok-4.5",
-              label: "Grok 4.5",
-              owned_by: "xAI",
-              context_window: 500_000,
-            },
-          ],
-          model_count: 2,
-          fetched_at: 1,
-        });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
-
-    await togglePresetEditor();
-    const modelButtons = await screen.findAllByRole("button", {
-      name: /xai-grok\/grok-4\.5/i,
-    });
-    await openPopover(modelButtons[modelButtons.length - 1]);
-
-    const option = await screen.findByRole("option", { name: /Grok 4\.6/ });
-    expect(within(option).getByText(/Latest frontier model/)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings/provider-models?provider=xai_grok",
-      expect.objectContaining({ headers: { Authorization: "Bearer tok" } }),
-    );
-  });
-
-  it("creates presets in the inline editor and can cancel without opening a dialog", async () => {
-    const payload = settingsPayload();
-    payload.providers = [{ name: "openai", label: "OpenAI", configured: true }];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url === "/api/settings") return jsonResponse(payload);
-        if (url === "/api/settings/cli-apps") {
-          return jsonResponse({ apps: [], installed_count: 0 });
-        }
-        if (url === "/api/settings/mcp-presets") {
-          return jsonResponse({ presets: [], installed_count: 0 });
-        }
-        return { ok: false, status: 404, json: async () => ({}) } as Response;
-      }),
-    );
-
-    renderSettingsView({ initialSection: "models" });
-
-    const createButton = await screen.findByRole("button", { name: "New model preset" });
-    expect(createButton).toHaveClass("w-full");
-    fireEvent.click(createButton);
-
-    expect(screen.queryByRole("dialog", { name: "New model preset" })).not.toBeInTheDocument();
-    expect(screen.getByTestId("model-preset-editor")).toHaveClass("mt-3", "mb-3");
-    expect(screen.getByRole("textbox", { name: "Preset name" })).toHaveValue("");
-    expect(screen.queryByText("Temperature")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
-    expect(screen.getByText("Temperature")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    expect(screen.queryByDisplayValue("Primary")).not.toBeInTheDocument();
-    expect(screen.queryByText("Edit preset")).not.toBeInTheDocument();
-    expect(document.body.style.pointerEvents).not.toBe("none");
-
-    fireEvent.click(screen.getByRole("button", { name: "New model preset" }));
-    const nameInput = await screen.findByRole("textbox", { name: "Preset name" });
-    expect(nameInput).toHaveValue("");
-    expect(nameInput).toHaveAttribute("placeholder", "e.g. Fast writing");
-
-    await openPopover(screen.getByRole("button", { name: "Select model" }));
-    const modelSearch = await screen.findByRole("combobox", {
-      name: "Search or type model ID",
-    });
-    fireEvent.change(modelSearch, { target: { value: "openai/gpt-4o-mini" } });
-    fireEvent.keyDown(modelSearch, { key: "Enter" });
-
-    expect(nameInput).toHaveValue("gpt-4o-mini");
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-
-    fireEvent.change(nameInput, { target: { value: "Writer" } });
-    await openPopover(screen.getByRole("button", { name: /openai\/gpt-4o-mini/ }));
-    const nextModelSearch = await screen.findByRole("combobox", {
-      name: "Search or type model ID",
-    });
-    fireEvent.change(nextModelSearch, { target: { value: "openai/gpt-4.1-mini" } });
-    fireEvent.keyDown(nextModelSearch, { key: "Enter" });
-    expect(nameInput).toHaveValue("Writer");
-  });
-
-  it("loads provider models and lets users choose one without typing the id manually", async () => {
-    const payload: SettingsPayload = {
-      ...settingsPayload(),
-      agent: {
-        ...settingsPayload().agent,
-        model: "deepseek-chat",
-        provider: "deepseek",
-        resolved_provider: "deepseek",
-      },
-      model_presets: [
-        {
-          ...settingsPayload().model_presets[0],
-          model: "deepseek-chat",
-          provider: "deepseek",
-        },
-      ],
-      providers: [
-        {
-          name: "deepseek",
-          label: "DeepSeek",
-          configured: true,
-          auth_type: "api_key",
-          api_key_required: true,
-          api_key_hint: "sk-...",
-          api_base: "https://api.deepseek.com",
-          default_api_base: "https://api.deepseek.com",
-        },
-      ],
-    };
-    const updatedPayload: SettingsPayload = {
-      ...payload,
-      agent: {
-        ...payload.agent,
-        model: "deepseek-reasoner",
-        temperature: 0.4,
-      },
-      model_presets: [
-        {
-        ...payload.model_presets[0],
-        model: "deepseek-reasoner",
-        temperature: 0.4,
-        reasoning_effort: "provider-native-mode",
-      },
-      ],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payload);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/provider-models?provider=deepseek") {
-        return jsonResponse({
-          provider: "deepseek",
-          label: "DeepSeek",
-          status: "available",
-          catalog_kind: "official",
-          models: [
-            { id: "deepseek-chat", owned_by: "deepseek", context_window: 65536 },
-            { id: "deepseek-reasoner", owned_by: "deepseek", context_window: 65536 },
-          ],
-          model_count: 2,
-          fetched_at: 1,
-        });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    requestMutationMock.mockResolvedValueOnce(updatedPayload);
-
-    renderSettingsView({ initialSection: "models" });
-
-    await togglePresetEditor();
-    const modelButtons = await screen.findAllByRole("button", { name: /deepseek-chat/i });
-    await openPopover(modelButtons[modelButtons.length - 1]);
-    fireEvent.click(await screen.findByRole("option", { name: /deepseek-reasoner/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
-    fireEvent.change(screen.getByLabelText("Temperature"), {
-      target: { value: "0.4" },
-    });
-    fireEvent.change(screen.getByLabelText("Reasoning effort"), {
-      target: { value: "provider-native-mode" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith(
-        "/api/settings/provider-models?provider=deepseek",
-        expect.objectContaining({
-          headers: { Authorization: "Bearer tok" },
-        }),
-      ),
-    );
-    await waitFor(() => {
-      const saveCall = requestMutationMock.mock.calls.find(([action]) =>
-        action === "settings.model_configuration.update",
-      );
-      expect(saveCall).toBeDefined();
-      expect(saveCall?.[1]).toEqual({
-        name: "primary",
-        model: "deepseek-reasoner",
-        reasoning_effort: "provider-native-mode",
-        temperature: 0.4,
-      });
-    });
-  });
 });

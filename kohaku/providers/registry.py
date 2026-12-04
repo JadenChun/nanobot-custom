@@ -12,8 +12,10 @@ Every entry writes out all fields so you can copy-paste as a template.
 
 from __future__ import annotations
 
+import re
+import sys
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 from pydantic.alias_generators import to_snake
 
@@ -41,6 +43,72 @@ class ProviderModelSpec:
     aliases: tuple[str, ...] = ()
 
 
+_CLAUDE_EFFORT_MODEL_RE = re.compile(
+    r"claude-(?P<family>opus|sonnet|fable|mythos)-(?P<major>\d+)"
+    r"(?:[.-](?P<minor>\d{1,2})(?=[-:.@]|$))?"
+)
+_GPT5_XHIGH_MODEL_RE = re.compile(r"^gpt-5\.(?:[2-9]|1-codex-max)(?:$|-)")
+_GPT5_NON_REASONING_SUFFIX_RE = re.compile(r"-(?:image|chat)(?:$|-)")
+
+
+def _known_model_reasoning_efforts(model_lower: str, slug: str) -> tuple[str, ...] | None:
+    """Return known model-family effort levels when no live catalog override exists."""
+    if slug == "kimi-k3":
+        return ("max",)
+    if slug in {"gpt-5.6-sol", "gpt-5.6-terra"} or slug.startswith(
+        ("gpt-5.6-sol-", "gpt-5.6-terra-")
+    ):
+        return ("low", "medium", "high", "xhigh", "max", "ultra")
+    if slug == "gpt-5.6-luna" or slug.startswith("gpt-5.6-luna-"):
+        return ("low", "medium", "high", "xhigh", "max")
+    if _GPT5_XHIGH_MODEL_RE.match(slug) and not _GPT5_NON_REASONING_SUFFIX_RE.search(slug):
+        return ("low", "medium", "high", "xhigh")
+    claude_match = _CLAUDE_EFFORT_MODEL_RE.search(model_lower)
+    if claude_match is not None:
+        family = claude_match.group("family")
+        version = (int(claude_match.group("major")), int(claude_match.group("minor") or 0))
+        if (family == "opus" and version >= (4, 7)) or (
+            family in {"sonnet", "fable", "mythos"} and version >= (5, 0)
+        ):
+            return ("low", "medium", "high", "xhigh", "max")
+        if family == "opus" and version == (4, 6):
+            return ("low", "medium", "high", "max")
+    return None
+
+
+def _peek_cached_catalog_reasoning_efforts(
+    provider_name: str,
+    spec: ProviderSpec | None,
+    model: str,
+) -> tuple[str, ...] | None:
+    """Read previously discovered reasoning efforts from in-memory caches without I/O."""
+    if spec is not None and spec.model_catalog == "hybrid":
+        oauth_mod = sys.modules.get("kohaku.providers.oauth_model_catalog")
+        if oauth_mod is not None:
+            peek_oauth = getattr(oauth_mod, "peek_oauth_model_spec", None)
+            if callable(peek_oauth):
+                cached = peek_oauth(spec.name, model)
+                if isinstance(cached, ProviderModelSpec) and cached.reasoning_efforts:
+                    return cached.reasoning_efforts
+    catalog_mod = sys.modules.get("kohaku.providers.model_catalog")
+    if catalog_mod is not None:
+        peek_discovered = getattr(catalog_mod, "peek_discovered_reasoning_efforts", None)
+        if callable(peek_discovered):
+            for key in dict.fromkeys(
+                name for name in (provider_name, spec.name if spec is not None else "") if name
+            ):
+                efforts = peek_discovered(key, model)
+                if isinstance(efforts, tuple):
+                    str_efforts = tuple(
+                        item
+                        for item in cast(tuple[object, ...], efforts)
+                        if isinstance(item, str) and item
+                    )
+                    if str_efforts:
+                        return str_efforts
+    return None
+
+
 def reasoning_effort_values_for(provider_name: str, model: str) -> list[str]:
     """Return the selectable efforts and the empty provider-default value."""
     spec = find_by_name(provider_name) if provider_name else None
@@ -56,12 +124,19 @@ def reasoning_effort_values_for(provider_name: str, model: str) -> list[str]:
                 wire for _, wire in spec.reasoning_effort_remap if wire and wire != "none"
             )
             return ["", *levels]
+    cached_efforts = _peek_cached_catalog_reasoning_efforts(provider_name, spec, model)
+    if cached_efforts:
+        return ["", *cached_efforts]
+    if spec is not None:
         for entry in spec.builtin_models:
             identifiers = (entry.id, *entry.aliases)
             if entry.reasoning_efforts and any(
                 slug == identifier.lower().rsplit("/", 1)[-1] for identifier in identifiers
             ):
                 return ["", *entry.reasoning_efforts]
+    known_efforts = _known_model_reasoning_efforts(model_lower, slug)
+    if known_efforts:
+        return ["", *known_efforts]
     return ["", "low", "medium", "high"]
 
 

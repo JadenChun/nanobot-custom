@@ -653,7 +653,13 @@ class AnthropicProvider(LLMProvider):
             kwargs["thinking"] = {"type": "adaptive"}
             kwargs["output_config"] = {"effort": reasoning_effort_lower}
         elif thinking_enabled:
-            budget_map = {"low": 1024, "medium": 4096, "high": max(8192, max_tokens)}
+            budget_map = {
+                "low": 1024,
+                "medium": 4096,
+                "high": max(8192, max_tokens),
+                "xhigh": max(16384, max_tokens),
+                "max": max(32768, max_tokens),
+            }
             budget = budget_map.get(reasoning_effort_lower, 4096)
             kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
             kwargs["max_tokens"] = max(max_tokens, budget + 4096)

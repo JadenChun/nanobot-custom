@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import os
 import re
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Literal, NotRequired, TypedDict, cast
 
 import httpx
@@ -25,6 +26,95 @@ _DEFAULT_API_BASES = {
     "openai": "https://api.openai.com/v1",
 }
 _ENV_REF_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_DISCOVERED_REASONING_EFFORTS_MAX = 512
+_DISCOVERED_REASONING_EFFORTS_LOCK = threading.Lock()
+_DISCOVERED_REASONING_EFFORTS: dict[tuple[str, str], tuple[str, ...]] = {}
+
+
+def _extract_reasoning_efforts(row_mapping: dict[object, object]) -> list[str]:
+    """Extract normalized reasoning effort levels from common model catalog schemas."""
+    raw: object = row_mapping.get("reasoning_efforts")
+    if not isinstance(raw, list):
+        raw = row_mapping.get("supported_reasoning_levels")
+    if not isinstance(raw, list):
+        capabilities = row_mapping.get("capabilities")
+        if isinstance(capabilities, dict):
+            supports = cast(dict[object, object], capabilities).get("supports")
+            if isinstance(supports, dict):
+                raw = cast(dict[object, object], supports).get("reasoning_effort")
+    if not isinstance(raw, list):
+        return []
+    efforts: list[str] = []
+    for item in cast(list[object], raw):
+        if isinstance(item, str):
+            effort = item.strip()
+        elif isinstance(item, dict):
+            mapping = cast(dict[object, object], item)
+            effort = ""
+            for key in ("effort", "value", "id"):
+                val = mapping.get(key)
+                if isinstance(val, str) and val.strip():
+                    effort = val.strip()
+                    break
+        else:
+            effort = ""
+        if effort and effort not in efforts:
+            efforts.append(effort)
+    return efforts
+
+
+def record_discovered_reasoning_efforts(
+    provider_name: str,
+    models: Sequence[DiscoveredModelPayload],
+) -> None:
+    """Cache non-empty reasoning effort lists discovered from a provider's model list."""
+    provider_key = provider_name.strip().lower()
+    if not provider_key:
+        return
+    updates: list[tuple[tuple[str, str], tuple[str, ...]]] = []
+    for row in models:
+        efforts = row.get("reasoning_efforts")
+        if not efforts:
+            continue
+        cleaned = tuple(dict.fromkeys(e.strip() for e in efforts if e.strip()))
+        if not cleaned:
+            continue
+        model_id = row["id"].strip().lower()
+        slug = model_id.rsplit("/", 1)[-1]
+        updates.append(((provider_key, model_id), cleaned))
+        if slug != model_id:
+            updates.append(((provider_key, slug), cleaned))
+    if not updates:
+        return
+    with _DISCOVERED_REASONING_EFFORTS_LOCK:
+        for key, value in updates:
+            _DISCOVERED_REASONING_EFFORTS.pop(key, None)
+            _DISCOVERED_REASONING_EFFORTS[key] = value
+        while len(_DISCOVERED_REASONING_EFFORTS) > _DISCOVERED_REASONING_EFFORTS_MAX:
+            oldest = next(iter(_DISCOVERED_REASONING_EFFORTS))
+            _DISCOVERED_REASONING_EFFORTS.pop(oldest, None)
+
+
+def peek_discovered_reasoning_efforts(
+    provider_name: str,
+    model: str,
+) -> tuple[str, ...] | None:
+    """Return cached reasoning effort levels for a previously discovered model."""
+    provider_key = provider_name.strip().lower()
+    model_lower = model.strip().lower()
+    if not provider_key or not model_lower:
+        return None
+    slug = model_lower.rsplit("/", 1)[-1]
+    with _DISCOVERED_REASONING_EFFORTS_LOCK:
+        return _DISCOVERED_REASONING_EFFORTS.get((provider_key, model_lower)) or (
+            _DISCOVERED_REASONING_EFFORTS.get((provider_key, slug))
+        )
+
+
+def clear_discovered_reasoning_efforts() -> None:
+    """Clear the in-memory discovered reasoning effort cache (primarily for tests)."""
+    with _DISCOVERED_REASONING_EFFORTS_LOCK:
+        _DISCOVERED_REASONING_EFFORTS.clear()
 
 
 class DiscoveredModelPayload(TypedDict):
@@ -143,13 +233,9 @@ def _model_row_payload(row: object) -> DiscoveredModelPayload | None:
     description = row_mapping.get("description")
     if isinstance(description, str) and description.strip():
         payload["description"] = description.strip()
-    reasoning = row_mapping.get("reasoning_efforts")
-    if isinstance(reasoning, list):
-        payload["reasoning_efforts"] = [
-            value.strip()
-            for value in cast(list[object], reasoning)
-            if isinstance(value, str) and value.strip()
-        ]
+    reasoning_efforts = _extract_reasoning_efforts(row_mapping)
+    if reasoning_efforts:
+        payload["reasoning_efforts"] = reasoning_efforts
     supports_search = row_mapping.get("supports_backend_search")
     if isinstance(supports_search, bool):
         payload["supports_backend_search"] = supports_search
@@ -198,16 +284,18 @@ def discover_provider_models(
             "message": "Model list is not available for this provider. Type a model ID manually.",
         }
     if catalog_kind == "builtin":
-        rows: list[DiscoveredModelPayload] = [
-            {
+        rows: list[DiscoveredModelPayload] = []
+        for model in spec.builtin_models:
+            builtin_row: DiscoveredModelPayload = {
                 "id": model.id,
                 "label": model.label or None,
                 "description": model.description or None,
                 "owned_by": spec.label,
                 "context_window": model.context_window,
             }
-            for model in spec.builtin_models
-        ]
+            if model.reasoning_efforts:
+                builtin_row["reasoning_efforts"] = list(model.reasoning_efforts)
+            rows.append(builtin_row)
         return {
             **base_payload,
             "models": rows,
@@ -313,6 +401,9 @@ def discover_provider_models(
             "message": "Could not load models from the configured provider.",
         }
 
+    record_discovered_reasoning_efforts(provider_key or spec.name, models)
+    if provider_key and provider_key != spec.name:
+        record_discovered_reasoning_efforts(spec.name, models)
     return {
         **base_payload,
         "models": models,

@@ -700,7 +700,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
           className="block h-6 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50"
         />
       </div>
-      <div className="flex items-center justify-between gap-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-0.5 gap-y-0.5">
         {efforts.map((effort, index) => {
           const active = index === selected;
           return (

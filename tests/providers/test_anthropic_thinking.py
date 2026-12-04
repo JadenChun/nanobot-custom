@@ -207,3 +207,16 @@ def test_reasoning_effort_string_none_does_not_enable_thinking() -> None:
     kw = _build(_make_provider(), "none")
     assert "thinking" not in kw
     assert kw["temperature"] == 0.7
+
+
+@pytest.mark.parametrize(
+    ("effort", "expected_budget"),
+    [("xhigh", 16384), ("max", 32768)],
+)
+def test_opus_4_6_extended_efforts_use_higher_budgets(
+    effort: str,
+    expected_budget: int,
+) -> None:
+    kw = _build(_make_provider("claude-opus-4-6"), effort, max_tokens=4096)
+    assert kw["thinking"] == {"type": "enabled", "budget_tokens": expected_budget}
+    assert kw["max_tokens"] >= expected_budget + 4096

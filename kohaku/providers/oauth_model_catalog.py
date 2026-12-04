@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -27,11 +28,12 @@ class OAuthModelCatalogSnapshot:
     message: str | None = None
 
     def find(self, model: str) -> ProviderModelSpec | None:
-        wire_id = model.split("/", 1)[-1]
-        return next(
-            (item for item in self.models if item.id.split("/", 1)[-1] == wire_id),
-            None,
-        )
+        wire_id = model.lower().rsplit("/", 1)[-1]
+        for item in self.models:
+            identifiers = (item.id, *item.aliases)
+            if any(identifier.lower().rsplit("/", 1)[-1] == wire_id for identifier in identifiers):
+                return item
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,28 @@ class OAuthModelCatalog:
 
         return result
 
+    def peek(
+        self,
+        model: str,
+        *,
+        owner: CredentialOwner | None = None,
+    ) -> ProviderModelSpec | None:
+        """Return a cached model spec without triggering a network fetch."""
+        with self._condition:
+            now = self._monotonic()
+            candidates: list[tuple[float, ProviderModelSpec]] = []
+            for key, entry in self._entries.items():
+                if owner is not None and key[0] != owner:
+                    continue
+                if now - entry.stored_at >= self._stale_ttl_s:
+                    continue
+                matched = entry.snapshot.find(model)
+                if matched is not None:
+                    candidates.append((entry.stored_at, matched))
+        if not candidates:
+            return None
+        return max(candidates, key=lambda item: item[0])[1]
+
     def invalidate(self, *, owner: CredentialOwner | None = None) -> None:
         """Drop cached work and prevent an older identity refresh from being stored."""
         with self._condition:
@@ -234,6 +258,35 @@ def get_oauth_model_catalog(
 
         return get_github_copilot_model_catalog(proxy, owner=owner)
     raise ValueError(f"OAuth model discovery is not available for {provider_name}")
+
+
+_OAUTH_CATALOG_TARGETS: dict[str, tuple[str, str]] = {
+    "openai_codex": ("kohaku.providers.openai_codex_provider", "_OPENAI_CODEX_MODEL_CATALOG"),
+    "xai_grok": ("kohaku.providers.xai_grok_provider", "_XAI_GROK_MODEL_CATALOG"),
+    "github_copilot": (
+        "kohaku.providers.github_copilot_provider",
+        "_GITHUB_COPILOT_MODEL_CATALOG",
+    ),
+}
+
+
+def peek_oauth_model_spec(
+    provider_name: str,
+    model: str,
+    *,
+    owner: CredentialOwner | None = None,
+) -> ProviderModelSpec | None:
+    """Return a cached OAuth model spec without importing or fetching over the network."""
+    target = _OAUTH_CATALOG_TARGETS.get(provider_name)
+    if target is None:
+        return None
+    module = sys.modules.get(target[0])
+    if module is None:
+        return None
+    catalog = getattr(module, target[1], None)
+    if not isinstance(catalog, OAuthModelCatalog):
+        return None
+    return catalog.peek(model, owner=owner)
 
 
 def invalidate_oauth_model_catalog(
