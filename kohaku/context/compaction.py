@@ -29,6 +29,7 @@ from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.providers.base import ProviderCallContext
 from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.request_budget import (
+    FinalizedRequestBudgetExceeded,
     PreparedRequestBudgetPreview,
     ProviderRequestRejected,
     RequestPayloadBytesExceeded,
@@ -291,6 +292,9 @@ class CompactionEngine(ContextGovernor):
                 except RequestPayloadBytesExceeded:
                     prefix_preview = None
                     prefix_fallback_reason = 'prefix_payload_bytes'
+                except FinalizedRequestBudgetExceeded:
+                    prefix_preview = None
+                    prefix_fallback_reason = 'prefix_exceeds_auxiliary_budget'
                 except ProviderRequestRejected as exc:
                     if exc.reason != 'unsupported_auxiliary_envelope':
                         raise
@@ -419,7 +423,7 @@ class CompactionEngine(ContextGovernor):
                             idle_timeout_seconds=compaction.idle_timeout_seconds,
                             deadline_monotonic=deadline,
                         )
-                    except RequestPayloadBytesExceeded as exc:
+                    except (RequestPayloadBytesExceeded, FinalizedRequestBudgetExceeded) as exc:
                         rejection = exc.reason
                         high = index
                         continue
@@ -464,7 +468,11 @@ class CompactionEngine(ContextGovernor):
 
             truncated_boundaries: set[int] = set()
             truncated_failure: str | None = None
-            for fold_index in range(fold_limit):
+            overflow_upper: int | None = None
+            overflow_shrinks = 0
+            max_overflow_shrinks = 12
+            fold_index = 0
+            while fold_index < fold_limit:
                 chosen = None
                 evidence = None
                 prepared = None
@@ -473,6 +481,7 @@ class CompactionEngine(ContextGovernor):
                 call_tool_choice: str | dict[str, Any] | None = None
                 if (
                     fold_index == 0
+                    and overflow_upper is None
                     and prefix_mode == 'historical_prefix'
                     and prefix_selection is not None
                     and prefix_payload is not None
@@ -495,7 +504,9 @@ class CompactionEngine(ContextGovernor):
                 if prepared is None:
                     upper = len(candidate.boundaries)
                     if truncated_boundaries:
-                        upper = bisect_right(candidate.boundaries, min(truncated_boundaries) - 1)
+                        upper = min(upper, bisect_right(candidate.boundaries, min(truncated_boundaries) - 1))
+                    if overflow_upper is not None:
+                        upper = min(upper, overflow_upper)
                     chosen, evidence, prepared, chunk_rejection_reason = fitting_chunk(cursor, summary, upper)
                 if chosen is None or evidence is None or prepared is None:
                     if truncated_failure is not None:
@@ -547,6 +558,28 @@ class CompactionEngine(ContextGovernor):
                 if result.summary is None or result.status != 'complete':
                     failure_reason = result.failure_reason or 'summary_provider_error'
                     if (
+                        result.status == 'input_overflow'
+                        and failure_reason in {
+                            'local_estimated_admission',
+                            'payload_bytes',
+                            'backend_context_overflow',
+                        }
+                        and overflow_shrinks < max_overflow_shrinks
+                        and (observed_calls == 0 or fold_index < fold_limit - 1)
+                    ):
+                        cursor_low = bisect_right(candidate.boundaries, cursor)
+                        chosen_index = bisect_right(candidate.boundaries, chosen) - 1
+                        if chosen_index > cursor_low:
+                            overflow_upper = max(
+                                cursor_low + 1,
+                                cursor_low + (chosen_index - cursor_low) // 2,
+                            )
+                            overflow_shrinks += 1
+                            if observed_calls > 0:
+                                fold_index += 1
+                            check_deadline()
+                            continue
+                    if (
                         failure_reason == 'summary_truncated'
                         and fold_index < fold_limit - 1
                     ):
@@ -554,6 +587,7 @@ class CompactionEngine(ContextGovernor):
                         # evidence cursor with the next smaller closed chunk.
                         truncated_boundaries.add(chosen)
                         truncated_failure = failure_reason
+                        fold_index += 1
                         check_deadline()
                         continue
                     raise SourceCompactionUnavailableError(
@@ -563,6 +597,9 @@ class CompactionEngine(ContextGovernor):
                 consumed.append(ConsumedSummaryChunk(evidence, summary, result.summary))
                 summary, cursor = result.summary, chosen
                 truncated_boundaries.clear()
+                overflow_upper = None
+                overflow_shrinks = 0
+                fold_index += 1
                 metrics.boundary = cursor
                 rebuilt = candidate.rebuild(cursor, CheckpointNode('preview', summary)).with_runtime(*attempt.request_notes)
                 rebuilt_preview = self._prepared_budget_preview(

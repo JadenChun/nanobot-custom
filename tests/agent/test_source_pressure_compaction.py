@@ -1130,3 +1130,94 @@ async def test_four_actual_auxiliary_folds_share_deadline_across_provider_pacing
         assert state.source.transcript.messages()[-2]['content'] == 'CURRENT_TAIL_SENTINEL'
         assert state.source.transcript.messages()[-1]['content'] == 'PENDING_TAIL_SENTINEL'
         assert not state.source.has_pending_requests
+
+
+async def test_compaction_shrinks_chunk_and_succeeds_after_local_estimated_admission_overflow(
+    store, monkeypatch,
+):
+    from kohaku.agent.memory import Consolidator, SourceSummaryResult
+    from kohaku.providers.openai_codex_provider import OpenAICodexProvider
+
+    model = 'openai-codex/gpt-6.2-sol'
+    context_window = 500_000
+    generation = GenerationSettings(temperature=0.2, max_tokens=256, reasoning_effort='medium')
+    provider = OpenAICodexProvider(default_model=model)
+
+    async with acquire_execution(store, 'test:compact', run_id='run') as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id='run')
+        eligible_ids: list[str] = []
+        for index in range(6):
+            user = writer.append_message({'role': 'user', 'content': f'History turn {index} ' + ('x' * 4000)})
+            assistant = writer.append_message({'role': 'assistant', 'content': f'Reply {index} ' + ('y' * 4000)})
+            eligible_ids.extend((user['_event_id'], assistant['_event_id']))
+        writer.append_message({'role': 'user', 'content': 'CURRENT_TAIL'})
+
+        projected = project_source(owner.read_snapshot())
+        active = SourceTranscript((
+            RuntimeNode('sys', {'role': 'system', 'content': 'System.'}),
+            *projected.nodes,
+        ))
+        raw_messages = active.messages()
+        state = ModelRequestState(
+            ContextGovernanceConfig(
+                provider=provider, model=model, tools=ToolRegistry(), workspace=None,
+                session_key=owner.key, max_tool_result_chars=16000,
+                context_window_tokens=context_window, max_tokens=generation.max_tokens,
+                generation=generation, preserve_source=True,
+            ),
+            ProviderConversationStateController(
+                provider=provider, model=model, messages=raw_messages, session_id=owner.key,
+            ),
+            source=SourceRequestLedger(
+                active, initial_eligible_ids=frozenset(eligible_ids),
+            ),
+            source_compaction=SourceCompactionState(
+                writer, LLMRuntime(provider, model, generation, context_window),
+                raw_messages, None, overall_timeout_seconds=15.0,
+            ),
+        )
+
+        observed_sizes: list[int] = []
+
+        async def fake_summarize(prepared, **_kwargs):
+            payload_chars = sum(len(str(m.get('content', ''))) for m in prepared)
+            observed_sizes.append(payload_chars)
+            if payload_chars > 30_000:
+                return SourceSummaryResult(
+                    None,
+                    provider.provider_name,
+                    model,
+                    None,
+                    'input_overflow',
+                    0,
+                    'local_estimated_admission',
+                )
+            return SourceSummaryResult(
+                'Compacted history summary.',
+                provider.provider_name,
+                model,
+                LLMUsage(input_tokens=1000, output_tokens=50, total_tokens=1050, reported_tokens=1050),
+                'complete',
+                1,
+                None,
+            )
+
+        monkeypatch.setattr(Consolidator, 'summarize_prepared_source_chunk', staticmethod(fake_summarize))
+
+        governor = ContextGovernor()
+        await governor.compact_source_request(
+            state,
+            active,
+            tool_definitions=None,
+            force=True,
+            recovery_root_reason='local_estimated_admission',
+        )
+
+        # First attempt overflowed locally (calls=0), then compaction shrank the chunk and succeeded.
+        assert len(observed_sizes) >= 2
+        assert observed_sizes[0] > 30_000
+        assert any(size <= 30_000 for size in observed_sizes[1:])
+        metrics = state.source_compaction.attempts[-1]
+        assert metrics.status == 'succeeded'
+        assert metrics.boundary > 0
+        assert owner.read_snapshot().checkpoint is not None

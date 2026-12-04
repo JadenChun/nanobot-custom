@@ -324,6 +324,20 @@ def test_fake_and_aliased_model_names_use_calibrated_cl100k(model: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "model",
+    ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.2-sol-2026-12-01"],
+)
+def test_codex_gpt6_models_use_exact_o200k_tiktoken(model: str) -> None:
+    identity = TransportIdentity("openai_codex", "openai_codex_responses", model)
+    measurement = measure_finalized_request(
+        identity,
+        {"model": model, "input": [{"role": "user", "content": "plain text"}]},
+        ProviderRequestLimits(total_tokens=500_000, safety_buffer_tokens=0),
+    )
+    assert measurement.source == "canonical_json_tiktoken"
+
+
+@pytest.mark.parametrize(
     ("transport", "body"),
     [
         (

@@ -54,11 +54,19 @@ _MODEL_ENCODING_BASES: dict[str, str] = {
     "gpt-5.6-sol": "o200k_base",
     "gpt-5.6-terra": "o200k_base",
     "gpt-5.6-luna": "o200k_base",
+    "gpt-6-sol": "o200k_base",
+    "gpt-6-astra": "o200k_base",
+    "gpt-6-luna": "o200k_base",
+    "gpt-6.1-sol": "o200k_base",
+    "gpt-6.1-terra": "o200k_base",
+    "gpt-6.2-sol": "o200k_base",
+    "gpt-6.2-astra": "o200k_base",
 }
 _DATED_ENCODING_BASES = (
     "gpt-4-turbo", "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1-nano",
     "gpt-4.1", "gpt-5.4-mini", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol",
-    "gpt-5.6-terra", "gpt-5.6-luna",
+    "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna",
+    "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra",
 )
 _UNSUPPORTED_IMAGE_BLOCK_TYPES = frozenset({
     "audio", "audio_url", "input_audio", "output_audio", "video", "video_url",
