@@ -21,6 +21,7 @@ from kohaku.agent.context import TranscriptInput
 from kohaku.agent.context_governance import (
     ContextCompactionState,
     ContextGovernanceConfig,
+    ContextWindowExceededError,
     HistoryConsolidator,
     ModelRequestState,
     ProviderCompactionConsolidator,
@@ -2134,12 +2135,31 @@ class AgentRunner:
             context_window_tokens=window,
         )
 
-    def _reprepare_route_after_change(
+    @staticmethod
+    def _recovery_provider_context(
+        provider_context: ProviderCallContext | None,
+        exc: FinalizedRequestBudgetExceeded | BackendContextOverflow,
+    ) -> ProviderCallContext | None:
+        """Bind budget recovery to the fallback leaf that rejected the request."""
+        if exc.fallback_index is None:
+            return provider_context
+        base = provider_context or ProviderCallContext()
+        return replace(
+            base,
+            selected_route=None,
+            route_candidate_index=max(base.route_candidate_index, exc.fallback_index),
+            route_consumed_through=max(base.route_consumed_through, exc.consumed_through),
+        )
+
+    async def _reprepare_route_after_change(
         self,
         request_state: ModelRequestState,
         messages: list[dict[str, Any]],
         provider_context: ProviderCallContext,
         exc: ProviderRouteChanged,
+        *,
+        transcript: list[dict[str, Any]] | None = None,
+        source_view: SourceTranscript | None = None,
     ) -> tuple[list[dict[str, Any]], ProviderCallContext, LLMResponse | None]:
         """Reprepare one logical request for the route dispatch selected."""
         actual_index = (
@@ -2173,6 +2193,38 @@ class AgentRunner:
                 stream=request_state.prepared_stream,
                 tool_choice=request_state.prepared_tool_choice,
                 provider_context=next_context,
+            )
+        except ContextWindowExceededError:
+            if request_state.config.preserve_source and request_state.source_compaction is not None:
+                try:
+                    prepared, compacted_context = await self.context_governor.prepare_request(
+                        request_state,
+                        messages,
+                        tool_definitions=request_state.tool_definitions,
+                        transcript=transcript,
+                        source_view=source_view,
+                        force_source_compaction=True,
+                        stream=request_state.prepared_stream,
+                        tool_choice=request_state.prepared_tool_choice,
+                        recovery_root_reason="local_estimated_admission",
+                        provider_context=next_context,
+                    )
+                    return prepared, compacted_context or next_context, None
+                except Exception as compact_error:
+                    return messages, next_context, LLMResponse(
+                        content=(
+                            "Error: provider request could not be prepared for the "
+                            f"fallback route: {compact_error}"
+                        ),
+                        finish_reason="error",
+                        error_kind="context_length",
+                        error_should_retry=False,
+                    )
+            return messages, next_context, LLMResponse(
+                content=CONTEXT_BUDGET_ERROR_MESSAGE,
+                finish_reason="error",
+                error_kind="context_length",
+                error_should_retry=False,
             )
         except Exception as reprepare_error:
             return messages, next_context, LLMResponse(
@@ -2451,6 +2503,7 @@ class AgentRunner:
                         transcript=transcript,
                         source_view=source_view,
                         stream=wants_streaming,
+                        provider_context=self._recovery_provider_context(provider_context, exc),
                     )
                     recovery_failure_reason = recovered.unavailable_reason
                     if recovered.recovered:
@@ -2493,8 +2546,13 @@ class AgentRunner:
                     )
                     break
                 route_reprepared = True
-                messages, provider_context, route_error = self._reprepare_route_after_change(
-                    request_state, messages, provider_context, exc,
+                messages, provider_context, route_error = await self._reprepare_route_after_change(
+                    request_state,
+                    messages,
+                    provider_context,
+                    exc,
+                    transcript=transcript,
+                    source_view=source_view,
                 )
                 if route_error is not None:
                     response = route_error
@@ -2938,6 +2996,7 @@ class AgentRunner:
                         source_view=source_view,
                         stream=False,
                         tool_choice='none' if tool_choice_none else None,
+                        provider_context=self._recovery_provider_context(provider_context, exc),
                     )
                     recovery_failure_reason = recovered.unavailable_reason
                     if recovered.recovered:
@@ -2977,8 +3036,13 @@ class AgentRunner:
                     )
                     break
                 route_reprepared = True
-                messages, provider_context, route_error = self._reprepare_route_after_change(
-                    request_state, messages, provider_context, exc,
+                messages, provider_context, route_error = await self._reprepare_route_after_change(
+                    request_state,
+                    messages,
+                    provider_context,
+                    exc,
+                    transcript=transcript,
+                    source_view=source_view,
                 )
                 if route_error is not None:
                     response = route_error

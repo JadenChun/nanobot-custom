@@ -558,7 +558,8 @@ class ContextGovernor:
                                   stream: bool = False,
                                   tool_choice: str | dict[str, Any] | None = None,
                                   provider_context: ProviderCallContext | None = None,
-                                  deadline_monotonic: float | None = None) -> SourceTranscript:
+                                  deadline_monotonic: float | None = None,
+                                  producing_runtime: LLMRuntime | None = None) -> SourceTranscript:
         """Validate the complete payload, commit under captured CAS, then publish.
 
         There is no await between durable publication and replacing the ledger/raw
@@ -630,14 +631,15 @@ class ContextGovernor:
         captured = candidate.snapshot
         committed = None
         if candidate.stream_id is None:
+            summary_runtime = producing_runtime or compaction.runtime
             proposal = {
                 'schema_version': 2 if references else 1, 'digest_version': 1, 'summary_format_version': 1,
                 'session_generation': captured.state.generation,
                 'source_revision': captured.state.revision,
                 'checkpoint_id': checkpoint.checkpoint_id,
                 'parent_checkpoint_id': captured.state.checkpoint_id,
-                'producing_model': compaction.runtime.model,
-                'producing_provider': compaction.runtime.provider.provider_name,
+                'producing_model': summary_runtime.model,
+                'producing_provider': summary_runtime.provider.provider_name,
                 'digest_algorithm': 'sha256', 'created_at': datetime.now(timezone.utc).isoformat(),
                 'summary': summary, 'artifact_references': list(references), 'boundary': boundary,
                 'boundary_event_id': captured.events[boundary - 1]['_event_id'],
@@ -879,6 +881,7 @@ class ContextGovernor:
         source_view: SourceTranscript | None,
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
+        provider_context: ProviderCallContext | None = None,
     ) -> SourceRecoveryOutcome:
         """Spend one forced source-compaction pass for one attributed rejection."""
         source, compaction = state.source, state.source_compaction
@@ -933,6 +936,7 @@ class ContextGovernor:
                 stream=stream,
                 tool_choice=tool_choice,
                 recovery_root_reason=root_reason,
+                provider_context=provider_context,
             )
         except SourceCompactionUnavailableError as exc:
             return SourceRecoveryOutcome(None, None, root_reason, exc.reason)
@@ -1589,6 +1593,7 @@ class ContextGovernor:
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
         recovery_root_reason: str | None = None,
+        provider_context: ProviderCallContext | None = None,
     ) -> tuple[list[dict[str, Any]], ProviderCallContext | None]:
         """Prepare, compact or fit, and record the exact provider payload."""
         binding = self._binding_for_request(state, tool_definitions)
@@ -1599,6 +1604,16 @@ class ContextGovernor:
             and state.local_usage_anchor.projection_epoch != state.source.projection_epoch
         ):
             state.local_usage_anchor = None
+        incoming_route_index = (
+            provider_context.route_candidate_index
+            if provider_context is not None and provider_context.route_candidate_index > 0
+            else 0
+        )
+        incoming_consumed_through = (
+            provider_context.route_consumed_through
+            if provider_context is not None and provider_context.route_consumed_through >= 0
+            else -1
+        )
         request_context = ProviderCallContext(
             request_limits=derive_provider_request_limits(
                 state.config.context_window_tokens,
@@ -1607,6 +1622,8 @@ class ContextGovernor:
             context_window_tokens=state.config.context_window_tokens,
             local_usage_anchor=state.local_usage_anchor,
             preserve_image_history=state.config.preserve_source,
+            route_candidate_index=incoming_route_index,
+            route_consumed_through=incoming_consumed_through,
         )
         if state.config.preserve_source:
             if state.source is not None:
@@ -1669,6 +1686,8 @@ class ContextGovernor:
                 events=state.events,
                 local_usage_anchor=state.local_usage_anchor,
                 preserve_image_history=True,
+                route_candidate_index=incoming_route_index,
+                route_consumed_through=incoming_consumed_through,
             )
             final_context = self._attach_route_selection(
                 state.config,

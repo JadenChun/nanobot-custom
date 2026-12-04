@@ -7,7 +7,9 @@ import json
 import struct
 import zlib
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -1858,3 +1860,267 @@ async def test_budget_rejection_keeps_fallback_circuit_and_caller_image_intact()
     assert messages == expected_messages
     assert fallback._primary_failures == 0
     assert fallback._primary_tripped_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_preview", [False, True])
+async def test_fallback_budget_overflow_after_primary_429_compacts_on_fallback_leaf(
+    tmp_path: Path,
+    with_preview: bool,
+) -> None:
+    """When primary fails with 429 and a smaller-window fallback overflows locally,
+    compaction must budget and summarize on the active fallback leaf (not the dead primary),
+    and the post-compaction retry must dispatch directly to that fallback leaf — both when
+    overflow surfaces as FinalizedRequestBudgetExceeded and when preview triggers
+    ProviderRouteChanged before dispatch."""
+    from kohaku.agent.runner import AgentRunner, AgentRunSpec
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.turn import TurnContext
+    from kohaku.providers.base import GenerationSettings
+    from kohaku.providers.request_budget import (
+        PreparedRequestBudgetPreview,
+        PreparedRequestRoute,
+        TransportMeasurement,
+    )
+    from kohaku.session.execution_owner import acquire_execution
+    from kohaku.session.manager import JsonlSessionStore, Session
+    from kohaku.session.source_projection import RuntimeNode, source_nodes
+    from kohaku.session.source_request import SourceTranscript
+    from kohaku.session.turn_writer import SourceTurnWriter
+    from kohaku.utils.helpers import estimate_message_tokens
+    from kohaku.utils.llm_runtime import LLMRuntime
+
+    def _build_preview(
+        measurement: TransportMeasurement,
+        messages: list[dict[str, Any]],
+    ) -> PreparedRequestBudgetPreview:
+        base = PreparedRequestBudgetPreview(
+            measurement=measurement,
+            envelope_binding=f"{measurement.identity.provider}:{measurement.identity.model}",
+            converted_messages=tuple(messages),
+            converted_tools=None,
+            effective_body={},
+            sdk_kwargs={},
+        )
+        return replace(base, route=PreparedRequestRoute.from_preview(base))
+
+    class _RateLimitedPrimary(LLMProvider):
+        _CHAT_RETRY_DELAYS = ()
+
+        def __init__(self) -> None:
+            super().__init__(provider_name="openai_codex")
+            self.main_calls = 0
+            self.once_calls = 0
+
+        def get_default_model(self) -> str:
+            return "openai-codex/gpt-6.2-sol"
+
+        def preview_request_budget(
+            self,
+            *,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None,
+            model: str | None,
+            generation: GenerationSettings,
+            provider_context: ProviderCallContext,
+            stream: bool,
+            tool_choice: str | dict[str, Any] | None = None,
+        ) -> PreparedRequestBudgetPreview | None:
+            if not with_preview:
+                return None
+            tokens = sum(estimate_message_tokens(msg) for msg in messages)
+            measurement = TransportMeasurement(
+                identity=TransportIdentity(
+                    provider=self.provider_name,
+                    transport="openai_codex_responses",
+                    model=model or self.get_default_model(),
+                ),
+                input_tokens=tokens,
+                completion_reserve_tokens=generation.max_tokens,
+                safety_buffer_tokens=1024,
+                total_limit_tokens=500_000,
+                input_limit_tokens=500_000 - generation.max_tokens - 1024,
+                source="estimated_compat",
+                policy="estimated_compat",
+            )
+            return _build_preview(measurement, messages)
+
+        async def chat(self, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+            self.main_calls += 1
+            return LLMResponse(
+                content="HTTP 429 usage_limit_reached",
+                finish_reason="error",
+                error_kind="rate_limit",
+                error_status_code=429,
+                error_should_retry=True,
+            )
+
+        async def chat_once(self, **_kwargs: Any) -> LLMResponse:
+            self.once_calls += 1
+            return LLMResponse(
+                content="HTTP 429 usage_limit_reached",
+                finish_reason="error",
+                error_kind="rate_limit",
+                error_status_code=429,
+                error_should_retry=True,
+            )
+
+        async def chat_stream_once(self, **_kwargs: Any) -> LLMResponse:
+            self.once_calls += 1
+            return LLMResponse(
+                content="HTTP 429 usage_limit_reached",
+                finish_reason="error",
+                error_kind="rate_limit",
+                error_status_code=429,
+                error_should_retry=True,
+            )
+
+    class _SmallerLocalFallback(LLMProvider):
+        def __init__(self, window: int = 4000, reserve: int = 256) -> None:
+            super().__init__(provider_name="local_manager")
+            self.window = window
+            self.reserve = reserve
+            self.buffer = 1024
+            self.main_calls = 0
+            self.summary_calls = 0
+
+        def get_default_model(self) -> str:
+            return "fallback-local"
+
+        def preview_request_budget(
+            self,
+            *,
+            messages: list[dict[str, Any]],
+            tools: list[dict[str, Any]] | None,
+            model: str | None,
+            generation: GenerationSettings,
+            provider_context: ProviderCallContext,
+            stream: bool,
+            tool_choice: str | dict[str, Any] | None = None,
+        ) -> PreparedRequestBudgetPreview | None:
+            if not with_preview:
+                return None
+            return _build_preview(self._measure(messages), messages)
+
+        def _measure(self, messages: list[dict[str, Any]]) -> TransportMeasurement:
+            tokens = sum(estimate_message_tokens(msg) for msg in messages)
+            return TransportMeasurement(
+                identity=TransportIdentity(
+                    provider=self.provider_name,
+                    transport="openai_chat_completions_stream",
+                    model="fallback-local",
+                ),
+                input_tokens=tokens,
+                completion_reserve_tokens=self.reserve,
+                safety_buffer_tokens=self.buffer,
+                total_limit_tokens=self.window,
+                input_limit_tokens=self.window - self.reserve - self.buffer,
+                source="estimated_compat",
+                policy="estimated_compat",
+            )
+
+        async def chat(self, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+            self.main_calls += 1
+            measured = self._measure(messages)
+            if not measured.fits:
+                raise FinalizedRequestBudgetExceeded(measured)
+            return LLMResponse(
+                content="Fallback succeeded after compaction!",
+                finish_reason="stop",
+                usage=LLMUsage.reported(input_tokens=measured.input_tokens, output_tokens=12),
+            )
+
+        async def chat_once(self, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+            return await self.chat_stream_once(messages=messages)
+
+        async def chat_stream_once(self, messages: list[dict[str, Any]], **_kwargs: Any) -> LLMResponse:
+            self.summary_calls += 1
+            measured = self._measure(messages)
+            if not measured.fits:
+                raise FinalizedRequestBudgetExceeded(measured)
+            return LLMResponse(
+                content="## 1. Active Objective\nCompact fallback summary.",
+                finish_reason="stop",
+                usage=LLMUsage.reported(input_tokens=measured.input_tokens, output_tokens=16),
+            )
+
+    primary = _RateLimitedPrimary()
+    fallback_leaf = _SmallerLocalFallback(window=4000, reserve=256)
+    fallback_preset = SimpleNamespace(
+        model="fallback-local",
+        provider="local_manager",
+        max_tokens=256,
+        temperature=0.1,
+        context_window_tokens=4000,
+        reasoning_effort=None,
+    )
+    wrapped = FallbackProvider(
+        primary,
+        [fallback_preset],
+        lambda _preset: fallback_leaf,
+        primary_context_window_tokens=500_000,
+    )
+
+    store = JsonlSessionStore(tmp_path / "sessions")
+    key = "websocket:fallback-compaction-test"
+    session = Session(key)
+    store.save(session)
+    store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+
+    runtime = LLMRuntime(
+        provider=wrapped,
+        model="openai-codex/gpt-6.2-sol",
+        generation=GenerationSettings(max_tokens=256, temperature=0.1),
+        context_window_tokens=500_000,
+    )
+
+    async with acquire_execution(store, key, run_id="run-1") as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id="run-1")
+        for i in range(6):
+            writer.append_message(
+                {"role": "user", "content": f"historical user turn {i}: " + ("alpha beta gamma " * 150)}
+            )
+            writer.append_message(
+                {"role": "assistant", "content": f"historical assistant turn {i}: " + ("delta epsilon " * 150)}
+            )
+        writer.append_message({"role": "user", "content": "continue"})
+        snapshot = owner.read_snapshot()
+        nodes = source_nodes(snapshot.events)
+        transcript = SourceTranscript((
+            RuntimeNode("policy", {"role": "system", "content": "You are Kohaku."}),
+            *nodes,
+        ))
+        runner = AgentRunner()
+        result = await runner.run(
+            AgentRunSpec(
+                runtime=runtime,
+                initial_messages=None,
+                tools=ToolRegistry(),
+                max_iterations=2,
+                max_tool_result_chars=16_000,
+                turn_context=TurnContext(session_key=key, run_id="run-1", execution_owner=owner),
+                session_key=key,
+                provider_retry_mode="single",
+                source_transcript=transcript,
+                source_writer=writer,
+                source_initial_eligible_ids=frozenset(n.event_id for n in nodes[:-1]),
+            ),
+        )
+        final_snapshot = owner.read_snapshot()
+
+    assert result.stop_reason == "completed", (result.stop_reason, result.final_content, result.error)
+    assert result.final_content == "Fallback succeeded after compaction!"
+    # Primary failed once with 429 and was NEVER retried for compaction or post-compaction dispatch.
+    assert primary.main_calls == 1
+    assert primary.once_calls == 0
+    # Fallback handled compaction summary AND the post-compaction main request.
+    assert fallback_leaf.summary_calls >= 1
+    assert fallback_leaf.main_calls == (1 if with_preview else 2)
+    assert final_snapshot.checkpoint is not None
+    assert final_snapshot.checkpoint["producing_provider"] == "local_manager"
+    assert final_snapshot.checkpoint["producing_model"] == "fallback-local"

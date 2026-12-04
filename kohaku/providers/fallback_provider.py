@@ -8,9 +8,12 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from kohaku.utils.llm_runtime import LLMRuntime
 
 from kohaku.events import RetryStatusEvent
 from kohaku.providers.base import (
@@ -364,6 +367,42 @@ class FallbackProvider(LLMProvider):
                 index + 1,
             )
         return None
+
+    def resolve_leaf_runtime(
+        self,
+        runtime: LLMRuntime,
+        *,
+        fallback_index: int,
+    ) -> LLMRuntime | None:
+        """Return the concrete leaf LLMRuntime for an active fallback route."""
+        if fallback_index <= 0 or fallback_index > len(self._fallback_presets):
+            return None
+        fallback = self._fallback_presets[fallback_index - 1]
+        try:
+            fallback_provider = self._provider_factory(fallback)
+            fallback_provider.set_llm_call_observer(self._llm_call_observer)
+        except Exception:
+            return None
+        fallback_model = str(fallback.model)
+        fallback_window = (
+            fallback.context_window_tokens
+            if isinstance(getattr(fallback, "context_window_tokens", None), int)
+            and fallback.context_window_tokens > 0
+            else runtime.context_window_tokens
+        )
+        fallback_generation = replace(
+            runtime.generation,
+            max_tokens=fallback.max_tokens,
+            temperature=fallback.temperature,
+            reasoning_effort=fallback.reasoning_effort,
+        )
+        return replace(
+            runtime,
+            provider=fallback_provider,
+            model=fallback_model,
+            generation=fallback_generation,
+            context_window_tokens=fallback_window,
+        )
 
     @staticmethod
     def _verify_route(
@@ -854,9 +893,15 @@ class FallbackProvider(LLMProvider):
                 fallback_kwargs.pop("reasoning_effort", None)
             else:
                 fallback_kwargs["reasoning_effort"] = fallback.reasoning_effort
-            fallback_response, fallback_exception = await self._call_provider(
-                call, fallback_provider, fallback_kwargs
-            )
+            try:
+                fallback_response, fallback_exception = await self._call_provider(
+                    call, fallback_provider, fallback_kwargs
+                )
+            except ProviderRequestRejected as exc:
+                if exc.fallback_index is None:
+                    exc.fallback_index = idx + 1
+                exc.consumed_through = max(exc.consumed_through, consumed_through)
+                raise
             if fallback_exception is not None:
                 logger.warning(
                     "Fallback '{}' raised {}",

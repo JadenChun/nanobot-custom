@@ -38,6 +38,7 @@ from kohaku.session.source import SourceValidationError
 from kohaku.session.source_projection import CheckpointNode, source_nodes
 from kohaku.session.source_request import SourceRequestLedger, SourceTranscript
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT, SessionSummaryCheckpoint
+from kohaku.utils.llm_runtime import LLMRuntime
 
 if TYPE_CHECKING:
     from kohaku.agent.tools.registry import ToolRegistry
@@ -160,18 +161,45 @@ class CompactionEngine(ContextGovernor):
             tool_choice=tool_choice,
             provider_context=provider_context,
         )
+        active_fallback_index = (
+            main_preview.route.fallback_index
+            if main_preview is not None and main_preview.route is not None
+            else (
+                provider_context.route_candidate_index
+                if provider_context is not None and provider_context.route_candidate_index > 0
+                else 0
+            )
+        )
+        summary_runtime = compaction.runtime
+        if active_fallback_index > 0:
+            resolve_leaf = getattr(compaction.runtime.provider, 'resolve_leaf_runtime', None)
+            if callable(resolve_leaf):
+                resolved_leaf = resolve_leaf(
+                    compaction.runtime,
+                    fallback_index=active_fallback_index,
+                )
+                if isinstance(resolved_leaf, LLMRuntime):
+                    summary_runtime = resolved_leaf
         if main_preview is not None:
             estimated = main_preview.measurement.input_tokens
             measurement_source = main_preview.measurement.source
             budget = main_preview.measurement.input_limit_tokens or 0
         else:
             estimated, measurement_source = governance.estimate_prompt_tokens_chain(
-                state.config.provider,
-                state.config.model,
+                summary_runtime.provider,
+                summary_runtime.model,
                 view.messages(),
                 tool_definitions,
             )
-            budget = self.input_budget(state.config)
+            if summary_runtime is not compaction.runtime and summary_runtime.context_window_tokens:
+                budget = max(
+                    0,
+                    summary_runtime.context_window_tokens
+                    - summary_runtime.generation.max_tokens
+                    - SNIP_SAFETY_BUFFER,
+                )
+            else:
+                budget = self.input_budget(state.config)
         if main_preview is None and not budget:
             budget = self.input_budget(state.config)
         check_deadline()
@@ -252,9 +280,9 @@ class CompactionEngine(ContextGovernor):
         prefix_selection = None
         prefix_payload: list[dict[str, Any]] | None = None
         prefix_preview: PreparedRequestBudgetPreview | None = None
-        prefix_provider = compaction.runtime.provider
+        prefix_provider = summary_runtime.provider
         supports_prefix_summary = (
-            prefix_provider is state.config.provider
+            (prefix_provider is state.config.provider or active_fallback_index > 0)
             and getattr(prefix_provider, 'supports_source_summary', False) is True
         )
         if not supports_prefix_summary:
@@ -280,7 +308,7 @@ class CompactionEngine(ContextGovernor):
                 )
                 try:
                     prefix_preview = self._compatibility_auxiliary_preview(
-                        compaction.runtime,
+                        summary_runtime,
                         prefix_payload,
                         max_output_tokens=allowance,
                         tools=tool_definitions,
@@ -360,12 +388,12 @@ class CompactionEngine(ContextGovernor):
             selected_capacity=(
                 main_preview.measurement.total_limit_tokens
                 if main_preview is not None
-                else state.config.context_window_tokens
+                else summary_runtime.context_window_tokens or state.config.context_window_tokens
             ),
             completion_reserve=(
                 main_preview.measurement.completion_reserve_tokens
                 if main_preview is not None
-                else ContextGovernor._captured_generation(state.config).max_tokens
+                else summary_runtime.generation.max_tokens
             ),
             safety_buffer=(
                 main_preview.measurement.safety_buffer_tokens
@@ -418,7 +446,7 @@ class CompactionEngine(ContextGovernor):
                     )
                     try:
                         measurement = self._compatibility_auxiliary_preview(
-                            compaction.runtime, payload, max_output_tokens=allowance,
+                            summary_runtime, payload, max_output_tokens=allowance,
                             tools=None, tool_choice=None, mode='canonical',
                             idle_timeout_seconds=compaction.idle_timeout_seconds,
                             deadline_monotonic=deadline,
@@ -433,9 +461,9 @@ class CompactionEngine(ContextGovernor):
                         ) from None
                     if measurement is None:
                         tokens, _ = governance.estimate_prompt_tokens_chain(
-                            compaction.runtime.provider, compaction.runtime.model, payload, None,
+                            summary_runtime.provider, summary_runtime.model, payload, None,
                         )
-                        fits = tokens + allowance + SNIP_SAFETY_BUFFER <= compaction.runtime.context_window_tokens
+                        fits = tokens + allowance + SNIP_SAFETY_BUFFER <= summary_runtime.context_window_tokens
                     else:
                         fits = measurement.measurement.fits
                     if fits:
@@ -534,7 +562,7 @@ class CompactionEngine(ContextGovernor):
                     async with asyncio.timeout_at(deadline):
                         result = await Consolidator.summarize_prepared_source_chunk(
                             prepared,
-                            runtime=compaction.runtime,
+                            runtime=summary_runtime,
                             max_output_tokens=allowance,
                             retained_text_tokens=retained_tokens,
                             request_deadline_monotonic=deadline,
@@ -642,7 +670,8 @@ class CompactionEngine(ContextGovernor):
                                                       stream=stream,
                                                       tool_choice=tool_choice,
                                                       provider_context=provider_context,
-                                                      deadline_monotonic=deadline)
+                                                      deadline_monotonic=deadline,
+                                                      producing_runtime=summary_runtime)
             metrics.status = 'succeeded'
         except TimeoutError as exc:
             metrics.status = 'failed'
@@ -689,8 +718,8 @@ class CompactionEngine(ContextGovernor):
                 'prefix_fallback_reason={} prefix_source_nodes={} prefix_estimated_tokens={} '
                 'converted_prefix_match={} summary_generation_allowance={} '
                 'summary_retained_tokens={} summary_reserve_tokens={}',
-                state.config.provider.provider_name,
-                state.config.model,
+                summary_runtime.provider.provider_name,
+                summary_runtime.model,
                 metrics.scope,
                 metrics.status,
                 metrics.boundary,

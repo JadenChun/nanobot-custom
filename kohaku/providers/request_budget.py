@@ -309,6 +309,8 @@ class ProviderRequestRejected(Exception):  # noqa: N818 - stable contract name
 
     def __init__(self, *, reason: str = "invalid_request_envelope") -> None:
         self.reason = reason
+        self.fallback_index: int | None = None
+        self.consumed_through: int = -1
         super().__init__(self.DEFAULT_MESSAGE)
 
 
