@@ -317,7 +317,7 @@ def test_foreground_worker_capability_and_context_budget_use_shared_dependencies
     scopes = manager._normalize_scopes(tmp_path, ["src/"])
     worker_tools = manager._worker_tools("call-1", scopes)
     assert set(worker_tools.tool_names) == {
-        "read_file", "list_dir", "write_file", "edit_file", "explore",
+        "read_file", "list_dir", "write_file", "edit_file", "exec", "explore",
     }
 
     first = TurnContext(

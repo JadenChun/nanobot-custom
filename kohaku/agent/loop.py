@@ -697,6 +697,7 @@ class _TurnExecutionOptions:
     workspace_full_reference: WorkspaceFullAccessReference | None = field(
         default=None, repr=False,
     )
+    delegated_full_root_key: str | None = None
     canonical_child_artifact_input: CanonicalChildArtifactInput | None = field(
         default=None, repr=False,
     )
@@ -1701,7 +1702,13 @@ class AgentLoop:
         followup_records = request.followup_records
         if not followup_records and request.followup_record is not None:
             followup_records = (request.followup_record,)
+        full_ref = request.workspace_full_reference
+        full_active = (
+            full_ref is not None
+            and self.sessions.desktop_permissions.is_current_full_reference(full_ref)
+        )
         child_workspace_scope = None
+        child_project: Path | None = None
         if admission.harness == "claude_sdk":
             project = admission.policy_facts.get("workspace")
             if (
@@ -1709,9 +1716,15 @@ class AgentLoop:
                 or request.external_authority is None or approval_resume is not None
             ):
                 raise RuntimeError("The Claude Code child has no current execution authority.")
+            child_project = Path(project)
+        elif request.workspace is not None:
+            child_project = request.workspace
+        elif full_active or request.managed_webui_origin:
+            child_project = self.workspace
+        if child_project is not None:
             child_workspace_scope = build_workspace_scope(
-                Path(project),
-                "restricted",
+                child_project,
+                "full" if full_active else "restricted",
                 source_channel="websocket" if request.managed_webui_origin else "system",
                 selection_source=(
                     request.workspace_selection_source
@@ -1808,13 +1821,15 @@ class AgentLoop:
                     followup_request_acknowledged=request.followup_request_acknowledged,
                     approval_target=request.approval_target,
                     workspace_task_reference=request.workspace_task_reference,
+                    workspace_full_reference=full_ref if full_active else None,
+                    delegated_full_root_key=admission.root_key if full_active else None,
                     internal_system_instructions=request.instructions,
                     internal_system_prompt=request.system_prompt,
                     internal_include_skill_context=request.include_skill_context,
                     internal_tool_policy=request.policy,
                     internal_max_iterations=request.max_iterations,
                     internal_max_continuations=request.max_continuations,
-                    external_child=request if child_workspace_scope is not None else None,
+                    external_child=request if admission.harness == "claude_sdk" else None,
                     managed_webui_origin=request.managed_webui_origin,
                     persistent_root_session=request.persistent_root_session,
                     live_events=self._delegated_child_live_events(request),
@@ -1863,28 +1878,32 @@ class AgentLoop:
         if not isinstance(project, str):
             return False
         permissions = self.sessions.desktop_permissions
+        full = child.workspace_full_reference
+        if full is not None and not permissions.is_current_full_reference(full):
+            return False
         task = child.workspace_task_reference
         if task is not None and not permissions.is_current_task_reference(task):
             return False
+        permission_ref = full if full is not None else task
         policy = self._fork_dependencies.resource_policy
         try:
             path = Path(project)
             if path.resolve(strict=True) != path:
                 return False
             policy.validate_path(
-                path, "read", permission_owner=permissions, permission_reference=task,
+                path, "read", permission_owner=permissions, permission_reference=permission_ref,
             )
             if child.external_policy.write_scope and "Bash" in (child.external_policy.allowed_tools or ()):
                 policy.validate_path(
-                    path, "exec", permission_owner=permissions, permission_reference=task,
+                    path, "exec", permission_owner=permissions, permission_reference=permission_ref,
                 )
                 # The SDK shell sandbox can write inside the workspace.
                 policy.validate_path(
-                    path, "write", permission_owner=permissions, permission_reference=task,
+                    path, "write", permission_owner=permissions, permission_reference=permission_ref,
                 )
             for scope in child.external_policy.write_scope or ():
                 policy.validate_path(
-                    scope, "write", permission_owner=permissions, permission_reference=task,
+                    scope, "write", permission_owner=permissions, permission_reference=permission_ref,
                 )
         except (OSError, ValueError):
             return False
@@ -1897,6 +1916,11 @@ class AgentLoop:
         validate_capability = child.external_tool_is_current
         if native_name is None or validate_capability is None or not validate_capability(native_name):
             return False
+        permissions = self.sessions.desktop_permissions
+        full = child.workspace_full_reference
+        if full is not None and not permissions.is_current_full_reference(full):
+            return False
+        permission_ref = full if full is not None else child.workspace_task_reference
         policy = self._fork_dependencies.resource_policy
         if name == "Bash":
             command = arguments.get("command")
@@ -1913,8 +1937,8 @@ class AgentLoop:
             policy.validate_path(
                 target,
                 "write" if name in {"Write", "Edit", "NotebookEdit"} else "read",
-                permission_owner=self.sessions.desktop_permissions,
-                permission_reference=child.workspace_task_reference,
+                permission_owner=permissions,
+                permission_reference=permission_ref,
             )
         except (OSError, ValueError):
             return False
@@ -4716,6 +4740,10 @@ class AgentLoop:
                     policy=replace(
                         child.external_policy,
                         sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
+                        sandbox_allowed_domains=(
+                            child.external_policy.sandbox_allowed_domains
+                            or tuple(self.exec_config.sandbox_allowed_domains)
+                        ),
                     ),
                     usage_source=source_from_request(
                         active_session_key, channel=request_ctx.channel, metadata=request_metadata,
@@ -4768,6 +4796,7 @@ class AgentLoop:
                         sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
                         sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
                         sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
+                        sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
                     ),
                     usage_source=source_from_request(
                         active_session_key, channel=request_ctx.channel, metadata=request_metadata,
@@ -6280,6 +6309,7 @@ class AgentLoop:
         admitted: Callable[[], Awaitable[None]] | None = None,
         workspace_access_continuation: WorkspaceAccessContinuationReference | None = None,
         workspace_full_reference: WorkspaceFullAccessReference | None = None,
+        delegated_full_root_key: str | None = None,
         expected_source_state: SourceState | None = None,
     ) -> AsyncGenerator[InputAttemptAdmission | None]:
         if expected_source_state is not None and not persistent:
@@ -6294,14 +6324,15 @@ class AgentLoop:
                 workspace_full_reference
             )
         )
+        expected_full_key = delegated_full_root_key or key
         if workspace_full_reference is not None and (
             (not persistent and not temporary_full)
-            or workspace_full_reference.session_key != key
+            or workspace_full_reference.session_key != expected_full_key
             or workspace_access_continuation is not None
         ):
             raise RuntimeError("workspace Full permission requires its existing source")
         current_turn_id: str | None = None
-        if workspace_full_reference is not None and context.request is not None:
+        if workspace_full_reference is not None and context.request is not None and delegated_full_root_key is None:
             from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
 
             raw_turn_id = context.request.metadata.get(WEBUI_TURN_METADATA_KEY)
@@ -6311,7 +6342,7 @@ class AgentLoop:
                 and workspace_full_reference.request_turn_id != current_turn_id
             ):
                 raise WorkspaceScopeError("full_access_unavailable", status=409)
-        if temporary_full and workspace_full_reference is not None:
+        if temporary_full and workspace_full_reference is not None and delegated_full_root_key is None:
             owner = self.sessions.desktop_permissions
             if not owner.authorizes_full(
                 workspace_full_reference,
@@ -6385,7 +6416,9 @@ class AgentLoop:
             key,
             run_id=context.run_id,
             workspace_access_continuation=workspace_access_continuation,
-            workspace_full_reference=workspace_full_reference,
+            workspace_full_reference=(
+                None if delegated_full_root_key is not None else workspace_full_reference
+            ),
             expected_source_state=expected_source_state,
             expected_source_token=source_token if isinstance(source_token, str) else None,
             reconcile_stale=(
@@ -6411,37 +6444,62 @@ class AgentLoop:
             if owner.recovery_required and not reset:
                 raise _SourceSessionRecoveryRequiredError()
             if workspace_full_reference is not None:
-                state = owner.read_snapshot().state
-                source_binding: PermissionSourceBinding = {
-                    "store_identity": state.store_identity,
-                    "incarnation": state.incarnation,
-                    "generation": state.generation,
-                }
-                from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
+                if delegated_full_root_key is not None:
+                    if temporary_full:
+                        if not self.sessions.desktop_permissions.is_current_full_reference(
+                            workspace_full_reference
+                        ):
+                            raise WorkspaceScopeError("full_access_unavailable", status=409)
+                    else:
+                        root_backend = self.sessions.source_backend(delegated_full_root_key)
+                        if root_backend is None:
+                            raise WorkspaceScopeError("full_access_unavailable", status=409)
+                        root_state = root_backend.source.load_source_snapshot(
+                            delegated_full_root_key
+                        ).state
+                        root_binding: PermissionSourceBinding = {
+                            "store_identity": root_state.store_identity,
+                            "incarnation": root_state.incarnation,
+                            "generation": root_state.generation,
+                        }
+                        if not self.sessions.desktop_permissions.authorizes_full(
+                            workspace_full_reference,
+                            session_key=delegated_full_root_key,
+                            source_binding=root_binding,
+                        ):
+                            raise WorkspaceScopeError("full_access_unavailable", status=409)
+                else:
+                    state = owner.read_snapshot().state
+                    source_binding: PermissionSourceBinding = {
+                        "store_identity": state.store_identity,
+                        "incarnation": state.incarnation,
+                        "generation": state.generation,
+                    }
+                    from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
 
-                installation_id = (
-                    context.request.metadata.get(WEBUI_INSTALLATION_METADATA_KEY)
-                    if context.request is not None
-                    else None
-                )
-                if (
-                    not self.sessions.desktop_permissions.authorizes_full(
-                        workspace_full_reference,
-                        session_key=key,
-                        source_binding=source_binding,
-                        request_turn_id=current_turn_id,
+                    installation_id = (
+                        context.request.metadata.get(WEBUI_INSTALLATION_METADATA_KEY)
+                        if context.request is not None
+                        else None
                     )
-                    or (
-                        isinstance(installation_id, str)
-                        and installation_id
-                        and not self.sessions.desktop_permissions.authorizes_remote_full(
-                            installation_id=installation_id,
+                    if (
+                        not self.sessions.desktop_permissions.authorizes_full(
+                            workspace_full_reference,
                             session_key=key,
                             source_binding=source_binding,
+                            request_turn_id=current_turn_id,
                         )
-                    )
-                ):
-                    raise WorkspaceScopeError("full_access_unavailable", status=409)
+                        or (
+                            isinstance(installation_id, str)
+                            and installation_id
+                            and not self.sessions.desktop_permissions.authorizes_remote_full(
+                                installation_id=installation_id,
+                                session_key=key,
+                                source_binding=source_binding,
+                            )
+                        )
+                    ):
+                        raise WorkspaceScopeError("full_access_unavailable", status=409)
                 context.workspace_full_reference = workspace_full_reference
             context.execution_owner = owner
             source_writer = SourceTurnWriter(backend.source, owner, run_id=context.run_id)
@@ -6874,6 +6932,7 @@ class AgentLoop:
                     admitted=persist_admitted_run,
                     workspace_access_continuation=options.workspace_access_continuation,
                     workspace_full_reference=options.workspace_full_reference,
+                    delegated_full_root_key=options.delegated_full_root_key,
                     expected_source_state=expected_source_state,
                 ) as source_admission:
                     if source_admission is not None:

@@ -1,6 +1,8 @@
 """Exercise public role tools through canonical turns with a simulated Claude SDK."""
 
+import asyncio.subprocess
 import json
+import subprocess
 from copy import deepcopy
 
 import pytest
@@ -14,6 +16,9 @@ from tests.agent.test_delegation_child_followups import _tool_call
 from tests.agent.test_migration_engine import ScriptedProvider
 from tests.agent.test_migration_source_engine import upgrade
 from tests.harness.test_claude_sdk_adapter import check_tool, sdk
+
+_REAL_CREATE_SUBPROCESS_EXEC = asyncio.subprocess.create_subprocess_exec
+_REAL_POPEN = subprocess.Popen
 
 pytest_plugins = (
     "tests.agent.test_migration_source_engine",
@@ -205,9 +210,11 @@ async def test_claude_child_succeeds_in_external_webui_working_folder_with_restr
 ):
     engine_config.tools.restrict_to_workspace = True
     instance_root = tmp_path / "instance"
-    instance_root.mkdir()
+    workspace = instance_root / "workspace"
+    workspace.mkdir(parents=True)
     config_path = instance_root / "config.json"
     config_path.write_text("{}")
+    engine_config.agents.defaults.workspace = str(workspace)
     engine_config.bind_source_path(config_path)
     external_project = tmp_path / "external-project"
     external_project.mkdir()
@@ -283,5 +290,257 @@ async def test_claude_child_succeeds_in_external_webui_working_folder_with_restr
             child = item["delegation_child"]
             assert child["state"] == "completed", (child["state"], child.get("result_summary"))
         assert (external_project / "out.txt").read_text() == "updated"
+    finally:
+        await loop.aclose()
+
+
+async def test_delegated_workers_inherit_full_access_for_claude_sdk_and_native_with_live_revocation(
+    engine_config, sdk_boundary, monkeypatch, tmp_path,
+):
+    from kohaku.agent.loop import _TurnExecutionOptions
+    from kohaku.security.desktop_permissions import PermissionSourceBinding
+
+    engine_config.tools.restrict_to_workspace = True
+    instance_root = tmp_path / "instance"
+    workspace = instance_root / "workspace"
+    workspace.mkdir(parents=True)
+    config_path = instance_root / "config.json"
+    config_path.write_text("{}")
+    engine_config.agents.defaults.workspace = str(workspace)
+    engine_config.bind_source_path(config_path)
+
+    external_host_dir = tmp_path / "external-host"
+    external_host_dir.mkdir()
+    host_file = external_host_dir / "CMakeCache.txt"
+    host_file.write_text("CMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++\n")
+
+    provider = ScriptedProvider([])
+    loop = AgentLoop.from_config(
+        engine_config,
+        tool_registry=ToolRegistry(),
+        provider=provider,
+    )
+    await loop.external_harness.shutdown()
+    backend, _ = sdk_boundary
+    loop.external_harness = ExternalHarnessRunner(backend)
+    monkeypatch.setattr("kohaku.agent.delegation.claude_sdk_available", lambda: True)
+    upgrade(loop, PARENT)
+
+    source_backend = loop.sessions.source_backend(PARENT)
+    assert source_backend is not None
+    snapshot = source_backend.source.load_source_snapshot(PARENT)
+    binding: PermissionSourceBinding = {
+        "store_identity": snapshot.state.store_identity,
+        "incarnation": snapshot.state.incarnation,
+        "generation": snapshot.state.generation,
+    }
+    full_ref = loop.sessions.desktop_permissions.enable_full(
+        session_key=PARENT,
+        source_binding=binding,
+        persistent=True,
+        existing=True,
+        local=True,
+        idle=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+    )
+
+    private_session_file = instance_root / "sessions" / "secret.jsonl"
+    private_session_file.parent.mkdir(parents=True, exist_ok=True)
+    private_session_file.write_text('{"secret": true}\n')
+
+    observed_sandbox_enabled: list[bool] = []
+    observed_host_read_before_revoke: list[str] = []
+    observed_host_read_after_revoke: list[str] = []
+
+    observed_decisions: dict[str, str] = {}
+
+    async def script(options):
+        sandbox = json.loads(options.settings)["sandbox"]
+        observed_sandbox_enabled.append(bool(sandbox["enabled"]))
+        # In Full access, Claude worker can read external host files and run unsandboxed Bash,
+        # while private roots and out-of-scope writes remain denied.
+        observed_decisions["host_read"] = (
+            await check_tool(options, "Read", {"file_path": str(host_file)})
+        )["permissionDecision"]
+        observed_host_read_before_revoke.append(observed_decisions["host_read"])
+        observed_decisions["private_read"] = (
+            await check_tool(options, "Read", {"file_path": str(private_session_file)})
+        )["permissionDecision"]
+        observed_decisions["oob_write"] = (
+            await check_tool(options, "Write", {"file_path": "outside.txt", "content": "no"})
+        )["permissionDecision"]
+        observed_decisions["in_write"] = (
+            await check_tool(options, "Write", {"file_path": "runs/ok.txt", "content": "yes"})
+        )["permissionDecision"]
+        observed_decisions["bash"] = (
+            await check_tool(options, "Bash", {"command": "echo ok"})
+        )["permissionDecision"]
+
+        # Disabling Full access mid-run immediately fences and revokes the child's authority.
+        from kohaku.security.desktop_permissions import WorkspacePermissionConflictError
+
+        with pytest.raises(WorkspacePermissionConflictError):
+            loop.sessions.desktop_permissions.disable_full(
+                session_key=PARENT,
+                source_binding=binding,
+                active_turn=False,
+                active_processes=0,
+                unknown_processes=0,
+                reason="mode_changed",
+            )
+        res_after = await check_tool(options, "Read", {"file_path": str(host_file)})
+        observed_host_read_after_revoke.append(res_after["permissionDecision"])
+        yield sdk.ResultMessage(
+            session_id="full-claude-worker", is_error=False, terminal_reason=None, result="Done.",
+        )
+        yield sdk.ResultMessage(
+            session_id="full-claude-worker", is_error=False, terminal_reason=None, result="Done.",
+        )
+
+    sdk.script = script
+    try:
+        # 1. Claude SDK worker inherits Full access (sandbox disabled, host reads allowed, live revocation).
+        provider.responses.clear()
+        provider.responses.extend([
+            _tool_call(
+                "delegate_task",
+                {
+                    "contract": "Inspect host CMakeCache and build inside runs/.",
+                    "harness": "claude_sdk",
+                    "write_scope": ["runs/"],
+                },
+                "full-claude-call",
+            ),
+            LLMResponse(content="Claude worker finished."),
+        ])
+        res1 = await loop.execute_turn(
+            TurnRequest(
+                content="Run full access claude worker.",
+                session_key=PARENT,
+                route=DeliveryTarget(channel="websocket", chat_id=PARENT.split(":")[1]),
+                metadata={
+                    "workspace_scope": {
+                        "project_path": str(loop.workspace),
+                        "access_mode": "full",
+                    },
+                },
+            ),
+            _options=_TurnExecutionOptions(workspace_full_reference=full_ref),
+        )
+        assert res1.error is None, res1.error
+        parent_snap = loop.sessions.source_backend(PARENT).source.load_source_snapshot(PARENT)
+        claude_tool_result = next(
+            row for row in parent_snap.events if row.get("tool_call_id") == "full-claude-call"
+        )
+        assert observed_sandbox_enabled == [False], (
+            claude_tool_result["content"],
+            [v["delegation_child"].get("result_summary") for v in _saved_children(loop).values()],
+            [v["delegation_child"].get("state") for v in _saved_children(loop).values()],
+        )
+        assert observed_host_read_before_revoke == ["allow"], observed_decisions
+        assert observed_decisions == {
+            "host_read": "allow",
+            "private_read": "deny",
+            "oob_write": "deny",
+            "in_write": "allow",
+            "bash": "allow",
+        }
+        assert observed_host_read_after_revoke == ["deny"]
+        # Live revocation also stopped the running Claude child turn.
+        saved_after_claude = _saved_children(loop)
+        assert len(saved_after_claude) == 1
+        assert next(iter(saved_after_claude.values()))["delegation_child"]["state"] == "stopped"
+
+        # Settle retirement now that the cancelled child has exited, then re-enable Full access
+        # and test a native Kohaku worker with exec + external host read.
+        assert loop.sessions.desktop_permissions.disable_full(
+            session_key=PARENT,
+            source_binding=binding,
+            active_turn=False,
+            active_processes=0,
+            unknown_processes=0,
+            reason="mode_changed",
+        ) is True
+        # Re-enable Full access and test a native Kohaku worker with real exec + external host read.
+        from kohaku.providers.base import ToolCallRequest
+
+        captured_exec_commands: list[tuple[object, ...]] = []
+
+        async def _recording_subprocess_exec(*args, **kwargs):
+            captured_exec_commands.append(args)
+            return await _REAL_CREATE_SUBPROCESS_EXEC(*args, **kwargs)
+
+        monkeypatch.setattr("asyncio.create_subprocess_exec", _recording_subprocess_exec)
+        monkeypatch.setattr("subprocess.Popen", _REAL_POPEN)
+        full_ref_2 = loop.sessions.desktop_permissions.enable_full(
+            session_key=PARENT,
+            source_binding=binding,
+            persistent=True,
+            existing=True,
+            local=True,
+            idle=True,
+            configured_sandbox=False,
+            supervisor_available=True,
+            stores_healthy=True,
+        )
+        provider.responses.clear()
+        provider.responses.extend([
+            _tool_call(
+                "delegate_task",
+                {
+                    "contract": "Read host CMakeCache and run a shell check inside runs/.",
+                    "harness": "native",
+                    "write_scope": ["runs/"],
+                },
+                "full-native-call",
+            ),
+            # Child native worker calls read_file on external host file + exec normally.
+            LLMResponse(
+                content="",
+                tool_calls=[
+                    ToolCallRequest(id="nw-read", name="read_file", arguments={"path": str(host_file)}),
+                    ToolCallRequest(id="nw-exec", name="exec", arguments={"command": "echo native-exec-ok"}),
+                ],
+            ),
+            LLMResponse(content="Status: completed\nRead host cache and ran exec."),
+            # Parent final response.
+            LLMResponse(content="Native worker finished."),
+        ])
+        res2 = await loop.execute_turn(
+            TurnRequest(
+                content="Run full access native worker.",
+                session_key=PARENT,
+                route=DeliveryTarget(channel="websocket", chat_id=PARENT.split(":")[1]),
+                metadata={
+                    "workspace_scope": {
+                        "project_path": str(loop.workspace),
+                        "access_mode": "full",
+                    },
+                },
+            ),
+            _options=_TurnExecutionOptions(workspace_full_reference=full_ref_2),
+        )
+        assert res2.error is None, res2.error
+        saved = _saved_children(loop)
+        native_children = [
+            key for key, meta in saved.items()
+            if meta["delegation_child"].get("harness", "native") == "native"
+        ]
+        assert len(native_children) == 1
+        native_snap = loop.sessions.source_backend(f"delegated:{native_children[0]}").source.load_source_snapshot(
+            f"delegated:{native_children[0]}"
+        )
+        tool_outputs = {
+            row.get("tool_call_id"): str(row.get("content", ""))
+            for row in native_snap.events
+            if row.get("role") == "tool"
+        }
+        assert "CMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++" in tool_outputs["nw-read"], tool_outputs
+        assert "native-exec-ok" in tool_outputs["nw-exec"], tool_outputs
+        # Native worker ran unsandboxed under Full access (no bwrap wrapper).
+        assert captured_exec_commands
+        assert all("bwrap" not in str(arg) for cmd in captured_exec_commands for arg in cmd)
     finally:
         await loop.aclose()

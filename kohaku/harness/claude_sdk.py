@@ -117,7 +117,7 @@ def harness_capabilities() -> dict[str, dict[str, bool | str]]:
 
 def child_harness_parameter() -> dict[str, object]:
     guidance = (
-        ' Use claude_sdk for codebase investigation, technical planning, implementation, and testing.'
+        ' Use "native" (default) for Kohaku execution or "claude_sdk" to run Claude Code as the child harness.'
         if claude_sdk_available() else ""
     )
     return {
@@ -196,7 +196,7 @@ class _Policy:
             target = lexical.resolve()
         except (OSError, ValueError, RuntimeError):
             return None
-        if ((self.sandboxed or self.scope is not None) and not target.is_relative_to(self.workspace)) or any(
+        if (self.sandboxed and not target.is_relative_to(self.workspace)) or any(
             lexical.is_relative_to(root) or target.is_relative_to(root) for root in self.private
         ):
             return None
@@ -233,7 +233,7 @@ class _Policy:
         unsandboxed = arguments.get("dangerouslyDisableSandbox", False)
         if not isinstance(unsandboxed, bool):
             return "deny", "The sandbox override must be a boolean.", arguments
-        if unsandboxed and self.scope is not None:
+        if self.sandboxed and unsandboxed and self.scope is not None:
             return "deny", "This assignment requires sandboxed shell commands.", arguments
         if risk := sandbox_exec_risk_reason(command):
             return "ask", f"Allow the command to {risk}?", arguments
@@ -330,14 +330,17 @@ class _ClaudeProcess:
             "DISABLE_ERROR_REPORTING": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         })
+        network: dict[str, Any] = {
+            "allowLocalBinding": request.policy.sandbox_allow_local_binding,
+            "allowUnixSockets": list(request.policy.sandbox_allow_unix_sockets) if scope is None else [],
+        }
+        if request.policy.sandbox_allowed_domains:
+            network["allowedDomains"] = list(request.policy.sandbox_allowed_domains)
         sandbox = {
             "enabled": self._policy.sandboxed and "Bash" in tools,
             "autoAllowBashIfSandboxed": True,
             "allowUnsandboxedCommands": scope is None,
-            "network": {
-                "allowLocalBinding": request.policy.sandbox_allow_local_binding,
-                "allowUnixSockets": list(request.policy.sandbox_allow_unix_sockets) if scope is None else [],
-            },
+            "network": network,
             "filesystem": {
                 "denyRead": [str(root) for root in private],
                 "denyWrite": [str(root) for root in private],

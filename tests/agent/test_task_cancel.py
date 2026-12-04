@@ -387,7 +387,7 @@ class TestRetiredBackgroundRoutes:
                 ToolLoader().load(object(), registry, scope="subagent")
         assert registry.tool_names == []
 
-    def test_foreground_worker_has_no_shell_or_nested_delegation(self, tmp_path):
+    def test_foreground_worker_has_shell_and_no_nested_delegation(self, tmp_path):
         from kohaku.agent.delegation import ForegroundAgentManager
 
         provider = MagicMock()
@@ -396,7 +396,7 @@ class TestRetiredBackgroundRoutes:
         scopes = manager._normalize_scopes(tmp_path, ["reports/"])
         tools = manager._worker_tools("foreground", scopes)
 
-        assert tools.get("exec") is None
+        assert tools.get("exec") is not None
         assert tools.get("delegate_task") is None
         assert tools.get("spawn") is None
 

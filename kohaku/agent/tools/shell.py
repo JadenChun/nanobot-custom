@@ -185,6 +185,7 @@ class ExecToolConfig(Base):
     sandbox_excluded_commands: list[str] = Field(default_factory=list)
     sandbox_allow_local_binding: bool = True
     sandbox_allow_unix_sockets: list[str] = Field(default_factory=list)
+    sandbox_allowed_domains: list[str] = Field(default_factory=list)
     allowed_env_keys: list[str] = Field(default_factory=list)
     allow_patterns: list[str] = Field(default_factory=list)
     deny_patterns: list[str] = Field(default_factory=list)
@@ -193,6 +194,11 @@ class ExecToolConfig(Base):
     @classmethod
     def _validate_sandbox_exclusions(cls, values: list[str]) -> list[str]:
         return [normalize_sandbox_executable(value) for value in values]
+
+    @field_validator("sandbox_allowed_domains")
+    @classmethod
+    def _validate_sandbox_allowed_domains(cls, values: list[str]) -> list[str]:
+        return [stripped for value in values if (stripped := value.strip())]
 
 
 @dataclass(slots=True)
@@ -330,6 +336,36 @@ class ExecTool(Tool):
     @classmethod
     def enabled(cls, ctx: ToolContext) -> bool:
         return ctx.config.exec.enable
+
+    @classmethod
+    def from_exec_config(
+        cls,
+        cfg: ExecToolConfig,
+        *,
+        working_dir: str,
+        restrict_to_workspace: bool = False,
+        resource_policy: ResourceAccessPolicy | None = None,
+        read_file_tool: "ReadFileTool | None" = None,
+    ) -> "ExecTool":
+        """Instantiate an ExecTool from an ExecToolConfig without a full ToolContext."""
+        return cls(
+            working_dir=working_dir,
+            timeout=cfg.timeout,
+            restrict_to_workspace=restrict_to_workspace,
+            sandbox=cfg.sandbox,
+            path_prepend=cfg.path_prepend,
+            path_append=cfg.path_append,
+            sandbox_ro_binds=cfg.sandbox_ro_binds,
+            sandbox_rw_binds=cfg.sandbox_rw_binds,
+            sandbox_excluded_commands=cfg.sandbox_excluded_commands,
+            sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
+            sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
+            allowed_env_keys=cfg.allowed_env_keys,
+            allow_patterns=cfg.allow_patterns,
+            deny_patterns=cfg.deny_patterns,
+            resource_policy=resource_policy,
+            read_file_tool=read_file_tool,
+        )
 
     @classmethod
     def create(cls, ctx: ToolContext) -> Tool:

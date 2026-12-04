@@ -74,6 +74,7 @@ from kohaku.agent.tools.registry import (
     CapturedToolBindings,
     ToolRegistry,
 )
+from kohaku.agent.tools.shell import ExecTool, ExecToolConfig
 from kohaku.agent.tools.web import (
     WebFetchConfig,
     WebFetchTool,
@@ -134,8 +135,10 @@ from kohaku.utils.llm_runtime import LLMRuntime
 from kohaku.utils.prompt_templates import render_template
 
 if TYPE_CHECKING:
-    from kohaku.agent.tools.shell import ExecToolConfig
-    from kohaku.security.desktop_permissions import WorkspaceTaskAccessReference
+    from kohaku.security.desktop_permissions import (
+        WorkspaceFullAccessReference,
+        WorkspaceTaskAccessReference,
+    )
     from kohaku.session.execution_owner import ExecutionOwner
     from kohaku.session.turn_writer import SourceTurnWriter
 
@@ -337,9 +340,7 @@ class ForegroundAgentManager:
         self.web_proxy = web_proxy
         self.agent_browser_config = agent_browser_config or AgentBrowserConfig()
         self.agent_device_config = agent_device_config or AgentDeviceConfig()
-        # Kept in the constructor for configuration compatibility; delegated
-        # roles intentionally never register or invoke the shell tool.
-        _ = exec_config
+        self.exec_config = exec_config or ExecToolConfig()
         self.context_manager = context_manager or ContextRepoManager.from_config(
             context_paths=context_paths
         )
@@ -1353,8 +1354,9 @@ class ForegroundAgentManager:
         *,
         workspace: Path | None = None,
     ) -> ToolRegistry:
-        # Workers receive only file inspection and scoped file mutation.  Do
-        # not inherit shell, browser, device, web, MCP, message, cron, or
+        # Workers receive file inspection, scoped file mutation, and normal
+        # shell execution (when enabled and authorized by the parent).  Do not
+        # inherit browser, device, web, MCP, message, cron, or external
         # delegation capabilities from the main/role registries.
         tools = ToolRegistry()
         file_states = FileStates()
@@ -1362,13 +1364,14 @@ class ForegroundAgentManager:
         allowed_dir = worker_workspace if self.restrict_to_workspace else None
         extra_read = self._extra_read_dirs(allowed_dir)
         extra_write = self._extra_write_dirs(allowed_dir)
-        tools.register(ReadFileTool(
+        read_file_tool = ReadFileTool(
             workspace=worker_workspace,
             allowed_dir=allowed_dir,
             extra_read_allowed_dirs=extra_read,
             resource_policy=self.resource_policy,
             file_states=file_states,
-        ))
+        )
+        tools.register(read_file_tool)
         tools.register(ListDirTool(
             workspace=worker_workspace,
             allowed_dir=allowed_dir,
@@ -1397,6 +1400,14 @@ class ForegroundAgentManager:
             lock_owner=lock_owner,
             allowed_write_scope=list(scopes),
         ))
+        if self.exec_config.enable:
+            tools.register(ExecTool.from_exec_config(
+                self.exec_config,
+                working_dir=str(worker_workspace),
+                restrict_to_workspace=self.restrict_to_workspace,
+                resource_policy=self.resource_policy,
+                read_file_tool=read_file_tool,
+            ))
         # A worker may start one read-only nested child. This cannot widen its
         # tool, file, approval, or network authority.
         tools.register(ExploreTool(self, max_iterations=12))
@@ -1560,10 +1571,22 @@ class ForegroundAgentManager:
             return None
         return binding.external_session_id
 
-    @staticmethod
+    def _live_full_reference(
+        self,
+        candidate: WorkspaceFullAccessReference | None,
+    ) -> WorkspaceFullAccessReference | None:
+        tree = self._delegation_tree
+        owner = getattr(tree.sessions, "desktop_permissions", None) if tree is not None else None
+        if candidate is None or owner is None or not owner.is_current_full_reference(candidate):
+            return None
+        return candidate
+
     def _claude_policy(
+        self,
         scopes: tuple[WriteScope, ...], parent_bindings: CapturedToolBindings,
         task_reference: WorkspaceTaskAccessReference | None, workspace: Path,
+        *,
+        full_access: bool = False,
     ) -> ExternalToolPolicy:
         allowed = {
             tool for tool, native in CLAUDE_TOOL_NAMES.items()
@@ -1571,13 +1594,18 @@ class ForegroundAgentManager:
             and parent_bindings.dispatch_error(native) is None
             and (scopes or tool in {"Read", "Glob", "Grep"})
         }
-        if task_reference is not None:
+        if not full_access and task_reference is not None:
             applicable = [root for root in task_reference.roots if workspace.is_relative_to(root.path)]
             if applicable and not max(applicable, key=lambda root: len(Path(root.path).parts)).commands:
                 allowed.discard("Bash")
         return ExternalToolPolicy(
+            mode="full_access" if full_access else "sandbox",
             allowed_tools=frozenset(allowed),
             write_scope=tuple(scope.path for scope in scopes),
+            sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands) if not scopes else (),
+            sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
+            sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets) if not scopes else (),
+            sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
             exact_write_paths=(
                 frozenset(scope.path for scope in scopes if not scope.recursive)
                 - frozenset(scope.path for scope in scopes if scope.recursive)
@@ -1597,8 +1625,14 @@ class ForegroundAgentManager:
         )
 
     def _claude_authority_is_current(
-        self, admission: ChildAdmission, run_id: str, parent_bindings: CapturedToolBindings,
+        self,
+        admission: ChildAdmission,
+        run_id: str,
+        parent_bindings: CapturedToolBindings,
+        full_reference: WorkspaceFullAccessReference | None = None,
     ) -> bool:
+        if full_reference is not None and self._live_full_reference(full_reference) is None:
+            return False
         return (
             self._child_followup_boundary_is_current(admission.child_id, run_id)
             and all(parent_bindings.dispatch_error(name) is None for name in parent_bindings.tool_names)
@@ -1745,14 +1779,25 @@ class ForegroundAgentManager:
                 stop_reason="policy_blocked",
                 policy_metadata={"delegation_refused": True},
             )
+        child_full_reference = self._live_full_reference(turn_context.workspace_full_reference)
+        permission_owner_check = getattr(tree.sessions, "desktop_permissions", None)
+        initial_permission_ref = child_full_reference or turn_context.workspace_task_reference
         claude_workspace: Path | None = None
         prior_external_session_id: str | None = None
         if harness == "claude_sdk":
             try:
                 claude_workspace = self._claude_workspace()
-                self.resource_policy.validate_path(claude_workspace, "read")
+                self.resource_policy.validate_path(
+                    claude_workspace, "read",
+                    permission_owner=permission_owner_check,
+                    permission_reference=initial_permission_ref,
+                )
                 for scope in write_scopes:
-                    self.resource_policy.validate_path(scope.path, "write")
+                    self.resource_policy.validate_path(
+                        scope.path, "write",
+                        permission_owner=permission_owner_check,
+                        permission_reference=initial_permission_ref,
+                    )
             except (OSError, ValueError):
                 return refuse("The current working folder or write scope is unavailable.")
             if continue_from_child_id is not None:
@@ -1937,8 +1982,15 @@ class ForegroundAgentManager:
                     parent_reader=cast(ArtifactReader, parent_artifact_reader),
                     references=tuple(artifact_references or ()),
                 )
+            child_full_reference = self._live_full_reference(turn_context.workspace_full_reference)
             external_policy = (
-                self._claude_policy(write_scopes, parent_bindings, child_task_reference, claude_workspace)
+                self._claude_policy(
+                    write_scopes,
+                    parent_bindings,
+                    child_task_reference,
+                    claude_workspace,
+                    full_access=child_full_reference is not None,
+                )
                 if claude_workspace is not None else None
             )
             tools, child_authority_bindings = self._scope_child_tools(
@@ -1981,10 +2033,22 @@ class ForegroundAgentManager:
                 else cast(ToolPolicy, CompositeToolPolicy(tuple(child_policies)))
             )
             def claude_authority() -> bool:
-                return self._claude_authority_is_current(admission, run_id, child_authority_bindings)
+                return self._claude_authority_is_current(
+                    admission, run_id, child_authority_bindings, child_full_reference,
+                )
 
+            if claude_workspace is not None:
+                child_workspace: Path = claude_workspace
+            else:
+                try:
+                    resolved_ws = current_tool_workspace(
+                        self.workspace, restrict_to_workspace=self.restrict_to_workspace,
+                    ).project_path
+                except (OSError, ValueError):
+                    resolved_ws = None
+                child_workspace = (resolved_ws or self.workspace).resolve(strict=False)
             managed_webui_origin, persistent_root_session, workspace_selection_source = (
-                self._child_workspace_provenance(admission.root_key, claude_workspace)
+                self._child_workspace_provenance(admission.root_key, child_workspace)
             )
             turn_request = ChildTurnRequest(
                 admission=admission,
@@ -2002,6 +2066,8 @@ class ForegroundAgentManager:
                 include_skill_context=include_skill_context,
                 approval_target=turn_context.delivery.primary,
                 workspace_task_reference=child_task_reference,
+                workspace_full_reference=child_full_reference,
+                workspace=child_workspace,
                 artifact_input=artifact_input,
                 background_delivery=background_delivery,
                 external_policy=external_policy,
@@ -2287,7 +2353,9 @@ class ForegroundAgentManager:
             tools_used=[],
             metadata={},
             workspace_task_reference=None,
-            workspace_full_reference=None,
+            workspace_full_reference=self._live_full_reference(
+                turn_context.workspace_full_reference
+            ),
         )
         if background:
             child_context = replace(
@@ -3418,9 +3486,14 @@ class ForegroundAgentManager:
                 and is_read_only_mcp_tool(tool)
             )
             effective_names.update(read_only_mcp_names)
+            followup_full_reference = self._live_full_reference(context.workspace_full_reference)
             external_policy = (
                 self._claude_policy(
-                    scopes, parent_bindings, context.workspace_task_reference, self._claude_workspace(),
+                    scopes,
+                    parent_bindings,
+                    context.workspace_task_reference,
+                    self._claude_workspace(),
+                    full_access=followup_full_reference is not None,
                 ) if child.harness == "claude_sdk" else None
             )
             role_tools, child_bindings = self._scope_child_tools(
@@ -3444,10 +3517,10 @@ You may modify only these admitted targets:
 
 Continue the original assignment in the source history. Keep every write inside these targets.
 Use no browser, device, or external delegation tool."""
-                if child.harness == "claude_sdk":
-                    instructions += "\nRun relevant tests in the workspace sandbox."
+                if followup_full_reference is not None:
+                    instructions += "\nRun relevant checks or tests using your shell tool."
                 else:
-                    instructions += "\nUse no shell tool."
+                    instructions += "\nRun relevant checks or tests within the workspace sandbox."
             else:
                 instructions = self._base_prompt(
                     f"{role.title()} Role", structured_report=role == "explorer",
@@ -3566,11 +3639,16 @@ capability boundary and report the work that the follow-up changes."""
             else {"planner": 12, "reviewer": 15, "explorer": 12, "crawler": self.crawler_max_iterations,
                   "worker": 30}.get(role, 12)
         )
-        followup_workspace = (
-            Path(raw_ws)
-            if isinstance(raw_ws := child.policy_facts.get("workspace"), str)
-            else None
-        )
+        if isinstance(raw_ws := child.policy_facts.get("workspace"), str):
+            followup_workspace = Path(raw_ws)
+        else:
+            try:
+                resolved_ws = current_tool_workspace(
+                    self.workspace, restrict_to_workspace=self.restrict_to_workspace,
+                ).project_path
+            except (OSError, ValueError):
+                resolved_ws = None
+            followup_workspace = (resolved_ws or self.workspace).resolve(strict=False)
         managed_webui_origin, persistent_root_session, workspace_selection_source = (
             self._child_workspace_provenance(child.root_key, followup_workspace)
         )
@@ -3606,8 +3684,12 @@ capability boundary and report the work that the follow-up changes."""
             workspace_task_reference=(
                 context.workspace_task_reference if child.harness == "claude_sdk" else None
             ),
+            workspace_full_reference=followup_full_reference,
+            workspace=followup_workspace,
             external_authority=(
-                lambda: self._claude_authority_is_current(child, run_id, child_bindings)
+                lambda: self._claude_authority_is_current(
+                    child, run_id, child_bindings, followup_full_reference,
+                )
             ) if child.harness == "claude_sdk" else None,
             managed_webui_origin=managed_webui_origin,
             persistent_root_session=persistent_root_session,
@@ -3836,11 +3918,17 @@ Do not include internal system state or pretend unverified assumptions are facts
             return f"Error: {exc}"
         call_id = str(uuid.uuid4())[:8]
         allowed = "\n".join(f"- {scope.describe()}" for scope in scopes)
+        full_access = (
+            turn_context is not None
+            and self._live_full_reference(turn_context.workspace_full_reference) is not None
+        )
         validation = (
-            "Run the relevant tests in the workspace sandbox. Report exact commands, outcomes, "
-            "and remaining failures."
-            if harness == "claude_sdk"
-            else "This worker has no shell tool. Return validation commands for the main agent to run."
+            "Run the relevant checks or tests using your shell tool (if available). Report exact "
+            "commands, outcomes, and remaining failures."
+            if full_access
+            else "Run the relevant checks or tests within the workspace sandbox (if your shell tool "
+            "is available; do not try to nest another sandbox inside it). Report exact commands, "
+            "outcomes, and remaining failures."
         )
         prompt = self._base_prompt("Worker Role") + f"""
 
@@ -3862,7 +3950,7 @@ tests and outcomes, assumptions, and remaining risks."""
             role="worker",
             prompt=prompt,
             assignment=contract,
-            tools=self._worker_tools(call_id, scopes),
+            tools=self._worker_tools(call_id, scopes, workspace=scope_project),
             max_iterations=30,
             turn_context=turn_context,
             artifact_references=artifact_references,

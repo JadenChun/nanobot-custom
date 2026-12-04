@@ -27,7 +27,9 @@ def _provider() -> MagicMock:
     return provider
 
 
-def test_role_tool_profiles_are_exact_and_worker_has_no_shell(tmp_path) -> None:
+def test_role_tool_profiles_are_exact_and_read_only_roles_have_no_shell(tmp_path) -> None:
+    from kohaku.agent.tools.shell import ExecToolConfig
+
     manager = ForegroundAgentManager(provider=_provider(), workspace=tmp_path)
 
     assert set(manager._tools_for_role("planner").tool_names) == {
@@ -56,6 +58,21 @@ def test_role_tool_profiles_are_exact_and_worker_has_no_shell(tmp_path) -> None:
     }
     assert set(manager._tools_for_role("crawler").tool_names) == {"social_crawl"}
     assert set(manager._worker_tools("worker", manager._normalize_scopes(tmp_path, ["src/"])).tool_names) == {
+        "read_file",
+        "list_dir",
+        "write_file",
+        "edit_file",
+        "exec",
+        "explore",
+    }
+    no_exec_manager = ForegroundAgentManager(
+        provider=_provider(),
+        workspace=tmp_path,
+        exec_config=ExecToolConfig(enable=False),
+    )
+    assert set(
+        no_exec_manager._worker_tools("worker", no_exec_manager._normalize_scopes(tmp_path, ["src/"])).tool_names
+    ) == {
         "read_file",
         "list_dir",
         "write_file",

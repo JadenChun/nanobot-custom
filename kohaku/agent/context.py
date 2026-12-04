@@ -269,10 +269,12 @@ class ContextBuilder:
             PromptSection(
                 "coding_delegation", "static",
                 (
-                    "For substantial coding, codebase investigation, debugging, or implementation "
-                    "work, load the `delegation` tools via `tool_search` and use "
-                    "`harness=\"claude_sdk\"` so Claude Code handles the engineering work; "
-                    "handle quick, self-contained reads or edits directly."
+                    "For substantial coding, codebase investigation, debugging, or multi-file "
+                    "implementation work, you can work directly or load the `delegation` tools "
+                    "via `tool_search` to isolate work in a worker (`harness=\"native\"` for "
+                    "Kohaku's own runtime or `harness=\"claude_sdk\"` for Claude Code; both "
+                    "have shell execution and inherit this chat's permission mode). Handle quick "
+                    "reads, edits, or direct host/environment commands directly."
                     if claude_sdk_available()
                     else "For substantial multi-file work or broad investigation, load the "
                     "`delegation` tools via `tool_search` to keep the main context focused."

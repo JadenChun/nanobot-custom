@@ -104,9 +104,11 @@ class DelegateTaskTool(_ForegroundTool):
     _tool_name = "delegate_task"
     search_keywords = ("delegate", "implement", "code", "coding", "claude_sdk", "claude", "worker")
     _tool_description = (
-        "Run one bounded implementation or artifact task in a foreground worker and wait for its "
-        "completion report. Provide a self-contained Markdown contract and explicit writable "
-        "workspace paths. Use direct tools when isolated worker context adds no value."
+        "Run one bounded implementation, build, or artifact task in a foreground worker and wait "
+        "for its completion report. Provide a self-contained Markdown contract and explicit "
+        "writable workspace paths. Workers inherit this chat's permission mode (Sandbox or Full "
+        "access) and can run shell commands under both native and claude_sdk harnesses. Use direct "
+        "tools when isolated worker context adds no value."
     )
     _tool_parameters = {
         "type": "object",

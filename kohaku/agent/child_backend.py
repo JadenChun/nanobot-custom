@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from kohaku.agent.child_sessions import BackgroundDeliveryIntent, ChildAdmission
@@ -18,7 +19,10 @@ from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import ApprovalDecision, DeliveryTarget, TurnResult
 from kohaku.bus.events import InboundMessage
 from kohaku.harness.backend import ExternalToolPolicy
-from kohaku.security.desktop_permissions import WorkspaceTaskAccessReference
+from kohaku.security.desktop_permissions import (
+    WorkspaceFullAccessReference,
+    WorkspaceTaskAccessReference,
+)
 from kohaku.session.pending_followups import PendingFollowupRecord
 from kohaku.utils.llm_runtime import LLMRuntime
 
@@ -81,6 +85,8 @@ class ChildTurnRequest:
     include_skill_context: bool = True
     approval_target: DeliveryTarget | None = None
     workspace_task_reference: WorkspaceTaskAccessReference | None = None
+    workspace_full_reference: WorkspaceFullAccessReference | None = None
+    workspace: Path | None = None
     approval_decision: ApprovalDecision | None = None
     artifact_input: CanonicalChildArtifactInput | None = None
     background_delivery: BackgroundDeliveryIntent | None = None

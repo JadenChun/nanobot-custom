@@ -49,12 +49,13 @@ class ExternalToolPolicy:
     sandbox_excluded_commands: tuple[str, ...] = ()
     sandbox_allow_local_binding: bool = True
     sandbox_allow_unix_sockets: tuple[str, ...] = ()
+    sandbox_allowed_domains: tuple[str, ...] = ()
     exact_write_paths: frozenset[Path] = frozenset()
     allowed_tools: frozenset[str] | None = None
 
     @property
     def sandboxed(self) -> bool:
-        return self.mode == "sandbox" or self.write_scope is not None
+        return self.mode == "sandbox"
 
 
 @dataclass(frozen=True, slots=True)

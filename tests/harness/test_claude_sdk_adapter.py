@@ -263,7 +263,11 @@ async def test_narrow_scope_keeps_bash_sandboxed_and_denies_file_path_escapes(
     tmp_path, sdk_boundary,
 ):
     backend, bridge = sdk_boundary
-    policy = ExternalToolPolicy(mode="full_access", write_scope=(tmp_path / "workspace" / "src",))
+    policy = ExternalToolPolicy(
+        mode="sandbox",
+        write_scope=(tmp_path / "workspace" / "src",),
+        sandbox_allowed_domains=("github.com", "api.github.com"),
+    )
     request = request_for(tmp_path, policy)
     src = request.workspace / "src"
     src.mkdir()
@@ -287,6 +291,7 @@ async def test_narrow_scope_keeps_bash_sandboxed_and_denies_file_path_escapes(
         sandbox = json.loads(options.settings)["sandbox"]
         assert sandbox["enabled"] and sandbox["autoAllowBashIfSandboxed"]
         assert not sandbox["allowUnsandboxedCommands"]
+        assert sandbox["network"]["allowedDomains"] == ["github.com", "api.github.com"]
 
         async def decision(name, **arguments):
             return (await check_tool(options, name, arguments))["permissionDecision"]
@@ -310,6 +315,48 @@ async def test_narrow_scope_keeps_bash_sandboxed_and_denies_file_path_escapes(
     try:
         events = [event async for event in process.run(request, approve)]
         assert events[0] == ExternalSessionStarted("fork-id")
+    finally:
+        await process.close()
+    assert bridge.closed
+
+
+async def test_full_access_scoped_worker_disables_sandbox_allows_host_reads_and_keeps_scope_and_private_guards(
+    tmp_path, sdk_boundary,
+):
+    backend, bridge = sdk_boundary
+    policy = ExternalToolPolicy(mode="full_access", write_scope=(tmp_path / "workspace" / "src",))
+    request = request_for(tmp_path, policy)
+    src = request.workspace / "src"
+    src.mkdir()
+    private = tmp_path / ".ssh"
+    private.mkdir()
+    (src / "linked").symlink_to(private, target_is_directory=True)
+    process = await backend.start(request, resume=None, fork_session=False)
+
+    async def script(options):
+        sandbox = json.loads(options.settings)["sandbox"]
+        assert not sandbox["enabled"]
+
+        async def decision(name, **arguments):
+            return (await check_tool(options, name, arguments))["permissionDecision"]
+
+        assert await decision("Read", file_path=str(tmp_path / "outside.txt")) == "allow"
+        assert await decision("Read", file_path=str(private / "private.txt")) == "deny"
+        assert await decision("Read", file_path="src/linked/private.txt") == "deny"
+        assert await decision("Write", file_path="outside-scope.txt") == "deny"
+        assert await decision("Edit", file_path="src/linked/private.txt") == "deny"
+        assert await decision("NotebookEdit", notebook_path="outside.ipynb") == "deny"
+        assert await decision("Write", file_path="src/inside.txt") == "allow"
+        assert await decision("Bash", command="git ls-remote https://github.com/example/repo.git") == "allow"
+        yield sdk.ResultMessage(session_id="full-id", is_error=False, terminal_reason=None, result=None)
+
+    async def approve(*args):
+        pytest.fail("Allowed and denied tools should not request approval")
+
+    sdk.script = script
+    try:
+        events = [event async for event in process.run(request, approve)]
+        assert events[0] == ExternalSessionStarted("full-id")
     finally:
         await process.close()
     assert bridge.closed
