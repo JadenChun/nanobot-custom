@@ -676,3 +676,98 @@ def test_full_retirement_closes_native_handles_for_request_derived_proofs() -> N
     assert closed == {"turn-1", "turn-1-second", "turn-2"}
     assert other_closed == []
     assert owner.authorizes_full(other, session_key="websocket:chat-b", source_binding=other_source)
+
+
+def test_restore_full_rehydrates_clean_source_and_respects_safety_gates() -> None:
+    from kohaku.security.desktop_permissions import (
+        SESSION_PERMISSION_MODE_METADATA_KEY,
+        build_persisted_permission_mode,
+        persisted_permission_mode_from_metadata,
+    )
+
+    source = _source(generation=0)
+    record = build_persisted_permission_mode("full", source)
+    metadata = {SESSION_PERMISSION_MODE_METADATA_KEY: record}
+    assert persisted_permission_mode_from_metadata(metadata, expected_source=source) == "full"
+    assert persisted_permission_mode_from_metadata(
+        metadata, expected_source=_source(generation=1),
+    ) is None
+    assert persisted_permission_mode_from_metadata(
+        metadata, expected_source={**source, "incarnation": "other"},
+    ) is None
+
+    owner = DesktopPermissionOwner()
+    kwargs = {"session_key": "websocket:chat-a", "source_binding": source}
+
+    # Safety gates block restore.
+    assert owner.restore_full(
+        **kwargs,
+        persistent=False,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+    ) is None
+    assert owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=True,
+        supervisor_available=True,
+        stores_healthy=True,
+    ) is None
+    assert owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=False,
+        supervisor_available=False,
+        stores_healthy=True,
+    ) is None
+
+    # Active residuals block restore and surface as retiring.
+    assert owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+        process_counts=lambda: (1, 0),
+    ) is None
+    proj = owner.projection(**kwargs, can_enable_full=True, full_access_unavailable_reason=None)
+    assert proj["mode"] == "full"
+    assert proj["state"] == "retiring"
+
+    # Once residuals clear, clean restore succeeds and is idempotent without revision churn.
+    owner.observe_full_residual_counts(**kwargs, active_processes=0, unknown_processes=0)
+    restored = owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+        process_counts=lambda: (0, 0),
+    )
+    assert restored is not None
+    assert owner.authorizes_full(restored, **kwargs)
+    rev_after_restore = owner.revision
+    again = owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+        process_counts=lambda: (0, 0),
+    )
+    assert again is restored
+    assert owner.revision == rev_after_restore
+
+    # Explicit disable prevents auto-restore within the same runtime.
+    assert owner.disable_full(
+        **kwargs, active_turn=False, active_processes=0, unknown_processes=0,
+    )
+    assert owner.restore_full(
+        **kwargs,
+        persistent=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+        process_counts=lambda: (0, 0),
+    ) is None

@@ -7,6 +7,7 @@ import json
 import os
 import time
 from collections import OrderedDict
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, TypedDict, cast
 
@@ -18,16 +19,21 @@ from kohaku.context_repo.discovery import EffectiveWorkspaceAccess, RepositoryDi
 from kohaku.context_repo.manager import ContextRepoManager
 from kohaku.context_repo.policy import ResourceAccessPolicy
 from kohaku.security.desktop_permissions import (
+    SESSION_PERMISSION_MODE_METADATA_KEY,
     DesktopPermissionOwner,
     PermissionFullUnavailableReason,
     PermissionMode,
     PermissionSourceBinding,
+    PersistedSessionPermissionMode,
+    WorkspaceFullAccessReference,
     WorkspacePermissionConflictError,
     WorkspacePermissionProjection,
     WorkspacePermissionReference,
     WorkspacePermissionUnavailableError,
+    build_persisted_permission_mode,
     is_temporary_source_binding,
     permission_source_token,
+    persisted_permission_mode_from_metadata,
 )
 from kohaku.security.folder_grants import (
     FolderFileAccess,
@@ -423,6 +429,7 @@ class WebUIWorkspaceController:
             return draft
         if self._sessions is None:
             return self.default_scope()
+        resolved_metadata: Mapping[object, object] | None = None
         if source_snapshot is None and saved_source is not None:
             if not saved_source.workspace_scope_present:
                 return self.default_scope()
@@ -436,6 +443,7 @@ class WebUIWorkspaceController:
             if not isinstance(metadata, dict) or WORKSPACE_SCOPE_METADATA_KEY not in metadata:
                 return self.default_scope()
             metadata_data = cast(dict[str, Any], metadata)
+            resolved_metadata = cast(Mapping[object, object], metadata_data)
             raw_scope_value = cast(object, metadata_data.get(WORKSPACE_SCOPE_METADATA_KEY))
         scope = self._scope_from_metadata_value(
             raw_scope_value,
@@ -455,6 +463,12 @@ class WebUIWorkspaceController:
                 if source is not None and self.permission_owner is not None
                 else None
             )
+            if reference is None and include_live_permissions and source is not None:
+                reference = self.restore_saved_full_permission(
+                    session_key,
+                    source,
+                    metadata=resolved_metadata,
+                )
             retiring = False
             if source is not None and self.permission_owner is not None:
                 projection = self.permission_owner.projection(
@@ -465,6 +479,69 @@ class WebUIWorkspaceController:
             if reference is None and not retiring:
                 return self.clamp_effective_scope(scope)
         return scope
+
+    def restore_saved_full_permission(
+        self,
+        session_key: str,
+        source: PermissionSourceBinding,
+        *,
+        metadata: Mapping[object, object] | None = None,
+    ) -> WorkspaceFullAccessReference | None:
+        """Rehydrate a session's saved Full mode for this runtime when safe."""
+        owner = self.permission_owner
+        sessions = self._sessions
+        if owner is None or sessions is None or is_temporary_source_binding(source):
+            return None
+        existing = owner.full_reference(session_key=session_key, source_binding=source)
+        if existing is not None:
+            return existing
+        if (
+            self._configured_exec_sandbox
+            or not self._native_supervisor_available
+            or self.grant_store is None
+        ):
+            return None
+        session = sessions.get_cached(session_key)
+        if session is not None and not session.policy.persist:
+            return None
+        resolved_metadata: object = metadata
+        if resolved_metadata is None:
+            payload = sessions.read_session_metadata(session_key)
+            resolved_metadata = payload.get("metadata") if payload is not None else None
+        if not isinstance(resolved_metadata, Mapping):
+            return None
+        resolved_mapping = cast(Mapping[object, object], resolved_metadata)
+        if resolved_mapping.get("webui") is not True:
+            return None
+        if (
+            persisted_permission_mode_from_metadata(
+                resolved_mapping,
+                expected_source=source,
+            )
+            != "full"
+        ):
+            return None
+        grant_store = self.grant_store
+        try:
+            grant_store.snapshot()
+        except FolderGrantsUnavailableError:
+            return None
+
+        def full_process_counts() -> tuple[int, int]:
+            return grant_store.view.session_native_process_counts(
+                session_key=session_key,
+                kind="chat_full",
+            )
+
+        return owner.restore_full(
+            session_key=session_key,
+            source_binding=source,
+            persistent=True,
+            configured_sandbox=self._configured_exec_sandbox,
+            supervisor_available=self._native_supervisor_available,
+            stores_healthy=True,
+            process_counts=full_process_counts,
+        )
 
     def folder_grants_allowed_for_session(self, session_key: str) -> bool:
         """Keep temporary sessions from inheriting this instance's external grants."""
@@ -728,6 +805,11 @@ class WebUIWorkspaceController:
         source = self._source_binding(key)
         if source is None:
             return None
+        self.restore_saved_full_permission(
+            key,
+            source,
+            metadata=cast(Mapping[object, object], metadata),
+        )
         if not local_ui and not owner.authorizes_remote_full(
             installation_id=installation_id or "",
             session_key=key,
@@ -1272,6 +1354,7 @@ class WebUIWorkspaceController:
                         chat_id,
                         source_scope,
                         create_if_absent=False,
+                        permission_mode_record=build_persisted_permission_mode("full", source),
                     ),
                     process_counts=full_only_counts if deferred else process_counts,
                     expire_tasks=not deferred,
@@ -1346,7 +1429,12 @@ class WebUIWorkspaceController:
                 return conflict
             restricted = self._scope_for_mode(scope.project_path, "restricted")
             try:
-                self.persist_scope(chat_id, restricted, create_if_absent=False)
+                self.persist_scope(
+                    chat_id,
+                    restricted,
+                    create_if_absent=False,
+                    permission_mode_record=build_persisted_permission_mode("restricted", source),
+                )
             except Exception:
                 # The private reference was already fenced; a stale persisted
                 # Full label is clamped on every subsequent read.
@@ -1540,6 +1628,7 @@ class WebUIWorkspaceController:
         *,
         can_enable_full: bool,
         unavailable_reason: PermissionFullUnavailableReason | None,
+        metadata: Mapping[object, object] | None = None,
     ) -> WorkspacePermissionProjection:
         owner = self.permission_owner
         if owner is None:
@@ -1559,6 +1648,11 @@ class WebUIWorkspaceController:
                 active_processes=active,
                 unknown_processes=unknown,
             )
+        self.restore_saved_full_permission(
+            session_key,
+            source,
+            metadata=metadata,
+        )
         projection = owner.projection(
             session_key=session_key,
             source_binding=source,
@@ -1597,6 +1691,8 @@ class WebUIWorkspaceController:
                 if source is not None and self.permission_owner is not None
                 else None
             )
+            if reference is None and include_live_permissions and source is not None:
+                reference = self.restore_saved_full_permission(session_key, source)
             retiring = False
             if source is not None and self.permission_owner is not None:
                 projection = self.permission_owner.projection(
@@ -1775,7 +1871,12 @@ class WebUIWorkspaceController:
         )
 
     def persist_scope(
-        self, chat_id: str, scope: WorkspaceScope, *, create_if_absent: bool = True
+        self,
+        chat_id: str,
+        scope: WorkspaceScope,
+        *,
+        create_if_absent: bool = True,
+        permission_mode_record: PersistedSessionPermissionMode | None = None,
     ) -> None:
         """Persist after accepted message dispatch; staging may update existing state only."""
         session_key = webui_session_key(chat_id)
@@ -1788,14 +1889,25 @@ class WebUIWorkspaceController:
                 metadata is None
                 or metadata.get("webui") is not True
                 or metadata.get(WORKSPACE_SCOPE_METADATA_KEY) != scope_meta
+                or (
+                    permission_mode_record is not None
+                    and metadata.get(SESSION_PERMISSION_MODE_METADATA_KEY)
+                    != permission_mode_record
+                )
             )
             binding = external_binding(metadata)
             if binding is not None and binding.locked_workspace not in (None, str(scope.project_path)):
                 raise WorkspaceScopeError("harness_workspace_locked", status=409)
             if needs_upsert:
+                updates: dict[str, Any] = {
+                    "webui": True,
+                    WORKSPACE_SCOPE_METADATA_KEY: scope_meta,
+                }
+                if permission_mode_record is not None:
+                    updates[SESSION_PERMISSION_MODE_METADATA_KEY] = permission_mode_record
                 self._sessions.upsert_session_metadata(
                     session_key,
-                    {"webui": True, WORKSPACE_SCOPE_METADATA_KEY: scope_meta},
+                    updates,
                     create_if_absent=create_if_absent,
                 )
             if metadata is None or metadata.get("next_turn_preferences") is not None:

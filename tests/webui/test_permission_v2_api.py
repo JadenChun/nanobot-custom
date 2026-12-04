@@ -2571,3 +2571,214 @@ def test_steer_upgrades_active_run_permission_when_user_switched_to_full(
             reset_workspace_scope(token)
     finally:
         clear_websocket_turn_if_current("steer-full-upgrade", turn_owner)
+
+
+def test_saved_full_permission_mode_persists_across_restart_and_clears_on_restricted(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from kohaku.agent.tools import native_process
+    from kohaku.security.desktop_permissions import (
+        SESSION_PERMISSION_MODE_METADATA_KEY,
+        persisted_permission_mode_from_metadata,
+    )
+
+    home = tmp_path / "agent"
+    project_a = tmp_path / "project-a"
+    project_b = tmp_path / "project-b"
+    instance = tmp_path / "instance"
+    sessions_root = tmp_path / "sessions"
+    for directory in (home, project_a, project_b):
+        directory.mkdir()
+    monkeypatch.setattr(native_process, "native_supervisor_available", lambda: True)
+
+    def _build_runtime(*, configured_exec_sandbox: bool = False):
+        manager = SessionManager(home, sessions_root=sessions_root)
+        grants = FolderGrantStore(
+            agent_home=home,
+            instance_root=instance,
+            path=instance / "webui" / "folder-grants.json",
+        )
+        controller = WebUIWorkspaceController(
+            session_manager=manager,
+            default_workspace=home,
+            default_restrict_to_workspace=True,
+            grant_store=grants,
+            configured_exec_sandbox=configured_exec_sandbox,
+            native_supervisor_available=True,
+        )
+        return manager, controller
+
+    manager1, controller1 = _build_runtime()
+    key = "websocket:saved-full"
+    scope = default_workspace_scope(project_a, True)
+    session = Session(key, metadata={"webui": True, "workspace_scope": scope.metadata()})
+    manager1._jsonl_store.save(session)
+    manager1._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    owner1 = manager1.desktop_permissions
+    source = controller1._source_binding(key)
+    assert source is not None
+    initial = controller1._permission_projection(
+        key, source, can_enable_full=True, unavailable_reason=None,
+    )
+
+    enabled = controller1.set_permission_mode({
+        "chat_id": "saved-full",
+        "mode": "full",
+        "expected_runtime_id": owner1.runtime_id,
+        "expected_permission_revision": initial["revision"],
+    }, local_ui=True)
+    assert "error" not in enabled
+    assert enabled["workspace_permissions"]["mode"] == "full"
+    saved_meta = manager1.read_session_metadata(key)
+    assert saved_meta is not None
+    assert persisted_permission_mode_from_metadata(
+        saved_meta["metadata"], expected_source=source,
+    ) == "full"
+
+    # Restart runtime (new SessionManager + DesktopPermissionOwner + controller).
+    manager2, controller2 = _build_runtime()
+    owner2 = manager2.desktop_permissions
+    assert owner2.runtime_id != owner1.runtime_id
+    source2 = controller2._source_binding(key)
+    assert source2 == source
+
+    projected = controller2._permission_projection(
+        key, source2, can_enable_full=True, unavailable_reason=None,
+    )
+    assert projected["mode"] == "full"
+    assert projected["state"] == "active"
+    assert controller2.scope_for_session_key(key).access_mode == "full"
+    assert controller2.ingress_full_reference("saved-full", local_ui=True) is not None
+    # Remote devices still require explicit remote consent after restart.
+    assert controller2.ingress_full_reference(
+        "saved-full", local_ui=False, installation_id="install-phone",
+    ) is None
+
+    # Changing working folder while in restored Full mode preserves Full across another restart.
+    moved_scope = controller2._scope_for_mode(project_b, "full")
+    controller2.persist_scope("saved-full", moved_scope, create_if_absent=False)
+    _manager3, controller3 = _build_runtime()
+    restored_after_move = controller3.scope_for_session_key(key)
+    assert restored_after_move.project_path == project_b.resolve()
+    assert restored_after_move.access_mode == "full"
+
+    # Configured exec sandbox prevents restoring Full after restart.
+    _manager_sb, controller_sb = _build_runtime(configured_exec_sandbox=True)
+    assert controller_sb.scope_for_session_key(key).access_mode == "restricted"
+    sb_proj = controller_sb._permission_projection(
+        key,
+        source2,
+        can_enable_full=False,
+        unavailable_reason="configured_sandbox",
+    )
+    assert sb_proj["mode"] == "restricted"
+    assert sb_proj["full_access_unavailable_reason"] == "configured_sandbox"
+
+    # Switching back to restricted clears saved Full across future restarts.
+    owner3 = _manager3.desktop_permissions
+    proj3 = controller3._permission_projection(
+        key, source2, can_enable_full=True, unavailable_reason=None,
+    )
+    disabled = controller3.set_permission_mode({
+        "chat_id": "saved-full",
+        "mode": "restricted",
+        "expected_runtime_id": owner3.runtime_id,
+        "expected_permission_revision": proj3["revision"],
+    }, local_ui=True)
+    assert "error" not in disabled
+    assert disabled["workspace_permissions"]["mode"] == "restricted"
+    meta_after_disable = _manager3.read_session_metadata(key)
+    assert meta_after_disable is not None
+    assert meta_after_disable["metadata"][SESSION_PERMISSION_MODE_METADATA_KEY]["mode"] == "restricted"
+
+    _manager4, controller4 = _build_runtime()
+    assert controller4.scope_for_session_key(key).access_mode == "restricted"
+    assert controller4.ingress_full_reference("saved-full", local_ui=True) is None
+    proj4 = controller4._permission_projection(
+        key, source2, can_enable_full=True, unavailable_reason=None,
+    )
+    assert proj4["mode"] == "restricted"
+    assert proj4["can_enable_full"] is True
+
+
+def test_saved_full_permission_does_not_carry_across_session_reset(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from kohaku.agent.tools import native_process
+
+    home = tmp_path / "agent"
+    project = tmp_path / "project"
+    instance = tmp_path / "instance"
+    sessions_root = tmp_path / "sessions"
+    home.mkdir()
+    project.mkdir()
+    monkeypatch.setattr(native_process, "native_supervisor_available", lambda: True)
+
+    manager = SessionManager(home, sessions_root=sessions_root)
+    key = "websocket:reset-full"
+    scope = default_workspace_scope(project, True)
+    session = Session(key, metadata={"webui": True, "workspace_scope": scope.metadata()})
+    manager._jsonl_store.save(session)
+    manager._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    grants = FolderGrantStore(
+        agent_home=home,
+        instance_root=instance,
+        path=instance / "webui" / "folder-grants.json",
+    )
+    controller = WebUIWorkspaceController(
+        session_manager=manager,
+        default_workspace=home,
+        default_restrict_to_workspace=True,
+        grant_store=grants,
+        native_supervisor_available=True,
+    )
+    owner = manager.desktop_permissions
+    source = controller._source_binding(key)
+    assert source is not None
+    initial = controller._permission_projection(
+        key, source, can_enable_full=True, unavailable_reason=None,
+    )
+    enabled = controller.set_permission_mode({
+        "chat_id": "reset-full",
+        "mode": "full",
+        "expected_runtime_id": owner.runtime_id,
+        "expected_permission_revision": initial["revision"],
+    }, local_ui=True)
+    assert "error" not in enabled
+
+    # Resetting the session increments generation and invalidates the saved Full binding.
+    assert manager.reset_session(key) is not None
+    manager2 = SessionManager(home, sessions_root=sessions_root)
+    grants2 = FolderGrantStore(
+        agent_home=home,
+        instance_root=instance,
+        path=instance / "webui" / "folder-grants.json",
+    )
+    controller2 = WebUIWorkspaceController(
+        session_manager=manager2,
+        default_workspace=home,
+        default_restrict_to_workspace=True,
+        grant_store=grants2,
+        native_supervisor_available=True,
+    )
+    new_source = controller2._source_binding(key)
+    assert new_source is not None
+    assert new_source["generation"] == source["generation"] + 1
+    assert controller2.scope_for_session_key(key).access_mode == "restricted"
+    assert controller2.ingress_full_reference("reset-full", local_ui=True) is None
+    proj = controller2._permission_projection(
+        key, new_source, can_enable_full=True, unavailable_reason=None,
+    )
+    assert proj["mode"] == "restricted"

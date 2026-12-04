@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Literal, NoReturn, NotRequired, TypedDict, cast
@@ -44,6 +45,53 @@ class PermissionSourceBinding(TypedDict):
     store_identity: str
     incarnation: str
     generation: int
+
+
+# Session.metadata is public SDK data, so internal selectors use a reserved namespace.
+SESSION_PERMISSION_MODE_METADATA_KEY = "_nanobot_permission_mode"
+
+
+class PersistedSessionPermissionMode(TypedDict):
+    mode: PermissionMode
+    source_binding: PermissionSourceBinding
+
+
+def build_persisted_permission_mode(
+    mode: PermissionMode,
+    source_binding: PermissionSourceBinding,
+) -> PersistedSessionPermissionMode:
+    """Create a source-bound persisted session permission record."""
+    if mode not in {"restricted", "full"}:
+        raise ValueError("invalid permission mode")
+    return {
+        "mode": mode,
+        "source_binding": validate_source_binding(dict(source_binding)),
+    }
+
+
+def persisted_permission_mode_from_metadata(
+    metadata: object,
+    *,
+    expected_source: PermissionSourceBinding,
+) -> PermissionMode | None:
+    """Return a validated persisted session permission mode bound to ``expected_source``."""
+    if not isinstance(metadata, Mapping):
+        return None
+    raw = cast(Mapping[object, object], metadata).get(SESSION_PERMISSION_MODE_METADATA_KEY)
+    if not isinstance(raw, Mapping):
+        return None
+    typed = cast(Mapping[object, object], raw)
+    mode = typed.get("mode")
+    if mode not in {"restricted", "full"}:
+        return None
+    try:
+        binding = validate_source_binding(typed.get("source_binding"))
+        expected = validate_source_binding(dict(expected_source))
+    except ValueError:
+        return None
+    if binding != expected:
+        return None
+    return cast(PermissionMode, mode)
 
 
 def is_temporary_source_binding(binding: PermissionSourceBinding) -> bool:
@@ -239,6 +287,7 @@ class DesktopPermissionOwner:
         self._task_child_holds: dict[_TaskIdentity, int] = {}
         self._full: dict[_SourceIdentity, WorkspaceFullAccessReference] = {}
         self._full_retirements: dict[_SourceIdentity, _Retirement] = {}
+        self._explicitly_disabled_full: set[_SourceIdentity] = set()
         self._remote_full_consents: dict[tuple[str, _SourceIdentity], bool] = {}
         self._full_confirmations: dict[tuple[str, _SourceIdentity], tuple[str, float]] = {}
         self._native_stdin_closers: dict[object, dict[object, Callable[[], bool]]] = {}
@@ -604,6 +653,71 @@ class DesktopPermissionOwner:
                 epoch=epoch,
                 _token=_TOKEN,
             )
+            self._explicitly_disabled_full.discard(source)
+            self._full[source] = reference
+            self._changed()
+            return reference
+
+    def restore_full(
+        self,
+        *,
+        session_key: str,
+        source_binding: PermissionSourceBinding,
+        persistent: bool,
+        configured_sandbox: bool,
+        supervisor_available: bool,
+        stores_healthy: bool,
+        process_counts: Callable[[], tuple[int, int]] | None = None,
+    ) -> WorkspaceFullAccessReference | None:
+        """Rehydrate a persisted session Full mode for this runtime when safe.
+
+        Returns the live reference if already active or cleanly restored, or
+        ``None`` whenever safety preconditions, retirement, or restart residuals
+        prevent restoration.
+        """
+        try:
+            source = _source_identity(session_key, source_binding)
+        except (TypeError, ValueError):
+            return None
+        if (
+            not persistent
+            or source.lifetime != "canonical"
+            or configured_sandbox
+            or not supervisor_available
+            or not stores_healthy
+        ):
+            return None
+        with self._lock:
+            current = self._full.get(source)
+            if current is not None:
+                return current
+            if source in self._explicitly_disabled_full:
+                return None
+            if (
+                source in self._full_retirements
+                or self._full_residual_counts.get(source, (0, 0)) != (0, 0)
+                or self._task_source_residual_counts.get(source, (0, 0)) != (0, 0)
+            ):
+                return None
+            if process_counts is not None:
+                try:
+                    active_processes, unknown_processes = process_counts()
+                except Exception:
+                    active_processes, unknown_processes = 0, 1
+                counts = (_count(active_processes), _count(unknown_processes))
+                if counts != (0, 0):
+                    old = self._full_residual_counts.get(source, (0, 0))
+                    if old != counts:
+                        self._full_residual_counts[source] = counts
+                        self._changed()
+                    return None
+            epoch = self._next_epoch()
+            reference = WorkspaceFullAccessReference(
+                session_key=source.session_key,
+                source_binding=_binding_from_source(source),
+                epoch=epoch,
+                _token=_TOKEN,
+            )
             self._full[source] = reference
             self._changed()
             return reference
@@ -804,6 +918,7 @@ class DesktopPermissionOwner:
         active_processes = _count(active_processes)
         unknown_processes = _count(unknown_processes)
         with self._lock:
+            self._explicitly_disabled_full.add(source)
             reference = self._full.get(source)
             retirement = self._full_retirements.get(source)
             if reference is None and retirement is None and process_counts is None:
@@ -1365,6 +1480,7 @@ class DesktopPermissionOwner:
             self._full_confirmations.clear()
             self._full.clear()
             self._full_retirements.clear()
+            self._explicitly_disabled_full.clear()
             self._full_residual_counts.clear()
             self._task_residual_counts.clear()
             self._changed()
@@ -1689,12 +1805,16 @@ def _count(value: int) -> int:
 
 __all__ = [
     "attach_full_permission_to_message",
+    "build_persisted_permission_mode",
     "copy_full_permission_message_reference",
     "DesktopPermissionOwner",
     "full_permission_from_message",
     "PermissionFullUnavailableReason",
     "PermissionRetirementReason",
     "PermissionSourceBinding",
+    "PersistedSessionPermissionMode",
+    "persisted_permission_mode_from_metadata",
+    "SESSION_PERMISSION_MODE_METADATA_KEY",
     "TaskAccessFolder",
     "TaskAccessState",
     "WorkspaceFullAccessReference",

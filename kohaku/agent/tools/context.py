@@ -47,6 +47,7 @@ class RequestContext:
     attributes: dict[str, Any] = field(default_factory=dict)
     workspace_scope: WorkspaceScope | None = None
     persistent_session: bool = True
+    managed_webui_origin: bool = False
     source_state: SourceState | None = None
     media_root: Path | None = None
 

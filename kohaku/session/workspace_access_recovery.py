@@ -638,7 +638,12 @@ class WorkspaceAccessRecoveryOwner:
             key, checked_chat, snapshot, record, projected_scope=scope,
         )
         permissions = self._workspace_permissions_for_source(
-            key, owner, source, record, controls_available=controls_available,
+            key,
+            owner,
+            source,
+            record,
+            controls_available=controls_available,
+            metadata=cast(Mapping[object, object], snapshot.header["metadata"]),
         )
         reference = self._full_preview_reference(owner, key, source)
         if reference is None:
@@ -679,7 +684,12 @@ class WorkspaceAccessRecoveryOwner:
             raise WorkspaceAccessActionError(503, "permission_state_unavailable") from None
 
         return self._workspace_permissions_for_source(
-            key, owner, source, record, controls_available=controls_available,
+            key,
+            owner,
+            source,
+            record,
+            controls_available=controls_available,
+            metadata=cast(Mapping[object, object], header["metadata"]),
         )
 
     def _workspace_permissions_for_source(
@@ -690,12 +700,14 @@ class WorkspaceAccessRecoveryOwner:
         record: WorkspaceAccessRecord | None,
         *,
         controls_available: bool,
+        metadata: Mapping[object, object] | None = None,
     ) -> Any:
         if record is not None and record["source_binding"] == source:
             return self._permission_projection(
                 key,
                 record,
                 controls_available=controls_available,
+                metadata=metadata,
             )
 
         grant_store = self.workspaces.grant_store
@@ -727,6 +739,7 @@ class WorkspaceAccessRecoveryOwner:
             source,
             can_enable_full=controls_available and unavailable_reason is None,
             unavailable_reason=unavailable_reason,
+            metadata=metadata,
         )
 
     def preview_permission_context(
@@ -745,6 +758,11 @@ class WorkspaceAccessRecoveryOwner:
         except Exception:
             raise WorkspaceAccessActionError(503, "permission_state_unavailable") from None
 
+        self.workspaces.restore_saved_full_permission(
+            key,
+            source,
+            metadata=cast(Mapping[object, object], snapshot.header["metadata"]),
+        )
         full = self._full_preview_reference(owner, key, source)
         if full is not None:
             return owner, full
@@ -989,6 +1007,7 @@ class WorkspaceAccessRecoveryOwner:
         record: WorkspaceAccessRecord,
         *,
         controls_available: bool = True,
+        metadata: Mapping[object, object] | None = None,
     ) -> Any:
         owner = self.workspaces.permission_owner
         if owner is None:
@@ -1046,6 +1065,11 @@ class WorkspaceAccessRecoveryOwner:
                 active_processes=0,
                 unknown_processes=1,
             )
+        self.workspaces.restore_saved_full_permission(
+            key,
+            record["source_binding"],
+            metadata=metadata,
+        )
         return owner.projection(
             session_key=key,
             source_binding=record["source_binding"],

@@ -197,6 +197,7 @@ from kohaku.runtime_context import (
     wrap_runtime_context_lines,
 )
 from kohaku.security.desktop_permissions import (
+    SESSION_PERMISSION_MODE_METADATA_KEY,
     PermissionRetirementReason,
     PermissionSourceBinding,
     copy_full_permission_message_reference,
@@ -676,6 +677,8 @@ class _TurnExecutionOptions:
     internal_max_iterations: int | None = None
     internal_max_continuations: int = 0
     external_child: ChildTurnRequest | None = None
+    managed_webui_origin: bool = False
+    persistent_root_session: bool | None = None
     # Display-only copy of a suppressed turn's live output (delegated children).
     live_events: EventSink | None = field(default=None, repr=False)
     approval_authority_check: Callable[[RunTurnContext], bool] | None = field(
@@ -1707,7 +1710,14 @@ class AgentLoop:
             ):
                 raise RuntimeError("The Claude Code child has no current execution authority.")
             child_workspace_scope = build_workspace_scope(
-                Path(project), "restricted", source_channel="system",
+                Path(project),
+                "restricted",
+                source_channel="websocket" if request.managed_webui_origin else "system",
+                selection_source=(
+                    request.workspace_selection_source
+                    if request.managed_webui_origin
+                    else "tool"
+                ),
             )
         initial_record = followup_records[0] if followup_records else None
         assignment = initial_record.content if initial_record is not None else request.assignment
@@ -1805,6 +1815,8 @@ class AgentLoop:
                     internal_max_iterations=request.max_iterations,
                     internal_max_continuations=request.max_continuations,
                     external_child=request if child_workspace_scope is not None else None,
+                    managed_webui_origin=request.managed_webui_origin,
+                    persistent_root_session=request.persistent_root_session,
                     live_events=self._delegated_child_live_events(request),
                     approval_authority_check=approval_authority_check,
                     on_approval_consumed=on_approval_consumed,
@@ -1899,7 +1911,10 @@ class AgentLoop:
         try:
             target = workspace / path
             policy.validate_path(
-                target, "write" if name in {"Write", "Edit", "NotebookEdit"} else "read",
+                target,
+                "write" if name in {"Write", "Edit", "NotebookEdit"} else "read",
+                permission_owner=self.sessions.desktop_permissions,
+                permission_reference=child.workspace_task_reference,
             )
         except (OSError, ValueError):
             return False
@@ -2838,6 +2853,12 @@ class AgentLoop:
             if ctx.run_context is not None and ctx.run_context.execution_owner is not None
             else (route_source if isinstance(route_source, SourceState) else None)
         )
+        managed_webui_origin = bool(
+            ctx.run_context is not None and ctx.run_context.managed_webui_origin
+        )
+        persistent_session = ctx.session.policy.persist and not ctx.ephemeral
+        if ctx.run_context is not None and ctx.run_context.persistent_root_session is not None:
+            persistent_session = persistent_session and ctx.run_context.persistent_root_session
         return RequestContext(
             channel=ctx.delivery.route.channel,
             chat_id=ctx.delivery.route.chat_id,
@@ -2851,7 +2872,8 @@ class AgentLoop:
             turn_id=ctx.turn_id,
             workspace=scope.project_path,
             workspace_scope=scope,
-            persistent_session=ctx.session.policy.persist and not ctx.ephemeral,
+            persistent_session=persistent_session,
+            managed_webui_origin=managed_webui_origin,
             source_state=source_state,
             media_root=self.media_root,
         )
@@ -6709,6 +6731,8 @@ class AgentLoop:
             context.internal_max_iterations = options.internal_max_iterations
             context.internal_max_continuations = options.internal_max_continuations
             context.external_child = options.external_child
+            context.managed_webui_origin = options.managed_webui_origin
+            context.persistent_root_session = options.persistent_root_session
             context.request_boundary_validator = options.request_boundary_validator
             context.followup_boundary_validator = options.followup_boundary_validator
             context.followup_request_acknowledged = acknowledge_followup_request
@@ -8220,6 +8244,7 @@ class AgentLoop:
                        if key not in ctx.source_metadata_base or value != ctx.source_metadata_base[key]}
             guarded_keys = (
                 WORKSPACE_SCOPE_METADATA_KEY,
+                SESSION_PERMISSION_MODE_METADATA_KEY,
                 SESSION_MODEL_PRESET_METADATA_KEY,
                 SESSION_REASONING_EFFORT_METADATA_KEY,
             )

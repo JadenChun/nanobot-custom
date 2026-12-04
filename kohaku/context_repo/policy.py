@@ -116,7 +116,9 @@ class ResourceAccessPolicy:
             from kohaku.agent.tools.context import current_request_context
 
             request = current_request_context()
-            if request is not None and request.channel == "websocket":
+            if request is not None and (
+                request.channel == "websocket" or request.managed_webui_origin
+            ):
                 return True
             return self._current_task_reference() is not None
         return self.folder_grants.is_managed or self._current_task_reference() is not None
@@ -197,7 +199,7 @@ class ResourceAccessPolicy:
         request = current_request_context()
         return bool(
             request
-            and request.channel == "websocket"
+            and (request.channel == "websocket" or request.managed_webui_origin)
             and request.persistent_session
         )
 

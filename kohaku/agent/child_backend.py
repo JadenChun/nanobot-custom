@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from kohaku.agent.child_sessions import BackgroundDeliveryIntent, ChildAdmission
 from kohaku.agent.hook import AgentHook
@@ -95,6 +95,9 @@ class ChildTurnRequest:
     external_authority: Callable[[], bool] | None = None
     external_tool_is_current: Callable[[str], bool] | None = None
     prior_external_session_id: str | None = None
+    managed_webui_origin: bool = False
+    persistent_root_session: bool = True
+    workspace_selection_source: Literal["user", "tool"] = "tool"
 
 
 @dataclass(frozen=True, slots=True)

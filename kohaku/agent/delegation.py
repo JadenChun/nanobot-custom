@@ -103,7 +103,7 @@ from kohaku.harness.claude_sdk import claude_sdk_available
 from kohaku.harness.runner import CLAUDE_TOOL_NAMES
 from kohaku.providers.base import LLMProvider, ToolCallRequest
 from kohaku.security.folder_grants import FolderGrantView
-from kohaku.security.workspace_access import current_tool_workspace
+from kohaku.security.workspace_access import current_tool_workspace, current_workspace_scope
 from kohaku.session.execution_owner import (
     ExecutionBusyError,
     ExecutionOwnershipError,
@@ -1502,6 +1502,34 @@ class ForegroundAgentManager:
         access = current_tool_workspace(self.workspace, restrict_to_workspace=self.restrict_to_workspace)
         return (access.project_path or self.workspace).resolve(strict=True)
 
+    @staticmethod
+    def _child_workspace_provenance(
+        root_key: str,
+        workspace: Path | None,
+    ) -> tuple[bool, bool, Literal["user", "tool"]]:
+        """Capture whether this child inherits a persistent WebUI root's Sandbox policy."""
+        req = current_request_context()
+        is_webui = bool(
+            (req is not None and (req.channel == "websocket" or req.managed_webui_origin))
+            or root_key.startswith("websocket:")
+        )
+        persistent_root = req.persistent_session if req is not None else True
+        scope = current_workspace_scope()
+        selection_source: Literal["user", "tool"] = (
+            "user"
+            if (
+                is_webui
+                and persistent_root
+                and workspace is not None
+                and scope is not None
+                and scope.source_channel == "websocket"
+                and scope.selection_source == "user"
+                and scope.project_path.resolve(strict=False) == workspace.resolve(strict=False)
+            )
+            else "tool"
+        )
+        return is_webui, persistent_root, selection_source
+
     def _claude_fork_id(
         self, tree: DelegationTree, child_id: str, parent: SourceState, workspace: Path,
     ) -> str | None:
@@ -1955,6 +1983,9 @@ class ForegroundAgentManager:
             def claude_authority() -> bool:
                 return self._claude_authority_is_current(admission, run_id, child_authority_bindings)
 
+            managed_webui_origin, persistent_root_session, workspace_selection_source = (
+                self._child_workspace_provenance(admission.root_key, claude_workspace)
+            )
             turn_request = ChildTurnRequest(
                 admission=admission,
                 run_id=run_id,
@@ -1979,6 +2010,9 @@ class ForegroundAgentManager:
                 ) if external_policy is not None else None,
                 external_authority=claude_authority if claude_workspace is not None else None,
                 prior_external_session_id=prior_external_session_id,
+                managed_webui_origin=managed_webui_origin,
+                persistent_root_session=persistent_root_session,
+                workspace_selection_source=workspace_selection_source,
                 request_boundary_validator=lambda child_id=admission.child_id, active_run=run_id: (
                     self._child_request_is_current(child_id, active_run)
                 ),
@@ -3532,6 +3566,14 @@ capability boundary and report the work that the follow-up changes."""
             else {"planner": 12, "reviewer": 15, "explorer": 12, "crawler": self.crawler_max_iterations,
                   "worker": 30}.get(role, 12)
         )
+        followup_workspace = (
+            Path(raw_ws)
+            if isinstance(raw_ws := child.policy_facts.get("workspace"), str)
+            else None
+        )
+        managed_webui_origin, persistent_root_session, workspace_selection_source = (
+            self._child_workspace_provenance(child.root_key, followup_workspace)
+        )
         request = ChildTurnRequest(
             admission=child,
             run_id=run_id,
@@ -3567,6 +3609,9 @@ capability boundary and report the work that the follow-up changes."""
             external_authority=(
                 lambda: self._claude_authority_is_current(child, run_id, child_bindings)
             ) if child.harness == "claude_sdk" else None,
+            managed_webui_origin=managed_webui_origin,
+            persistent_root_session=persistent_root_session,
+            workspace_selection_source=workspace_selection_source,
         )
         backend = self._child_backends.resolve(child.profile, child.harness)
 

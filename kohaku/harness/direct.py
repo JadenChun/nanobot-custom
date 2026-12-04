@@ -252,10 +252,17 @@ async def run_direct_turn(
             if child is None and policy.write_scope is None
             else ()
         )
-        turn_contextvars = contextvars.copy_context() if bridged_tools else None
+        turn_contextvars = contextvars.copy_context()
+
+        def _turn_is_authorized() -> bool:
+            return turn_contextvars.run(is_authorized)
+
+        def _turn_authorize_tool(name: str, arguments: dict[str, object]) -> bool:
+            assert authorize_tool is not None
+            return turn_contextvars.run(authorize_tool, name, arguments)
 
         async def _execute_bridged_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
-            assert tools is not None and turn_contextvars is not None
+            assert tools is not None
             raw = await asyncio.create_task(
                 tools.execute(name, arguments, context=context),
                 context=turn_contextvars.copy(),
@@ -264,12 +271,12 @@ async def run_direct_turn(
 
         outcome = await runner.run(ExternalTurnRequest(
             context.session_key, writer.run_id, binding, workspace, prompt, runtime, hook, writer,
-            is_authorized, policy=policy, usage_source=usage_source,
+            _turn_is_authorized, policy=policy, usage_source=usage_source,
             on_approval=approval_requested if approvals is not NO_EVENTS else None,
             events=events, private_roots=private_roots,
             max_turns=child.max_iterations if child is not None else None,
             max_continuations=child.max_continuations if child is not None else 0,
-            authorize_tool=authorize_tool,
+            authorize_tool=_turn_authorize_tool if authorize_tool is not None else None,
             approval_session_key=child.admission.root_key if child is not None else None,
             prior_external_session_id=child.prior_external_session_id if child is not None else None,
             on_approval_closed=approval_closed, retain_process=False, drain_steer=drain_steer,

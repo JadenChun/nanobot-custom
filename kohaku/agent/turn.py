@@ -587,6 +587,8 @@ class TurnContext:
     internal_max_iterations: int | None = field(default=None, repr=False)
     internal_max_continuations: int = field(default=0, repr=False)
     external_child: ChildTurnRequest | None = field(default=None, repr=False)
+    managed_webui_origin: bool = False
+    persistent_root_session: bool | None = None
     active_tool_bindings: CapturedToolBindings | None = field(default=None, repr=False)
     _active_tool_intent_binding_var: contextvars.ContextVar[
         SourceToolIntentBinding | None

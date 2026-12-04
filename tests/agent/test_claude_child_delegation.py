@@ -198,3 +198,90 @@ async def test_context_carryover_refuses_stale_authority_before_launch(role_gate
     }, workspace=alternate if mismatch == "workspace" else None)
     assert "Choose a completed Claude Code child from this chat and working folder." in report
     assert len(sdk.clients) == calls and _saved_children(loop) == before
+
+
+async def test_claude_child_succeeds_in_external_webui_working_folder_with_restrict_to_workspace(
+    engine_config, sdk_boundary, monkeypatch, tmp_path,
+):
+    engine_config.tools.restrict_to_workspace = True
+    instance_root = tmp_path / "instance"
+    instance_root.mkdir()
+    config_path = instance_root / "config.json"
+    config_path.write_text("{}")
+    engine_config.bind_source_path(config_path)
+    external_project = tmp_path / "external-project"
+    external_project.mkdir()
+    (external_project / "README.md").write_text("hello external project\n")
+    provider = ScriptedProvider([])
+    loop = AgentLoop.from_config(
+        engine_config,
+        tool_registry=ToolRegistry(),
+        provider=provider,
+    )
+    assert loop._fork_dependencies.resource_policy.folder_grants is not None
+    assert loop._fork_dependencies.resource_policy.managed_webui_only is True
+    await loop.external_harness.shutdown()
+    backend, _ = sdk_boundary
+    loop.external_harness = ExternalHarnessRunner(backend)
+    monkeypatch.setattr("kohaku.agent.delegation.claude_sdk_available", lambda: True)
+    upgrade(loop, PARENT)
+
+    async def script(options):
+        assert options.cwd == external_project.resolve()
+        if "Write" in options.tools:
+            write_args = {"file_path": "out.txt", "content": "updated"}
+            assert (await check_tool(options, "Write", write_args))["permissionDecision"] == "allow"
+            (external_project / "out.txt").write_text("updated")
+            yield sdk.ResultMessage(
+                session_id="ext-worker", is_error=False, terminal_reason=None, result="Worker done.",
+            )
+            return
+        read_args = {"file_path": "README.md"}
+        assert (await check_tool(options, "Read", read_args))["permissionDecision"] == "allow"
+        # Private runtime paths must remain blocked inside the child turn.
+        private_args = {"file_path": str(instance_root / "config.json")}
+        assert (await check_tool(options, "Read", private_args))["permissionDecision"] == "deny"
+        yield sdk.ResultMessage(
+            session_id="ext-explore", is_error=False, terminal_reason=None, result=EXPLORE,
+        )
+
+    sdk.script = script
+    try:
+        for tool_name, tool_args in (
+            ("explore", {"task": "Inspect the external project.", "harness": "claude_sdk"}),
+            (
+                "delegate_task",
+                {
+                    "contract": "Write out.txt in the external project.",
+                    "harness": "claude_sdk",
+                    "write_scope": ["out.txt"],
+                },
+            ),
+        ):
+            call = f"ext-call-{tool_name}"
+            provider.responses.append(_tool_call(tool_name, tool_args, call))
+            provider.responses.append(LLMResponse(content="Done."))
+            result = await loop.execute_turn(TurnRequest(
+                content="Work on the external project.",
+                session_key=PARENT,
+                route=DeliveryTarget(channel="websocket", chat_id=PARENT.split(":")[1]),
+                metadata={
+                    "workspace_scope": {
+                        "project_path": str(external_project),
+                        "access_mode": "restricted",
+                    },
+                },
+            ))
+            assert result.error is None, result.error
+            source = loop.sessions.source_backend(PARENT).source.load_source_snapshot(PARENT)
+            tool_result = next(row for row in source.events if row.get("tool_call_id") == call)
+            assert "no longer has working folder access" not in str(tool_result["content"])
+
+        saved = _saved_children(loop)
+        assert len(saved) == 2
+        for item in saved.values():
+            child = item["delegation_child"]
+            assert child["state"] == "completed", (child["state"], child.get("result_summary"))
+        assert (external_project / "out.txt").read_text() == "updated"
+    finally:
+        await loop.aclose()
