@@ -161,6 +161,30 @@ class DelegatedChildEvent(AgentEvent):
     spawn_call_id: str | None = None
 
 
+DelegatedChildStreamKind = Literal[
+    "delta", "stream_end", "reasoning_delta", "reasoning_end", "progress",
+]
+
+
+@dataclass(frozen=True)
+class DelegatedChildStreamEvent(AgentEvent):
+    """Live, display-only output of a running child, relayed to its root chat.
+
+    The child's own channel output stays suppressed; this copy lets the root
+    chat's read-only child view stream the run. Nothing here is persisted: the
+    child's canonical history remains the record.
+    """
+
+    child_session_key: str = ""
+    child_id: str = ""
+    child_run_id: str | None = None
+    kind: DelegatedChildStreamKind = "progress"
+    content: str = ""
+    tool_hint: bool = False
+    tool_events: list[dict[str, Any]] | None = None
+    file_edit_events: list[dict[str, Any]] | None = None
+
+
 @dataclass(frozen=True)
 class ExternalApprovalEvent(AgentEvent):
     approval_id: str

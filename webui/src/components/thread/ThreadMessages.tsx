@@ -19,6 +19,8 @@ interface ThreadMessagesProps {
   temporary?: boolean;
   /** When true, agent turn still in flight — keeps activity timeline expanded. */
   isStreaming?: boolean;
+  /** Keep settled activity timelines unfolded until the user folds them. */
+  expandActivity?: boolean;
   /** Reveal the latest ordinary assistant body after a conversation handoff. */
   revealLatestHistoryMessage?: boolean;
   activeTurnId?: string | null;
@@ -82,6 +84,7 @@ export const ThreadMessages = memo(function ThreadMessages({
   messages,
   temporary = false,
   isStreaming = false,
+  expandActivity = false,
   revealLatestHistoryMessage = false,
   activeTurnId = null,
   runStartedAt = null,
@@ -382,6 +385,7 @@ export const ThreadMessages = memo(function ThreadMessages({
         onOpenChildHistory={onOpenChildHistory}
         delegatedStatusAvailable={delegatedStatusAvailable}
         childJump={index === childJumpIndex ? childJump : null}
+        expandActivity={expandActivity}
       />
     );
   };
@@ -482,6 +486,7 @@ interface ThreadDisplayUnitProps {
   onOpenChildHistory?: (child: DelegatedChildReference, trigger: HTMLButtonElement) => void;
   delegatedStatusAvailable: boolean;
   childJump: { childId: string } | null;
+  expandActivity: boolean;
 }
 
 const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
@@ -511,6 +516,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   onOpenChildHistory,
   delegatedStatusAvailable,
   childJump,
+  expandActivity,
 }: ThreadDisplayUnitProps) {
   const onForkFromHere = useCallback(() => {
     if (forkIndex !== undefined) onForkFromMessage?.(forkIndex);
@@ -544,6 +550,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             onOpenChildHistory={onOpenChildHistory}
             delegatedStatusAvailable={delegatedStatusAvailable}
             childJump={childJump}
+            defaultExpanded={expandActivity}
           />
         ) : (
           <MessageBubble
@@ -598,6 +605,7 @@ function threadDisplayUnitPropsEqual(
     && previous.onOpenChildHistory === next.onOpenChildHistory
     && previous.delegatedStatusAvailable === next.delegatedStatusAvailable
     && previous.childJump === next.childJump
+    && previous.expandActivity === next.expandActivity
     && previous.onForkFromMessage === next.onForkFromMessage
   );
 }

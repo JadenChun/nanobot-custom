@@ -85,6 +85,43 @@ afterEach(() => {
 });
 
 describe("KohakuClient", () => {
+  it("hands delegated child output to its viewers only, never to the parent chat", () => {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+    const parent = vi.fn();
+    const viewer = vi.fn();
+    const other = vi.fn();
+    client.onChat("parent-chat", parent);
+    const stop = client.onDelegatedChildStream("delegated:child", viewer);
+    client.onDelegatedChildStream("delegated:other", other);
+    parent.mockClear();
+
+    const frame = {
+      event: "delegated_child_stream",
+      chat_id: "parent-chat",
+      child_session_key: "delegated:child",
+      child_id: "child",
+      child_run_id: "run",
+      kind: "delta",
+      text: "hi",
+    };
+    socket.fakeMessage(frame);
+    expect(viewer).toHaveBeenCalledWith(frame);
+    expect(other).not.toHaveBeenCalled();
+    expect(parent).not.toHaveBeenCalled();
+
+    stop();
+    socket.fakeMessage(frame);
+    expect(viewer).toHaveBeenCalledTimes(1);
+    expect(parent).not.toHaveBeenCalled();
+  });
+
   it("reconciles simultaneous client submissions to the gateway-owned turn", () => {
     const client = new KohakuClient({
       url: "ws://test",

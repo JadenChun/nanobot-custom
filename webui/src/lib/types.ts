@@ -1995,6 +1995,20 @@ export type InboundEvent =
       result_disposition?: string | null;
     }
   | {
+      /** Transient live output of a running delegated child, relayed on the
+       * parent's chat. Never persisted; the child's history is canonical. */
+      event: "delegated_child_stream";
+      chat_id: string;
+      child_session_key: string;
+      child_id: string;
+      child_run_id: string | null;
+      kind: "delta" | "stream_end" | "reasoning_delta" | "reasoning_end" | "progress";
+      text?: string;
+      tool_hint?: boolean;
+      tool_events?: ToolProgressEvent[];
+      file_edit_events?: UIFileEdit[];
+    }
+  | {
       event: "stop_target";
       chat_id: string;
       stop_target: StopExpectation | null;
@@ -2483,3 +2497,6 @@ export type Outbound =
        * generic websocket protocol for other clients. */
       webui?: true;
     };
+
+/** Live output of a running delegated child, relayed on its parent's chat. */
+export type DelegatedChildStreamFrame = Extract<InboundEvent, { event: "delegated_child_stream" }>;

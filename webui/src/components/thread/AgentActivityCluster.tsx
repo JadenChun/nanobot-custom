@@ -189,6 +189,8 @@ interface AgentActivityClusterProps {
   onOpenChildHistory?: OpenChildHistory;
   delegatedStatusAvailable?: boolean;
   childJump?: { childId: string } | null;
+  /** Start unfolded even after the turn settles (read-only child transcripts). */
+  defaultExpanded?: boolean;
 }
 
 /**
@@ -210,6 +212,7 @@ export function AgentActivityCluster({
   onOpenChildHistory,
   delegatedStatusAvailable = true,
   childJump = null,
+  defaultExpanded = false,
 }: AgentActivityClusterProps) {
   const { t } = useTranslation();
   const fileEditDisplayMode = useFileEditDisplayMode();
@@ -265,7 +268,12 @@ export function AgentActivityCluster({
   /** Keep the last visible activity available when the run stops. */
   const outerExpanded = userToggledOuter
     ? outerOpenLocal
-    : isTurnStreaming || hasLiveChild || stopped || completionHoldOpen || (wasTurnStreaming && !isTurnStreaming);
+    : defaultExpanded
+      || isTurnStreaming
+      || hasLiveChild
+      || stopped
+      || completionHoldOpen
+      || (wasTurnStreaming && !isTurnStreaming);
 
   const hasVisibleActivity = reasoningSteps > 0 || toolCalls > 0 || modelSegments > 0 || cliCount > 0 || mcpCount > 0 || fileCount > 0 || children.length > 0;
   const hasOnlyFileActivity = fileCount > 0 && activityMessages.every(messageHasOnlyFileActivity);

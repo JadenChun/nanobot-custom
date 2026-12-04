@@ -10,6 +10,7 @@ from kohaku.bus.events import CommittedUserInput, OutboundMessage
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
     DelegatedChildEvent,
+    DelegatedChildStreamEvent,
     ExternalApprovalEvent,
     GoalStateSyncEvent,
     GoalStatusEvent,
@@ -38,6 +39,7 @@ from kohaku.webui.outbound_wire import (
     WebUIWirePayload,
     WebUIWirePersistence,
     encode_delegated_child,
+    encode_delegated_child_stream,
     encode_external_approval,
     encode_run_state,
     encode_stop_target,
@@ -249,6 +251,15 @@ class WebUIOutboundProjector:
                 model_name=event.model,
                 model_preset=event.model_preset,
             )
+            return
+        if isinstance(event, DelegatedChildStreamEvent):
+            # Live child output is only useful to a viewer that is watching now.
+            if self._transport.webui_subscribers(msg.chat_id):
+                await self._transport.send_payload(
+                    msg.chat_id,
+                    cast(WebUIWirePayload, encode_delegated_child_stream(msg.chat_id, event)),
+                    persistence="transient",
+                )
             return
 
         conns = list(self._transport.webui_subscribers(msg.chat_id))

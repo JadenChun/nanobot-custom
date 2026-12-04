@@ -16,7 +16,13 @@ from kohaku.agent.tools.context import (
 )
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import DeliveryTarget, TurnRequest
-from kohaku.bus.outbound_events import DelegatedChildEvent
+from kohaku.bus.outbound_events import (
+    DelegatedChildEvent,
+    DelegatedChildStreamEvent,
+    ProgressEvent,
+    StreamDeltaEvent,
+    StreamEndEvent,
+)
 from kohaku.providers.base import LLMResponse, ToolCallRequest
 from kohaku.session.source_store import SourceState
 from tests.agent.test_migration_engine import ScriptedProvider
@@ -163,3 +169,65 @@ async def test_parent_publisher_projects_child_reference():
     assert event.owned_work is False
     assert event.pending_approval_id == "approval-a"
     assert event.blocked_run_id == "child-run-a"
+
+
+@pytest.mark.asyncio
+async def test_child_live_output_is_relayed_to_the_root_chat_only_as_display_frames():
+    admission = _make_admission()
+    loop = AgentLoop.__new__(AgentLoop)
+    loop.bus = SimpleNamespace(publish_event=AsyncMock())
+    request = SimpleNamespace(admission=admission, run_id="child-run-a")
+
+    token = bind_request_context(RequestContext(
+        channel="websocket",
+        chat_id="parent",
+        session_key="websocket:parent",
+    ))
+    try:
+        sink = loop._delegated_child_live_events(request)  # pyright: ignore[reportArgumentType]
+    finally:
+        reset_request_context(token)
+    assert sink is not None and sink.publish is not None
+    assert sink.accepts(StreamDeltaEvent) and sink.accepts(ProgressEvent)
+    assert not sink.accepts(DelegatedChildEvent)
+
+    await sink.publish(ProgressEvent(content="thinking", reasoning_delta=True))
+    await sink.publish(ProgressEvent(reasoning_end=True))
+    await sink.publish(StreamDeltaEvent(content="Hel"))
+    await sink.publish(StreamDeltaEvent(content=""))
+    await sink.publish(StreamEndEvent())
+    tool_event = {"phase": "start", "call_id": "c1", "name": "read_file"}
+    await sink.publish(ProgressEvent(content="Read a.ts", tool_hint=True, tool_events=[tool_event]))
+    await sink.publish(ProgressEvent(content="loose narration"))
+
+    calls = loop.bus.publish_event.await_args_list
+    frames = [call.args[0] for call in calls]
+    assert [frame.kind for frame in frames] == [
+        "reasoning_delta", "reasoning_end", "delta", "stream_end", "progress",
+    ]
+    assert all(isinstance(frame, DelegatedChildStreamEvent) for frame in frames)
+    assert all(call.kwargs == {"channel": "websocket", "chat_id": "parent"} for call in calls)
+    assert frames[0].content == "thinking"
+    assert frames[2].content == "Hel"
+    assert frames[4].tool_hint is True and frames[4].tool_events == [tool_event]
+    assert {frame.child_session_key for frame in frames} == {admission.session_key}
+    assert {frame.child_run_id for frame in frames} == {"child-run-a"}
+
+
+@pytest.mark.asyncio
+async def test_child_live_output_is_not_relayed_outside_the_webui():
+    loop = AgentLoop.__new__(AgentLoop)
+    loop.bus = SimpleNamespace(publish_event=AsyncMock())
+    request = SimpleNamespace(admission=_make_admission(), run_id="child-run-a")
+
+    token = bind_request_context(RequestContext(
+        channel="telegram",
+        chat_id="123",
+        session_key="telegram:123",
+    ))
+    try:
+        assert loop._delegated_child_live_events(request) is None  # pyright: ignore[reportArgumentType]
+    finally:
+        reset_request_context(token)
+    assert loop._delegated_child_live_events(request) is None  # pyright: ignore[reportArgumentType]
+

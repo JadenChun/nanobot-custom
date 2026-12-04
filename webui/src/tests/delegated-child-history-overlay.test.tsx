@@ -1,11 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DelegatedChildHistoryOverlay } from "@/components/thread/DelegatedChildHistoryOverlay";
+import {
+  DelegatedChildHistoryOverlay,
+  mergeLatestMessages,
+} from "@/components/thread/DelegatedChildHistoryOverlay";
 import type {
   DelegatedChildPayload,
+  DelegatedChildStreamFrame,
   DelegatedChildSummaryPayload,
   SourceOrigin,
+  UIMessage,
 } from "@/lib/types";
 
 const root: SourceOrigin = {
@@ -294,7 +299,7 @@ describe("DelegatedChildHistoryOverlay child history", () => {
     expect(screen.getByText(/Rules: do not change anything/)).toBeInTheDocument();
   });
 
-  it("shows the assignment once after the first page of history is loaded", async () => {
+  it("opens the transcript with the assignment once the first page of history is loaded", async () => {
     stubPages(
       historyPayload([toolRow(2, "grep", { pattern: "x" })], { assignment: ASSIGNMENT }, "older"),
       historyPayload(
@@ -309,7 +314,164 @@ describe("DelegatedChildHistoryOverlay child history", () => {
       screen.queryByRole("button", { name: "Load earlier activity" }),
     ).not.toBeInTheDocument());
     expect(screen.getAllByText(/Investigate the token contract\./)).toHaveLength(1);
-    expect(assignmentToggle()).toBeInTheDocument();
+    // The opening user message replaces the pinned stand-in, as in the main chat.
+    expect(screen.queryByRole("button", { name: /^Assignment/ })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-user-prompt-id="assignment"]')).toHaveTextContent(
+      "Rules: do not change anything.",
+    );
+  });
+
+  it("adds the assignment as the opening message when the history does not record it", async () => {
+    stubPages(historyPayload(
+      [toolRow(1, "read_file", { path: "a.ts" }), textRow("report", "assistant", "Report")],
+      { assignment: ASSIGNMENT },
+    ));
+    renderCanonical();
+
+    await screen.findByText("Report");
+    expect(screen.queryByRole("button", { name: /^Assignment/ })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-user-prompt-id="delegated-child-assignment"]'))
+      .toHaveTextContent("Investigate the token contract.");
+  });
+
+  it("keeps settled activity expanded by default", async () => {
+    stubPages(historyPayload(
+      [toolRow(1, "read_file", { path: "a.ts" }), textRow("report", "assistant", "Report")],
+      { assignment: ASSIGNMENT, duration_ms: 4_000 },
+    ));
+    renderCanonical();
+
+    const toggle = await screen.findByRole("button", { name: /^Worked for 4s$/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("streams a running child's output and reads history when a step ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = { ...canonicalChild, state: "active", outcome: null };
+      stubPages(
+        historyPayload([textRow("assignment", "user", ASSIGNMENT), toolRow(1, "grep", { pattern: "x" })]),
+        historyPayload([
+          textRow("assignment", "user", ASSIGNMENT),
+          toolRow(1, "grep", { pattern: "x" }),
+          textRow("looking", "assistant", "Looking at a.ts next."),
+        ]),
+        historyPayload([
+          textRow("assignment", "user", ASSIGNMENT),
+          toolRow(1, "grep", { pattern: "x" }),
+          textRow("looking", "assistant", "Looking at a.ts next."),
+          textRow("report", "assistant", "Final report"),
+        ]),
+      );
+      let emit: ((frame: DelegatedChildStreamFrame) => void) | null = null;
+      const subscribeLiveOutput = vi.fn((key: string, handler: (frame: DelegatedChildStreamFrame) => void) => {
+        expect(key).toBe(canonicalChild.child_session_key);
+        emit = handler;
+        return () => {
+          emit = null;
+        };
+      });
+      const frame = (kind: DelegatedChildStreamFrame["kind"], text?: string): DelegatedChildStreamFrame => ({
+        event: "delegated_child_stream",
+        chat_id: "parent",
+        child_session_key: canonicalChild.child_session_key,
+        child_id: canonicalChild.child_id,
+        child_run_id: "child-run",
+        kind,
+        ...(text ? { text } : {}),
+      });
+      const props = {
+        child: running,
+        rootKey: root.session_key,
+        rootRows: [running],
+        expectedRoot: root,
+        provenanceComplete: true,
+        token: "tok",
+        onClose: () => {},
+        subscribeLiveOutput,
+      };
+      const { rerender } = render(<DelegatedChildHistoryOverlay {...props} currentChild={running} />);
+
+      expect(await screen.findByRole("button", { name: /^Working/ })).toHaveAttribute("aria-expanded", "true");
+      await waitFor(() => expect(emit).not.toBeNull());
+
+      // Text appears as it is produced, without reading history.
+      act(() => emit!(frame("delta", "Looking at ")));
+      act(() => emit!(frame("delta", "a.ts next.")));
+      expect(await screen.findByText("Looking at a.ts next.")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // The end of the segment reads history once; the history row replaces the live one.
+      act(() => emit!(frame("stream_end")));
+      await vi.advanceTimersByTimeAsync(200);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getAllByText("Looking at a.ts next.")).toHaveLength(1));
+
+      rerender(<DelegatedChildHistoryOverlay {...props} currentChild={canonicalChild} />);
+      expect(await screen.findByText("Final report")).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(screen.getAllByText("Looking at a.ts next.")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-reads a quiet running child as a safety net", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = { ...canonicalChild, state: "active", outcome: null };
+      const page = historyPayload([textRow("assignment", "user", ASSIGNMENT)]);
+      stubPages(page, page, page);
+      render(
+        <DelegatedChildHistoryOverlay
+          child={running}
+          currentChild={running}
+          rootKey={root.session_key}
+          rootRows={[running]}
+          expectedRoot={root}
+          provenanceComplete
+          token="tok"
+          onClose={() => {}}
+          subscribeLiveOutput={() => () => {}}
+        />,
+      );
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(6_000);
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a scroll-to-bottom button once the reader scrolls up", async () => {
+    stubPages(historyPayload([
+      textRow("assignment", "user", ASSIGNMENT),
+      textRow("report", "assistant", "Report"),
+    ]));
+    renderCanonical();
+    await screen.findByText("Report");
+    const scroller = screen.getByRole("dialog").querySelector<HTMLElement>(".overflow-y-auto")!;
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_000 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 300 });
+    const scrollTo = vi.fn();
+    scroller.scrollTo = scrollTo as unknown as typeof scroller.scrollTo;
+    expect(screen.queryByTestId("delegated-child-scroll-to-bottom")).toBeNull();
+
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    const button = await screen.findByTestId("delegated-child-scroll-to-bottom");
+    expect(button).toHaveAttribute("data-state", "open");
+
+    fireEvent.click(button);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1_000, behavior: "smooth" });
+    expect(button).toHaveAttribute("data-state", "closed");
+    await waitFor(() => expect(screen.queryByTestId("delegated-child-scroll-to-bottom")).toBeNull());
   });
 
   it("shows the duration of the child", async () => {
@@ -345,4 +507,31 @@ describe("DelegatedChildHistoryOverlay child history", () => {
       expect(text).not.toContain("raw output");
     },
   );
+});
+
+describe("mergeLatestMessages", () => {
+  const row = (id: string, content = id): UIMessage => ({
+    id,
+    role: "assistant",
+    content,
+    createdAt: 0,
+  });
+
+  it("keeps older rows and unchanged rows by identity", () => {
+    const current = [row("a"), row("b"), row("c")];
+    const merged = mergeLatestMessages(current, [row("b"), row("c", "c2"), row("d")]);
+    expect(merged?.map((message) => message.id)).toEqual(["a", "b", "c", "d"]);
+    expect(merged?.[0]).toBe(current[0]);
+    expect(merged?.[1]).toBe(current[1]);
+    expect(merged?.[2]?.content).toBe("c2");
+  });
+
+  it("returns the same rows when nothing changed", () => {
+    const current = [row("a"), row("b")];
+    expect(mergeLatestMessages(current, [row("a"), row("b")])).toBe(current);
+  });
+
+  it("asks for a reset when the latest page no longer overlaps", () => {
+    expect(mergeLatestMessages([row("a")], [row("x")])).toBeNull();
+  });
 });

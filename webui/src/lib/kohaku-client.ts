@@ -23,6 +23,7 @@ import type {
   InputAttemptCapability,
   InputAttemptProof,
   NextTurnSettingsAcknowledgement,
+  DelegatedChildStreamFrame,
 } from "./types";
 import { createHostWebSocket } from "./runtime";
 import {
@@ -360,6 +361,8 @@ export class KohakuClient {
   private sideChannelTurnIdsByChatId = new Map<string, Set<string>>();
   // chat_id -> handlers listening on it
   private chatHandlers = new Map<string, Set<EventHandler>>();
+  /** child_session_key -> viewers of that delegated child's live output. */
+  private childStreamHandlers = new Map<string, Set<(frame: DelegatedChildStreamFrame) => void>>();
   /** Inbound frames received while no subscriber is registered (e.g. user switched away). */
   private pendingInboundByChat = new Map<string, {
     event: InboundEvent;
@@ -1348,6 +1351,29 @@ export class KohakuClient {
     }
   }
 
+  /**
+   * Subscribe to the live output of one delegated child. Frames ride on the
+   * parent's already-attached chat, so this never attaches anything; frames
+   * that arrive while nobody is watching are dropped (history is canonical).
+   */
+  onDelegatedChildStream(
+    childSessionKey: string,
+    handler: (frame: DelegatedChildStreamFrame) => void,
+  ): Unsubscribe {
+    let handlers = this.childStreamHandlers.get(childSessionKey);
+    if (!handlers) {
+      handlers = new Set();
+      this.childStreamHandlers.set(childSessionKey, handlers);
+    }
+    handlers.add(handler);
+    return () => {
+      const current = this.childStreamHandlers.get(childSessionKey);
+      if (!current) return;
+      current.delete(handler);
+      if (current.size === 0) this.childStreamHandlers.delete(childSessionKey);
+    };
+  }
+
   /** Subscribe to events for a given chat_id. Auto-attaches on the next open. */
   onChat(chatId: string, handler: EventHandler): Unsubscribe {
     let handlers = this.chatHandlers.get(chatId);
@@ -2056,6 +2082,15 @@ export class KohakuClient {
 
     if (wsInboundDebugEnabled()) {
       console.log("[nanobot ws inbound]", summarizeInboundWsPayload(parsed));
+    }
+
+    if (parsed.event === "delegated_child_stream") {
+      // Live child output is for the child's history viewer only; the parent
+      // transcript and its reducer never see it.
+      for (const handler of this.childStreamHandlers.get(parsed.child_session_key) ?? []) {
+        handler(parsed);
+      }
+      return;
     }
 
     const receivedTurnId = "turn_id" in parsed && typeof parsed.turn_id === "string"

@@ -9,6 +9,7 @@ from kohaku.bus.events import OutboundMessage
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
     DelegatedChildEvent,
+    DelegatedChildStreamEvent,
     RecoveryStateEvent,
     RetryStatusEvent,
     TurnEndEvent,
@@ -18,6 +19,7 @@ from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
 from kohaku.webui.outbound_projection import WebUIOutboundProjector
 from kohaku.webui.outbound_wire import (
     encode_context_compaction,
+    encode_delegated_child_stream,
     encode_recovery_state,
     encode_retry_status,
     encode_turn_end,
@@ -201,3 +203,57 @@ async def test_delegated_child_activity_persists_without_subscribers() -> None:
     assert payload["run_sequence"] == 0
     assert payload["state_sequence"] == 0
     assert transport.send_payload.await_args.kwargs["persistence"] == "turn_activity"
+
+
+def test_encode_delegated_child_stream_omits_absent_fields() -> None:
+    payload = encode_delegated_child_stream("root", DelegatedChildStreamEvent(
+        child_session_key="delegated:child-a",
+        child_id="child-a",
+        child_run_id="run-a",
+        kind="delta",
+        content="Hello",
+    ))
+
+    assert payload == {
+        "event": "delegated_child_stream",
+        "chat_id": "root",
+        "child_session_key": "delegated:child-a",
+        "child_id": "child-a",
+        "child_run_id": "run-a",
+        "kind": "delta",
+        "text": "Hello",
+    }
+
+
+@pytest.mark.asyncio
+async def test_delegated_child_stream_is_transient_and_needs_a_viewer() -> None:
+    subscribers: tuple[object, ...] = ()
+    transport = SimpleNamespace(
+        webui_subscribers=lambda _chat_id: subscribers,
+        send_payload=AsyncMock(),
+    )
+    projector = WebUIOutboundProjector(transport, SimpleNamespace())
+    message = OutboundMessage(
+        channel="websocket",
+        chat_id="root",
+        content="",
+        event=DelegatedChildStreamEvent(
+            child_session_key="delegated:child-a",
+            child_id="child-a",
+            kind="progress",
+            tool_events=[{"phase": "end", "call_id": "c1", "name": "grep"}],
+        ),
+    )
+
+    await projector.send(message)
+    transport.send_payload.assert_not_awaited()
+
+    subscribers = (object(),)
+    await projector.send(message)
+    transport.send_payload.assert_awaited_once()
+    chat_id, payload = transport.send_payload.await_args.args
+    assert chat_id == "root"
+    assert payload["event"] == "delegated_child_stream"
+    assert payload["tool_events"] == [{"phase": "end", "call_id": "c1", "name": "grep"}]
+    assert transport.send_payload.await_args.kwargs["persistence"] == "transient"
+

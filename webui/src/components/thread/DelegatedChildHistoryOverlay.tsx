@@ -1,15 +1,21 @@
 import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { SubagentStatus, subagentTaskLabel } from "@/components/thread/SubagentStatus";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { ThreadMessages } from "@/components/thread/ThreadMessages";
 import { Button } from "@/components/ui/button";
+import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 import { useMobileBack } from "@/hooks/useMobileBack";
 import { fetchWebuiThread } from "@/lib/api";
+import {
+  applyChildStreamFrame,
+  closedLiveRowIds,
+  reconcileLiveRows,
+} from "@/lib/delegated-child-stream";
 import {
   parseDelegatedChildPayload,
   parseDelegatedChildSummaryPayload,
@@ -18,9 +24,11 @@ import {
 } from "@/lib/delegated-child-projection";
 import { projectWebuiThreadMessages } from "@/lib/thread-display-compat";
 import { parseRiskyApprovalPrompt } from "@/lib/risky-approval";
+import { cn } from "@/lib/utils";
 import type {
   DelegatedChildPayload,
   DelegatedChildReference,
+  DelegatedChildStreamFrame,
   DelegatedChildSummaryPayload,
   SourceOrigin,
   UIMessage,
@@ -30,6 +38,25 @@ import type {
 const CHILD_HISTORY_PAGE_LIMIT = 120;
 const MAX_APPROVAL_HISTORY_PAGES = 100;
 const DISPLAY_UNIT_SELECTOR = "[data-thread-display-unit]";
+/** Live output closes a step; re-read history shortly after so bursts coalesce. */
+const LIVE_REFRESH_DEBOUNCE_MS = 150;
+/**
+ * Safety net for a running child whose output does not stream (or whose relay
+ * was missed): re-read history when no live frame arrived for this long.
+ */
+const QUIET_CHILD_REFRESH_MS = 10_000;
+/** A settled child may report before its last output is written. */
+const SETTLE_REFRESH_RETRIES = 3;
+const SETTLE_REFRESH_RETRY_MS = 1_000;
+/** Within this distance of the bottom, new child activity keeps the view pinned. */
+const STICK_TO_BOTTOM_PX = 48;
+const LIVE_CHILD_STATES = new Set([
+  "reserved",
+  "active",
+  "joining",
+  "waiting_approval",
+  "stopping",
+]);
 
 export interface DelegatedChildHistoryOverlayProps {
   child: DelegatedChildReference;
@@ -44,6 +71,15 @@ export interface DelegatedChildHistoryOverlayProps {
   visible?: boolean;
   token: string;
   onClose: () => void;
+  /** Open a file reference in the inspector, like the main transcript does. */
+  onOpenFilePreview?: (path: string) => void;
+  /** Quote selected child output into the parent composer. */
+  onQuoteSelection?: (text: string) => void;
+  /** Subscribe to the child's relayed live output while it runs. */
+  subscribeLiveOutput?: (
+    childSessionKey: string,
+    handler: (frame: DelegatedChildStreamFrame) => void,
+  ) => () => void;
 }
 
 /** Facts about the whole child, repeated by the gateway on every history page. */
@@ -281,6 +317,29 @@ function mergeOlderMessages(older: UIMessage[], current: UIMessage[]): UIMessage
   ];
 }
 
+/**
+ * Splice a freshly read latest page onto what is already loaded. Returns null
+ * when the page no longer overlaps the loaded rows (the child produced more
+ * than a page since the last read), in which case the caller starts over from
+ * the new page.
+ */
+export function mergeLatestMessages(current: UIMessage[], latest: UIMessage[]): UIMessage[] | null {
+  if (latest.length === 0) return current.length === 0 ? current : null;
+  const overlap = current.findIndex((message) => message.id === latest[0]!.id);
+  if (overlap < 0) return null;
+  // Keep unchanged rows by identity so memoized transcript rows do not repaint
+  // on every refresh of a running child.
+  const currentById = new Map(current.slice(overlap).map((message) => [message.id, message]));
+  const refreshed = latest.map((message) => {
+    const existing = currentById.get(message.id);
+    return existing && stableValue(existing) === stableValue(message) ? existing : message;
+  });
+  const unchanged = overlap === 0
+    && refreshed.length === current.length
+    && refreshed.every((message, index) => message === current[index]);
+  return unchanged ? current : [...current.slice(0, overlap), ...refreshed];
+}
+
 function captureScrollAnchor(scroller: HTMLElement, content: HTMLElement | null): PendingScrollAnchor {
   const bounds = scroller.getBoundingClientRect();
   const units = Array.from(content?.querySelectorAll<HTMLElement>(DISPLAY_UNIT_SELECTOR) ?? []);
@@ -296,10 +355,28 @@ function captureScrollAnchor(scroller: HTMLElement, content: HTMLElement | null)
   };
 }
 
+function latestTurnId(messages: UIMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const turnId = messages[index]!.turnId;
+    if (turnId) return turnId;
+  }
+  return undefined;
+}
+
+/** Whether a live frame closes a step that the child's history records. */
+function frameEndsStep(frame: DelegatedChildStreamFrame): boolean {
+  if (frame.kind === "stream_end") return true;
+  if (frame.kind !== "progress") return false;
+  if (frame.file_edit_events?.length) return true;
+  return (frame.tool_events ?? []).some((event) => event.phase === "end" || event.phase === "error");
+}
+
 /**
- * Adapt loaded history to the main thread renderer. The pinned block already
- * shows the opening request, and the child's duration belongs to the turn, which
- * the timeline reads from `latencyMs` (set on a trace row, never on an answer).
+ * Adapt loaded history to the main thread renderer. Once the start of the
+ * history is loaded, the assignment opens the transcript as a user message, as
+ * a prompt does in the main chat; histories that do not record it get it from
+ * the page overview. The child's duration belongs to the turn, which the
+ * timeline reads from `latencyMs` (set on a trace row, never on an answer).
  */
 function childThreadMessages(
   messages: UIMessage[],
@@ -307,10 +384,16 @@ function childThreadMessages(
   atStart: boolean,
 ): UIMessage[] {
   const first = messages[0];
-  const repeatsAssignment = atStart
-    && first?.role === "user"
-    && first.content.trim() === assignment?.trim();
-  const rows = repeatsAssignment ? messages.slice(1) : messages;
+  const rows = atStart && assignment && first?.role !== "user"
+    ? [{
+        id: "delegated-child-assignment",
+        role: "user" as const,
+        content: assignment,
+        createdAt: first?.createdAt ?? 0,
+        timestampAvailable: false,
+        ...(first?.turnId ? { turnId: first.turnId } : {}),
+      }, ...messages]
+    : messages;
   if (durationMs === null) return rows;
   const lastTrace = rows.map((message) => message.kind).lastIndexOf("trace");
   return rows.map((message, index) => (
@@ -361,6 +444,9 @@ export function DelegatedChildHistoryOverlay({
   visible = true,
   token,
   onClose,
+  onOpenFilePreview,
+  onQuoteSelection,
+  subscribeLiveOutput,
 }: DelegatedChildHistoryOverlayProps) {
   const { t } = useTranslation();
   const backButtonRef = useRef<HTMLButtonElement>(null);
@@ -369,9 +455,29 @@ export function DelegatedChildHistoryOverlay({
   const requestRef = useRef(0);
   const olderRequestRef = useRef(false);
   const olderRequestAbortRef = useRef<AbortController | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const stickToBottomRef = useRef(true);
+  const smoothScrollUntilRef = useRef(0);
   const usedCursorsRef = useRef(new Set<string>());
   const pendingScrollAnchorRef = useRef<PendingScrollAnchor | null>(null);
-  const [messages, setMessages] = useState<UIMessage[]>([]);
+  const [messages, setMessageState] = useState<UIMessage[]>([]);
+  // Live refreshes and older pages both splice onto the loaded rows; keep the
+  // committed rows readable synchronously so neither works from a stale copy.
+  const messagesRef = useRef<UIMessage[]>([]);
+  const setMessages = useCallback((next: UIMessage[]) => {
+    messagesRef.current = next;
+    setMessageState(next);
+  }, []);
+  // Rows streamed from the running child, shown after its loaded history
+  // until a history read covers them.
+  const [liveRows, setLiveRowState] = useState<UIMessage[]>([]);
+  const liveRowsRef = useRef<UIMessage[]>([]);
+  const setLiveRows = useCallback((next: UIMessage[]) => {
+    if (next === liveRowsRef.current) return;
+    liveRowsRef.current = next;
+    setLiveRowState(next);
+  }, []);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [historyKind, setHistoryKind] = useState<"canonical" | "summary" | null>(null);
   const [overview, setOverview] = useState<ChildHistoryOverview>({
     assignment: null,
@@ -397,6 +503,8 @@ export function DelegatedChildHistoryOverlay({
     const controller = new AbortController();
     const requestId = ++requestRef.current;
     setMessages([]);
+    setLiveRows([]);
+    setAwayFromBottom(false);
     setHistoryKind(null);
     setOverview({ assignment: null, durationMs: null });
     setBeforeCursor(null);
@@ -406,6 +514,7 @@ export function DelegatedChildHistoryOverlay({
     setError(null);
     usedCursorsRef.current = new Set();
     pendingScrollAnchorRef.current = null;
+    stickToBottomRef.current = true;
     const authorized = child.history_kind === "summary"
       ? delegatedChildSummaryIsAuthorized(child, rootKey)
       : delegatedChildHasValidAncestry(
@@ -442,13 +551,21 @@ export function DelegatedChildHistoryOverlay({
       olderRequestAbortRef.current?.abort();
       olderRequestAbortRef.current = null;
       olderRequestRef.current = false;
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
     };
-  }, [child, expectedRoot, provenanceComplete, requestPage, rootKey]);
+  }, [child, expectedRoot, provenanceComplete, requestPage, rootKey, setLiveRows, setMessages]);
 
   useLayoutEffect(() => {
     const anchor = pendingScrollAnchorRef.current;
     const scroller = scrollerRef.current;
-    if (!anchor || !scroller) return;
+    if (!scroller) return;
+    if (!anchor) {
+      // Like the main chat, open on the latest activity and follow it while
+      // the reader stays at the bottom.
+      if (stickToBottomRef.current) scroller.scrollTop = scroller.scrollHeight;
+      return;
+    }
     pendingScrollAnchorRef.current = null;
     const target = anchor.key && contentRef.current
       ? Array.from(contentRef.current.querySelectorAll<HTMLElement>(DISPLAY_UNIT_SELECTOR))
@@ -464,7 +581,22 @@ export function DelegatedChildHistoryOverlay({
       Math.max(0, scroller.scrollHeight - scroller.clientHeight),
       Math.max(0, nextTop),
     );
-  }, [messages]);
+  }, [liveRows, loading, messages]);
+
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const content = contentRef.current;
+    if (loading || !scroller || !content || typeof ResizeObserver === "undefined") return;
+    // Markdown, code blocks, and activity folds settle after the first paint.
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current && !pendingScrollAnchorRef.current) {
+        scroller.scrollTop = scroller.scrollHeight;
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [hasMessages, loading]);
 
   const loadOlder = useCallback(async () => {
     if (loadingOlder || !hasMoreBefore || !beforeCursor || !scrollerRef.current) return;
@@ -487,7 +619,7 @@ export function DelegatedChildHistoryOverlay({
       if (page.historyKind !== historyKind) {
         throw new Error("Delegated history changed while paging. Return to the parent chat and refresh.");
       }
-      setMessages((current) => mergeOlderMessages(page.messages, current));
+      setMessages(mergeOlderMessages(page.messages, messagesRef.current));
       setBeforeCursor(page.beforeCursor);
       setHasMoreBefore(page.hasMoreBefore);
     } catch (reason) {
@@ -500,18 +632,192 @@ export function DelegatedChildHistoryOverlay({
       if (olderRequestAbortRef.current === controller) olderRequestAbortRef.current = null;
       if (requestRef.current === requestId) setLoadingOlder(false);
     }
-  }, [beforeCursor, hasMoreBefore, historyKind, loadingOlder, requestPage]);
+  }, [beforeCursor, hasMoreBefore, historyKind, loadingOlder, requestPage, setMessages]);
+
+  const displayedChild = currentChild ?? child;
+  const childLive = statusAvailable
+    && provenanceComplete
+    && historyKind === "canonical"
+    && LIVE_CHILD_STATES.has(displayedChild.state);
+  const childLiveRef = useRef(childLive);
+  const visibleRef = useRef(visible);
+  useLayoutEffect(() => {
+    childLiveRef.current = childLive;
+    visibleRef.current = visible;
+  }, [childLive, visible]);
+
+  const refreshQueuedRef = useRef(false);
+  const refreshTimerRef = useRef<number | null>(null);
+  const settleRetriesRef = useRef(0);
+  const lastFrameAtRef = useRef(0);
+  const refreshLatestRef = useRef<() => Promise<void>>(async () => {});
+  /** Coalesce bursts of live output into one history read. */
+  const scheduleRefresh = useCallback((delayMs = LIVE_REFRESH_DEBOUNCE_MS) => {
+    if (refreshTimerRef.current !== null) return;
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      void refreshLatestRef.current();
+    }, delayMs);
+  }, []);
+  useEffect(() => () => {
+    if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+    refreshTimerRef.current = null;
+  }, [child]);
+
+  const refreshLatest = useCallback(async () => {
+    if (refreshAbortRef.current || olderRequestRef.current) {
+      // Re-read once the read in flight lands, so no step is missed.
+      refreshQueuedRef.current = true;
+      return;
+    }
+    refreshQueuedRef.current = false;
+    const controller = new AbortController();
+    const requestId = requestRef.current;
+    refreshAbortRef.current = controller;
+    // Live rows that were complete before this read are what it can cover.
+    const closedBeforeRefresh = closedLiveRowIds(liveRowsRef.current);
+    try {
+      const page = await requestPage(null, controller.signal);
+      if (controller.signal.aborted || requestRef.current !== requestId) return;
+      if (page.historyKind !== "canonical") return;
+      // An older page in flight anchors to the current rows; retry after it.
+      if (olderRequestRef.current) {
+        refreshQueuedRef.current = true;
+        return;
+      }
+      setOverview({ assignment: page.assignment, durationMs: page.durationMs });
+      const previous = messagesRef.current;
+      const merged = mergeLatestMessages(previous, page.messages);
+      if (merged && merged.length > page.messages.length) {
+        // Older rows stay loaded, so their cursor still marks the next page.
+        setMessages(merged);
+      } else {
+        if (!merged) usedCursorsRef.current = new Set();
+        setMessages(merged ?? page.messages);
+        setBeforeCursor(page.beforeCursor);
+        setHasMoreBefore(page.hasMoreBefore);
+      }
+      const historyChanged = messagesRef.current !== previous;
+      if (childLiveRef.current) {
+        setLiveRows(reconcileLiveRows(liveRowsRef.current, messagesRef.current, {
+          historyChanged,
+          closedBeforeRefresh,
+        }));
+      } else if (
+        historyChanged
+        || liveRowsRef.current.length === 0
+        || settleRetriesRef.current >= SETTLE_REFRESH_RETRIES
+      ) {
+        // The child settled and its history now holds what was streamed.
+        setLiveRows([]);
+      } else {
+        // Settled before its last output was written; look again shortly.
+        settleRetriesRef.current += 1;
+        scheduleRefresh(SETTLE_REFRESH_RETRY_MS);
+      }
+    } catch {
+      // The loaded history and live rows stay; the next step reads again.
+    } finally {
+      if (refreshAbortRef.current === controller) refreshAbortRef.current = null;
+      if (refreshQueuedRef.current && requestRef.current === requestId) scheduleRefresh();
+    }
+  }, [requestPage, scheduleRefresh, setLiveRows, setMessages]);
+  useLayoutEffect(() => {
+    refreshLatestRef.current = refreshLatest;
+  }, [refreshLatest]);
+
+  // Stream the running child's output as it is produced.
+  const canStream = provenanceComplete && historyKind === "canonical" && !!subscribeLiveOutput;
+  useEffect(() => {
+    if (!canStream || !subscribeLiveOutput) return undefined;
+    let sequence = 0;
+    return subscribeLiveOutput(child.child_session_key, (frame) => {
+      if (frame.child_id !== child.child_id) return;
+      const now = Date.now();
+      lastFrameAtRef.current = now;
+      setLiveRows(applyChildStreamFrame(liveRowsRef.current, frame, {
+        turnId: latestTurnId(messagesRef.current),
+        now,
+        nextId: () => `${now}-${(sequence += 1)}`,
+      }));
+      // A finished text segment or tool step is when history gains rows.
+      if (visibleRef.current && frameEndsStep(frame)) scheduleRefresh();
+    });
+  }, [canStream, child.child_id, child.child_session_key, scheduleRefresh, setLiveRows, subscribeLiveOutput]);
+
+  // A status step (approval, stop, a new run) re-reads history too.
+  const stateSequence = "state_sequence" in displayedChild ? displayedChild.state_sequence : undefined;
+  const statusStep = `${displayedChild.state}:${stateSequence ?? ""}:${displayedChild.step_count ?? ""}`;
+  const statusStepRef = useRef(statusStep);
+  useEffect(() => {
+    if (statusStepRef.current === statusStep) return;
+    statusStepRef.current = statusStep;
+    if (childLive && visible) scheduleRefresh();
+  }, [childLive, scheduleRefresh, statusStep, visible]);
+
+  const wasLiveRef = useRef(false);
+  useEffect(() => {
+    const wasLive = wasLiveRef.current;
+    wasLiveRef.current = childLive;
+    if (!childLive) {
+      // Read the final answer once the child settles.
+      if (wasLive) {
+        settleRetriesRef.current = 0;
+        void refreshLatest();
+      }
+      return undefined;
+    }
+    if (!visible) return undefined;
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastFrameAtRef.current >= QUIET_CHILD_REFRESH_MS) void refreshLatest();
+    }, QUIET_CHILD_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [childLive, refreshLatest, visible]);
+
+  // Catch up on steps that finished while the view was hidden.
+  const wasVisibleRef = useRef(visible);
+  useEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (visible && !wasVisible && childLive) scheduleRefresh(0);
+  }, [childLive, scheduleRefresh, visible]);
+
+  useEffect(() => {
+    if (!loadingOlder && refreshQueuedRef.current) scheduleRefresh();
+  }, [loadingOlder, scheduleRefresh]);
 
   useMobileBack(() => {
     onClose();
     return true;
   }, active);
 
-  const displayedChild = currentChild ?? child;
   const taskLabel = subagentTaskLabel(displayedChild);
   const displayMessages = provenanceComplete
-    ? projectWebuiThreadMessages(childThreadMessages(messages, overview, !hasMoreBefore))
+    ? projectWebuiThreadMessages(childThreadMessages(
+        liveRows.length > 0 ? [...messages, ...liveRows] : messages,
+        overview,
+        !hasMoreBefore,
+      ))
     : [];
+  const scrollButtonPresence = useExitPresence(!loading && awayFromBottom ? true : null, 180);
+  const scrollButtonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!scrollButtonPresence.open) releaseFocusWithin(scrollButtonRef.current);
+  }, [scrollButtonPresence.open]);
+  const scrollToLatest = () => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    stickToBottomRef.current = true;
+    setAwayFromBottom(false);
+    if (typeof scroller.scrollTo === "function") {
+      // The smooth scroll passes through positions away from the bottom;
+      // do not read those as the reader scrolling up.
+      smoothScrollUntilRef.current = Date.now() + 1_000;
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    } else {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
+  };
   const readOnlyLabel = historyKind === "summary"
     ? t("thread.delegatedChild.summaryHistory", "Summary-only history · read only")
     : t("thread.delegatedChild.readOnly", "Read only");
@@ -562,39 +868,87 @@ export function DelegatedChildHistoryOverlay({
           {error}
         </p>
       ) : null}
-      {provenanceComplete && overview.assignment ? (
+      {/* Until the opening of the history is loaded, the assignment stays in view here. */}
+      {provenanceComplete && overview.assignment && hasMoreBefore ? (
         <PinnedAssignment key={child.child_session_key} text={overview.assignment} />
       ) : null}
-      <div
-        ref={scrollerRef}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3 sm:px-5"
-        onScroll={(event) => {
-          if (event.currentTarget.scrollTop < 80 && hasMoreBefore && !loadingOlder) {
-            void loadOlder();
-          }
-        }}
-      >
-        {hasMoreBefore ? (
-          <div className="mx-auto mb-3 flex w-full max-w-[49.5rem] justify-center">
-            <Button type="button" variant="outline" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
-              {loadingOlder
-                ? t("thread.delegatedChild.loadingEarlier", { defaultValue: "Loading earlier activity…" })
-                : t("thread.delegatedChild.loadEarlier", { defaultValue: "Load earlier activity" })}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollerRef}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-3 sm:px-5"
+          onScroll={(event) => {
+            const scroller = event.currentTarget;
+            const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
+              <= STICK_TO_BOTTOM_PX;
+            if (smoothScrollUntilRef.current > Date.now() && !nearBottom) return;
+            smoothScrollUntilRef.current = 0;
+            stickToBottomRef.current = nearBottom;
+            setAwayFromBottom(!nearBottom);
+            if (scroller.scrollTop < 80 && hasMoreBefore && !loadingOlder) {
+              void loadOlder();
+            }
+          }}
+        >
+          {hasMoreBefore ? (
+            <div className="mx-auto mb-3 flex w-full max-w-[49.5rem] justify-center">
+              <Button type="button" variant="outline" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
+                {loadingOlder
+                  ? t("thread.delegatedChild.loadingEarlier", { defaultValue: "Loading earlier activity…" })
+                  : t("thread.delegatedChild.loadEarlier", { defaultValue: "Load earlier activity" })}
+              </Button>
+            </div>
+          ) : null}
+          {loading ? (
+            <p role="status" className="py-10 text-center text-sm text-muted-foreground">
+              {t("thread.delegatedChild.loadingHistory", { defaultValue: "Loading subagent activity…" })}
+            </p>
+          ) : displayMessages.length > 0 ? (
+            <div ref={contentRef} className="mx-auto w-full max-w-[49.5rem]">
+              <ThreadMessages
+                messages={displayMessages}
+                isStreaming={childLive}
+                expandActivity
+                onOpenFilePreview={onOpenFilePreview}
+                onQuoteSelection={onQuoteSelection}
+              />
+            </div>
+          ) : !error ? (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              {t("thread.delegatedChild.emptyHistory", { defaultValue: "No activity yet." })}
+            </p>
+          ) : null}
+        </div>
+        {scrollButtonPresence.value ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center"
+            // Leaving: keep it painted for the fade, but out of reach.
+            aria-hidden={scrollButtonPresence.open ? undefined : true}
+          >
+            <Button
+              ref={scrollButtonRef}
+              type="button"
+              variant="outline"
+              size="icon"
+              data-state={scrollButtonPresence.open ? "open" : "closed"}
+              data-testid="delegated-child-scroll-to-bottom"
+              tabIndex={scrollButtonPresence.open ? undefined : -1}
+              onClick={scrollToLatest}
+              className={cn(
+                "pointer-events-auto relative h-8 w-8 rounded-full bg-background/90 shadow-md backdrop-blur",
+                "duration-150 ease-out",
+                "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:slide-in-from-bottom-1",
+                "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+                "data-[state=closed]:zoom-out-95 data-[state=closed]:slide-out-to-bottom-1 data-[state=closed]:fill-mode-forwards",
+              )}
+              aria-label={t("thread.scrollToBottom")}
+            >
+              {childLive ? (
+                // The child is still working below the fold.
+                <span aria-hidden className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-primary" />
+              ) : null}
+              <ArrowDown className="size-4" aria-hidden />
             </Button>
           </div>
-        ) : null}
-        {loading ? (
-          <p role="status" className="py-10 text-center text-sm text-muted-foreground">
-            {t("thread.delegatedChild.loadingHistory", { defaultValue: "Loading subagent activity…" })}
-          </p>
-        ) : displayMessages.length > 0 ? (
-          <div ref={contentRef} className="mx-auto w-full max-w-[49.5rem]">
-            <ThreadMessages messages={displayMessages} isStreaming={false} />
-          </div>
-        ) : !error ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">
-            {t("thread.delegatedChild.emptyHistory", { defaultValue: "No activity yet." })}
-          </p>
         ) : null}
       </div>
       <p className="sr-only" aria-live="polite">

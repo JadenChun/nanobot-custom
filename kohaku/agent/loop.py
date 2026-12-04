@@ -139,7 +139,10 @@ from kohaku.bus.events import (
 )
 from kohaku.bus.outbound_events import (
     DelegatedChildEvent,
+    DelegatedChildStreamEvent,
+    DelegatedChildStreamKind,
     ExternalApprovalEvent,
+    ProgressEvent,
     RunStateEvent,
     SessionUpdatedEvent,
     StopTargetEvent,
@@ -673,6 +676,8 @@ class _TurnExecutionOptions:
     internal_max_iterations: int | None = None
     internal_max_continuations: int = 0
     external_child: ChildTurnRequest | None = None
+    # Display-only copy of a suppressed turn's live output (delegated children).
+    live_events: EventSink | None = field(default=None, repr=False)
     approval_authority_check: Callable[[RunTurnContext], bool] | None = field(
         default=None, repr=False,
     )
@@ -1800,6 +1805,7 @@ class AgentLoop:
                     internal_max_iterations=request.max_iterations,
                     internal_max_continuations=request.max_continuations,
                     external_child=request if child_workspace_scope is not None else None,
+                    live_events=self._delegated_child_live_events(request),
                     approval_authority_check=approval_authority_check,
                     on_approval_consumed=on_approval_consumed,
                     preserve_workspace_task_reference_on_approval=(
@@ -2278,10 +2284,91 @@ class AgentLoop:
             )
             return False
 
+    @staticmethod
+    def _delegated_child_route(child: Any) -> tuple[str, str, dict[str, Any]] | None:
+        """Return the root chat that displays *child*, with its display metadata."""
+        request = current_request_context()
+        if request is None or not request.chat_id:
+            return None
+        root_source = child.root_source_state
+        route_channel = request.channel
+        route_chat_id = request.chat_id
+        if child.parent_key != child.root_key or request.channel == "delegated":
+            root_key = child.root_key or child.parent_key
+            if isinstance(root_key, str) and ":" in root_key:
+                route_channel, route_chat_id = root_key.split(":", 1)
+        outbound_metadata = dict(request.metadata or {})
+        outbound_metadata.pop(WEBUI_DISPLAY_SOURCE_KEY, None)
+        if (
+            route_channel == "websocket"
+            and root_source is not None
+            and root_source.session_key == webui_session_key(route_chat_id)
+        ):
+            outbound_metadata[WEBUI_DISPLAY_SOURCE_KEY] = root_source
+        return route_channel, route_chat_id, outbound_metadata
+
+    def _delegated_child_live_events(self, request: ChildTurnRequest) -> EventSink | None:
+        """Relay a child's live output to the root chat's read-only child view.
+
+        The child's own channel output stays suppressed. The relay reaches the
+        same WebUI audience that already receives the child's activity rows and
+        may read its history, and it carries no persistence authority.
+        """
+        admission = request.admission
+        route = self._delegated_child_route(admission)
+        if route is None or route[0] != "websocket":
+            return None
+        channel, chat_id, _metadata = route
+        bus = self.bus
+
+        def frame(kind: DelegatedChildStreamKind, **fields: Any) -> DelegatedChildStreamEvent:
+            return DelegatedChildStreamEvent(
+                child_session_key=admission.session_key,
+                child_id=admission.child_id,
+                child_run_id=request.run_id,
+                kind=kind,
+                **fields,
+            )
+
+        async def publish(event: AgentEvent) -> None:
+            relayed: DelegatedChildStreamEvent | None = None
+            if isinstance(event, StreamDeltaEvent):
+                if event.content:
+                    relayed = frame("delta", content=event.content)
+            elif isinstance(event, StreamEndEvent):
+                relayed = frame("stream_end")
+            elif isinstance(event, ProgressEvent):
+                if event.reasoning_delta:
+                    if event.content:
+                        relayed = frame("reasoning_delta", content=event.content)
+                elif event.reasoning_end:
+                    relayed = frame("reasoning_end")
+                elif event.tool_events or event.file_edit_events or event.tool_hint:
+                    relayed = frame(
+                        "progress",
+                        content=event.content if event.tool_hint else "",
+                        tool_hint=event.tool_hint,
+                        tool_events=event.tool_events,
+                        file_edit_events=event.file_edit_events,
+                    )
+            if relayed is None:
+                return
+            try:
+                await bus.publish_event(relayed, channel=channel, chat_id=chat_id)
+            except Exception:
+                # Display relay only: the child's run must never fail on it.
+                logger.debug("Delegated child {} live output was not relayed", admission.child_id)
+
+        def accepts(event_type: type[AgentEvent]) -> bool:
+            return issubclass(event_type, ProgressEvent | StreamDeltaEvent | StreamEndEvent)
+
+        return EventSink(publish, accepts)
+
     async def _publish_delegated_child(self, child: Any) -> None:
         """Project one typed child reference into the parent chat activity."""
         request = current_request_context()
-        if request is None or not request.chat_id:
+        route = self._delegated_child_route(child)
+        if request is None or route is None:
             return
         parent_source = child.parent_source_state
         root_source = child.root_source_state
@@ -2306,20 +2393,7 @@ class AgentLoop:
                 )
             except Exception:
                 can_stop = False
-        route_channel = request.channel
-        route_chat_id = request.chat_id
-        if child.parent_key != child.root_key or request.channel == "delegated":
-            root_key = child.root_key or child.parent_key
-            if isinstance(root_key, str) and ":" in root_key:
-                route_channel, route_chat_id = root_key.split(":", 1)
-        outbound_metadata = dict(request.metadata or {})
-        outbound_metadata.pop(WEBUI_DISPLAY_SOURCE_KEY, None)
-        if (
-            route_channel == "websocket"
-            and root_source is not None
-            and root_source.session_key == webui_session_key(route_chat_id)
-        ):
-            outbound_metadata[WEBUI_DISPLAY_SOURCE_KEY] = root_source
+        route_channel, route_chat_id, outbound_metadata = route
         await self.bus.publish_outbound(OutboundMessage(
             channel=route_channel,
             chat_id=route_chat_id,
@@ -6990,6 +7064,7 @@ class AgentLoop:
                                     tools=effective_tools, hooks=list(request.hooks),
                                     on_progress=request.callbacks.on_progress, on_stream=request.callbacks.on_stream,
                                     on_stream_end=request.callbacks.on_stream_end,
+                                    live_events=options.live_events,
                                     ephemeral=options.ephemeral or admitted_session is not None,
                                     run_extra_hooks_for_ephemeral=options.run_extra_hooks_for_ephemeral,
                                     hook_factories=list(options.hook_factories), runtime=options.runtime,
@@ -7252,6 +7327,7 @@ class AgentLoop:
         attributes: Mapping[str, Any] | None = None,
         run_context: RunTurnContext | None = None,
         session: Session | None = None,
+        live_events: EventSink | None = None,
     ) -> TurnContext:
         """Process a single inbound message and return the response."""
         kind = TurnKind.USER if msg.is_user_input else TurnKind.SYSTEM
@@ -7292,12 +7368,12 @@ class AgentLoop:
                 msg.metadata,
             ),
             events=output_events(
-                default=delivery.events,
+                default=live_events if live_events is not None else delivery.events,
                 on_progress=on_progress,
                 on_stream=on_stream,
                 on_stream_end=on_stream_end,
             ),
-            streaming=on_stream is not None or delivery.streaming,
+            streaming=on_stream is not None or delivery.streaming or live_events is not None,
             on_runtime_admitted=on_runtime_admitted,
             pending_queue=pending_queue,
             ephemeral=ephemeral,

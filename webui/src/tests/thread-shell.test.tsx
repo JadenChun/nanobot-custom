@@ -204,6 +204,7 @@ function makeClient() {
         handlers?.delete(handler);
       };
     },
+    onDelegatedChildStream: vi.fn(() => () => {}),
     onError: (handler: (err: StreamError) => void) => {
       errorHandlers.add(handler);
       return () => {
@@ -1424,7 +1425,9 @@ describe("ThreadShell", () => {
     expect(within(dialog).queryByRole("button", { name: /Stop|Approve|Cancel/ })).not.toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Load earlier activity" }));
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Worked(?: for .+)?$/ }));
+    // Child activity opens unfolded, like a live turn in the main chat.
+    expect(await within(dialog).findByRole("button", { name: /^Worked(?: for .+)?$/ }))
+      .toHaveAttribute("aria-expanded", "true");
     expect(await within(dialog).findByText("Read file README.md")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
 
@@ -8315,7 +8318,10 @@ describe("ThreadShell", () => {
 
       // Toggling details doesn't reload the parent or rescan the inventory.
       fireEvent.click(summaryButton);
-      expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+      // The card animates out before it unmounts.
+      await waitFor(() => {
+        expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+      });
       fireEvent.click(summaryButton);
       const history = await screen.findByRole("button", { name: `Open history for ${task}` });
       history.focus();

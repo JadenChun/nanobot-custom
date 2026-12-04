@@ -57,6 +57,7 @@ import {
   type ThreadViewportState,
 } from "@/components/thread/ThreadViewport";
 import { useKohakuStream, type SendAttachment, type SendOptions } from "@/hooks/useKohakuStream";
+import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
 import {
@@ -102,6 +103,7 @@ import type {
   DelegatedChildReference,
   DelegatedChildPayload,
   DelegatedChildSummaryPayload,
+  DelegatedChildStreamFrame,
   FolderAccessRequest,
   RoundUsage,
   SettingsPayload,
@@ -1742,6 +1744,12 @@ export function ThreadShell({
     setQuotedContext(text);
     setComposerFocusSignal((value) => value + 1);
   }, []);
+
+  const subscribeDelegatedChildOutput = useCallback(
+    (childSessionKey: string, handler: (frame: DelegatedChildStreamFrame) => void) =>
+      client.onDelegatedChildStream(childSessionKey, handler),
+    [client],
+  );
 
   const displayMessages = useMemo(() => projectWebuiThreadMessages(messages), [messages]);
   const transcriptUserTurnIds = useMemo(() => {
@@ -4075,17 +4083,38 @@ export function ThreadShell({
   useEffect(() => {
     setSessionSummaryShown(sessionSummaryVisible);
   }, [sessionSummaryVisible]);
+  // Keep the card mounted while it animates closed. A session switch replaces
+  // it outright instead, so it never shows one chat's data under another's key.
+  const sessionSummaryPresence = useExitPresence(
+    sessionSummaryVisible && historyKey ? historyKey : null,
+  );
+  const sessionSummaryRendered = sessionSummaryPresence.value !== null
+    && sessionSummaryPresence.value === historyKey;
+  const sessionSummaryOpen = sessionSummaryPresence.open;
+  // A card closing because the pane narrowed should leave from where it was.
+  const sessionSummaryLayoutRef = useRef(sessionSummaryInGutter);
+  if (sessionSummaryOpen) sessionSummaryLayoutRef.current = sessionSummaryInGutter;
+  const sessionSummaryInGutterLayout = sessionSummaryOpen
+    ? sessionSummaryInGutter
+    : sessionSummaryLayoutRef.current;
+  const sessionSummaryContainerRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (sessionSummaryOpen) return;
+    if (releaseFocusWithin(sessionSummaryContainerRef.current)) {
+      sessionInfoTriggerRef.current?.focus({ preventScroll: true });
+    }
+  }, [sessionSummaryOpen]);
   const sessionSubagents = {
     entries: sessionSubagentEntries,
     statusAvailable: delegatedStatusAvailable,
     onJump: (child: DelegatedChildReference) => viewportRef.current?.jumpToChild(child.child_id),
     onOpenHistory: handleOpenChildHistory,
   };
-  const sessionSummaryCard = sessionSummaryVisible && historyKey ? (
+  const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
     <SessionSummaryCard
       sessionKey={historyKey}
       token={token}
-      active={sessionSummaryVisible}
+      active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
       subagents={sessionSubagents}
       promptCount={effectivePromptTotal}
@@ -4133,21 +4162,29 @@ export function ThreadShell({
     />
   ) : undefined;
   const childHistoryOverlay = activeChildHistoryInspection ? (
-    <DelegatedChildHistoryOverlay
-      key={`${activeChildHistoryInspection.child.child_id}:${activeChildHistoryInspection.child.child_session_key}:${activeChildHistoryInspection.child.child_generation}`}
-      child={activeChildHistoryInspection.child}
-      rootKey={activeChildHistoryInspection.parentKey}
-      rootRows={childHistoryCanonicalRows}
-      expectedRoot={activeChildHistoryInspection.expectedRoot}
-      provenanceComplete={childHistoryProvenanceComplete}
-      currentChild={childHistoryProvenanceComplete ? inspectedCurrentChild : null}
-      statusAvailable={delegatedStatusAvailable}
-      modal={!inspectorDocked}
-      visible={inspectorVisible && inspectorTab === "subagents"}
-      active={composerActive && inspectorTab === "subagents"}
-      token={token}
-      onClose={inspectorDocked ? handleCloseChildHistory : handleCloseInspectorDialog}
-    />
+    // Same file-reference and quote affordances as the parent transcript.
+    <FilePreviewAvailabilityProvider
+      resolve={historyKey ? resolveFilePreviewAvailability : undefined}
+    >
+      <DelegatedChildHistoryOverlay
+        key={`${activeChildHistoryInspection.child.child_id}:${activeChildHistoryInspection.child.child_session_key}:${activeChildHistoryInspection.child.child_generation}`}
+        child={activeChildHistoryInspection.child}
+        rootKey={activeChildHistoryInspection.parentKey}
+        rootRows={childHistoryCanonicalRows}
+        expectedRoot={activeChildHistoryInspection.expectedRoot}
+        provenanceComplete={childHistoryProvenanceComplete}
+        currentChild={childHistoryProvenanceComplete ? inspectedCurrentChild : null}
+        statusAvailable={delegatedStatusAvailable}
+        modal={!inspectorDocked}
+        visible={inspectorVisible && inspectorTab === "subagents"}
+        active={composerActive && inspectorTab === "subagents"}
+        token={token}
+        onClose={inspectorDocked ? handleCloseChildHistory : handleCloseInspectorDialog}
+        onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
+        onQuoteSelection={session ? handleQuoteSelection : undefined}
+        subscribeLiveOutput={subscribeDelegatedChildOutput}
+      />
+    </FilePreviewAvailabilityProvider>
   ) : null;
   const inspectorTabs: InspectorTab[] = [];
   if (childHistoryOverlay) {
@@ -4310,21 +4347,43 @@ export function ThreadShell({
             />
           </FilePreviewAvailabilityProvider>
           {sessionSummaryCard ? (
-            sessionSummaryInGutter ? (
+            sessionSummaryInGutterLayout ? (
               <div
+                ref={sessionSummaryContainerRef}
                 data-testid="session-summary-gutter"
+                aria-hidden={sessionSummaryOpen ? undefined : true}
                 className="pointer-events-none absolute inset-y-0 right-0 z-20 flex w-[16.5rem] items-start justify-end py-3 pr-4 pl-2"
               >
-                <div className="pointer-events-auto max-h-full w-full">
+                <div
+                  data-state={sessionSummaryOpen ? "open" : "closed"}
+                  className={cn(
+                    "max-h-full w-full duration-200 ease-out",
+                    "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
+                    "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
+                    "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+                    "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
+                  )}
+                >
                   {sessionSummaryCard}
                 </div>
               </div>
             ) : (
               <aside
+                ref={sessionSummaryContainerRef}
                 data-testid="session-summary-rail"
-                className="flex w-[16.5rem] shrink-0 items-start py-3 pr-4 pl-2"
+                data-state={sessionSummaryOpen ? "open" : "closed"}
+                aria-hidden={sessionSummaryOpen ? undefined : true}
+                // Width animates (see .session-summary-rail in globals.css) so
+                // the chat column eases into the space; the content keeps its
+                // width and is clipped rather than reflowed.
+                className={cn(
+                  "session-summary-rail relative w-[16.5rem] shrink-0 overflow-hidden",
+                  !sessionSummaryOpen && "pointer-events-none",
+                )}
               >
-                {sessionSummaryCard}
+                <div className="absolute inset-y-0 left-0 flex w-[16.5rem] items-start py-3 pr-4 pl-2">
+                  {sessionSummaryCard}
+                </div>
               </aside>
             )
           ) : null}

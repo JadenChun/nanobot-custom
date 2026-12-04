@@ -18,6 +18,7 @@ from kohaku.bus.events import OutboundMessage
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
     DelegatedChildEvent,
+    DelegatedChildStreamEvent,
     ProgressEvent,
     RetryWaitEvent,
     RuntimeModelUpdatedEvent,
@@ -1195,7 +1196,10 @@ class ChannelManager:
                 if isinstance(event, RetryWaitEvent):
                     continue
 
-                if isinstance(event, DelegatedChildEvent) and msg.channel != "websocket":
+                if (
+                    isinstance(event, DelegatedChildEvent | DelegatedChildStreamEvent)
+                    and msg.channel != "websocket"
+                ):
                     continue
 
                 if (

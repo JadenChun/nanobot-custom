@@ -11,6 +11,8 @@ from typing import Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
     DelegatedChildEvent,
+    DelegatedChildStreamEvent,
+    DelegatedChildStreamKind,
     ExternalApprovalEvent,
     RecoveryStateEvent,
     RetryStatusEvent,
@@ -163,12 +165,50 @@ def encode_external_approval(chat_id: str, event: ExternalApprovalEvent) -> Exte
     return payload
 
 
+class DelegatedChildStreamWirePayload(TypedDict):
+    event: Literal["delegated_child_stream"]
+    chat_id: str
+    child_session_key: str
+    child_id: str
+    child_run_id: str | None
+    kind: DelegatedChildStreamKind
+    text: NotRequired[str]
+    tool_hint: NotRequired[bool]
+    tool_events: NotRequired[list[dict[str, Any]]]
+    file_edit_events: NotRequired[list[dict[str, Any]]]
+
+
+def encode_delegated_child_stream(
+    chat_id: str,
+    event: DelegatedChildStreamEvent,
+) -> DelegatedChildStreamWirePayload:
+    """Project one live child output frame; absent fields carry no meaning."""
+    payload: DelegatedChildStreamWirePayload = {
+        "event": "delegated_child_stream",
+        "chat_id": chat_id,
+        "child_session_key": event.child_session_key,
+        "child_id": event.child_id,
+        "child_run_id": event.child_run_id,
+        "kind": event.kind,
+    }
+    if event.content:
+        payload["text"] = event.content
+    if event.tool_hint:
+        payload["tool_hint"] = True
+    if event.tool_events:
+        payload["tool_events"] = event.tool_events
+    if event.file_edit_events:
+        payload["file_edit_events"] = event.file_edit_events
+    return payload
+
+
 WebUIWirePayload: TypeAlias = (
     RetryStatusWirePayload
     | ContextCompactionWirePayload
     | RecoveryStateWirePayload
     | TurnEndWirePayload
     | DelegatedChildWirePayload
+    | DelegatedChildStreamWirePayload
     | StopTargetWirePayload
     | RunStateWirePayload
     | ExternalApprovalWirePayload
