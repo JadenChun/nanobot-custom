@@ -26,7 +26,7 @@ const PopoverContent = React.forwardRef<
       className={cn(
         floatingSurfaceClassName,
         floatingSurfaceMotionClassName,
-        "max-h-[min(var(--radix-popover-content-available-height),28rem)]",
+        "max-h-[min(var(--radix-popover-content-available-height),28rem)] origin-[var(--radix-popover-content-transform-origin)]",
         className,
       )}
       {...props}

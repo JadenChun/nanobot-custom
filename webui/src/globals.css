@@ -987,3 +987,85 @@
     animation: none;
   }
 }
+
+/* Docked chat inspector (ThreadInspector). Width is animated rather than a
+   transform so the chat column eases into or out of the space it occupies,
+   matching the sidebar's width transition. The panel content keeps a fixed
+   width inside a clipping wrapper, so only the chat column reflows. */
+@keyframes thread-inspector-dock-in {
+  from {
+    width: 0;
+    opacity: 0.4;
+  }
+}
+
+@keyframes thread-inspector-dock-out {
+  to {
+    width: 0;
+    opacity: 0.4;
+  }
+}
+
+.thread-inspector-dock {
+  animation: thread-inspector-dock-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.thread-inspector-dock[data-state="closed"] {
+  animation: thread-inspector-dock-out 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-inspector-dock,
+  .thread-inspector-dock[data-state="closed"] {
+    animation: none;
+  }
+}
+
+/* Reduced motion: keep enter/exit fades (tailwindcss-animate) but drop the
+   slide, zoom and spin distances. Applied globally because per-component
+   `motion-reduce:animate-none` loses to `data-[state=*]:animate-*` variants
+   on specificity. */
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-in"],
+  [class*="animate-out"] {
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-enter-scale: 1 !important;
+    --tw-enter-rotate: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-exit-rotate: 0 !important;
+  }
+}
+
+/* Session summary side rail (ThreadShell). Same approach as the inspector dock:
+   animate width so the chat column eases over, content clipped at fixed width. */
+@keyframes session-summary-rail-in {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes session-summary-rail-out {
+  to {
+    width: 0;
+    opacity: 0;
+  }
+}
+
+.session-summary-rail {
+  animation: session-summary-rail-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.session-summary-rail[data-state="closed"] {
+  animation: session-summary-rail-out 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-summary-rail,
+  .session-summary-rail[data-state="closed"] {
+    animation: none;
+  }
+}

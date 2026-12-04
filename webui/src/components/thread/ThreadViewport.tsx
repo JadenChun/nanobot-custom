@@ -24,6 +24,7 @@ import {
   type ThreadMotionGeometry,
 } from "@/components/thread/thread-motion";
 import { Button } from "@/components/ui/button";
+import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 import {
   findPromptElement,
   promptTop,
@@ -625,6 +626,14 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         : EXTERNAL_COMPOSER_SCROLL_BUTTON_BOTTOM_PX);
   const scrollViewportStyle =
     keyboardInsetBottom > 0 ? { bottom: keyboardInsetBottom } : undefined;
+  const scrollButtonPresence = useExitPresence(
+    showScrollToBottomButton && !obscured && (!atBottom || hasMoreAfter) ? true : null,
+    180,
+  );
+  const scrollButtonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!scrollButtonPresence.open) releaseFocusWithin(scrollButtonRef.current);
+  }, [scrollButtonPresence.open]);
 
   const captureHistoryScrollAnchor = useCallback((preferredElement?: HTMLElement | null) => {
     if (virtualize) return false;
@@ -1692,14 +1701,19 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         />
       ) : null}
 
-      {showScrollToBottomButton && !obscured && (!atBottom || hasMoreAfter) && (
+      {scrollButtonPresence.value && (
         <div
           className="absolute left-1/2 z-20 -translate-x-1/2"
           style={{ bottom: scrollButtonBottom }}
+          // Leaving: keep it painted for the fade, but out of reach.
+          aria-hidden={scrollButtonPresence.open ? undefined : true}
         >
           <Button
+            ref={scrollButtonRef}
             variant="outline"
             size={hasMoreAfter ? "sm" : "icon"}
+            data-state={scrollButtonPresence.open ? "open" : "closed"}
+            tabIndex={scrollButtonPresence.open ? undefined : -1}
             data-tail-activity={tailActivityPending || (hasMoreAfter && isStreaming) ? "true" : undefined}
             onClick={() => {
               if (hasMoreAfter && onGoToLatest) {
@@ -1714,7 +1728,10 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 ? "h-8 gap-1.5 rounded-full px-3 text-xs shadow-md"
                 : "h-8 w-8 rounded-full shadow-md",
               "bg-background/90 backdrop-blur",
-              "animate-in fade-in-0 zoom-in-95",
+              "duration-150 ease-out",
+              "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:slide-in-from-bottom-1",
+              "data-[state=closed]:pointer-events-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+              "data-[state=closed]:zoom-out-95 data-[state=closed]:slide-out-to-bottom-1 data-[state=closed]:fill-mode-forwards",
             )}
             aria-label={hasMoreAfter
               ? t("thread.goToLatest", { defaultValue: "Go to latest" })

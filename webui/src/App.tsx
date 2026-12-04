@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import { floatingSurfaceElevationClassName } from "@/components/ui/floating-surf
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { MobileConnectionNotice } from "@/components/MobileConnectionNotice";
 import { useMobileBack } from "@/hooks/useMobileBack";
+import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 
 import { useSessions } from "@/hooks/useSessions";
 import { useDeferredTitleRefresh } from "@/hooks/useDeferredTitleRefresh";
@@ -134,6 +136,13 @@ const RenameChatDialog = lazy(async () => {
   const module = await import("@/components/RenameChatDialog");
   return { default: module.RenameChatDialog };
 });
+
+const toastMotionClassName = cn(
+  "duration-200 ease-out",
+  "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2",
+  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2",
+  "data-[state=closed]:fill-mode-forwards",
+);
 
 function SurfaceLoadingFallback() {
   const { t } = useTranslation();
@@ -487,6 +496,7 @@ function HostChrome({
 function PairingCodePopup({
   requests,
   total,
+  open = true,
   busyCode,
   error,
   onApprove,
@@ -494,6 +504,8 @@ function PairingCodePopup({
 }: {
   requests: PairingRequestInfo[];
   total: number;
+  /** False while the popup animates out with its last requests. */
+  open?: boolean;
   busyCode: string | null;
   error: string | null;
   onApprove: (code: string) => void;
@@ -501,6 +513,7 @@ function PairingCodePopup({
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState("");
+  const popupRef = useRef<HTMLDivElement>(null);
   const normalizedCode = normalizePairingCode(value);
   const matchedRequest = useMemo(
     () => requests.find((request) => request.code === normalizedCode) ?? null,
@@ -513,27 +526,36 @@ function PairingCodePopup({
   const showNoMatch = isCompleteCode && !matchedRequest && !busyCode;
 
   useEffect(() => {
-    if (!matchedRequest || busyCode) return;
+    // A closing popup still shows its last requests; never approve from it.
+    if (!open || !matchedRequest || busyCode) return;
     onApprove(matchedRequest.code);
-  }, [busyCode, matchedRequest, onApprove]);
+  }, [busyCode, matchedRequest, onApprove, open]);
 
   useEffect(() => {
     if (!requests.length) setValue("");
   }, [requests.length]);
 
+  useLayoutEffect(() => {
+    if (!open) releaseFocusWithin(popupRef.current);
+  }, [open]);
+
   if (!firstRequest) return null;
 
   return (
     <div
+      ref={popupRef}
       role="dialog"
       aria-live="polite"
       aria-label={t("app.pairing.title", { defaultValue: "Pair a chat user" })}
+      aria-hidden={open ? undefined : true}
+      data-state={open ? "open" : "closed"}
       className={cn(
         "fixed right-4 top-[calc(0.75rem+env(safe-area-inset-top))] z-[70]",
         "w-[min(calc(100vw-2rem),24rem)] rounded-modal",
         floatingSurfaceElevationClassName,
         "p-4",
-        "animate-in fade-in-0 slide-in-from-top-2 duration-200",
+        toastMotionClassName,
+        "data-[state=closed]:pointer-events-none",
       )}
     >
       <div className="flex items-start gap-3">
@@ -1083,6 +1105,13 @@ function Shell({
   const restartSawDisconnectRef = useRef(false);
   const [restartToast, setRestartToast] = useState<string | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
+  // Keep conditionally rendered overlays mounted through their exit animation.
+  const sessionSearchPresence = useExitPresence(sessionSearchOpen ? true : null);
+  const deletePresence = useExitPresence(pendingDelete);
+  const renamePresence = useExitPresence(pendingRename);
+  const projectRenamePresence = useExitPresence(pendingProjectRename);
+  const restartToastPresence = useExitPresence(restartToast);
+  const copyToastPresence = useExitPresence(copyToast);
   const copyToastTimerRef = useRef<number | null>(null);
   const [isRestarting, setIsRestarting] = useState(false);
   const [pairingRequests, setPairingRequests] = useState<PairingRequestInfo[]>([]);
@@ -2270,6 +2299,10 @@ function Shell({
     },
     [pairingRequests, snoozedPairingCodes],
   );
+  // Memoized, so the identity only changes when the visible list does.
+  const pairingPresence = useExitPresence(
+    visiblePairingRequests.length ? visiblePairingRequests : null,
+  );
 
   const onPairingAction = useCallback(
     async (action: "approve" | "deny", code: string) => {
@@ -2509,15 +2542,15 @@ function Shell({
             </Sheet>
           ) : null}
 
-          {sessionSearchOpen ? (
+          {sessionSearchPresence.value ? (
             <ErrorBoundary
-              resetKeys={[sessionSearchOpen]}
+              resetKeys={[sessionSearchPresence.value]}
               fallback={() => null}
               onError={() => setSessionSearchOpen(false)}
             >
               <Suspense fallback={null}>
                 <SessionSearchDialog
-                  open
+                  open={sessionSearchPresence.open}
                   onOpenChange={setSessionSearchOpen}
                   sessions={topicSessions}
                   activeKey={activeKey}
@@ -2536,6 +2569,8 @@ function Shell({
             <div
               className={cn(
                 "absolute inset-0 flex flex-col",
+                // Replays whenever the chat returns from settings (display:none -> flex).
+                "animate-in fade-in-0 duration-200 ease-out motion-reduce:animate-none",
                 view !== "chat" && "hidden",
               )}
             >
@@ -2586,7 +2621,7 @@ function Shell({
               />
             </div>
             {view !== "chat" && (
-              <div className="absolute inset-0 flex flex-col">
+              <div className="absolute inset-0 flex flex-col animate-in fade-in-0 duration-200 ease-out motion-reduce:animate-none">
                 <ErrorBoundary
                   resetKeys={[view, settingsInitialSection]}
                   onBack={onBackToChat}
@@ -2625,50 +2660,52 @@ function Shell({
           </main>
         </div>
 
-        {pendingDelete ? (
+        {deletePresence.value ? (
           <ErrorBoundary
-            resetKeys={[pendingDelete]}
+            resetKeys={[deletePresence.value]}
             fallback={() => null}
             onError={() => setPendingDelete(null)}
           >
             <Suspense fallback={null}>
               <DeleteConfirm
-                open
-                title={pendingDelete.items[0]?.label ?? ""}
-                count={pendingDelete.items.length}
-                automations={pendingDelete.automations}
+                open={deletePresence.open}
+                title={deletePresence.value.items[0]?.label ?? ""}
+                count={deletePresence.value.items.length}
+                automations={deletePresence.value.automations}
                 onCancel={() => setPendingDelete(null)}
                 onConfirm={onConfirmDelete}
               />
             </Suspense>
           </ErrorBoundary>
         ) : null}
-        {pendingRename ? (
+        {renamePresence.value ? (
           <ErrorBoundary
-            resetKeys={[pendingRename]}
+            resetKeys={[renamePresence.value]}
             fallback={() => null}
             onError={() => setPendingRename(null)}
           >
             <Suspense fallback={null}>
               <RenameChatDialog
-                open
-                title={pendingRename.label}
+                key={renamePresence.value.key}
+                open={renamePresence.open}
+                title={renamePresence.value.label}
                 onCancel={() => setPendingRename(null)}
                 onConfirm={onConfirmRename}
               />
             </Suspense>
           </ErrorBoundary>
         ) : null}
-        {pendingProjectRename ? (
+        {projectRenamePresence.value ? (
           <ErrorBoundary
-            resetKeys={[pendingProjectRename]}
+            resetKeys={[projectRenamePresence.value]}
             fallback={() => null}
             onError={() => setPendingProjectRename(null)}
           >
             <Suspense fallback={null}>
               <RenameChatDialog
-                open
-                title={pendingProjectRename.label}
+                key={projectRenamePresence.value.key}
+                open={projectRenamePresence.open}
+                title={projectRenamePresence.value.label}
                 dialogTitle={t("chat.renameProjectTitle")}
                 description={t("chat.renameProjectDescription")}
                 placeholder={t("chat.renameProjectPlaceholder")}
@@ -2678,36 +2715,41 @@ function Shell({
             </Suspense>
           </ErrorBoundary>
         ) : null}
-        {restartToast || copyToast ? (
+        {restartToastPresence.value || copyToastPresence.value ? (
           <div className="fixed left-1/2 top-[calc(0.75rem+env(safe-area-inset-top))] z-50 flex w-[min(32rem,calc(100vw-1rem))] -translate-x-1/2 flex-col items-center gap-2">
-            {restartToast ? (
+            {restartToastPresence.value ? (
               <div
                 role="status"
+                data-state={restartToastPresence.open ? "open" : "closed"}
                 className={cn(
                   floatingSurfaceElevationClassName,
+                  toastMotionClassName,
                   "max-w-full rounded-full px-4 py-2 text-sm font-medium",
                 )}
               >
-                {restartToast}
+                {restartToastPresence.value}
               </div>
             ) : null}
-            {copyToast ? (
+            {copyToastPresence.value ? (
               <div
                 role="status"
                 data-testid="copy-toast"
+                data-state={copyToastPresence.open ? "open" : "closed"}
                 className={cn(
                   floatingSurfaceElevationClassName,
+                  toastMotionClassName,
                   "max-w-full truncate rounded-full px-4 py-2 text-sm font-medium",
                 )}
               >
-                {copyToast}
+                {copyToastPresence.value}
               </div>
             ) : null}
           </div>
         ) : null}
         <PairingCodePopup
-          requests={visiblePairingRequests}
-          total={visiblePairingRequests.length}
+          requests={pairingPresence.value ?? []}
+          total={pairingPresence.value?.length ?? 0}
+          open={pairingPresence.open}
           busyCode={pairingBusyCode}
           error={pairingError}
           onApprove={(code) => void onPairingAction("approve", code)}

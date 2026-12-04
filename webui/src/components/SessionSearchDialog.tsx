@@ -39,13 +39,12 @@ export function SessionSearchDialog({
 
   const normalizedQuery = query.trim().toLowerCase();
   const sessionResults = useMemo(() => {
-    if (!open) return [];
     if (!normalizedQuery) return sessions;
     const terms = normalizedQuery.split(/\s+/).filter(Boolean);
     return sessions.filter((session) =>
       sessionMatchesTerms(session, terms, titleOverrides[session.key]),
     );
-  }, [normalizedQuery, open, sessions, titleOverrides]);
+  }, [normalizedQuery, sessions, titleOverrides]);
   const itemCount = sessionResults.length;
 
   useEffect(() => {
@@ -111,8 +110,6 @@ export function SessionSearchDialog({
   const sectionLabel = normalizedQuery
     ? t("sidebar.searchResults")
     : t("sidebar.recent");
-
-  if (!open) return null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
