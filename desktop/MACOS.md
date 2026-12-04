@@ -49,6 +49,30 @@ background-only AppKit activation policy. Screen and input operations still use
 the existing macOS permissions, but the gateway does not add a separate Python
 icon to the Dock or app switcher.
 
+### Code signing and persistent privacy permissions
+
+macOS attributes the gateway's Accessibility, input-posting, and screen
+permissions to `Kohaku.app`, because the app launches the gateway.
+`tauri.macos.conf.json` uses ad hoc signing (`"signingIdentity": "-"`) so
+anyone can build without a certificate. An ad hoc bundle's designated
+requirement is its CDHash. Every rebuild gets a new hash, so macOS stops
+honouring the earlier grant. System Settings still shows Kohaku as enabled,
+but input tools fail until you remove the entry and add the app again.
+
+For a long-lived install, sign with a stable identity at build time instead of
+editing the config:
+
+```bash
+security find-identity -v -p codesigning   # pick an "Apple Development" hash
+APPLE_SIGNING_IDENTITY=<hash> cargo tauri build --bundles app -- --locked
+codesign -d -r- path/to/Kohaku.app        # expect: identifier "org.kohaku.desktop" and anchor apple generic ...
+```
+
+With a certificate-based designated requirement, grants survive rebuilds that
+use the same team. After you switch from an ad hoc build, grant permissions
+once more. Also stop the gateway (`kohaku gateway stop`) before relaunching:
+a gateway adopted from the previous app keeps that app's identity.
+
 If the matching profile is already running under `kohaku gateway --foreground`,
 Desktop connects to that gateway without starting a second one or taking over
 its lifecycle. It reconnects when the same profile comes back. **Quit Kohaku**
