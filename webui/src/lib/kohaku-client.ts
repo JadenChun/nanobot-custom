@@ -722,6 +722,10 @@ export class KohakuClient {
    *
    * Completed turn ids are fenced even when the snapshot loses the generation
    * race: delayed websocket frames for older turns must never mutate newer UI.
+   *
+   * A rejected snapshot never fences the run this client still holds as live.
+   * Its websocket terminal frame is then the only evidence that can release
+   * the run, so fencing it would leave the chat marked running indefinitely.
    */
   reconcileCanonicalCompletion(
     chatId: string,
@@ -729,9 +733,18 @@ export class KohakuClient {
     completedTurnIds: readonly string[],
     snapshot?: CanonicalRunSnapshot,
   ): boolean {
+    const accepted = this.canReconcileCanonicalCompletion(
+      chatId,
+      expectedRunGeneration,
+      completedTurnIds,
+      snapshot,
+    );
+    const liveRunTurnId = !accepted && this.runStartedAtByChatId.has(chatId)
+      ? this.latestRunTurnIdByChatId.get(chatId)
+      : undefined;
     const fences = this.canonicalCompletedTurnIdsByChatId.get(chatId) ?? new Set<string>();
     for (const turnId of completedTurnIds) {
-      if (!turnId) continue;
+      if (!turnId || turnId === liveRunTurnId) continue;
       fences.add(turnId);
     }
     while (fences.size > KohakuClient.COMPLETED_TURN_FENCE_MAX) {
@@ -752,14 +765,7 @@ export class KohakuClient {
       else this.pendingInboundByChat.delete(chatId);
     }
 
-    if (!this.canReconcileCanonicalCompletion(
-      chatId,
-      expectedRunGeneration,
-      [],
-      snapshot,
-    )) {
-      return false;
-    }
+    if (!accepted) return false;
 
     const completed = new Set(fences);
     const observed = new Set(

@@ -887,6 +887,123 @@ describe("KohakuClient", () => {
     expect(client.getRunStartedAt("chat-race")).toBe(12_345);
   });
 
+  it("releases the live run when a rejected snapshot already lists it as completed", () => {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+    const handler = vi.fn();
+    client.onRunStatus(handler);
+    const requestGeneration = client.getRunGeneration("chat-live");
+
+    client.sendMessage("chat-live", "question", undefined, { turnId: "turn-live" });
+    socket.fakeMessage({
+      event: "goal_status",
+      chat_id: "chat-live",
+      status: "running",
+      started_at: 12_345,
+      turn_id: "turn-live",
+    });
+    // The transcript already persisted turn_end, but the gateway has not yet
+    // cleared its active turn, so this snapshot must be rejected.
+    expect(
+      client.reconcileCanonicalCompletion("chat-live", requestGeneration, ["turn-live"], {
+        activitySnapshotAvailable: true,
+        observedTurnIds: ["turn-live"],
+        hasPendingToolCalls: false,
+        activeTurnId: "turn-live",
+      }),
+    ).toBe(false);
+    expect(client.getRunStartedAt("chat-live")).toBe(12_345);
+
+    socket.fakeMessage({
+      event: "turn_end",
+      chat_id: "chat-live",
+      turn_id: "turn-live",
+      outcome: "completed",
+    });
+
+    expect(client.getRunStartedAt("chat-live")).toBeNull();
+    expect(handler).toHaveBeenLastCalledWith("chat-live", null);
+  });
+
+  it("releases an observed run when a rejected snapshot already lists it as completed", () => {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+    const handler = vi.fn();
+    client.onRunStatus(handler);
+    const requestGeneration = client.getRunGeneration("chat-observed");
+
+    socket.fakeMessage({
+      event: "goal_status",
+      chat_id: "chat-observed",
+      status: "running",
+      started_at: 12_345,
+      turn_id: "turn-observed",
+    });
+    expect(
+      client.reconcileCanonicalCompletion("chat-observed", requestGeneration, ["turn-observed"], {
+        activitySnapshotAvailable: true,
+        observedTurnIds: ["turn-observed"],
+        hasPendingToolCalls: false,
+        activeTurnId: "turn-observed",
+      }),
+    ).toBe(false);
+
+    socket.fakeMessage({
+      event: "goal_status",
+      chat_id: "chat-observed",
+      status: "idle",
+      turn_id: "turn-observed",
+    });
+
+    expect(client.getRunStartedAt("chat-observed")).toBeNull();
+    expect(handler).toHaveBeenLastCalledWith("chat-observed", null);
+  });
+
+  it("still fences an older turn when a rejected snapshot races a newer run", () => {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+    const requestGeneration = client.getRunGeneration("chat-older");
+
+    socket.fakeMessage({
+      event: "goal_status",
+      chat_id: "chat-older",
+      status: "running",
+      started_at: 12_345,
+      turn_id: "turn-new",
+    });
+    expect(
+      client.reconcileCanonicalCompletion("chat-older", requestGeneration, ["turn-old"]),
+    ).toBe(false);
+
+    // A delayed terminal frame for the fenced older turn must not touch the newer run.
+    socket.fakeMessage({
+      event: "turn_end",
+      chat_id: "chat-older",
+      turn_id: "turn-old",
+      outcome: "completed",
+    });
+    expect(client.getRunStartedAt("chat-older")).toBe(12_345);
+    expect(client.getRunTurnId("chat-older")).toBe("turn-new");
+  });
+
   it("rejects a user-only snapshot for a submitted turn that has not completed", () => {
     const client = new KohakuClient({
       url: "ws://test",
