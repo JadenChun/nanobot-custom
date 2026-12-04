@@ -2456,6 +2456,8 @@ class AgentLoop:
                 owned_work=child.holds_capacity,
                 pending_approval_id=child.pending_approval_id,
                 harness="claude_sdk" if child.harness == "claude_sdk" else None,
+                model=child.model,
+                reasoning_effort=child.reasoning_effort,
                 blocked_run_id=child.blocked_run_id,
                 result_disposition=(
                     child.background_result.state

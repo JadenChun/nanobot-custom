@@ -1869,7 +1869,29 @@ class ForegroundAgentManager:
                     policy_metadata={"delegated_child": admission.metadata()},
                 )
             run_id = f"{admission.child_id}-{uuid.uuid4().hex}"
-            registered = await tree.register_run(admission.child_id, run_id)
+            request = current_request_context()
+            runtime = (
+                runtime_override
+                if runtime_override is not None
+                else request.runtime
+                if request is not None and request.runtime is not None
+                else self._baseline_runtime
+            )
+            if model is not None:
+                runtime = replace(runtime, model=model)
+            if max_input_tokens is not None:
+                runtime = replace(runtime, context_window_tokens=max_input_tokens)
+            if max_output_tokens is not None or reasoning_effort is not None:
+                runtime = runtime.with_generation_overrides(
+                    max_tokens=max_output_tokens,
+                    reasoning_effort=reasoning_effort,
+                )
+            registered = await tree.register_run(
+                admission.child_id,
+                run_id,
+                model=runtime.model,
+                reasoning_effort=runtime.generation.reasoning_effort,
+            )
             if registered is None:
                 await tree.release(admission.child_id, reason="run_registration_failed")
                 return AgentRunResult(
@@ -1912,23 +1934,6 @@ class ForegroundAgentManager:
                     "The complete tool batch is checked before execution; state-changing or "
                     "unknown browser/device/crawler actions are blocked and cannot be elevated "
                     "by parent approval."
-                )
-            request = current_request_context()
-            runtime = (
-                runtime_override
-                if runtime_override is not None
-                else request.runtime
-                if request is not None and request.runtime is not None
-                else self._baseline_runtime
-            )
-            if model is not None:
-                runtime = replace(runtime, model=model)
-            if max_input_tokens is not None:
-                runtime = replace(runtime, context_window_tokens=max_input_tokens)
-            if max_output_tokens is not None or reasoning_effort is not None:
-                runtime = runtime.with_generation_overrides(
-                    max_tokens=max_output_tokens,
-                    reasoning_effort=reasoning_effort,
                 )
             child_policies: list[ToolPolicy] = [
                 _ChildAuthorityPolicy(
@@ -3428,11 +3433,21 @@ capability boundary and report the work that the follow-up changes."""
 
         run_id = f"{child.child_id}-{uuid.uuid4().hex}"
         launch_fence = tree.begin_launch(child_id)
+        request_context = current_request_context()
+        runtime = (
+            self._crawler_runtime
+            if role == "crawler"
+            else request_context.runtime
+            if request_context is not None and request_context.runtime is not None
+            else self._baseline_runtime
+        )
         claimed = await tree.begin_followup_run(
             child_id,
             run_id=run_id,
             expected_run_id=child.current_run_id,
             expected=expected,
+            model=runtime.model,
+            reasoning_effort=runtime.generation.reasoning_effort,
         )
         if claimed is None:
             launch_fence.release()
@@ -3510,14 +3525,6 @@ capability boundary and report the work that the follow-up changes."""
             if identifier in identifiers:
                 ack_event.set()
 
-        request_context = current_request_context()
-        runtime = (
-            self._crawler_runtime
-            if role == "crawler"
-            else request_context.runtime
-            if request_context is not None and request_context.runtime is not None
-            else self._baseline_runtime
-        )
         max_iterations_value = child.policy_facts.get("max_iterations")
         max_iterations = (
             max_iterations_value

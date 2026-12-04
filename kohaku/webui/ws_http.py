@@ -138,6 +138,7 @@ from kohaku.webui.outbound_wire import (
     DELEGATED_CHILD_RUN_TOTAL_FIELDS,
     DELEGATED_CHILD_RUN_TOTAL_STATES,
     ExternalApprovalWirePayload,
+    delegated_child_display_fields,
     delegated_child_run_total,
 )
 from kohaku.webui.session_automations import (
@@ -4746,6 +4747,7 @@ def _hydrated_child_payload(
         "child_session_key": child_key,
         "profile": profile,
         **({"harness": "claude_sdk"} if payload.get("harness") == "claude_sdk" else {}),
+        **delegated_child_display_fields(payload),
         "state": state,
         "runtime_generation": generation,
         "task_label": payload.get("task_label") if isinstance(payload.get("task_label"), str) else None,
@@ -5211,6 +5213,7 @@ def _child_overview_fields(
         )
     if assignment.strip():
         fields["assignment"] = assignment[:_CHILD_ASSIGNMENT_MAX_CHARS]
+    fields.update(delegated_child_display_fields(payload))
     duration_ms = _child_duration_ms(payload, events)
     if duration_ms is not None:
         fields["duration_ms"] = duration_ms

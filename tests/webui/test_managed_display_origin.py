@@ -622,6 +622,8 @@ async def test_delegated_child_activity_carries_root_origin_and_drops_after_repl
             child_id="child-1",
             profile="delegated",
             harness="native",
+            model=None,
+            reasoning_effort=None,
             state="running",
             outcome=None,
             runtime_generation=1,

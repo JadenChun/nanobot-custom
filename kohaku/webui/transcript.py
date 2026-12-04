@@ -38,8 +38,10 @@ from kohaku.webui.metadata import (
     WEBUI_TURN_METADATA_KEY,
 )
 from kohaku.webui.outbound_wire import (
+    DELEGATED_CHILD_DISPLAY_TEXT_LIMITS,
     DELEGATED_CHILD_RUN_TOTAL_FIELDS,
     DELEGATED_CHILD_RUN_TOTAL_STATES,
+    delegated_child_display_fields,
     delegated_child_run_total,
 )
 from kohaku.webui.session_identity import webui_chat_id, webui_session_key
@@ -490,6 +492,7 @@ def validate_retained_transcript_record(row: dict[str, object]) -> None:
             "parent_incarnation", "root_key", "root_store_identity",
             "root_incarnation", "child_store_identity", "child_incarnation",
             "pending_approval_id", "blocked_run_id", "result_disposition", "spawn_call_id",
+            "model", "reasoning_effort",
         )
         if any(
             row.get(name) is not None and not isinstance(row.get(name), str)
@@ -4111,6 +4114,7 @@ def replay_transcript_to_ui_messages(
                 ),
                 "profile": profile,
                 **({"harness": "claude_sdk"} if rec.get("harness") == "claude_sdk" else {}),
+                **delegated_child_display_fields(rec),
                 "state": state,
                 "runtime_generation": generation,
                 "task_label": task_label,
@@ -4202,6 +4206,14 @@ def replay_transcript_to_ui_messages(
                     and child["child_run_id"] == previous.get("child_run_id")
                 ):
                     for name in DELEGATED_CHILD_RUN_TOTAL_FIELDS:
+                        if name in previous and name not in child:
+                            child[name] = previous[name]
+                if (
+                    next_version[0] == prior_version[0]
+                    and child["child_run_id"]
+                    and child["child_run_id"] == previous.get("child_run_id")
+                ):
+                    for name in DELEGATED_CHILD_DISPLAY_TEXT_LIMITS:
                         if name in previous and name not in child:
                             child[name] = previous[name]
                 # The child stays with the turn that spawned it, not a follow-up's turn.

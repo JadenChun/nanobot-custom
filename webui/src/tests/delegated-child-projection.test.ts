@@ -112,6 +112,36 @@ describe("delegated child projection ordering", () => {
     expect(stale.messages[0]?.delegatedChild).not.toHaveProperty("duration_ms");
   });
 
+  it("carries the run's model, keeps it for the same run, and tolerates older rows", () => {
+    const withModel = child({ model: "gpt-6.1", reasoning_effort: "high" });
+    expect(parseDelegatedChildPayload(withModel)).toMatchObject({
+      model: "gpt-6.1",
+      reasoning_effort: "high",
+    });
+    // Malformed display facts read as unknown instead of rejecting the child.
+    const malformed = parseDelegatedChildPayload({
+      ...child(), model: 7, reasoning_effort: "x".repeat(33),
+    });
+    expect(malformed).not.toBeNull();
+    expect(malformed).not.toHaveProperty("model");
+    expect(malformed).not.toHaveProperty("reasoning_effort");
+
+    const live = merge([row(child())], [{ ...withModel, state_sequence: 2 }]);
+    expect(live.messages[0]?.delegatedChild).toMatchObject({ model: "gpt-6.1" });
+    // An older equal-version record without a model neither conflicts nor erases it.
+    const older = merge(live.messages, [child({ state_sequence: 2 })], "hydration");
+    expect(older.refreshRequired).toBe(false);
+    expect(older.messages[0]?.delegatedChild).toMatchObject({ model: "gpt-6.1" });
+    const conflict = merge(live.messages, [{ ...withModel, state_sequence: 2, model: "other" }]);
+    expect(conflict.refreshRequired).toBe(true);
+
+    const followup = merge(live.messages, [child({
+      run_sequence: 2, child_run_id: "child-run-2", model: "gpt-6.2",
+    })]);
+    expect(followup.messages[0]?.delegatedChild).toMatchObject({ model: "gpt-6.2" });
+    expect(followup.messages[0]?.delegatedChild).not.toHaveProperty("reasoning_effort");
+  });
+
   it("retains an explicit source-less summary beside a canonical sibling without control authority", () => {
     const summary = {
       history_kind: "summary",

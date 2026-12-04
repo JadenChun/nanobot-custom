@@ -396,6 +396,104 @@ async def test_uncertain_and_legacy_records_have_no_run_totals(tmp_path):
         assert getattr(broken, field) is None
 
 
+async def test_each_run_records_the_model_it_runs_on(tmp_path):
+    sessions, tree = _new_tree(tmp_path)
+    parent = _new_parent(sessions)
+    admission = await _admit(tree, parent)
+    assert admission.model is None and "model" not in admission.metadata()
+    assert await tree.activate(admission.child_id)
+    live = await tree.register_run(
+        admission.child_id, "run-1", model="gpt-6.1", reasoning_effort="high",
+    )
+    assert (live.model, live.reasoning_effort) == ("gpt-6.1", "high")
+    done = await tree.complete(live.child_id, outcome="completed")
+    assert (done.model, done.reasoning_effort) == ("gpt-6.1", "high")
+    saved = sessions.read_session_metadata(done.session_key)["metadata"]["delegation_child"]
+    assert (saved["model"], saved["reasoning_effort"]) == ("gpt-6.1", "high")
+    parsed = _parse_child_admission(done.session_key, saved)
+    assert (parsed.model, parsed.reasoning_effort) == ("gpt-6.1", "high")
+
+    # Older records carry no model, and malformed values read as unknown.
+    legacy = {k: v for k, v in saved.items() if k not in {"model", "reasoning_effort"}}
+    assert _parse_child_admission(done.session_key, legacy).model is None
+    for broken in ({"model": 7}, {"model": ""}, {"model": "m" * 201}):
+        assert _parse_child_admission(done.session_key, {**saved, **broken}).model is None
+
+    # A follow-up names its own model; a default effort is not carried over.
+    claimed = await tree.begin_followup_run(
+        done.child_id,
+        run_id="run-2",
+        expected_run_id="run-1",
+        expected=tree.capture_child_control_state(done.child_id),
+        model="gpt-6.2",
+    )
+    assert (claimed.model, claimed.reasoning_effort) == ("gpt-6.2", None)
+    assert "reasoning_effort" not in claimed.metadata()
+
+
+async def test_child_event_wire_transcript_and_hydration_carry_the_model():
+    from dataclasses import replace
+
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.tools.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from kohaku.webui.outbound_wire import encode_delegated_child
+    from kohaku.webui.transcript import (
+        replay_transcript_to_ui_messages,
+        validate_retained_transcript_record,
+    )
+    from kohaku.webui.ws_http import _child_overview_fields, _hydrated_child_payload
+    from tests.agent.test_delegated_child_events import _make_admission
+
+    legacy = _make_admission()
+    modern = replace(legacy, model="claude-sonnet-5-5", reasoning_effort="xhigh")
+    expected_by_case = (
+        (modern, {"model": "claude-sonnet-5-5", "reasoning_effort": "xhigh"}),
+        (legacy, {}),
+    )
+    for admission, expected in expected_by_case:
+        loop = AgentLoop.__new__(AgentLoop)
+        loop.bus = SimpleNamespace(publish_outbound=AsyncMock())
+        token = bind_request_context(RequestContext(
+            channel="websocket", chat_id="chat-a", session_key="websocket:chat-a",
+        ))
+        try:
+            await loop._publish_delegated_child(admission)
+        finally:
+            reset_request_context(token)
+        event = loop.bus.publish_outbound.await_args.args[0].event
+        wire = dict(encode_delegated_child("chat-a", event))
+        validate_retained_transcript_record(wire)
+        [row] = [
+            message["delegatedChild"]
+            for message in replay_transcript_to_ui_messages([wire])
+            if message.get("delegatedChild")
+        ]
+        hydrated = _hydrated_child_payload(
+            admission.session_key,
+            admission.metadata(),
+            parent_key=admission.parent_key,
+            root_key=admission.root_key,
+            parent_source=None,
+            root_source=None,
+            child_source=None,
+            runtime_executable=False,
+        )
+        overview = _child_overview_fields(admission.metadata(), [])
+        for payload in (wire, row, hydrated, overview):
+            assert {
+                name: payload[name] for name in ("model", "reasoning_effort") if name in payload
+            } == expected
+
+    with pytest.raises(ValueError):
+        validate_retained_transcript_record({**wire, "model": 7})
+    [message] = replay_transcript_to_ui_messages([{**wire, "model": 7}])
+    assert "model" not in message["delegatedChild"]
+
+
 async def test_child_event_wire_transcript_and_hydration_carry_run_totals():
     from dataclasses import replace
 

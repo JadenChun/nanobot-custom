@@ -70,7 +70,7 @@ function preventTouchScroll(event: TouchEvent) {
   if (event.cancelable) event.preventDefault();
 }
 
-function compactModelName(model?: string | null): string | null {
+export function compactModelName(model?: string | null): string | null {
   const value = model?.trim();
   if (!value) return null;
   return value.split("/").at(-1) || value;
@@ -754,7 +754,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
   );
 }
 
-function effortLabel(effort: string): string {
+export function effortLabel(effort: string): string {
   return effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
@@ -924,7 +924,7 @@ function SetupPromptLabel({ label }: { label: string }) {
   );
 }
 
-function PresetProviderIcon({
+export function PresetProviderIcon({
   label,
   modelDetail,
   provider,

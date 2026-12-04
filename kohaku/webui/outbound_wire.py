@@ -110,6 +110,8 @@ class DelegatedChildWirePayload(TypedDict):
     duration_ms: NotRequired[int]
     step_count: NotRequired[int]
     harness: NotRequired[str]
+    model: NotRequired[str]
+    reasoning_effort: NotRequired[str]
 
 
 class StopTargetWirePayload(TypedDict):
@@ -262,6 +264,18 @@ def delegated_child_run_total(value: object) -> int | None:
     return value if type(value) is int and 0 <= value < 2**53 else None
 
 
+DELEGATED_CHILD_DISPLAY_TEXT_LIMITS = {"model": 200, "reasoning_effort": 32}
+
+
+def delegated_child_display_fields(source: Mapping[str, object]) -> dict[str, str]:
+    """The child's model and reasoning effort, when known and bounded."""
+    return {
+        name: value
+        for name, limit in DELEGATED_CHILD_DISPLAY_TEXT_LIMITS.items()
+        if isinstance(value := source.get(name), str) and 0 < len(value) <= limit
+    }
+
+
 def encode_delegated_child(
     chat_id: str,
     event: DelegatedChildEvent,
@@ -312,6 +326,13 @@ def encode_delegated_child(
             payload["step_count"] = step_count
     if event.harness == "claude_sdk":
         payload["harness"] = event.harness
+    display = delegated_child_display_fields(
+        {"model": event.model, "reasoning_effort": event.reasoning_effort},
+    )
+    if "model" in display:
+        payload["model"] = display["model"]
+    if "reasoning_effort" in display:
+        payload["reasoning_effort"] = display["reasoning_effort"]
     return payload
 
 

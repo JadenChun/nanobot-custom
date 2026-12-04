@@ -265,6 +265,9 @@ async def test_foreground_crawler_uses_its_own_model_and_budget(engine_config, m
         assert request.max_iterations == 9
         assert request.runtime.generation.max_tokens == 1400
         assert request.runtime.generation.reasoning_effort == "low"
+        # The child record names the model and effort the run actually uses.
+        assert request.admission.model == "vendor/cheap-crawler-model"
+        assert request.admission.reasoning_effort == "low"
         assert request.tools.tool_names == ["social_crawl"]
         assert request.tools.get("social_crawl").supports_parallel_calls is False
         prompt = request.instructions

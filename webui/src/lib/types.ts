@@ -151,6 +151,9 @@ export interface DelegatedChildPayload {
   result_summary_truncated?: boolean;
   duration_ms?: number;
   step_count?: number;
+  /** Model and reasoning effort of the current or last run. Absent when unknown. */
+  model?: string;
+  reasoning_effort?: string;
   outcome?: string | null;
   runtime_generation: number;
   turn_id?: string | null;
@@ -195,6 +198,8 @@ export interface DelegatedChildSummaryPayload {
   result_summary_truncated: boolean;
   duration_ms?: number;
   step_count?: number;
+  model?: string;
+  reasoning_effort?: string;
   outcome: string | null;
   runtime_generation: number | null;
   turn_id?: string | null;
@@ -1968,6 +1973,8 @@ export type InboundEvent =
       result_summary_truncated: boolean;
       duration_ms?: number;
       step_count?: number;
+      model?: string;
+      reasoning_effort?: string;
       outcome?: string | null;
       runtime_generation: number;
       turn_id?: string | null;

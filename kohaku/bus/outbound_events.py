@@ -159,6 +159,8 @@ class DelegatedChildEvent(AgentEvent):
     result_disposition: str | None = None
     harness: str | None = None
     spawn_call_id: str | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
 
 
 DelegatedChildStreamKind = Literal[

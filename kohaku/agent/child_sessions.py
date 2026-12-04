@@ -59,6 +59,8 @@ _TERMINAL_STATES = frozenset({
 })
 _HISTORICAL_TERMINAL_STATES = frozenset({"completed", "failed", "stopped", "refused"})
 _SAFE_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+CHILD_MODEL_MAX_CHARS = 200
+CHILD_REASONING_EFFORT_MAX_CHARS = 32
 # Completed children with one of these outcomes returned usable work and accept follow-ups.
 SETTLED_RESULT_OUTCOMES = frozenset({"completed", "partial"})
 _TASK_LABEL_LIMIT = 60
@@ -239,6 +241,9 @@ class ChildAdmission:
     run_tool_baseline: int | None = None
     duration_ms: int | None = None
     step_count: int | None = None
+    # Model and reasoning effort of the current or last run. Display only.
+    model: str | None = None
+    reasoning_effort: str | None = None
 
     @property
     def live(self) -> bool:
@@ -299,6 +304,8 @@ class ChildAdmission:
                     ("run_tool_baseline", self.run_tool_baseline),
                     ("duration_ms", self.duration_ms),
                     ("step_count", self.step_count),
+                    ("model", self.model),
+                    ("reasoning_effort", self.reasoning_effort),
                 )
                 if value is not None
             },
@@ -318,6 +325,11 @@ def assignment_digest(
         repr(sorted((policy_facts or {}).items())),
     ])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _display_text(value: object, limit: int) -> str | None:
+    """Bounded display-only text; anything else reads as unknown."""
+    return value if isinstance(value, str) and 0 < len(value) <= limit else None
 
 
 def _relative_paths(text: str, roots: Sequence[str]) -> str:
@@ -703,6 +715,11 @@ def _parse_child_admission(key: str, data: Mapping[str, object]) -> ChildAdmissi
         run_tool_baseline=run_total("run_tool_baseline"),
         duration_ms=run_total("duration_ms"),
         step_count=run_total("step_count"),
+        # Older records carry no model; they read as unknown.
+        model=_display_text(data.get("model"), CHILD_MODEL_MAX_CHARS),
+        reasoning_effort=_display_text(
+            data.get("reasoning_effort"), CHILD_REASONING_EFFORT_MAX_CHARS,
+        ),
     )
 
 
@@ -1796,7 +1813,14 @@ class DelegationTree:
     async def begin_join(self, child_id: str) -> ChildAdmission | None:
         return await self._transition(child_id, "joining")
 
-    async def register_run(self, child_id: str, run_id: str) -> ChildAdmission | None:
+    async def register_run(
+        self,
+        child_id: str,
+        run_id: str,
+        *,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> ChildAdmission | None:
         """Persist the next safe run identity before a child turn is launched."""
         if not _SAFE_RUN_ID.fullmatch(run_id):
             raise ValueError("delegated child run id is not filename safe")
@@ -1817,6 +1841,8 @@ class DelegationTree:
                 run_tool_baseline=self._tool_result_count(current),
                 duration_ms=None,
                 step_count=None,
+                model=_display_text(model, CHILD_MODEL_MAX_CHARS),
+                reasoning_effort=_display_text(reasoning_effort, CHILD_REASONING_EFFORT_MAX_CHARS),
                 updated_at=time.time(),
             )
             if not self._persist(updated):
@@ -1831,6 +1857,8 @@ class DelegationTree:
         run_id: str,
         expected_run_id: str,
         expected: ChildControlState,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> ChildAdmission | None:
         """Claim one new run on a settled healthy child source."""
         if not _SAFE_RUN_ID.fullmatch(run_id):
@@ -1881,6 +1909,8 @@ class DelegationTree:
                 run_tool_baseline=self._tool_result_count(current),
                 duration_ms=None,
                 step_count=None,
+                model=_display_text(model, CHILD_MODEL_MAX_CHARS),
+                reasoning_effort=_display_text(reasoning_effort, CHILD_REASONING_EFFORT_MAX_CHARS),
                 updated_at=time.time(),
             )
             if not self._persist(updated):

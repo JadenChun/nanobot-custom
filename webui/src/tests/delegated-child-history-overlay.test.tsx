@@ -256,12 +256,12 @@ function stubPages(...pages: unknown[]) {
   vi.stubGlobal("fetch", fetchMock);
 }
 
-function renderCanonical() {
+function renderCanonical(child: DelegatedChildPayload = canonicalChild) {
   render(
     <DelegatedChildHistoryOverlay
-      child={canonicalChild}
+      child={child}
       rootKey={root.session_key}
-      rootRows={[canonicalChild]}
+      rootRows={[child]}
       expectedRoot={root}
       provenanceComplete
       token="tok"
@@ -483,6 +483,35 @@ describe("DelegatedChildHistoryOverlay child history", () => {
 
     expect(await screen.findByText("Worked for 6m 12s")).toBeInTheDocument();
     expect(screen.getByRole("dialog").querySelectorAll("[data-message-timestamp]")).toHaveLength(0);
+  });
+
+  it("names the model the child runs on", async () => {
+    stubPages(historyPayload([textRow("report", "assistant", "Report")]));
+    renderCanonical({
+      ...canonicalChild,
+      model: "openrouter/anthropic/claude-sonnet-5-5",
+      reasoning_effort: "high",
+    });
+
+    const badge = await screen.findByTestId("delegated-child-model");
+    expect(badge).toHaveTextContent("claude-sonnet-5-5");
+    expect(badge).toHaveTextContent("High");
+    expect(badge).toHaveAttribute("title", "openrouter/anthropic/claude-sonnet-5-5 · High");
+  });
+
+  it("reads the model from the history page when the activity row predates it", async () => {
+    stubPages(historyPayload([textRow("report", "assistant", "Report")], { model: "gpt-6.1" }));
+    renderCanonical();
+
+    expect(await screen.findByTestId("delegated-child-model")).toHaveTextContent("gpt-6.1");
+  });
+
+  it("shows no model chip when the model is unknown", async () => {
+    stubPages(historyPayload([textRow("report", "assistant", "Report")]));
+    renderCanonical();
+
+    await screen.findByText("Report");
+    expect(screen.queryByTestId("delegated-child-model")).not.toBeInTheDocument();
   });
 
   it.each([true, false])(

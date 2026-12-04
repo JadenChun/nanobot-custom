@@ -1,4 +1,5 @@
 import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
+import { ChildModelBadge } from "@/components/thread/ChildModelBadge";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowDown, ArrowLeft, ChevronRight } from "lucide-react";
@@ -86,6 +87,30 @@ export interface DelegatedChildHistoryOverlayProps {
 interface ChildHistoryOverview {
   assignment: string | null;
   durationMs: number | null;
+  model: string | null;
+  reasoningEffort: string | null;
+}
+
+const EMPTY_OVERVIEW: ChildHistoryOverview = {
+  assignment: null,
+  durationMs: null,
+  model: null,
+  reasoningEffort: null,
+};
+
+function historyOverview(page: ChildHistoryOverview): ChildHistoryOverview {
+  return {
+    assignment: page.assignment,
+    durationMs: page.durationMs,
+    model: page.model,
+    reasoningEffort: page.reasoningEffort,
+  };
+}
+
+function boundedText(value: unknown, limit: number): string | null {
+  return typeof value === "string" && value.length > 0 && Array.from(value).length <= limit
+    ? value
+    : null;
 }
 
 interface ChildHistoryPage extends ChildHistoryOverview {
@@ -245,15 +270,24 @@ function parseHistoryPage(
   ) {
     throw new Error("This delegated history page is incomplete. Return to the parent chat and refresh.");
   }
-  const { assignment, duration_ms: durationMs } = payload as WebuiThreadPersistedPayload & {
+  const {
+    assignment,
+    duration_ms: durationMs,
+    model,
+    reasoning_effort: reasoningEffort,
+  } = payload as WebuiThreadPersistedPayload & {
     assignment?: unknown;
     duration_ms?: unknown;
+    model?: unknown;
+    reasoning_effort?: unknown;
   };
   return {
     assignment: typeof assignment === "string" && assignment.trim() ? assignment : null,
     durationMs: typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs >= 0
       ? durationMs
       : null,
+    model: boundedText(model, 200),
+    reasoningEffort: boundedText(reasoningEffort, 32),
     messages: messages.filter((message): message is UIMessage => message !== null),
     historyKind: payload.history_kind,
     beforeCursor: page.before_cursor,
@@ -479,10 +513,7 @@ export function DelegatedChildHistoryOverlay({
   }, []);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [historyKind, setHistoryKind] = useState<"canonical" | "summary" | null>(null);
-  const [overview, setOverview] = useState<ChildHistoryOverview>({
-    assignment: null,
-    durationMs: null,
-  });
+  const [overview, setOverview] = useState<ChildHistoryOverview>(EMPTY_OVERVIEW);
   const [beforeCursor, setBeforeCursor] = useState<string | null>(null);
   const [hasMoreBefore, setHasMoreBefore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -506,7 +537,7 @@ export function DelegatedChildHistoryOverlay({
     setLiveRows([]);
     setAwayFromBottom(false);
     setHistoryKind(null);
-    setOverview({ assignment: null, durationMs: null });
+    setOverview(EMPTY_OVERVIEW);
     setBeforeCursor(null);
     setHasMoreBefore(false);
     setLoading(true);
@@ -536,7 +567,7 @@ export function DelegatedChildHistoryOverlay({
       if (controller.signal.aborted || requestRef.current !== requestId) return;
       setMessages(page.messages);
       setHistoryKind(page.historyKind);
-      setOverview({ assignment: page.assignment, durationMs: page.durationMs });
+      setOverview(historyOverview(page));
       setBeforeCursor(page.beforeCursor);
       setHasMoreBefore(page.hasMoreBefore);
       setLoading(false);
@@ -635,6 +666,11 @@ export function DelegatedChildHistoryOverlay({
   }, [beforeCursor, hasMoreBefore, historyKind, loadingOlder, requestPage, setMessages]);
 
   const displayedChild = currentChild ?? child;
+  // The live payload names the current run's model; the history page covers older rows.
+  const childModel = displayedChild.model ?? overview.model;
+  const childReasoningEffort = displayedChild.model
+    ? displayedChild.reasoning_effort ?? null
+    : overview.reasoningEffort;
   const childLive = statusAvailable
     && provenanceComplete
     && historyKind === "canonical"
@@ -685,7 +721,7 @@ export function DelegatedChildHistoryOverlay({
         refreshQueuedRef.current = true;
         return;
       }
-      setOverview({ assignment: page.assignment, durationMs: page.durationMs });
+      setOverview(historyOverview(page));
       const previous = messagesRef.current;
       const merged = mergeLatestMessages(previous, page.messages);
       if (merged && merged.length > page.messages.length) {
@@ -845,6 +881,9 @@ export function DelegatedChildHistoryOverlay({
           </Title>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
             {displayedChild.harness === "claude_sdk" ? <ClaudeBadge /> : null}
+            {childModel ? (
+              <ChildModelBadge model={childModel} reasoningEffort={childReasoningEffort} />
+            ) : null}
             <span aria-live="polite">
               <SubagentStatus
                 child={displayedChild}

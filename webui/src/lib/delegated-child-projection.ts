@@ -60,6 +60,11 @@ const CHILD_FACT_KEYS = [
 
 const CHILD_RUN_TOTAL_KEYS = ["duration_ms", "step_count"] as const;
 const CHILD_RUN_TOTAL_STATES = new Set(["completed", "failed", "stopped"]);
+/** Display-only facts about the current run, bounded like the gateway bounds them. */
+const CHILD_DISPLAY_TEXT_LIMITS = { model: 200, reasoning_effort: 32 } as const;
+const CHILD_DISPLAY_KEYS = Object.keys(CHILD_DISPLAY_TEXT_LIMITS) as (
+  keyof typeof CHILD_DISPLAY_TEXT_LIMITS
+)[];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -96,6 +101,24 @@ function childCreatedAt(record: Record<string, unknown>): { created_at?: number 
   return typeof createdAt === "number" && Number.isFinite(createdAt) && createdAt > 0
     ? { created_at: createdAt }
     : {};
+}
+
+/** The child's model and reasoning effort; malformed or older values read as unknown. */
+function childDisplayFacts(
+  record: Record<string, unknown>,
+): Pick<DelegatedChildPayload, (typeof CHILD_DISPLAY_KEYS)[number]> {
+  const facts: Pick<DelegatedChildPayload, (typeof CHILD_DISPLAY_KEYS)[number]> = {};
+  for (const key of CHILD_DISPLAY_KEYS) {
+    const value = record[key];
+    if (
+      typeof value === "string"
+      && value.length > 0
+      && codePointLength(value) <= CHILD_DISPLAY_TEXT_LIMITS[key]
+    ) {
+      facts[key] = value;
+    }
+  }
+  return facts;
 }
 
 function parseChildRunTotals(
@@ -211,6 +234,7 @@ export function parseDelegatedChildPayload(value: unknown): DelegatedChildPayloa
     ...childCreatedAt(value),
     ...runTotals,
     ...(value.harness === "claude_sdk" ? { harness: "claude_sdk" } : {}),
+    ...childDisplayFacts(value),
     task_label: taskLabel,
     task_label_truncated: taskLabelTruncated,
     result_summary: resultSummary,
@@ -337,6 +361,7 @@ export function parseDelegatedChildSummaryPayload(
     ...childCreatedAt(value),
     ...runTotals,
     ...(value.harness === "claude_sdk" ? { harness: "claude_sdk" } : {}),
+    ...childDisplayFacts(value),
     state,
     task_label: taskLabel,
     task_label_truncated: taskLabelTruncated,
@@ -528,21 +553,25 @@ function compareVersion(a: DelegatedChildPayload, b: DelegatedChildPayload): num
 function canonicalFactsEqual(a: DelegatedChildPayload, b: DelegatedChildPayload): boolean {
   return CHILD_FACT_KEYS.every((key) => a[key] === b[key])
     && CHILD_RUN_TOTAL_KEYS.every((key) => a[key] === undefined || b[key] === undefined || a[key] === b[key])
+    // An older record may omit the run's model; only two different values conflict.
+    && CHILD_DISPLAY_KEYS.every((key) => a[key] === undefined || b[key] === undefined || a[key] === b[key])
     // An older record may omit the spawning call; only two different calls conflict.
     && (!a.spawn_call_id || !b.spawn_call_id || a.spawn_call_id === b.spawn_call_id);
 }
 
-/** An older projection can omit display-only metrics for this same child run. */
+/** An older projection can omit display-only facts and metrics for this same child run. */
 function withRunTotals<T extends DelegatedChildReference>(
   payload: T,
   fallback: DelegatedChildPayload,
 ): T {
-  if (!CHILD_RUN_TOTAL_STATES.has(payload.state)
-    || !payload.child_run_id
+  if (!payload.child_run_id
     || payload.child_run_id !== fallback.child_run_id
     || payload.run_sequence !== fallback.run_sequence) return payload;
   let result = payload;
-  for (const key of CHILD_RUN_TOTAL_KEYS) {
+  const keys = CHILD_RUN_TOTAL_STATES.has(payload.state)
+    ? [...CHILD_RUN_TOTAL_KEYS, ...CHILD_DISPLAY_KEYS]
+    : CHILD_DISPLAY_KEYS;
+  for (const key of keys) {
     if (payload[key] === undefined && fallback[key] !== undefined) {
       result = { ...result, [key]: fallback[key] };
     }
