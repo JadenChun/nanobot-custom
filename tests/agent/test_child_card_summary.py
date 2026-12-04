@@ -267,7 +267,7 @@ def _manager(tree):
         ("explorer", "completed", _report(False), ("completed", "completed")),
         ("worker", "completed", "plain report", ("completed", "completed")),
         ("worker", "repeated_no_progress", "Stopped.", ("completed", "partial")),
-        ("explorer", "max_iterations", None, ("failed", "max_iterations")),
+        ("explorer", "max_iterations", None, ("completed", "partial")),
         ("explorer", "cancelled", None, ("stopped", "cancelled")),
     ],
 )

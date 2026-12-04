@@ -671,6 +671,7 @@ class _TurnExecutionOptions:
     internal_include_skill_context: bool = True
     internal_tool_policy: ToolPolicy | None = None
     internal_max_iterations: int | None = None
+    internal_max_continuations: int = 0
     external_child: ChildTurnRequest | None = None
     approval_authority_check: Callable[[RunTurnContext], bool] | None = field(
         default=None, repr=False,
@@ -1797,6 +1798,7 @@ class AgentLoop:
                     internal_include_skill_context=request.include_skill_context,
                     internal_tool_policy=request.policy,
                     internal_max_iterations=request.max_iterations,
+                    internal_max_continuations=request.max_continuations,
                     external_child=request if child_workspace_scope is not None else None,
                     approval_authority_check=approval_authority_check,
                     on_approval_consumed=on_approval_consumed,
@@ -4743,6 +4745,7 @@ class AgentLoop:
                 allow_pre_dispatch_recovery=allow_pre_dispatch_recovery,
                 runtime=runtime,
                 max_iterations=(run_context.internal_max_iterations or self.max_iterations),
+                max_budget_continuations=run_context.internal_max_continuations,
                 max_tool_result_chars=self.max_tool_result_chars,
                 transcript_input=transcript_input,
                 transcript_builder=transcript_builder,
@@ -6628,6 +6631,7 @@ class AgentLoop:
             context.internal_include_skill_context = options.internal_include_skill_context
             context.internal_tool_policy = options.internal_tool_policy
             context.internal_max_iterations = options.internal_max_iterations
+            context.internal_max_continuations = options.internal_max_continuations
             context.external_child = options.external_child
             context.request_boundary_validator = options.request_boundary_validator
             context.followup_boundary_validator = options.followup_boundary_validator

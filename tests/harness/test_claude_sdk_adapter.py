@@ -194,6 +194,43 @@ async def test_retained_process_uses_one_sdk_owner_and_current_turn_authority(
     assert bridge.closed
 
 
+@pytest.mark.parametrize(
+    ("fields", "exhausted", "error"),
+    [
+        (
+            {"subtype": "error_max_turns", "is_error": True, "num_turns": 31},
+            True, "Claude Code reached its turn budget after 31 turns (error_max_turns).",
+        ),
+        (
+            {"subtype": "error_during_execution", "is_error": True, "errors": ["boom"]},
+            False, "Claude Code reported a turn error (error_during_execution): boom.",
+        ),
+        ({"subtype": "success", "is_error": False}, False, None),
+    ],
+)
+async def test_result_subtype_separates_budget_exhaustion_from_failure(
+    tmp_path, sdk_boundary, fields, exhausted, error,
+):
+    backend, _ = sdk_boundary
+    request = request_for(tmp_path)
+    process = await backend.start(request, resume=None, fork_session=False)
+
+    async def script(options):
+        yield sdk.ResultMessage(session_id="s", terminal_reason=None, result=None, **fields)
+
+    async def approve(*args):
+        pytest.fail("No tool needs approval")
+
+    sdk.script = script
+    try:
+        events = [event async for event in process.run(request, approve)]
+    finally:
+        await process.close()
+    finished = events[-1]
+    assert isinstance(finished, ExternalTurnFinished)
+    assert (finished.exhausted, finished.error) == (exhausted, error)
+
+
 @pytest.mark.parametrize("dependency", ["bwrap", "socat"])
 async def test_linux_sandbox_refuses_to_start_without_dependencies(
     tmp_path, monkeypatch, sdk_boundary, dependency,

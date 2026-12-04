@@ -585,6 +585,7 @@ class TurnContext:
     internal_include_skill_context: bool = True
     internal_tool_policy: ToolPolicy | None = field(default=None, repr=False)
     internal_max_iterations: int | None = field(default=None, repr=False)
+    internal_max_continuations: int = field(default=0, repr=False)
     external_child: ChildTurnRequest | None = field(default=None, repr=False)
     active_tool_bindings: CapturedToolBindings | None = field(default=None, repr=False)
     _active_tool_intent_binding_var: contextvars.ContextVar[

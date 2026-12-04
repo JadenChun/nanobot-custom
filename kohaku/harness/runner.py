@@ -33,6 +33,7 @@ from kohaku.harness.backend import (
     ExternalTurnOutcome,
     ExternalTurnRequest,
     HarnessCapabilityError,
+    RequestApproval,
     SessionHarnessBackend,
     StreamingSteerProcess,
 )
@@ -42,6 +43,16 @@ CLAUDE_TOOL_NAMES = {
     "NotebookEdit": "edit_file", "Bash": "exec", "Glob": "find_files", "Grep": "grep",
 }
 KOHAKU_MCP_TOOL_PREFIX = "mcp__kohaku__"
+_CONTINUATION_PROMPT = (
+    "[Internal continuation {round}/{limit}] Your previous turn reached its turn budget. "
+    "Continue the same assignment from where you stopped. Do not restart or repeat "
+    "completed work. When the assignment is finished, give your final report."
+)
+_HANDOFF_PROMPT = (
+    "[Internal handoff] The turn budget for this assignment is exhausted and tools are "
+    "unavailable now. Write a concise handoff: what is complete (files changed, checks "
+    "run and their results), what remains, and the exact next step to continue."
+)
 
 
 def normalize_tool_call(call: ExternalToolCall) -> ExternalToolCall:
@@ -229,7 +240,32 @@ class ExternalHarnessRunner:
             next_request = request
             while True:
                 await turn.consume(session, process.run(next_request, approve))
-                if turn.status != "completed" or session.stopping or not request.is_authorized():
+                if session.stopping or not request.is_authorized():
+                    break
+                if turn.status == "exhausted":
+                    if (
+                        not turn.slice_progress
+                        or turn.continuation_rounds >= request.max_continuations
+                        or session.session_id is None
+                    ):
+                        break
+                    # The budget ran out while work was still advancing. Resume
+                    # the same external session with a fresh budget slice.
+                    turn.continuation_rounds += 1
+                    turn.slice_progress = False
+                    await turn.commit_query_segment()
+                    logger.info(
+                        "External turn budget reached for session={}; continuing ({}/{})",
+                        request.session_key, turn.continuation_rounds, request.max_continuations,
+                    )
+                    process = await self._relaunch(session, request)
+                    session.launch_key = launch_key
+                    turn.status = "failed"
+                    next_request = replace(request, prompt=_CONTINUATION_PROMPT.format(
+                        round=turn.continuation_rounds, limit=request.max_continuations,
+                    ))
+                    continue
+                if turn.status != "completed":
                     break
                 prompts = turn.unsent_guidance + await turn.drain_guidance(terminal=not turn.unsent_guidance)
                 turn.unsent_guidance.clear()
@@ -237,6 +273,8 @@ class ExternalHarnessRunner:
                     break
                 turn.status = "failed"
                 next_request = replace(request, prompt="\n\n".join(prompts))
+            if turn.status == "exhausted" and not session.stopping and request.is_authorized():
+                await self._write_handoff(session, turn, request, approve)
             outcome = await turn.finish(session.session_id)
             reusable = (
                 request.retain_process and outcome.status == "completed" and session.session_id is not None
@@ -296,6 +334,55 @@ class ExternalHarnessRunner:
                         self._idle_timeout, session.close_process,
                     )
 
+    async def _relaunch(
+        self, session: _Session, request: ExternalTurnRequest,
+    ) -> ExternalHarnessProcess:
+        """Restart the process on the same external session with a fresh turn budget."""
+        await session.close_process_inline()
+        session.launch_key = None
+        session.process = await self._backend.start(
+            request, resume=session.session_id, fork_session=False,
+        )
+        return session.process
+
+    async def _write_handoff(
+        self, session: _Session, turn: _Turn, request: ExternalTurnRequest,
+        approve: RequestApproval,
+    ) -> None:
+        """Ask the exhausted session for a tool-free progress handoff.
+
+        The handoff is best effort: the turn stays exhausted (resumable) whether
+        or not the summary succeeds.
+        """
+        if session.session_id is None:
+            return
+        reason = turn.error
+        await turn.commit_query_segment()
+        start = len(turn.text)
+        handoff_request = replace(
+            request,
+            prompt=_HANDOFF_PROMPT,
+            max_turns=1,
+            policy=replace(request.policy, allowed_tools=frozenset()),
+            bridged_tools=(),
+            execute_bridged_tool=None,
+        )
+        try:
+            process = await self._relaunch(session, handoff_request)
+            await turn.consume(session, process.run(handoff_request, approve))
+        except Exception as exc:
+            if session.stopping:
+                raise
+            logger.warning(
+                "External handoff failed for session={}: {}", request.session_key, type(exc).__name__,
+            )
+        if session.stopping:
+            return
+        handoff = "".join(turn.text[start:]).strip()
+        turn.handoff = handoff or None
+        turn.status = "exhausted"
+        turn.error = reason
+
     def notify_steer(self, session_key: str) -> None:
         session = self._sessions.get(session_key)
         if session is not None and not session.stopping and isinstance(session.process, StreamingSteerProcess):
@@ -336,12 +423,16 @@ class _Turn:
     results: dict[str, ExternalToolResult] = field(default_factory=dict)
     edits: list[dict[str, object]] = field(default_factory=list)
     commands: list[tuple[str, str]] = field(default_factory=list)
-    status: Literal["completed", "failed", "cancelled"] = "failed"
+    status: Literal["completed", "failed", "cancelled", "exhausted"] = "failed"
     error: str | None = None
     reasoning: bool = False
     unsent_guidance: list[str] = field(default_factory=list)
     query_text_start: int = 0
     settled: bool = False
+    # A slice made progress when at least one tool call succeeded in it.
+    slice_progress: bool = False
+    continuation_rounds: int = 0
+    handoff: str | None = None
 
     def __post_init__(self) -> None:
         self.context = AgentHookContext(1, [], session_key=self.request.session_key)
@@ -409,6 +500,8 @@ class _Turn:
                         self.status = "cancelled"
                     elif event.cancelled:
                         self.status = "cancelled"
+                    elif event.exhausted and not (self.active_calls or self.queued_calls):
+                        self.status = "exhausted"
                     elif event.error is None and not (self.active_calls or self.queued_calls):
                         self.status = "completed"
                     else:
@@ -487,6 +580,8 @@ class _Turn:
                 result = self.results.pop(call_id)
                 ordinal, call = self.active_calls.pop(call_id)
                 status = "error" if result.is_error else "ok"
+                if not result.is_error and result.dispatched:
+                    self.slice_progress = True
                 command = call.arguments.get("command")
                 if call.name == "exec" and isinstance(command, str):
                     self.commands.append((command, status if result.dispatched else "not_run"))
@@ -538,6 +633,8 @@ class _Turn:
                 replace(self.request.binding, external_session_id=session_id),
                 content, self.status, self.error,
                 tuple(self.run_context.tools_used), tuple(self.edits), tuple(self.commands),
+                continuation_rounds=self.continuation_rounds,
+                handoff=self.handoff,
             )
         finally:
             await hook.on_finally(self.run_context)

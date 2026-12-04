@@ -73,6 +73,9 @@ class ChildTurnRequest:
     runtime: LLMRuntime
     max_iterations: int
     hook: AgentHook
+    # Extra budget slices granted when max_iterations runs out while the child
+    # is still making tool progress. Zero keeps the single-budget behavior.
+    max_continuations: int = 0
     policy: ToolPolicy | None = None
     system_prompt: str | None = None
     include_skill_context: bool = True

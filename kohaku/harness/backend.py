@@ -85,6 +85,10 @@ class ExternalTurnRequest:
     on_approval_closed: Callable[[str], Awaitable[None]] | None = None
     retain_process: bool = True
     max_turns: int | None = None
+    # Extra budget slices after the harness reports max_turns. Each slice
+    # resumes the same external session with a fresh max_turns budget while the
+    # previous slice made tool progress.
+    max_continuations: int = 0
     approval_session_key: str | None = None
     authorize_tool: Callable[[str, dict[str, object]], bool] | None = None
     drain_steer: Callable[[Callable[[], Awaitable[None]], bool], Awaitable[list[str]]] | None = None
@@ -97,11 +101,16 @@ class ExternalTurnRequest:
 class ExternalTurnOutcome:
     binding: SessionHarnessBinding
     content: str
-    status: Literal["completed", "failed", "cancelled"]
+    # "exhausted" means the turn budget ran out after resumable work. It is not
+    # a failure: the external session remains intact and can continue.
+    status: Literal["completed", "failed", "cancelled", "exhausted"]
     error: str | None = None
     tools_used: tuple[str, ...] = ()
     file_edits: tuple[dict[str, object], ...] = ()
     commands: tuple[tuple[str, str], ...] = ()
+    continuation_rounds: int = 0
+    # Final handoff written after budget exhaustion: progress and remaining work.
+    handoff: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +155,8 @@ class ExternalTurnFinished:
     error: str | None = None
     cancelled: bool = False
     final_text: str | None = None
+    # The harness stopped because its turn budget ran out, not because it failed.
+    exhausted: bool = False
 
 
 @dataclass(frozen=True, slots=True)

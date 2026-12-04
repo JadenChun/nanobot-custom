@@ -8,7 +8,7 @@ import json
 import os
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -192,6 +192,11 @@ _NO_PROGRESS_STOP_NOTE = (
 )
 _MAX_NO_PROGRESS_REPEATS = 3
 _MAX_NO_PROGRESS_LIMIT = 5
+_BUDGET_CONTINUATION_NOTE = (
+    "The previous tool-call budget for this assignment is used up, and a new budget "
+    "slice ({round}/{limit}) has started. Continue from where you stopped. Do not "
+    "restart or repeat completed work. Give your final report when the assignment is done."
+)
 _DEFAULT_MAX_TOOL_ERROR_RECOVERIES = 8
 _MAX_CONSECUTIVE_TOOL_ERROR_RECOVERIES = 3
 _MAX_EMPTY_RETRIES = 2
@@ -376,6 +381,35 @@ class AgentRunSpec:
         default=None, repr=False,
     )
     allow_pre_dispatch_recovery: bool = False
+    # Extra max_iterations slices granted while the previous slice made fresh
+    # successful tool progress. Zero keeps one fixed budget.
+    max_budget_continuations: int = 0
+
+
+class _IterationBudget:
+    """Count model iterations, extending one slice at a time while work progresses."""
+
+    def __init__(self, size: int, continuations: int) -> None:
+        # Zero is a valid budget (no model iteration), matching range(size).
+        self.size = max(0, size)
+        self.limit = self.size
+        self.max_continuations = max(0, continuations)
+        self.rounds = 0
+        self.progress = False
+        self.continued = False
+
+    def __iter__(self) -> Iterator[int]:
+        iteration = 0
+        while True:
+            if iteration >= self.limit:
+                if not self.progress or self.rounds >= self.max_continuations:
+                    return
+                self.rounds += 1
+                self.limit += self.size
+                self.progress = False
+                self.continued = True
+            yield iteration
+            iteration += 1
 
 
 @dataclass(slots=True)
@@ -1061,7 +1095,8 @@ class AgentRunner:
         conversation_state = request_state.conversation
         governance_config = request_state.config
 
-        for iteration in range(spec.max_iterations):
+        budget = _IterationBudget(spec.max_iterations, spec.max_budget_continuations)
+        for iteration in budget:
             # The previous response's results/source have settled before this
             # next sampling boundary. Exceptions/terminal exits use the stack.
             response_owners.close()
@@ -1071,6 +1106,19 @@ class AgentRunner:
             ):
                 raise SourceValidationError(
                     "Canonical child authority changed before the model request"
+                )
+            if budget.continued:
+                budget.continued = False
+                logger.info(
+                    "Turn budget reached for {}; continuing ({}/{})",
+                    spec.session_key or "default", budget.rounds, budget.max_continuations,
+                )
+                self._append_bound_message(
+                    messages,
+                    _internal_recovery_message(_BUDGET_CONTINUATION_NOTE.format(
+                        round=budget.rounds, limit=budget.max_continuations,
+                    )),
+                    request_state.source,
                 )
             # A continuation starts a new attempt. A prior attempt's terminal
             # disposition must not leak into this attempt's public result.
@@ -1267,7 +1315,7 @@ class AgentRunner:
                     and spec.fail_on_tool_error
                     and terminal.stop_reason == "tool_error"
                     and not missing_skill_recovery_attempted
-                    and iteration + 1 < spec.max_iterations
+                    and iteration + 1 < budget.limit
                     and self._is_missing_skill_file_error(spec.tools, response.tool_calls, results, terminal)
                 )
                 recoverable_exec_denial = (
@@ -1275,7 +1323,7 @@ class AgentRunner:
                     and spec.fail_on_tool_error
                     and terminal.stop_reason == "tool_error"
                     and not context_repo_exec_recovery_attempted
-                    and iteration + 1 < spec.max_iterations
+                    and iteration + 1 < budget.limit
                     and self._is_context_repo_exec_denial(spec.tools, response.tool_calls, results, terminal)
                 )
                 recoverable_pre_dispatch_denial = (
@@ -1285,7 +1333,7 @@ class AgentRunner:
                     and terminal.stop_reason == "tool_error"
                     and terminal.recovery_kind in _PRE_DISPATCH_RECOVERY_NOTES
                     and terminal.recovery_kind not in recovered_pre_dispatch_denials
-                    and iteration + 1 < spec.max_iterations
+                    and iteration + 1 < budget.limit
                 )
                 max_total_recoveries = max(0, spec.max_tool_error_recoveries)
                 max_streak_recoveries = min(
@@ -1301,7 +1349,7 @@ class AgentRunner:
                     and tool_error_signature is not None
                     and tool_error_recoveries < max_total_recoveries
                     and consecutive_tool_error_recoveries < max_streak_recoveries
-                    and iteration + 1 < spec.max_iterations
+                    and iteration + 1 < budget.limit
                     and not any(
                         event.get("_prepare_error_kind") is not None
                         for event in new_events
@@ -1415,6 +1463,7 @@ class AgentRunner:
                     and any(event.get("status") == "ok" for event in new_events)
                 ):
                     consecutive_tool_error_recoveries = 0
+                    budget.progress = True
                 if recoverable_skill_read:
                     missing_skill_recovery_attempted = True
                     terminal = None
@@ -1942,6 +1991,8 @@ class AgentRunner:
             else:
                 artifact_handoff_receipt = collector.finalize(stop_reason=stop_reason)
 
+        if budget.rounds and stop_reason in {"completed", "max_iterations"}:
+            policy_metadata = {**policy_metadata, "budget_continuations": budget.rounds}
         return AgentRunResult(
             final_content=final_content,
             messages=messages,

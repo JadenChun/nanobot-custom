@@ -139,6 +139,91 @@ async def test_streams_reasoning_and_records_normalized_tools_and_observed_edits
         await runner.shutdown()
 
 
+def _budget_script(progress_slices: int):
+    """Exhaust the turn budget; make tool progress only in the first slices."""
+    prompts: list[tuple[str, int | None, frozenset[str] | None]] = []
+
+    async def script(request, approve):
+        prompts.append((request.prompt, request.max_turns, request.policy.allowed_tools))
+        if request.prompt.startswith("[Internal handoff]"):
+            yield ExternalText("Handoff: edited a.py; tests not run yet.")
+            yield ExternalTurnFinished()
+            return
+        slice_index = sum(1 for prompt, _, _ in prompts if not prompt.startswith("[Internal handoff]"))
+        if slice_index <= progress_slices:
+            call_id = f"read-{slice_index}"
+            yield ExternalToolIntent(ExternalToolCall(call_id, "Read", {"file_path": "a.py"}))
+            yield ExternalToolResult(call_id, "contents")
+        yield ExternalTurnFinished(error="Claude Code reached its turn budget.", exhausted=True)
+
+    return script, prompts
+
+
+async def test_budget_exhaustion_with_progress_resumes_the_same_session(store):
+    calls = 0
+    prompts = []
+
+    async def script(request, approve):
+        nonlocal calls
+        calls += 1
+        prompts.append(request.prompt)
+        if calls == 1:
+            yield ExternalToolIntent(ExternalToolCall("1", "Read", {"file_path": "a.py"}))
+            yield ExternalToolResult("1", "contents")
+            yield ExternalTurnFinished(error="budget", exhausted=True)
+        else:
+            yield ExternalText("Finished.")
+            yield ExternalTurnFinished()
+
+    backend = ScriptedBackend(script)
+    runner = ExternalHarnessRunner(backend)
+    try:
+        async with request_for(store, "run", max_turns=5, max_continuations=2) as request:
+            outcome = await runner.run(request)
+        assert outcome.status == "completed"
+        assert outcome.continuation_rounds == 1
+        assert outcome.content.endswith("Finished.")
+        assert backend.starts == [(None, False, "sandbox"), ("sdk-1", False, "sandbox")]
+        assert prompts[1].startswith("[Internal continuation 1/2]")
+    finally:
+        await runner.shutdown()
+
+
+async def test_budget_exhaustion_without_progress_writes_a_tool_free_handoff(store):
+    script, prompts = _budget_script(progress_slices=0)
+    backend = ScriptedBackend(script)
+    runner = ExternalHarnessRunner(backend)
+    try:
+        async with request_for(store, "run", max_turns=5, max_continuations=3) as request:
+            outcome = await runner.run(request)
+        assert outcome.status == "exhausted"
+        assert outcome.continuation_rounds == 0
+        assert outcome.error == "Claude Code reached its turn budget."
+        assert outcome.handoff == "Handoff: edited a.py; tests not run yet."
+        assert outcome.binding.external_session_id == "sdk-1"
+        assert prompts[-1] == (prompts[-1][0], 1, frozenset())
+        assert prompts[-1][0].startswith("[Internal handoff]")
+    finally:
+        await runner.shutdown()
+
+
+async def test_budget_continuations_stop_at_their_limit(store):
+    script, prompts = _budget_script(progress_slices=10)
+    runner = ExternalHarnessRunner(ScriptedBackend(script))
+    try:
+        async with request_for(store, "run", max_turns=5, max_continuations=2) as request:
+            outcome = await runner.run(request)
+        assert outcome.status == "exhausted"
+        assert outcome.continuation_rounds == 2
+        assert [prompt.split("]")[0] for prompt, _, _ in prompts] == [
+            "Continue.", "[Internal continuation 1/2", "[Internal continuation 2/2",
+            "[Internal handoff",
+        ]
+        assert outcome.handoff is not None
+    finally:
+        await runner.shutdown()
+
+
 async def test_idle_mode_changes_and_fork_resume_the_current_session_id(store):
     async def script(request, approve):
         if request.run_id == "two":

@@ -146,6 +146,20 @@ _CURRENT_TURN_CONTEXT: contextvars.ContextVar[TurnContext | None] = contextvars.
     default=None,
 )
 
+# Extra turn-budget slices a child gets when it runs out of iterations while its
+# tools are still succeeding. Each slice repeats the role's max_iterations, so a
+# long coding task keeps going instead of failing at the first budget boundary.
+# Slices stop as soon as one passes without tool progress.
+_ROLE_BUDGET_CONTINUATIONS = {"worker": 4, "reviewer": 2, "planner": 2, "explorer": 1}
+_MAX_BUDGET_CONTINUATIONS = 10
+
+
+def _budget_continuations(role: str, value: object = None) -> int:
+    """Use a recorded per-child value when valid, else the role default."""
+    if type(value) is int and 0 <= value <= _MAX_BUDGET_CONTINUATIONS:
+        return value
+    return _ROLE_BUDGET_CONTINUATIONS.get(role, 0)
+
 
 def set_current_turn_context(context: TurnContext) -> contextvars.Token[TurnContext | None]:
     """Bind a turn context for legacy foreground tools in this task."""
@@ -1782,6 +1796,7 @@ class ForegroundAgentManager:
             "role": role,
             "tools": sorted(effective_tool_names),
             "max_iterations": max_iterations,
+            "max_continuations": _budget_continuations(role),
             "read_only": role in DELEGATED_READ_ONLY_ROLES,
             "authority": dict(authority or {}),
             "background": background,
@@ -1944,6 +1959,7 @@ class ForegroundAgentManager:
                 tools=tools,
                 runtime=runtime,
                 max_iterations=max_iterations,
+                max_continuations=_budget_continuations(role),
                 hook=_DelegationHook(role, call_id),
                 policy=child_policy,
                 system_prompt=system_prompt,
@@ -2812,6 +2828,10 @@ class ForegroundAgentManager:
             return "completed", "completed"
         if result.stop_reason == "repeated_no_progress":
             return "completed", "partial"
+        if result.stop_reason == "max_iterations":
+            # Budget exhaustion is a clean, resumable stop: the child's session
+            # and handoff stay intact so the parent can continue it.
+            return "completed", "partial"
         if result.stop_reason == "cancelled":
             return "stopped", "cancelled"
         if result.stop_reason in {"approval_required", "approval_stale", "external_effect_uncertain"}:
@@ -2827,7 +2847,10 @@ class ForegroundAgentManager:
             detail = "; ".join(f"{e.get('name')}: {e.get('detail')}" for e in failed)
             return f"Error: {role} tool execution failed. {detail}".strip()
         if result.stop_reason == "max_iterations":
-            return f"Error: {role} reached its iteration limit without a final result."
+            return (
+                f"The {role} reached its turn budget before writing a final result. "
+                "Its progress is kept; continue it to finish the remaining work."
+            )
         return f"Error: {role} completed without returning a result."
 
     @classmethod
@@ -3511,6 +3534,9 @@ capability boundary and report the work that the follow-up changes."""
             tools=role_tools,
             runtime=runtime,
             max_iterations=max_iterations,
+            max_continuations=_budget_continuations(
+                role, child.policy_facts.get("max_continuations"),
+            ),
             hook=_DelegationHook(role, f"followup-{identifier[:8]}"),
             policy=child_policy,
             approval_target=context.delivery.primary,

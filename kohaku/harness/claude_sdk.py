@@ -696,14 +696,35 @@ class _ClaudeProcess:
                                 )
                 elif isinstance(message, sdk.ResultMessage):
                     active.accepting_steer = False
+                    subtype = _string(getattr(message, "subtype", None))
+                    exhausted = subtype == "error_max_turns"
                     yield ExternalTurnFinished(
-                        error="Claude Code reported a turn error." if message.is_error else None,
+                        error=_result_error(message, subtype) if message.is_error or exhausted else None,
                         cancelled=message.terminal_reason in {"aborted_streaming", "aborted_tools"},
                         final_text=_string(message.result) or None,
+                        exhausted=exhausted,
                     )
                     return
         finally:
             self._active = None
+
+
+def _result_error(message: object, subtype: str) -> str:
+    """Name why Claude Code ended a turn so callers can distinguish budget from failure."""
+    if subtype == "error_max_turns":
+        turns = getattr(message, "num_turns", None)
+        used = f" after {turns} turns" if isinstance(turns, int) else ""
+        return f"Claude Code reached its turn budget{used} (error_max_turns)."
+    details = [
+        detail.strip() for detail in (getattr(message, "errors", None) or ())
+        if isinstance(detail, str) and detail.strip()
+    ]
+    status = getattr(message, "api_error_status", None)
+    if isinstance(status, int):
+        details.append(f"API status {status}")
+    label = subtype or "unknown"
+    suffix = f": {'; '.join(details)[:500]}" if details else ""
+    return f"Claude Code reported a turn error ({label}){suffix}."
 
 
 def _remaining(full: str, partial: deque[list[str]]) -> str:

@@ -268,6 +268,7 @@ async def run_direct_turn(
             on_approval=approval_requested if approvals is not NO_EVENTS else None,
             events=events, private_roots=private_roots,
             max_turns=child.max_iterations if child is not None else None,
+            max_continuations=child.max_continuations if child is not None else 0,
             authorize_tool=authorize_tool,
             approval_session_key=child.admission.root_key if child is not None else None,
             prior_external_session_id=child.prior_external_session_id if child is not None else None,
@@ -280,8 +281,10 @@ async def run_direct_turn(
         if child is not None and outcome.status == "completed" and acknowledge is not None:
             acknowledge(tuple(context.pending_followup_acknowledgments))
             context.pending_followup_acknowledgments.clear()
-        content = outcome.content or outcome.error
+        content = _outcome_content(outcome) if child is not None else outcome.content or outcome.error
         details: dict[str, object] = {}
+        if outcome.continuation_rounds:
+            details["budget_continuations"] = outcome.continuation_rounds
         if child is not None and child.role == "worker":
             evidence, summary = _worker_evidence(outcome)
             details["implementation"] = evidence
@@ -292,7 +295,7 @@ async def run_direct_turn(
             stop_reason=(
                 "external_effect_uncertain"
                 if child is not None and validate_execution_links(writer.owner.read_snapshot().events)
-                else "error" if outcome.status == "failed" else outcome.status
+                else _STOP_REASONS.get(outcome.status, outcome.status)
             ),
             tools_used=list(outcome.tools_used),
             policy_metadata=details,
@@ -315,6 +318,22 @@ async def run_direct_turn(
         saved = external_binding(snapshot.header["metadata"])
         if child is None and saved is not None and saved != binding:
             await events.emit(SessionUpdatedEvent(scope="metadata", harness_binding=saved.payload()))
+
+
+# One vocabulary for both harnesses: running out of budget is "max_iterations".
+_STOP_REASONS = {"failed": "error", "exhausted": "max_iterations"}
+
+
+def _outcome_content(outcome: ExternalTurnOutcome) -> str | None:
+    """Keep the outcome reason visible even when the harness streamed partial text."""
+    if outcome.status == "exhausted":
+        body = outcome.handoff or outcome.content
+        reason = outcome.error or "The external harness reached its turn budget."
+        return f"{reason}\n\n{body}".strip()
+    if outcome.status == "failed":
+        reason = f"Error: {outcome.error or 'The external harness failed.'}"
+        return f"{reason}\n\n{outcome.content}".strip() if outcome.content else reason
+    return outcome.content or outcome.error
 
 
 def _worker_evidence(outcome: ExternalTurnOutcome) -> tuple[dict[str, object], str]:
