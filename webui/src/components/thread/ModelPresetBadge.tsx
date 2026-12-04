@@ -19,7 +19,8 @@ import { useLogoFallback } from "@/hooks/useLogoFallback";
 import { inferProviderFromModelName, providerBrand } from "@/lib/provider-brand";
 import { cn } from "@/lib/utils";
 
-const pickerWidthClassName = "w-[min(18rem,calc(100vw-2rem))]";
+const pickerWidthClassName = "w-[min(19.5rem,calc(100vw-2rem))]";
+const widePickerWidthClassName = "w-[min(22.5rem,calc(100vw-2rem))]";
 const QUICK_SWITCH_LIMIT = 3;
 const LONG_PRESS_MS = 400;
 const PRESS_SLOP_PX = 8;
@@ -448,7 +449,9 @@ export function ModelPresetBadge({
           selected?.focus();
         }}
         className={cn(
-          pickerWidthClassName,
+          reasoning && reasoning.options.length >= 5
+            ? widePickerWidthClassName
+            : pickerWidthClassName,
           "max-h-[var(--radix-popover-content-available-height)] origin-[var(--radix-popover-content-transform-origin)] overflow-y-auto p-1.5 scrollbar-thin scrollbar-track-transparent data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:slide-in-from-bottom-1 duration-100 ease-out motion-reduce:animate-none",
         )}
       >
@@ -647,13 +650,14 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
     if (apply && Number.isFinite(target)) commit(target);
   };
 
+  const denseStops = efforts.length >= 6;
   return (
     <div
       data-testid="reasoning-effort-pills"
       role="group"
       aria-label={t("settings.models.reasoningEffort", { defaultValue: "Reasoning effort" })}
       aria-busy={control.pending}
-      className="space-y-1 border-t border-border/55 px-1.5 py-2"
+      className="space-y-1.5 border-t border-border/55 px-1.5 py-2"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">
         <label htmlFor={sliderId} className="text-xs font-medium text-muted-foreground">
@@ -661,7 +665,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
         </label>
         <span className="text-xs font-medium text-foreground">{valueText}</span>
       </div>
-      <div className="px-1">
+      <div className="space-y-1 px-1">
         <input
           id={sliderId}
           type="range"
@@ -697,10 +701,28 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
           onPointerUp={(event) => endPreview(event, true)}
           onPointerCancel={(event) => endPreview(event, false)}
           onLostPointerCapture={(event) => endPreview(event, false)}
-          className="block h-6 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50"
+          className="block h-5 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50"
         />
+        <div
+          aria-hidden="true"
+          className="flex items-center justify-between px-[7px]"
+        >
+          {efforts.map((effort, index) => (
+            <span
+              key={effort ?? "default"}
+              className={cn(
+                "h-1 w-1 rounded-full transition-colors",
+                index === selected
+                  ? "bg-foreground"
+                  : index < selected
+                    ? "bg-foreground/45"
+                    : "bg-muted-foreground/35",
+              )}
+            />
+          ))}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-0.5 gap-y-0.5">
+      <div className="flex items-center justify-between gap-0.5 overflow-x-auto scrollbar-none">
         {efforts.map((effort, index) => {
           const active = index === selected;
           return (
@@ -710,11 +732,12 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
               aria-pressed={index === committed}
               onClick={() => commit(index)}
               className={cn(
-                "min-h-6 rounded px-1 text-[11px] transition-colors duration-150 motion-reduce:transition-none",
+                "min-h-6 shrink-0 whitespace-nowrap rounded-md transition-colors duration-150 motion-reduce:transition-none",
+                denseStops ? "px-1 text-[10.5px]" : "px-1.5 text-[11px]",
                 "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50",
                 active
-                  ? "font-semibold text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "bg-muted/80 font-semibold text-foreground"
+                  : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
               )}
             >
               {effort ? labelFor(effort) : t("settings.values.default", { defaultValue: "Default" })}
