@@ -181,6 +181,52 @@ describe("Settings system domains", () => {
     expect(screen.getByText("ROTATION_UNCERTAIN")).toBeInTheDocument();
   });
 
+  it("shows when an automation last ran and whether it succeeded", async () => {
+    const now = Date.now();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") return jsonResponse(settingsPayload());
+      if (url === "/api/webui/automations") {
+        return jsonResponse({
+          jobs: [
+            {
+              id: "job-ran",
+              name: "App rotation",
+              enabled: true,
+              schedule: { kind: "every", every_ms: 180_000 },
+              payload: { message: "Rotate apps" },
+              state: { next_run_at_ms: now + 180_000, last_run_at_ms: now - 120_000, last_status: "error" },
+            },
+            {
+              id: "job-new",
+              name: "Weekly digest",
+              enabled: true,
+              schedule: { kind: "every", every_ms: 604_800_000 },
+              payload: { message: "Digest" },
+              state: { next_run_at_ms: now + 604_800_000 },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    }));
+
+    renderSettingsView({
+      initialSection: "automations",
+      initialSettings: settingsPayload(),
+      showSidebar: false,
+    });
+
+    expect(await screen.findByRole("heading", { name: "App rotation" })).toBeInTheDocument();
+    const lastRun = screen.getByText("Last run").closest("div") as HTMLElement;
+    expect(lastRun).toHaveTextContent("Failed");
+    expect(lastRun).toHaveTextContent("2 minutes ago");
+
+    fireEvent.click(screen.getByRole("button", { name: /Weekly digest/ }));
+    expect(await screen.findByRole("heading", { name: "Weekly digest" })).toBeInTheDocument();
+    expect(screen.getByText("Not run yet")).toBeInTheDocument();
+  });
+
   it("labels the state action and hides Run now while an automation is paused", async () => {
     const job = (id: string, name: string, enabled: boolean) => ({
       id, name, enabled,

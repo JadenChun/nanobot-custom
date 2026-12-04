@@ -821,7 +821,10 @@
         "origin": "Linked chat",
         "created": "Created",
         "updated": "Updated",
-        "lastReply": "Last reply"
+        "lastReply": "Last reply",
+        "neverRun": "Not run yet",
+        "details": "Details",
+        "delivery": "Delivery"
       },
       "runNow": "Run now",
       "pause": "Pause",
@@ -921,6 +924,13 @@
         "cronRequired": "Cron expression is required.",
         "timeRequired": "Run time is required.",
         "futureRequired": "Run time must be in the future."
+      },
+      "filterLabel": "Filter automations",
+      "searchLabel": "Search automations",
+      "runStatus": {
+        "ok": "Succeeded",
+        "error": "Failed",
+        "skipped": "Skipped"
       }
     },
     "oauth": {

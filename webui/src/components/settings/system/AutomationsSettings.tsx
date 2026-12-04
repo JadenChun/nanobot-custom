@@ -4,8 +4,10 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
-  ChevronRight,
   CircleAlert,
+  CircleCheck,
+  CircleMinus,
+  CircleX,
   Clipboard,
   ExternalLink,
   Loader2,
@@ -125,74 +127,86 @@ export function AutomationsSettings({
   }, [filtered, selectedJobId]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {jobs.length ? (
-        <section className="shrink-0">
-          <div className="mx-auto flex w-full max-w-[56rem] flex-col gap-3">
-            <div className="-mx-1 overflow-x-auto px-1 pb-0.5">
-              <div className="grid w-full min-w-[36rem] grid-cols-5 gap-1 rounded-floating bg-muted p-1">
-                {summaryOptions.map((option) => (
+        <section className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center">
+          <div className="-mx-1 min-w-0 overflow-x-auto px-1 pb-0.5 lg:shrink-0">
+            <div
+              role="group"
+              aria-label={tx("settings.automations.filterLabel", "Filter automations")}
+              className="inline-flex items-center gap-0.5 rounded-full bg-muted/70 p-1"
+            >
+              {summaryOptions.map((option) => {
+                const selected = filter === option.value;
+                const alert = option.value === "failed" && option.count > 0;
+                return (
                   <button
                     key={option.value}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => onFilterChange(option.value)}
                     className={cn(
-                      "inline-flex h-8 min-w-0 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control px-3 text-[12px] font-medium text-muted-foreground transition-colors",
-                      filter === option.value && "bg-background text-foreground",
-                      automationFilterToneClass(option.value, option.count, filter === option.value),
+                      "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] font-medium transition-colors",
+                      selected
+                        ? "bg-background text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                      alert && !selected && "text-rose-600 dark:text-rose-400",
                     )}
                   >
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        "min-w-5 shrink-0 rounded-full bg-background/75 px-1.5 py-0.5 text-center text-[11px] tabular-nums text-muted-foreground",
-                        automationFilterCountClass(option.value, option.count),
+                        "min-w-4 text-center text-[11.5px] tabular-nums",
+                        option.count ? "text-muted-foreground" : "text-muted-foreground/45",
+                        alert &&
+                          "rounded-full bg-rose-500/12 px-1.5 text-rose-700 dark:text-rose-300",
                       )}
                     >
                       {option.count}
                     </span>
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
+          </div>
 
-            <div className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-              <div className="relative min-w-0">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/70" />
-                <Input
-                  value={query}
-                  onChange={(event) => onQueryChange(event.target.value)}
-                  placeholder={tx(
-                    "settings.automations.search",
-                    "Search task, message, linked chat, or schedule",
-                  )}
-                  className={cn(
-                    "h-9 w-full rounded-control pl-9 text-[13px]",
-                    SETTINGS_SEARCH_INPUT_CLASS,
-                  )}
-                />
-              </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="inline-flex h-9 min-w-[8.5rem] items-center justify-center gap-1.5 whitespace-nowrap rounded-control border border-border/45 bg-settings-surface px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:w-auto"
-                  >
-                    <ArrowUpDown className="h-3.5 w-3.5" aria-hidden />
-                    <span>{sortLabel[sort]}</span>
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-40">
-                  {(Object.keys(sortLabel) as AutomationSort[]).map((value) => (
-                    <DropdownMenuItem key={value} onClick={() => onSortChange(value)}>
-                      <span>{sortLabel[value]}</span>
-                      {sort === value ? <Check className="ml-auto h-3.5 w-3.5" aria-hidden /> : null}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+          <div className="flex min-w-0 items-center gap-2 lg:flex-1">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/70" />
+              <Input
+                value={query}
+                onChange={(event) => onQueryChange(event.target.value)}
+                aria-label={tx("settings.automations.searchLabel", "Search automations")}
+                placeholder={tx(
+                  "settings.automations.search",
+                  "Search task, message, linked chat, or schedule",
+                )}
+                className={cn(
+                  "h-9 w-full rounded-control pl-9 text-[13px]",
+                  SETTINGS_SEARCH_INPUT_CLASS,
+                )}
+              />
             </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control border border-border/45 bg-settings-surface px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5" aria-hidden />
+                  <span>{sortLabel[sort]}</span>
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-40">
+                {(Object.keys(sortLabel) as AutomationSort[]).map((value) => (
+                  <DropdownMenuItem key={value} onClick={() => onSortChange(value)}>
+                    <span>{sortLabel[value]}</span>
+                    {sort === value ? <Check className="ml-auto h-3.5 w-3.5" aria-hidden /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </section>
       ) : null}
@@ -210,18 +224,10 @@ export function AutomationsSettings({
           {tx("settings.automations.loading", "Loading automations...")}
         </div>
       ) : filtered.length && selectedJob ? (
-        <section className="grid min-h-0 overflow-hidden rounded-panel bg-settings-surface xl:grid-cols-[minmax(16rem,18rem)_minmax(0,1fr)] xl:items-stretch">
-          <aside className="flex min-h-0 flex-col overflow-hidden border-b border-border/35 bg-settings-surface xl:border-b-0 xl:border-r">
-            <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-3">
-              <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-foreground/85">
-                {tx("settings.automations.queue", "Queue")}
-              </h2>
-              <span className="rounded-full bg-orange-100/60 px-2 py-0.5 text-[11px] text-orange-800/70 tabular-nums dark:bg-orange-300/10 dark:text-orange-200/75">
-                {filtered.length}
-              </span>
-            </div>
+        <section className="grid min-h-0 overflow-hidden rounded-panel bg-settings-surface xl:grid-cols-[minmax(15rem,17rem)_minmax(0,1fr)] xl:items-stretch">
+          <aside className="flex min-h-0 flex-col overflow-hidden border-b border-border/35 dark:border-white/10 xl:border-b-0 xl:border-r">
             <div
-              className="max-h-[28rem] space-y-1 overflow-y-auto overscroll-contain px-2 pb-2 xl:max-h-[calc(100vh-24rem)]"
+              className="max-h-[20rem] space-y-0.5 overflow-y-auto overscroll-contain p-2 xl:max-h-[calc(100vh-16rem)]"
               role="list"
               aria-label={tx("settings.automations.queue", "Queue")}
             >
@@ -288,6 +294,9 @@ export function AutomationsSettings({
   );
 }
 
+type AutomationTx = (key: string, fallback: string, values?: Record<string, unknown>) => string;
+type AutomationTone = "active" | "running" | "attention" | "neutral";
+
 function AutomationListItem({
   job,
   locale,
@@ -300,12 +309,14 @@ function AutomationListItem({
   onSelect: () => void;
 }) {
   const { t } = useTranslation();
-  const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
+  const tx: AutomationTx = (key, fallback, values) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
   const status = automationStatus(job, tx);
-  const origin = automationOriginLabel(job, tx);
   const nextRun = formatAutomationNext(job, tx);
+  const origin = automationOriginLabel(job, tx);
   const summary = automationSummary(job, tx);
+  // The dot already says "active"; only call out the exceptions in words.
+  const showStatusText = automationStatusKey(job) !== "active";
 
   return (
     <div role="listitem">
@@ -314,49 +325,41 @@ function AutomationListItem({
         aria-pressed={selected}
         onClick={onSelect}
         className={cn(
-          "group grid w-full grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-floating px-3 py-3.5 text-left transition-colors",
-          selected
-            ? "bg-background/80 text-foreground"
-            : "text-muted-foreground hover:bg-background/55 hover:text-foreground",
+          "w-full rounded-control px-3 py-2.5 text-left transition-colors",
+          selected ? "bg-background/85 shadow-sm" : "hover:bg-background/50",
         )}
       >
-        <span className="min-w-0">
-          <span className="flex min-w-0 items-center gap-2.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <AutomationStatusDot tone={status.tone} />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+            {job.name || job.id}
+          </span>
+          {showStatusText ? (
             <span
-              className={cn("h-2 w-2 shrink-0 rounded-full", automationStatusDotClass(job))}
-              aria-hidden
-            />
-            <span className="truncate text-[13.5px] font-medium text-foreground">
-              {job.name || job.id}
-            </span>
-          </span>
-          <span className="mt-1.5 line-clamp-2 text-[12px] leading-5 text-muted-foreground">
-            {summary}
-          </span>
-          <span className="mt-2.5 flex min-w-0 items-center gap-2 text-[11.5px] leading-none text-muted-foreground">
-            <span className="truncate" title={formatAutomationNextTitle(job, locale, tx)}>
-              {nextRun}
-            </span>
-            <span className="h-1 w-1 shrink-0 rounded-full bg-muted-foreground/35" aria-hidden />
-            <span className="truncate">{origin}</span>
-          </span>
-        </span>
-        <span className="flex shrink-0 flex-col items-end gap-2 pt-0.5">
-          <span className="rounded-full bg-background/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {status.label}
-          </span>
-          {job.delete_after_run ? (
-            <span className="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {tx("settings.automations.oneShot", "One-time")}
+              className={cn(
+                "shrink-0 text-[11px] font-medium",
+                automationToneTextClass(status.tone),
+              )}
+            >
+              {status.label}
             </span>
           ) : null}
-          <ChevronRight
-            className={cn(
-              "h-3.5 w-3.5 text-muted-foreground/55 transition-opacity",
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-70",
-            )}
-            aria-hidden
-          />
+        </span>
+        <span className="mt-1 block truncate pl-4 text-[12px] leading-5 text-muted-foreground">
+          {summary}
+        </span>
+        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 pl-4 text-[11.5px] leading-5 text-muted-foreground/80">
+          <span className="shrink-0" title={formatAutomationNextTitle(job, locale, tx)}>
+            {nextRun}
+          </span>
+          <span aria-hidden>·</span>
+          <span className="truncate">{origin}</span>
+          {job.delete_after_run ? (
+            <>
+              <span aria-hidden>·</span>
+              <span className="shrink-0">{tx("settings.automations.oneShot", "One-time")}</span>
+            </>
+          ) : null}
         </span>
       </button>
     </div>
@@ -379,7 +382,7 @@ function AutomationDetailPanel({
   onRequestDelete: (job: SessionAutomationJob) => void;
 }) {
   const { t } = useTranslation();
-  const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
+  const tx: AutomationTx = (key, fallback, values) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
   const status = automationStatus(job, tx);
   const origin = automationOriginLabel(job, tx);
@@ -395,6 +398,7 @@ function AutomationDetailPanel({
     ? tx("settings.automations.fields.command", "Command")
     : tx("settings.automations.fields.message", "Message");
   const schedule = formatAutomationSchedule(job, locale, tx);
+  const lastRunAt = job.state.last_run_at_ms ?? null;
   const [messageExpanded, setMessageExpanded] = useState(false);
   const [commandCopied, setCommandCopied] = useState(false);
   const messageNeedsExpansion = automationMessageNeedsExpansion(message);
@@ -405,66 +409,115 @@ function AutomationDetailPanel({
   }, [job.id]);
 
   return (
-    <article className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-settings-surface">
-      <div className="shrink-0 border-b border-border/35 px-4 py-3.5 dark:border-white/10 sm:px-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h3 className="min-w-0 truncate text-[18px] font-medium leading-7 text-foreground">
-                {job.name || job.id}
-              </h3>
-              <AutomationStatusBadge tone={status.tone}>{status.label}</AutomationStatusBadge>
-              {job.delete_after_run ? (
-                <AutomationStatusBadge>{tx("settings.automations.oneShot", "One-time")}</AutomationStatusBadge>
-              ) : null}
-            </div>
-            <p className="mt-1 truncate text-[12.5px] leading-5 text-muted-foreground">
-              {schedule} · {origin}
-            </p>
-          </div>
-          <AutomationActionGroup
-            job={job}
-            actionKey={actionKey}
-            onAction={onAction}
-            onRequestEdit={onRequestEdit}
-            onRequestDelete={onRequestDelete}
-          />
+    <article className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-col gap-3 px-5 pb-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 className="min-w-0 truncate text-[17px] font-semibold leading-7 tracking-[-0.01em] text-foreground">
+            {job.name || job.id}
+          </h3>
+          <AutomationStatusBadge tone={status.tone}>{status.label}</AutomationStatusBadge>
+          {job.delete_after_run ? (
+            <AutomationStatusBadge>{tx("settings.automations.oneShot", "One-time")}</AutomationStatusBadge>
+          ) : null}
         </div>
-      </div>
+        <AutomationActionGroup
+          job={job}
+          actionKey={actionKey}
+          onAction={onAction}
+          onRequestEdit={onRequestEdit}
+          onRequestDelete={onRequestDelete}
+        />
+      </header>
 
-      <div className="grid min-h-0 min-w-0 flex-1 overflow-hidden lg:grid-cols-[minmax(0,1fr)_14.5rem]">
-        <div className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain p-4 sm:p-5">
-          <section className="rounded-floating bg-background/55 px-4 py-3.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-[11px] font-medium leading-none text-muted-foreground/75">
-                {messageLabel}
-              </div>
-              {localTrigger && triggerCommand ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 rounded-full px-2 text-[11.5px]"
-                  onClick={() => {
-                    void copyTextToClipboard(triggerCommand).then((ok) => {
-                      if (ok) setCommandCopied(true);
-                    });
-                  }}
-                >
-                  {commandCopied ? (
-                    <Check className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                  ) : (
-                    <Clipboard className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                  )}
-                  {commandCopied
-                    ? tx("settings.automations.commandCopied", "Copied")
-                    : tx("settings.automations.copyCommand", "Copy")}
-                </Button>
+      <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 border-b border-border/35 px-5 pb-4 dark:border-white/10 md:grid-cols-4">
+        <AutomationFact
+          label={tx("settings.automations.sort.next", "Next run")}
+          title={formatAutomationNextTitle(job, locale, tx)}
+        >
+          {formatAutomationNext(job, tx)}
+        </AutomationFact>
+        <AutomationFact
+          label={tx("settings.automations.sort.last", "Last run")}
+          title={lastRunAt ? fmtDateTime(lastRunAt, locale) : undefined}
+        >
+          {lastRunAt ? (
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <AutomationRunStatusIcon status={job.state.last_status} />
+              {job.state.last_status ? (
+                <span className="sr-only">{automationRunStatusLabel(job.state.last_status, tx)}</span>
               ) : null}
-            </div>
+              <span className="truncate">{relativeTime(lastRunAt, locale)}</span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground">
+              {tx("settings.automations.labels.neverRun", "Not run yet")}
+            </span>
+          )}
+        </AutomationFact>
+        <AutomationFact label={tx("settings.automations.labels.schedule", "Schedule")} title={schedule}>
+          {schedule}
+        </AutomationFact>
+        <AutomationFact label={tx("settings.automations.labels.origin", "Linked chat")} title={origin}>
+          {originHref ? (
+            <a
+              className="inline-flex max-w-full items-center gap-1 underline-offset-2 hover:underline"
+              href={originHref}
+            >
+              <span className="truncate">{origin}</span>
+              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
+            </a>
+          ) : (
+            origin
+          )}
+        </AutomationFact>
+      </dl>
+
+      <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
+        {job.state.last_error ? (
+          <div className="flex gap-2 rounded-control border border-rose-500/25 bg-rose-500/8 px-3 py-2.5 text-[12.5px] leading-5 text-rose-700 dark:text-rose-300">
+            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0 whitespace-pre-wrap break-words">{job.state.last_error}</span>
+          </div>
+        ) : null}
+        {job.execution?.unavailable_reason ? (
+          <p
+            role="status"
+            className="flex gap-2 rounded-control bg-amber-500/10 px-3 py-2.5 text-[12.5px] leading-5 text-amber-800 dark:text-amber-200"
+          >
+            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span className="min-w-0">{job.execution.unavailable_reason}</span>
+          </p>
+        ) : null}
+
+        <AutomationSection
+          label={messageLabel}
+          action={localTrigger && triggerCommand ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 rounded-full px-2 text-[11.5px]"
+              onClick={() => {
+                void copyTextToClipboard(triggerCommand).then((ok) => {
+                  if (ok) setCommandCopied(true);
+                });
+              }}
+            >
+              {commandCopied ? (
+                <Check className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <Clipboard className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+              )}
+              {commandCopied
+                ? tx("settings.automations.commandCopied", "Copied")
+                : tx("settings.automations.copyCommand", "Copy")}
+            </Button>
+          ) : null}
+        >
+          <div className="rounded-control border border-border/40 bg-background/40 px-4 py-3 dark:border-white/8">
             <div
               className={cn(
-                "mt-3 whitespace-pre-wrap break-words text-[13px] leading-6 text-foreground/85",
+                "max-w-[72ch] whitespace-pre-wrap break-words text-[13px] leading-[1.65] text-foreground/90",
                 localTrigger && "font-mono text-[12.5px]",
                 !messageExpanded && messageNeedsExpansion && "line-clamp-6",
               )}
@@ -474,7 +527,7 @@ function AutomationDetailPanel({
             {messageNeedsExpansion ? (
               <button
                 type="button"
-                className="mt-3 inline-flex text-[12px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                className="mt-2 inline-flex text-[12px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                 onClick={() => setMessageExpanded((value) => !value)}
               >
                 {messageExpanded
@@ -482,94 +535,47 @@ function AutomationDetailPanel({
                   : tx("settings.automations.message.showMore", "Show full message")}
               </button>
             ) : null}
-          </section>
-
-          <div className="grid gap-3 md:grid-cols-2">
-            <AutomationDetail
-              label={tx("settings.automations.labels.next", "Next")}
-              title={formatAutomationNextTitle(job, locale, tx)}
-            >
-              {formatAutomationNext(job, tx)}
-            </AutomationDetail>
-            <AutomationDetail label={tx("settings.automations.labels.origin", "Linked chat")} title={origin}>
-              {originHref ? (
-                <a
-                  className="inline-flex max-w-full items-center gap-1 text-foreground/80 underline-offset-2 hover:underline"
-                  href={originHref}
-                >
-                  <span className="truncate">{origin}</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
-                </a>
-              ) : (
-                origin
-              )}
-            </AutomationDetail>
           </div>
+        </AutomationSection>
 
-          {job.state.last_error ? (
-            <div className="rounded-floating border border-destructive/20 bg-destructive/8 px-3 py-2 text-[12px] leading-5 text-destructive">
-              {job.state.last_error}
-            </div>
-          ) : null}
-          {job.state.last_result ? (
-            <AutomationDetail
-              label={tx("settings.automations.labels.lastReply", "Last reply")}
+        {job.state.last_result ? (
+          <AutomationSection label={tx("settings.automations.labels.lastReply", "Last reply")}>
+            <div
+              className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-control border border-border/40 bg-background/40 px-4 py-3 text-[13px] leading-[1.65] text-foreground/90 dark:border-white/8"
               title={job.state.last_result}
             >
-              <span className="whitespace-pre-wrap break-words">{job.state.last_result}</span>
-            </AutomationDetail>
-          ) : null}
-          {job.execution?.unavailable_reason ? (
-            <p role="status" className="text-[12px] leading-5 text-muted-foreground">
-              {job.execution.unavailable_reason}
-            </p>
-          ) : null}
-          {job.execution?.delivery_status ? (
-            <AutomationDetail label="Delivery">{job.execution.delivery_status}</AutomationDetail>
-          ) : null}
-        </div>
-
-        <aside className="min-h-0 overflow-y-auto overscroll-contain border-t border-border/35 bg-settings-surface p-4 text-[12px] text-muted-foreground lg:border-l lg:border-t-0">
-          <div className="grid gap-3">
-            <AutomationDetail
-              label={tx("settings.automations.labels.schedule", "Schedule")}
-              title={schedule}
-            >
-              {schedule}
-            </AutomationDetail>
-            {!localTrigger && !job.protected ? (
-              <AutomationDetail label={tx("settings.automations.fields.modelPreset", "Model preset")}>
-                {job.payload.model_preset || tx("settings.automations.modelPresetDefault", "Use gateway default")}
-              </AutomationDetail>
-            ) : null}
-            <div className="rounded-floating bg-background/55 p-3">
-              <div className="grid gap-3">
-                {created ? (
-                  <div>
-                    <div className="text-[11px] leading-none text-muted-foreground/75">
-                      {tx("settings.automations.labels.created", "Created")}
-                    </div>
-                    <div className="mt-1.5 text-[12.5px] leading-5 text-foreground/80">{created}</div>
-                  </div>
-                ) : null}
-                {updated ? (
-                  <div>
-                    <div className="text-[11px] leading-none text-muted-foreground/75">
-                      {tx("settings.automations.labels.updated", "Updated")}
-                    </div>
-                    <div className="mt-1.5 text-[12.5px] leading-5 text-foreground/80">{updated}</div>
-                  </div>
-                ) : null}
-                <div>
-                  <div className="text-[11px] leading-none text-muted-foreground/75">ID</div>
-                  <div className="mt-1.5 break-all font-mono text-[11.5px] leading-5 text-foreground/70">
-                    {job.id}
-                  </div>
-                </div>
-              </div>
+              {job.state.last_result}
             </div>
-          </div>
-        </aside>
+          </AutomationSection>
+        ) : null}
+
+        <AutomationSection label={tx("settings.automations.labels.details", "Details")}>
+          <dl className="grid gap-x-6 gap-y-2.5 text-[12.5px] sm:grid-cols-2">
+            {!localTrigger && !job.protected ? (
+              <AutomationMetaRow label={tx("settings.automations.fields.modelPreset", "Model preset")}>
+                {job.payload.model_preset || tx("settings.automations.modelPresetDefault", "Use gateway default")}
+              </AutomationMetaRow>
+            ) : null}
+            {job.execution?.delivery_status ? (
+              <AutomationMetaRow label={tx("settings.automations.labels.delivery", "Delivery")}>
+                {job.execution.delivery_status}
+              </AutomationMetaRow>
+            ) : null}
+            {created ? (
+              <AutomationMetaRow label={tx("settings.automations.labels.created", "Created")}>
+                {created}
+              </AutomationMetaRow>
+            ) : null}
+            {updated ? (
+              <AutomationMetaRow label={tx("settings.automations.labels.updated", "Updated")}>
+                {updated}
+              </AutomationMetaRow>
+            ) : null}
+            <AutomationMetaRow label="ID">
+              <span className="break-all font-mono text-[11.5px]">{job.id}</span>
+            </AutomationMetaRow>
+          </dl>
+        </AutomationSection>
       </div>
     </article>
   );
@@ -589,7 +595,7 @@ function AutomationActionGroup({
   onRequestDelete: (job: SessionAutomationJob) => void;
 }) {
   const { t } = useTranslation();
-  const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
+  const tx: AutomationTx = (key, fallback, values) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
   const canManage = !job.protected;
   const hasLinkedChat = Boolean(job.origin);
@@ -602,7 +608,7 @@ function AutomationActionGroup({
 
   if (!canManage) {
     return (
-      <span className="inline-flex h-9 items-center rounded-full bg-muted px-3 text-[12px] font-medium text-muted-foreground">
+      <span className="inline-flex h-8 shrink-0 items-center rounded-full bg-muted px-3 text-[12px] font-medium text-muted-foreground">
         {tx("settings.automations.protected", "Protected")}
       </span>
     );
@@ -613,7 +619,7 @@ function AutomationActionGroup({
   // actions carry visible text so their icons are never the only cue.
   const showRun = !localTrigger && job.enabled;
   return (
-    <div className="flex shrink-0 items-center gap-1 rounded-full bg-background/65 p-1">
+    <div className="flex shrink-0 items-center gap-1">
       {showRun ? (
         <AppsActionButton
           ariaLabel={tx("settings.automations.runNow", "Run now")}
@@ -647,8 +653,11 @@ function AutomationActionGroup({
           <Play className="h-3.5 w-3.5" aria-hidden />
         )}
       </AppsActionButton>
+      <span className="mx-1 h-5 w-px bg-border/60" aria-hidden />
       <AppsActionButton
         ariaLabel={tx("settings.automations.edit", "Edit")}
+        tone="installed"
+        className="h-8 w-8"
         disabled={Boolean(actionKey)}
         onClick={() => onRequestEdit(job)}
       >
@@ -657,6 +666,7 @@ function AutomationActionGroup({
       <AppsActionButton
         ariaLabel={tx("settings.automations.delete", "Delete")}
         tone="danger"
+        className="h-8 w-8"
         disabled={Boolean(actionKey)}
         onClick={() => onRequestDelete(job)}
       >
@@ -670,56 +680,112 @@ function AutomationStatusBadge({
   tone = "neutral",
   children,
 }: {
-  tone?: "neutral" | "success" | "warning";
+  tone?: AutomationTone;
   children: ReactNode;
 }) {
   return (
     <span
       className={cn(
-        "inline-flex h-6 items-center rounded-full px-2.5 text-[11.5px] font-medium",
-        tone === "success" &&
-          "bg-orange-100/72 text-orange-800 dark:bg-orange-300/12 dark:text-orange-200",
-        tone === "warning" &&
-          "bg-amber-100/80 text-amber-800 dark:bg-amber-300/14 dark:text-amber-200",
-        tone === "neutral" &&
-          "bg-white/64 text-muted-foreground dark:bg-background/35 dark:text-muted-foreground",
+        "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium",
+        tone === "active" && "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+        tone === "running" && "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+        tone === "attention" && "bg-rose-500/12 text-rose-700 dark:text-rose-300",
+        tone === "neutral" && "bg-muted text-muted-foreground",
       )}
     >
+      {tone !== "neutral" ? <AutomationStatusDot tone={tone} /> : null}
       {children}
     </span>
   );
+}
+
+function AutomationStatusDot({ tone }: { tone: AutomationTone }) {
+  return (
+    <span
+      className={cn(
+        "h-2 w-2 shrink-0 rounded-full",
+        tone === "active" && "bg-emerald-500",
+        tone === "running" && "bg-sky-500 animate-pulse motion-reduce:animate-none",
+        tone === "attention" && "bg-rose-500",
+        tone === "neutral" && "bg-muted-foreground/40",
+      )}
+      aria-hidden
+    />
+  );
+}
+
+function automationToneTextClass(tone: AutomationTone): string {
+  if (tone === "active") return "text-emerald-700 dark:text-emerald-300";
+  if (tone === "running") return "text-sky-700 dark:text-sky-300";
+  if (tone === "attention") return "text-rose-700 dark:text-rose-300";
+  return "text-muted-foreground";
+}
+
+function AutomationRunStatusIcon({ status }: { status?: string | null }) {
+  if (status === "ok") {
+    return <CircleCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />;
+  }
+  if (status === "error") {
+    return <CircleX className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />;
+  }
+  return <CircleMinus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />;
+}
+
+function automationRunStatusLabel(status: string, tx: AutomationTx): string {
+  if (status === "ok") return tx("settings.automations.runStatus.ok", "Succeeded");
+  if (status === "error") return tx("settings.automations.runStatus.error", "Failed");
+  if (status === "skipped") return tx("settings.automations.runStatus.skipped", "Skipped");
+  return status;
 }
 
 function automationMessageNeedsExpansion(message: string): boolean {
   return message.length > 360 || message.split(/\r?\n/).length > 6;
 }
 
-function AutomationDetail({
+function AutomationFact({
   label,
   title,
-  secondary,
   children,
 }: {
   label: string;
   title?: string;
-  secondary?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="min-w-0 rounded-floating bg-background/55 px-3 py-3">
-      <div className="text-[11px] font-medium leading-none text-muted-foreground/75">
-        {label}
+    <div className="min-w-0">
+      <dt className="text-[11.5px] leading-4 text-muted-foreground">{label}</dt>
+      <dd className="mt-1 truncate text-[13px] font-medium leading-5 text-foreground/90" title={title}>
+        {children}
+      </dd>
+    </div>
+  );
+}
+
+function AutomationSection({
+  label,
+  action,
+  children,
+}: {
+  label: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="min-w-0">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-3">
+        <h4 className="text-[12px] font-medium text-muted-foreground">{label}</h4>
+        {action}
       </div>
-      <div className="mt-1.5 min-w-0">
-        <div className="line-clamp-2 text-[13px] leading-5 text-foreground/85" title={title}>
-          {children}
-        </div>
-        {secondary ? (
-          <div className="mt-0.5 truncate text-[11.5px] leading-4 text-muted-foreground" title={title}>
-            {secondary}
-          </div>
-        ) : null}
-      </div>
+      {children}
+    </section>
+  );
+}
+
+function AutomationMetaRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-baseline gap-3">
+      <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words text-foreground/85">{children}</dd>
     </div>
   );
 }
@@ -1371,57 +1437,21 @@ function automationMatchesFilter(job: SessionAutomationJob, filter: AutomationFi
   return true;
 }
 
-const AUTOMATION_FILTER_TONES: Partial<
-  Record<AutomationFilter, { text: string; selectedText: string; count: string }>
-> = {
-  active: {
-    text: "text-emerald-600 dark:text-emerald-400",
-    selectedText: "text-emerald-700 dark:text-emerald-300",
-    count: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  },
-  paused: {
-    text: "text-amber-600 dark:text-amber-400",
-    selectedText: "text-amber-700 dark:text-amber-300",
-    count: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  },
-  failed: {
-    text: "text-rose-600 dark:text-rose-400",
-    selectedText: "text-rose-700 dark:text-rose-300",
-    count: "bg-rose-500/10 text-rose-700 dark:text-rose-300",
-  },
-  system: {
-    text: "text-sky-600 dark:text-sky-400",
-    selectedText: "text-sky-700 dark:text-sky-300",
-    count: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  },
-};
-
-function automationFilterToneClass(value: AutomationFilter, count: number, selected: boolean): string {
-  const tone = AUTOMATION_FILTER_TONES[value];
-  if (count <= 0 || !tone) return "";
-  return selected ? tone.selectedText : tone.text;
-}
-
-function automationFilterCountClass(value: AutomationFilter, count: number): string {
-  const tone = AUTOMATION_FILTER_TONES[value];
-  return count > 0 && tone ? tone.count : "";
-}
-
 function automationStatus(
   job: SessionAutomationJob,
   tx: (key: string, fallback: string, values?: Record<string, unknown>) => string,
-): { label: string; tone: "neutral" | "success" | "warning" } {
+): { label: string; tone: AutomationTone } {
   const status = automationStatusKey(job);
   if (status === "system") return { label: tx("settings.automations.status.system", "System"), tone: "neutral" };
   if (status === "running") {
-    return { label: tx("settings.automations.status.running", "Running now"), tone: "warning" };
+    return { label: tx("settings.automations.status.running", "Running now"), tone: "running" };
   }
   if (status === "paused") return { label: tx("settings.automations.status.paused", "Paused"), tone: "neutral" };
   if (status === "needs_attention") {
-    return { label: tx("settings.automations.filters.failed", "Needs attention"), tone: "warning" };
+    return { label: tx("settings.automations.filters.failed", "Needs attention"), tone: "attention" };
   }
   if (status === "failed") {
-    return { label: tx("settings.automations.status.failed", "Failed"), tone: "warning" };
+    return { label: tx("settings.automations.status.failed", "Failed"), tone: "attention" };
   }
   if (status === "completed") {
     return { label: tx("settings.automations.status.completed", "Completed"), tone: "neutral" };
@@ -1429,7 +1459,7 @@ function automationStatus(
   if (status === "idle") {
     return { label: tx("settings.automations.status.noSchedule", "No schedule"), tone: "neutral" };
   }
-  return { label: tx("settings.automations.status.active", "Active"), tone: "success" };
+  return { label: tx("settings.automations.status.active", "Active"), tone: "active" };
 }
 
 function automationOriginLabel(
@@ -1562,13 +1592,6 @@ function formatAutomationNextTitle(
 ): string {
   if (!job.state.next_run_at_ms) return formatAutomationNext(job, tx);
   return fmtDateTime(job.state.next_run_at_ms, locale);
-}
-
-function automationStatusDotClass(job: SessionAutomationJob): string {
-  const status = automationStatusKey(job);
-  if (status === "active" || status === "running") return "bg-orange-500";
-  if (status === "failed" || status === "needs_attention") return "bg-amber-500";
-  return "bg-muted-foreground/45";
 }
 
 function formatAutomationUnit(

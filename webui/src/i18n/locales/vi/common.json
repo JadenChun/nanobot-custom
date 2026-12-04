@@ -821,7 +821,10 @@
         "origin": "Cuộc trò chuyện liên kết",
         "created": "Đã tạo",
         "updated": "Đã cập nhật",
-        "lastReply": "Phản hồi gần nhất"
+        "lastReply": "Phản hồi gần nhất",
+        "neverRun": "Chưa chạy lần nào",
+        "details": "Chi tiết",
+        "delivery": "Gửi"
       },
       "runNow": "Chạy ngay",
       "pause": "Tạm dừng",
@@ -921,6 +924,13 @@
         "cronRequired": "Biểu thức cron là bắt buộc.",
         "timeRequired": "Thời gian chạy là bắt buộc.",
         "futureRequired": "Thời gian chạy phải ở tương lai."
+      },
+      "filterLabel": "Lọc tự động hóa",
+      "searchLabel": "Tìm tự động hóa",
+      "runStatus": {
+        "ok": "Thành công",
+        "error": "Thất bại",
+        "skipped": "Đã bỏ qua"
       }
     },
     "oauth": {

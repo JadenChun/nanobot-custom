@@ -821,7 +821,10 @@
         "origin": "Chat tertaut",
         "created": "Dibuat",
         "updated": "Diperbarui",
-        "lastReply": "Balasan terakhir"
+        "lastReply": "Balasan terakhir",
+        "neverRun": "Belum pernah dijalankan",
+        "details": "Detail",
+        "delivery": "Pengiriman"
       },
       "runNow": "Jalankan sekarang",
       "pause": "Jeda",
@@ -921,6 +924,13 @@
         "cronRequired": "Ekspresi cron wajib diisi.",
         "timeRequired": "Waktu eksekusi wajib diisi.",
         "futureRequired": "Waktu eksekusi harus berada di masa depan."
+      },
+      "filterLabel": "Filter otomatisasi",
+      "searchLabel": "Cari otomatisasi",
+      "runStatus": {
+        "ok": "Berhasil",
+        "error": "Gagal",
+        "skipped": "Dilewati"
       }
     },
     "oauth": {

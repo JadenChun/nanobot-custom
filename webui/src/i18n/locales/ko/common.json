@@ -821,7 +821,10 @@
         "origin": "연결된 채팅",
         "created": "생성",
         "updated": "업데이트",
-        "lastReply": "마지막 응답"
+        "lastReply": "마지막 응답",
+        "neverRun": "아직 실행되지 않음",
+        "details": "세부 정보",
+        "delivery": "전달"
       },
       "runNow": "지금 실행",
       "pause": "일시 중지",
@@ -921,6 +924,13 @@
         "cronRequired": "Cron 식은 필수입니다.",
         "timeRequired": "실행 시간은 필수입니다.",
         "futureRequired": "실행 시간은 현재보다 이후여야 합니다."
+      },
+      "filterLabel": "자동화 필터",
+      "searchLabel": "자동화 검색",
+      "runStatus": {
+        "ok": "성공",
+        "error": "실패",
+        "skipped": "건너뜀"
       }
     },
     "oauth": {

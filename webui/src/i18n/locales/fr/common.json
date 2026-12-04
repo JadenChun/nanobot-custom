@@ -821,7 +821,10 @@
         "origin": "Discussion liée",
         "created": "Créée",
         "updated": "Modifiée",
-        "lastReply": "Dernière réponse"
+        "lastReply": "Dernière réponse",
+        "neverRun": "Jamais exécutée",
+        "details": "Détails",
+        "delivery": "Livraison"
       },
       "runNow": "Exécuter maintenant",
       "pause": "Mettre en pause",
@@ -921,6 +924,13 @@
         "cronRequired": "L’expression cron est obligatoire.",
         "timeRequired": "L’heure d’exécution est obligatoire.",
         "futureRequired": "L’heure d’exécution doit être dans le futur."
+      },
+      "filterLabel": "Filtrer les automatisations",
+      "searchLabel": "Rechercher des automatisations",
+      "runStatus": {
+        "ok": "Réussie",
+        "error": "Échouée",
+        "skipped": "Ignorée"
       }
     },
     "oauth": {

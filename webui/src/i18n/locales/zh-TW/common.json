@@ -821,7 +821,10 @@
         "origin": "關聯對話",
         "created": "建立時間",
         "updated": "更新時間",
-        "lastReply": "最近回覆"
+        "lastReply": "最近回覆",
+        "neverRun": "尚未執行",
+        "details": "詳細資料",
+        "delivery": "傳送"
       },
       "runNow": "立即執行",
       "pause": "暫停",
@@ -921,6 +924,13 @@
         "cronRequired": "Cron 表達式不能為空。",
         "timeRequired": "執行時間不能為空。",
         "futureRequired": "執行時間必須晚於目前時間。"
+      },
+      "filterLabel": "篩選自動化",
+      "searchLabel": "搜尋自動化",
+      "runStatus": {
+        "ok": "成功",
+        "error": "失敗",
+        "skipped": "已略過"
       }
     },
     "oauth": {

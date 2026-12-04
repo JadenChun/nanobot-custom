@@ -821,7 +821,10 @@
         "origin": "Conversa vinculada",
         "created": "Criada",
         "updated": "Atualizada",
-        "lastReply": "Última resposta"
+        "lastReply": "Última resposta",
+        "neverRun": "Ainda não executada",
+        "details": "Detalhes",
+        "delivery": "Entrega"
       },
       "runNow": "Executar agora",
       "pause": "Pausar",
@@ -921,6 +924,13 @@
         "cronRequired": "A expressão cron é obrigatória.",
         "timeRequired": "O horário de execução é obrigatório.",
         "futureRequired": "O horário de execução deve estar no futuro."
+      },
+      "filterLabel": "Filtrar automações",
+      "searchLabel": "Buscar automações",
+      "runStatus": {
+        "ok": "Concluída",
+        "error": "Falhou",
+        "skipped": "Ignorada"
       }
     },
     "oauth": {

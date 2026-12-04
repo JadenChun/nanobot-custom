@@ -821,7 +821,10 @@
         "origin": "Chat vinculado",
         "created": "Creada",
         "updated": "Actualizada",
-        "lastReply": "Última respuesta"
+        "lastReply": "Última respuesta",
+        "neverRun": "Aún sin ejecutar",
+        "details": "Detalles",
+        "delivery": "Entrega"
       },
       "runNow": "Ejecutar ahora",
       "pause": "Pausar",
@@ -921,6 +924,13 @@
         "cronRequired": "La expresión cron es obligatoria.",
         "timeRequired": "La hora de ejecución es obligatoria.",
         "futureRequired": "La hora de ejecución debe estar en el futuro."
+      },
+      "filterLabel": "Filtrar automatizaciones",
+      "searchLabel": "Buscar automatizaciones",
+      "runStatus": {
+        "ok": "Correcta",
+        "error": "Fallida",
+        "skipped": "Omitida"
       }
     },
     "oauth": {
