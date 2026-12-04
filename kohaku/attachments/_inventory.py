@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import stat
@@ -31,6 +32,18 @@ _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _BREADCRUMB = re.compile(r"\[(?:image|file|video|audio|attachment):\s*([^\]\n]+)\]")
 _MARKDOWN = re.compile(r"!\[[^\]\n]*\]\((?:<([^>\n]+)>|([^\s)]+))\)")
 _RECOGNIZED = re.compile(r'"(?:attachments|media|media_artifacts|artifacts|storage_key|source_images|sha256|artifact_manifest)"\s*:')
+_EMBEDDED_SHA256 = re.compile(r'"sha256"\s*:\s*"([0-9a-f]{64})"')
+_EMBEDDED_API_MEDIA = re.compile(r"/api/media/[^\s\"'<>)]+")
+_FREE_TEXT_KEYS = {
+    "content",
+    "result",
+    "text",
+    "summary",
+    "prior_record",
+    "target_record",
+    "sidecar_bytes",
+    "source_record",
+}
 _PATH_KEYS = {"path", "storage_key", "media_path", "media_paths", "media", "source_images", "reference_images"}
 _MEDIA_LISTS = {"attachments", "media_artifacts", "artifacts", "media_publications", "source_images", "reference_images", "media", "media_paths"}
 
@@ -98,6 +111,51 @@ class References:
             if not strict:
                 return
             raise MediaRetentionError("unsupported foreign media path")
+
+    def _scan_embedded_json_text(self, text: str, *, depth: int) -> None:
+        """Extract media references from free-form text that starts like JSON.
+
+        Shell output, truncated file reads, JSONL streams, and concatenated tool
+        outputs (e.g., JSON followed by status lines or stderr) frequently start
+        with ``{`` or ``[`` and mention common keys like ``"sha256"`` or
+        ``"artifacts"`` without being a single valid JSON document. Never fail
+        closed on free-form text; instead decode any leading JSON values and
+        conservatively retain any recognizable media hashes, URLs, or root paths.
+        """
+        try:
+            embedded = unique_json(text)
+        except (ValueError, OSError):
+            pass
+        else:
+            self.scan(embedded, depth=depth + 1, embedded_text=True)
+            return
+
+        decoder = json.JSONDecoder()
+        pos = 0
+        length = len(text)
+        decoded_any = False
+        for _ in range(64):
+            while pos < length and text[pos].isspace():
+                pos += 1
+            if pos >= length or text[pos] not in "{[":
+                break
+            try:
+                obj, end = decoder.raw_decode(text, pos)
+            except (ValueError, RecursionError):
+                break
+            decoded_any = True
+            self.scan(obj, depth=depth + 1, embedded_text=True)
+            pos = end
+
+        remainder = text[pos:] if decoded_any else text
+        if remainder.strip() and _RECOGNIZED.search(remainder):
+            for hash_match in _EMBEDDED_SHA256.finditer(remainder):
+                self.hashes.add(hash_match.group(1))
+            for url_match in _EMBEDDED_API_MEDIA.finditer(remainder):
+                self.scan(url_match.group(0), key="url", depth=depth + 1, embedded_text=True)
+            root_prefix = re.escape(str(self.root)) + r"/[^\s\"'<>\\]+"
+            for path_match in re.finditer(root_prefix, remainder):
+                self.path(path_match.group(0), strict=False)
 
     def scan(
         self,
@@ -229,44 +287,52 @@ class References:
                 url = urlsplit(value)
                 parts = url.path.split("/")
                 if len(parts) != 5:
+                    if embedded_text:
+                        return
                     raise MediaRetentionError("invalid signed media reference")
                 try:
                     decoded = base64.urlsafe_b64decode(parts[-1] + "=" * (-len(parts[-1]) % 4)).decode()
                 except (ValueError, UnicodeError):
+                    if embedded_text:
+                        return
                     raise MediaRetentionError("invalid signed media reference") from None
-                self.path(decoded, relative=True)
+                self.path(decoded, relative=True, strict=not embedded_text)
                 publications = parse_qs(url.query).get("publication", [])
                 if len(publications) > 1:
+                    if embedded_text:
+                        return
                     raise MediaRetentionError("ambiguous media publication identity")
                 if publications:
                     if not re.fullmatch(r"media_[0-9a-f]{32}", publications[0]):
+                        if embedded_text:
+                            return
                         raise MediaRetentionError("invalid media publication identity")
                     self.publications.add(publications[0])
             if value.startswith("artifact:"):
                 from kohaku.session.artifact import parse_artifact_reference
 
-                self.artifacts.add(parse_artifact_reference(value))
-            if key in {"content", "result", "text", "summary", "prior_record", "target_record", "sidecar_bytes", "source_record"}:
+                if embedded_text or key in _FREE_TEXT_KEYS:
+                    try:
+                        self.artifacts.add(parse_artifact_reference(value))
+                    except ValueError:
+                        pass
+                else:
+                    self.artifacts.add(parse_artifact_reference(value))
+            if key in _FREE_TEXT_KEYS:
                 text = value.strip()
                 if text.startswith(("{", "[")):
-                    try:
-                        embedded = unique_json(text)
-                    except (ValueError, OSError):
-                        if _RECOGNIZED.search(text):
-                            raise MediaRetentionError("malformed recognized media producer result") from None
-                    else:
-                        self.scan(embedded, depth=depth + 1, embedded_text=True)
+                    self._scan_embedded_json_text(text, depth=depth)
                 for match in _BREADCRUMB.finditer(value):
-                    self.path(match.group(1).strip())
+                    self.path(match.group(1).strip(), strict=False)
                 for match in _MARKDOWN.finditer(value):
                     target = match.group(1) or match.group(2)
                     if target.startswith("/api/media/"):
-                        self.scan(target, key="url", depth=depth + 1)
+                        self.scan(target, key="url", depth=depth + 1, embedded_text=True)
                     elif not target.startswith(("http:", "https:", "data:")):
-                        self.path(target)
+                        self.path(target, strict=False)
                 # A bare media path occupies one line. Shell output can start with a path.
                 if "\n" not in text and "\r" not in text and text.startswith(str(self.root) + "/"):
-                    self.path(text)
+                    self.path(text, strict=False)
         elif key in _MEDIA_LISTS or key in {"storage_key", "sha256"} or (
             key == "path" and in_media_record
         ):

@@ -5973,7 +5973,7 @@ class AgentLoop:
             await self._reject_webui_admission(msg, "input_attempt_unknown", "input_attempt_conflict")
         except Exception as exc:
             if type(msg.metadata.get(INPUT_ATTEMPT_METADATA_KEY)) is InputAttempt:
-                logger.warning("Negotiated input failed: {}", type(exc).__name__)
+                logger.exception("Negotiated input failed: {}", type(exc).__name__)
             else:
                 logger.exception('Bus turn failed for {}', registration_key)
         finally:

@@ -94,3 +94,57 @@ def test_corrupted_declared_media_records_still_fail_closed(
     refs = References(root=tmp_path / "media")
     with pytest.raises(MediaRetentionError):
         refs.scan(record)
+
+
+def test_json_followed_by_shell_status_text_does_not_raise(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    sha_a = "3b9b8e7bca29d94b89581b7c9c94937dc5708b0ff9ff0767a756918abdab08bf"
+    sha_b = "2788ed67c16a9606bf881cafd61a05c3f189f08bcf8257cbdc3e0adaefc3681c"
+    manifest = json.dumps(
+        {
+            "short": {"tokens": 12315, "sha256": sha_a},
+            "long": {"tokens": 261470, "sha256": sha_b},
+        },
+        indent=2,
+    )
+    shell_output = f"{manifest}\nstart_epoch_s=1796407137.123\nend_epoch_s=1796407138.456\nexit=0\n"
+    refs = References(root=media_root)
+    refs.scan({"role": "tool", "name": "exec", "content": shell_output})
+    assert sha_a in refs.hashes
+    assert sha_b in refs.hashes
+
+
+def test_truncated_or_jsonl_tool_output_with_media_keys_does_not_raise(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    real_hash = "c" * 64
+    real_path = str(media_root / "generated" / f"{real_hash}.png")
+    truncated = f'{{"artifacts": [{{"path": "{real_path}", "sha256": "{real_hash}"'
+    jsonl = (
+        json.dumps({"event": "one", "sha256": "d" * 64})
+        + "\n"
+        + json.dumps({"event": "two", "artifacts": [{"path": "../relative.bin"}]})
+    )
+    refs = References(root=media_root)
+    refs.scan({"role": "tool", "name": "read_file", "content": truncated})
+    refs.scan({"role": "tool", "name": "exec", "content": jsonl})
+    assert real_hash in refs.hashes
+    assert "d" * 64 in refs.hashes
+    assert Path(real_path) in refs.paths
+
+
+def test_free_text_relative_markdown_breadcrumbs_and_artifact_prose_do_not_raise(
+    tmp_path: Path,
+) -> None:
+    refs = References(root=tmp_path / "media")
+    refs.scan(
+        {
+            "role": "tool",
+            "name": "read_file",
+            "content": (
+                "artifact: build log summary\n"
+                "See ![architecture](../docs/arch.png) and [file: ../notes.txt]\n"
+                "Invalid link ![broken](/api/media/not-valid)\n"
+            ),
+        }
+    )
+    assert refs.paths == set()
