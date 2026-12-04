@@ -74,8 +74,10 @@ class References:
     def files(self, path: Path) -> list[Path]:
         return self.budget.include(walk_files(path))
 
-    def path(self, value: str, *, relative: bool = False) -> None:
+    def path(self, value: str, *, relative: bool = False, strict: bool = True) -> None:
         if not value or "\x00" in value:
+            if not strict:
+                return
             raise MediaRetentionError("invalid media reference path")
         text = value.replace("\\", "/")
         candidate = Path(text)
@@ -83,6 +85,8 @@ class References:
         if _HASH.fullmatch(stem):
             self.hashes.add(stem)
         if ".." in candidate.parts:
+            if not strict:
+                return
             raise MediaRetentionError("media reference traversal")
         foreign = re.match(r"^[A-Za-z]:/", text) is not None or text.startswith("//")
         if relative and not candidate.is_absolute() and not foreign:
@@ -91,60 +95,93 @@ class References:
             self.paths.add(candidate)
         # A Windows absolute path still supplies a canonical hash identity.
         elif foreign and not _HASH.fullmatch(stem):
+            if not strict:
+                return
             raise MediaRetentionError("unsupported foreign media path")
 
-    def scan(self, value: object, *, key: str = "", depth: int = 0) -> None:
+    def scan(
+        self,
+        value: object,
+        *,
+        key: str = "",
+        depth: int = 0,
+        in_media_record: bool = False,
+        embedded_text: bool = False,
+    ) -> None:
         self.nodes += 1
         if self.nodes > MAX_NODES or depth > 80:
             raise MediaRetentionError("media reference traversal budget exhausted")
+        media_record_keys = {
+            "attachments",
+            "media_artifacts",
+            "artifacts",
+            "media_publications",
+            "display_media",
+            "reference_images",
+        }
         if isinstance(value, dict):
             raw_row = cast(dict[object, object], value)
             if any(not isinstance(name, str) for name in raw_row):
                 raise MediaRetentionError("invalid media reference key")
             row = cast(dict[str, object], raw_row)
-            if key == "artifact_manifest":
+            next_in_media = in_media_record or key in media_record_keys
+            if key == "artifact_manifest" and not embedded_text:
                 # The source owner validates manifest membership and full text.
                 if set(row) != {"schema_version", "descriptors"} or row.get("schema_version") != 1:
                     raise MediaRetentionError("invalid private artifact manifest")
             if key in {"attachments", "media_artifacts", "artifacts", "media_publications"}:
-                if "version" in row and (type(row["version"]) is not int or row["version"] != 1):
-                    raise MediaRetentionError("unsupported media record version")
-                if not any(name in row for name in ("path", "storage_key", "sha256", "url")):
-                    raise MediaRetentionError("unknown media reference representation")
+                if not embedded_text:
+                    if "version" in row and (type(row["version"]) is not int or row["version"] != 1):
+                        raise MediaRetentionError("unsupported media record version")
+                    if not any(name in row for name in ("path", "storage_key", "sha256", "url")):
+                        raise MediaRetentionError("unknown media reference representation")
                 if key == "attachments" and "sha256" in row and "mime" in row and not row.get("storage_key"):
                     from kohaku.utils.media_decode import mime_extension
 
                     sha, mime = row["sha256"], row["mime"]
-                    if not isinstance(sha, str) or not _HASH.fullmatch(sha) or not isinstance(mime, str):
+                    if isinstance(sha, str) and _HASH.fullmatch(sha) and isinstance(mime, str):
+                        self.path(str(self.root / "attachments" / sha[:2] / f"{sha}{mime_extension(mime)}"))
+                    elif not embedded_text:
                         raise MediaRetentionError("invalid attachment storage identity")
-                    self.path(str(self.root / "attachments" / sha[:2] / f"{sha}{mime_extension(mime)}"))
             for name, item in row.items():
-                if (key == "target" and set(row) == {"kind", "path"}
-                        and row["kind"] == "unknown" and name == "path" and item is None):
-                    # FolderAccessUnknownTarget is a typed non-media owner
-                    # record. A null path in an actual media record still fails.
-                    continue
-                if (key in {"edits", "fileEdits"} and name == "path" and item == ""
-                        and row.get("pending") is True and row.get("phase") == "start"
-                        and row.get("status") == "editing"):
-                    # The display owner emits this known placeholder before
-                    # an edit has acquired its eventual workspace path.
-                    continue
                 if name in _MEDIA_LISTS and not isinstance(item, list):
-                    raise MediaRetentionError("invalid media reference collection")
+                    if not embedded_text:
+                        raise MediaRetentionError("invalid media reference collection")
+                    self.scan(
+                        item,
+                        key=name,
+                        depth=depth + 1,
+                        in_media_record=next_in_media,
+                        embedded_text=True,
+                    )
+                    continue
                 if name in {"id", "artifact_id"} and isinstance(item, str):
                     self.publications.add(item)
                 if name == "sha256":
-                    if not isinstance(item, str) or not _HASH.fullmatch(item):
+                    if isinstance(item, str) and _HASH.fullmatch(item):
+                        self.hashes.add(item)
+                    elif not embedded_text:
                         raise MediaRetentionError("invalid media reference hash")
-                    self.hashes.add(item)
                 if key == "display_message" and name in {"images", "media"}:
                     # Retained UIMessage media has object rows, unlike source
                     # and transcript media path lists. Its owner validated it.
-                    self.scan(cast(object, item), key="display_media", depth=depth + 1)
+                    self.scan(
+                        cast(object, item),
+                        key="display_media",
+                        depth=depth + 1,
+                        in_media_record=True,
+                        embedded_text=embedded_text,
+                    )
                     continue
-                self.scan(row[name], key=name, depth=depth + 1)
+                self.scan(
+                    row[name],
+                    key=name,
+                    depth=depth + 1,
+                    in_media_record=next_in_media,
+                    embedded_text=embedded_text,
+                )
         elif isinstance(value, (list, tuple)):
+            next_in_media = in_media_record or key in media_record_keys
             for item in cast(list[object] | tuple[object, ...], value):
                 if key == "reference_images" and isinstance(item, dict):
                     # Image-edit tools also persist references with a role.
@@ -153,17 +190,41 @@ class References:
                     if set(reference) != {"path", "role"} or not (
                         isinstance(path, str) and isinstance(role, str) and role
                     ):
-                        raise MediaRetentionError("invalid image reference")
-                    self.scan(path, key="path", depth=depth + 1)
+                        if not embedded_text:
+                            raise MediaRetentionError("invalid image reference")
+                        self.scan(
+                            cast(object, item),
+                            key=key,
+                            depth=depth + 1,
+                            in_media_record=next_in_media,
+                            embedded_text=True,
+                        )
+                        continue
+                    self.scan(
+                        path,
+                        key="path",
+                        depth=depth + 1,
+                        in_media_record=True,
+                        embedded_text=embedded_text,
+                    )
                     continue
                 if key in {"media", "media_paths", "source_images", "reference_images"} and not isinstance(item, str):
-                    raise MediaRetentionError("invalid media path collection")
+                    if not embedded_text:
+                        raise MediaRetentionError("invalid media path collection")
                 if key in {"attachments", "media_artifacts", "artifacts", "media_publications"} and not isinstance(item, dict):
-                    raise MediaRetentionError("invalid media record collection")
-                self.scan(cast(object, item), key=key, depth=depth + 1)
+                    if not embedded_text:
+                        raise MediaRetentionError("invalid media record collection")
+                self.scan(
+                    cast(object, item),
+                    key=key,
+                    depth=depth + 1,
+                    in_media_record=next_in_media,
+                    embedded_text=embedded_text,
+                )
         elif isinstance(value, str):
             if key in _PATH_KEYS:
-                self.path(value, relative=key == "storage_key")
+                strict_path = not embedded_text and (key != "path" or in_media_record)
+                self.path(value, relative=key == "storage_key", strict=strict_path)
             elif key == "url" and value.startswith("/api/media/"):
                 url = urlsplit(value)
                 parts = url.path.split("/")
@@ -194,7 +255,7 @@ class References:
                         if _RECOGNIZED.search(text):
                             raise MediaRetentionError("malformed recognized media producer result") from None
                     else:
-                        self.scan(embedded, depth=depth + 1)
+                        self.scan(embedded, depth=depth + 1, embedded_text=True)
                 for match in _BREADCRUMB.finditer(value):
                     self.path(match.group(1).strip())
                 for match in _MARKDOWN.finditer(value):
@@ -206,8 +267,11 @@ class References:
                 # A bare media path occupies one line. Shell output can start with a path.
                 if "\n" not in text and "\r" not in text and text.startswith(str(self.root) + "/"):
                     self.path(text)
-        elif key in _MEDIA_LISTS or key in {"path", "storage_key", "sha256"}:
-            raise MediaRetentionError("unsupported media reference value")
+        elif key in _MEDIA_LISTS or key in {"storage_key", "sha256"} or (
+            key == "path" and in_media_record
+        ):
+            if not embedded_text:
+                raise MediaRetentionError("unsupported media reference value")
 
 
 def retained_markdown_media(text: str) -> list[dict[str, str]]:

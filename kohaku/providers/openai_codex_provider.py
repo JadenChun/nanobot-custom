@@ -131,7 +131,7 @@ class OpenAICodexProvider(LLMProvider):
         if session_routing_key:
             body["prompt_cache_key"] = session_routing_key
         body["include"] = ["reasoning.encrypted_content"]
-        reasoning_options = _build_reasoning_options(reasoning_effort)
+        reasoning_options = _build_reasoning_options(reasoning_effort, model=model)
         if replayed and "gpt-5.6" in _strip_model_prefix(model).lower():
             reasoning_options = dict(reasoning_options or {})
             reasoning_options["context"] = "all_turns"
@@ -413,9 +413,23 @@ def _retained_compaction_messages(
     return retained_reversed
 
 
-def _build_reasoning_options(reasoning_effort: str | None) -> dict[str, str] | None:
+def _build_reasoning_options(
+    reasoning_effort: str | None,
+    *,
+    model: str | None = None,
+) -> dict[str, str] | None:
     """Opt in to visible summaries without changing provider-default effort."""
     if reasoning_effort and reasoning_effort.lower() == "none":
+        if model:
+            from kohaku.providers.registry import reasoning_effort_values_for
+
+            supported = [
+                effort
+                for effort in reasoning_effort_values_for("openai_codex", model)
+                if effort
+            ]
+            if supported and "none" not in supported:
+                return {"effort": supported[0]}
         return {"effort": "none"}
     options = {"summary": "auto"}
     if reasoning_effort:

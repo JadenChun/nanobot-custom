@@ -56,6 +56,7 @@ from kohaku.session.webui_turns import (
     clear_websocket_turn_if_current,
     clear_websocket_turns,
     register_queued_websocket_turn_if_idle,
+    upgrade_websocket_turn_scope_to_full,
     websocket_turn_id,
     websocket_turn_reserved,
     websocket_turn_scope,
@@ -199,7 +200,13 @@ def steering_target_error(
         return "not_admitted", "steering_target_changed"
     current_scope = websocket_turn_scope(chat_id)
     if current_scope is not None and scope.metadata() != current_scope:
-        return "not_admitted", "steering_context_changed"
+        is_same_project_full_upgrade = (
+            scope.access_mode == "full"
+            and current_scope.get("access_mode") == "restricted"
+            and str(scope.project_path) == current_scope.get("project_path")
+        )
+        if not is_same_project_full_upgrade:
+            return "not_admitted", "steering_context_changed"
     return None
 
 
@@ -1941,6 +1948,13 @@ class WebUICommandRouter:
                 )
                 discard_staged()
                 return
+
+            if (
+                request_intent == "steer"
+                and scope.access_mode == "full"
+                and permission_reference is not None
+            ):
+                upgrade_websocket_turn_scope_to_full(chat_id, str(scope.project_path))
 
             if staged:
                 records, rejection = self._media.attachment_ingress.commit_batch(staged)

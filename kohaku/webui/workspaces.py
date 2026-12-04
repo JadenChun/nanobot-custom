@@ -1751,18 +1751,11 @@ class WebUIWorkspaceController:
             and not envelope.get("media")
         )
         if is_steer or is_stop or is_model_cmd:
-            scope = self._scope_from_request(
+            return self._scope_from_request(
                 None,
                 session_key=session_key,
                 controls_available=controls_available,
             )
-            if is_steer and chat_id in self._deferred_full_sources:
-                from kohaku.session.webui_turns import websocket_turn_scope
-
-                turn_scope = websocket_turn_scope(chat_id)
-                if isinstance(turn_scope, dict) and turn_scope.get("access_mode") == "restricted":
-                    return self.clamp_effective_scope(scope)
-            return scope
         if (
             not chat_running and self._sessions is not None
             and self.locked_harness_workspace(session_key) is None

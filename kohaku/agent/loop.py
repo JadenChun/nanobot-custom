@@ -4381,6 +4381,11 @@ class AgentLoop:
                         self._retain_pending_for_republish(active_session_key, pending_msg)
                     raise
                 if binding is not None and active_session_key is not None:
+                    self._apply_steer_full_permission_upgrade(
+                        pending_msg,
+                        active_session_key=active_session_key,
+                        run_context=run_context,
+                    )
                     await self._publish_injection_committed(
                         pending_msg, active_session_key,
                         source=(
@@ -5640,6 +5645,48 @@ class AgentLoop:
             publish=(delivery.publish_injection_after_stream
                      if display_input is not None and delivery is not None else None),
         )
+
+    def _apply_steer_full_permission_upgrade(
+        self,
+        pending_msg: InboundMessage,
+        *,
+        active_session_key: str,
+        run_context: RunTurnContext,
+    ) -> bool:
+        """Promote an active restricted run to Full when steered with an authorized Full grant."""
+        steer_full_ref = full_permission_from_message(pending_msg)
+        if steer_full_ref is None or steer_full_ref.session_key != active_session_key:
+            return False
+        permission_owner = getattr(self.sessions, "desktop_permissions", None)
+        if permission_owner is None or not permission_owner.is_current_full_reference(steer_full_ref):
+            return False
+        if (
+            not permission_owner.is_temporary_full_reference(steer_full_ref)
+            and run_context.execution_owner is not None
+        ):
+            state = run_context.execution_owner.read_snapshot().state
+            current_binding: PermissionSourceBinding = {
+                "store_identity": state.store_identity,
+                "incarnation": state.incarnation,
+                "generation": state.generation,
+            }
+            if steer_full_ref.source_binding != current_binding:
+                return False
+        focus = current_workspace_focus()
+        if focus is None:
+            return False
+        if focus.scope.access_mode != "full":
+            focus.replace(
+                build_workspace_scope(
+                    focus.scope.project_path,
+                    "full",
+                    source_channel=focus.scope.source_channel,
+                    selection_source=focus.scope.selection_source,
+                )
+            )
+        focus.full_reference = steer_full_ref
+        run_context.workspace_full_reference = steer_full_ref
+        return True
 
     @staticmethod
     def _webui_steering_rejection(msg: InboundMessage) -> tuple[str, str] | None:

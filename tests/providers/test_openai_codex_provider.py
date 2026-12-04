@@ -685,6 +685,8 @@ def test_codex_reasoning_options_request_summary_without_forcing_effort() -> Non
     assert _build_reasoning_options(None) == {"summary": "auto"}
     assert _build_reasoning_options("high") == {"summary": "auto", "effort": "high"}
     assert _build_reasoning_options("none") == {"effort": "none"}
+    assert _build_reasoning_options("none", model="openai-codex/gpt-6.2-sol") == {"effort": "low"}
+    assert _build_reasoning_options("none", model="openai-codex/gpt-5.6-sol") == {"effort": "low"}
 
 
 @pytest.mark.asyncio

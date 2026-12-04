@@ -428,6 +428,27 @@ def websocket_turn_scope(chat_id: str) -> dict[str, Any] | None:
     return dict(turn.workspace_scope)
 
 
+def upgrade_websocket_turn_scope_to_full(chat_id: str, project_path: str) -> bool:
+    """Promote the active WebUI turn's captured scope from restricted to full on the same project."""
+    owner = _WEBSOCKET_TURN_OWNERS.get(chat_id)
+    turns = _WEBSOCKET_ACTIVE_TURNS.get(chat_id)
+    if not owner or not turns:
+        return False
+    turn = turns.get(owner)
+    if turn is None or turn.workspace_scope is None:
+        return False
+    if (
+        turn.workspace_scope.get("access_mode") != "restricted"
+        or turn.workspace_scope.get("project_path") != project_path
+    ):
+        return False
+    turns[owner] = replace(
+        turn,
+        workspace_scope={**turn.workspace_scope, "access_mode": "full"},
+    )
+    return True
+
+
 def register_queued_websocket_turn_if_idle(
     chat_id: str,
     turn_id: str | None,

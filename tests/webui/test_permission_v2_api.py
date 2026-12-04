@@ -2407,3 +2407,167 @@ def test_v1_full_control_requires_a_bound_confirmation_id(tmp_path: Path) -> Non
     )
     assert "error" not in accepted
     assert accepted["workspace_permissions"]["mode"] == "full"
+
+
+def test_steer_upgrades_active_run_permission_when_user_switched_to_full(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from kohaku.agent.loop import AgentLoop, RunTurnContext
+    from kohaku.bus.events import InboundMessage
+    from kohaku.security.desktop_permissions import attach_full_permission_to_message
+    from kohaku.security.workspace_access import (
+        bind_workspace_scope,
+        build_workspace_scope,
+        current_workspace_focus,
+        reset_workspace_scope,
+    )
+    from kohaku.session.webui_turns import (
+        upgrade_websocket_turn_scope_to_full,
+        websocket_turn_scope,
+    )
+    from kohaku.webui.inbound_commands import steering_target_error
+
+    home = tmp_path / "agent"
+    project = tmp_path / "project"
+    other_project = tmp_path / "other"
+    instance = tmp_path / "instance"
+    home.mkdir()
+    project.mkdir()
+    other_project.mkdir()
+
+    manager = SessionManager(home, sessions_root=tmp_path / "sessions")
+    key = "websocket:steer-full-upgrade"
+    restricted_scope = default_workspace_scope(project, True)
+    session = Session(key, metadata={"webui": True, "workspace_scope": restricted_scope.metadata()})
+    manager._jsonl_store.save(session)
+    manager._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    grants = FolderGrantStore(
+        agent_home=home,
+        instance_root=instance,
+        path=instance / "webui" / "folder-grants.json",
+    )
+    controller = WebUIWorkspaceController(
+        session_manager=manager,
+        default_workspace=home,
+        default_restrict_to_workspace=True,
+        grant_store=grants,
+        native_supervisor_available=True,
+    )
+    owner = manager.desktop_permissions
+    source = controller._source_binding(key)
+    assert source is not None
+    current = controller._permission_projection(
+        key,
+        source,
+        can_enable_full=True,
+        unavailable_reason=None,
+    )
+    turn_owner = register_queued_websocket_turn_if_idle(
+        "steer-full-upgrade",
+        "turn-1",
+        workspace_scope=restricted_scope.metadata(),
+    )
+    assert turn_owner is not None
+    try:
+        # 1. User switches permission mode to Full while turn-1 is running in restricted mode.
+        enabled = controller.set_permission_mode(
+            {
+                "chat_id": "steer-full-upgrade",
+                "mode": "full",
+                "expected_runtime_id": owner.runtime_id,
+                "expected_permission_revision": current["revision"],
+            },
+            local_ui=True,
+        )
+        assert "error" not in enabled
+        assert enabled["workspace_permissions"]["mode"] == "full"
+
+        # 2. Steer message receives the Full scope rather than being clamped to restricted.
+        steer_envelope = {
+            "request_intent": "steer",
+            "target_turn_id": "turn-1",
+            "content": "go ahead with full access",
+        }
+        steer_scope = controller.scope_for_message(
+            steer_envelope,
+            chat_id="steer-full-upgrade",
+            chat_running=True,
+            controls_available=True,
+        )
+        assert steer_scope.access_mode == "full"
+        assert steer_scope.project_path == project.resolve()
+
+        # 3. Same-project restricted -> full upgrade is accepted by steering_target_error,
+        # while a different project_path is still rejected.
+        assert (
+            steering_target_error(
+                steer_envelope,
+                chat_id="steer-full-upgrade",
+                scope=steer_scope,
+            )
+            is None
+        )
+        other_full_scope = build_workspace_scope(other_project, "full")
+        assert steering_target_error(
+            steer_envelope,
+            chat_id="steer-full-upgrade",
+            scope=other_full_scope,
+        ) == ("not_admitted", "steering_context_changed")
+
+        # 4. Mint Full reference, mark admitted, and upgrade the tracked active turn scope.
+        full_ref = controller.ingress_full_reference(
+            "steer-full-upgrade",
+            local_ui=True,
+            request_turn_id="turn-steer-1",
+        )
+        assert full_ref is not None
+        controller.mark_full_request_admitted("steer-full-upgrade")
+        assert upgrade_websocket_turn_scope_to_full("steer-full-upgrade", str(steer_scope.project_path))
+        assert websocket_turn_scope("steer-full-upgrade") == steer_scope.metadata()
+
+        # 5. Draining the steered message upgrades the active run's WorkspaceFocusCell & RunTurnContext.
+        msg = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id="steer-full-upgrade",
+            content="go ahead with full access",
+        )
+        attach_full_permission_to_message(msg, full_ref)
+        run_context = RunTurnContext(run_id="run-1")
+        token = bind_workspace_scope(
+            restricted_scope,
+            permission_owner=owner,
+            full_reference=None,
+        )
+        try:
+            focus_before = current_workspace_focus()
+            assert focus_before is not None
+            assert focus_before.scope.access_mode == "restricted"
+            assert focus_before.full_reference is None
+
+            fake_loop = SimpleNamespace(sessions=manager)
+            upgraded = AgentLoop._apply_steer_full_permission_upgrade(
+                fake_loop,  # type: ignore[arg-type]
+                msg,
+                active_session_key=key,
+                run_context=run_context,
+            )
+            assert upgraded is True
+            focus_after = current_workspace_focus()
+            assert focus_after is not None
+            assert focus_after.scope.access_mode == "full"
+            assert focus_after.scope.restrict_to_workspace is False
+            assert focus_after.scope.project_path == project.resolve()
+            assert focus_after.full_reference is full_ref
+            assert run_context.workspace_full_reference is full_ref
+        finally:
+            reset_workspace_scope(token)
+    finally:
+        clear_websocket_turn_if_current("steer-full-upgrade", turn_owner)
