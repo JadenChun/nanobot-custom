@@ -609,6 +609,8 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
   workspacePermissions: WorkspacePermissionProjection | null;
   workspacePermissionsLoading: boolean;
   workspacePermissionsError: boolean;
+  /** Authoritative active workspace scope reported by the thread controls snapshot. */
+  workspaceScope: WorkspaceScopePayload | null;
   /** Detached next-turn folder while the active turn keeps its own scope. */
   nextWorkspaceScope: WorkspaceScopePayload | null;
   nextModelPreset: string | null;
@@ -709,6 +711,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     workspacePermissions: WorkspacePermissionProjection | null;
     workspacePermissionsLoading: boolean;
     workspacePermissionsError: boolean;
+    workspaceScope?: WorkspaceScopePayload | null;
     nextWorkspaceScope?: WorkspaceScopePayload | null;
     nextModelPreset?: string | null;
     nextReasoningEffort?: string | null;
@@ -801,6 +804,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
           stopTarget,
           stopTargetSnapshotAvailable: stopTarget !== null || body.stop_target === null,
           ...(runState !== undefined ? { runState } : {}),
+          ...(body.workspace_scope !== undefined
+            ? { workspaceScope: body.workspace_scope }
+            : {}),
           ...(body.next_workspace_scope !== undefined
             ? { nextWorkspaceScope: body.next_workspace_scope }
             : {}),
@@ -1112,6 +1118,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             workspacePermissions: null,
             workspacePermissionsLoading: true,
             workspacePermissionsError: false,
+            workspaceScope: null,
             nextWorkspaceScope: null,
             nextModelPreset: null,
             nextReasoningEffort: null,
@@ -1173,6 +1180,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             workspacePermissions: null,
             workspacePermissionsLoading: true,
             workspacePermissionsError: false,
+            workspaceScope: null,
             nextWorkspaceScope: null,
             nextModelPreset: null,
             nextReasoningEffort: null,
@@ -1322,6 +1330,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
               workspacePermissionsError: applyPermissions
                 ? false
                 : prev.workspacePermissionsError,
+              ...(body?.workspace_scope !== undefined && applyPermissions
+                ? { workspaceScope: body.workspace_scope }
+                : {}),
               ...(body?.next_workspace_scope !== undefined
                 ? { nextWorkspaceScope: body.next_workspace_scope }
                 : {}),
@@ -1419,6 +1430,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             workspacePermissionsError: applyPermissions
               ? false
               : prev.workspacePermissionsError,
+            ...(body?.workspace_scope !== undefined && applyPermissions
+              ? { workspaceScope: body.workspace_scope }
+              : {}),
             ...(body?.next_workspace_scope !== undefined
               ? { nextWorkspaceScope: body.next_workspace_scope }
               : {}),
@@ -2307,6 +2321,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
       workspacePermissions: null,
       workspacePermissionsLoading: false,
       workspacePermissionsError: false,
+      workspaceScope: null,
       nextWorkspaceScope: null,
       nextModelPreset: null,
       nextReasoningEffort: null,
@@ -2376,6 +2391,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
       workspacePermissions: null,
       workspacePermissionsLoading: true,
       workspacePermissionsError: false,
+      workspaceScope: null,
       nextWorkspaceScope: null,
       nextModelPreset: null,
       nextReasoningEffort: null,
@@ -2448,6 +2464,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     workspacePermissions: state.workspacePermissions,
     workspacePermissionsLoading: state.workspacePermissionsLoading,
     workspacePermissionsError: state.workspacePermissionsError,
+    workspaceScope: state.key === key ? (state.workspaceScope ?? null) : null,
     nextWorkspaceScope: state.nextWorkspaceScope ?? null,
     nextModelPreset: state.nextModelPreset ?? null,
     nextReasoningEffort: state.nextReasoningEffort ?? null,

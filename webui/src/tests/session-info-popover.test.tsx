@@ -44,7 +44,7 @@ describe("SessionInfoPopover", () => {
     vi.unstubAllGlobals();
   });
 
-  it("lists session subagents newest first, with their own status, metrics and actions", async () => {
+  it("lists session subagents newest first and opens each subagent directly on click", async () => {
     const user = userEvent.setup();
     const older: DelegatedChildPayload = {
       child_id: "old", child_session_key: "delegated:old", profile: "worker",
@@ -54,13 +54,12 @@ describe("SessionInfoPopover", () => {
       ...older, child_id: "new", child_session_key: "delegated:new", harness: "claude_sdk",
       task_label: "Trace recent work", outcome: "partial", duration_ms: 62_000, step_count: 0,
     };
-    const onJump = vi.fn();
     const onOpenHistory = vi.fn();
     render(
       <SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active
         subagents={{
-          entries: [{ child: older, createdAt: 1000, canJump: false }, { child: newer, createdAt: 2000, canJump: true }],
-          statusAvailable: true, onJump, onOpenHistory,
+          entries: [{ child: older, createdAt: 1000 }, { child: newer, createdAt: 2000 }],
+          statusAvailable: true, onOpenHistory,
         }}
       />,
     );
@@ -74,12 +73,14 @@ describe("SessionInfoPopover", () => {
     expect(second).toHaveTextContent("Review setup");
     expect(second).toHaveTextContent("Kohaku");
     expect(second).not.toHaveTextContent(/\d steps/);
-    expect(within(second).getByRole("button", { name: /Jump to.*Review setup/ })).toBeDisabled();
-    await user.click(within(first).getByRole("button", { name: /Jump to.*Trace recent work/ }));
-    expect(onJump).toHaveBeenCalledWith(newer);
-    const openHistory = within(first).getByRole("button", { name: /Open history.*Trace recent work/ });
-    await user.click(openHistory);
-    expect(onOpenHistory).toHaveBeenCalledWith(newer, openHistory);
+    expect(section.queryByText("Jump to")).not.toBeInTheDocument();
+    expect(section.queryByText("Open history")).not.toBeInTheDocument();
+    const openFirst = within(first).getByRole("button", { name: /Open history.*Trace recent work/ });
+    await user.click(openFirst);
+    expect(onOpenHistory).toHaveBeenCalledWith(newer, openFirst);
+    const openSecond = within(second).getByRole("button", { name: /Open history.*Review setup/ });
+    await user.click(openSecond);
+    expect(onOpenHistory).toHaveBeenCalledWith(older, openSecond);
     expect(await screen.findByText("Morning check")).toBeInTheDocument();
   });
 

@@ -56,6 +56,9 @@ export function SubagentStatus({
           state: state.label,
         });
   const warning = partial && (available || summary);
+  const failed = !warning && (available || summary)
+    && (child.state === "failed" || child.state === "refused" || child.state === "interrupted");
+  const completed = !warning && (available || summary) && child.state === "completed";
   const Icon = (summary || !available) && !warning ? Clock3 : state.Icon;
   return (
     <span
@@ -63,12 +66,20 @@ export function SubagentStatus({
       className={cn(
         "flex min-w-0 items-start gap-1.5 text-xs leading-4",
         compact && "items-center",
-        warning ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+        warning
+          ? "text-amber-700 dark:text-amber-300"
+          : failed
+            ? "text-destructive/90"
+            : "text-muted-foreground",
       )}
     >
       <Icon
         aria-hidden
-        className={cn("mt-px size-3.5 shrink-0", Icon === Loader2 && "motion-safe:animate-spin")}
+        className={cn(
+          "mt-px size-3.5 shrink-0",
+          Icon === Loader2 && "motion-safe:animate-spin",
+          completed && "text-emerald-600 dark:text-emerald-400",
+        )}
       />
       <span className={compact ? "truncate" : undefined}>{label}</span>
     </span>

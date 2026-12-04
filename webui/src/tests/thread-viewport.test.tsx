@@ -3103,4 +3103,37 @@ describe("ThreadViewport", () => {
       resizeObserver.restore();
     }
   });
+
+  it("spans the full chat pane width for scrolling and forwards side-margin wheel events beside the composer", () => {
+    const { container } = render(
+      <ThreadViewport
+        messages={messages}
+        isStreaming={false}
+        composer={<textarea aria-label="Message input" />}
+      />,
+    );
+
+    const scroller = getScroller(container);
+    const layout = scroller.closest(".thread-layout");
+    expect(layout).not.toBeNull();
+    expect(layout).toHaveClass("w-full", "h-full");
+    expect(layout).not.toHaveClass("max-w-[64rem]");
+    expect(scroller).toHaveClass("overflow-y-auto");
+    expect(scroller.firstElementChild).toHaveClass("mx-auto", "max-w-[49.5rem]");
+
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2400 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 500 },
+    });
+
+    const dock = screen.getByTestId("thread-composer-dock");
+    fireEvent.wheel(dock, { deltaY: -120 });
+    expect(scroller.scrollTop).toBe(380);
+
+    // Wheel inside the composer box itself must not be hijacked by the dock forwarder.
+    const textarea = screen.getByLabelText("Message input");
+    fireEvent.wheel(textarea, { deltaY: 120 });
+    expect(scroller.scrollTop).toBe(380);
+  });
 });

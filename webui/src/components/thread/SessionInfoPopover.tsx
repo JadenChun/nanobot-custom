@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
   CalendarClock,
+  ChevronRight,
   CircleAlert,
   FilePen,
   ListTodo,
@@ -183,9 +184,9 @@ export function SessionSummaryCard({
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-2 px-3.5 py-2.5">
+      <div className="flex items-start justify-between gap-2 px-4 py-3">
         <div className="min-w-0">
-          <div className="text-[12.5px] font-medium text-foreground">
+          <div className="text-[13px] font-semibold text-foreground">
             {t("thread.sessionInfo.title")}
           </div>
           {meta.length ? (
@@ -214,7 +215,7 @@ export function SessionSummaryCard({
 
       <div className="h-px bg-border/45" />
 
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3.5 py-2.5">
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-3">
         {files.length && fileChanges ? (
           <FileChangesSection
             summary={fileChanges}
@@ -226,7 +227,7 @@ export function SessionSummaryCard({
         {showAutomations ? (
           <section
             aria-label={t("thread.sessionInfo.automations")}
-            className="space-y-1.5 border-t border-border/45 pt-2.5 first:border-t-0 first:pt-0"
+            className="space-y-2 border-t border-border/45 pt-3 first:border-t-0 first:pt-0"
           >
             <SectionHeading icon={CalendarClock} label={t("thread.sessionInfo.automations")}>
               {jobs.length ? (
@@ -308,34 +309,45 @@ function FileChangesSection({
           </span>
         </span>
       </SectionHeading>
-      <ul className="space-y-px">
+      <ul className="space-y-1">
         {visible.map((file) => {
           const { directory, name } = splitFilePath(file.path);
+          const cleanDirectory = directory ? directory.replace(/\/$/, "") : "";
           const openable = !!onOpenFile && !file.removed;
           const body = (
-            <>
-              <span className="min-w-0 flex-1 truncate">
-                <span className={cn("font-medium text-foreground", file.removed && "line-through opacity-70")}>
+            <div className="flex w-full min-w-0 flex-col gap-0.5">
+              <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                <span className={cn("min-w-0 truncate text-[12.5px] font-medium text-foreground", file.removed && "line-through opacity-70")}>
                   {name}
                 </span>
-                {directory ? (
-                  <span className="ms-1.5 text-muted-foreground/65">{directory.replace(/\/$/, "")}</span>
-                ) : null}
-              </span>
-              {file.removed ? (
-                <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                  {t("thread.sessionInfo.fileRemoved")}
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {file.removed ? (
+                    <span className="text-[10.5px] text-muted-foreground">
+                      {t("thread.sessionInfo.fileRemoved")}
+                    </span>
+                  ) : file.binary ? (
+                    <span className="text-[10.5px] text-muted-foreground">
+                      {t("thread.sessionInfo.fileBinary")}
+                    </span>
+                  ) : (
+                    <span className="text-[11px]">
+                      <DiffPair added={file.added} deleted={file.deleted} />
+                    </span>
+                  )}
+                  {openable ? (
+                    <ChevronRight
+                      className="size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
+                      aria-hidden
+                    />
+                  ) : null}
+                </div>
+              </div>
+              {cleanDirectory ? (
+                <span className="truncate text-[11px] leading-tight text-muted-foreground/65">
+                  {cleanDirectory}
                 </span>
-              ) : file.binary ? (
-                <span className="shrink-0 text-[10.5px] text-muted-foreground">
-                  {t("thread.sessionInfo.fileBinary")}
-                </span>
-              ) : (
-                <span className="shrink-0 text-[11px]">
-                  <DiffPair added={file.added} deleted={file.deleted} />
-                </span>
-              )}
-            </>
+              ) : null}
+            </div>
           );
           return (
             <li key={file.key} title={file.path}>
@@ -344,12 +356,12 @@ function FileChangesSection({
                   type="button"
                   aria-label={t("thread.sessionInfo.openFile", { path: file.path })}
                   onClick={() => onOpenFile?.(file.previewPath)}
-                  className="flex w-full min-w-0 items-center gap-2 rounded-control px-1.5 py-1 text-left text-[12px] transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="group flex w-full min-w-0 items-center rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   {body}
                 </button>
               ) : (
-                <div className="flex min-w-0 items-center gap-2 px-1.5 py-1 text-[12px]">{body}</div>
+                <div className="flex min-w-0 items-center px-2 py-1.5">{body}</div>
               )}
             </li>
           );

@@ -138,6 +138,10 @@ const SESSION_SUMMARY_MIN_PANE_WIDTH = 1040;
  * Until the user chooses otherwise, the card shows by default at this width.
  */
 const SESSION_SUMMARY_GUTTER_MIN_WIDTH = 1328;
+/** Centered message column width (`49.5rem` = 792px) used to size the right gutter card. */
+const THREAD_CENTER_COLUMN_WIDTH = 792;
+const SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH = 304; // 19rem
+const SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH = 368; // 23rem
 
 interface ChildHistoryInspection {
   parentKey: string;
@@ -1252,6 +1256,7 @@ export function ThreadShell({
     workspacePermissions,
     workspacePermissionsLoading,
     workspacePermissionsError,
+    workspaceScope: liveWorkspaceScope,
     nextWorkspaceScope: liveNextWorkspaceScope,
     nextModelPreset: liveNextModelPreset,
     nextReasoningEffort: liveNextReasoningEffort,
@@ -1333,6 +1338,24 @@ export function ThreadShell({
         : current
     ));
   }, [liveNextWorkspaceScope]);
+  const lastSyncedLiveScopeRef = useRef<{ chatId: string; scope: WorkspaceScopePayload } | null>(null);
+  useEffect(() => {
+    if (!liveWorkspaceScope || !chatId || temporary || !onWorkspaceScopeAcknowledged) return;
+    if (
+      lastSyncedLiveScopeRef.current?.chatId === chatId
+      && lastSyncedLiveScopeRef.current.scope === liveWorkspaceScope
+    ) {
+      return;
+    }
+    lastSyncedLiveScopeRef.current = { chatId, scope: liveWorkspaceScope };
+    if (
+      !workspaceScope
+      || workspaceScope.project_path !== liveWorkspaceScope.project_path
+      || workspaceScope.access_mode !== liveWorkspaceScope.access_mode
+    ) {
+      onWorkspaceScopeAcknowledged(liveWorkspaceScope);
+    }
+  }, [chatId, liveWorkspaceScope, onWorkspaceScopeAcknowledged, temporary, workspaceScope]);
   const [appliedHistoryVersion, setAppliedHistoryVersion] = useState(0);
   const pendingRecoveryInvalidationRef = useRef<PendingRecoveryInvalidation | null>(null);
   const pendingRecoveryResolveRef = useRef<PendingRecoveryResolve | null>(null);
@@ -2305,15 +2328,11 @@ export function ThreadShell({
     const timestamps = new Map(displayMessages.flatMap((message) => (
       message.delegatedChild ? [[message.delegatedChild.child_id, message.createdAt] as const] : []
     )));
-    const reachable = new Set(viewportMessages.flatMap((message) => (
-      message.delegatedChild ? [message.delegatedChild.child_id] : []
-    )));
     return childHistoryReferences.map((child) => ({
       child,
       createdAt: child.created_at === undefined ? (timestamps.get(child.child_id) ?? 0) : child.created_at * 1000,
-      canJump: reachable.has(child.child_id),
     }));
-  }, [childHistoryReferences, displayMessages, historyAccessDenied, sessionSummaryShown, viewportMessages]);
+  }, [childHistoryReferences, displayMessages, historyAccessDenied, sessionSummaryShown]);
   const sessionFileChanges = useMemo(() => (
     sessionSummaryShown && messagesReady && !historyAccessDenied
       ? summarizeSessionFileChanges(displayWithOlderHistory)
@@ -4107,9 +4126,15 @@ export function ThreadShell({
   const sessionSubagents = {
     entries: sessionSubagentEntries,
     statusAvailable: delegatedStatusAvailable,
-    onJump: (child: DelegatedChildReference) => viewportRef.current?.jumpToChild(child.child_id),
     onOpenHistory: handleOpenChildHistory,
   };
+  const sessionSummaryGutterWidth = Math.max(
+    SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
+    Math.min(
+      SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
+      Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
+    ),
+  );
   const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
     <SessionSummaryCard
       sessionKey={historyKey}
@@ -4352,7 +4377,8 @@ export function ThreadShell({
                 ref={sessionSummaryContainerRef}
                 data-testid="session-summary-gutter"
                 aria-hidden={sessionSummaryOpen ? undefined : true}
-                className="pointer-events-none absolute inset-y-0 right-0 z-20 flex w-[16.5rem] items-start justify-end py-3 pr-4 pl-2"
+                style={{ width: `${sessionSummaryGutterWidth}px` }}
+                className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-start justify-end py-3 pr-4 pl-2"
               >
                 <div
                   data-state={sessionSummaryOpen ? "open" : "closed"}
@@ -4377,11 +4403,11 @@ export function ThreadShell({
                 // the chat column eases into the space; the content keeps its
                 // width and is clipped rather than reflowed.
                 className={cn(
-                  "session-summary-rail relative w-[16.5rem] shrink-0 overflow-hidden",
+                  "session-summary-rail relative w-[19.5rem] shrink-0 overflow-hidden",
                   !sessionSummaryOpen && "pointer-events-none",
                 )}
               >
-                <div className="absolute inset-y-0 left-0 flex w-[16.5rem] items-start py-3 pr-4 pl-2">
+                <div className="absolute inset-y-0 left-0 flex w-[19.5rem] items-start py-3 pr-4 pl-2">
                   {sessionSummaryCard}
                 </div>
               </aside>

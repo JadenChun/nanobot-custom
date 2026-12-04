@@ -3,6 +3,7 @@ import {
   forwardRef,
   type ReactNode,
   type RefObject,
+  type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -1443,6 +1444,42 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     };
   }, [hasMessages]);
 
+  const forwardSideWheelToMessages = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    if (
+      !hasMessages
+      || obscured
+      || event.defaultPrevented
+      || event.ctrlKey
+      || Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Element && target.closest("[data-testid='thread-composer-motion']")) {
+      return;
+    }
+    const scrollEl = messageRegionRef.current;
+    if (!scrollEl) return;
+    const deltaPx = event.deltaMode === 1
+      ? event.deltaY * 16
+      : event.deltaMode === 2
+        ? event.deltaY * Math.max(1, scrollEl.clientHeight)
+        : event.deltaY;
+    if (!deltaPx) return;
+    const direction = directionFromDelta(deltaPx);
+    if (direction) {
+      const canScroll = canScrollInDirection(scrollEl, direction);
+      const towardLatest = direction === "forward";
+      if (canScroll || towardLatest) setComposerChromeHidden(!towardLatest);
+      threadMotionRef.current?.handleUserScrollIntent(canScroll, towardLatest);
+      if (!towardLatest && !canScroll) {
+        threadMotionRef.current?.takeUserControl();
+        scrollHandlersRef.current.maybeLoadEarlierFromScroll();
+      }
+    }
+    scrollEl.scrollTop += deltaPx;
+  }, [hasMessages, obscured]);
+
   return (
     <div
       className="thread-viewport relative flex min-h-0 flex-1 overflow-hidden"
@@ -1472,7 +1509,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           className={cn(
             "thread-layout mx-auto grid min-h-full w-full",
             dockedLayout
-              ? "h-full max-w-[64rem]"
+              ? "h-full"
               : "max-w-[72rem] px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-6 sm:px-4 sm:py-12",
           )}
         >
@@ -1488,9 +1525,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                     ? "[overflow-anchor:auto]"
                     : "[overflow-anchor:none]",
                   "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-                  obscured
-                    ? "overflow-hidden"
-                    : hasVerticalOverflow ? "overflow-y-auto" : "overflow-hidden",
+                  obscured ? "overflow-hidden" : "overflow-y-auto",
                 )}
               >
                 <div
@@ -1561,6 +1596,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
             <div
               ref={composerDockRef}
               data-testid="thread-composer-dock"
+              onWheel={forwardSideWheelToMessages}
               onInputCapture={(event) => {
                 if (event.target instanceof HTMLTextAreaElement) {
                   composerInputScrollTopRef.current = scrollRef.current?.scrollTop ?? null;

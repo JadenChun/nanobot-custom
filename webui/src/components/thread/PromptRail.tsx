@@ -392,6 +392,24 @@ export const PromptRail = memo(function PromptRail({
         "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200",
       )}
       onPointerLeave={() => setFocusedMarkerIndex(null)}
+      onWheel={(event) => {
+        const scrollEl = scrollRef.current;
+        if (
+          !scrollEl
+          || event.defaultPrevented
+          || event.ctrlKey
+          || Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+        ) {
+          return;
+        }
+        const deltaPx = event.deltaMode === 1
+          ? event.deltaY * 16
+          : event.deltaMode === 2
+            ? event.deltaY * Math.max(1, scrollEl.clientHeight)
+            : event.deltaY;
+        if (!deltaPx) return;
+        scrollEl.scrollTop += deltaPx;
+      }}
       style={{ bottom: Math.max(80, bottomOffset) }}
     >
       {showLoadOlderButton ? (

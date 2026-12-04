@@ -8299,18 +8299,16 @@ describe("ThreadShell", () => {
       const summaryButton = screen.getByRole("button", { name: "Session details" });
       expect(summaryButton).toHaveAttribute("aria-pressed", "true");
       const summary = await screen.findByTestId("session-summary-card");
-      const jump = await within(summary).findByRole("button", { name: `Jump to ${task}` });
+      const openButton = await within(summary).findByRole("button", { name: `Open history for ${task}` });
+      expect(openButton).toBeEnabled();
+      expect(within(summary).queryByText("Jump to")).not.toBeInTheDocument();
+      expect(within(summary).queryByText("Open history")).not.toBeInTheDocument();
       const transcript = within(screen.getByTestId("thread-message-region"));
       if (inline) {
-        expect(jump).toBeEnabled();
-        fireEvent.click(jump);
-        const exactRow = await transcript.findByLabelText(task);
-        await waitFor(() => expect(exactRow).toHaveFocus());
-        expect(exactRow).toHaveAttribute("data-jump-highlighted", "true");
-        expect(within(summary).getByRole("button", { name: "Jump to Check the earlier release" })).toBeDisabled();
+        expect(await transcript.findByLabelText(task)).toBeInTheDocument();
+        expect(within(summary).getByRole("button", { name: "Open history for Check the earlier release" })).toBeEnabled();
         expect(transcript.queryByLabelText("Check the earlier release")).not.toBeInTheDocument();
       } else {
-        expect(jump).toBeDisabled();
         expect(transcript.queryByLabelText(task)).not.toBeInTheDocument();
       }
       expect(parentRead).toHaveBeenCalledTimes(initialParentReads);

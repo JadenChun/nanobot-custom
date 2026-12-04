@@ -1603,6 +1603,7 @@ function Shell({
           ? createChat(scope, modelPreset, undefined, options.reasoningEffort)
           : createChat(scope, modelPreset));
       const key = `websocket:${chatId}`;
+      let acknowledgedScope: WorkspaceScopePayload | null = null;
       if (options?.fullAccess) {
         try {
           const prepared = await prepareNewChatFullAccess(client, getToken(), chatId);
@@ -1619,6 +1620,7 @@ function Shell({
             source_token: prepared.workspace_permissions.source_token,
             full_confirmation_id: prepared.full_confirmation_id,
           });
+          acknowledgedScope = activated.workspace_scope;
           acknowledgeWorkspaceScope(chatId, activated.workspace_scope);
         } catch (error) {
           // The first message was not sent, so the chat made for it would stay
@@ -1634,10 +1636,11 @@ function Shell({
         settingsSection: "overview",
       });
       setMobileSidebarOpen(false);
-      if (scope) {
+      const effectiveScope = acknowledgedScope ?? scope;
+      if (effectiveScope) {
         setWorkspaceOverrides((current) => ({
           ...current,
-          [chatId]: normalizeWorkspaceScope(scope),
+          [chatId]: normalizeWorkspaceScope(effectiveScope),
         }));
       }
       return chatId;
