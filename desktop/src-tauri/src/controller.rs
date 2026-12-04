@@ -999,6 +999,8 @@ impl Controller {
                         WebviewUrl::External(chat_url),
                     )
                     .title("Kohaku")
+                    // Default only: the window-state plugin applies the saved size
+                    // when this window becomes ready.
                     .inner_size(1120.0, 780.0)
                     .visible(window_was_open)
                     .focused(false)

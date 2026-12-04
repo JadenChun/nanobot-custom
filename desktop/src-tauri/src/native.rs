@@ -26,6 +26,7 @@ use tauri::{
     AppHandle, Manager, Wry,
 };
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use url::Url;
 #[cfg(target_os = "linux")]
 use webkit2gtk::{
@@ -37,6 +38,16 @@ use crate::controller::Shared;
 
 const HIDE_SCRIPT: &str = "window.dispatchEvent(new Event('nanobot:desktop-hide'));";
 const SHOW_SCRIPT: &str = "window.dispatchEvent(new Event('nanobot:desktop-show'));";
+
+/// Window geometry restored on the next launch. Visibility stays under the
+/// controller's control. Linux omits position because Wayland compositors do not
+/// let clients place their own windows.
+#[cfg(target_os = "macos")]
+pub const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
+    .union(StateFlags::POSITION)
+    .union(StateFlags::MAXIMIZED);
+#[cfg(not(target_os = "macos"))]
+pub const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE.union(StateFlags::MAXIMIZED);
 
 pub struct HostGuard {
     _lock: fs::File,
@@ -402,6 +413,10 @@ pub fn install_hide_on_close(
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
+            // Closing only hides the window, and the process may later end without
+            // a clean exit (logout, shutdown), so persist geometry now as well as
+            // at the plugin's exit-time save.
+            let _ = app.save_window_state(WINDOW_STATE_FLAGS);
             if let Some(window) = app.get_webview_window("chat") {
                 hide_chat(&app, shared.clone(), &window, in_progress.clone());
             }
@@ -992,6 +1007,22 @@ mod tests {
                     .is_none(),
                 "the remote gateway page must not be authorized to call {command}"
             );
+        }
+
+        // Window geometry is persisted natively; neither page may drive it.
+        for command in [
+            "plugin:window-state|save_window_state",
+            "plugin:window-state|restore_state",
+            "plugin:window-state|filename",
+        ] {
+            for origin in [&Origin::Local, &gateway] {
+                assert!(
+                    authority
+                        .resolve_access(command, "chat", "chat", origin)
+                        .is_none(),
+                    "no page may call {command}"
+                );
+            }
         }
     }
 

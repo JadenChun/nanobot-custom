@@ -153,6 +153,13 @@ fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        // Restores each window's saved geometry as it is created (including the
+        // Linux chat window rebuilt by the controller) and saves it on exit.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(native::WINDOW_STATE_FLAGS)
+                .build(),
+        )
         .setup(|app| {
             let app_handle = app.handle().clone();
             let guard = match native::acquire_host_guard(&app_handle) {
