@@ -50,6 +50,21 @@ def _reset_discovered_efforts_cache() -> None:
         ),
         ("openai", "gpt-5.6-sol", ["", "low", "medium", "high", "xhigh", "max", "ultra"]),
         ("openai", "gpt-5.6-luna", ["", "low", "medium", "high", "xhigh", "max"]),
+        (
+            "openai_codex",
+            "openai-codex/gpt-6.2-sol",
+            ["", "low", "medium", "high", "xhigh", "max", "ultra"],
+        ),
+        (
+            "openai_codex",
+            "openai-codex/gpt-6.2-astra",
+            ["", "low", "medium", "high", "xhigh", "max", "ultra"],
+        ),
+        (
+            "openai_codex",
+            "openai-codex/gpt-6-luna",
+            ["", "low", "medium", "high", "xhigh", "max"],
+        ),
         ("openai", "gpt-5.5", ["", "low", "medium", "high", "xhigh"]),
         ("openai", "gpt-5.4", ["", "low", "medium", "high", "xhigh"]),
         ("openai", "gpt-5.4-mini", ["", "low", "medium", "high", "xhigh"]),

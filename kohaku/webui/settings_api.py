@@ -182,6 +182,7 @@ def settings_payload(
         **models.model_settings_payload(
             config,
             oauth_status=_oauth_status_for(config_path),
+            config_path=config_path,
         ),
         **capabilities.capability_settings_payload(
             config,

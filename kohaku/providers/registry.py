@@ -47,22 +47,25 @@ _CLAUDE_EFFORT_MODEL_RE = re.compile(
     r"claude-(?P<family>opus|sonnet|fable|mythos)-(?P<major>\d+)"
     r"(?:[.-](?P<minor>\d{1,2})(?=[-:.@]|$))?"
 )
+_GPT_ULTRA_MODEL_RE = re.compile(
+    r"^gpt-(?:5\.6-(?:sol|terra)|[6-9](?:\.\d+)?-(?:sol|terra|astra))(?:$|-)"
+)
+_GPT_MAX_MODEL_RE = re.compile(r"^gpt-(?:5\.6-luna|[6-9](?:\.\d+)?)(?:$|-)")
 _GPT5_XHIGH_MODEL_RE = re.compile(r"^gpt-5\.(?:[2-9]|1-codex-max)(?:$|-)")
-_GPT5_NON_REASONING_SUFFIX_RE = re.compile(r"-(?:image|chat)(?:$|-)")
+_GPT_NON_REASONING_SUFFIX_RE = re.compile(r"-(?:image|chat)(?:$|-)")
 
 
 def _known_model_reasoning_efforts(model_lower: str, slug: str) -> tuple[str, ...] | None:
     """Return known model-family effort levels when no live catalog override exists."""
     if slug == "kimi-k3":
         return ("max",)
-    if slug in {"gpt-5.6-sol", "gpt-5.6-terra"} or slug.startswith(
-        ("gpt-5.6-sol-", "gpt-5.6-terra-")
-    ):
-        return ("low", "medium", "high", "xhigh", "max", "ultra")
-    if slug == "gpt-5.6-luna" or slug.startswith("gpt-5.6-luna-"):
-        return ("low", "medium", "high", "xhigh", "max")
-    if _GPT5_XHIGH_MODEL_RE.match(slug) and not _GPT5_NON_REASONING_SUFFIX_RE.search(slug):
-        return ("low", "medium", "high", "xhigh")
+    if not _GPT_NON_REASONING_SUFFIX_RE.search(slug):
+        if _GPT_ULTRA_MODEL_RE.match(slug):
+            return ("low", "medium", "high", "xhigh", "max", "ultra")
+        if _GPT_MAX_MODEL_RE.match(slug):
+            return ("low", "medium", "high", "xhigh", "max")
+        if _GPT5_XHIGH_MODEL_RE.match(slug):
+            return ("low", "medium", "high", "xhigh")
     claude_match = _CLAUDE_EFFORT_MODEL_RE.search(model_lower)
     if claude_match is not None:
         family = claude_match.group("family")

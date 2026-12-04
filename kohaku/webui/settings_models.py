@@ -818,10 +818,59 @@ def _validate_configured_provider(
         raise WebUISettingsError("provider is not configured")
 
 
+def _warm_preset_oauth_catalogs(
+    config: Config,
+    providers: list[dict[str, Any]],
+    config_path: Path | None,
+) -> None:
+    """Populate cached OAuth catalogs for configured hybrid providers used by presets."""
+    configured_hybrid = {
+        str(row["name"])
+        for row in providers
+        if row.get("configured") and row.get("model_catalog") == "hybrid"
+    }
+    if not configured_hybrid:
+        return
+    defaults = config.agents.defaults
+    needed: list[tuple[str, str]] = []
+    default_provider = (
+        config.get_provider_name(defaults.model, preset=config.resolve_default_preset())
+        or defaults.provider
+    )
+    if default_provider in configured_hybrid:
+        needed.append((default_provider, defaults.model))
+    for preset in config.model_presets.values():
+        resolved = config.get_provider_name(preset.model, preset=preset) or preset.provider
+        if resolved in configured_hybrid:
+            needed.append((resolved, preset.model))
+    if not needed:
+        return
+    from kohaku.providers.oauth_model_catalog import (
+        get_oauth_model_catalog,
+        peek_oauth_model_spec,
+    )
+
+    owner = _credential_owner_for(config_path)
+    warmed: set[str] = set()
+    for provider_name, model in needed:
+        if provider_name in warmed:
+            continue
+        if peek_oauth_model_spec(provider_name, model, owner=owner) is not None:
+            continue
+        warmed.add(provider_name)
+        provider_cfg = getattr(config.providers, provider_name, None)
+        proxy = getattr(provider_cfg, "proxy", None)
+        try:
+            get_oauth_model_catalog(provider_name, proxy=proxy, owner=owner)
+        except Exception:
+            continue
+
+
 def model_settings_payload(
     config: Config,
     *,
     oauth_status: OAuthStatusReader,
+    config_path: Path | None = None,
 ) -> ModelSettingsPayload:
     defaults = config.agents.defaults
     active_preset_name = defaults.model_preset or "default"
@@ -850,6 +899,8 @@ def model_settings_payload(
                 oauth_status,
             )
         )
+
+    _warm_preset_oauth_catalogs(config, providers, config_path)
 
     model_presets = [
         {
