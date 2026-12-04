@@ -1249,7 +1249,24 @@
         "disabled": "Đã tạm dừng",
         "local": "Đang chờ kích hoạt",
         "none": "Không có lần chạy tiếp theo"
-      }
+      },
+      "prompts_one": "{{count}} lời nhắc",
+      "prompts_many": "{{count}} lời nhắc",
+      "prompts_other": "{{count}} lời nhắc",
+      "started": "Bắt đầu {{time}}",
+      "filesChanged": "Tệp đã thay đổi",
+      "filesChangedCount_one": "Tệp đã thay đổi ({{count}})",
+      "filesChangedCount_many": "Tệp đã thay đổi ({{count}})",
+      "filesChangedCount_other": "Tệp đã thay đổi ({{count}})",
+      "openFile": "Mở {{path}}",
+      "fileRemoved": "Đã xóa",
+      "fileBinary": "Nhị phân",
+      "showMoreFiles_one": "Hiện thêm {{count}}",
+      "showMoreFiles_many": "Hiện thêm {{count}}",
+      "showMoreFiles_other": "Hiện thêm {{count}}",
+      "showFewerFiles": "Thu gọn",
+      "loadedHistoryOnly": "Chỉ từ lịch sử đã tải",
+      "nothingYet": "Tệp đã chỉnh sửa, tác tử con và tự động hóa của cuộc trò chuyện này sẽ hiển thị ở đây."
     },
     "composer": {
       "placeholderThread": "Nhập tin nhắn…",

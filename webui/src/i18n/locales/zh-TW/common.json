@@ -1249,7 +1249,24 @@
         "disabled": "已暫停",
         "local": "等待觸發",
         "none": "沒有下次執行"
-      }
+      },
+      "prompts_one": "{{count}} 則提示",
+      "prompts_many": "{{count}} 則提示",
+      "prompts_other": "{{count}} 則提示",
+      "started": "開始於{{time}}",
+      "filesChanged": "已變更的檔案",
+      "filesChangedCount_one": "已變更的檔案（{{count}}）",
+      "filesChangedCount_many": "已變更的檔案（{{count}}）",
+      "filesChangedCount_other": "已變更的檔案（{{count}}）",
+      "openFile": "開啟 {{path}}",
+      "fileRemoved": "已刪除",
+      "fileBinary": "二進位",
+      "showMoreFiles_one": "再顯示 {{count}} 個",
+      "showMoreFiles_many": "再顯示 {{count}} 個",
+      "showMoreFiles_other": "再顯示 {{count}} 個",
+      "showFewerFiles": "收合",
+      "loadedHistoryOnly": "僅統計已載入的歷史",
+      "nothingYet": "此對話中編輯的檔案、子代理和自動化會顯示在這裡。"
     },
     "composer": {
       "placeholderThread": "輸入訊息…",

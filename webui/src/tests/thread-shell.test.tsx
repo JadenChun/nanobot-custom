@@ -8292,8 +8292,9 @@ describe("ThreadShell", () => {
       Object.defineProperty(shell, "clientWidth", { configurable: true, value: 1400 });
       act(() => observer.callback([], observer as unknown as ResizeObserver));
 
+      // Wide panes show the summary by default; no click is needed.
       const summaryButton = screen.getByRole("button", { name: "Session details" });
-      fireEvent.click(summaryButton);
+      expect(summaryButton).toHaveAttribute("aria-pressed", "true");
       const summary = await screen.findByTestId("session-summary-card");
       const jump = await within(summary).findByRole("button", { name: `Jump to ${task}` });
       const transcript = within(screen.getByTestId("thread-message-region"));
@@ -8331,7 +8332,7 @@ describe("ThreadShell", () => {
     }
   });
 
-  it("renders session summary as a non-overlapping container and hides it when space is tight", async () => {
+  it("shows session summary by default when it fits, and remembers an explicit choice", async () => {
     const resizeObserver = stubThreadResizeObserver();
     const client = makeClient();
     vi.stubGlobal(
@@ -8371,22 +8372,32 @@ describe("ThreadShell", () => {
         });
       };
 
-      // Wide viewport: card sits in the right gutter alongside centered chat.
+      // Wide viewport: with no saved choice, the card shows by default in the
+      // right gutter alongside centered chat.
       resize(1_400);
       const summaryButton = within(screen.getByTestId("thread-header")).getByRole("button", {
         name: "Session details",
       });
-      expect(summaryButton).toHaveAttribute("aria-pressed", "false");
-      expect(summaryButton.className).not.toContain("bg-accent/45");
-
-      fireEvent.click(summaryButton);
       expect(await screen.findByTestId("session-summary-gutter")).toBeInTheDocument();
       expect(screen.getByTestId("session-summary-card")).toBeInTheDocument();
       expect(summaryButton).toHaveAttribute("aria-pressed", "true");
       expect(summaryButton.className).toContain("bg-accent/45");
+      // Nothing happened in this chat yet, so the card says so in one line
+      // instead of rendering an empty automations block.
+      expect(await screen.findByTestId("session-summary-empty")).toBeInTheDocument();
+      expect(screen.queryByText("No automations in this session yet.")).not.toBeInTheDocument();
 
-      // Medium viewport: card switches to its own non-overlapping side rail.
+      // Medium viewport: showing it would narrow the chat, so the automatic
+      // default keeps it closed while still offering the toggle.
       resize(1_120);
+      await waitFor(() => {
+        expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+      });
+      const mediumButton = screen.getByRole("button", { name: "Session details" });
+      expect(mediumButton).toHaveAttribute("aria-pressed", "false");
+
+      // Opening it explicitly uses its own non-overlapping side rail.
+      fireEvent.click(mediumButton);
       await waitFor(() => {
         expect(screen.getByTestId("session-summary-rail")).toBeInTheDocument();
       });
@@ -8406,6 +8417,19 @@ describe("ThreadShell", () => {
       resize(1_400);
       expect(await screen.findByTestId("session-summary-gutter")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "true");
+
+      // Closing it is remembered, even where it would fit by default.
+      fireEvent.click(
+        within(screen.getByTestId("session-summary-card")).getByRole("button", { name: "Close" }),
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+      });
+      expect(localStorage.getItem("nanobot-webui.session-summary")).toBe("hidden");
+      resize(1_120);
+      resize(1_400);
+      expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "false");
     } finally {
       resizeObserver.restore();
     }

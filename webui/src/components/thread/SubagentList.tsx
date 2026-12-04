@@ -22,7 +22,7 @@ export function SubagentList({ entries, statusAvailable, onJump, onOpenHistory }
   const unavailableJump = t("thread.sessionInfo.subagentNotLoaded", "This activity is not in the current history window");
   return (
     <section
-      className="space-y-1.5 border-t border-border/45 pt-2.5"
+      className="space-y-1.5 border-t border-border/45 pt-2.5 first:border-t-0 first:pt-0"
       aria-label={t("thread.sessionInfo.subagentsCount", {
         count: entries.length, defaultValue: "Subagents ({{count}})",
       })}

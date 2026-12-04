@@ -1249,7 +1249,24 @@
         "disabled": "En pausa",
         "local": "Esperando activador",
         "none": "Sin próxima ejecución"
-      }
+      },
+      "prompts_one": "{{count}} mensaje",
+      "prompts_many": "{{count}} mensajes",
+      "prompts_other": "{{count}} mensajes",
+      "started": "Iniciada {{time}}",
+      "filesChanged": "Archivos modificados",
+      "filesChangedCount_one": "Archivos modificados ({{count}})",
+      "filesChangedCount_many": "Archivos modificados ({{count}})",
+      "filesChangedCount_other": "Archivos modificados ({{count}})",
+      "openFile": "Abrir {{path}}",
+      "fileRemoved": "Eliminado",
+      "fileBinary": "Binario",
+      "showMoreFiles_one": "Mostrar {{count}} más",
+      "showMoreFiles_many": "Mostrar {{count}} más",
+      "showMoreFiles_other": "Mostrar {{count}} más",
+      "showFewerFiles": "Mostrar menos",
+      "loadedHistoryOnly": "Solo del historial cargado",
+      "nothingYet": "Aquí aparecerán los archivos editados, subagentes y automatizaciones de este chat."
     },
     "composer": {
       "placeholderThread": "Escribe tu mensaje…",

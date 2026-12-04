@@ -26,8 +26,14 @@ import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
 import { SessionSummaryCard } from "@/components/thread/SessionInfoPopover";
+import { summarizeSessionFileChanges } from "@/components/thread/session-file-changes";
 import { cn } from "@/lib/utils";
 import { resolveRetainedContextUsage } from "@/lib/context-usage-retention";
+import {
+  readSessionSummaryPreference,
+  writeSessionSummaryPreference,
+  type SessionSummaryPreference,
+} from "@/lib/session-summary-preference";
 import {
   clearComposerDraftsForSession,
   draftNamespaceFor,
@@ -127,6 +133,7 @@ const SESSION_SUMMARY_MIN_PANE_WIDTH = 1040;
 /**
  * Chat pane width where the empty right gutter next to the centered 49.5rem
  * message column already fits the Session Summary card without shifting chat.
+ * Until the user chooses otherwise, the card shows by default at this width.
  */
 const SESSION_SUMMARY_GUTTER_MIN_WIDTH = 1328;
 
@@ -1187,7 +1194,12 @@ export function ThreadShell({
   // A route can select a read before the sidebar supplies the chat summary.
   // Only the verified/optimistically created session can own a live composer.
   const historyKey = temporary ? null : session?.key ?? routeSessionKey;
-  const [sessionSummaryOpen, setSessionSummaryOpen] = useState(false);
+  // Explicit device-local choice; `null` follows the available space.
+  const [sessionSummaryPreference, setSessionSummaryPreference] =
+    useState<SessionSummaryPreference>(readSessionSummaryPreference);
+  // Mirrors the resolved visibility (computed from layout further down) so the
+  // history hook only reads the delegated inventory while the card is shown.
+  const [sessionSummaryShown, setSessionSummaryShown] = useState(false);
   const permissionOwnerChatIdRef = useRef(chatId);
   permissionOwnerChatIdRef.current = chatId;
   const currentScopeFocus = workspaceFocusIdentity(workspaceScope);
@@ -1266,7 +1278,7 @@ export function ThreadShell({
     clearPendingReveal,
     goToLatest,
     loadTurnAt,
-  } = useSessionHistory(historyKey, sessionSummaryOpen && composerActive);
+  } = useSessionHistory(historyKey, sessionSummaryShown && composerActive);
   const viewingHistoricalWindow = historyKey !== null && hasMoreAfter;
   const effectivePromptTotal = Math.max(sessionPromptTotal, sessionTurnTotal);
   const refreshStopState = separateControls ? refreshLiveControls : refreshHistory;
@@ -2281,7 +2293,7 @@ export function ThreadShell({
     hasMoreBefore || hasMoreAfter ? hideOffWindowDelegatedChildren(windowMessages) : windowMessages
   ), [hasMoreAfter, hasMoreBefore, windowMessages]);
   const sessionSubagentEntries = useMemo(() => {
-    if (!sessionSummaryOpen || historyAccessDenied) return [];
+    if (!sessionSummaryShown || historyAccessDenied) return [];
     const timestamps = new Map(displayMessages.flatMap((message) => (
       message.delegatedChild ? [[message.delegatedChild.child_id, message.createdAt] as const] : []
     )));
@@ -2293,7 +2305,12 @@ export function ThreadShell({
       createdAt: child.created_at === undefined ? (timestamps.get(child.child_id) ?? 0) : child.created_at * 1000,
       canJump: reachable.has(child.child_id),
     }));
-  }, [childHistoryReferences, displayMessages, historyAccessDenied, sessionSummaryOpen, viewportMessages]);
+  }, [childHistoryReferences, displayMessages, historyAccessDenied, sessionSummaryShown, viewportMessages]);
+  const sessionFileChanges = useMemo(() => (
+    sessionSummaryShown && messagesReady && !historyAccessDenied
+      ? summarizeSessionFileChanges(displayWithOlderHistory)
+      : undefined
+  ), [displayWithOlderHistory, historyAccessDenied, messagesReady, sessionSummaryShown]);
   const useDirectHistoryMeta =
     viewingHistoricalWindow
     || showingOpeningPage
@@ -4043,7 +4060,21 @@ export function ThreadShell({
     && effectiveChatPaneWidth >= SESSION_SUMMARY_MIN_PANE_WIDTH
     && !inspectorModal;
   const sessionSummaryInGutter = effectiveChatPaneWidth >= SESSION_SUMMARY_GUTTER_MIN_WIDTH;
-  const sessionSummaryVisible = sessionSummaryAvailable && sessionSummaryOpen;
+  // With no explicit choice, show the card only where it fits in the empty
+  // gutter; narrower panes keep the chat column full width until requested.
+  const sessionSummaryVisible = sessionSummaryAvailable && (
+    sessionSummaryPreference === null
+      ? sessionSummaryInGutter
+      : sessionSummaryPreference === "shown"
+  );
+  const setSessionSummaryChoice = (shown: boolean) => {
+    const value = shown ? "shown" : "hidden";
+    writeSessionSummaryPreference(value);
+    setSessionSummaryPreference(value);
+  };
+  useEffect(() => {
+    setSessionSummaryShown(sessionSummaryVisible);
+  }, [sessionSummaryVisible]);
   const sessionSubagents = {
     entries: sessionSubagentEntries,
     statusAvailable: delegatedStatusAvailable,
@@ -4054,10 +4085,14 @@ export function ThreadShell({
     <SessionSummaryCard
       sessionKey={historyKey}
       token={token}
-      title={title}
       active={sessionSummaryVisible}
-      onClose={() => setSessionSummaryOpen(false)}
+      onClose={() => setSessionSummaryChoice(false)}
       subagents={sessionSubagents}
+      promptCount={effectivePromptTotal}
+      startedAt={session?.createdAt ?? null}
+      fileChanges={sessionFileChanges}
+      historyPartial={hasMoreBefore || viewingHistoricalWindow}
+      onOpenFile={handleOpenFilePreview}
     />
   ) : null;
 
@@ -4070,7 +4105,7 @@ export function ThreadShell({
       size="icon"
       aria-label={t("thread.header.sessionInfo")}
       aria-pressed={sessionSummaryVisible}
-      onClick={() => setSessionSummaryOpen((open) => !open)}
+      onClick={() => setSessionSummaryChoice(!sessionSummaryVisible)}
       className={cn(
         "host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85",
         "hover:bg-accent/40 hover:text-foreground",

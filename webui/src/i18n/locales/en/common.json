@@ -1249,7 +1249,24 @@
         "disabled": "Paused",
         "local": "Waiting for trigger",
         "none": "No next run"
-      }
+      },
+      "prompts_one": "{{count}} prompt",
+      "prompts_many": "{{count}} prompts",
+      "prompts_other": "{{count}} prompts",
+      "started": "Started {{time}}",
+      "filesChanged": "Files changed",
+      "filesChangedCount_one": "Files changed ({{count}})",
+      "filesChangedCount_many": "Files changed ({{count}})",
+      "filesChangedCount_other": "Files changed ({{count}})",
+      "openFile": "Open {{path}}",
+      "fileRemoved": "Deleted",
+      "fileBinary": "Binary",
+      "showMoreFiles_one": "Show {{count}} more",
+      "showMoreFiles_many": "Show {{count}} more",
+      "showMoreFiles_other": "Show {{count}} more",
+      "showFewerFiles": "Show fewer",
+      "loadedHistoryOnly": "From loaded history only",
+      "nothingYet": "Edited files, subagents, and automations from this chat will show up here."
     },
     "composer": {
       "placeholderThread": "Type your message…",

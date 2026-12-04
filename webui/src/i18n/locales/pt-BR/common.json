@@ -1249,7 +1249,24 @@
         "disabled": "Pausada",
         "local": "Aguardando gatilho",
         "none": "Sem próxima execução"
-      }
+      },
+      "prompts_one": "{{count}} mensagem",
+      "prompts_many": "{{count}} mensagens",
+      "prompts_other": "{{count}} mensagens",
+      "started": "Iniciada {{time}}",
+      "filesChanged": "Arquivos alterados",
+      "filesChangedCount_one": "Arquivos alterados ({{count}})",
+      "filesChangedCount_many": "Arquivos alterados ({{count}})",
+      "filesChangedCount_other": "Arquivos alterados ({{count}})",
+      "openFile": "Abrir {{path}}",
+      "fileRemoved": "Excluído",
+      "fileBinary": "Binário",
+      "showMoreFiles_one": "Mostrar mais {{count}}",
+      "showMoreFiles_many": "Mostrar mais {{count}}",
+      "showMoreFiles_other": "Mostrar mais {{count}}",
+      "showFewerFiles": "Mostrar menos",
+      "loadedHistoryOnly": "Apenas do histórico carregado",
+      "nothingYet": "Arquivos editados, subagentes e automações deste chat aparecerão aqui."
     },
     "composer": {
       "placeholderThread": "Digite sua mensagem…",

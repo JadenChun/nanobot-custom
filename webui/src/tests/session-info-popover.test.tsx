@@ -57,7 +57,7 @@ describe("SessionInfoPopover", () => {
     const onJump = vi.fn();
     const onOpenHistory = vi.fn();
     render(
-      <SessionSummaryCard sessionKey="websocket:chat-1" token="tok" title="Release work" active
+      <SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active
         subagents={{
           entries: [{ child: older, createdAt: 1000, canJump: false }, { child: newer, createdAt: 2000, canJump: true }],
           statusAvailable: true, onJump, onOpenHistory,
@@ -81,6 +81,76 @@ describe("SessionInfoPopover", () => {
     await user.click(openHistory);
     expect(onOpenHistory).toHaveBeenCalledWith(newer, openHistory);
     expect(await screen.findByText("Morning check")).toBeInTheDocument();
+  });
+
+  it("summarizes the session with changed files and opens them for preview", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(automationsResponse([])));
+    const onOpenFile = vi.fn();
+    const files = Array.from({ length: 8 }, (_, index) => ({
+      key: `/repo/src/file-${index}.ts`,
+      path: `src/file-${index}.ts`,
+      previewPath: `/repo/src/file-${index}.ts`,
+      added: index + 1,
+      deleted: 1,
+      edits: 1,
+      removed: false,
+      binary: false,
+    }));
+    files[1] = { ...files[1], removed: true };
+    render(
+      <SessionSummaryCard
+        sessionKey="websocket:chat-1"
+        token="tok"
+        active
+        promptCount={12}
+        startedAt={new Date(Date.now() - 2 * 3_600_000).toISOString()}
+        fileChanges={{ files, added: 36, deleted: 8 }}
+        historyPartial
+        onOpenFile={onOpenFile}
+      />,
+    );
+
+    expect(screen.getByTestId("session-summary-meta")).toHaveTextContent("12 prompts · Started 2 hours ago");
+    const section = within(screen.getByRole("region", { name: "Files changed (8)" }));
+    expect(section.getByText("+36")).toBeInTheDocument();
+    expect(section.getAllByRole("listitem")).toHaveLength(6);
+    expect(section.getByText("From loaded history only")).toBeInTheDocument();
+
+    await user.click(section.getByRole("button", { name: "Open src/file-0.ts" }));
+    expect(onOpenFile).toHaveBeenCalledWith("/repo/src/file-0.ts");
+    // Deleted files cannot be previewed.
+    expect(section.queryByRole("button", { name: "Open src/file-1.ts" })).not.toBeInTheDocument();
+    expect(section.getByText("Deleted")).toBeInTheDocument();
+
+    await user.click(section.getByRole("button", { name: "Show 2 more" }));
+    expect(section.getAllByRole("listitem")).toHaveLength(8);
+    await user.click(section.getByRole("button", { name: "Show fewer" }));
+    expect(section.getAllByRole("listitem")).toHaveLength(6);
+
+    // No automations: the section stays out of the way entirely.
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByRole("region", { name: "Automations" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("session-summary-empty")).not.toBeInTheDocument();
+  });
+
+  it("collapses to a single hint when the session has nothing to summarize", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(automationsResponse([])));
+    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active />);
+
+    expect(await screen.findByTestId("session-summary-empty")).toHaveTextContent(
+      "Edited files, subagents, and automations from this chat will show up here.",
+    );
+    expect(screen.queryByTestId("session-summary-meta")).not.toBeInTheDocument();
+    expect(screen.queryByText("No automations in this session yet.")).not.toBeInTheDocument();
+  });
+
+  it("keeps automations visible when loading them fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active />);
+
+    expect(await screen.findByText("Could not load automations.")).toBeInTheDocument();
+    expect(screen.queryByTestId("session-summary-empty")).not.toBeInTheDocument();
   });
 
   it("loads and displays session automations when opened", async () => {

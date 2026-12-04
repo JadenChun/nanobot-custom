@@ -1249,7 +1249,24 @@
         "disabled": "일시 중지됨",
         "local": "트리거 대기 중",
         "none": "다음 실행 없음"
-      }
+      },
+      "prompts_one": "프롬프트 {{count}}개",
+      "prompts_many": "프롬프트 {{count}}개",
+      "prompts_other": "프롬프트 {{count}}개",
+      "started": "{{time}} 시작",
+      "filesChanged": "변경된 파일",
+      "filesChangedCount_one": "변경된 파일 ({{count}})",
+      "filesChangedCount_many": "변경된 파일 ({{count}})",
+      "filesChangedCount_other": "변경된 파일 ({{count}})",
+      "openFile": "{{path}} 열기",
+      "fileRemoved": "삭제됨",
+      "fileBinary": "바이너리",
+      "showMoreFiles_one": "{{count}}개 더 보기",
+      "showMoreFiles_many": "{{count}}개 더 보기",
+      "showMoreFiles_other": "{{count}}개 더 보기",
+      "showFewerFiles": "간단히 보기",
+      "loadedHistoryOnly": "불러온 기록 기준",
+      "nothingYet": "이 채팅에서 편집한 파일, 서브에이전트, 자동화가 여기에 표시됩니다."
     },
     "composer": {
       "placeholderThread": "메시지를 입력하세요…",

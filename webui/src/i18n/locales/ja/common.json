@@ -1249,7 +1249,24 @@
         "disabled": "一時停止",
         "local": "トリガー待ち",
         "none": "次回実行なし"
-      }
+      },
+      "prompts_one": "{{count}} 件のプロンプト",
+      "prompts_many": "{{count}} 件のプロンプト",
+      "prompts_other": "{{count}} 件のプロンプト",
+      "started": "{{time}}に開始",
+      "filesChanged": "変更されたファイル",
+      "filesChangedCount_one": "変更されたファイル ({{count}})",
+      "filesChangedCount_many": "変更されたファイル ({{count}})",
+      "filesChangedCount_other": "変更されたファイル ({{count}})",
+      "openFile": "{{path}} を開く",
+      "fileRemoved": "削除済み",
+      "fileBinary": "バイナリ",
+      "showMoreFiles_one": "さらに {{count}} 件表示",
+      "showMoreFiles_many": "さらに {{count}} 件表示",
+      "showMoreFiles_other": "さらに {{count}} 件表示",
+      "showFewerFiles": "表示を減らす",
+      "loadedHistoryOnly": "読み込み済みの履歴のみ",
+      "nothingYet": "このチャットで編集したファイル、サブエージェント、オートメーションがここに表示されます。"
     },
     "composer": {
       "placeholderThread": "メッセージを入力…",

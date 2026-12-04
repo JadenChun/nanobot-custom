@@ -1249,7 +1249,24 @@
         "disabled": "已暂停",
         "local": "等待触发",
         "none": "没有下次运行"
-      }
+      },
+      "prompts_one": "{{count}} 条提示",
+      "prompts_many": "{{count}} 条提示",
+      "prompts_other": "{{count}} 条提示",
+      "started": "开始于{{time}}",
+      "filesChanged": "已更改的文件",
+      "filesChangedCount_one": "已更改的文件（{{count}}）",
+      "filesChangedCount_many": "已更改的文件（{{count}}）",
+      "filesChangedCount_other": "已更改的文件（{{count}}）",
+      "openFile": "打开 {{path}}",
+      "fileRemoved": "已删除",
+      "fileBinary": "二进制",
+      "showMoreFiles_one": "再显示 {{count}} 个",
+      "showMoreFiles_many": "再显示 {{count}} 个",
+      "showMoreFiles_other": "再显示 {{count}} 个",
+      "showFewerFiles": "收起",
+      "loadedHistoryOnly": "仅统计已加载的历史",
+      "nothingYet": "此会话中编辑的文件、子代理和自动化会显示在这里。"
     },
     "composer": {
       "placeholderThread": "输入消息…",

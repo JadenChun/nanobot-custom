@@ -1249,7 +1249,24 @@
         "disabled": "Dijeda",
         "local": "Menunggu pemicu",
         "none": "Tidak ada jadwal berikutnya"
-      }
+      },
+      "prompts_one": "{{count}} prompt",
+      "prompts_many": "{{count}} prompt",
+      "prompts_other": "{{count}} prompt",
+      "started": "Dimulai {{time}}",
+      "filesChanged": "File diubah",
+      "filesChangedCount_one": "File diubah ({{count}})",
+      "filesChangedCount_many": "File diubah ({{count}})",
+      "filesChangedCount_other": "File diubah ({{count}})",
+      "openFile": "Buka {{path}}",
+      "fileRemoved": "Dihapus",
+      "fileBinary": "Biner",
+      "showMoreFiles_one": "Tampilkan {{count}} lagi",
+      "showMoreFiles_many": "Tampilkan {{count}} lagi",
+      "showMoreFiles_other": "Tampilkan {{count}} lagi",
+      "showFewerFiles": "Tampilkan lebih sedikit",
+      "loadedHistoryOnly": "Hanya dari riwayat yang dimuat",
+      "nothingYet": "File yang diedit, subagen, dan otomatisasi dari chat ini akan muncul di sini."
     },
     "composer": {
       "placeholderThread": "Ketik pesan Anda…",
