@@ -465,7 +465,7 @@ function OverviewValueLogo({
           alt=""
           decoding="async"
           loading="lazy"
-          className="h-3.5 w-3.5 object-contain"
+          className={cn("h-3.5 w-3.5 object-contain", brand.invertInDarkMode && "dark:invert")}
           onLoad={onLogoLoad}
           onError={onLogoError}
         />

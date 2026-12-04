@@ -252,14 +252,14 @@ export function ModelsSettings({
       const occurrence = callOrderOccurrences.get(name) ?? 0;
       callOrderOccurrences.set(name, occurrence + 1);
       return {
-        key: `ordered:${name}:${occurrence}`,
+        key: `preset:${name}:${occurrence}`,
         name,
         orderIndex,
         preset: namedPresetsByName.get(name),
       };
     }),
     ...unorderedPresets.map((preset) => ({
-      key: `disabled:${preset.name}`,
+      key: `preset:${preset.name}:0`,
       name: preset.name,
       orderIndex: -1,
       preset,
@@ -368,7 +368,7 @@ export function ModelsSettings({
     onChangeCallOrder(next);
   };
 
-  const renderPresetEditor = () => (
+  const renderPresetEditor = (orderIndex = -1) => (
     <div
       id="model-preset-editor"
       data-testid="model-preset-editor"
@@ -553,6 +553,23 @@ export function ModelsSettings({
           </Button>
         ) : selectedPreset ? (
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="rounded-full text-muted-foreground"
+              disabled={callOrderBusy || (orderIndex >= 0 && callOrder.length <= 1)}
+              onClick={() => {
+                if (orderIndex >= 0) {
+                  removeCallOrderItem(orderIndex);
+                } else {
+                  onChangeCallOrder([...callOrder, selectedPreset.name]);
+                }
+              }}
+            >
+              {orderIndex >= 0
+                ? tx("settings.models.removeFromOrder", "Disable preset")
+                : tx("settings.models.addToOrder", "Enable preset")}
+            </Button>
             <Button
               size="sm"
               variant="ghost"
@@ -809,42 +826,12 @@ export function ModelsSettings({
                           aria-hidden
                         />
                       </button>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={ordered}
-                        aria-label={
-                          ordered
-                            ? tx("settings.models.removeFromOrder", "Disable preset")
-                            : tx("settings.models.addToOrder", "Enable preset")
-                        }
-                        disabled={callOrderBusy || (ordered && callOrder.length <= 1)}
-                        onClick={() => {
-                          if (ordered) {
-                            removeCallOrderItem(orderIndex);
-                          } else if (preset) {
-                            onChangeCallOrder([...callOrder, preset.name]);
-                          }
-                        }}
-                        className={cn(
-                          "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40",
-                          ordered ? "bg-foreground" : "bg-muted-foreground/25",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "h-4 w-4 rounded-full bg-background shadow-sm transition-transform",
-                            ordered ? "translate-x-[18px]" : "translate-x-0.5",
-                          )}
-                          aria-hidden
-                        />
-                      </button>
                     </div>
                   );
                   return (
                     <div key={key} role="listitem">
                       {presetRow}
-                      {isSelected ? renderPresetEditor() : null}
+                      {isSelected ? renderPresetEditor(orderIndex) : null}
                     </div>
                   );
                 })}

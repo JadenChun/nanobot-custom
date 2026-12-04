@@ -1411,7 +1411,7 @@ function ProviderIcon({
           alt=""
           decoding="async"
           loading="lazy"
-          className="h-6 w-6 object-contain"
+          className={cn("h-6 w-6 object-contain", brand?.invertInDarkMode && "dark:invert")}
           onLoad={onLogoLoad}
           onError={onLogoError}
         />

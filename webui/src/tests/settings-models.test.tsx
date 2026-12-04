@@ -133,7 +133,7 @@ describe("Settings models", () => {
 
     fireEvent.click(toggle);
     const presetRow = await screen.findByTestId("model-call-order-row-profile-32k");
-    expect(within(presetRow).getByRole("switch", { name: "Disable preset" })).toBeChecked();
+    expect(presetRow).toHaveAttribute("draggable", "true");
     expect(toggle).toBeChecked();
     expect(requestMutationMock).toHaveBeenNthCalledWith(1, "settings.provider_model.toggle", {
       provider: "local_manager",
@@ -146,7 +146,7 @@ describe("Settings models", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
     const disabledRow = screen.getByTestId("model-call-order-row-profile-32k");
-    expect(within(disabledRow).getByRole("switch", { name: "Enable preset" })).not.toBeChecked();
+    expect(disabledRow).toHaveTextContent("Disabled");
     expect(requestMutationMock).toHaveBeenNthCalledWith(2, "settings.provider_model.toggle", {
       provider: "local_manager",
       model: profile.model,
@@ -653,7 +653,7 @@ describe("Settings models", () => {
     ]);
   });
 
-  it("shows presets outside the call order in the unified list and adds them directly", async () => {
+  it("shows presets outside the call order and adds them from the preset editor", async () => {
     const { payload } = settingsPayloadWithBackup();
     const codexPreset = {
       ...payload.model_presets[0],
@@ -696,9 +696,8 @@ describe("Settings models", () => {
     expect(codexRow).toHaveAttribute("draggable", "false");
     expect(screen.queryByRole("button", { name: "Add preset" })).not.toBeInTheDocument();
 
-    const enableSwitch = within(codexRow).getByRole("switch", { name: "Enable preset" });
-    expect(enableSwitch).not.toBeChecked();
-    fireEvent.click(enableSwitch);
+    await togglePresetEditor("codex");
+    fireEvent.click(within(screen.getByTestId("model-preset-editor")).getByRole("button", { name: "Enable preset" }));
 
     await waitFor(() => {
       expect(requestMutationMock).toHaveBeenCalledWith(
@@ -711,9 +710,7 @@ describe("Settings models", () => {
     expect(enabledCodexRow).not.toHaveTextContent("Disabled");
     expect(enabledCodexRow).not.toHaveTextContent(/Fallback/);
     expect(enabledCodexRow).toHaveAttribute("draggable", "true");
-    expect(
-      within(enabledCodexRow).getByRole("switch", { name: "Disable preset" }),
-    ).toBeChecked();
+    expect(within(screen.getByTestId("model-preset-editor")).getByRole("button", { name: "Disable preset" })).toBeEnabled();
     expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
   });
 
@@ -795,7 +792,7 @@ describe("Settings models", () => {
     const writerRow = await screen.findByTestId("model-call-order-row-Writer");
     expect(writerRow).not.toHaveTextContent("Disabled");
     expect(writerRow).not.toHaveTextContent(/Fallback/);
-    expect(within(writerRow).getByRole("switch", { name: "Disable preset" })).toBeChecked();
+    expect(writerRow).toHaveAttribute("draggable", "true");
     expect(screen.getAllByText("Writer").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Save order" })).not.toBeInTheDocument();
   });

@@ -3,6 +3,7 @@ export interface ProviderBrand {
   logoUrls: string[];
   color: string;
   initials: string;
+  invertInDarkMode?: boolean;
 }
 
 function officialFaviconUrl(domain: string): string {
@@ -127,6 +128,8 @@ export function logoFallbackUrls(logoUrl: string | null | undefined): string[] {
 const PROVIDER_BRAND_ALIASES: Record<string, string> = {
   brave_search: "brave",
   byteplus_coding_plan: "byteplus",
+  "custom-command-code": "commandcode",
+  "custom-commandcode": "commandcode",
   mimo: "xiaomi_mimo",
   minimaxAnthropic: "minimax",
   minimax_anthropic: "minimax",
@@ -159,6 +162,7 @@ const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
   bocha: brand("bochaai.com", "#2563EB", "B"),
   brave: brand("brave.com", "#FB542B", "B"),
   byteplus: brand("byteplus.com", "#325CFF", "BP"),
+  commandcode: brand("commandcode.ai", "#111827", "CC", ["/brand/commandcode.png"]),
   dashscope: brand("dashscope.aliyun.com", "#FF6A00", "DS"),
   deepseek: brand("deepseek.com", "#4D6BFE", "DS"),
   duckduckgo: brand("duckduckgo.com", "#DE5833", "DDG"),
@@ -171,6 +175,13 @@ const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
   kagi: brand("kagi.com", "#FFB319", "K"),
   keenable: brand("keenable.ai", "#0EA5E9", "K"),
   lm_studio: brand("lmstudio.ai", "#111827", "LM"),
+  local_manager: {
+    logoUrl: "/brand/local-inference-manager.png",
+    logoUrls: ["/brand/local-inference-manager.png"],
+    color: "#475569",
+    initials: "LI",
+    invertInDarkMode: true,
+  },
   longcat: brand("longcatai.org", "#4F8CFF", "LC", [
     "https://www.longcatai.org/favicon.svg",
   ]),

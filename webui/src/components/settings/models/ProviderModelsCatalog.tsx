@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, Loader2, RefreshCw, Search } from "lucide-react";
+import { ChevronRight, Loader2, RefreshCw, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ToggleButton } from "@/components/settings/ToggleButton";
@@ -9,7 +9,11 @@ import {
   ProviderPickerIcon,
   providerModelKey,
 } from "@/components/settings/shared/ModelControls";
-import { SettingsGroup, SettingsSectionTitle } from "@/components/settings/shared/SettingsControls";
+import {
+  SETTINGS_SEARCH_INPUT_CLASS,
+  SettingsGroup,
+  SettingsSectionTitle,
+} from "@/components/settings/shared/SettingsControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchProviderModels } from "@/lib/api";
@@ -225,15 +229,21 @@ export function ProviderModelsCatalog({
   );
 
   return (
-    <section aria-label={t("settings.models.catalog.title", { defaultValue: "Available models" })}>
-      <div className="flex items-center justify-between gap-3">
-        <SettingsSectionTitle>
-          {t("settings.models.catalog.title", { defaultValue: "Available models" })}
-        </SettingsSectionTitle>
+    <section className="space-y-3" aria-label={t("settings.models.catalog.title", { defaultValue: "Available models" })}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <SettingsSectionTitle>
+            {t("settings.models.catalog.title", { defaultValue: "Available models" })}
+          </SettingsSectionTitle>
+          <p className="px-1 text-xs text-muted-foreground">
+            {t("settings.models.catalog.description", { defaultValue: "Enabled models appear in the chat model selector." })}
+          </p>
+        </div>
         <Button
           type="button"
           variant="outline"
           size="sm"
+          className="shrink-0"
           disabled={!refreshable.length || refreshable.every((provider) => results[provider.name]?.loading)}
           onClick={() => refreshable.forEach((provider) => load(provider, true))}
         >
@@ -241,16 +251,13 @@ export function ProviderModelsCatalog({
           {t("settings.models.catalog.refresh", { defaultValue: "Refresh" })}
         </Button>
       </div>
-      <p className="mb-3 px-1 text-xs text-muted-foreground">
-        {t("settings.models.catalog.description", { defaultValue: "Enabled models appear in the chat model selector." })}
-      </p>
       {providers.length > 0 ? (
         <>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
               type="search"
-              className="pl-9"
+              className={cn(SETTINGS_SEARCH_INPUT_CLASS, "pl-9")}
               aria-label={t("settings.models.catalog.searchLabel", { defaultValue: "Search available models" })}
               placeholder={t("settings.models.catalog.searchPlaceholder", { defaultValue: "Search models across providers..." })}
               value={query}
@@ -262,7 +269,7 @@ export function ProviderModelsCatalog({
             />
           </div>
           {providers.length > 1 ? (
-            <div className="my-3 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant={filter ? "outline" : "secondary"} aria-pressed={!filter} onClick={() => setSelectedProvider(null)}>
                 {t("settings.models.catalog.all", { defaultValue: "All" })}
               </Button>
@@ -287,7 +294,7 @@ export function ProviderModelsCatalog({
           ) : null}
         </>
       ) : null}
-      <div className="mt-3 space-y-3">
+      <SettingsGroup>
         {groups.map(({ provider, result, matches }) => {
           const { name, label } = provider;
           const limit = rowLimits[name] ?? PAGE_SIZE;
@@ -297,24 +304,24 @@ export function ProviderModelsCatalog({
           const expanded = !collapsed.has(name);
           const groupId = `${listId}-${name}`;
           return (
-            <SettingsGroup key={name}>
-              <div className="flex min-h-12 items-center gap-2 px-4 py-2">
+            <div key={name}>
+              <div className="flex items-center gap-2 px-4 transition-colors hover:bg-muted/25 sm:gap-3 sm:px-5">
                 <h3 className="min-w-0 flex-1">
                   <button
                     type="button"
                     aria-expanded={expanded}
                     aria-controls={groupId}
                     onClick={() => setProviderExpanded(name, !expanded)}
-                    className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control text-left text-sm font-medium outline-none hover:bg-muted/35 focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex min-h-[62px] w-full min-w-0 items-center gap-3 rounded-control text-left text-[14px] font-medium leading-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", !expanded && "-rotate-90")} aria-hidden />
                     <ProviderPickerIcon provider={name} showBrandLogos={showBrandLogos} />
                     <span className="min-w-0 truncate">{label}</span>
                     {count !== undefined && !failed ? (
-                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                         {search && count !== matches.length ? `${matches.length} / ${count}` : count}
                       </span>
                     ) : null}
+                    <ChevronRight className={cn("ml-auto h-4 w-4 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} aria-hidden />
                   </button>
                 </h3>
                 {result ? (
@@ -322,7 +329,7 @@ export function ProviderModelsCatalog({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 shrink-0"
+                    className="h-8 w-8 shrink-0 rounded-full"
                     aria-label={t("settings.models.catalog.refreshProvider", { defaultValue: "Refresh {{provider}} models", provider: label })}
                     disabled={result.loading}
                     onClick={() => load(provider, true)}
@@ -340,9 +347,9 @@ export function ProviderModelsCatalog({
                   </Button>
                 ) : null}
               </div>
-              <div id={groupId} hidden={!expanded} className="divide-y divide-border/45">
+              <div id={groupId} hidden={!expanded} className="divide-y divide-border/45 border-t border-border/45 bg-muted/15">
                 {expanded && (result?.loading || message || (result?.payload?.status === "available" && !matches.length)) ? (
-                  <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+                  <p role="status" className="px-4 py-3 text-xs text-muted-foreground sm:pl-[3.25rem] sm:pr-5">
                     {result?.loading
                       ? t("settings.models.catalog.loading", { defaultValue: "Loading models…" })
                       : message || t("settings.models.catalog.empty", { defaultValue: "No models available." })}
@@ -354,9 +361,9 @@ export function ProviderModelsCatalog({
                   const enabled = enabledCount > 0;
                   const displayName = catalogModelName(model);
                   return (
-                    <div key={model.id} className="flex items-center gap-2 px-4 py-2.5 sm:gap-3">
+                    <div key={model.id} className="flex min-h-12 items-center gap-2 px-4 py-3 sm:gap-4 sm:pl-[3.25rem] sm:pr-5">
                       <div className="min-w-0 flex-1">
-                        <div className="break-words text-sm font-medium">{displayName}</div>
+                        <div className="break-words text-[14px] font-medium leading-5">{displayName}</div>
                         {displayName !== model.id || model.description ? (
                           <p className="mt-0.5 break-words text-xs text-muted-foreground">
                             {[displayName !== model.id ? model.id : null, model.description].filter(Boolean).join(" · ")}
@@ -364,7 +371,7 @@ export function ProviderModelsCatalog({
                         ) : null}
                       </div>
                       {model.context_window ? (
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                           {formatContextWindow(model.context_window)}
                         </span>
                       ) : null}
@@ -384,7 +391,7 @@ export function ProviderModelsCatalog({
                   );
                 })}
                 {expanded && matches.length > limit ? (
-                  <div className="px-4 py-2">
+                  <div className="px-4 py-2 sm:pl-[3.25rem] sm:pr-5">
                     <Button type="button" variant="ghost" size="sm" onClick={() => setRowLimits((previous) => ({
                       ...previous,
                       [name]: limit + PAGE_SIZE,
@@ -394,17 +401,17 @@ export function ProviderModelsCatalog({
                   </div>
                 ) : null}
               </div>
-            </SettingsGroup>
+            </div>
           );
         })}
         {groups.length === 0 ? (
-          <p className="px-1 text-xs text-muted-foreground">
+          <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
             {providers.length
               ? t("settings.models.catalog.noMatches", { defaultValue: "No models match your search." })
               : t("settings.models.catalog.noProviders", { defaultValue: "Configure a provider to see its models." })}
           </p>
         ) : null}
-      </div>
+      </SettingsGroup>
     </section>
   );
 }

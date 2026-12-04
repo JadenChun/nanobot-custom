@@ -933,7 +933,11 @@ function PresetProviderIcon({
           draggable={false}
           decoding="async"
           loading="lazy"
-          className={cn("object-contain", isHero ? "h-3.5 w-3.5" : "h-[18px] w-[18px]")}
+          className={cn(
+            "object-contain",
+            isHero ? "h-3.5 w-3.5" : "h-[18px] w-[18px]",
+            brand?.invertInDarkMode && "dark:invert",
+          )}
           onLoad={onLogoLoad}
           onError={onLogoError}
         />
