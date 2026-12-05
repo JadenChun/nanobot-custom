@@ -436,6 +436,16 @@ def current_workspace_focus() -> WorkspaceFocusCell | None:
     return _CURRENT_WORKSPACE_FOCUS.get()
 
 
+def current_full_access() -> tuple[DesktopPermissionOwner, WorkspaceFullAccessReference] | None:
+    """Return the owner and live Full access grant for this run."""
+    focus = current_workspace_focus()
+    if focus is not None and (owner := focus.permission_owner) is not None:
+        reference = focus.full_reference
+        if reference is not None and owner.is_current_full_reference(reference):
+            return owner, reference
+    return None
+
+
 def current_workspace_scope() -> WorkspaceScope | None:
     focus = current_workspace_focus()
     return focus.scope if focus is not None else None

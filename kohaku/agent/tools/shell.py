@@ -30,6 +30,7 @@ from kohaku.agent.permission_rules import (
     normalize_sandbox_executable,
     sandbox_command_name,
 )
+from kohaku.agent.shell_guard import match_builtin_exec_deny
 from kohaku.agent.tools.base import (
     CONTEXT_REPO_EXEC_DENIAL_PREFIXES,
     PRIVATE_NETWORK_DENIAL_NOTE,
@@ -86,6 +87,7 @@ from kohaku.security.folder_grants import (
 )
 from kohaku.security.native_admission import NativeProcessReservation
 from kohaku.security.workspace_access import (
+    current_full_access,
     current_scope_allows_loopback,
     current_tool_workspace,
     current_workspace_focus,
@@ -97,6 +99,7 @@ if TYPE_CHECKING:
     from kohaku.agent.tools.filesystem import ReadFileTool
     from kohaku.security.desktop_permissions import (
         DesktopPermissionOwner,
+        WorkspaceFullAccessReference,
         WorkspacePermissionReference,
     )
 from kohaku.security.workspace_policy import is_path_within
@@ -105,6 +108,19 @@ _IS_WINDOWS = sys.platform == "win32"
 _PROCESS_TREE_OWNER_ATTR = "_nanobot_process_tree_owner"
 # Longer than the supervisor's deadline for ending a confined command's tree.
 _CONFINED_SETTLE_SECONDS = 15.0
+_SESSION_ACCESS_ENV_KEYS = frozenset({
+    "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "ICEAUTHORITY", "SSH_AUTH_SOCK",
+    "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+})
+_SECRET_ENV_KEY = re.compile(
+    r"API_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|CREDENTIAL|COOKIE"
+    r"|SESSION_KEY|ACCESS_KEY|BEARER|AUTH|(?:^|_)KEY$"
+)
+_SENSITIVE_ENV_PREFIXES = (
+    "KOHAKU_", "NANOBOT_", "OPENAI_", "ANTHROPIC_", "GEMINI_", "GOOGLE_API_",
+    "OPENROUTER_", "DEEPSEEK_", "AZURE_OPENAI_", "AWS_", "HUGGING_FACE_",
+    "PYPI_", "DOCKER_AUTH_", "BASH_FUNC_",
+)
 _approved_exec: ContextVar[tuple[Path | None, bool, bool]] = ContextVar(
     "nanobot_approved_exec", default=(None, False, False),
 )
@@ -225,8 +241,10 @@ class _PreparedCommand:
     logical_cwd: str | None = None
     grant_snapshot: FolderGrantSnapshot | None = None
     launch_attestation: LaunchConfinementAttestation | None = None
+    full_access: tuple[DesktopPermissionOwner, WorkspaceFullAccessReference] | None = None
 
 
+# Retain this export for callers that import the old regex patterns.
 DEFAULT_EXEC_DENY_PATTERNS: tuple[str, ...] = (
     r"\brm\s+-[rf]{1,2}\b",          # rm -r, rm -rf, rm -fr
     r"\bdel\s+/[fq]\b",              # del /f, del /q
@@ -246,6 +264,17 @@ DEFAULT_EXEC_DENY_PATTERNS: tuple[str, ...] = (
     r"\bdd\b[^|;&<>]*\bof=\S*(?:history\.jsonl|\.dream_cursor)",  # dd of=
     r"\bsed\s+-i[^|;&<>]*(?:history\.jsonl|\.dream_cursor)",  # sed -i
 )
+
+
+def _is_sensitive_env_key(key: str) -> bool:
+    key = key.upper()
+    if key in _SESSION_ACCESS_ENV_KEYS:
+        return False
+    return (
+        key in {"DATABASE_URL", "BASH_ENV", "ENV"}
+        or key.startswith(_SENSITIVE_ENV_PREFIXES)
+        or _SECRET_ENV_KEY.search(key) is not None
+    )
 
 
 @tool_parameters(
@@ -423,7 +452,8 @@ class ExecTool(Tool):
         self.timeout = timeout
         self.working_dir = working_dir
         self.sandbox = sandbox
-        self.deny_patterns = (deny_patterns or []) + list(DEFAULT_EXEC_DENY_PATTERNS)
+        self.user_deny_patterns = list(deny_patterns or [])
+        self.deny_patterns = self.user_deny_patterns
         self.allow_patterns = allow_patterns or []
         self.restrict_to_workspace = restrict_to_workspace
         if allow_local_preview_access is not None:
@@ -448,13 +478,7 @@ class ExecTool(Tool):
         )
 
     def _full_access_active(self) -> bool:
-        focus = current_workspace_focus()
-        return bool(
-            focus is not None
-            and focus.permission_owner is not None
-            and focus.full_reference is not None
-            and focus.permission_owner.is_current_full_reference(focus.full_reference)
-        )
+        return current_full_access() is not None
 
     def sandbox_exception_requested(
         self,
@@ -493,9 +517,12 @@ class ExecTool(Tool):
     def _contains_blocked_internal_url(self, command: str) -> bool:
         from kohaku.security.network import contains_internal_url
 
-        if self._allows_loopback_urls():
-            return contains_internal_url(command, allow_loopback=True)
-        return contains_internal_url(command)
+        allows_local_services = self._allows_loopback_urls()
+        return contains_internal_url(
+            command,
+            allow_loopback=allows_local_services,
+            allow_rfc1918=allows_local_services and self._full_access_active(),
+        )
 
     def _contains_non_approvable_internal_url(self, command: str) -> bool:
         from kohaku.security.network import contains_non_approvable_internal_url
@@ -568,12 +595,13 @@ class ExecTool(Tool):
 
     def _admit_nested_launch(
         self, command: str, working_dir: str | None,
-        *, sandbox_exception: bool = False,
+        *, sandbox_exception: bool = False, full_access: bool = False,
     ) -> LaunchConfinementAttestation | ToolResult | None:
         """Refuse a reduced-protection launch this executor cannot attest."""
         from kohaku.agent.policy import nested_launch_path
 
-        if nested_launch_path(command) is None:
+        launch_path = nested_launch_path(command)
+        if launch_path is None or (full_access and launch_path == "shell"):
             return None
         attestation = (
             None if sandbox_exception else self.attest_launch_confinement(command, working_dir)
@@ -1063,7 +1091,8 @@ class ExecTool(Tool):
         input_mounts: tuple[tuple[Path, str], ...] = (),
     ) -> _PreparedCommand | str | ToolOutcome:
         focus = current_workspace_focus()
-        full_active = self._full_access_active()
+        full_access = current_full_access()
+        full_active = full_access is not None
         managed = bool(
             self.resource_policy
             and self.resource_policy.managed_mode
@@ -1082,6 +1111,7 @@ class ExecTool(Tool):
             ):
                 return ToolResult.error("Error: User approval is required to run outside Sandbox")
         apply_managed_sandbox = managed and not sandbox_exception
+        apply_legacy_sandbox = bool(self.sandbox and not managed)
         access = current_tool_workspace(
             self.working_dir,
             restrict_to_workspace=self.restrict_to_workspace,
@@ -1141,7 +1171,7 @@ class ExecTool(Tool):
         if guard_error:
             return guard_error
         launch_admission = self._admit_nested_launch(
-            command, working_dir, sandbox_exception=sandbox_exception,
+            command, working_dir, sandbox_exception=sandbox_exception, full_access=full_active,
         )
         if isinstance(launch_admission, str):
             return launch_admission
@@ -1192,14 +1222,14 @@ class ExecTool(Tool):
                 confinement, cwd = confined, confined.cwd
             else:
                 command, cwd = confined, str(policy.workspace)
-        if not managed and self.sandbox and workspace_root:
+        if apply_legacy_sandbox and workspace_root:
             root = Path(workspace_root).resolve()
             if not is_path_within(Path(cwd).resolve(), root) and not any(
                 is_path_within(Path(cwd).resolve(), bind) for bind in self._active_sandbox_bind_roots(root)
             ):
                 return ToolResult.error("Error: managed working directory is not mounted in the configured sandbox")
 
-        if self.sandbox and not managed:
+        if apply_legacy_sandbox:
             if _IS_WINDOWS:
                 logger.warning(
                     "Sandbox '{}' is not supported on Windows; running unsandboxed",
@@ -1219,7 +1249,8 @@ class ExecTool(Tool):
                 cwd = str(Path(workspace).resolve())
 
         effective_timeout = self._resolve_timeout(timeout)
-        env = self._build_env()
+        host_session = (full_active or sandbox_exception) and not apply_legacy_sandbox
+        env = self._build_env(host_session=host_session)
         # Git may be invoked inside a compound command or an interactive session.
         # Apply its noninteractive defaults at the shared preparation boundary,
         # preserving the caller's explicit SSH command without copying all env vars.
@@ -1229,9 +1260,23 @@ class ExecTool(Tool):
             os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10"),
         )
 
-        if managed:
+        if host_session:
+            path = env.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+            path_end = self.path_append
+            if not _IS_WINDOWS:
+                user_bin = Path(env["HOME"]) / ".local" / "bin"
+                configured = os.pathsep.join((self.path_prepend, self.path_append))
+                if user_bin.is_dir() and str(user_bin) not in configured.split(os.pathsep):
+                    path_end = os.pathsep.join(part for part in (str(user_bin), path_end) if part)
+            env["PATH"] = os.pathsep.join(dict.fromkeys(
+                entry for part in (self.path_prepend, path, path_end)
+                if part for entry in part.split(os.pathsep)
+            ))
+            if login and not _IS_WINDOWS and (self.path_prepend or path_end):
+                command = self._wrap_login_path(command, path_end)
+        elif managed:
             env["PATH"] = self._compose_path(os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
-        if not managed and (self.path_prepend or self.path_append):
+        elif self.path_prepend or self.path_append:
             if _IS_WINDOWS:
                 env["PATH"] = self._compose_path(env.get("PATH", ""))
             else:
@@ -1257,6 +1302,7 @@ class ExecTool(Tool):
             logical_cwd=logical_cwd,
             grant_snapshot=grant_snapshot,
             launch_attestation=launch_admission,
+            full_access=full_access,
         )
 
     @staticmethod
@@ -1293,7 +1339,9 @@ class ExecTool(Tool):
         """Close the first-activation race around legacy process launch."""
         policy = self.resource_policy
         grants = policy.folder_grants if policy is not None else None
-        owned = self._owned_native_permission()
+        if prepared.full_access is not None and current_full_access() != prepared.full_access:
+            return ToolResult.error("Error: workspace permission changed before command launch"), None
+        owned = prepared.full_access or self._owned_native_permission()
         refusal = self._native_command_refusal(
             grants, managed=prepared.managed or prepared.sandbox_exception, owned=owned is not None,
         )
@@ -1354,6 +1402,27 @@ class ExecTool(Tool):
             segments.append("$KOHAKU_PATH_APPEND")
         path_expr = os.pathsep.join(segments)
         return f'export PATH="{path_expr}"; {command}'
+
+    def _wrap_login_path(self, command: str, path_end: str) -> str:
+        prefix = shlex.quote(self.path_prepend + ":") if self.path_prepend else ""
+        suffix = shlex.quote(":" + path_end) if path_end else ""
+        # The login profile has already run. Keep its PATH and add the configured
+        # entries in order. Skip duplicates and empty entries.
+        return (
+            'export PATH="$(\n'
+            f'  remaining={prefix}"${{PATH-}}"{suffix}\n'
+            '  unique=:\n'
+            '  while :; do\n'
+            '    entry=${remaining%%:*}\n'
+            '    if [ -n "$entry" ]; then\n'
+            '      case $unique in *":$entry:"*) ;; *) unique=$unique$entry: ;; esac\n'
+            '    fi\n'
+            '    case $remaining in *:*) remaining=${remaining#*:} ;; *) break ;; esac\n'
+            '  done\n'
+            '  unique=${unique#:}\n'
+            '  command printf "%s" "${unique%:}"\n'
+            f')"; {command}'
+        )
 
     @staticmethod
     async def _spawn(
@@ -1663,17 +1732,8 @@ class ExecTool(Tool):
         owner.release()
         ExecTool._drop_process_tree_owner(process)
 
-    def _build_env(self) -> dict[str, str]:
-        """Build a minimal environment for subprocess execution.
-
-        On Unix, only HOME/LANG/TERM are passed by default. If callers request
-        ``login=True``, bash/zsh may source the user's profile and add PATH or
-        other variables.
-
-        On Windows, ``cmd.exe`` has no login-profile mechanism, so a curated
-        set of system variables (including PATH) is forwarded.  API keys and
-        other secrets are still excluded.
-        """
+    def _build_env(self, *, host_session: bool = False) -> dict[str, str]:
+        """Build a minimal or filtered host environment for the subprocess."""
         if _IS_WINDOWS:
             sr = os.environ.get("SYSTEMROOT", r"C:\Windows")
             env = {
@@ -1694,18 +1754,18 @@ class ExecTool(Tool):
                 "ProgramFiles(x86)": os.environ.get("ProgramFiles(x86)", ""),
                 "ProgramW6432": os.environ.get("ProgramW6432", ""),
             }
-            for key in self.allowed_env_keys:
-                val = os.environ.get(key)
-                if val is not None:
-                    env[key] = val
-            return env
-        home = os.environ.get("HOME", "/tmp")
-        env = {
-            "HOME": home,
-            "LANG": os.environ.get("LANG", "C.UTF-8"),
-            "TERM": os.environ.get("TERM", "dumb"),
-            "PYTHONUNBUFFERED": "1",
-        }
+        else:
+            env = {
+                "HOME": os.environ.get("HOME", "/tmp"),
+                "LANG": os.environ.get("LANG", "C.UTF-8"),
+                "TERM": os.environ.get("TERM", "dumb"),
+                "PYTHONUNBUFFERED": "1",
+            }
+            if host_session:
+                env.update(
+                    (key, value) for key, value in os.environ.items()
+                    if not _is_sensitive_env_key(key)
+                )
         for key in self.allowed_env_keys:
             val = os.environ.get(key)
             if val is not None:
@@ -1730,12 +1790,15 @@ class ExecTool(Tool):
         for pattern in self.deny_patterns:
             if re.search(pattern, lower):
                 return ToolResult.error("Error: Command blocked by deny pattern filter")
-        segments = self._split_shell_segments(lower)
-        if self.allow_patterns and (not segments or not all(
-            any(re.fullmatch(pattern, segment) for pattern in self.allow_patterns)
-            for segment in segments
-        )):
-            return ToolResult.error("Error: Command blocked by allowlist filter (not in allowlist)")
+        if match_builtin_exec_deny(cmd, full_access=self._full_access_active(), cwd=cwd):
+            return ToolResult.error("Error: Command blocked by deny pattern filter")
+        if self.allow_patterns:
+            segments = self._split_shell_segments(lower)
+            if not segments or not all(
+                any(re.fullmatch(pattern, segment) for pattern in self.allow_patterns)
+                for segment in segments
+            ):
+                return ToolResult.error("Error: Command blocked by allowlist filter (not in allowlist)")
         if self.desktop_use_active and self._DESKTOP_MUTATION_COMMAND_RE.search(cmd):
             return ToolResult.error("Error: Shell-based desktop mutation is blocked because desktop_use is enabled")
         if (

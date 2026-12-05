@@ -102,6 +102,30 @@ def _legacy_exec_tool(tmp_path: Path) -> tuple[Path, FolderGrantStore, ExecTool]
 
 @pytest.mark.asyncio
 @requires_managed_confinement
+async def test_sandbox_only_forwards_explicit_desktop_env_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, project, _store, policy = _managed_tools(tmp_path)
+    monkeypatch.setenv("DISPLAY", ":123")
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/test/session-bus")
+    scope_token, request = _bind_managed_turn(home, project)
+    try:
+        with request:
+            tool = ExecTool(
+                working_dir=str(home), resource_policy=policy, allowed_env_keys=["DISPLAY"],
+            )
+            result = await tool.execute(
+                command='printf "%s|%s\n" "$DISPLAY" "$DBUS_SESSION_BUS_ADDRESS"',
+            )
+        assert ":123|\n" in str(result)
+        assert "/test/session-bus" not in str(result)
+        assert "Exit code: 0" in str(result)
+    finally:
+        reset_workspace_scope(scope_token)
+
+
+@pytest.mark.asyncio
+@requires_managed_confinement
 async def test_exec_input_files_exposes_only_exact_approved_files(tmp_path: Path) -> None:
     from kohaku.agent.tools.filesystem import ReadFileTool
     from kohaku.config.paths import get_media_dir

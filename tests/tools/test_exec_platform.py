@@ -65,6 +65,29 @@ class TestBuildEnvUnix:
         for v in env.values():
             assert "secret" not in v.lower()
 
+    def test_host_session_forwards_desktop_environment_and_filters_secrets(self, monkeypatch):
+        desktop = {
+            "XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/test",
+            "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XDG_CURRENT_DESKTOP": "KDE",
+            "XDG_SESSION_TYPE": "wayland", "SSH_AUTH_SOCK": "/test/ssh-agent",
+            "USER": "test-user", "PATH": "/usr/bin", "LC_ALL": "C.UTF-8",
+        }
+        secrets = {
+            "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "KOHAKU_TOKEN",
+            "NANOBOT_AUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "MY_SERVICE_PASSWORD",
+            "CUSTOM_CLIENT_SECRET",
+        }
+        for key, value in desktop.items():
+            monkeypatch.setenv(key, value)
+        for key in secrets:
+            monkeypatch.setenv(key, "test-secret")
+        with patch("kohaku.agent.tools.shell._IS_WINDOWS", False):
+            assert set(ExecTool()._build_env()) == {"HOME", "LANG", "TERM", "PYTHONUNBUFFERED"}
+            env = ExecTool(allowed_env_keys=["CUSTOM_CLIENT_SECRET"])._build_env(host_session=True)
+        assert {key: env[key] for key in desktop} == desktop
+        assert secrets.intersection(env) == {"CUSTOM_CLIENT_SECRET"}
+        assert env["CUSTOM_CLIENT_SECRET"] == "test-secret"
+
 
 class TestBuildEnvWindows:
 

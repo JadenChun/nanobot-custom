@@ -15,25 +15,28 @@ from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
-_NON_APPROVABLE_NETWORKS = (
+_LINK_LOCAL_NETWORKS = (
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("fe80::/10"),
+)
+_RFC1918_NETWORKS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_UNSPECIFIED_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),   # link-local / cloud metadata
     ipaddress.ip_network("::/128"),            # unspecified; may route to local host
-    ipaddress.ip_network("fe80::/10"),         # link-local v6
 )
 
 _BLOCKED_NETWORKS = [
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
+    *_UNSPECIFIED_NETWORKS,
+    *_LINK_LOCAL_NETWORKS,
+    *_RFC1918_NETWORKS,
     ipaddress.ip_network("100.64.0.0/10"),   # carrier-grade NAT
     ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),   # link-local / cloud metadata
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("::/128"),            # unspecified; may route to local host
     ipaddress.ip_network("::1/128"),
     ipaddress.ip_network("fc00::/7"),          # unique local
-    ipaddress.ip_network("fe80::/10"),         # link-local v6
 ]
 
 _URL_RE = re.compile(r"https?://[^\s\"'`;|<>]+", re.IGNORECASE)
@@ -129,6 +132,8 @@ def _is_private(
     policy: NetworkPolicy | None = None,
 ) -> bool:
     normalized = _normalize_addr(addr)
+    if any(normalized in net for net in _LINK_LOCAL_NETWORKS):
+        return True
     active = policy or current_network_policy()
     if active.allowed_networks and any(
         normalized in net for net in active.allowed_networks
@@ -141,6 +146,7 @@ def resolve_url_target(
     url: str,
     *,
     allow_loopback: bool = False,
+    allow_rfc1918: bool = False,
     trust_remote_dns: bool = False,
     policy: NetworkPolicy | None = None,
 ) -> tuple[bool, str, tuple[str, ...]]:
@@ -150,6 +156,8 @@ def resolve_url_target(
     loopback hosts (localhost, 127.0.0.0/8, ::1) when every resolved address is
     loopback. It does not allow RFC1918, link-local, metadata, or public DNS
     names that happen to resolve to loopback.
+
+    ``allow_rfc1918`` permits IPv4 LAN addresses for Full access shell execution.
 
     ``trust_remote_dns`` accepts ordinary hostnames unavailable to local DNS.
     This is only safe when a user-configured trusted proxy owns final DNS
@@ -202,6 +210,8 @@ def resolve_url_target(
     if allow_loopback and _is_allowed_loopback_target(hostname, addrs):
         return True, "", tuple(dict.fromkeys(str(_normalize_addr(addr)) for addr in addrs))
     for addr in addrs:
+        if allow_rfc1918 and any(_normalize_addr(addr) in net for net in _RFC1918_NETWORKS):
+            continue
         if _is_private(addr, policy):
             return False, f"Blocked: {hostname} resolves to private/internal address {addr}", ()
 
@@ -401,26 +411,30 @@ def _is_non_approvable_private(
     policy: NetworkPolicy | None = None,
 ) -> bool:
     normalized = _normalize_addr(addr)
+    if any(normalized in net for net in _LINK_LOCAL_NETWORKS):
+        return True
     active = policy or current_network_policy()
     if active.allowed_networks and any(
         normalized in net for net in active.allowed_networks
     ):
         return False
-    return any(normalized in net for net in _NON_APPROVABLE_NETWORKS)
+    return any(normalized in net for net in _UNSPECIFIED_NETWORKS)
 
 
 def contains_internal_url(
     command: str,
     *,
     allow_loopback: bool = False,
+    allow_rfc1918: bool = False,
     policy: NetworkPolicy | None = None,
 ) -> bool:
     """Return True if the command string contains a URL targeting an internal/private address."""
     for m in _URL_RE.finditer(command):
         url = m.group(0)
-        ok, _ = validate_url_target(
+        ok, _, _ = resolve_url_target(
             url,
             allow_loopback=allow_loopback,
+            allow_rfc1918=allow_rfc1918,
             policy=policy,
         )
         if not ok:

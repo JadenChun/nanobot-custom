@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from kohaku.agent.permission_rules import match_explicit_rule, sandbox_exec_risk_reason
-from kohaku.agent.tools.shell import DEFAULT_EXEC_DENY_PATTERNS
+from kohaku.agent.shell_guard import match_builtin_exec_deny
 from kohaku.providers.base import ToolCallRequest
 
 if TYPE_CHECKING:
@@ -28,10 +28,6 @@ DEFAULT_RECENT_ASSISTANT_TURNS = 3
 DEFAULT_RECENT_CONVERSATION_MAX_CHARS = 400
 DEFAULT_ASSISTANT_REPLY_MAX_CHARS = 300
 DEFAULT_TURN_TOOLS_LIMIT = 6
-
-_COMPILED_EXEC_DENY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
-    re.compile(pattern) for pattern in DEFAULT_EXEC_DENY_PATTERNS
-)
 
 _CREDENTIAL_PATH_PATTERN = re.compile(
     r"(?:~|\$HOME|\$\{HOME\}|/[^\s;|&'\"]*)/?\.(?:ssh|aws|gnupg|kube|netrc)\b"
@@ -399,10 +395,8 @@ def check_auto_review_eligibility(
         if risk_reason is not None:
             return f"high-risk command ({risk_reason}) requires human approval"
 
-        lowered = command.lower()
-        for deny_pattern in _COMPILED_EXEC_DENY_PATTERNS:
-            if deny_pattern.search(lowered):
-                return "command matches built-in exec deny pattern"
+        if match_builtin_exec_deny(command, full_access=False, cwd=str(workspace)):
+            return "command matches built-in exec deny pattern"
 
         if sensitive := _check_sensitive_text(command, workspace=workspace):
             return f"command {sensitive}"

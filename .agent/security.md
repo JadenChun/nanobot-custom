@@ -32,6 +32,10 @@ HTTP/SSE MCP transports are part of this boundary: validate configured MCP URLs 
 
 **Rule**: If adding a new sandbox backend, implement `_wrap_<name>(command, workspace, cwd) -> str` and register it in `_BACKENDS`.
 
+If local service access is enabled and the Full access grant is active, `exec` permits RFC1918 destinations without a separate network approval. The URL guard blocks IPv4 and IPv6 link-local addresses, including cloud metadata addresses, in all modes. The Web Fetch and MCP tools apply their own URL policy.
+
+Full access permits the shell to start a nested agent directly under process supervision. The permission profile and explicit rules control whether that launch needs approval. A reduced-protection launch through tmux still requires process ownership that the shell cannot prove.
+
 ## Host-Process Tools and Policy-Only Access
 
 Managed WebUI turns do not use a static tool allowlist; all enabled built-in tools, installed `nanobot.tools` plugins, and configured MCP servers remain discoverable in both Sandbox and Full access modes.

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from kohaku.agent.shell_guard import local_destructive_shell_reason
 from kohaku.agent.turn import ToolOutcome
 from kohaku.context_repo import ContextRepoManager
 from kohaku.providers.base import ToolCallRequest
@@ -29,7 +30,6 @@ TOOL_RULE_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 LOCAL_DESTRUCTIVE_EXEC_PATTERNS = (
-    (re.compile(r"\brm\s+-[rf]{1,2}\b"), "delete files or directories"),
     (re.compile(r"\bgit\s+reset\b"), "reset git history"),
     (re.compile(r"\bgit\s+clean\b"), "remove untracked files"),
     (re.compile(r"\bgit\b[^|;&\n]*\bbranch\b[^|;&\n]*(?:\s-D\b|\s-d\b|--delete\b)"), "delete a git branch"),
@@ -187,6 +187,8 @@ def match_exec_risk_reason(command: str, *, include_local: bool = True) -> str |
     lower = command.strip().lower()
     if not lower:
         return None
+    if include_local and (reason := local_destructive_shell_reason(command)):
+        return reason
     patterns = RISKY_EXEC_PATTERNS if include_local else EXTERNAL_EXEC_PATTERNS
     for pattern, label in patterns:
         if pattern.search(lower):

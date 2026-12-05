@@ -45,6 +45,7 @@ from kohaku.agent.turn import ToolOutcome, TurnContext
 from kohaku.agent.turn_admission import EffectApprovalAuthority
 from kohaku.context_repo import ContextRepoManager
 from kohaku.providers.base import ToolCallRequest
+from kohaku.security.workspace_access import current_full_access
 
 if TYPE_CHECKING:
     from kohaku.agent.tools.registry import ToolRegistry
@@ -608,14 +609,16 @@ class RiskyActionPolicy(ToolPolicy):
             if not command:
                 return None
             launch_path = nested_launch_path(command)
-            if launch_path is not None and (sandbox_exception or not launch_confinement_covers(
-                workspace=self.workspace,
-                command=command,
-                working_dir=working_dir,
-                launch_path=launch_path,
-                attestor=self.launch_confinement_attestor,
-            )):
-                # Hard non-bypassable invariant regardless of profile or rules.
+            full_access_launch = launch_path == "shell" and current_full_access() is not None
+            if launch_path is not None and not full_access_launch and (
+                sandbox_exception or not launch_confinement_covers(
+                    workspace=self.workspace,
+                    command=command,
+                    working_dir=working_dir,
+                    launch_path=launch_path,
+                    attestor=self.launch_confinement_attestor,
+                )
+            ):
                 return self._refuse_launch(launch_path)
             explicit = match_explicit_rule(
                 self.permissions, tool_call, workspace=self.workspace, command=command,
