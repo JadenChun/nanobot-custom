@@ -298,19 +298,22 @@ def flatten_source_evidence(
     previous_summary: str | None,
     *,
     level: FlattenLevel | int | None = None,
+    min_level: FlattenLevel | int = FlattenLevel.FULL,
     max_chars_budget: int | None = None,
 ) -> tuple[str, int]:
     """Render canonical source nodes into progressive plain text.
 
     When ``level`` is given explicitly, every exchange (except the newest at
     ``OMITTED``, which is always retained) uses that level. Otherwise, starts at
-    ``FULL`` (0) and escalates the oldest exchanges first until the output fits
-    ``max_chars_budget`` or all exchanges reach their maximum compaction level.
+    ``min_level`` (default ``FULL``) and escalates the oldest exchanges first
+    until the output fits ``max_chars_budget`` or all exchanges reach their
+    maximum compaction level.
     """
     exchanges = _group_exchanges(nodes)
+    start_level = FlattenLevel(int(min_level))
     if not exchanges:
         rendered = _assemble_rendered([], 0, previous_summary, ())
-        return rendered, int(FlattenLevel.FULL)
+        return rendered, int(start_level)
 
     n = len(exchanges)
     exchange_handles = [_collect_exchange_handles([ex]) for ex in exchanges]
@@ -339,14 +342,18 @@ def flatten_source_evidence(
         if previous_summary
         else ""
     )
-    rendered_by_idx = [
-        _render_exchange_entry(exchanges[idx], FlattenLevel.FULL, exchange_handles[idx])
+    initial_levels = [
+        (FlattenLevel.USER_ONLY if (idx == n - 1 and start_level >= FlattenLevel.OMITTED) else start_level)
         for idx in range(n)
     ]
-    levels = [FlattenLevel.FULL] * n
+    rendered_by_idx = [
+        _render_exchange_entry(exchanges[idx], initial_levels[idx], exchange_handles[idx])
+        for idx in range(n)
+    ]
+    levels = list(initial_levels)
     non_empty_count = sum(1 for entry in rendered_by_idx if entry)
     entries_chars = sum(len(entry) for entry in rendered_by_idx)
-    omitted_count = 0
+    omitted_count = sum(1 for lvl in levels if lvl >= FlattenLevel.OMITTED)
 
     def _current_len() -> int:
         section_count = (1 if prev_section else 0) + (1 if omitted_count > 0 else 0) + non_empty_count
@@ -359,10 +366,10 @@ def flatten_source_evidence(
         return total
 
     if max_chars_budget is None or _current_len() <= max_chars_budget:
-        rendered = _assemble_rendered(rendered_by_idx, 0, previous_summary, all_handles)
-        return rendered, int(FlattenLevel.FULL)
+        rendered = _assemble_rendered(rendered_by_idx, omitted_count, previous_summary, all_handles)
+        return rendered, int(start_level)
 
-    max_level_used = FlattenLevel.FULL
+    max_level_used = start_level
     # O(N) incremental escalation: every exchange reaches level L before any reaches L+1,
     # oldest first, and the newest exchange (n - 1) is never omitted.
     for target_level in (
@@ -371,6 +378,8 @@ def flatten_source_evidence(
         FlattenLevel.USER_ONLY,
         FlattenLevel.OMITTED,
     ):
+        if target_level <= start_level:
+            continue
         if _current_len() <= max_chars_budget:
             break
         limit_idx = n - 1 if target_level == FlattenLevel.OMITTED else n
@@ -436,6 +445,7 @@ def render_flattened_source_summary_messages(
     previous_summary: str | None,
     *,
     level: FlattenLevel | int | None = None,
+    min_level: FlattenLevel | int = FlattenLevel.FULL,
     max_chars_budget: int | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Render auxiliary summary messages from flattened source evidence."""
@@ -443,6 +453,7 @@ def render_flattened_source_summary_messages(
         nodes,
         previous_summary,
         level=level,
+        min_level=min_level,
         max_chars_budget=max_chars_budget,
     )
     messages = [

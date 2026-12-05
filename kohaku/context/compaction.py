@@ -324,7 +324,14 @@ class CompactionEngine(ContextGovernor):
         """Render and fit one Mode 2 flattened auxiliary payload over a closed chunk."""
         from kohaku.agent.memory import Consolidator
 
-        base_chars = max(256, int(aux_input_capacity * 3.5 * shrink_factor))
+        # Mode 2 has no KV-cache prefix to preserve, so clip verbose tool
+        # outputs immediately (Level 1) and target a compact share of the
+        # auxiliary window so smaller/local models don't stall on massive cold prefills.
+        target_tokens = min(
+            aux_input_capacity,
+            max(24_000, int(aux_input_capacity * compaction.target_ratio)),
+        )
+        base_chars = max(256, int(target_tokens * 3.5 * shrink_factor))
         if char_cap is not None:
             base_chars = max(256, min(base_chars, char_cap))
         last_rejection: str | None = None
@@ -333,7 +340,10 @@ class CompactionEngine(ContextGovernor):
         for _ in range(5):
             check_deadline()
             payload, used_level = Consolidator.flattened_source_summary_messages(
-                nodes_msgs, previous, max_chars_budget=char_budget,
+                nodes_msgs,
+                previous,
+                min_level=int(FlattenLevel.OUTPUTS_CLIPPED),
+                max_chars_budget=char_budget,
             )
             fits, rejection = CompactionEngine._measure_auxiliary_fit(
                 state, summary_runtime, compaction, payload,
@@ -441,6 +451,22 @@ class CompactionEngine(ContextGovernor):
             after, None, None, None,
         )
         rejection: str | None = None
+        # Fast path: Mode 2 normally fits the entire remaining range in one call.
+        if low < high:
+            check_deadline()
+            full_boundary = candidate.boundaries[high - 1]
+            full_selected = candidate.summary_evidence(full_boundary, after=after)
+            if full_selected.nodes:
+                full_payload, full_level, full_reject = CompactionEngine._prepare_flattened_payload(
+                    state, summary_runtime, compaction, full_selected, previous,
+                    allowance=allowance, aux_input_capacity=aux_input_capacity,
+                    deadline=deadline, check_deadline=check_deadline,
+                    shrink_factor=shrink_factor, char_cap=char_cap,
+                )
+                if full_payload is not None:
+                    return full_boundary, full_selected, full_payload, full_level, None
+                rejection = full_reject or rejection
+                high -= 1
         while low < high:
             check_deadline()
             index = (low + high) // 2
@@ -730,6 +756,31 @@ class CompactionEngine(ContextGovernor):
                 if prev_content:
                     loop_state.flattened_char_cap = max(256, int(len(prev_content) * factor))
                 loop_state.fold_index += 1
+                check_deadline()
+                return
+
+        if failure_reason == 'summary_idle_timeout' and loop_state.fold_index < fold_limit - 1:
+            # A slow/smaller model stalled prefilling a large compaction prompt:
+            # escalate into Mode 2 or halve the flattened transcript size before retrying.
+            if not loop_state.use_flattened_mode:
+                loop_state.prefix_exhausted = True
+                loop_state.use_flattened_mode = True
+                metrics.prefix_mode = 'flattened'
+                metrics.prefix_fallback_reason = failure_reason
+                prev_chars = sum(len(str(msg.get('content') or '')) for msg in selection.prepared)
+                if prev_chars > 0:
+                    loop_state.flattened_char_cap = max(2048, int(prev_chars * 0.5))
+                if observed_calls > 0:
+                    loop_state.fold_index += 1
+                check_deadline()
+                return
+            if loop_state.flattened_shrink_step < len(SHRINK_STEPS):
+                loop_state.flattened_shrink_step += 1
+                prev_content = str(selection.prepared[-1].get('content') or '')
+                if prev_content:
+                    loop_state.flattened_char_cap = max(2048, int(len(prev_content) * 0.5))
+                if observed_calls > 0:
+                    loop_state.fold_index += 1
                 check_deadline()
                 return
 
@@ -1084,22 +1135,72 @@ class CompactionEngine(ContextGovernor):
                 preflight_folds -= 1
             canonical_escalate = False
             remaining_preflight_folds = preflight_folds
-            for _ in range(preflight_folds):
-                if partition == final_boundary:
-                    break
-                boundary, _, _, rejection = CompactionEngine._fitting_canonical_chunk(
-                    state, summary_runtime, compaction, candidate,
-                    partition, None, len(candidate.boundaries),
-                    allowance=allowance, deadline=deadline, check_deadline=check_deadline,
+            # OpenCode-aligned cross-window rule: when prefix reuse does not apply
+            # on a model switch (no KV-cache hit to preserve) or tool-heavy history
+            # on a real transport, test whether the entire eligible range fits in one
+            # canonical call; if not, escalate immediately to Mode 2 progressive
+            # flattening instead of sending multiple huge uncached canonical JSON folds.
+            full_evidence_for_preflight = (
+                candidate.summary_evidence(final_boundary, after=partition)
+                if prefix_mode != 'historical_prefix' and partition < final_boundary
+                else None
+            )
+            has_tool_outputs = (
+                any(node.message.get('role') == 'tool' for node in full_evidence_for_preflight.nodes)
+                if full_evidence_for_preflight is not None
+                else False
+            )
+            prefer_single_pass_flattened = (
+                full_evidence_for_preflight is not None
+                and (
+                    prefix_plan.fallback_reason in {
+                        'converted_prefix_mismatch',
+                        'heterogeneous_summary_runtime',
+                    }
+                    or (
+                        has_tool_outputs
+                        and (
+                            main_preview is not None
+                            or prefix_plan.fallback_reason == 'prefix_exceeds_auxiliary_budget'
+                        )
+                    )
                 )
-                if boundary == partition:
+            )
+            if prefer_single_pass_flattened and full_evidence_for_preflight is not None:
+                from kohaku.agent.memory import Consolidator
+
+                full_canonical = Consolidator.source_summary_messages(
+                    [node.message for node in full_evidence_for_preflight.nodes], None,
+                )
+                full_fits, full_reject = CompactionEngine._measure_auxiliary_fit(
+                    state, summary_runtime, compaction, full_canonical,
+                    allowance=allowance, deadline=deadline,
+                )
+                if full_fits:
+                    partition = final_boundary
+                    remaining_preflight_folds -= 1
+                else:
                     canonical_escalate = True
                     loop_state.preflight_rejection = (
-                        rejection or 'indivisible_source_group_exceeds_auxiliary_budget'
+                        full_reject or 'cross_window_history_exceeds_auxiliary_budget'
                     )
-                    break
-                partition = boundary
-                remaining_preflight_folds -= 1
+            else:
+                for _ in range(preflight_folds):
+                    if partition == final_boundary:
+                        break
+                    boundary, _, _, rejection = CompactionEngine._fitting_canonical_chunk(
+                        state, summary_runtime, compaction, candidate,
+                        partition, None, len(candidate.boundaries),
+                        allowance=allowance, deadline=deadline, check_deadline=check_deadline,
+                    )
+                    if boundary == partition:
+                        canonical_escalate = True
+                        loop_state.preflight_rejection = (
+                            rejection or 'indivisible_source_group_exceeds_auxiliary_budget'
+                        )
+                        break
+                    partition = boundary
+                    remaining_preflight_folds -= 1
             if canonical_escalate:
                 loop_state.use_flattened_mode = True
                 if metrics.prefix_mode != 'historical_prefix':

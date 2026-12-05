@@ -554,3 +554,108 @@ async def test_mode1_nudge_http_400_falls_back_to_mode2(store) -> None:  # noqa:
         assert len(calls) == 3
         assert calls[2]["tools"] is None
         assert any("Recovered via Mode 2 after nudge 400." in str(m.get("content") or "") for m in view)
+
+
+async def test_model_switch_to_smaller_window_uses_single_pass_flattened_and_recovers_from_idle_timeout(
+    store,  # noqa: F811
+) -> None:
+    """Switching from a large model to a smaller local model must enter Mode 2 immediately
+    (even when no single group exceeds the window) and shrink on summary_idle_timeout."""
+    async with acquire_execution(store, "test:compact", run_id="smaller-model-switch") as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id="smaller-model-switch")
+        state = state_for(writer)
+        # Build 6 small exchanges with verbose tool outputs (each ~6k chars; none individually
+        # exceeds the 32k window, but total exceeds 32k so a smaller model must compact).
+        for idx in range(6):
+            writer.append_message({"role": "user", "content": f"Check item {idx}"})
+            writer.begin_tool_batch({
+                "role": "assistant",
+                "content": f"Fetching item {idx}",
+                "tool_calls": [{
+                    "id": f"tc-sm-{idx}",
+                    "type": "function",
+                    "function": {"name": "web_fetch", "arguments": json.dumps({"url": f"https://ex/{idx}"})},
+                }],
+            })
+            await writer.record_tool_result(
+                KnownToolResult(
+                    ordinal=0,
+                    tool_call_id=f"tc-sm-{idx}",
+                    name="web_fetch",
+                    raw_result=f"body-{idx} " + ("verbose html content " * 400),
+                    result=f"body-{idx} " + ("verbose html content " * 400),
+                    event={"status": "ok"},
+                    dispatched=True,
+                )
+            )
+            writer.append_message({"role": "assistant", "content": f"Finished item {idx}."})
+        writer.append_message({"role": "user", "content": "Now summarize everything."})
+
+        nodes = source_nodes(owner.read_snapshot().events)
+        active = SourceTranscript((
+            RuntimeNode("policy", {"role": "system", "content": "System policy."}),
+            *nodes,
+        ))
+        state.source = SourceRequestLedger(
+            active,
+            initial_eligible_ids=frozenset(n.event_id for n in nodes[:-1]),
+        )
+        state.source_compaction.raw_messages[:] = active.messages()
+
+        model_name = "Qwen3.8-27B-UD-Q6_K_L"
+        generation = GenerationSettings(max_tokens=1024, temperature=0, reasoning_effort="none")
+        provider = OpenAICompatProvider(
+            api_key="local",
+            api_base="http://127.0.0.1:8080/v1",
+            default_model=model_name,
+            spec=find_by_name("custom"),
+            provider_name="local_manager",
+        )
+        dispatched_lengths: list[int] = []
+
+        async def fake_stream(**kwargs):
+            msgs = kwargs["messages"]
+            dispatched_lengths.append(len(str(msgs[-1].get("content") or "")))
+            if len(dispatched_lengths) == 1:
+                # Simulate local model prefill stalling past idle_timeout_seconds on attempt 1.
+                raise TimeoutError("stream idle timeout")
+            return LLMResponse(
+                content="Compact summary after shrinking on idle timeout.",
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=400, output_tokens=20, total_tokens=420, reported_tokens=420),
+            )
+
+        provider.chat_stream = fake_stream  # type: ignore[method-assign]
+        provider.chat_stream_once = fake_stream  # type: ignore[method-assign]
+        provider.chat_stream_with_context = fake_stream  # type: ignore[method-assign]
+        provider._ensure_client = AsyncMock(return_value=SimpleNamespace())  # type: ignore[method-assign]
+
+        window_16k = 16_384
+        state.config.provider = provider
+        state.config.model = model_name
+        state.config.context_window_tokens = window_16k
+        state.source_compaction.runtime = LLMRuntime(
+            provider=provider,
+            model=model_name,
+            generation=generation,
+            context_window_tokens=window_16k,
+        )
+
+        result_messages, _ = await ContextGovernor().prepare_request(
+            state,
+            active.messages(),
+            tool_definitions=_tool_def("web_fetch"),
+            transcript=state.source_compaction.raw_messages,
+            source_view=active,
+            force_source_compaction=True,
+        )
+        metrics = state.source_compaction.attempts[-1]
+        assert metrics.status == "succeeded"
+        assert metrics.prefix_mode == "flattened"
+        assert metrics.flatten_level is not None and metrics.flatten_level >= int(FlattenLevel.OUTPUTS_CLIPPED)
+        assert len(dispatched_lengths) == 2
+        assert dispatched_lengths[1] < dispatched_lengths[0]
+        assert any(
+            "Compact summary after shrinking on idle timeout." in str(m.get("content") or "")
+            for m in result_messages
+        )

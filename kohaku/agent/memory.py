@@ -1400,6 +1400,7 @@ class Consolidator:
         previous_summary: str | None,
         *,
         level: int | None = None,
+        min_level: int = 0,
         max_chars_budget: int | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Build progressive flattened-text summary messages without altering source evidence."""
@@ -1409,6 +1410,7 @@ class Consolidator:
             nodes,
             previous_summary,
             level=level,
+            min_level=min_level,
             max_chars_budget=max_chars_budget,
         )
 
