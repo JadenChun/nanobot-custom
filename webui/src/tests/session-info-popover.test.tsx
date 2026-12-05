@@ -112,8 +112,6 @@ describe("SessionInfoPopover", () => {
         sessionKey="websocket:chat-1"
         token="tok"
         active
-        promptCount={12}
-        startedAt={new Date(Date.now() - 2 * 3_600_000).toISOString()}
         fileChanges={{ files, added: 36, deleted: 8 }}
         subagents={{ entries, statusAvailable: true, onOpenHistory: vi.fn() }}
         historyPartial
@@ -121,7 +119,6 @@ describe("SessionInfoPopover", () => {
       />,
     );
 
-    expect(screen.getByTestId("session-summary-meta")).toHaveTextContent("12 prompts · Started 2 hours ago");
     const summary = within(screen.getByRole("region", { name: "Session" }));
     const changes = summary.getByRole("button", { name: "Files changed (8)" });
     expect(changes).toHaveTextContent("+36");
@@ -149,7 +146,6 @@ describe("SessionInfoPopover", () => {
     expect(await screen.findByTestId("session-summary-empty")).toHaveTextContent(
       "Edited files, subagents, and automations from this chat will show up here.",
     );
-    expect(screen.queryByTestId("session-summary-meta")).not.toBeInTheDocument();
     expect(screen.queryByText("No automations in this session yet.")).not.toBeInTheDocument();
   });
 

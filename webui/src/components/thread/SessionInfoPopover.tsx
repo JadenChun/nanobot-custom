@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/popover";
 import { useSessionAutomationJobs } from "@/hooks/useSessionAutomationJobs";
 import { currentLocale } from "@/i18n";
-import { fmtDateTime, relativeTime } from "@/lib/format";
+import { fmtDateTime } from "@/lib/format";
 import type { SessionAutomationJob } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -136,10 +136,6 @@ export interface SessionSummaryCardProps {
   onClose?: () => void;
   className?: string;
   subagents?: SessionSubagents;
-  /** Total user prompts in the session (whole session, not only the loaded window). */
-  promptCount?: number;
-  /** Session creation time from the server. */
-  startedAt?: string | null;
   /** Files edited in the loaded transcript, most recent first. */
   fileChanges?: SessionFileChangeSummary;
   historyPartial?: boolean;
@@ -155,25 +151,17 @@ export function SessionSummaryCard({
   onClose,
   className,
   subagents,
-  promptCount = 0,
-  startedAt,
   fileChanges,
   historyPartial = false,
   onOpenActivity,
 }: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
-  const locale = currentLocale();
   const files = fileChanges?.files ?? [];
   const hasSubagents = !!subagents?.entries.length;
   // Automations only earn space when there is something to show or act on.
   const showAutomations = jobs.length > 0 || loadFailed;
   const empty = !files.length && !hasSubagents && !showAutomations;
-
-  const meta: string[] = [];
-  if (promptCount > 0) meta.push(t("thread.sessionInfo.prompts", { count: promptCount }));
-  const started = startedAt ? relativeTime(startedAt, locale) : "";
-  if (started) meta.push(t("thread.sessionInfo.started", { time: started }));
 
   return (
     <section
@@ -185,20 +173,9 @@ export function SessionSummaryCard({
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-2 px-4 py-3">
-        <div className="min-w-0">
-          <div className="text-[13px] font-semibold text-foreground">
-            {t("thread.sessionInfo.title")}
-          </div>
-          {meta.length ? (
-            <div
-              className="mt-0.5 truncate text-[11.5px] text-muted-foreground/80"
-              title={startedAt ? fmtDateTime(startedAt, locale) : undefined}
-              data-testid="session-summary-meta"
-            >
-              {meta.join(" · ")}
-            </div>
-          ) : null}
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <div className="min-w-0 text-[13px] font-semibold text-foreground">
+          {t("thread.sessionInfo.title")}
         </div>
         {onClose ? (
           <Button
@@ -207,7 +184,7 @@ export function SessionSummaryCard({
             size="icon"
             aria-label={t("common.close", { defaultValue: "Close" })}
             onClick={onClose}
-            className="-mr-1.5 -mt-0.5 h-6 w-6 shrink-0 rounded-full text-muted-foreground/75 hover:bg-accent/40 hover:text-foreground"
+            className="-mr-1.5 h-6 w-6 shrink-0 rounded-full text-muted-foreground/75 hover:bg-accent/40 hover:text-foreground"
           >
             <X className="h-3.5 w-3.5" aria-hidden />
           </Button>

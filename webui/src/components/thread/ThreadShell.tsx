@@ -4198,8 +4198,6 @@ export function ThreadShell({
       active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
       subagents={sessionSubagents}
-      promptCount={effectivePromptTotal}
-      startedAt={session?.createdAt ?? null}
       fileChanges={summaryData?.files}
       historyPartial={summaryHistoryPartial}
       onOpenActivity={handleOpenSessionActivity}
