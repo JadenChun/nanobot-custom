@@ -6,6 +6,7 @@ import asyncio
 from bisect import bisect_right
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal
@@ -25,7 +26,8 @@ from kohaku.agent.context_governance import (
     SourceCompactionState,
     SourceCompactionUnavailableError,
 )
-from kohaku.context.budget import TokenMeter
+from kohaku.context.budget import PromptUsageAnchor, TokenMeter
+from kohaku.context.compaction_flatten import SHRINK_STEPS, FlattenLevel
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.providers.base import ProviderCallContext
 from kohaku.providers.conversation_state import ProviderConversationStateController
@@ -36,12 +38,14 @@ from kohaku.providers.request_budget import (
     RequestPayloadBytesExceeded,
 )
 from kohaku.session.source import SourceValidationError
-from kohaku.session.source_projection import CheckpointNode, source_nodes
+from kohaku.session.source_compaction import SourceCompactionCandidate, SourceSummaryPrefixSelection
+from kohaku.session.source_projection import CheckpointNode, RuntimeNode, source_nodes
 from kohaku.session.source_request import SourceRequestLedger, SourceTranscript
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT, SessionSummaryCheckpoint
 from kohaku.utils.llm_runtime import LLMRuntime
 
 if TYPE_CHECKING:
+    from kohaku.agent.memory import SourceSummaryResult
     from kohaku.agent.tools.registry import ToolRegistry
     from kohaku.config.schema import IdleCompactionConfig, SourceCompactionConfig
     from kohaku.session.checkpoint_dependencies import SummaryEvidence
@@ -50,8 +54,678 @@ if TYPE_CHECKING:
     from kohaku.utils.llm_runtime import LLMRuntime
 
 
+@dataclass(slots=True)
+class _PrefixPlan:
+    mode: str = 'canonical'
+    fallback_reason: str | None = None
+    source_nodes: int = 0
+    estimated_tokens: int | None = None
+    converted_match: bool | None = None
+    selection: SourceSummaryPrefixSelection | None = None
+    payload: list[dict[str, Any]] | None = None
+
+
+@dataclass(slots=True)
+class _FoldLoopState:
+    cursor: int
+    summary: str | None
+    use_flattened_mode: bool = False
+    preflight_rejection: str | None = None
+    truncated_boundaries: set[int] = field(default_factory=set)
+    truncated_failure: str | None = None
+    overflow_upper: int | None = None
+    overflow_shrinks: int = 0
+    max_overflow_shrinks: int = 12
+    prefix_exhausted: bool = False
+    nudge_pending: bool = False
+    flattened_shrink_step: int = 0
+    flattened_char_cap: int | None = None
+    fold_index: int = 0
+
+
+@dataclass(slots=True)
+class _SelectedFoldChunk:
+    chosen: int
+    evidence: SummaryEvidence
+    prepared: list[dict[str, Any]]
+    call_mode: Literal['prefix', 'canonical']
+    call_tools: list[dict[str, Any]] | None
+    call_tool_choice: str | dict[str, Any] | None
+
+
 class CompactionEngine(ContextGovernor):
     """Compact model history through the owning source or legacy session."""
+
+    @staticmethod
+    def _plan_prefix_summary(
+        state: ModelRequestState,
+        view: SourceTranscript,
+        candidate: SourceCompactionCandidate,
+        *,
+        final_boundary: int,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        active_fallback_index: int,
+        main_preview: PreparedRequestBudgetPreview | None,
+        tool_definitions: list[dict[str, Any]] | None,
+        tool_choice: str | dict[str, Any] | None,
+        allowance: int,
+        anchor_for_estimate: PromptUsageAnchor | None,
+        current_epoch: int | None,
+        deadline: float,
+    ) -> _PrefixPlan:
+        """Evaluate Mode 1 historical-prefix eligibility across all providers."""
+        from kohaku.agent.memory import Consolidator
+        from kohaku.providers.openai_compat_provider import OpenAICompatProvider
+
+        plan = _PrefixPlan()
+        prefix_provider = summary_runtime.provider
+        same_model = summary_runtime.model == state.config.model
+        has_leading_system = bool(
+            view.nodes
+            and isinstance(view.nodes[0], RuntimeNode)
+            and view.nodes[0].message.get('role') == 'system'
+        )
+        supports_prefix_summary = (
+            (prefix_provider is state.config.provider or active_fallback_index > 0)
+            and same_model
+            and has_leading_system
+            and getattr(prefix_provider, 'supports_prefix_summary', False) is True
+        )
+        if not supports_prefix_summary:
+            if not same_model:
+                plan.fallback_reason = 'summary_model_mismatch'
+            elif not has_leading_system:
+                plan.fallback_reason = 'no_leading_system_node'
+            else:
+                plan.fallback_reason = 'summary_provider_missing_capability'
+            return plan
+        if any(
+            tool.get('type') != 'function' or not isinstance(tool.get('function'), dict)
+            for tool in tool_definitions or []
+        ):
+            plan.fallback_reason = 'unsupported_tool_envelope'
+            return plan
+
+        prefix_selection = candidate.select_historical_prefix(final_boundary)
+        plan.fallback_reason = prefix_selection.fallback_reason
+        if (
+            main_preview is None
+            and prefix_selection.transcript is not None
+            and prefix_selection.boundary is not None
+        ):
+            trimmed = prefix_selection
+            while (
+                trimmed.transcript is not None
+                and trimmed.boundary is not None
+                and trimmed.transcript.messages()
+                and trimmed.transcript.messages()[-1].get('role') == 'user'
+            ):
+                trimmed = candidate.select_historical_prefix(trimmed.boundary - 1)
+            prefix_selection = trimmed
+            if prefix_selection.transcript is None and plan.fallback_reason is None:
+                plan.fallback_reason = 'consecutive_user_turn_avoided'
+        plan.selection = prefix_selection
+        if prefix_selection.transcript is None:
+            return plan
+        if prefix_selection.boundary is None:
+            raise SourceValidationError('Historical prefix selection has no boundary')
+        prefix_payload = Consolidator.source_prefix_summary_messages(
+            prefix_selection.transcript.messages(),
+        )
+        plan.payload = prefix_payload
+        supports_compat_preview = (
+            main_preview is not None
+            and getattr(prefix_provider, 'supports_source_summary', False) is True
+        )
+        if supports_compat_preview:
+            assert main_preview is not None
+            prefix_preview: PreparedRequestBudgetPreview | None = None
+            try:
+                prefix_preview = CompactionEngine._compatibility_auxiliary_preview(
+                    summary_runtime,
+                    prefix_payload,
+                    max_output_tokens=allowance,
+                    tools=tool_definitions,
+                    tool_choice=tool_choice,
+                    mode='prefix',
+                    idle_timeout_seconds=compaction.idle_timeout_seconds,
+                    deadline_monotonic=deadline,
+                )
+            except RequestPayloadBytesExceeded:
+                plan.fallback_reason = 'prefix_payload_bytes'
+            except FinalizedRequestBudgetExceeded:
+                plan.fallback_reason = 'prefix_exceeds_auxiliary_budget'
+            except ProviderRequestRejected as exc:
+                if exc.reason != 'unsupported_auxiliary_envelope':
+                    raise
+                plan.fallback_reason = exc.reason
+            if prefix_preview is None and plan.fallback_reason is None:
+                plan.fallback_reason = 'provider_preview_unavailable'
+            elif prefix_preview is not None and not all(
+                CompactionEngine._safe_historical_prefix_envelope(preview.effective_body)
+                for preview in (main_preview, prefix_preview)
+            ):
+                plan.fallback_reason = 'unsupported_tool_envelope'
+            elif prefix_preview is not None and not prefix_preview.measurement.fits:
+                plan.fallback_reason = 'prefix_exceeds_auxiliary_budget'
+            elif prefix_preview is not None:
+                instruction = prefix_payload[-1]
+                converted = prefix_preview.converted_messages
+                has_separate_instruction = bool(
+                    len(converted) > 0
+                    and OpenAICompatProvider.json_values_equal(converted[-1], instruction)
+                )
+                prefix_rows = converted[:-1] if has_separate_instruction else ()
+                aligned_body_fields = {
+                    'messages', 'stream', 'stream_options', 'max_tokens',
+                    'max_completion_tokens', 'max_output_tokens',
+                }
+                main_envelope = {
+                    key: value for key, value in main_preview.effective_body.items()
+                    if key not in aligned_body_fields
+                }
+                prefix_envelope = {
+                    key: value for key, value in prefix_preview.effective_body.items()
+                    if key not in aligned_body_fields
+                }
+                converted_match = bool(
+                    has_separate_instruction
+                    and len(main_preview.converted_messages) >= len(prefix_rows)
+                    and main_preview.converted_messages[:len(prefix_rows)] == prefix_rows
+                    and main_preview.converted_tools == prefix_preview.converted_tools
+                    and main_envelope == prefix_envelope
+                )
+                plan.converted_match = converted_match
+                if converted_match:
+                    plan.mode = 'historical_prefix'
+                    plan.fallback_reason = None
+                    plan.source_nodes = prefix_selection.source_node_count
+                    plan.estimated_tokens = prefix_preview.measurement.input_tokens
+                else:
+                    plan.fallback_reason = 'converted_prefix_mismatch'
+            return plan
+
+        prefix_estimated, _ = TokenMeter.estimate_anchored_tokens(
+            summary_runtime.provider,
+            summary_runtime.model,
+            prefix_payload,
+            tool_definitions,
+            anchor=anchor_for_estimate,
+            projection_epoch=current_epoch,
+            fallback=governance.estimate_prompt_tokens_chain,
+        )
+        prefix_window = summary_runtime.context_window_tokens or state.config.context_window_tokens or 0
+        if prefix_estimated + allowance + SNIP_SAFETY_BUFFER <= prefix_window:
+            plan.mode = 'historical_prefix'
+            plan.fallback_reason = None
+            plan.source_nodes = prefix_selection.source_node_count
+            plan.estimated_tokens = prefix_estimated
+        else:
+            plan.fallback_reason = 'prefix_exceeds_auxiliary_budget'
+        return plan
+
+    @staticmethod
+    def _measure_auxiliary_fit(
+        state: ModelRequestState,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        payload: list[dict[str, Any]],
+        *,
+        allowance: int,
+        deadline: float,
+    ) -> tuple[bool, str | None]:
+        """Check whether a canonical or flattened auxiliary payload fits the active budget."""
+        try:
+            measurement = CompactionEngine._compatibility_auxiliary_preview(
+                summary_runtime, payload, max_output_tokens=allowance,
+                tools=None, tool_choice=None, mode='canonical',
+                idle_timeout_seconds=compaction.idle_timeout_seconds,
+                deadline_monotonic=deadline,
+            )
+        except (RequestPayloadBytesExceeded, FinalizedRequestBudgetExceeded) as exc:
+            return False, exc.reason
+        except ProviderRequestRejected as exc:
+            raise SourceCompactionUnavailableError(
+                'Auxiliary request envelope was rejected', reason=exc.reason,
+            ) from None
+        if measurement is None:
+            tokens, _ = governance.estimate_prompt_tokens_chain(
+                summary_runtime.provider, summary_runtime.model, payload, None,
+            )
+            window = summary_runtime.context_window_tokens or state.config.context_window_tokens or 0
+            return (tokens + allowance + SNIP_SAFETY_BUFFER <= window), None
+        return measurement.measurement.fits, None
+
+    @staticmethod
+    def _prepare_flattened_payload(
+        state: ModelRequestState,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        selected: SummaryEvidence,
+        previous: str | None,
+        *,
+        allowance: int,
+        aux_input_capacity: int,
+        deadline: float,
+        check_deadline: Callable[[], None],
+        shrink_factor: float = 1.0,
+        char_cap: int | None = None,
+    ) -> tuple[list[dict[str, Any]] | None, int | None, str | None]:
+        """Render and fit one Mode 2 flattened auxiliary payload over a closed chunk."""
+        from kohaku.agent.memory import Consolidator
+
+        base_chars = max(256, int(aux_input_capacity * 3.5 * shrink_factor))
+        if char_cap is not None:
+            base_chars = max(256, min(base_chars, char_cap))
+        last_rejection: str | None = None
+        char_budget = base_chars
+        nodes_msgs = [node.message for node in selected.nodes]
+        for _ in range(5):
+            check_deadline()
+            payload, used_level = Consolidator.flattened_source_summary_messages(
+                nodes_msgs, previous, max_chars_budget=char_budget,
+            )
+            fits, rejection = CompactionEngine._measure_auxiliary_fit(
+                state, summary_runtime, compaction, payload,
+                allowance=allowance, deadline=deadline,
+            )
+            if fits:
+                return payload, used_level, None
+            last_rejection = rejection
+            next_chars = max(256, char_budget // 2)
+            if next_chars == char_budget:
+                break
+            char_budget = next_chars
+        for lvl in range(int(FlattenLevel.OUTPUTS_CLIPPED), int(FlattenLevel.OMITTED) + 1):
+            check_deadline()
+            payload, used_level = Consolidator.flattened_source_summary_messages(
+                nodes_msgs, previous, level=lvl,
+            )
+            if char_cap is not None and len(str(payload[1].get('content') or '')) > char_cap:
+                payload, used_level = Consolidator.flattened_source_summary_messages(
+                    nodes_msgs, previous, max_chars_budget=max(256, char_cap),
+                )
+            fits, rejection = CompactionEngine._measure_auxiliary_fit(
+                state, summary_runtime, compaction, payload,
+                allowance=allowance, deadline=deadline,
+            )
+            if fits:
+                return payload, used_level, None
+            last_rejection = rejection
+        payload, used_level = Consolidator.flattened_source_summary_messages(
+            nodes_msgs, previous, max_chars_budget=256,
+        )
+        fits, rejection = CompactionEngine._measure_auxiliary_fit(
+            state, summary_runtime, compaction, payload,
+            allowance=allowance, deadline=deadline,
+        )
+        if fits:
+            return payload, used_level, None
+        return None, None, rejection or last_rejection
+
+    @staticmethod
+    def _fitting_canonical_chunk(
+        state: ModelRequestState,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        candidate: SourceCompactionCandidate,
+        after: int,
+        previous: str | None,
+        upper: int,
+        *,
+        allowance: int,
+        deadline: float,
+        check_deadline: Callable[[], None],
+    ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, str | None]:
+        """Binary-search the largest canonical JSON chunk fitting the auxiliary budget."""
+        from kohaku.agent.memory import Consolidator
+
+        low = bisect_right(candidate.boundaries, after)
+        high = upper
+        best: tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None] = (after, None, None)
+        rejection: str | None = None
+        while low < high:
+            check_deadline()
+            index = (low + high) // 2
+            boundary = candidate.boundaries[index]
+            selected = candidate.summary_evidence(boundary, after=after)
+            if not selected.nodes:
+                low = index + 1
+                continue
+            payload = Consolidator.source_summary_messages(
+                [node.message for node in selected.nodes], previous,
+            )
+            fits, chunk_reject = CompactionEngine._measure_auxiliary_fit(
+                state, summary_runtime, compaction, payload,
+                allowance=allowance, deadline=deadline,
+            )
+            if chunk_reject is not None:
+                rejection = chunk_reject
+            if fits:
+                best = boundary, selected, payload
+                low = index + 1
+            else:
+                high = index
+        return best[0], best[1], best[2], rejection
+
+    @staticmethod
+    def _fitting_flattened_chunk(
+        state: ModelRequestState,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        candidate: SourceCompactionCandidate,
+        after: int,
+        previous: str | None,
+        upper: int,
+        *,
+        allowance: int,
+        aux_input_capacity: int,
+        deadline: float,
+        check_deadline: Callable[[], None],
+        shrink_factor: float = 1.0,
+        char_cap: int | None = None,
+    ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, int | None, str | None]:
+        """Binary-search the largest Mode 2 flattened chunk fitting the auxiliary budget."""
+        low = bisect_right(candidate.boundaries, after)
+        high = upper
+        best: tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, int | None] = (
+            after, None, None, None,
+        )
+        rejection: str | None = None
+        while low < high:
+            check_deadline()
+            index = (low + high) // 2
+            boundary = candidate.boundaries[index]
+            selected = candidate.summary_evidence(boundary, after=after)
+            if not selected.nodes:
+                low = index + 1
+                continue
+            payload, used_level, reject_reason = CompactionEngine._prepare_flattened_payload(
+                state, summary_runtime, compaction, selected, previous,
+                allowance=allowance, aux_input_capacity=aux_input_capacity,
+                deadline=deadline, check_deadline=check_deadline,
+                shrink_factor=shrink_factor, char_cap=char_cap,
+            )
+            if payload is not None:
+                best = boundary, selected, payload, used_level
+                low = index + 1
+            else:
+                rejection = reject_reason or rejection
+                high = index
+        return best[0], best[1], best[2], best[3], rejection
+
+    @staticmethod
+    def _select_fold_chunk(
+        state: ModelRequestState,
+        summary_runtime: LLMRuntime,
+        compaction: SourceCompactionState,
+        candidate: SourceCompactionCandidate,
+        metrics: SourceCompactionMetrics,
+        prefix_plan: _PrefixPlan,
+        loop_state: _FoldLoopState,
+        *,
+        tool_definitions: list[dict[str, Any]] | None,
+        tool_choice: str | dict[str, Any] | None,
+        allowance: int,
+        aux_input_capacity: int,
+        deadline: float,
+        check_deadline: Callable[[], None],
+    ) -> _SelectedFoldChunk:
+        """Select Mode 1 prefix, Mode 0 canonical, or Mode 2 flattened chunk for this fold."""
+        if (
+            not loop_state.use_flattened_mode
+            and not loop_state.prefix_exhausted
+            and (loop_state.fold_index == 0 or loop_state.nudge_pending)
+            and loop_state.overflow_upper is None
+            and prefix_plan.mode == 'historical_prefix'
+            and prefix_plan.selection is not None
+            and prefix_plan.payload is not None
+        ):
+            prefix_boundary = prefix_plan.selection.boundary
+            if prefix_boundary is None:
+                raise SourceValidationError('Verified historical prefix selection lost its boundary')
+            evidence = candidate.summary_evidence(prefix_boundary, after=loop_state.cursor)
+            if loop_state.nudge_pending:
+                loop_state.nudge_pending = False
+                prepared = [
+                    *prefix_plan.payload[:-1],
+                    {
+                        'role': 'user',
+                        'content': (
+                            f"{prefix_plan.payload[-1]['content']}\n\n"
+                            'Do not call tools or continue the task. Return only the '
+                            'structured summary using the required headings.'
+                        ),
+                    },
+                ]
+                call_tool_choice = 'none' if tool_definitions else None
+            else:
+                prepared = prefix_plan.payload
+                call_tool_choice = tool_choice
+            return _SelectedFoldChunk(
+                chosen=prefix_boundary,
+                evidence=evidence,
+                prepared=prepared,
+                call_mode='prefix',
+                call_tools=tool_definitions,
+                call_tool_choice=call_tool_choice,
+            )
+
+        upper = len(candidate.boundaries)
+        if loop_state.truncated_boundaries:
+            upper = min(upper, bisect_right(candidate.boundaries, min(loop_state.truncated_boundaries) - 1))
+        if loop_state.overflow_upper is not None:
+            upper = min(upper, loop_state.overflow_upper)
+
+        chosen: int | None = None
+        evidence: SummaryEvidence | None = None
+        prepared: list[dict[str, Any]] | None = None
+        chunk_rejection_reason: str | None = None
+        if not loop_state.use_flattened_mode:
+            chosen, evidence, prepared, chunk_rejection_reason = CompactionEngine._fitting_canonical_chunk(
+                state, summary_runtime, compaction, candidate,
+                loop_state.cursor, loop_state.summary, upper,
+                allowance=allowance, deadline=deadline, check_deadline=check_deadline,
+            )
+            if (
+                (evidence is None or prepared is None)
+                and loop_state.truncated_failure is None
+            ):
+                loop_state.use_flattened_mode = True
+                metrics.prefix_mode = 'flattened'
+                metrics.prefix_fallback_reason = (
+                    metrics.prefix_fallback_reason
+                    or chunk_rejection_reason
+                    or 'eligible_source_chunk_exceeds_auxiliary_budget'
+                )
+
+        if prepared is None and loop_state.use_flattened_mode:
+            shrink_factor = (
+                SHRINK_STEPS[min(loop_state.flattened_shrink_step - 1, len(SHRINK_STEPS) - 1)]
+                if loop_state.flattened_shrink_step > 0
+                else 1.0
+            )
+            (
+                chosen,
+                evidence,
+                prepared,
+                used_flatten_level,
+                chunk_rejection_reason,
+            ) = CompactionEngine._fitting_flattened_chunk(
+                state, summary_runtime, compaction, candidate,
+                loop_state.cursor, loop_state.summary, upper,
+                allowance=allowance, aux_input_capacity=aux_input_capacity,
+                deadline=deadline, check_deadline=check_deadline,
+                shrink_factor=shrink_factor, char_cap=loop_state.flattened_char_cap,
+            )
+            if used_flatten_level is not None:
+                metrics.flatten_level = (
+                    used_flatten_level
+                    if metrics.flatten_level is None
+                    else max(metrics.flatten_level, used_flatten_level)
+                )
+
+        if chosen is None or evidence is None or prepared is None:
+            if loop_state.truncated_failure is not None:
+                raise SourceCompactionUnavailableError(
+                    'Bounded source summary failed: invalid_response',
+                    reason=loop_state.truncated_failure,
+                )
+            raise SourceCompactionUnavailableError(
+                'Indivisible source group exceeds the auxiliary budget'
+                if loop_state.preflight_rejection is not None
+                else 'Eligible source chunk exceeds auxiliary budget',
+                reason=(
+                    chunk_rejection_reason
+                    or loop_state.preflight_rejection
+                    or 'eligible_source_chunk_exceeds_auxiliary_budget'
+                ),
+            )
+        return _SelectedFoldChunk(
+            chosen=chosen,
+            evidence=evidence,
+            prepared=prepared,
+            call_mode='canonical',
+            call_tools=None,
+            call_tool_choice=None,
+        )
+
+    @staticmethod
+    def _handle_fold_failure(
+        candidate: SourceCompactionCandidate,
+        metrics: SourceCompactionMetrics,
+        loop_state: _FoldLoopState,
+        selection: _SelectedFoldChunk,
+        result: SourceSummaryResult,
+        *,
+        fold_limit: int,
+        observed_calls: int,
+        tool_definitions: list[dict[str, Any]] | None,
+        has_main_preview: bool,
+        check_deadline: Callable[[], None],
+    ) -> None:
+        """Apply 1-nudge / Mode 2 escalation / shrink recovery, or raise terminal failure."""
+        failure_reason = result.failure_reason or 'summary_provider_error'
+        if selection.call_mode == 'prefix':
+            allow_empty = bool(tool_definitions) or not has_main_preview
+            if (
+                not metrics.nudge_used
+                and failure_reason in {'summary_tool_calls', 'summary_empty'}
+                and (failure_reason == 'summary_tool_calls' or allow_empty)
+                and loop_state.fold_index < fold_limit - 1
+            ):
+                metrics.nudge_used = True
+                loop_state.nudge_pending = True
+                if observed_calls > 0:
+                    loop_state.fold_index += 1
+                check_deadline()
+                return
+            if (
+                failure_reason in {
+                    'local_estimated_admission',
+                    'payload_bytes',
+                    'backend_context_overflow',
+                    'summary_truncated',
+                    'unsupported_auxiliary_envelope',
+                    'invalid_request_envelope',
+                }
+                or (
+                    metrics.nudge_used
+                    and failure_reason in {'summary_tool_calls', 'summary_empty'}
+                )
+                or (
+                    failure_reason in {'summary_tool_calls', 'summary_empty'}
+                    and allow_empty
+                )
+            ) and loop_state.fold_index < fold_limit - 1:
+                loop_state.prefix_exhausted = True
+                loop_state.use_flattened_mode = True
+                metrics.prefix_mode = 'flattened'
+                metrics.prefix_fallback_reason = failure_reason
+                if observed_calls > 0:
+                    loop_state.fold_index += 1
+                check_deadline()
+                return
+
+        if (
+            result.status == 'input_overflow'
+            and failure_reason in {
+                'local_estimated_admission',
+                'payload_bytes',
+                'backend_context_overflow',
+            }
+        ):
+            if not loop_state.use_flattened_mode:
+                cursor_low = bisect_right(candidate.boundaries, loop_state.cursor)
+                chosen_index = bisect_right(candidate.boundaries, selection.chosen) - 1
+                if (
+                    chosen_index > cursor_low
+                    and loop_state.overflow_shrinks < loop_state.max_overflow_shrinks
+                    and (observed_calls == 0 or loop_state.fold_index < fold_limit - 1)
+                ):
+                    loop_state.overflow_upper = max(
+                        cursor_low + 1,
+                        cursor_low + (chosen_index - cursor_low) // 2,
+                    )
+                    loop_state.overflow_shrinks += 1
+                    if observed_calls > 0:
+                        loop_state.fold_index += 1
+                    check_deadline()
+                    return
+                if observed_calls == 0 or loop_state.fold_index < fold_limit - 1:
+                    loop_state.use_flattened_mode = True
+                    metrics.prefix_mode = 'flattened'
+                    metrics.prefix_fallback_reason = failure_reason
+                    loop_state.overflow_upper = None
+                    if observed_calls > 0:
+                        loop_state.fold_index += 1
+                    check_deadline()
+                    return
+            elif loop_state.flattened_shrink_step < len(SHRINK_STEPS) and (
+                observed_calls == 0 or loop_state.fold_index < fold_limit - 1
+            ):
+                factor = SHRINK_STEPS[loop_state.flattened_shrink_step]
+                loop_state.flattened_shrink_step += 1
+                prev_content = str(selection.prepared[-1].get('content') or '')
+                if prev_content:
+                    loop_state.flattened_char_cap = max(256, int(len(prev_content) * factor))
+                if observed_calls > 0:
+                    loop_state.fold_index += 1
+                check_deadline()
+                return
+
+        if failure_reason == 'summary_truncated' and loop_state.fold_index < fold_limit - 1:
+            if not loop_state.use_flattened_mode:
+                cursor_low = bisect_right(candidate.boundaries, loop_state.cursor)
+                chosen_index = bisect_right(candidate.boundaries, selection.chosen) - 1
+                if chosen_index > cursor_low:
+                    loop_state.truncated_boundaries.add(selection.chosen)
+                    loop_state.truncated_failure = failure_reason
+                    loop_state.fold_index += 1
+                    check_deadline()
+                    return
+                loop_state.use_flattened_mode = True
+                metrics.prefix_mode = 'flattened'
+                metrics.prefix_fallback_reason = failure_reason
+                loop_state.truncated_boundaries.clear()
+                loop_state.fold_index += 1
+                check_deadline()
+                return
+            if loop_state.flattened_shrink_step < len(SHRINK_STEPS):
+                factor = SHRINK_STEPS[loop_state.flattened_shrink_step]
+                loop_state.flattened_shrink_step += 1
+                prev_content = str(selection.prepared[-1].get('content') or '')
+                if prev_content:
+                    loop_state.flattened_char_cap = max(256, int(len(prev_content) * factor))
+                loop_state.fold_index += 1
+                check_deadline()
+                return
+
+        raise SourceCompactionUnavailableError(
+            'Bounded source summary failed: ' + result.status,
+            reason=failure_reason,
+        )
 
     async def compact_now(
         self,
@@ -182,23 +856,23 @@ class CompactionEngine(ContextGovernor):
                 )
                 if isinstance(resolved_leaf, LLMRuntime):
                     summary_runtime = resolved_leaf
+        anchor_for_estimate = (
+            provider_context.prompt_usage_anchor
+            if provider_context is not None
+            else state.prompt_usage_anchor
+        )
+        current_epoch = state.source.projection_epoch if state.source is not None else None
         if main_preview is not None:
             estimated = main_preview.measurement.input_tokens
             measurement_source = main_preview.measurement.source
             budget = main_preview.measurement.input_limit_tokens or 0
         else:
-            anchor = (
-                provider_context.prompt_usage_anchor
-                if provider_context is not None
-                else state.prompt_usage_anchor
-            )
-            current_epoch = state.source.projection_epoch if state.source is not None else None
             estimated, measurement_source = TokenMeter.estimate_anchored_tokens(
                 summary_runtime.provider,
                 summary_runtime.model,
                 view.messages(),
                 tool_definitions,
-                anchor=anchor,
+                anchor=anchor_for_estimate,
                 projection_epoch=current_epoch,
                 fallback=governance.estimate_prompt_tokens_chain,
             )
@@ -287,120 +961,34 @@ class CompactionEngine(ContextGovernor):
             min(generation_allowance, headroom),
         )
         allowance = retained_tokens
-        from kohaku.providers.openai_compat_provider import OpenAICompatProvider
-
-        prefix_mode = 'canonical'
-        prefix_fallback_reason: str | None = None
-        prefix_source_nodes = 0
-        prefix_estimated_tokens: int | None = None
-        converted_prefix_match: bool | None = None
-        prefix_selection = None
-        prefix_payload: list[dict[str, Any]] | None = None
-        prefix_preview: PreparedRequestBudgetPreview | None = None
-        prefix_provider = summary_runtime.provider
-        supports_prefix_summary = (
-            (prefix_provider is state.config.provider or active_fallback_index > 0)
-            and getattr(prefix_provider, 'supports_source_summary', False) is True
+        prefix_plan = CompactionEngine._plan_prefix_summary(
+            state,
+            view,
+            candidate,
+            final_boundary=final_boundary,
+            summary_runtime=summary_runtime,
+            compaction=compaction,
+            active_fallback_index=active_fallback_index,
+            main_preview=main_preview,
+            tool_definitions=tool_definitions,
+            tool_choice=tool_choice,
+            allowance=allowance,
+            anchor_for_estimate=anchor_for_estimate,
+            current_epoch=current_epoch,
+            deadline=deadline,
         )
-        if not supports_prefix_summary:
-            prefix_fallback_reason = 'summary_provider_missing_capability'
-        elif main_preview is None:
-            prefix_fallback_reason = 'provider_preview_unavailable'
-        elif any(
-            tool.get('type') != 'function'
-            or not isinstance(tool.get('function'), dict)
-            for tool in tool_definitions or []
-        ):
-            prefix_fallback_reason = 'unsupported_tool_envelope'
-        else:
-            prefix_selection = candidate.select_historical_prefix(final_boundary)
-            prefix_fallback_reason = prefix_selection.fallback_reason
-            if prefix_selection.transcript is not None:
-                if prefix_selection.boundary is None:
-                    raise SourceValidationError('Historical prefix selection has no boundary')
-                from kohaku.agent.memory import Consolidator
-
-                prefix_payload = Consolidator.source_prefix_summary_messages(
-                    prefix_selection.transcript.messages(),
-                )
-                try:
-                    prefix_preview = self._compatibility_auxiliary_preview(
-                        summary_runtime,
-                        prefix_payload,
-                        max_output_tokens=allowance,
-                        tools=tool_definitions,
-                        tool_choice=tool_choice,
-                        mode='prefix',
-                        idle_timeout_seconds=compaction.idle_timeout_seconds,
-                        deadline_monotonic=deadline,
-                    )
-                except RequestPayloadBytesExceeded:
-                    prefix_preview = None
-                    prefix_fallback_reason = 'prefix_payload_bytes'
-                except FinalizedRequestBudgetExceeded:
-                    prefix_preview = None
-                    prefix_fallback_reason = 'prefix_exceeds_auxiliary_budget'
-                except ProviderRequestRejected as exc:
-                    if exc.reason != 'unsupported_auxiliary_envelope':
-                        raise
-                    prefix_preview = None
-                    prefix_fallback_reason = exc.reason
-                if prefix_preview is None and prefix_fallback_reason is None:
-                    prefix_fallback_reason = 'provider_preview_unavailable'
-                elif prefix_preview is not None and not all(
-                    self._safe_historical_prefix_envelope(preview.effective_body)
-                    for preview in (main_preview, prefix_preview)
-                ):
-                    prefix_preview = None
-                    prefix_fallback_reason = 'unsupported_tool_envelope'
-                elif prefix_preview is not None and not prefix_preview.measurement.fits:
-                    prefix_fallback_reason = 'prefix_exceeds_auxiliary_budget'
-                elif prefix_preview is not None:
-                    instruction = prefix_payload[-1]
-                    converted = prefix_preview.converted_messages
-                    has_separate_instruction = bool(
-                        len(converted) > 0
-                        and OpenAICompatProvider.json_values_equal(
-                            converted[-1], instruction,
-                        )
-                    )
-                    prefix_rows = converted[:-1] if has_separate_instruction else ()
-                    aligned_body_fields = {
-                        'messages', 'stream', 'stream_options', 'max_tokens',
-                        'max_completion_tokens', 'max_output_tokens',
-                    }
-                    main_envelope = {
-                        key: value for key, value in main_preview.effective_body.items()
-                        if key not in aligned_body_fields
-                    }
-                    prefix_envelope = {
-                        key: value for key, value in prefix_preview.effective_body.items()
-                        if key not in aligned_body_fields
-                    }
-                    converted_prefix_match = bool(
-                        has_separate_instruction
-                        and len(main_preview.converted_messages) >= len(prefix_rows)
-                        and main_preview.converted_messages[:len(prefix_rows)] == prefix_rows
-                        and main_preview.converted_tools == prefix_preview.converted_tools
-                        and main_envelope == prefix_envelope
-                    )
-                    if converted_prefix_match:
-                        prefix_mode = 'historical_prefix'
-                        prefix_fallback_reason = None
-                        prefix_source_nodes = prefix_selection.source_node_count
-                        prefix_estimated_tokens = prefix_preview.measurement.input_tokens
-                    else:
-                        prefix_fallback_reason = 'converted_prefix_mismatch'
+        prefix_mode = prefix_plan.mode
+        prefix_selection = prefix_plan.selection
 
         metrics = SourceCompactionMetrics(
             'root' if candidate.stream_id is None else 'local',
             estimated,
             root_reason=recovery_root_reason,
-            prefix_mode=prefix_mode,
-            prefix_fallback_reason=prefix_fallback_reason,
-            prefix_source_nodes=prefix_source_nodes,
-            prefix_estimated_tokens=prefix_estimated_tokens,
-            converted_prefix_match=converted_prefix_match,
+            prefix_mode=prefix_plan.mode,
+            prefix_fallback_reason=prefix_plan.fallback_reason,
+            prefix_source_nodes=prefix_plan.source_nodes,
+            prefix_estimated_tokens=prefix_plan.estimated_tokens,
+            converted_prefix_match=prefix_plan.converted_match,
             measurement_source=measurement_source,
             selected_capacity=(
                 main_preview.measurement.total_limit_tokens
@@ -427,8 +1015,10 @@ class CompactionEngine(ContextGovernor):
         compaction.attempts.append(metrics)
         started = monotonic()
         compaction_id = uuid4().hex
-        cursor = candidate.previous_boundary
-        summary = candidate.previous_checkpoint.summary if candidate.previous_checkpoint is not None else None
+        loop_state = _FoldLoopState(
+            cursor=candidate.previous_boundary,
+            summary=candidate.previous_checkpoint.summary if candidate.previous_checkpoint is not None else None,
+        )
         consumed: list[ConsumedSummaryChunk] = []
 
         started_emitted = False
@@ -444,57 +1034,18 @@ class CompactionEngine(ContextGovernor):
             check_deadline()
 
         try:
-            def fitting_chunk(
-                after: int, previous: str | None, upper: int,
-            ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, str | None]:
-                low = bisect_right(candidate.boundaries, after)
-                high = upper
-                best: tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None] = (after, None, None)
-                rejection = None
-                while low < high:
-                    check_deadline()
-                    index = (low + high) // 2
-                    boundary = candidate.boundaries[index]
-                    selected = candidate.summary_evidence(boundary, after=after)
-                    if not selected.nodes:
-                        low = index + 1
-                        continue
-                    payload = Consolidator.source_summary_messages(
-                        [node.message for node in selected.nodes], previous,
-                    )
-                    try:
-                        measurement = self._compatibility_auxiliary_preview(
-                            summary_runtime, payload, max_output_tokens=allowance,
-                            tools=None, tool_choice=None, mode='canonical',
-                            idle_timeout_seconds=compaction.idle_timeout_seconds,
-                            deadline_monotonic=deadline,
-                        )
-                    except (RequestPayloadBytesExceeded, FinalizedRequestBudgetExceeded) as exc:
-                        rejection = exc.reason
-                        high = index
-                        continue
-                    except ProviderRequestRejected as exc:
-                        raise SourceCompactionUnavailableError(
-                            'Auxiliary request envelope was rejected', reason=exc.reason,
-                        ) from None
-                    if measurement is None:
-                        tokens, _ = governance.estimate_prompt_tokens_chain(
-                            summary_runtime.provider, summary_runtime.model, payload, None,
-                        )
-                        fits = tokens + allowance + SNIP_SAFETY_BUFFER <= summary_runtime.context_window_tokens
-                    else:
-                        fits = measurement.measurement.fits
-                    if fits:
-                        best = boundary, selected, payload
-                        low = index + 1
-                    else:
-                        high = index
-                return best[0], best[1], best[2], rejection
+            aux_window = (
+                summary_runtime.context_window_tokens
+                or state.config.context_window_tokens
+                or 0
+            )
+            aux_input_capacity = max(1, aux_window - allowance - SNIP_SAFETY_BUFFER)
 
             # Preflight the partitions that can be reached within the fold limit.
-            # A fitting prefix also admits its shorter closed groups.
+            # When canonical JSON exceeds the auxiliary budget on an indivisible
+            # group, escalate into Mode 2 progressive flattened-text rendering.
             fold_limit = 4
-            partition = cursor
+            partition = loop_state.cursor
             preflight_folds = fold_limit
             if prefix_mode == 'historical_prefix' and prefix_selection is not None:
                 if prefix_selection.boundary is None:
@@ -504,70 +1055,37 @@ class CompactionEngine(ContextGovernor):
             for _ in range(preflight_folds):
                 if partition == final_boundary:
                     break
-                boundary, _, _, rejection = fitting_chunk(partition, None, len(candidate.boundaries))
+                boundary, _, _, rejection = CompactionEngine._fitting_canonical_chunk(
+                    state, summary_runtime, compaction, candidate,
+                    partition, None, len(candidate.boundaries),
+                    allowance=allowance, deadline=deadline, check_deadline=check_deadline,
+                )
                 if boundary == partition:
-                    raise SourceCompactionUnavailableError(
-                        'Indivisible source group exceeds the auxiliary budget',
-                        reason=rejection or 'indivisible_source_group_exceeds_auxiliary_budget',
+                    loop_state.use_flattened_mode = True
+                    loop_state.preflight_rejection = (
+                        rejection or 'indivisible_source_group_exceeds_auxiliary_budget'
                     )
+                    if metrics.prefix_mode != 'historical_prefix':
+                        metrics.prefix_mode = 'flattened'
+                        metrics.prefix_fallback_reason = (
+                            metrics.prefix_fallback_reason or loop_state.preflight_rejection
+                        )
+                    break
                 partition = boundary
 
-            truncated_boundaries: set[int] = set()
-            truncated_failure: str | None = None
-            overflow_upper: int | None = None
-            overflow_shrinks = 0
-            max_overflow_shrinks = 12
-            fold_index = 0
-            while fold_index < fold_limit:
-                chosen = None
-                evidence = None
-                prepared = None
-                call_mode: Literal['prefix', 'canonical'] = 'canonical'
-                call_tools: list[dict[str, Any]] | None = None
-                call_tool_choice: str | dict[str, Any] | None = None
-                if (
-                    fold_index == 0
-                    and overflow_upper is None
-                    and prefix_mode == 'historical_prefix'
-                    and prefix_selection is not None
-                    and prefix_payload is not None
-                    and prefix_preview is not None
-                ):
-                    prefix_boundary = prefix_selection.boundary
-                    if prefix_boundary is None:
-                        raise SourceValidationError(
-                            'Verified historical prefix selection lost its boundary',
-                        )
-                    chosen = prefix_boundary
-                    evidence = candidate.summary_evidence(prefix_boundary, after=cursor)
-                    prepared = prefix_payload
-                    call_mode = 'prefix'
-                    call_tools = tool_definitions
-                    call_tool_choice = tool_choice
-                # Search exact closed chunks, without truncating an indivisible
-                # tool group or folding covered pin text into evidence again.
-                chunk_rejection_reason: str | None = None
-                if prepared is None:
-                    upper = len(candidate.boundaries)
-                    if truncated_boundaries:
-                        upper = min(upper, bisect_right(candidate.boundaries, min(truncated_boundaries) - 1))
-                    if overflow_upper is not None:
-                        upper = min(upper, overflow_upper)
-                    chosen, evidence, prepared, chunk_rejection_reason = fitting_chunk(cursor, summary, upper)
-                if chosen is None or evidence is None or prepared is None:
-                    if truncated_failure is not None:
-                        raise SourceCompactionUnavailableError(
-                            'Bounded source summary failed: invalid_response',
-                            reason=truncated_failure,
-                        )
-                    raise SourceCompactionUnavailableError(
-                        'Eligible source chunk exceeds auxiliary budget',
-                        reason=(chunk_rejection_reason
-                                or 'eligible_source_chunk_exceeds_auxiliary_budget'),
-                    )
+            while loop_state.fold_index < fold_limit:
+                selection = CompactionEngine._select_fold_chunk(
+                    state, summary_runtime, compaction, candidate,
+                    metrics, prefix_plan, loop_state,
+                    tool_definitions=tool_definitions, tool_choice=tool_choice,
+                    allowance=allowance, aux_input_capacity=aux_input_capacity,
+                    deadline=deadline, check_deadline=check_deadline,
+                )
                 preflight = SummaryDependencyProof(candidate, tuple([
                     *consumed,
-                    ConsumedSummaryChunk(evidence, summary, 'Preflight dependency validation.'),
+                    ConsumedSummaryChunk(
+                        selection.evidence, loop_state.summary, 'Preflight dependency validation.',
+                    ),
                 ]))
                 self._preflight_summary_dependencies(state, attempt, preflight)
                 check_deadline()
@@ -582,15 +1100,15 @@ class CompactionEngine(ContextGovernor):
                 try:
                     async with asyncio.timeout_at(deadline):
                         result = await Consolidator.summarize_prepared_source_chunk(
-                            prepared,
+                            selection.prepared,
                             runtime=summary_runtime,
                             max_output_tokens=allowance,
                             retained_text_tokens=retained_tokens,
                             request_deadline_monotonic=deadline,
                             stream_idle_timeout_seconds=compaction.idle_timeout_seconds,
-                            source_summary_mode=call_mode,
-                            tools=call_tools,
-                            tool_choice=call_tool_choice,
+                            source_summary_mode=selection.call_mode,
+                            tools=selection.call_tools,
+                            tool_choice=selection.call_tool_choice,
                             on_transport_attempt=record_auxiliary_attempt,
                             max_transient_retries=3,
                         )
@@ -606,52 +1124,31 @@ class CompactionEngine(ContextGovernor):
                 if result.usage is not None:
                     metrics.usage = result.usage if metrics.usage is None else metrics.usage + result.usage
                 if result.summary is None or result.status != 'complete':
-                    failure_reason = result.failure_reason or 'summary_provider_error'
-                    if (
-                        result.status == 'input_overflow'
-                        and failure_reason in {
-                            'local_estimated_admission',
-                            'payload_bytes',
-                            'backend_context_overflow',
-                        }
-                        and overflow_shrinks < max_overflow_shrinks
-                        and (observed_calls == 0 or fold_index < fold_limit - 1)
-                    ):
-                        cursor_low = bisect_right(candidate.boundaries, cursor)
-                        chosen_index = bisect_right(candidate.boundaries, chosen) - 1
-                        if chosen_index > cursor_low:
-                            overflow_upper = max(
-                                cursor_low + 1,
-                                cursor_low + (chosen_index - cursor_low) // 2,
-                            )
-                            overflow_shrinks += 1
-                            if observed_calls > 0:
-                                fold_index += 1
-                            check_deadline()
-                            continue
-                    if (
-                        failure_reason == 'summary_truncated'
-                        and fold_index < fold_limit - 1
-                    ):
-                        # Discard the truncated candidate and retry the same
-                        # evidence cursor with the next smaller closed chunk.
-                        truncated_boundaries.add(chosen)
-                        truncated_failure = failure_reason
-                        fold_index += 1
-                        check_deadline()
-                        continue
-                    raise SourceCompactionUnavailableError(
-                        'Bounded source summary failed: ' + result.status,
-                        reason=failure_reason,
+                    CompactionEngine._handle_fold_failure(
+                        candidate, metrics, loop_state, selection, result,
+                        fold_limit=fold_limit, observed_calls=observed_calls,
+                        tool_definitions=tool_definitions,
+                        has_main_preview=(main_preview is not None),
+                        check_deadline=check_deadline,
                     )
-                consumed.append(ConsumedSummaryChunk(evidence, summary, result.summary))
-                summary, cursor = result.summary, chosen
-                truncated_boundaries.clear()
-                overflow_upper = None
-                overflow_shrinks = 0
-                fold_index += 1
-                metrics.boundary = cursor
-                rebuilt = candidate.rebuild(cursor, CheckpointNode('preview', summary)).with_runtime(*attempt.request_notes)
+                    continue
+                consumed.append(
+                    ConsumedSummaryChunk(selection.evidence, loop_state.summary, result.summary),
+                )
+                loop_state.summary = result.summary
+                loop_state.cursor = selection.chosen
+                loop_state.truncated_boundaries.clear()
+                loop_state.overflow_upper = None
+                loop_state.overflow_shrinks = 0
+                loop_state.prefix_exhausted = True
+                loop_state.nudge_pending = False
+                loop_state.flattened_shrink_step = 0
+                loop_state.flattened_char_cap = None
+                loop_state.fold_index += 1
+                metrics.boundary = loop_state.cursor
+                rebuilt = candidate.rebuild(
+                    loop_state.cursor, CheckpointNode('preview', loop_state.summary),
+                ).with_runtime(*attempt.request_notes)
                 rebuilt_preview = self._prepared_budget_preview(
                     state.config,
                     rebuilt.messages(),
@@ -671,12 +1168,9 @@ class CompactionEngine(ContextGovernor):
                         tool_definitions,
                     )
                     metrics.after_tokens = after_tokens
-                if (
-                    not force
-                    and after_tokens <= target
-                ) or cursor == final_boundary:
+                if (not force and after_tokens <= target) or loop_state.cursor == final_boundary:
                     break
-            if summary is None or cursor == candidate.previous_boundary:
+            if loop_state.summary is None or loop_state.cursor == candidate.previous_boundary:
                 raise SourceCompactionUnavailableError(
                     'No source compaction progress',
                     reason='no_progress',
@@ -685,8 +1179,8 @@ class CompactionEngine(ContextGovernor):
                 key: value for key, value in metrics.usage.to_dict().items() if type(value) is int
             }
             check_deadline()
-            published = self.publish_source_compaction(state, attempt, boundary=cursor,
-                                                      summary=summary, auxiliary_usage=usage,
+            published = self.publish_source_compaction(state, attempt, boundary=loop_state.cursor,
+                                                      summary=loop_state.summary, auxiliary_usage=usage,
                                                       retained_text_tokens=retained_tokens,
                                                       proof=SummaryDependencyProof(candidate, tuple(consumed)),
                                                       stream=stream,
@@ -739,7 +1233,8 @@ class CompactionEngine(ContextGovernor):
                 'payload_bytes={} latency_ms={} root_reason={} failure_reason={} prefix_mode={} '
                 'prefix_fallback_reason={} prefix_source_nodes={} prefix_estimated_tokens={} '
                 'converted_prefix_match={} summary_generation_allowance={} '
-                'summary_retained_tokens={} summary_reserve_tokens={}',
+                'summary_retained_tokens={} summary_reserve_tokens={} '
+                'flatten_level={} nudge_used={}',
                 summary_runtime.provider.provider_name,
                 summary_runtime.model,
                 metrics.scope,
@@ -770,6 +1265,8 @@ class CompactionEngine(ContextGovernor):
                 metrics.summary_generation_allowance,
                 metrics.summary_retained_tokens,
                 metrics.summary_reserve_tokens,
+                metrics.flatten_level,
+                metrics.nudge_used,
             )
         if asyncio.get_running_loop().time() < deadline:
             await emit_phase('succeeded')

@@ -182,6 +182,7 @@ async def test_oversized_fixed_request_never_starts_auxiliary_transport(store):
 
 
 async def test_fitting_early_group_does_not_spend_calls_before_impossible_later_group(store):
+    """Mode 2 flattened degradation recovers oversized indivisible groups cleanly."""
     async with acquire_execution(store, 'test:compact', run_id='run') as owner:
         state = pressure_state(SourceTurnWriter(store.source, owner, run_id='run'))
         count = state.config.provider.estimate_prompt_tokens
@@ -194,14 +195,19 @@ async def test_fitting_early_group_does_not_spend_calls_before_impossible_later_
 
         state.config.provider.estimate_prompt_tokens = giant_group
         before, active = owner.read_snapshot(), state.source.transcript
-        with pytest.raises(SourceCompactionUnavailableError, match='Indivisible source group'):
-            await prepare(state, force=True)
-        assert state.config.provider.calls == []
-        assert owner.read_snapshot() == before and state.source.transcript == active
-        messages, context = await prepare(state)
-        assert context is not None and messages == active.messages()
-        assert state.config.provider.calls == []
-        assert owner.read_snapshot() == before and state.source.transcript == active
+        messages, context = await prepare(state, force=True)
+        assert context is not None
+        metrics = state.source_compaction.attempts[-1]
+        assert metrics.status == 'succeeded'
+        assert metrics.prefix_mode == 'flattened'
+        assert metrics.flatten_level is not None and metrics.flatten_level >= 3
+        assert metrics.calls >= 1
+        assert messages[-1]['content'] == 'current instruction'
+        after = owner.read_snapshot()
+        assert after.events == before.events
+        assert after.checkpoint is not None
+        assert after.checkpoint['prefix_digest'] == prefix_digest(after.events, metrics.boundary)
+        assert state.source.transcript != active
 
 
 async def test_unknown_auxiliary_usage_preserves_known_counts_without_fabricating_total(store):

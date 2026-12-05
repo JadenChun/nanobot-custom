@@ -359,6 +359,10 @@ class OpenAICodexProvider(LLMProvider):
         _ = model
         return self._native_compaction_available
 
+    @property
+    def supports_prefix_summary(self) -> bool:
+        return True
+
 
 def _strip_model_prefix(model: str) -> str:
     if model.startswith("openai-codex/") or model.startswith("openai_codex/"):

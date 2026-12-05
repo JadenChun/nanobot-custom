@@ -106,6 +106,11 @@ class PooledProvider(LLMProvider):
         """A pooled auxiliary call may use any slot, so every leaf must agree."""
         return all(leaf.supports_source_summary for leaf in self._leaves)
 
+    @property
+    def supports_prefix_summary(self) -> bool:
+        """Mode 1 historical-prefix summaries require every pool leaf to agree."""
+        return all(leaf.supports_prefix_summary for leaf in self._leaves)
+
     def _leaf_state(self, slot: int, state: ProviderConversationState | None,
                     model: str | None) -> ProviderConversationState | None:
         if state is None or state.payload.get(_OWNER) != self._owners[slot]:

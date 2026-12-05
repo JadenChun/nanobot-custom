@@ -516,3 +516,7 @@ class AzureOpenAIProvider(LLMProvider):
 
     def get_default_model(self) -> str:
         return self.default_model
+
+    @property
+    def supports_prefix_summary(self) -> bool:
+        return True

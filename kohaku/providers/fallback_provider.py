@@ -202,6 +202,11 @@ class FallbackProvider(LLMProvider):
         """Auxiliary summaries stay on the captured primary leaf."""
         return self._primary.supports_source_summary
 
+    @property
+    def supports_prefix_summary(self) -> bool:
+        """Historical-prefix Mode 1 summaries follow the captured primary leaf."""
+        return self._primary.supports_prefix_summary
+
     @staticmethod
     def _with_leaf_context_window(
         response: LLMResponse,

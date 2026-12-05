@@ -254,6 +254,8 @@ class SourceCompactionMetrics:
     summary_generation_allowance: int | None = None
     summary_retained_tokens: int | None = None
     summary_reserve_tokens: int | None = None
+    flatten_level: int | None = None
+    nudge_used: bool = False
 
 
 @dataclass(frozen=True, slots=True)

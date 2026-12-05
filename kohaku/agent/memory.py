@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import weakref
+from collections.abc import Sequence
 from contextlib import contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass
@@ -1392,6 +1393,24 @@ class Consolidator:
                 + render_template("agent/compaction_summary.md", strip=True)
             )},
         ]
+
+    @staticmethod
+    def flattened_source_summary_messages(
+        nodes: Sequence[object],
+        previous_summary: str | None,
+        *,
+        level: int | None = None,
+        max_chars_budget: int | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Build progressive flattened-text summary messages without altering source evidence."""
+        from kohaku.context.compaction_flatten import render_flattened_source_summary_messages
+
+        return render_flattened_source_summary_messages(
+            nodes,
+            previous_summary,
+            level=level,
+            max_chars_budget=max_chars_budget,
+        )
 
     @staticmethod
     async def summarize_source_chunk(

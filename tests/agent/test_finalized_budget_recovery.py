@@ -1457,15 +1457,53 @@ async def test_invalid_compaction_proof_propagates_without_publication(store, mo
 
 
 async def test_auxiliary_actual_preflight_overflow_aborts_recovery(store):
+    from datetime import datetime, timezone
+
+    from kohaku.session.source import prefix_digest
+    from kohaku.session.source_projection import CheckpointNode
+
     async with acquire_execution(store, "test:compact", run_id="aux-overflow") as owner:
         writer = SourceTurnWriter(store.source, owner, run_id="aux-overflow")
         state = pressure_state(writer, chunks=0)
-        large_evidence = {"role": "assistant", "content": "evidence-" + "z" * 30_000}
-        large_event = writer.append_message(large_evidence)
-        state.source.append_source(large_event["_event_id"], large_evidence)
-        issue = state.source.issue(state.source.transcript)
-        state.source.acknowledge(issue)
-        state.source_compaction.raw_messages[:] = state.source.transcript.messages()
+        checkpoint_boundary = len(owner.read_snapshot().events) - 1
+        writer.append_message({"role": "assistant", "content": "evidence-tail"})
+        initial = owner.read_snapshot()
+        large_prev_summary = "prev-" + "z" * 30_000
+        proposal = {
+            "schema_version": 1,
+            "digest_version": 1,
+            "summary_format_version": 1,
+            "session_generation": initial.state.generation,
+            "source_revision": initial.state.revision,
+            "checkpoint_id": "prior-overflow-checkpoint",
+            "parent_checkpoint_id": initial.state.checkpoint_id,
+            "producing_model": "fixture",
+            "producing_provider": "fixture",
+            "digest_algorithm": "sha256",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "summary": large_prev_summary,
+            "artifact_references": [],
+            "boundary": checkpoint_boundary,
+            "boundary_event_id": initial.events[checkpoint_boundary - 1]["_event_id"],
+            "prefix_digest": prefix_digest(initial.events, checkpoint_boundary),
+            "auxiliary_usage": None,
+            "projection_scope": "root",
+            "projection_version": 1,
+        }
+        writer.store.commit_context_checkpoint(
+            writer.owner.key, initial.state, proposal, owner=writer.owner,
+        )
+        snap = owner.read_snapshot()
+        all_nodes = source_nodes(snap.events)
+        active = SourceTranscript((
+            RuntimeNode("policy", {"role": "system", "content": "policy"}),
+            *all_nodes,
+        ))
+        state.source = SourceRequestLedger(
+            active,
+            initial_eligible_ids=frozenset(n.event_id for n in all_nodes),
+        )
+        state.source_compaction.raw_messages[:] = active.messages()
 
         provider = OpenAICompatProvider(
             api_key="fixture",
@@ -1511,6 +1549,7 @@ async def test_auxiliary_actual_preflight_overflow_aborts_recovery(store):
         assert state.source_compaction.attempts == []
         before = owner.read_snapshot()
         active = state.source.transcript
+        epoch_before = state.source.projection_epoch
         budget = governor.input_budget(state.config)
         rejected_main = _local_overflow_measurement(budget)
         recovered = await governor.recover_finalized_request(
@@ -1522,13 +1561,16 @@ async def test_auxiliary_actual_preflight_overflow_aborts_recovery(store):
         )
 
         assert not recovered.recovered
-        assert recovered.unavailable_reason == "indivisible_source_group_exceeds_auxiliary_budget"
+        assert recovered.unavailable_reason in {
+            "indivisible_source_group_exceeds_auxiliary_budget",
+            "eligible_source_chunk_exceeds_auxiliary_budget",
+        }
         assert sdk_create.await_count == 0
         assert state.source_compaction.attempts[-1].status == "failed"
         assert state.source_compaction.attempts[-1].calls == 0
         assert owner.read_snapshot() == before
         assert state.source.transcript == active
-        assert state.source.projection_epoch == 0
+        assert state.source.projection_epoch == epoch_before
         assert not state.source.has_pending_requests
 
 

@@ -1090,6 +1090,11 @@ class LLMProvider(ABC):
         """Whether this route can prepare and dispatch a same-route source summary."""
         return False
 
+    @property
+    def supports_prefix_summary(self) -> bool:
+        """Whether this route may reuse historical conversation prefixes for Mode 1 summaries."""
+        return self.supports_source_summary
+
     def validate_finalized_request(
         self,
         body: dict[str, Any],

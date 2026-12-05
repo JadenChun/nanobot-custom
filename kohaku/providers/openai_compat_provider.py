@@ -758,6 +758,11 @@ class OpenAICompatProvider(LLMProvider):
         )
 
     @property
+    def supports_prefix_summary(self) -> bool:
+        """Enable Mode 1 historical-prefix reuse across all OpenAI-compatible routes."""
+        return True
+
+    @property
     def supports_usage_anchor(self) -> bool:
         """Whether this route may anchor estimates to reported prompt usage."""
         policy = self._resolved_policy()
