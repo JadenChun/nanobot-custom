@@ -394,7 +394,7 @@ async def test_settled_session_with_stale_lease_reconciles_under_workspace_full_
         "recovery_required": False,
     }
     header["revision"] += 1
-    backend.source._write(header, snap.events, skip_publication=True)
+    backend.source._write(header, snap.events)
 
     # Settled stale lease -> auto-reconciles when reconcile_stale=True.
     async with acquire_execution(
@@ -426,7 +426,7 @@ async def test_settled_session_with_stale_lease_reconciles_under_workspace_full_
         "recovery_required": False,
     }
     h2["revision"] += 1
-    backend.source._write(h2, snap2.events, skip_publication=True)
+    backend.source._write(h2, snap2.events)
     with pytest.raises(ExecutionOwnershipError):
         async with acquire_execution(backend, key, run_id="blocked", reconcile_stale=True) as blocked:
             blocked.validate_dispatch()

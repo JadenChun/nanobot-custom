@@ -81,6 +81,7 @@ from kohaku.providers.request_budget import (
     RequestPayloadBytesExceeded,
     TransportIdentity,
     TransportMeasurement,
+    is_soft_admissible_measurement,
     measure_finalized_request,
 )
 
@@ -1850,9 +1851,8 @@ class OpenAICompatProvider(LLMProvider):
         if not measurement.fits:
             limits = provider_context.request_limits if provider_context is not None else None
             if (
-                limits is not None
-                and limits.soft_token_admission
-                and (provider_context is None or provider_context.source_summary_mode is None)
+                (provider_context is None or provider_context.source_summary_mode is None)
+                and is_soft_admissible_measurement(measurement, limits)
             ):
                 return measurement
             raise FinalizedRequestBudgetExceeded(

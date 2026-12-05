@@ -26,8 +26,8 @@ async def test_large_seed_retains_the_hard_byte_budget_and_real_receipt(
         raise RuntimeError("deterministic offline encoding fallback")
 
     monkeypatch.setattr(helpers, "_get_token_encoding", unavailable)
-    content = "covered retrieval result content for engine restart " * 800
-    engine_config.agents.defaults.max_tool_result_chars = 48_000
+    content = "covered retrieval result content for engine restart " * (2400 if overflow else 800)
+    engine_config.agents.defaults.max_tool_result_chars = 140_000 if overflow else 48_000
     (engine_config.workspace_path / "file").write_text(content)
     provider = engine_fixtures.ScriptedProvider([
         LLMResponse(content=None, tool_calls=[ToolCallRequest(

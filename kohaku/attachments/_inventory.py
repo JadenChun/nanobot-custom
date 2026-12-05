@@ -557,7 +557,7 @@ def extract_canonical_source_references(
                 records = parse_pending_followup_records(metadata[SOURCE_PENDING_FOLLOWUPS_METADATA_KEY])
                 for record in records:
                     _extract_followup_media(record, references)
-            if "artifact_manifest" in metadata:
+            if "artifact_manifest" in metadata and metadata["artifact_manifest"] is not None:
                 manifest_val = metadata["artifact_manifest"]
                 if not isinstance(manifest_val, Mapping):
                     raise MediaRetentionError("invalid private artifact manifest")
@@ -618,6 +618,30 @@ def extract_canonical_source_references(
             _extract_best_effort_text_media(text, references, legacy_artifacts_only=False)
 
 
+def _extract_tool_event_result(
+    raw_result: object,
+    references: References,
+    *,
+    mode: Literal["publication", "gc"],
+) -> None:
+    if isinstance(raw_result, Mapping):
+        _extract_declared_media_tree(cast(object, raw_result), references)
+    elif isinstance(raw_result, str):
+        stripped = raw_result.strip()
+        if stripped.startswith("{"):
+            try:
+                decoded = unique_json(stripped)
+            except (ValueError, MediaRetentionError):
+                decoded = None
+            if isinstance(decoded, Mapping):
+                try:
+                    _extract_declared_media_tree(cast(object, decoded), references)
+                except MediaRetentionError:
+                    pass
+    if mode == "gc" and raw_result is not None:
+        _extract_content_text_fallback(cast(object, raw_result), references)
+
+
 def extract_webui_transcript_references(
     row: Mapping[str, object],
     *,
@@ -638,6 +662,13 @@ def extract_webui_transcript_references(
         for url in cast(list[object], row["media_urls"]):
             if isinstance(url, str):
                 _extract_signed_media_url(url, references, strict=True)
+            elif isinstance(url, Mapping):
+                umap = cast(Mapping[object, object], url)
+                signed_url = umap.get("url")
+                if isinstance(signed_url, str):
+                    _extract_signed_media_url(signed_url, references, strict=True)
+                if "path" in umap or "sha256" in umap:
+                    _extract_media_records(cast(object, [umap]), references, kind="media_urls", strict=True)
             else:
                 raise MediaRetentionError("invalid media path collection")
     if "display_message" in row and isinstance(row["display_message"], Mapping):
@@ -651,22 +682,15 @@ def extract_webui_transcript_references(
             _extract_media_records(dmsg["media_artifacts"], references, kind="media_artifacts", strict=True)
         if mode == "gc" and "content" in dmsg:
             _extract_content_text_fallback(dmsg.get("content"), references)
-    if "tool_events" in row and isinstance(row["tool_events"], list):
-        for te in cast(list[object], row["tool_events"]):
-            if isinstance(te, Mapping):
-                temap = cast(Mapping[str, object], te)
-                if "media_artifacts" in temap:
-                    _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
-                if mode == "gc" and "result" in temap:
-                    _extract_content_text_fallback(temap.get("result"), references)
-    if "toolEvents" in row and isinstance(row["toolEvents"], list):
-        for te in cast(list[object], row["toolEvents"]):
-            if isinstance(te, Mapping):
-                temap = cast(Mapping[str, object], te)
-                if "media_artifacts" in temap:
-                    _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
-                if mode == "gc" and "result" in temap:
-                    _extract_content_text_fallback(temap.get("result"), references)
+    for key in ("tool_events", "toolEvents"):
+        if key in row and isinstance(row[key], list):
+            for te in cast(list[object], row[key]):
+                if isinstance(te, Mapping):
+                    temap = cast(Mapping[str, object], te)
+                    if "media_artifacts" in temap:
+                        _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
+                    if "result" in temap:
+                        _extract_tool_event_result(temap.get("result"), references, mode=mode)
     if mode == "gc":
         for text_key in ("content", "text", "summary"):
             if text_key in row:
@@ -713,8 +737,8 @@ def extract_webui_thread_references(
                             _extract_media_records(
                                 temap["media_artifacts"], references, kind="media_artifacts", strict=True,
                             )
-                        if mode == "gc" and "result" in temap:
-                            _extract_content_text_fallback(temap.get("result"), references)
+                        if "result" in temap:
+                            _extract_tool_event_result(temap.get("result"), references, mode=mode)
             if mode == "gc" and "content" in mmap:
                 _extract_content_text_fallback(mmap.get("content"), references)
             elif has_pending_pins and isinstance(mmap.get("content"), str):
@@ -756,7 +780,7 @@ def _extract_declared_media_tree(value: object, references: References, *, depth
                 continue
             if name == "attachments":
                 _extract_media_records(item, references, kind="attachments", strict=True)
-            elif name == "media_artifacts":
+            elif name in {"media_artifacts", "artifacts"}:
                 _extract_media_records(item, references, kind="media_artifacts", strict=True)
             elif name == "media_publications":
                 _extract_media_records(item, references, kind="media_publications", strict=True)

@@ -1384,6 +1384,31 @@ class ContextGovernor:
         allow_soft_admission: bool = False,
     ) -> list[dict[str, Any]]:
         """Validate an exact model request without dropping any messages."""
+        fitted, _ = self._check_request_fits(
+            config,
+            messages,
+            tool_definitions=tool_definitions,
+            stream=stream,
+            tool_choice=tool_choice,
+            provider_context=provider_context,
+            projection_epoch=projection_epoch,
+            allow_soft_admission=allow_soft_admission,
+        )
+        return fitted
+
+    def _check_request_fits(
+        self,
+        config: ContextGovernanceConfig,
+        messages: list[dict[str, Any]],
+        *,
+        tool_definitions: list[dict[str, Any]] | None,
+        stream: bool = False,
+        tool_choice: str | dict[str, Any] | None = None,
+        provider_context: ProviderCallContext | None = None,
+        projection_epoch: int | None = None,
+        allow_soft_admission: bool = False,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Validate request fit and report whether borderline soft admission was used."""
         preview = self._prepared_budget_preview(
             config,
             messages,
@@ -1397,10 +1422,10 @@ class ContextGovernor:
             budget = measured.input_limit_tokens or 0
             estimated, source = measured.input_tokens, measured.source
             if measured.fits:
-                return messages
+                return messages, False
         else:
             if not config.context_window_tokens:
-                return messages
+                return messages, False
             budget = self.input_budget(config)
             anchor = provider_context.prompt_usage_anchor if provider_context is not None else None
             estimated, source = TokenMeter.estimate_anchored_tokens(
@@ -1413,7 +1438,7 @@ class ContextGovernor:
                 fallback=estimate_prompt_tokens_chain,
             )
         if budget > 0 and estimated <= budget:
-            return messages
+            return messages, False
         if allow_soft_admission and self._is_soft_admissible_estimate(
             config, estimated, budget, source,
         ):
@@ -1424,7 +1449,7 @@ class ContextGovernor:
                 budget,
                 source,
             )
-            return messages
+            return messages, True
         raise ContextWindowExceededError(
             session_key=config.session_key,
             estimated_tokens=estimated,
@@ -1748,7 +1773,7 @@ class ContextGovernor:
                 state.source_compaction is not None
                 and not force_source_compaction
             )
-            prepared = self.ensure_request_fits(
+            prepared, used_soft_admission = self._check_request_fits(
                 state.config,
                 deepcopy(messages),
                 tool_definitions=tool_definitions,
@@ -1795,7 +1820,7 @@ class ContextGovernor:
                 provider_context=final_context,
             )
             if (
-                allow_soft
+                used_soft_admission
                 and final_context.selected_route is None
                 and final_context.request_limits is not None
             ):

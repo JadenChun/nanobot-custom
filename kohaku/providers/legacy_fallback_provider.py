@@ -164,7 +164,7 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
                     transport_receipt=None,
                     continuation_metadata_present=False,
                 )
-        if response.finish_reason != 'error':
+        if slot > 0 and response.finish_reason != 'error':
             updates: dict[str, Any] = {'local_usage_receipt': None}
             if not response.response_provider:
                 updates['response_provider'] = self._candidates[slot].provider_name

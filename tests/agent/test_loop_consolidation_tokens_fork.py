@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from kohaku.agent.context_governance import ContextGovernor
+from kohaku.agent.context_governance import ContextGovernor, SourceCompactionUnavailableError
 from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.providers.base import LLMResponse
 from kohaku.session.execution_owner import acquire_execution
@@ -160,8 +160,8 @@ async def test_failed_pressure_does_not_publish_or_retry_in_background(store, fa
             LLMResponse(content="") if failure == "empty" else asyncio.CancelledError()
         )
         before, projection = owner.read_snapshot(), state.source.transcript
-        with pytest.raises(SourceValidationError if failure == "empty" else asyncio.CancelledError):
-            await prepare(state)
+        with pytest.raises(SourceCompactionUnavailableError if failure == "empty" else asyncio.CancelledError):
+            await prepare(state, force=True)
         assert len(state.config.provider.calls) == 1
         assert owner.read_snapshot() == before
         assert state.source.transcript == projection

@@ -1281,3 +1281,26 @@ def validate_finalized_request(
         )
         raise FinalizedRequestBudgetExceeded(measurement, reason=reason)
     return measurement
+
+
+_SOFT_ADMISSION_UNCERTAIN_SOURCES = (
+    "tiktoken_compatibility",
+    "heuristic",
+    "strict_cl100k_calibrated",
+    "canonical_json_utf8_bytes",
+    "estimated_compat_unavailable_utf8_byte_ceiling",
+    "tiktoken",
+)
+
+
+def is_soft_admissible_measurement(
+    measurement: TransportMeasurement,
+    limits: ProviderRequestLimits | None,
+) -> bool:
+    """Permit borderline uncertain token overages while still blocking real excess."""
+    if limits is None or not limits.soft_token_admission:
+        return False
+    if not measurement.source.startswith(_SOFT_ADMISSION_UNCERTAIN_SOURCES):
+        return False
+    window = limits.model_context_window_tokens or limits.total_tokens
+    return window > 0 and measurement.input_tokens <= int(window * 1.15)

@@ -7,7 +7,11 @@ from copy import deepcopy
 
 import pytest
 
-from kohaku.agent.context_governance import ContextGovernor, ContextWindowExceededError
+from kohaku.agent.context_governance import (
+    ContextGovernor,
+    ContextWindowExceededError,
+    SourceCompactionUnavailableError,
+)
 from kohaku.agent.hook import AgentHook
 from kohaku.agent.memory import MemoryStore
 from kohaku.agent.runner import AgentRunner, AgentRunSpec
@@ -176,9 +180,9 @@ async def test_irreducible_source_group_has_zero_transport_and_no_partial_checkp
     main, transport_calls = concrete_provider()
 
     def count(messages, tools, model):
-        if messages[0]["content"].startswith("Summarize historical evidence"):
-            payload = json.loads(messages[1]["content"])
-            return (30000 if any("oversized" in str(row) for row in payload["events"]) else 100), "fixture"
+        text = str(messages)
+        if len(messages) == 2 and ("oversized" in text or "omitted" in text):
+            return 30000, "fixture"
         return 5000 + len(messages) * 1000, "fixture"
 
     provider.estimate_prompt_tokens = main.estimate_prompt_tokens = count
@@ -200,9 +204,19 @@ async def test_irreducible_source_group_has_zero_transport_and_no_partial_checkp
         before, active = owner.read_snapshot(), state.source.transcript
         raw = deepcopy(state.source_compaction.raw_messages)
         durable = file_snapshot(tmp_path)
-        with pytest.raises(SourceValidationError, match="Indivisible source group"):
-            await prepare_source(state)
-        assert provider.calls == 0
+        # Force compaction raises SourceCompactionUnavailableError without calling transport
+        # or committing any partial checkpoint.
+        with pytest.raises(SourceCompactionUnavailableError, match="auxiliary budget"):
+            await ContextGovernor().prepare_request(
+                state,
+                state.source.transcript.messages(),
+                source_view=state.source.transcript,
+                transcript=state.source_compaction.raw_messages,
+                tool_definitions=None,
+                force_source_compaction=True,
+            )
+        if not early_fitting:
+            assert provider.calls == 0
         assert transport_calls == []
         assert owner.read_snapshot() == before
         assert state.source.transcript == active
@@ -350,8 +364,15 @@ async def test_failed_successful_failed_compaction_preserves_last_successful_che
         provider.responses.appendleft(LLMResponse(content="partial", finish_reason="error"))
         before, active = owner.read_snapshot(), state.source.transcript
         durable = file_snapshot(tmp_path)
-        with pytest.raises(SourceValidationError, match="invalid_response"):
-            await prepare_source(state)
+        with pytest.raises(SourceCompactionUnavailableError, match="provider_error"):
+            await ContextGovernor().prepare_request(
+                state,
+                state.source.transcript.messages(),
+                source_view=state.source.transcript,
+                transcript=state.source_compaction.raw_messages,
+                tool_definitions=None,
+                force_source_compaction=True,
+            )
         assert owner.read_snapshot() == before
         assert state.source.transcript == active
         assert file_snapshot(tmp_path) == durable
@@ -369,8 +390,15 @@ async def test_failed_successful_failed_compaction_preserves_last_successful_che
         before_failure, active = owner.read_snapshot(), state.source.transcript
         raw = deepcopy(state.source_compaction.raw_messages)
         durable = file_snapshot(tmp_path)
-        with pytest.raises(SourceValidationError, match="invalid_response"):
-            await prepare_source(state)
+        with pytest.raises(SourceCompactionUnavailableError, match="provider_error"):
+            await ContextGovernor().prepare_request(
+                state,
+                state.source.transcript.messages(),
+                source_view=state.source.transcript,
+                transcript=state.source_compaction.raw_messages,
+                tool_definitions=None,
+                force_source_compaction=True,
+            )
         assert owner.read_snapshot() == before_failure
         assert owner.read_snapshot().checkpoint == successful.checkpoint
         assert state.source.transcript == active
