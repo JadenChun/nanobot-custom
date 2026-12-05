@@ -40,7 +40,7 @@ const InspectorPresenceContext = createContext(true);
 
 type InspectorPhase = "open" | "exiting" | "closed";
 
-export type InspectorTabId = "subagents" | "file" | "assets";
+export type InspectorTabId = "session" | "subagents" | "file" | "assets";
 
 export interface InspectorTab {
   id: InspectorTabId;

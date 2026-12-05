@@ -24,6 +24,7 @@ import type {
   InboundEvent,
   SettingsPayload,
   StopExpectation,
+  UIFileEdit,
   UIMessage,
   WorkspacePermissionProjection,
   WorkspaceScopePayload,
@@ -8331,6 +8332,16 @@ describe("ThreadShell", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: "Session details" })).toHaveFocus());
       expect(parentRead).toHaveBeenCalledTimes(initialParentReads);
       expect(inventoryRead).toHaveBeenCalledTimes(1);
+
+      const card = await screen.findByTestId("session-summary-card");
+      fireEvent.click(within(card).getByRole("button", { name: "View all subagents" }));
+      const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
+      expect(panel.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+      if (inline) {
+        expect(panel.getByRole("button", { name: "Open history for Check the earlier release" })).toBeVisible();
+      }
+      fireEvent.click(panel.getByRole("button", { name: `Open history for ${task}` }));
+      expect(await panel.findByText("The child findings.")).toBeVisible();
     } finally {
       resizeObserver.restore();
     }
@@ -8434,6 +8445,142 @@ describe("ThreadShell", () => {
       resize(1_400);
       expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "false");
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  it("keeps Session activity visible through a run and its saved-history refresh", async () => {
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    const chatId = "activity-refresh";
+    const key = `websocket:${chatId}`;
+    const turnId = "edit-turn";
+    const task = "Check the initial edit";
+    const oldEdit: UIFileEdit = {
+      call_id: "edit-a", tool: "edit_file", path: "src/a.py", added: 3, deleted: 1, status: "done",
+    };
+    const newEdit: UIFileEdit = {
+      call_id: "edit-b", tool: "edit_file", path: "src/b.py", added: 4, deleted: 2, status: "done",
+    };
+    const fileTrace = (edit: UIFileEdit, createdAt: number): UIMessage => ({
+      id: edit.call_id,
+      role: "tool",
+      kind: "trace",
+      content: "",
+      createdAt,
+      fileEdits: [edit],
+    });
+    const anchor = delegatedChildRow(key, "initial-review", task);
+    const child = { ...anchor.delegatedChild, history_kind: "summary" };
+    let save = 0;
+    const inventory = () => httpJson({ parentSessionKey: key, children: [child] });
+    let resolveChildren: ((response: ReturnType<typeof inventory>) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`${encodeURIComponent(key)}/webui-thread`)) {
+        const page = transcriptFromSimpleMessages([
+          { role: "assistant", content: "Initial answer" },
+          { role: "user", content: "Update the second file", turnId },
+          ...(save > 0 ? [{ role: "assistant" as const, content: "Saved answer", turnId }] : []),
+        ]);
+        return httpJson({
+          ...page,
+          page: { has_more_before: true, before_cursor: "earlier-edits" },
+          messages: [
+            fileTrace(oldEdit, 900), anchor, ...page.messages.slice(0, 2),
+            ...(save === 2 ? [fileTrace(newEdit, 1001)] : []),
+            ...page.messages.slice(2),
+          ],
+        });
+      }
+      if (url.includes(`${encodeURIComponent(key)}/delegated-children`)) {
+        if (save === 1) return new Promise<ReturnType<typeof inventory>>((resolve) => { resolveChildren = resolve; });
+        return inventory();
+      }
+      if (url.includes("websocket%3Aactivity-empty/webui-thread")) {
+        return httpJson(transcriptFromSimpleMessages([{ role: "assistant", content: "Other chat" }]));
+      }
+      if (url.includes("/file-preview?") && url.includes("probe=1")) return httpJson({ available: true });
+      if (url.includes("/file-preview?")) return httpJson({
+        path: "/repo/src/b.py", display_path: "src/b.py", project_path: "/repo",
+        language: "python", content: "second_file = True\n", size: 19, truncated: false,
+      });
+      if (url.includes("/automations")) return httpJson({ jobs: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    try {
+      const open = (id: string) => wrap(client, (
+        <ThreadShell session={session(id)} title={id} onToggleSidebar={() => {}} />
+      ));
+      const { container, rerender } = render(open(chatId));
+      await screen.findByText(replyText("Initial answer"));
+      const shell = container.querySelector("section") as HTMLElement;
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell))!;
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: 1500 });
+      act(() => observer.callback([], observer as unknown as ResizeObserver));
+      const card = await screen.findByRole("region", { name: "Session" });
+      const overview = within(card);
+      const initial = overview.getByRole("button", { name: "Files changed (1)" });
+      expect(initial).toHaveTextContent("+3");
+      expect(initial).toHaveTextContent("-1");
+      expect(await overview.findByRole("button", { name: `Open history for ${task}` })).toBeVisible();
+
+      act(() => {
+        client._emitChat(chatId, { event: "goal_status", chat_id: chatId, status: "running", started_at: 2, turn_id: turnId });
+        client._emitChat(chatId, { event: "file_edit", chat_id: chatId, turn_id: turnId, edits: [newEdit] });
+      });
+      const expectCurrentOverview = () => {
+        expect(screen.getByRole("region", { name: "Session" })).toBe(card);
+        const totals = overview.getByRole("button", { name: "Files changed (2)" });
+        expect(totals).toHaveTextContent("+7");
+        expect(totals).toHaveTextContent("-3");
+        expect(overview.getByRole("button", { name: `Open history for ${task}` })).toBeVisible();
+      };
+      expectCurrentOverview();
+
+      save = 1;
+      act(() => {
+        client._emitChat(chatId, { event: "turn_end", chat_id: chatId, turn_id: turnId });
+        client._emitSessionUpdate(chatId, "thread");
+      });
+      await screen.findByText(replyText("Saved answer"));
+      expectCurrentOverview();
+      fireEvent.click(overview.getByRole("button", { name: "Files changed (2)" }));
+
+      const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
+      expect(panel.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+      const expectFiles = () => {
+        expect(panel.getByText("From loaded history only")).toBeVisible();
+        expect(panel.getAllByRole("button", { name: /^Open src\// }).map((row) => row.getAttribute("aria-label")))
+          .toEqual(["Open src/b.py", "Open src/a.py"]);
+      };
+      expectFiles();
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Session" })).not.toBeInTheDocument());
+      fireEvent.click(panel.getByRole("button", { name: "Subagents" }));
+      expect(panel.getByRole("button", { name: `Open history for ${task}` })).toBeVisible();
+      fireEvent.click(panel.getByRole("button", { name: "Changes" }));
+      expectFiles();
+
+      fireEvent.click(panel.getByRole("button", { name: "Open src/b.py" }));
+      await waitFor(() => expect(panel.getByTestId("file-preview-panel")).toHaveTextContent("second_file = True"));
+      fireEvent.click(panel.getByRole("button", { name: "Close file preview" }));
+      expectFiles();
+      await act(async () => resolveChildren?.(inventory()));
+
+      save = 2;
+      await act(async () => client._emitSessionUpdate(chatId, "thread"));
+      expectFiles();
+      expect(panel.getByRole("region", { name: "Files changed (2)" })).toHaveTextContent("+7");
+      expect(panel.getByRole("region", { name: "Files changed (2)" })).toHaveTextContent("-3");
+
+      rerender(open("activity-empty"));
+      await screen.findByText(replyText("Other chat"));
+      const newOverview = within(await screen.findByRole("region", { name: "Session" }));
+      expect(newOverview.getByTestId("session-summary-empty")).toBeVisible();
+      expect(newOverview.queryByRole("button", { name: /^Files changed/ })).not.toBeInTheDocument();
+      expect(newOverview.queryByRole("button", { name: /^Open history for/ })).not.toBeInTheDocument();
     } finally {
       resizeObserver.restore();
     }

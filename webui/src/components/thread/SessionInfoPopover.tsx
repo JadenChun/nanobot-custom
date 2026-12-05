@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   CalendarClock,
   ChevronRight,
@@ -15,6 +16,7 @@ import { splitFilePath } from "@/components/FileReferenceChip";
 import { DiffPair } from "@/components/thread/activity/DiffPair";
 import type { SessionFileChangeSummary } from "@/components/thread/session-file-changes";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
+import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -140,12 +142,11 @@ export interface SessionSummaryCardProps {
   startedAt?: string | null;
   /** Files edited in the loaded transcript, most recent first. */
   fileChanges?: SessionFileChangeSummary;
-  /** True when older history is not loaded, so derived lists may be incomplete. */
   historyPartial?: boolean;
-  onOpenFile?: (path: string) => void;
+  onOpenActivity: (view: SessionActivityView) => void;
 }
 
-const FILE_PREVIEW_LIMIT = 6;
+export type SessionActivityView = "changes" | "subagents";
 
 export function SessionSummaryCard({
   sessionKey,
@@ -158,7 +159,7 @@ export function SessionSummaryCard({
   startedAt,
   fileChanges,
   historyPartial = false,
-  onOpenFile,
+  onOpenActivity,
 }: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
@@ -215,15 +216,28 @@ export function SessionSummaryCard({
 
       <div className="h-px bg-border/45" />
 
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-3">
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-2.5">
         {files.length && fileChanges ? (
-          <FileChangesSection
-            summary={fileChanges}
-            partial={historyPartial}
-            onOpenFile={onOpenFile}
-          />
+          <button
+            type="button"
+            aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
+            title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
+            onClick={() => onOpenActivity("changes")}
+            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
+              {t("thread.sessionInfo.filesChangedCount", { count: files.length })}
+            </span>
+            <span className="shrink-0 text-[11px]">
+              <DiffPair added={fileChanges.added} deleted={fileChanges.deleted} />
+            </span>
+            <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+          </button>
         ) : null}
-        {hasSubagents && subagents ? <SubagentList {...subagents} /> : null}
+        {hasSubagents && subagents ? (
+          <SubagentList {...subagents} onViewAll={() => onOpenActivity("subagents")} />
+        ) : null}
         {showAutomations ? (
           <section
             aria-label={t("thread.sessionInfo.automations")}
@@ -280,6 +294,89 @@ function SectionHeading({
   );
 }
 
+export function SessionActivityPanel({
+  view,
+  fileChanges,
+  historyPartial,
+  subagents,
+  visible,
+  modal,
+  onViewChange,
+  onOpenFile,
+  onClose,
+}: {
+  view: SessionActivityView;
+  fileChanges?: SessionFileChangeSummary;
+  historyPartial: boolean;
+  subagents: SessionSubagents;
+  visible: boolean;
+  modal: boolean;
+  onViewChange: (view: SessionActivityView) => void;
+  onOpenFile: (path: string) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation("common");
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const hasChanges = !!fileChanges?.files.length;
+  const hasSubagents = !!subagents.entries.length;
+  const viewOptions = [
+    { id: "changes", label: t("thread.sessionInfo.changes"), available: hasChanges },
+    { id: "subagents", label: t("thread.sessionInfo.subagents"), available: hasSubagents },
+  ] as const;
+  const content = (
+    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+      {modal ? (
+        <div className="flex items-center justify-between border-b border-border/60 px-4 py-2">
+          <Dialog.Title className="text-sm font-medium">{t("thread.sessionInfo.title")}</Dialog.Title>
+          <Dialog.Description className="sr-only">{viewOptions.find(({ id }) => id === view)?.label}</Dialog.Description>
+          <Button
+            ref={closeButtonRef}
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label={t("thread.sessionInfo.closeActivity")}
+            onClick={onClose}
+          >
+            <X className="size-4" aria-hidden />
+          </Button>
+        </div>
+      ) : null}
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-2">
+        {viewOptions.filter(({ id, available }) => id === view || available).map(({ id, label }) => (
+          <Button
+            key={id}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-pressed={view === id}
+            className={cn("h-7 rounded-md px-2.5 text-xs text-muted-foreground", view === id && "bg-accent text-foreground")}
+            onClick={() => onViewChange(id)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto px-4 py-3">
+        {view === "changes" && hasChanges && fileChanges ? (
+          <FileChangesSection summary={fileChanges} partial={historyPartial} onOpenFile={onOpenFile} />
+        ) : view === "subagents" && hasSubagents ? (
+          <SubagentList {...subagents} />
+        ) : (
+          <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
+        )}
+      </div>
+    </div>
+  );
+  if (!modal) return content;
+  if (!visible) return null;
+  return (
+    <ThreadInspectorDialog focusRef={closeButtonRef} onClose={onClose}>
+      {content}
+    </ThreadInspectorDialog>
+  );
+}
+
 function FileChangesSection({
   summary,
   partial,
@@ -287,13 +384,10 @@ function FileChangesSection({
 }: {
   summary: SessionFileChangeSummary;
   partial: boolean;
-  onOpenFile?: (path: string) => void;
+  onOpenFile: (path: string) => void;
 }) {
   const { t } = useTranslation("common");
-  const [expanded, setExpanded] = useState(false);
   const { files } = summary;
-  const visible = expanded ? files : files.slice(0, FILE_PREVIEW_LIMIT);
-  const hidden = files.length - visible.length;
   return (
     <section
       aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
@@ -309,11 +403,14 @@ function FileChangesSection({
           </span>
         </span>
       </SectionHeading>
-      <ul className="space-y-1">
-        {visible.map((file) => {
+      {partial ? (
+        <p className="text-[11px] text-muted-foreground">{t("thread.sessionInfo.loadedHistoryOnly")}</p>
+      ) : null}
+      <ul className="divide-y divide-border/45">
+        {files.map((file) => {
           const { directory, name } = splitFilePath(file.path);
           const cleanDirectory = directory ? directory.replace(/\/$/, "") : "";
-          const openable = !!onOpenFile && !file.removed;
+          const openable = !file.removed;
           const body = (
             <div className="flex w-full min-w-0 flex-col gap-0.5">
               <div className="flex w-full min-w-0 items-center justify-between gap-2">
@@ -355,36 +452,18 @@ function FileChangesSection({
                 <button
                   type="button"
                   aria-label={t("thread.sessionInfo.openFile", { path: file.path })}
-                  onClick={() => onOpenFile?.(file.previewPath)}
-                  className="group flex w-full min-w-0 items-center rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  onClick={() => onOpenFile(file.previewPath)}
+                  className="group flex w-full min-w-0 items-center rounded-lg px-2 py-1 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   {body}
                 </button>
               ) : (
-                <div className="flex min-w-0 items-center px-2 py-1.5">{body}</div>
+                <div className="flex min-w-0 items-center px-2 py-1">{body}</div>
               )}
             </li>
           );
         })}
       </ul>
-      {hidden > 0 || expanded ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-6 px-1.5 text-[11.5px] text-muted-foreground"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded
-            ? t("thread.sessionInfo.showFewerFiles")
-            : t("thread.sessionInfo.showMoreFiles", { count: hidden })}
-        </Button>
-      ) : null}
-      {partial ? (
-        <p className="px-1.5 text-[11px] text-muted-foreground/70">
-          {t("thread.sessionInfo.loadedHistoryOnly")}
-        </p>
-      ) : null}
     </section>
   );
 }

@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SessionInfoPopover, SessionSummaryCard } from "@/components/thread/SessionInfoPopover";
+import { SessionActivityPanel, SessionInfoPopover, SessionSummaryCard } from "@/components/thread/SessionInfoPopover";
 import { setAppLanguage } from "@/i18n";
 import type { DelegatedChildPayload } from "@/lib/types";
 
@@ -56,7 +56,8 @@ describe("SessionInfoPopover", () => {
     };
     const onOpenHistory = vi.fn();
     render(
-      <SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active
+      <SessionActivityPanel view="subagents" historyPartial={false} visible modal={false}
+        onViewChange={vi.fn()} onOpenFile={vi.fn()} onClose={vi.fn()}
         subagents={{
           entries: [{ child: older, createdAt: 1000 }, { child: newer, createdAt: 2000 }],
           statusAvailable: true, onOpenHistory,
@@ -81,24 +82,31 @@ describe("SessionInfoPopover", () => {
     const openSecond = within(second).getByRole("button", { name: /Open history.*Review setup/ });
     await user.click(openSecond);
     expect(onOpenHistory).toHaveBeenCalledWith(older, openSecond);
-    expect(await screen.findByText("Morning check")).toBeInTheDocument();
   });
 
-  it("summarizes the session with changed files and opens them for preview", async () => {
+  it("summarizes changes and gives active and failed subagents priority", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(automationsResponse([])));
-    const onOpenFile = vi.fn();
-    const files = Array.from({ length: 8 }, (_, index) => ({
-      key: `/repo/src/file-${index}.ts`,
-      path: `src/file-${index}.ts`,
-      previewPath: `/repo/src/file-${index}.ts`,
-      added: index + 1,
-      deleted: 1,
-      edits: 1,
-      removed: false,
-      binary: false,
+    const onOpenActivity = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(automationsResponse([automationJob()])));
+    const files = Array.from({ length: 8 }, (_, index) => {
+      const path = `src/f${index + 1}.py`;
+      return {
+        key: `/repo/${path}`, path, previewPath: `/repo/${path}`,
+        added: index + 1, deleted: 1, edits: 1, removed: false, binary: false,
+      };
+    });
+    const entries = [
+      { label: "Newest successful task", state: "completed", createdAt: 4000 },
+      { label: "Running task", state: "running", createdAt: 3000 },
+      { label: "Failed task", state: "failed", createdAt: 2000 },
+      { label: "Older successful task", state: "completed", createdAt: 1000 },
+    ].map(({ label, state, createdAt }) => ({
+      createdAt,
+      child: {
+        child_id: label, child_session_key: `delegated:${createdAt}`,
+        profile: "worker", state, runtime_generation: 0, task_label: label,
+      },
     }));
-    files[1] = { ...files[1], removed: true };
     render(
       <SessionSummaryCard
         sessionKey="websocket:chat-1"
@@ -107,37 +115,36 @@ describe("SessionInfoPopover", () => {
         promptCount={12}
         startedAt={new Date(Date.now() - 2 * 3_600_000).toISOString()}
         fileChanges={{ files, added: 36, deleted: 8 }}
+        subagents={{ entries, statusAvailable: true, onOpenHistory: vi.fn() }}
         historyPartial
-        onOpenFile={onOpenFile}
+        onOpenActivity={onOpenActivity}
       />,
     );
 
     expect(screen.getByTestId("session-summary-meta")).toHaveTextContent("12 prompts · Started 2 hours ago");
-    const section = within(screen.getByRole("region", { name: "Files changed (8)" }));
-    expect(section.getByText("+36")).toBeInTheDocument();
-    expect(section.getAllByRole("listitem")).toHaveLength(6);
-    expect(section.getByText("From loaded history only")).toBeInTheDocument();
+    const summary = within(screen.getByRole("region", { name: "Session" }));
+    const changes = summary.getByRole("button", { name: "Files changed (8)" });
+    expect(changes).toHaveTextContent("+36");
+    expect(changes).toHaveTextContent("-8");
+    expect(summary.queryByRole("button", { name: /^Open src\// })).not.toBeInTheDocument();
 
-    await user.click(section.getByRole("button", { name: "Open src/file-0.ts" }));
-    expect(onOpenFile).toHaveBeenCalledWith("/repo/src/file-0.ts");
-    // Deleted files cannot be previewed.
-    expect(section.queryByRole("button", { name: "Open src/file-1.ts" })).not.toBeInTheDocument();
-    expect(section.getByText("Deleted")).toBeInTheDocument();
+    const subagents = within(summary.getByRole("region", { name: "Subagents (4)" }));
+    expect(subagents.getByText("1 active · 1 needs attention · 2 completed")).toBeInTheDocument();
+    const rows = subagents.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Running task");
+    expect(rows[1]).toHaveTextContent("Failed task");
 
-    await user.click(section.getByRole("button", { name: "Show 2 more" }));
-    expect(section.getAllByRole("listitem")).toHaveLength(8);
-    await user.click(section.getByRole("button", { name: "Show fewer" }));
-    expect(section.getAllByRole("listitem")).toHaveLength(6);
-
-    // No automations: the section stays out of the way entirely.
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    expect(screen.queryByRole("region", { name: "Automations" })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("session-summary-empty")).not.toBeInTheDocument();
+    await user.click(changes);
+    expect(onOpenActivity).toHaveBeenCalledWith("changes");
+    await user.click(subagents.getByRole("button", { name: "View all subagents" }));
+    expect(onOpenActivity).toHaveBeenCalledWith("subagents");
+    expect(await screen.findByText("Morning check")).toBeInTheDocument();
   });
 
   it("collapses to a single hint when the session has nothing to summarize", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(automationsResponse([])));
-    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active />);
+    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active onOpenActivity={vi.fn()} />);
 
     expect(await screen.findByTestId("session-summary-empty")).toHaveTextContent(
       "Edited files, subagents, and automations from this chat will show up here.",
@@ -148,7 +155,7 @@ describe("SessionInfoPopover", () => {
 
   it("keeps automations visible when loading them fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
-    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active />);
+    render(<SessionSummaryCard sessionKey="websocket:chat-1" token="tok" active onOpenActivity={vi.fn()} />);
 
     expect(await screen.findByText("Could not load automations.")).toBeInTheDocument();
     expect(screen.queryByTestId("session-summary-empty")).not.toBeInTheDocument();

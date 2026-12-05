@@ -22,6 +22,11 @@ export interface SessionFileChangeSummary {
   deleted: number;
 }
 
+interface RecordedFileEdit {
+  createdAt: number;
+  edit: Pick<UIFileEdit, "path" | "absolute_path" | "added" | "deleted" | "operation" | "binary">;
+}
+
 function editCallKey(edit: UIFileEdit): string {
   if (edit.call_id && edit.path) return `${edit.call_id}|${edit.tool}|${edit.path}`;
   if (edit.call_id) return `${edit.call_id}|${edit.tool}`;
@@ -34,23 +39,30 @@ function normalizePath(path: string): string {
 
 /**
  * Collapse every completed file edit in the loaded transcript into one row per
- * file, most recently edited first. Lifecycle events for the same tool call are
- * deduplicated so a start/end pair counts once.
+ * file, most recently edited first. Keep completed edits across an incomplete
+ * history refresh and count the live and saved copies of each call once.
  */
-export function summarizeSessionFileChanges(messages: readonly UIMessage[]): SessionFileChangeSummary {
-  const latestByCall = new Map<string, UIFileEdit>();
+export function summarizeSessionFileChanges(
+  messages: readonly UIMessage[],
+  retained?: ReadonlyMap<string, RecordedFileEdit>,
+): SessionFileChangeSummary & { records: ReadonlyMap<string, RecordedFileEdit> } {
+  const records = new Map(retained);
   for (const message of messages) {
     for (const edit of message.fileEdits ?? []) {
+      if (edit.status !== "done" || edit.pending || !edit.path) continue;
       const key = editCallKey(edit);
-      // Re-insert so iteration order follows the latest event for each call.
-      latestByCall.delete(key);
-      latestByCall.set(key, edit);
+      const { path, absolute_path, added, deleted, operation, binary } = edit;
+      records.delete(key);
+      records.set(key, {
+        createdAt: message.createdAt,
+        edit: { path, absolute_path, added, deleted, operation, binary },
+      });
     }
   }
 
   const byFile = new Map<string, SessionFileChange>();
-  for (const edit of latestByCall.values()) {
-    if (edit.status !== "done" || edit.pending || !edit.path) continue;
+  const ordered = [...records.values()].sort((a, b) => a.createdAt - b.createdAt);
+  for (const { edit } of ordered) {
     const previewPath = edit.absolute_path || edit.path;
     const key = normalizePath(previewPath);
     const binary = !!edit.binary;
@@ -75,5 +87,6 @@ export function summarizeSessionFileChanges(messages: readonly UIMessage[]): Ses
     files,
     added: files.reduce((sum, file) => sum + file.added, 0),
     deleted: files.reduce((sum, file) => sum + file.deleted, 0),
+    records,
   };
 }
