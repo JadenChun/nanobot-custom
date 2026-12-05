@@ -298,6 +298,7 @@ from kohaku.webui.metadata import (
     WEBUI_DISPLAY_ON_COMMIT_KEY,
     WEBUI_DISPLAY_SOURCE_KEY,
     WEBUI_REQUEST_INTENT_METADATA_KEY,
+    WEBUI_SYSTEM_COMMAND_TURN_PREFIX,
     WEBUI_TARGET_TURN_METADATA_KEY,
     WEBUI_TURN_METADATA_KEY,
 )
@@ -445,6 +446,7 @@ class _ActiveRootBinding:
     stream_id: str
     source_state: SourceState
     unique_run_id: bool
+    model_control: bool = False
 
 
 @dataclass
@@ -3117,7 +3119,7 @@ class AgentLoop:
             raise asyncio.CancelledError
 
     def _active_root_task_identity(self, key: str) -> tuple[asyncio.Task[Any], ...]:
-        """Return current root tasks and exact unsettled compact receipts."""
+        """Return root tasks and unsettled compact receipts that Stop can target."""
         current = asyncio.current_task()
         tasks = {
             task for task in self._active_tasks.get(key, set())
@@ -3133,6 +3135,10 @@ class AgentLoop:
         tasks.update(
             task for task, binding in self._active_root_bindings.items()
             if binding.session_key == key and not task.done()
+        )
+        tasks.difference_update(
+            task for task, binding in self._active_root_bindings.items()
+            if binding.model_control
         )
         return tuple(sorted(
             tasks,
@@ -6825,6 +6831,16 @@ class AgentLoop:
                 root_task = asyncio.current_task()
                 source_writer = context.source_writer
                 owner = context.execution_owner
+                turn_id_value = request.metadata.get(WEBUI_TURN_METADATA_KEY)
+                turn_id = turn_id_value if isinstance(turn_id_value, str) and turn_id_value else None
+                command = normalize_command_text(request.content).lower()
+                # The picker writes session metadata under the source owner.
+                # It must not publish a run or become a Stop or Steer target.
+                model_control = (
+                    options.inbound is not None and options.inbound.channel == "websocket"
+                    and turn_id is not None and turn_id.startswith(WEBUI_SYSTEM_COMMAND_TURN_PREFIX)
+                    and command.startswith("/model ")
+                )
                 unique_run_id = False
                 if generated_run_id and source_writer is not None and owner is not None:
                     try:
@@ -6855,6 +6871,7 @@ class AgentLoop:
                             stream_id=source_writer.stream_id,
                             source_state=source_state,
                             unique_run_id=unique_run_id,
+                            model_control=model_control,
                         )
                     except Exception:
                         # Execution remains compatible; typed Stop simply cannot
@@ -6870,8 +6887,6 @@ class AgentLoop:
                     transient_session = self.sessions.get_cached(key)
                     if transient_session is not None and not transient_session.policy.persist:
                         source_incarnation = transient_session.incarnation
-                turn_id_value = request.metadata.get(WEBUI_TURN_METADATA_KEY)
-                turn_id = turn_id_value if isinstance(turn_id_value, str) and turn_id_value else None
                 source_metadata: object = (
                     owner.read_snapshot().header["metadata"]
                     if owner is not None
@@ -6887,8 +6902,8 @@ class AgentLoop:
                 task = cast(asyncio.Task[object] | None, root_task)
                 steerable = (
                     options.admission_scope is not None and turn_id is not None
-                    and source_incarnation is not None
-                    and normalize_command_text(request.content).lower().split(maxsplit=1)[:1] != ["/compact"]
+                    and source_incarnation is not None and not model_control
+                    and command.split(maxsplit=1)[:1] != ["/compact"]
                 )
                 admit_steer = partial(self._admit_run_steer, key, run_id) if steerable else None
                 adapter = (

@@ -266,7 +266,9 @@ const TURN_REJECTION_DETAILS = new Set([
   "workspace_scope_rejected",
 ]);
 
-export function isSystemCommandTurnId(value: string | null | undefined): value is string {
+export function isSystemCommandTurnId(
+  value: string | null | undefined,
+): value is `${typeof SYSTEM_COMMAND_TURN_PREFIX}${string}` {
   return typeof value === "string" && value.startsWith(SYSTEM_COMMAND_TURN_PREFIX);
 }
 
@@ -2170,6 +2172,18 @@ export class KohakuClient {
     const turnId = "turn_id" in parsed && typeof parsed.turn_id === "string"
       ? parsed.turn_id
       : null;
+    // An acknowledgement for a control command cannot update run ownership.
+    if (isSystemCommandTurnId(turnId)) {
+      if (parsed.event === "error") {
+        this.rejectSystemCommand(
+          turnId,
+          [parsed.detail, parsed.reason].filter(Boolean).join(":") || "server error",
+        );
+      } else if (parsed.event === "message" || parsed.event === "turn_end") {
+        this.resolveSystemCommand(turnId);
+      }
+      return;
+    }
     const correlatedChatId = (parsed as { chat_id?: string }).chat_id;
     let admission: LocalInputAdmission | undefined;
     const completedTurnEvent = correlatedChatId !== undefined
@@ -2203,9 +2217,7 @@ export class KohakuClient {
       if (!completedTurnEvent && !retiredActiveTurn && !supersededAttempt) {
         this.recordCanonicalTurnOwnership(parsed);
       }
-      if (!isSystemCommandTurnId(turnId)) {
-        this.dispatch(parsed.chat_id, parsed, admission);
-      }
+      this.dispatch(parsed.chat_id, parsed, admission);
       return;
     }
     // Output proof is useful only while the live activity still accepts it.
@@ -2236,20 +2248,7 @@ export class KohakuClient {
       this.recordCanonicalTurnOwnership(parsed);
     }
     if (parsed.event === "message_accepted") {
-      if (!isSystemCommandTurnId(turnId)) {
-        this.dispatch(parsed.chat_id, parsed);
-      }
-      return;
-    }
-    if (isSystemCommandTurnId(turnId)) {
-      if (parsed.event === "error") {
-        this.rejectSystemCommand(
-          turnId,
-          [parsed.detail, parsed.reason].filter(Boolean).join(":") || "server error",
-        );
-      } else if (parsed.event === "message" || parsed.event === "turn_end") {
-        this.resolveSystemCommand(turnId);
-      }
+      this.dispatch(parsed.chat_id, parsed);
       return;
     }
 
