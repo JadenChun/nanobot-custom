@@ -294,7 +294,7 @@ export function ProviderModelsCatalog({
           ) : null}
         </>
       ) : null}
-      <SettingsGroup>
+      <div className="space-y-3">
         {groups.map(({ provider, result, matches }) => {
           const { name, label } = provider;
           const limit = rowLimits[name] ?? PAGE_SIZE;
@@ -304,7 +304,7 @@ export function ProviderModelsCatalog({
           const expanded = !collapsed.has(name);
           const groupId = `${listId}-${name}`;
           return (
-            <div key={name}>
+            <SettingsGroup key={name}>
               <div className="flex items-center gap-2 px-4 transition-colors hover:bg-muted/25 sm:gap-3 sm:px-5">
                 <h3 className="min-w-0 flex-1">
                   <button
@@ -347,7 +347,7 @@ export function ProviderModelsCatalog({
                   </Button>
                 ) : null}
               </div>
-              <div id={groupId} hidden={!expanded} className="divide-y divide-border/45 border-t border-border/45 bg-muted/15">
+              <div id={groupId} hidden={!expanded} className="divide-y divide-border/45 bg-muted/15">
                 {expanded && (result?.loading || message || (result?.payload?.status === "available" && !matches.length)) ? (
                   <p role="status" className="px-4 py-3 text-xs text-muted-foreground sm:pl-[3.25rem] sm:pr-5">
                     {result?.loading
@@ -401,17 +401,19 @@ export function ProviderModelsCatalog({
                   </div>
                 ) : null}
               </div>
-            </div>
+            </SettingsGroup>
           );
         })}
         {groups.length === 0 ? (
-          <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
-            {providers.length
-              ? t("settings.models.catalog.noMatches", { defaultValue: "No models match your search." })
-              : t("settings.models.catalog.noProviders", { defaultValue: "Configure a provider to see its models." })}
-          </p>
+          <SettingsGroup>
+            <p className="px-4 py-4 text-xs text-muted-foreground sm:px-5">
+              {providers.length
+                ? t("settings.models.catalog.noMatches", { defaultValue: "No models match your search." })
+                : t("settings.models.catalog.noProviders", { defaultValue: "Configure a provider to see its models." })}
+            </p>
+          </SettingsGroup>
         ) : null}
-      </SettingsGroup>
+      </div>
     </section>
   );
 }
