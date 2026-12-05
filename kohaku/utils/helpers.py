@@ -463,7 +463,7 @@ def count_text_tokens(text: str) -> int:
     try:
         return len(_encode_text(_get_token_encoding(), text))
     except Exception:
-        return max(1, (len(text.encode("utf-8")) + 3) // 4) if text else 0
+        return max(1, (len(text.encode("utf-8", errors="replace")) + 3) // 4) if text else 0
 
 
 def truncate_text_to_tokens(
@@ -873,7 +873,7 @@ def _estimate_prompt_tokens_with_source(
             else ""
         )
         payload = message_payload + tool_payload
-        estimated = max(1, (len(payload.encode("utf-8")) + 3) // 4) if payload else 0
+        estimated = max(1, (len(payload.encode("utf-8", errors="replace")) + 3) // 4) if payload else 0
         return estimated + per_message_overhead + media_tokens, "heuristic"
 
 
@@ -937,7 +937,7 @@ def estimate_message_tokens(message: dict[str, Any]) -> int:
         enc = _get_token_encoding()
         return max(4, len(_encode_text(enc, payload)) + 4 + media_tokens)
     except Exception:
-        return max(4, (len(payload.encode("utf-8")) + 3) // 4 + 4 + media_tokens)
+        return max(4, (len(payload.encode("utf-8", errors="replace")) + 3) // 4 + 4 + media_tokens)
 
 
 def estimate_prompt_tokens_chain(

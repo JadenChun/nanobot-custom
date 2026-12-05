@@ -266,6 +266,7 @@ class SourceTurnWriter:
             )
         except BaseException:
             self._writes.failed = True
+            self._writes.storage_failed = True
             raise
         self._writes.snapshot = committed_snapshot
         if not any(item.get("_event_id") == committed_event.get("_event_id")
@@ -524,31 +525,39 @@ class SourceTurnWriter:
             return
         # Allow deterministic interruption settlement even if an in-process turn
         # hook halted the runner before settlement ran, provided storage is intact.
-        self._writes.failed = False
+        prior_failed = self._writes.failed
         default_msg = (
             "Tool execution was cancelled."
             if outcome_status == "cancelled"
             else "Tool execution was interrupted before completion."
         )
         content = message if message is not None else default_msg
-        for ordinal, (tool_call_id, name) in enumerate(self._active_tool_batch):
-            if ordinal in self._active_batch_completed:
-                continue
-            if (
-                ordinal in self._active_batch_dispatched
-                and ordinal not in self._active_batch_safe_to_settle
-            ):
-                self.owner.recovery_required = True
-                continue
-            await callback(KnownToolResult(
-                ordinal=ordinal,
-                tool_call_id=tool_call_id,
-                name=name,
-                raw_result=content,
-                result=content,
-                event={"status": outcome_status},
-                dispatched=ordinal in self._active_batch_dispatched,
-            ))
+        unresolved_dispatched = False
+        self._writes.failed = False
+        try:
+            for ordinal, (tool_call_id, name) in enumerate(self._active_tool_batch):
+                if ordinal in self._active_batch_completed:
+                    continue
+                if (
+                    ordinal in self._active_batch_dispatched
+                    and ordinal not in self._active_batch_safe_to_settle
+                ):
+                    unresolved_dispatched = True
+                    continue
+                await callback(KnownToolResult(
+                    ordinal=ordinal,
+                    tool_call_id=tool_call_id,
+                    name=name,
+                    raw_result=content,
+                    result=content,
+                    event={"status": outcome_status},
+                    dispatched=ordinal in self._active_batch_dispatched,
+                ))
+        finally:
+            if prior_failed:
+                self._writes.failed = True
+        if unresolved_dispatched:
+            self.owner.recovery_required = True
 
     async def settle_cancelled_tool_results(self) -> None:
         """Append deterministic results for known open calls after explicit Stop."""

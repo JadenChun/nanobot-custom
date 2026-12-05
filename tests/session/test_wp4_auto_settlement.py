@@ -430,3 +430,177 @@ async def test_settled_session_with_stale_lease_reconciles_under_workspace_full_
     with pytest.raises(ExecutionOwnershipError):
         async with acquire_execution(backend, key, run_id="blocked", reconcile_stale=True) as blocked:
             blocked.validate_dispatch()
+
+
+async def test_concurrent_batch_hook_cancellation_propagates_and_error_does_not_double_flush(
+    tmp_path: Path,
+) -> None:
+    class _FastReadTool(Tool):
+        def __init__(self, tool_name: str) -> None:
+            self._name = tool_name
+
+        @property
+        def read_only(self) -> bool:
+            return True
+
+        @property
+        def name(self) -> str:
+            return self._name
+
+        @property
+        def description(self) -> str:
+            return self._name
+
+        @property
+        def parameters(self) -> dict[str, Any]:
+            return {"type": "object", "properties": {}}
+
+        async def execute(self, **kwargs: Any) -> str:
+            return f"ok-{self._name}"
+
+    class _HookRaisesOnFirst(AgentHook):
+        def __init__(self, exc: BaseException) -> None:
+            self._exc = exc
+            self.calls = 0
+
+        async def after_execute_tool(
+            self, context: Any, tool_call: Any, tool: Any, params: Any, result: Any,
+        ) -> None:
+            self.calls += 1
+            if self.calls == 1:
+                raise self._exc
+
+    registry = ToolRegistry()
+    registry.register(_FastReadTool("r0"))
+    registry.register(_FastReadTool("r1"))
+    registry.register(_FastReadTool("r2"))
+
+    # 1. RuntimeError on ordinal 0 flushes ordinals 1 and 2 exactly once (no double flush).
+    flushed: list[str] = []
+
+    async def record_cb(rec: KnownToolResult) -> None:
+        flushed.append(rec.tool_call_id)
+
+    ctx = TurnContext(session_key="telegram:no-double-flush")
+    with pytest.raises(RuntimeError, match="boom"):
+        await execute_tool_calls(
+            tools=registry,
+            tool_calls=[
+                ToolCallRequest(id="c0", name="r0", arguments={}),
+                ToolCallRequest(id="c1", name="r1", arguments={}),
+                ToolCallRequest(id="c2", name="r2", arguments={}),
+            ],
+            concurrent=True,
+            external_lookup_counts={},
+            workspace_violation_counts={},
+            hook=_HookRaisesOnFirst(RuntimeError("boom")),
+            context=ctx,
+            turn_context=ctx,
+            tool_result_callback=record_cb,
+        )
+    assert flushed == ["c0", "c1", "c2"]
+
+    # 2. CancelledError inside hook propagates cleanly instead of being swallowed.
+    with pytest.raises(asyncio.CancelledError):
+        await execute_tool_calls(
+            tools=registry,
+            tool_calls=[
+                ToolCallRequest(id="c0", name="r0", arguments={}),
+                ToolCallRequest(id="c1", name="r1", arguments={}),
+            ],
+            concurrent=True,
+            external_lookup_counts={},
+            workspace_violation_counts={},
+            hook=_HookRaisesOnFirst(asyncio.CancelledError("stop")),
+            context=ctx,
+            turn_context=ctx,
+            tool_result_callback=record_cb,
+        )
+
+
+async def test_settle_interrupted_tool_results_respects_storage_failure_and_ordinal_symmetry(
+    tmp_path: Path,
+) -> None:
+    backend, key = _store(tmp_path)
+    async with acquire_execution(backend, key, run_id="run-sym") as owner:
+        writer = SourceTurnWriter(backend.source, owner, run_id="run-sym")
+        writer.begin_tool_batch({
+            "role": "assistant",
+            "content": "running two tools",
+            "tool_calls": [
+                {"id": "c-mut", "type": "function", "function": {"name": "write_file", "arguments": "{}"}},
+                {"id": "c-ro", "type": "function", "function": {"name": "read_file", "arguments": "{}"}},
+            ],
+        })
+        writer.mark_tool_dispatched(0, safe_to_settle=False)
+        writer.mark_tool_dispatched(1, safe_to_settle=True)
+        # Simulate non-storage runner halt: settlement must still settle ordinal 1,
+        # raise recovery_required for ordinal 0, AND preserve writer.failed == True.
+        writer._writes.failed = True
+        await writer.settle_interrupted_tool_results(outcome_status="cancelled")
+        snap = owner.read_snapshot()
+        settled_tool_ids = [ev.get("tool_call_id") for ev in snap.events if ev.get("role") == "tool"]
+        assert settled_tool_ids == ["c-ro"]
+        assert owner.recovery_required is True
+        assert writer.failed is True
+
+
+async def test_unauthorized_workspace_full_reference_does_not_clear_recovery_fence(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import MagicMock
+    from kohaku.agent.loop import AgentLoop, WorkspaceScopeError
+    from kohaku.agent.turn import TurnRequest, TurnSource
+    from kohaku.security.desktop_permissions import WorkspaceFullAccessReference
+
+    backend, key = _store(tmp_path)
+    # Plant a stale execution_recovery_required fence on a settled session.
+    snap = backend.source.load_source_snapshot(key)
+    header = dict(snap.header)
+    header["metadata"] = dict(header["metadata"])
+    header["metadata"]["execution_recovery_required"] = True
+    header["revision"] += 1
+    backend.source._write(header, snap.events)
+
+    fake_sessions = MagicMock()
+    fake_sessions.has_managed_authority = False
+    fake_sessions.source_backend.return_value = backend
+    fake_sessions.desktop_permissions.authorizes_full.return_value = False
+    loop = AgentLoop.__new__(AgentLoop)
+    loop.sessions = fake_sessions
+    loop._source_root_binding_scope = lambda _k: _noop_ctx()
+
+    ref = WorkspaceFullAccessReference(
+        session_key=key,
+        source_binding={
+            "store_identity": snap.state.store_identity,
+            "incarnation": snap.state.incarnation,
+            "generation": snap.state.generation,
+        },
+        epoch=1,
+        _token=object(),
+    )
+    req = TurnRequest(
+        prompt="hello",
+        content="hello",
+        source=TurnSource.DIRECT,
+        session_key=key,
+    )
+    ctx = TurnContext(session_key=key, run_id="run-unauth", request=req)
+
+    with pytest.raises(WorkspaceScopeError) as exc_info:
+        async with loop._source_execution(
+            key,
+            ctx,
+            workspace_access_continuation=None,
+            workspace_full_reference=ref,
+        ):
+            pass
+    assert exc_info.value.status == 409
+    assert exc_info.value.message == "full_access_unavailable"
+    # Disk fence MUST still be present because authorization ran before reconcile_stale.
+    after = backend.source.load_source_snapshot(key)
+    assert after.header["metadata"].get("execution_recovery_required") is True
+
+
+from contextlib import nullcontext as _noop_ctx  # noqa: E402

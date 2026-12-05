@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from kohaku.attachments._media import MediaCustody, MediaRetentionError
+from kohaku.attachments._media import MediaCustody
 from kohaku.attachments.models import ATTACHMENT_SCHEMA_VERSION, AttachmentRecord, StagedAttachment
 from kohaku.utils.helpers import detect_image_mime, safe_filename
 from kohaku.utils.media_decode import FileSizeExceeded, mime_extension
@@ -221,11 +221,9 @@ class AttachmentStore:
         if not path.is_relative_to(self.media_root):
             return
         with self.custody.fence(create=True) as gate:
-            from kohaku.attachments._media import read_bytes
+            from kohaku.attachments._media import verify_regular_media_file
 
-            data = read_bytes(path)
-            if hashlib.sha256(data).hexdigest() != record.sha256:
-                raise MediaRetentionError("adopted media is missing or changed")
+            verify_regular_media_file(path, expected_sha256=record.sha256)
             self.custody.pin(gate, publication_id=record.id, path=path, sha256=record.sha256)
 
     @contextmanager
@@ -239,13 +237,24 @@ class AttachmentStore:
         from kohaku.attachments._media import verify_regular_media_file
 
         pending_dir = self.custody.state / "pending"
-        has_pending_pins = pending_dir.is_dir() and any(pending_dir.iterdir())
+        try:
+            has_pending_pins = (
+                not pending_dir.is_symlink()
+                and pending_dir.is_dir()
+                and any(pending_dir.iterdir())
+            )
+        except OSError:
+            has_pending_pins = False
         references = collect_publication_references(
             value,
             media_root=self.media_root,
             has_pending_pins=has_pending_pins,
         )
-        if not references.paths and not references.hashes and not references.publications:
+        if (
+            not references.paths
+            and not references.hashes
+            and not (has_pending_pins and references.candidate_paths)
+        ):
             yield
             return
         with self.custody.fence(create=True) as gate:
@@ -253,11 +262,12 @@ class AttachmentStore:
             pending = self.custody.records("pending")
             for path in references.paths:
                 verify_regular_media_file(path)
+            all_paths = references.paths | references.candidate_paths
             for row in pending:
                 if row["publication_id"] not in references.publications:
                     continue
                 path = Path(str(row["path"]))
-                if path not in references.paths and row["sha256"] not in references.hashes:
+                if path not in all_paths and row["sha256"] not in references.hashes:
                     continue
                 verify_regular_media_file(path, expected_sha256=str(row["sha256"]))
                 selected.append(str(row["token"]))

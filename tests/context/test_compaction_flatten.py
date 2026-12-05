@@ -366,3 +366,191 @@ async def test_cross_window_failover_500k_to_195k_oversized_tool_batch_succeeds_
         assert snap.checkpoint["prefix_digest"] == prefix_digest(snap.events, boundary)
         assert snap.checkpoint["schema_version"] in (1, 2)
         assert isinstance(SummaryDependencyProof, type)
+
+
+def test_clip_middle_scales_above_2017_and_artifact_handles_survive_user_only_and_omitted() -> None:
+    from kohaku.context.compaction_flatten import _clip_middle
+
+    long_text = "A" * 3000 + "MIDDLE" + "B" * 3000
+    clipped = _clip_middle(long_text, max_chars=4500)
+    assert len(clipped) > 3500
+    assert len(clipped) <= 4500
+
+    messages = [
+        {"role": "user", "content": "start " + "x" * 200},
+        {
+            "role": "tool",
+            "tool_call_id": "tc-art",
+            "name": "read_file",
+            "content": "See artifact:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa for full output. " + "y" * 2000,
+        },
+        {"role": "assistant", "content": "done " + "z" * 200},
+        {"role": "user", "content": "latest turn " + "w" * 200},
+    ]
+    # Tight budget pushes older exchange to USER_ONLY or OMITTED while keeping artifact handle.
+    flattened, level = flatten_source_evidence(messages, None, max_chars_budget=350)
+    assert level >= int(FlattenLevel.USER_ONLY)
+    assert "artifact:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in flattened
+
+
+def test_flatten_source_evidence_linear_time_on_150_exchanges() -> None:
+    import time
+
+    messages: list[dict[str, object]] = []
+    for i in range(150):
+        messages.append({"role": "user", "content": f"turn {i} " + "u" * 400})
+        messages.append({
+            "role": "assistant",
+            "content": f"reply {i} " + "a" * 400,
+            "tool_calls": [{
+                "id": f"tc-{i}",
+                "type": "function",
+                "function": {"name": "exec", "arguments": '{"command":"echo ' + "c" * 200 + '"}'},
+            }],
+        })
+        messages.append({
+            "role": "tool",
+            "tool_call_id": f"tc-{i}",
+            "name": "exec",
+            "content": "out " + "d" * 3000,
+        })
+    started = time.monotonic()
+    text, level = flatten_source_evidence(messages, None, max_chars_budget=25_000)
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.0, f"flatten_source_evidence took {elapsed:.2f}s (expected O(N) < 1.0s)"
+    assert level >= int(FlattenLevel.OUTPUTS_CLIPPED)
+    assert len(text) <= 25_500
+
+
+async def test_summarize_prepared_source_chunk_classifies_error_response_overflow_and_413() -> None:
+    from kohaku.agent.memory import Consolidator
+    from kohaku.providers.base import LLMProvider
+
+    class _ErrorResponseProvider(LLMProvider):
+        def __init__(self, response: LLMResponse) -> None:
+            super().__init__(provider_name="fixture")
+            self._response = response
+
+        def get_default_model(self) -> str:
+            return "fixture"
+
+        async def chat(self, messages, **_kwargs) -> LLMResponse:
+            return self._response
+
+    prepared = [{"role": "user", "content": "summarize"}]
+    overflow_runtime = LLMRuntime(
+        provider=_ErrorResponseProvider(
+            LLMResponse(
+                content="Your input exceeds the context window of this model.",
+                finish_reason="error",
+                error_status_code=400,
+            )
+        ),
+        model="fixture",
+        generation=GenerationSettings(max_tokens=256, temperature=0, reasoning_effort="none"),
+        context_window_tokens=16_384,
+    )
+    overflow_res = await Consolidator.summarize_prepared_source_chunk(
+        prepared,
+        runtime=overflow_runtime,
+        max_output_tokens=256,
+        retained_text_tokens=256,
+        request_deadline_monotonic=1e12,
+        stream_idle_timeout_seconds=30.0,
+    )
+    assert overflow_res.status == "input_overflow"
+    assert overflow_res.failure_reason == "backend_context_overflow"
+
+    payload_runtime = LLMRuntime(
+        provider=_ErrorResponseProvider(
+            LLMResponse(
+                content="Payload Too Large",
+                finish_reason="error",
+                error_status_code=413,
+            )
+        ),
+        model="fixture",
+        generation=GenerationSettings(max_tokens=256, temperature=0, reasoning_effort="none"),
+        context_window_tokens=16_384,
+    )
+    payload_res = await Consolidator.summarize_prepared_source_chunk(
+        prepared,
+        runtime=payload_runtime,
+        max_output_tokens=256,
+        retained_text_tokens=256,
+        request_deadline_monotonic=1e12,
+        stream_idle_timeout_seconds=30.0,
+    )
+    assert payload_res.status == "input_overflow"
+    assert payload_res.failure_reason == "payload_bytes"
+
+
+async def test_mode1_nudge_http_400_falls_back_to_mode2(store) -> None:  # noqa: F811
+    async with acquire_execution(store, "test:compact", run_id="run-nudge-400") as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id="run-nudge-400")
+        state: ModelRequestState = state_for(writer)
+        writer.append_message({"role": "user", "content": "old user question"})
+        writer.append_message({"role": "assistant", "content": "old answer " + "q" * 500})
+        writer.append_message({"role": "user", "content": "current instruction"})
+        nodes = source_nodes(owner.read_snapshot().events)
+        active = SourceTranscript((
+            RuntimeNode("policy", {"role": "system", "content": "System policy."}),
+            *nodes,
+        ))
+        state.source = SourceRequestLedger(active, initial_eligible_ids=frozenset(n.event_id for n in nodes[:-1]))
+        state.source_compaction.raw_messages[:] = active.messages()
+
+        provider = AnthropicProvider(api_key="test-key", default_model="claude-sonnet-4-5")
+        calls: list[dict[str, object]] = []
+
+        async def fake_stream(**kwargs):
+            calls.append(dict(kwargs))
+            if len(calls) == 1:
+                return LLMResponse(
+                    content=None,
+                    tool_calls=[ToolCallRequest(id="tc-1", name="read_file", arguments={"path": "x"})],
+                    finish_reason="tool_calls",
+                    usage=LLMUsage(input_tokens=100, output_tokens=10, total_tokens=110, reported_tokens=110),
+                )
+            if len(calls) == 2:
+                # Reject tool_choice="none" with HTTP 400 -> must fall back to Mode 2.
+                return LLMResponse(
+                    content="HTTP 400: tool_choice=none not supported",
+                    finish_reason="error",
+                    error_status_code=400,
+                )
+            return LLMResponse(
+                content="Recovered via Mode 2 after nudge 400.",
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=50, output_tokens=10, total_tokens=60, reported_tokens=60),
+            )
+
+        provider.chat_stream = fake_stream  # type: ignore[method-assign]
+        provider.chat_stream_once = fake_stream  # type: ignore[method-assign]
+        provider.chat_stream_with_context = fake_stream  # type: ignore[method-assign]
+        provider.estimate_prompt_tokens = lambda msgs, tools, model: (  # type: ignore[method-assign]
+            (18_000 if ("old answer" in str(msgs) and "current instruction" in str(msgs)) else 2_000),
+            "fixture-test",
+        )
+        runtime = LLMRuntime(
+            provider=provider,
+            model="claude-sonnet-4-5",
+            generation=GenerationSettings(max_tokens=1024, temperature=0, reasoning_effort="none"),
+            context_window_tokens=16_384,
+        )
+        state.config.provider = provider
+        state.config.model = "claude-sonnet-4-5"
+        state.config.context_window_tokens = 16_384
+        state.source_compaction.runtime = runtime
+
+        view, _ = await ContextGovernor().prepare_request(
+            state,
+            active.messages(),
+            tool_definitions=_tool_def(),
+            transcript=state.source_compaction.raw_messages,
+            source_view=active,
+            force_source_compaction=True,
+        )
+        assert len(calls) == 3
+        assert calls[2]["tools"] is None
+        assert any("Recovered via Mode 2 after nudge 400." in str(m.get("content") or "") for m in view)

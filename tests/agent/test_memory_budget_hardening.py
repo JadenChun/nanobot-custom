@@ -215,8 +215,7 @@ async def test_irreducible_source_group_has_zero_transport_and_no_partial_checkp
                 tool_definitions=None,
                 force_source_compaction=True,
             )
-        if not early_fitting:
-            assert provider.calls == 0
+        assert provider.calls == 0
         assert transport_calls == []
         assert owner.read_snapshot() == before
         assert state.source.transcript == active

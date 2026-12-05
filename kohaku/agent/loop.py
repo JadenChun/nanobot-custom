@@ -6162,6 +6162,7 @@ class AgentLoop:
         expected_source_state: SourceState | None = None,
         expected_source_token: str | None = None,
         reconcile_stale: bool = False,
+        validate_extra: Callable[[SourceSnapshot], None] | None = None,
     ) -> AsyncGenerator[ExecutionOwner]:
         """Classify only a provable stale continuation binding as a rejection."""
         from kohaku.session.manager import SessionWriteConflict
@@ -6179,6 +6180,8 @@ class AgentLoop:
                     "generation": state.generation,
                 }) != expected_source_token:
                     raise WorkspaceScopeError("source_changed", status=409)
+            if validate_extra is not None:
+                validate_extra(snapshot)
 
         owner_published = False
         try:
@@ -6411,6 +6414,66 @@ class AgentLoop:
             and request.source not in (TurnSource.CRON, TurnSource.HEARTBEAT)
             and request.content.strip().lower() == "/new"
         )
+        if workspace_full_reference is not None and delegated_full_root_key is not None:
+            if temporary_full:
+                if not self.sessions.desktop_permissions.is_current_full_reference(
+                    workspace_full_reference
+                ):
+                    raise WorkspaceScopeError("full_access_unavailable", status=409)
+            else:
+                root_backend = self.sessions.source_backend(delegated_full_root_key)
+                if root_backend is None:
+                    raise WorkspaceScopeError("full_access_unavailable", status=409)
+                root_state = root_backend.source.load_source_snapshot(
+                    delegated_full_root_key
+                ).state
+                root_binding: PermissionSourceBinding = {
+                    "store_identity": root_state.store_identity,
+                    "incarnation": root_state.incarnation,
+                    "generation": root_state.generation,
+                }
+                if not self.sessions.desktop_permissions.authorizes_full(
+                    workspace_full_reference,
+                    session_key=delegated_full_root_key,
+                    source_binding=root_binding,
+                ):
+                    raise WorkspaceScopeError("full_access_unavailable", status=409)
+
+        def _validate_full_access(snapshot: SourceSnapshot) -> None:
+            if workspace_full_reference is None or delegated_full_root_key is not None:
+                return
+            state = snapshot.state
+            source_binding: PermissionSourceBinding = {
+                "store_identity": state.store_identity,
+                "incarnation": state.incarnation,
+                "generation": state.generation,
+            }
+            from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
+
+            installation_id = (
+                context.request.metadata.get(WEBUI_INSTALLATION_METADATA_KEY)
+                if context.request is not None
+                else None
+            )
+            if (
+                not self.sessions.desktop_permissions.authorizes_full(
+                    workspace_full_reference,
+                    session_key=key,
+                    source_binding=source_binding,
+                    request_turn_id=current_turn_id,
+                )
+                or (
+                    isinstance(installation_id, str)
+                    and installation_id
+                    and not self.sessions.desktop_permissions.authorizes_remote_full(
+                        installation_id=installation_id,
+                        session_key=key,
+                        source_binding=source_binding,
+                    )
+                )
+            ):
+                raise WorkspaceScopeError("full_access_unavailable", status=409)
+
         async with self._source_root_binding_scope(key), self._acquire_source_execution_owner(
             backend,
             key,
@@ -6427,6 +6490,7 @@ class AgentLoop:
                 and not reset
                 and workspace_access_continuation is None
             ),
+            validate_extra=_validate_full_access if workspace_full_reference is not None else None,
         ) as owner:
             attempt = request.metadata.get(INPUT_ATTEMPT_METADATA_KEY) if request else None
             if type(attempt) is InputAttempt:
@@ -6443,62 +6507,6 @@ class AgentLoop:
             if owner.recovery_required and not reset:
                 raise _SourceSessionRecoveryRequiredError()
             if workspace_full_reference is not None:
-                if delegated_full_root_key is not None:
-                    if temporary_full:
-                        if not self.sessions.desktop_permissions.is_current_full_reference(
-                            workspace_full_reference
-                        ):
-                            raise WorkspaceScopeError("full_access_unavailable", status=409)
-                    else:
-                        root_backend = self.sessions.source_backend(delegated_full_root_key)
-                        if root_backend is None:
-                            raise WorkspaceScopeError("full_access_unavailable", status=409)
-                        root_state = root_backend.source.load_source_snapshot(
-                            delegated_full_root_key
-                        ).state
-                        root_binding: PermissionSourceBinding = {
-                            "store_identity": root_state.store_identity,
-                            "incarnation": root_state.incarnation,
-                            "generation": root_state.generation,
-                        }
-                        if not self.sessions.desktop_permissions.authorizes_full(
-                            workspace_full_reference,
-                            session_key=delegated_full_root_key,
-                            source_binding=root_binding,
-                        ):
-                            raise WorkspaceScopeError("full_access_unavailable", status=409)
-                else:
-                    state = owner.read_snapshot().state
-                    source_binding: PermissionSourceBinding = {
-                        "store_identity": state.store_identity,
-                        "incarnation": state.incarnation,
-                        "generation": state.generation,
-                    }
-                    from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
-
-                    installation_id = (
-                        context.request.metadata.get(WEBUI_INSTALLATION_METADATA_KEY)
-                        if context.request is not None
-                        else None
-                    )
-                    if (
-                        not self.sessions.desktop_permissions.authorizes_full(
-                            workspace_full_reference,
-                            session_key=key,
-                            source_binding=source_binding,
-                            request_turn_id=current_turn_id,
-                        )
-                        or (
-                            isinstance(installation_id, str)
-                            and installation_id
-                            and not self.sessions.desktop_permissions.authorizes_remote_full(
-                                installation_id=installation_id,
-                                session_key=key,
-                                source_binding=source_binding,
-                            )
-                        )
-                    ):
-                        raise WorkspaceScopeError("full_access_unavailable", status=409)
                 context.workspace_full_reference = workspace_full_reference
             context.execution_owner = owner
             source_writer = SourceTurnWriter(backend.source, owner, run_id=context.run_id)

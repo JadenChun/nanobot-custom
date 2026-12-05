@@ -318,13 +318,17 @@ async def execute_tool_calls(
                 for index, raw_item in enumerate(batch_raw):
                     try:
                         reconciliation_required |= await _flush_records(index)
-                    except BaseException as flush_exc:
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as flush_exc:
                         if first_exception is None:
                             first_exception = flush_exc
                         for remaining_index in range(index + 1, len(batch_raw)):
                             try:
                                 reconciliation_required |= await _flush_records(remaining_index)
-                            except BaseException:
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
                                 pass
                         break
                     if isinstance(raw_item, BaseException):
@@ -335,15 +339,19 @@ async def execute_tool_calls(
                         try:
                             for hook_cb in pending_hooks[index]:
                                 await hook_cb()
-                        except BaseException as hook_exc:
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as hook_exc:
                             if first_exception is None:
                                 first_exception = hook_exc
                             for remaining_index in range(index + 1, len(batch_raw)):
                                 try:
                                     reconciliation_required |= await _flush_records(remaining_index)
-                                except BaseException:
+                                except asyncio.CancelledError:
+                                    raise
+                                except Exception:
                                     pass
-                            continue
+                            break
                     outcome, event = raw_item
                     result_item: tuple[Any, dict[str, Any]] = (outcome, event)
                     if isinstance(outcome, ToolOutcome):

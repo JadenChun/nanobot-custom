@@ -17,9 +17,8 @@ from kohaku.utils.helpers import sanitize_surrogates
 from kohaku.utils.prompt_templates import render_template
 
 TRANSCRIPT_CLIP = 2_000
-_CLIP_HEAD = 1_000
-_CLIP_TAIL = 1_000
 _USER_CLIP = 4_000
+_MAX_HANDLE_APPENDIX_CHARS = 512
 SHRINK_STEPS: tuple[float, ...] = (0.85, 0.70, 0.50, 0.35)
 _ARTIFACT_HANDLE_RE = re.compile(r"artifact:[A-Za-z0-9_.:-]+")
 _IMAGE_BLOCK_TYPES = frozenset({"image_url", "input_image", "image"})
@@ -46,11 +45,44 @@ def _safe_slice(text: str, start: int | None, end: int | None) -> str:
     return sanitize_surrogates(text[start:end])
 
 
-def _preserve_missing_handles(clipped: str, original: str) -> str:
+def _format_handles_appendix(
+    handles: Sequence[str],
+    *,
+    max_chars: int = _MAX_HANDLE_APPENDIX_CHARS,
+) -> str:
+    if not handles or max_chars <= 0:
+        return ""
+    prefix = "[preserved artifacts: "
+    suffix = "]"
+    if max_chars <= len(prefix) + len(suffix) + 4:
+        return ""
+    kept: list[str] = []
+    used = len(prefix) + len(suffix)
+    for idx, handle in enumerate(handles):
+        sep = ", " if kept else ""
+        remaining = len(handles) - idx - 1
+        overflow_note = f", +{remaining} more" if remaining > 0 else ""
+        if used + len(sep) + len(handle) + len(overflow_note) > max_chars:
+            if kept:
+                more = len(handles) - idx
+                return f"{prefix}{', '.join(kept)}, +{more} more{suffix}"
+            return ""
+        kept.append(handle)
+        used += len(sep) + len(handle)
+    return f"{prefix}{', '.join(kept)}{suffix}"
+
+
+def _preserve_missing_handles(
+    clipped: str,
+    original: str,
+    *,
+    max_extra_chars: int = _MAX_HANDLE_APPENDIX_CHARS,
+) -> str:
     handles = [h for h in _extract_artifact_handles(original) if h not in clipped]
-    if not handles:
+    appendix = _format_handles_appendix(handles, max_chars=max_extra_chars)
+    if not appendix:
         return clipped
-    return f"{clipped}\n[preserved artifacts: {', '.join(handles)}]"
+    return f"{clipped}\n{appendix}"
 
 
 def _clip_middle(text: str, max_chars: int, *, marker: str = "\n...[clipped]...\n") -> str:
@@ -59,11 +91,13 @@ def _clip_middle(text: str, max_chars: int, *, marker: str = "\n...[clipped]...\
         return clean
     if max_chars <= len(marker) + 16:
         head = _safe_slice(clean, None, max(1, max_chars))
-        return _preserve_missing_handles(head, clean)
-    head_len = min(_CLIP_HEAD, max(1, (max_chars - len(marker)) // 2))
-    tail_len = min(_CLIP_TAIL, max(1, max_chars - len(marker) - head_len))
+        return _preserve_missing_handles(head, clean, max_extra_chars=min(_MAX_HANDLE_APPENDIX_CHARS, max(64, max_chars // 2)))
+    available = max_chars - len(marker)
+    head_len = max(1, available // 2)
+    tail_len = max(1, available - head_len)
     clipped = _safe_slice(clean, None, head_len) + marker + _safe_slice(clean, -tail_len, None)
-    return _preserve_missing_handles(clipped, clean)
+    extra_cap = min(_MAX_HANDLE_APPENDIX_CHARS, max(64, max_chars // 4))
+    return _preserve_missing_handles(clipped, clean, max_extra_chars=extra_cap)
 
 
 def _render_content(content: object) -> str:
@@ -212,40 +246,51 @@ def _collect_exchange_handles(exchanges: Sequence[Sequence[dict[str, Any]]]) -> 
     return list(seen.keys())
 
 
-def _assemble_transcript(
-    exchanges: list[list[dict[str, Any]]],
-    levels: list[FlattenLevel],
+def _render_exchange_entry(
+    exchange: list[dict[str, Any]],
+    level: FlattenLevel,
+    handles: Sequence[str],
+) -> str:
+    if level >= FlattenLevel.OMITTED:
+        return ""
+    rendered = _render_exchange(exchange, level)
+    if level == FlattenLevel.USER_ONLY and handles:
+        missing = [h for h in handles if h not in rendered]
+        appendix = _format_handles_appendix(missing)
+        if appendix:
+            return f"{rendered}\n{appendix}" if rendered else appendix
+    elif not rendered and handles:
+        return _format_handles_appendix(handles)
+    return rendered
+
+
+def _assemble_rendered(
+    rendered_by_idx: Sequence[str],
+    omitted_count: int,
     previous_summary: str | None,
+    all_handles: Sequence[str],
+    *,
+    max_handle_chars: int = _MAX_HANDLE_APPENDIX_CHARS,
 ) -> str:
     sections: list[str] = []
     if previous_summary:
-        sections.append(f"<previous_summary>\n{sanitize_surrogates(previous_summary)}\n</previous_summary>")
-    omitted_count = 0
-    rendered_exchanges: list[str] = []
-    for exchange, level in zip(exchanges, levels, strict=True):
-        if level >= FlattenLevel.OMITTED:
-            omitted_count += 1
-            continue
-        rendered = _render_exchange(exchange, level)
-        if rendered:
-            rendered_exchanges.append(rendered)
-        else:
-            # Assistant/tool-only exchanges have no user message at USER_ONLY;
-            # retain any artifact handles so retrieval links are never dropped.
-            handles = _collect_exchange_handles([exchange])
-            if handles:
-                rendered_exchanges.append(f"[preserved artifacts: {', '.join(handles)}]")
+        sections.append(
+            f"<previous_summary>\n{sanitize_surrogates(previous_summary)}\n</previous_summary>"
+        )
     if omitted_count > 0:
         sections.append(f"[{omitted_count} older exchanges omitted]")
-    if rendered_exchanges:
-        sections.extend(rendered_exchanges)
-    elif exchanges:
+    non_empty = [entry for entry in rendered_by_idx if entry]
+    if non_empty:
+        sections.extend(non_empty)
+    elif rendered_by_idx or omitted_count > 0:
         sections.append("[Historical exchanges condensed]")
-        joined = "\n\n".join(sections)
-        handles = [h for h in _collect_exchange_handles(exchanges) if h not in joined]
-        if handles:
-            sections.append(f"[preserved artifacts: {', '.join(handles)}]")
-    return "\n\n".join(sections)
+    joined = "\n\n".join(sections)
+    if all_handles:
+        missing = [h for h in all_handles if h not in joined]
+        appendix = _format_handles_appendix(missing, max_chars=max_handle_chars)
+        if appendix:
+            joined = f"{joined}\n\n{appendix}" if joined else appendix
+    return joined
 
 
 def flatten_source_evidence(
@@ -264,66 +309,124 @@ def flatten_source_evidence(
     """
     exchanges = _group_exchanges(nodes)
     if not exchanges:
-        rendered = _assemble_transcript([], [], previous_summary)
+        rendered = _assemble_rendered([], 0, previous_summary, ())
         return rendered, int(FlattenLevel.FULL)
 
     n = len(exchanges)
+    exchange_handles = [_collect_exchange_handles([ex]) for ex in exchanges]
+    all_handles_seen: dict[str, None] = {}
+    for handles in exchange_handles:
+        for h in handles:
+            all_handles_seen.setdefault(h, None)
+    all_handles = list(all_handles_seen.keys())
+
     if level is not None:
         target = FlattenLevel(int(level))
         levels = [
             (FlattenLevel.USER_ONLY if (idx == n - 1 and target >= FlattenLevel.OMITTED) else target)
             for idx in range(n)
         ]
-        rendered = _assemble_transcript(exchanges, levels, previous_summary)
+        rendered_by_idx = [
+            _render_exchange_entry(exchanges[idx], levels[idx], exchange_handles[idx])
+            for idx in range(n)
+        ]
+        omitted_count = sum(1 for lvl in levels if lvl >= FlattenLevel.OMITTED)
+        rendered = _assemble_rendered(rendered_by_idx, omitted_count, previous_summary, all_handles)
         return rendered, int(target)
 
+    prev_section = (
+        f"<previous_summary>\n{sanitize_surrogates(previous_summary)}\n</previous_summary>"
+        if previous_summary
+        else ""
+    )
+    rendered_by_idx = [
+        _render_exchange_entry(exchanges[idx], FlattenLevel.FULL, exchange_handles[idx])
+        for idx in range(n)
+    ]
     levels = [FlattenLevel.FULL] * n
-    rendered = _assemble_transcript(exchanges, levels, previous_summary)
-    if max_chars_budget is None or len(rendered) <= max_chars_budget:
+    non_empty_count = sum(1 for entry in rendered_by_idx if entry)
+    entries_chars = sum(len(entry) for entry in rendered_by_idx)
+    omitted_count = 0
+
+    def _current_len() -> int:
+        section_count = (1 if prev_section else 0) + (1 if omitted_count > 0 else 0) + non_empty_count
+        if section_count == 0:
+            return len("[Historical exchanges condensed]")
+        total = len(prev_section) + entries_chars
+        if omitted_count > 0:
+            total += len(f"[{omitted_count} older exchanges omitted]")
+        total += max(0, section_count - 1) * 2
+        return total
+
+    if max_chars_budget is None or _current_len() <= max_chars_budget:
+        rendered = _assemble_rendered(rendered_by_idx, 0, previous_summary, all_handles)
         return rendered, int(FlattenLevel.FULL)
 
     max_level_used = FlattenLevel.FULL
-    while len(rendered) > max_chars_budget:
-        # Escalate oldest exchange at the lowest current level first so every
-        # exchange reaches level L before any reaches L+1, and never omit newest.
-        candidates = [
-            (idx, levels[idx])
-            for idx in range(n)
-            if levels[idx] < (FlattenLevel.USER_ONLY if idx == n - 1 else FlattenLevel.OMITTED)
-        ]
-        if not candidates:
+    # O(N) incremental escalation: every exchange reaches level L before any reaches L+1,
+    # oldest first, and the newest exchange (n - 1) is never omitted.
+    for target_level in (
+        FlattenLevel.OUTPUTS_CLIPPED,
+        FlattenLevel.OUTPUTS_REMOVED,
+        FlattenLevel.USER_ONLY,
+        FlattenLevel.OMITTED,
+    ):
+        if _current_len() <= max_chars_budget:
             break
-        min_level = min(lvl for _, lvl in candidates)
-        target_idx = next(idx for idx, lvl in candidates if lvl == min_level)
-        levels[target_idx] = FlattenLevel(int(levels[target_idx]) + 1)
-        if levels[target_idx] > max_level_used:
-            max_level_used = levels[target_idx]
-        rendered = _assemble_transcript(exchanges, levels, previous_summary)
+        limit_idx = n - 1 if target_level == FlattenLevel.OMITTED else n
+        for idx in range(limit_idx):
+            if _current_len() <= max_chars_budget:
+                break
+            old_entry = rendered_by_idx[idx]
+            new_entry = _render_exchange_entry(exchanges[idx], target_level, exchange_handles[idx])
+            if old_entry:
+                non_empty_count -= 1
+                entries_chars -= len(old_entry)
+            if new_entry:
+                non_empty_count += 1
+                entries_chars += len(new_entry)
+            rendered_by_idx[idx] = new_entry
+            levels[idx] = target_level
+            if target_level == FlattenLevel.OMITTED:
+                omitted_count += 1
+            if target_level > max_level_used:
+                max_level_used = target_level
+
+    handle_cap = min(_MAX_HANDLE_APPENDIX_CHARS, max(64, max_chars_budget // 4))
+    rendered = _assemble_rendered(
+        rendered_by_idx,
+        omitted_count,
+        previous_summary,
+        all_handles,
+        max_handle_chars=handle_cap,
+    )
 
     if len(rendered) > max_chars_budget:
         # Even after omitting all older exchanges, the newest exchange exceeds
         # max_chars_budget: clip the rendered transcript while preserving
         # previous_summary and any artifact handles.
         prefix_parts: list[str] = []
-        if previous_summary:
-            prefix_parts.append(
-                f"<previous_summary>\n{sanitize_surrogates(previous_summary)}\n</previous_summary>"
-            )
-        omitted_count = sum(1 for lvl in levels[:-1] if lvl >= FlattenLevel.OMITTED)
+        if prev_section:
+            prefix_parts.append(prev_section)
         if omitted_count > 0:
             prefix_parts.append(f"[{omitted_count} older exchanges omitted]")
         prefix = "\n\n".join(prefix_parts)
-        newest_text = _render_exchange(exchanges[-1], levels[-1])
+        newest_text = rendered_by_idx[-1]
         if not newest_text:
-            handles = _collect_exchange_handles([exchanges[-1]])
+            appendix = _format_handles_appendix(all_handles, max_chars=handle_cap)
             newest_text = (
-                f"[Historical exchanges condensed]\n[preserved artifacts: {', '.join(handles)}]"
-                if handles
+                f"[Historical exchanges condensed]\n{appendix}"
+                if appendix
                 else "[Historical exchanges condensed]"
             )
         room = max(64, max_chars_budget - len(prefix) - (2 if prefix else 0))
         clipped_newest = _clip_middle(newest_text, room)
         rendered = f"{prefix}\n\n{clipped_newest}" if prefix else clipped_newest
+        if all_handles:
+            missing = [h for h in all_handles if h not in rendered]
+            appendix = _format_handles_appendix(missing, max_chars=handle_cap)
+            if appendix and len(rendered) + 2 + len(appendix) <= max_chars_budget + handle_cap:
+                rendered = f"{rendered}\n\n{appendix}"
 
     return rendered, int(max_level_used)
 

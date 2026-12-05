@@ -58,6 +58,7 @@ _OVERFLOW_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"model_context_window_exceeded", re.IGNORECASE),
     re.compile(r"your input exceeds the context window", re.IGNORECASE),
     re.compile(r"input exceeds the context window", re.IGNORECASE),
+    re.compile(r"exceeds the context window", re.IGNORECASE),
     re.compile(r"(?:exceeds the )?maximum context length", re.IGNORECASE),
     re.compile(r"reduce the length of the messages", re.IGNORECASE),
     # Anthropic / Bedrock
@@ -158,7 +159,11 @@ _RETRYABLE_429_TOKENS: frozenset[str] = frozenset({
     "too_many_requests",
     "request_limit_exceeded",
     "requests_limit_exceeded",
+})
+_OVERLOADED_TOKENS: frozenset[str] = frozenset({
     "overloaded_error",
+    "overloaded",
+    "service_unavailable",
 })
 _RATE_LIMIT_TEXT_MARKERS: tuple[str, ...] = (
     "rate limit",
@@ -178,8 +183,6 @@ _OVERLOADED_TEXT_MARKERS: tuple[str, ...] = (
     "high demand",
     "temporarily unavailable",
     "service unavailable",
-    "503",
-    "529",
 )
 _SERVER_ERROR_TEXT_MARKERS: tuple[str, ...] = (
     "server error",
@@ -187,16 +190,14 @@ _SERVER_ERROR_TEXT_MARKERS: tuple[str, ...] = (
     "internal server error",
     "bad gateway",
     "gateway timeout",
-    "500",
-    "502",
-    "504",
-    "520",
-    "522",
-    "524",
 )
+_RATE_LIMIT_STATUS_RE = re.compile(r"\b429\b")
+_OVERLOADED_STATUS_RE = re.compile(r"\b(?:503|529)\b")
+_SERVER_STATUS_RE = re.compile(r"\b(?:500|502|504|520|522|524)\b")
 _TIMEOUT_TEXT_MARKERS: tuple[str, ...] = ("timeout", "timed out")
 _CONNECTION_TEXT_MARKERS: tuple[str, ...] = ("connection",)
 _CONTENT_FILTER_KINDS: frozenset[str] = frozenset({"content_filter", "refusal"})
+_CLIENT_ERROR_STATUS_CODES: frozenset[int] = frozenset({400, 404, 422})
 
 _RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({408, 409, 429})
 _SERVER_STATUS_CODES: frozenset[int] = frozenset({500, 502, 504, 520, 522, 524})
@@ -365,7 +366,7 @@ def _is_429_retryable(
         if marker != "billing limit"
     ):
         return False
-    if any(token in _RETRYABLE_429_TOKENS for token in tokens):
+    if any(token in _RETRYABLE_429_TOKENS or token in _OVERLOADED_TOKENS for token in tokens):
         return True
     if any(
         marker in text
@@ -421,6 +422,8 @@ def classify_error_fields(
         etype, ecode, text,
     ) or _is_legacy_rate_limit(status, etype, ecode, text)
 
+    explicit_client_error = status in _CLIENT_ERROR_STATUS_CODES or kind == "invalid_request"
+
     # Determine canonical category
     if context_overflow:
         category: ErrorCategory = "context_overflow"
@@ -432,12 +435,29 @@ def classify_error_fields(
         category = "quota_billing"
     elif content_filter:
         category = "content_filter"
-    elif status == 429 or etype in _RETRYABLE_429_TOKENS or ecode in _RETRYABLE_429_TOKENS or any(
-        marker in text for marker in ("429", "rate limit", "rate_limit", "too many requests", "速率限制", "访问量过大")
+    elif explicit_client_error:
+        category = "invalid_request"
+    elif (
+        status in _OVERLOADED_STATUS_CODES
+        or kind == "overloaded"
+        or etype in _OVERLOADED_TOKENS
+        or ecode in _OVERLOADED_TOKENS
+    ):
+        category = "overloaded"
+    elif (
+        status == 429
+        or etype in _RETRYABLE_429_TOKENS
+        or ecode in _RETRYABLE_429_TOKENS
+        or _RATE_LIMIT_STATUS_RE.search(text) is not None
+        or any(
+            marker in text
+            for marker in ("rate limit", "rate_limit", "too many requests", "速率限制", "访问量过大")
+        )
     ):
         category = "rate_limit"
-    elif status in _OVERLOADED_STATUS_CODES or kind == "overloaded" or any(
-        marker in text for marker in _OVERLOADED_TEXT_MARKERS
+    elif (
+        _OVERLOADED_STATUS_RE.search(text) is not None
+        or any(marker in text for marker in _OVERLOADED_TEXT_MARKERS)
     ):
         category = "overloaded"
     elif kind == "timeout" or status == 408 or any(marker in text for marker in _TIMEOUT_TEXT_MARKERS):
@@ -447,20 +467,19 @@ def classify_error_fields(
     elif (
         (status is not None and (status in _SERVER_STATUS_CODES or status >= 500))
         or kind == "server_error"
+        or _SERVER_STATUS_RE.search(text) is not None
         or any(marker in text for marker in _SERVER_ERROR_TEXT_MARKERS)
     ):
         category = "server_error"
     elif kind == "empty_response" or "empty" in text:
         category = "empty_response"
-    elif status in {400, 404, 422} or kind == "invalid_request":
-        category = "invalid_request"
     else:
         category = "unknown"
 
     # Compute retryable (mirrors LLMProvider.is_transient_response semantics)
     if error_should_retry is not None:
         retryable = bool(error_should_retry)
-    elif context_overflow or payload_too_large or auth or arrearage or content_filter:
+    elif context_overflow or payload_too_large or auth or arrearage or content_filter or explicit_client_error:
         retryable = False
     elif status == 429:
         retryable = _is_429_retryable(etype, ecode, text)
@@ -480,7 +499,7 @@ def classify_error_fields(
         fallbackable = False
     elif error_should_retry is False:
         fallbackable = False
-    elif status in {400, 404, 422}:
+    elif status in _CLIENT_ERROR_STATUS_CODES:
         fallbackable = False
     elif error_should_retry is True:
         fallbackable = True
@@ -496,7 +515,20 @@ def classify_error_fields(
         )
 
     # Compute rotatable (mirrors PooledProvider._rotation_cooldown semantics)
-    rotatable = _compute_rotation_cooldown(status, kind, text, arrearage=arrearage) is not None
+    rotatable = (
+        _compute_rotation_cooldown(
+            status,
+            kind,
+            text,
+            etype=etype,
+            ecode=ecode,
+            arrearage=arrearage,
+            auth=auth,
+            context_overflow=context_overflow,
+            content_filter=content_filter,
+        )
+        is not None
+    )
 
     return ProviderErrorClassification(
         category=category,
@@ -515,30 +547,45 @@ def _compute_rotation_cooldown(
     kind: str,
     text: str,
     *,
+    etype: str = "",
+    ecode: str = "",
     arrearage: bool = False,
+    auth: bool = False,
+    context_overflow: bool = False,
+    content_filter: bool = False,
 ) -> float | None:
-    if status not in (402, 429, 503) and (
+    if auth or context_overflow or content_filter or status in {400, 401, 403, 404, 422}:
+        return None
+    if status not in (402, 429, 503, 529) and (
         "timeout" in text or "timed out" in text or kind == "timeout"
     ):
         return None
-    eligible = arrearage or status in (402, 429, 503) or any(
-        marker in text
-        for marker in (
-            "rate limit",
-            "rate_limit",
-            "quota",
-            "resource_exhausted",
-            "429",
-            "unavailable",
-            "high demand",
-            "503",
+    overloaded = (
+        status in _OVERLOADED_STATUS_CODES
+        or kind == "overloaded"
+        or etype in _OVERLOADED_TOKENS
+        or ecode in _OVERLOADED_TOKENS
+        or _OVERLOADED_STATUS_RE.search(text) is not None
+        or any(marker in text for marker in ("high demand", "unavailable", "overloaded"))
+    )
+    eligible = (
+        arrearage
+        or overloaded
+        or status in (402, 429)
+        or _RATE_LIMIT_STATUS_RE.search(text) is not None
+        or any(
+            marker in text
+            for marker in (
+                "rate limit",
+                "rate_limit",
+                "quota",
+                "resource_exhausted",
+            )
         )
     )
     if not eligible:
         return None
-    if status == 503 or any(
-        marker in text for marker in ("high demand", "unavailable", "timeout", "timed out")
-    ):
+    if overloaded or any(marker in text for marker in ("timeout", "timed out")):
         return 15.0
     quota = arrearage or any(marker in text for marker in _NON_RETRYABLE_QUOTA_TEXT_MARKERS)
     definitive = "all configured api keys" in text or "all api keys exhausted" in text
@@ -559,14 +606,29 @@ def rotation_cooldown_s(response: LLMResponse) -> float | None:
     if response.finish_reason != "error":
         return None
     status = int(response.error_status_code) if response.error_status_code is not None else None
+    kind = _norm(response.error_kind)
     etype = _norm(response.error_type)
     ecode = _norm(response.error_code)
     text = (response.content or "").lower()
+    context_overflow = _matches_context_overflow(status, etype, ecode, text)
+    content_filter = (
+        kind in _CONTENT_FILTER_KINDS
+        or etype in _CONTENT_FILTER_KINDS
+        or ecode in _CONTENT_FILTER_KINDS
+    )
+    auth = _is_explicit_structured_auth(kind, etype, ecode) or (
+        not context_overflow and not content_filter and _is_auth(status, kind, etype, ecode, text)
+    )
     return _compute_rotation_cooldown(
         status,
-        _norm(response.error_kind),
+        kind,
         text,
+        etype=etype,
+        ecode=ecode,
         arrearage=_is_arrearage(status, etype, ecode, text),
+        auth=auth,
+        context_overflow=context_overflow,
+        content_filter=content_filter,
     )
 
 

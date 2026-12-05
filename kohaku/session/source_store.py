@@ -854,15 +854,19 @@ class SourceSessionStore:
         skip_publication, published_records = (
             override if override is not None else (False, None)
         )
-        return JsonlSessionStore.persist_source_records(
-            self,
-            header,
-            events,
-            root_authority=root_authority,
-            observe_backend=lambda: self._backend,
-            published_records=published_records,
-            skip_publication=skip_publication,
-        )
+        token = _WRITE_PUBLICATION_OVERRIDE.set(None)
+        try:
+            return JsonlSessionStore.persist_source_records(
+                self,
+                header,
+                events,
+                root_authority=root_authority,
+                observe_backend=lambda: self._backend,
+                published_records=published_records,
+                skip_publication=skip_publication,
+            )
+        finally:
+            _WRITE_PUBLICATION_OVERRIDE.reset(token)
 
     @staticmethod
     def settle_execution_close(backend: JsonlSessionStore, owner: ExecutionOwner) -> None:
@@ -966,15 +970,19 @@ class SourceSessionStore:
             # Only newly appended events carrying reconciliation_required=True raise the fence.
             from kohaku.agent.tools.filesystem_effect import validate_persisted_filesystem_effects
 
-            if any(
-                "_filesystem_effects" in event
-                and validate_persisted_filesystem_effects(
-                    event["_filesystem_effects"],
-                    execution_id=str(event.get("_execution_id") or ""),
-                    name=event.get("name"),
+            try:
+                needs_recovery = any(
+                    "_filesystem_effects" in event
+                    and validate_persisted_filesystem_effects(
+                        event["_filesystem_effects"],
+                        execution_id=str(event.get("_execution_id") or ""),
+                        name=event.get("name"),
+                    )
+                    for event in events
                 )
-                for event in events
-            ):
+            except (ValueError, TypeError) as exc:
+                raise SourceValidationError(str(exc)) from exc
+            if needs_recovery:
                 header["metadata"]["execution_recovery_required"] = True
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()

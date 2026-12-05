@@ -1663,6 +1663,27 @@ class Consolidator:
             return result('invalid_response', usage=response.usage, calls=calls,
                           failure_reason=reason)
         if response.finish_reason == 'error':
+            classification = classify_provider_error(response)
+            if classification.context_overflow:
+                return result(
+                    'input_overflow',
+                    usage=response.usage,
+                    calls=calls,
+                    failure_reason='backend_context_overflow',
+                    error_status_code=response.error_status_code,
+                    error_should_retry=response.error_should_retry,
+                    error_retry_after_s=response.error_retry_after_s,
+                )
+            if classification.payload_too_large:
+                return result(
+                    'input_overflow',
+                    usage=response.usage,
+                    calls=calls,
+                    failure_reason='payload_bytes',
+                    error_status_code=response.error_status_code,
+                    error_should_retry=response.error_should_retry,
+                    error_retry_after_s=response.error_retry_after_s,
+                )
             return result(
                 'provider_error',
                 usage=response.usage,

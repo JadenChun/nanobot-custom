@@ -1766,6 +1766,11 @@ class ContextGovernor:
                         'continuing with uncompacted request',
                         exc.reason,
                     )
+                request_context = replace(
+                    request_context,
+                    local_usage_anchor=state.local_usage_anchor,
+                    prompt_usage_anchor=state.prompt_usage_anchor,
+                )
                 messages = source_view.messages()
             else:
                 messages = recent_image_messages(messages)

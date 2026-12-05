@@ -120,7 +120,16 @@ class CompactionEngine(ContextGovernor):
 
         plan = _PrefixPlan()
         prefix_provider = summary_runtime.provider
-        same_model = summary_runtime.model == state.config.model
+        active_model = (
+            main_preview.route.model
+            if main_preview is not None and main_preview.route is not None
+            else (
+                summary_runtime.model
+                if active_fallback_index > 0 and compaction.runtime.model == state.config.model
+                else state.config.model
+            )
+        )
+        same_model = summary_runtime.model == active_model
         has_leading_system = bool(
             view.nodes
             and isinstance(view.nodes[0], RuntimeNode)
@@ -337,15 +346,23 @@ class CompactionEngine(ContextGovernor):
             if next_chars == char_budget:
                 break
             char_budget = next_chars
-        for lvl in range(int(FlattenLevel.OUTPUTS_CLIPPED), int(FlattenLevel.OMITTED) + 1):
-            check_deadline()
-            payload, used_level = Consolidator.flattened_source_summary_messages(
-                nodes_msgs, previous, level=lvl,
-            )
-            if char_cap is not None and len(str(payload[1].get('content') or '')) > char_cap:
+        if char_cap is None:
+            for lvl in range(int(FlattenLevel.OUTPUTS_CLIPPED), int(FlattenLevel.OMITTED) + 1):
+                check_deadline()
                 payload, used_level = Consolidator.flattened_source_summary_messages(
-                    nodes_msgs, previous, max_chars_budget=max(256, char_cap),
+                    nodes_msgs, previous, level=lvl,
                 )
+                fits, rejection = CompactionEngine._measure_auxiliary_fit(
+                    state, summary_runtime, compaction, payload,
+                    allowance=allowance, deadline=deadline,
+                )
+                if fits:
+                    return payload, used_level, None
+                last_rejection = rejection
+        if char_budget > 256:
+            payload, used_level = Consolidator.flattened_source_summary_messages(
+                nodes_msgs, previous, max_chars_budget=256,
+            )
             fits, rejection = CompactionEngine._measure_auxiliary_fit(
                 state, summary_runtime, compaction, payload,
                 allowance=allowance, deadline=deadline,
@@ -353,16 +370,7 @@ class CompactionEngine(ContextGovernor):
             if fits:
                 return payload, used_level, None
             last_rejection = rejection
-        payload, used_level = Consolidator.flattened_source_summary_messages(
-            nodes_msgs, previous, max_chars_budget=256,
-        )
-        fits, rejection = CompactionEngine._measure_auxiliary_fit(
-            state, summary_runtime, compaction, payload,
-            allowance=allowance, deadline=deadline,
-        )
-        if fits:
-            return payload, used_level, None
-        return None, None, rejection or last_rejection
+        return None, None, last_rejection
 
     @staticmethod
     def _fitting_canonical_chunk(
@@ -474,8 +482,7 @@ class CompactionEngine(ContextGovernor):
     ) -> _SelectedFoldChunk:
         """Select Mode 1 prefix, Mode 0 canonical, or Mode 2 flattened chunk for this fold."""
         if (
-            not loop_state.use_flattened_mode
-            and not loop_state.prefix_exhausted
+            not loop_state.prefix_exhausted
             and (loop_state.fold_index == 0 or loop_state.nudge_pending)
             and loop_state.overflow_upper is None
             and prefix_plan.mode == 'historical_prefix'
@@ -632,7 +639,11 @@ class CompactionEngine(ContextGovernor):
                 }
                 or (
                     metrics.nudge_used
-                    and failure_reason in {'summary_tool_calls', 'summary_empty'}
+                    and failure_reason in {'summary_tool_calls', 'summary_empty', 'summary_provider_error'}
+                )
+                or (
+                    failure_reason == 'summary_provider_error'
+                    and result.error_status_code in {400, 422}
                 )
                 or (
                     failure_reason in {'summary_tool_calls', 'summary_empty'}
@@ -1023,15 +1034,32 @@ class CompactionEngine(ContextGovernor):
 
         started_emitted = False
 
-        async def emit_phase(
-            phase: Literal['started', 'succeeded', 'failed', 'cancelled'],
-        ) -> None:
+        async def emit_started() -> None:
+            nonlocal started_emitted
             check_deadline()
+            started_emitted = True
             async with asyncio.timeout_at(deadline):
                 await state.events.emit(
-                    ContextCompactionEvent(compaction_id=compaction_id, phase=phase),
+                    ContextCompactionEvent(compaction_id=compaction_id, phase='started'),
                 )
             check_deadline()
+
+        async def emit_terminal(
+            phase: Literal['succeeded', 'failed', 'cancelled'],
+        ) -> None:
+            try:
+                async with asyncio.timeout(2.0):
+                    await state.events.emit(
+                        ContextCompactionEvent(compaction_id=compaction_id, phase=phase),
+                    )
+            except TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                if phase != 'cancelled':
+                    raise
+            except Exception:
+                if phase != 'succeeded':
+                    pass
 
         try:
             aux_window = (
@@ -1043,7 +1071,9 @@ class CompactionEngine(ContextGovernor):
 
             # Preflight the partitions that can be reached within the fold limit.
             # When canonical JSON exceeds the auxiliary budget on an indivisible
-            # group, escalate into Mode 2 progressive flattened-text rendering.
+            # group (or requires more than fold_limit folds), escalate into Mode 2
+            # progressive flattened-text rendering and preflight that as well so
+            # truly irreducible groups fail cleanly with zero transport calls.
             fold_limit = 4
             partition = loop_state.cursor
             preflight_folds = fold_limit
@@ -1052,6 +1082,8 @@ class CompactionEngine(ContextGovernor):
                     raise SourceValidationError('Verified historical prefix selection lost its boundary')
                 partition = prefix_selection.boundary
                 preflight_folds -= 1
+            canonical_escalate = False
+            remaining_preflight_folds = preflight_folds
             for _ in range(preflight_folds):
                 if partition == final_boundary:
                     break
@@ -1061,17 +1093,43 @@ class CompactionEngine(ContextGovernor):
                     allowance=allowance, deadline=deadline, check_deadline=check_deadline,
                 )
                 if boundary == partition:
-                    loop_state.use_flattened_mode = True
+                    canonical_escalate = True
                     loop_state.preflight_rejection = (
                         rejection or 'indivisible_source_group_exceeds_auxiliary_budget'
                     )
-                    if metrics.prefix_mode != 'historical_prefix':
-                        metrics.prefix_mode = 'flattened'
-                        metrics.prefix_fallback_reason = (
-                            metrics.prefix_fallback_reason or loop_state.preflight_rejection
-                        )
                     break
                 partition = boundary
+                remaining_preflight_folds -= 1
+            if canonical_escalate:
+                loop_state.use_flattened_mode = True
+                if metrics.prefix_mode != 'historical_prefix':
+                    metrics.prefix_mode = 'flattened'
+                    metrics.prefix_fallback_reason = (
+                        metrics.prefix_fallback_reason
+                        or loop_state.preflight_rejection
+                        or 'indivisible_source_group_exceeds_auxiliary_budget'
+                    )
+                flat_partition = partition
+                flat_folds = max(1, remaining_preflight_folds)
+                for _ in range(flat_folds):
+                    if flat_partition == final_boundary:
+                        break
+                    flat_boundary, _, _, _, flat_rejection = CompactionEngine._fitting_flattened_chunk(
+                        state, summary_runtime, compaction, candidate,
+                        flat_partition, None, len(candidate.boundaries),
+                        allowance=allowance, aux_input_capacity=aux_input_capacity,
+                        deadline=deadline, check_deadline=check_deadline,
+                    )
+                    if flat_boundary == flat_partition:
+                        raise SourceCompactionUnavailableError(
+                            'Indivisible source group exceeds the auxiliary budget',
+                            reason=(
+                                flat_rejection
+                                or loop_state.preflight_rejection
+                                or 'indivisible_source_group_exceeds_auxiliary_budget'
+                            ),
+                        )
+                    flat_partition = flat_boundary
 
             while loop_state.fold_index < fold_limit:
                 selection = CompactionEngine._select_fold_chunk(
@@ -1090,8 +1148,7 @@ class CompactionEngine(ContextGovernor):
                 self._preflight_summary_dependencies(state, attempt, preflight)
                 check_deadline()
                 if not started_emitted:
-                    started_emitted = True
-                    await emit_phase('started')
+                    await emit_started()
                 calls_before = metrics.calls
 
                 def record_auxiliary_attempt(_kind: str) -> None:
@@ -1119,14 +1176,15 @@ class CompactionEngine(ContextGovernor):
                 observed_calls = metrics.calls - calls_before
                 if result.calls > observed_calls:
                     metrics.calls += result.calls - observed_calls
-                if (observed_calls or result.calls) and result.usage is None:
+                call_cost = max(observed_calls, result.calls)
+                if call_cost and result.usage is None:
                     metrics.usage_unknown = True
                 if result.usage is not None:
                     metrics.usage = result.usage if metrics.usage is None else metrics.usage + result.usage
                 if result.summary is None or result.status != 'complete':
                     CompactionEngine._handle_fold_failure(
                         candidate, metrics, loop_state, selection, result,
-                        fold_limit=fold_limit, observed_calls=observed_calls,
+                        fold_limit=fold_limit, observed_calls=call_cost,
                         tool_definitions=tool_definitions,
                         has_main_preview=(main_preview is not None),
                         check_deadline=check_deadline,
@@ -1192,11 +1250,8 @@ class CompactionEngine(ContextGovernor):
         except TimeoutError as exc:
             metrics.status = 'failed'
             metrics.failure_reason = 'summary_overall_timeout'
-            if started_emitted and asyncio.get_running_loop().time() < deadline:
-                try:
-                    await emit_phase('failed')
-                except TimeoutError:
-                    pass
+            if started_emitted:
+                await emit_terminal('failed')
             raise SourceCompactionUnavailableError(
                 'Source compaction operation deadline expired',
                 reason='summary_overall_timeout',
@@ -1214,13 +1269,10 @@ class CompactionEngine(ContextGovernor):
                     'cancelled' if isinstance(exc, asyncio.CancelledError)
                     else 'summary_provider_error'
                 )
-            if started_emitted and asyncio.get_running_loop().time() < deadline:
-                try:
-                    await emit_phase(
-                        'cancelled' if isinstance(exc, asyncio.CancelledError) else 'failed',
-                    )
-                except TimeoutError:
-                    pass
+            if started_emitted:
+                await emit_terminal(
+                    'cancelled' if isinstance(exc, asyncio.CancelledError) else 'failed',
+                )
             raise
         finally:
             metrics.latency_ms = max(0, int((monotonic() - started) * 1000))
@@ -1268,8 +1320,8 @@ class CompactionEngine(ContextGovernor):
                 metrics.flatten_level,
                 metrics.nudge_used,
             )
-        if asyncio.get_running_loop().time() < deadline:
-            await emit_phase('succeeded')
+        if started_emitted:
+            await emit_terminal('succeeded')
         return published
 
     async def compact_legacy_history(
@@ -1320,6 +1372,7 @@ class CompactionEngine(ContextGovernor):
             state.conversation.replace_transcript(compaction.raw_messages)
             state.usage = None
             state.local_usage_anchor = None
+            state.prompt_usage_anchor = None
             prepared = self.ensure_request_fits(
                 state.config,
                 prepared,

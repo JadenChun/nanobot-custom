@@ -199,11 +199,20 @@ async def test_text_only_413_skips_image_retry_and_surfaces_for_overflow_recover
 
 def test_soft_token_admission_skips_token_limit_but_still_enforces_payload_bytes() -> None:
     identity = TransportIdentity("anthropic", "anthropic_messages", "claude-sonnet-4-5")
-    body = {"model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": "word " * 1_000}]}
+    # Borderline overage (~1.05x window) on an uncertain compatibility estimator
+    # should be soft-admitted, while gross overages and payload byte limits still fail.
+    borderline_body = {
+        "model": "claude-sonnet-4-5",
+        "messages": [{"role": "user", "content": "word " * 165}],
+    }
+    gross_body = {
+        "model": "claude-sonnet-4-5",
+        "messages": [{"role": "user", "content": "word " * 1_000}],
+    }
 
     strict_limits = ProviderRequestLimits(total_tokens=200, completion_reserve_tokens=0, safety_buffer_tokens=0)
     with pytest.raises(FinalizedRequestBudgetExceeded):
-        validate_finalized_request(identity, body, strict_limits)
+        validate_finalized_request(identity, borderline_body, strict_limits)
 
     soft_limits = ProviderRequestLimits(
         total_tokens=200,
@@ -211,11 +220,14 @@ def test_soft_token_admission_skips_token_limit_but_still_enforces_payload_bytes
         safety_buffer_tokens=0,
         soft_token_admission=True,
     )
-    measurement = validate_finalized_request(identity, body, soft_limits)
+    measurement = validate_finalized_request(identity, borderline_body, soft_limits)
     assert not measurement.fits
 
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        validate_finalized_request(identity, gross_body, soft_limits)
+
     with pytest.raises(RequestPayloadBytesExceeded):
-        validate_finalized_request(identity, body, soft_limits, max_request_bytes=1_000)
+        validate_finalized_request(identity, borderline_body, soft_limits, max_request_bytes=100)
 
 
 @pytest.mark.asyncio
@@ -252,3 +264,79 @@ async def test_run_with_retry_clamps_sleep_to_request_deadline(monkeypatch) -> N
         provider_context=ctx,
     )
     assert all(delay <= 0.6 for delay in delays)
+
+
+def test_numeric_substring_in_client_error_or_overflow_is_not_misclassified() -> None:
+    from kohaku.providers.error_classification import rotation_cooldown_s
+
+    # HTTP 400 containing "50000" must NOT be treated as HTTP 500 or retryable.
+    client_resp = LLMResponse(
+        content="Invalid parameter: max_tokens=50000 exceeds allowed range",
+        finish_reason="error",
+        error_status_code=400,
+    )
+    client_err = classify_provider_error(client_resp)
+    assert client_err.category == "invalid_request"
+    assert client_err.retryable is False
+    assert client_err.rotatable is False
+    assert rotation_cooldown_s(client_resp) is None
+
+    # Context overflow mentioning "150300" must NOT trigger 503 rotation cooldown.
+    overflow_resp = LLMResponse(
+        content="Prompt length 150300 tokens exceeds maximum context length 128000",
+        finish_reason="error",
+        error_status_code=400,
+    )
+    overflow_err = classify_provider_error(overflow_resp)
+    assert overflow_err.category == "context_overflow"
+    assert overflow_err.context_overflow is True
+    assert overflow_err.retryable is False
+    assert overflow_err.rotatable is False
+    assert rotation_cooldown_s(overflow_resp) is None
+
+    # Auth error (401) must never be rotated with a transient cooldown.
+    auth_resp = LLMResponse(
+        content="Unauthorized: invalid api key (ref 50301)",
+        finish_reason="error",
+        error_status_code=401,
+    )
+    auth_err = classify_provider_error(auth_resp)
+    assert auth_err.category == "auth"
+    assert auth_err.retryable is False
+    assert auth_err.rotatable is False
+    assert rotation_cooldown_s(auth_resp) is None
+
+
+def test_anthropic_529_overloaded_and_codex_friendly_overflow_classification() -> None:
+    from kohaku.providers.error_classification import rotation_cooldown_s
+
+    overloaded_resp = LLMResponse(
+        content="API overloaded_error",
+        finish_reason="error",
+        error_status_code=529,
+        error_type="overloaded_error",
+    )
+    overloaded = classify_provider_error(overloaded_resp)
+    assert overloaded.category == "overloaded"
+    assert overloaded.retryable is True
+    assert overloaded.rotatable is True
+    cooldown = rotation_cooldown_s(overloaded_resp)
+    assert cooldown is not None and cooldown > 0
+
+    codex_overflow = classify_provider_error(
+        LLMResponse(
+            content="Your input exceeds the context window of this model.",
+            finish_reason="error",
+            error_status_code=400,
+        )
+    )
+    assert codex_overflow.category == "context_overflow"
+    assert codex_overflow.context_overflow is True
+
+    # BackendContextOverflow.from_report normalizes non-400 status codes so verified is True.
+    normalized = BackendContextOverflow.from_report(
+        500, None, None, "maximum context length exceeded",
+    )
+    assert normalized is not None
+    assert normalized.verified is True
+    assert normalized.status_code == 400

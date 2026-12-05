@@ -412,8 +412,9 @@ class BackendContextOverflow(ProviderRequestRejected):
             content=content,
         )
         if classification.context_overflow or (status == 413 and classification.payload_too_large):
+            normalized_status = status if status in (400, 413, 422) else 400
             return cls(
-                status_code=status or 400,
+                status_code=normalized_status,
                 code="context_length_exceeded",
                 error_type="context_length_exceeded",
             )
@@ -1274,7 +1275,7 @@ def validate_finalized_request(
             measurement.limit_bytes,
         )
     if not measurement.fits:
-        if limits is not None and limits.soft_token_admission:
+        if is_soft_admissible_measurement(measurement, limits):
             return measurement
         reason = "local_estimated_admission" if policy == ESTIMATED_COMPAT_POLICY else (
             "estimated_admission"
