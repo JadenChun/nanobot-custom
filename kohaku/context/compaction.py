@@ -25,6 +25,7 @@ from kohaku.agent.context_governance import (
     SourceCompactionState,
     SourceCompactionUnavailableError,
 )
+from kohaku.context.budget import TokenMeter
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.providers.base import ProviderCallContext
 from kohaku.providers.conversation_state import ProviderConversationStateController
@@ -129,7 +130,8 @@ class CompactionEngine(ContextGovernor):
                                      stream: bool = False,
                                      tool_choice: str | dict[str, Any] | None = None,
                                      provider_context: ProviderCallContext | None = None,
-                                     recovery_root_reason: str | None = None) -> SourceTranscript:
+                                     recovery_root_reason: str | None = None,
+                                     rejected_input_tokens: int | None = None) -> SourceTranscript:
         """Summarize eligible closed source chunks at the configured pressure."""
         from kohaku.agent.memory import Consolidator
         from kohaku.session.checkpoint_dependencies import (
@@ -185,11 +187,20 @@ class CompactionEngine(ContextGovernor):
             measurement_source = main_preview.measurement.source
             budget = main_preview.measurement.input_limit_tokens or 0
         else:
-            estimated, measurement_source = governance.estimate_prompt_tokens_chain(
+            anchor = (
+                provider_context.prompt_usage_anchor
+                if provider_context is not None
+                else state.prompt_usage_anchor
+            )
+            current_epoch = state.source.projection_epoch if state.source is not None else None
+            estimated, measurement_source = TokenMeter.estimate_anchored_tokens(
                 summary_runtime.provider,
                 summary_runtime.model,
                 view.messages(),
                 tool_definitions,
+                anchor=anchor,
+                projection_epoch=current_epoch,
+                fallback=governance.estimate_prompt_tokens_chain,
             )
             if summary_runtime is not compaction.runtime and summary_runtime.context_window_tokens:
                 budget = max(
@@ -202,6 +213,12 @@ class CompactionEngine(ContextGovernor):
                 budget = self.input_budget(state.config)
         if main_preview is None and not budget:
             budget = self.input_budget(state.config)
+        if (
+            type(rejected_input_tokens) is int
+            and rejected_input_tokens > 0
+            and rejected_input_tokens > estimated
+        ):
+            estimated = rejected_input_tokens
         check_deadline()
         generation_allowance = self._summary_generation_allowance(compaction, budget)
         summary_reserve = self._summary_reserve(state.config, compaction, budget)
@@ -575,6 +592,7 @@ class CompactionEngine(ContextGovernor):
                             tools=call_tools,
                             tool_choice=call_tool_choice,
                             on_transport_attempt=record_auxiliary_attempt,
+                            max_transient_retries=3,
                         )
                 except BaseException:
                     if metrics.calls > calls_before:

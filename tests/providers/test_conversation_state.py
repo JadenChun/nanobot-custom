@@ -966,7 +966,7 @@ def test_controller_estimates_active_state_plus_pending_delta(monkeypatch) -> No
     assert tokens == 550
     assert seen == {
         "messages": [{"role": "user", "content": "new delta"}],
-        "tools": [{"type": "web_search"}],
+        "tools": None,
     }
 
 

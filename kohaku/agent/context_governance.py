@@ -21,7 +21,7 @@ from uuid import uuid4
 from loguru import logger
 
 from kohaku.agent.context import TranscriptInput
-from kohaku.context.budget import TokenMeter
+from kohaku.context.budget import PromptUsageAnchor, TokenMeter
 from kohaku.context.tool_result_gate import ToolResultGate
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.providers.base import (
@@ -308,6 +308,7 @@ class ModelRequestState:
     conversation: ProviderConversationStateController
     usage: LLMUsage | None = None
     local_usage_anchor: LocalUsageAnchor | None = field(default=None, repr=False)
+    prompt_usage_anchor: PromptUsageAnchor | None = field(default=None, repr=False)
     messages: list[dict[str, Any]] | None = None
     tool_definitions: list[dict[str, Any]] | None = None
     compaction: ContextCompactionState | None = None
@@ -399,6 +400,7 @@ class ContextGovernor:
             state.usage = None
             state.invalidate_context_usage()
             state.local_usage_anchor = None
+            state.prompt_usage_anchor = None
             state.messages = None
             state.source_view = None
             state.tool_definitions = None
@@ -472,6 +474,7 @@ class ContextGovernor:
             state.usage = None
             state.invalidate_context_usage()
             state.local_usage_anchor = None
+            state.prompt_usage_anchor = None
             state.conversation.replace_transcript(compaction.raw_messages)
         return updated.with_runtime(*notes)
 
@@ -700,6 +703,7 @@ class ContextGovernor:
         state.usage = None
         state.invalidate_context_usage()
         state.local_usage_anchor = None
+        state.prompt_usage_anchor = None
         state.conversation.replace_transcript(compaction.raw_messages)
         if committed is not None and compaction.on_checkpoint is not None:
             try:
@@ -821,13 +825,15 @@ class ContextGovernor:
                                      stream: bool = False,
                                      tool_choice: str | dict[str, Any] | None = None,
                                      provider_context: ProviderCallContext | None = None,
-                                     recovery_root_reason: str | None = None) -> SourceTranscript:
+                                     recovery_root_reason: str | None = None,
+                                     rejected_input_tokens: int | None = None) -> SourceTranscript:
         from kohaku.context.compaction import CompactionEngine
 
         return await CompactionEngine.compact_source_request(
             self, state, view, tool_definitions=tool_definitions, force=force, stream=stream,
             tool_choice=tool_choice, provider_context=provider_context,
             recovery_root_reason=recovery_root_reason,
+            rejected_input_tokens=rejected_input_tokens,
         )
 
     @staticmethod
@@ -882,6 +888,7 @@ class ContextGovernor:
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
         provider_context: ProviderCallContext | None = None,
+        rejected_input_tokens: int | None = None,
     ) -> SourceRecoveryOutcome:
         """Spend one forced source-compaction pass for one attributed rejection."""
         source, compaction = state.source, state.source_compaction
@@ -926,6 +933,14 @@ class ContextGovernor:
         )
         previous_epoch = source.projection_epoch
         try:
+            effective_rejected = rejected_input_tokens
+            if (
+                effective_rejected is None
+                and backend_overflow is not None
+                and type(backend_overflow.n_prompt_tokens) is int
+                and backend_overflow.n_prompt_tokens > 0
+            ):
+                effective_rejected = backend_overflow.n_prompt_tokens
             prepared, provider_context = await self.prepare_request(
                 state,
                 rejected_messages,
@@ -937,6 +952,7 @@ class ContextGovernor:
                 tool_choice=tool_choice,
                 recovery_root_reason=root_reason,
                 provider_context=provider_context,
+                rejected_input_tokens=effective_rejected,
             )
         except SourceCompactionUnavailableError as exc:
             return SourceRecoveryOutcome(None, None, root_reason, exc.reason)
@@ -1332,6 +1348,27 @@ class ContextGovernor:
             tool_choice=tool_choice,
         )
 
+    @staticmethod
+    def _is_soft_admissible_estimate(
+        config: ContextGovernanceConfig,
+        estimated: int,
+        budget: int,
+        source: str,
+    ) -> bool:
+        if budget <= 0 or estimated <= budget or not config.context_window_tokens:
+            return False
+        uncertain_prefixes = (
+            "tiktoken_compatibility",
+            "heuristic",
+            "strict_cl100k_calibrated",
+            "canonical_json_utf8_bytes",
+            "estimated_compat_unavailable_utf8_byte_ceiling",
+            "tiktoken",
+        )
+        if not source.startswith(uncertain_prefixes):
+            return False
+        return estimated <= int(config.context_window_tokens * 1.15)
+
     def ensure_request_fits(
         self,
         config: ContextGovernanceConfig,
@@ -1341,6 +1378,8 @@ class ContextGovernor:
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
         provider_context: ProviderCallContext | None = None,
+        projection_epoch: int | None = None,
+        allow_soft_admission: bool = False,
     ) -> list[dict[str, Any]]:
         """Validate an exact model request without dropping any messages."""
         preview = self._prepared_budget_preview(
@@ -1361,13 +1400,28 @@ class ContextGovernor:
             if not config.context_window_tokens:
                 return messages
             budget = self.input_budget(config)
-            estimated, source = estimate_prompt_tokens_chain(
+            anchor = provider_context.prompt_usage_anchor if provider_context is not None else None
+            estimated, source = TokenMeter.estimate_anchored_tokens(
                 config.provider,
                 config.model,
                 messages,
                 tool_definitions,
+                anchor=anchor,
+                projection_epoch=projection_epoch,
+                fallback=estimate_prompt_tokens_chain,
             )
         if budget > 0 and estimated <= budget:
+            return messages
+        if allow_soft_admission and self._is_soft_admissible_estimate(
+            config, estimated, budget, source,
+        ):
+            logger.warning(
+                "Allowing borderline estimated request through soft admission "
+                "(estimated={} budget={} source={})",
+                estimated,
+                budget,
+                source,
+            )
             return messages
         raise ContextWindowExceededError(
             session_key=config.session_key,
@@ -1388,6 +1442,7 @@ class ContextGovernor:
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
         provider_context: ProviderCallContext | None = None,
+        projection_epoch: int | None = None,
     ) -> tuple[int, str] | None:
         """Return the authoritative measurement when a request is pressured."""
         if not config.context_window_tokens:
@@ -1406,6 +1461,7 @@ class ContextGovernor:
             budget = preview.measurement.input_limit_tokens or 0
         else:
             budget = self.input_budget(config)
+            anchor = provider_context.prompt_usage_anchor if provider_context is not None else None
             if request_context_tokens is not None:
                 measured = request_context_tokens
                 source = "resumed provider state plus pending messages"
@@ -1417,11 +1473,14 @@ class ContextGovernor:
                 measured = usage.context_tokens
                 source = "matching provider usage"
             else:
-                measured, source = estimate_prompt_tokens_chain(
+                measured, source = TokenMeter.estimate_anchored_tokens(
                     config.provider,
                     config.model,
                     messages,
                     tool_definitions,
+                    anchor=anchor,
+                    projection_epoch=projection_epoch,
+                    fallback=estimate_prompt_tokens_chain,
                 )
         if budget > 0 and measured < budget:
             return None
@@ -1510,6 +1569,7 @@ class ContextGovernor:
             transcript_boundary=transcript_boundary,
         )
         state.local_usage_anchor = None
+        state.prompt_usage_anchor = None
         state.invalidate_context_usage()
         await state.events.emit(
             ContextCompactionEvent(
@@ -1578,6 +1638,7 @@ class ContextGovernor:
             state.usage = None
             state.invalidate_context_usage()
             state.local_usage_anchor = None
+            state.prompt_usage_anchor = None
             state.conversation.replace_transcript(updated.messages())
         return updated.with_runtime(*extensions)
 
@@ -1594,16 +1655,23 @@ class ContextGovernor:
         tool_choice: str | dict[str, Any] | None = None,
         recovery_root_reason: str | None = None,
         provider_context: ProviderCallContext | None = None,
+        rejected_input_tokens: int | None = None,
     ) -> tuple[list[dict[str, Any]], ProviderCallContext | None]:
         """Prepare, compact or fit, and record the exact provider payload."""
         binding = self._binding_for_request(state, tool_definitions)
         generation = self._captured_generation(state.config)
+        current_epoch = state.source.projection_epoch if state.source is not None else None
         if (
             state.local_usage_anchor is not None
             and state.source is not None
             and state.local_usage_anchor.projection_epoch != state.source.projection_epoch
         ):
             state.local_usage_anchor = None
+        if (
+            state.prompt_usage_anchor is not None
+            and state.prompt_usage_anchor.projection_epoch != current_epoch
+        ):
+            state.prompt_usage_anchor = None
         incoming_route_index = (
             provider_context.route_candidate_index
             if provider_context is not None and provider_context.route_candidate_index > 0
@@ -1621,6 +1689,7 @@ class ContextGovernor:
             ),
             context_window_tokens=state.config.context_window_tokens,
             local_usage_anchor=state.local_usage_anchor,
+            prompt_usage_anchor=state.prompt_usage_anchor,
             preserve_image_history=state.config.preserve_source,
             route_candidate_index=incoming_route_index,
             route_consumed_through=incoming_consumed_through,
@@ -1639,9 +1708,16 @@ class ContextGovernor:
                 source_view = self.project_source_images(
                     state, source_view, transcript, tool_definitions,
                 )
+                current_epoch = state.source.projection_epoch if state.source is not None else None
+                if (
+                    state.prompt_usage_anchor is not None
+                    and state.prompt_usage_anchor.projection_epoch != current_epoch
+                ):
+                    state.prompt_usage_anchor = None
                 request_context = replace(
                     request_context,
                     local_usage_anchor=state.local_usage_anchor,
+                    prompt_usage_anchor=state.prompt_usage_anchor,
                 )
                 try:
                     source_view = await self.compact_source_request(
@@ -1653,6 +1729,7 @@ class ContextGovernor:
                         tool_choice=tool_choice,
                         provider_context=request_context,
                         recovery_root_reason=recovery_root_reason,
+                        rejected_input_tokens=rejected_input_tokens,
                     )
                 except SourceCompactionUnavailableError as exc:
                     if force_source_compaction:
@@ -1665,6 +1742,10 @@ class ContextGovernor:
                 messages = source_view.messages()
             else:
                 messages = recent_image_messages(messages)
+            allow_soft = (
+                state.source_compaction is not None
+                and not force_source_compaction
+            )
             prepared = self.ensure_request_fits(
                 state.config,
                 deepcopy(messages),
@@ -1672,6 +1753,10 @@ class ContextGovernor:
                 stream=stream,
                 tool_choice=tool_choice,
                 provider_context=request_context,
+                projection_epoch=(
+                    state.source.projection_epoch if state.source is not None else None
+                ),
+                allow_soft_admission=allow_soft,
             )
             if state.source_compaction is not None:
                 state.source_compaction.writer.owner.validate_dispatch()
@@ -1694,6 +1779,7 @@ class ContextGovernor:
                 provider_context or ProviderCallContext(),
                 events=state.events,
                 local_usage_anchor=state.local_usage_anchor,
+                prompt_usage_anchor=state.prompt_usage_anchor,
                 preserve_image_history=True,
                 route_candidate_index=incoming_route_index,
                 route_consumed_through=incoming_consumed_through,
@@ -1706,6 +1792,18 @@ class ContextGovernor:
                 tool_choice=tool_choice,
                 provider_context=final_context,
             )
+            if (
+                allow_soft
+                and final_context.selected_route is None
+                and final_context.request_limits is not None
+            ):
+                final_context = replace(
+                    final_context,
+                    request_limits=replace(
+                        final_context.request_limits,
+                        soft_token_admission=True,
+                    ),
+                )
             state.capture_prepared_context_usage(final_context)
             return prepared, final_context
         prepared = self.prepare_messages_for_model(state.config, messages)
@@ -1713,7 +1811,12 @@ class ContextGovernor:
         if image_view_changed:
             state.conversation.invalidate()
             state.local_usage_anchor = None
-            request_context = replace(request_context, local_usage_anchor=None)
+            state.prompt_usage_anchor = None
+            request_context = replace(
+                request_context,
+                local_usage_anchor=None,
+                prompt_usage_anchor=None,
+            )
         model_messages: list[dict[str, Any]] | None = prepared
         supplemental_messages: list[dict[str, Any]] | None = None
         request_context_tokens = None
@@ -1813,6 +1916,7 @@ class ContextGovernor:
             provider_context or ProviderCallContext(),
             events=state.events,
             local_usage_anchor=state.local_usage_anchor,
+            prompt_usage_anchor=state.prompt_usage_anchor,
         )
         provider_context = self._attach_route_selection(
             state.config,
@@ -1847,6 +1951,9 @@ class ContextGovernor:
             stream=stream,
             tool_choice=tool_choice,
             provider_context=provider_context,
+            projection_epoch=(
+                state.source.projection_epoch if state.source is not None else None
+            ),
         )
         next_context = self._attach_route_selection(
             state.config,
@@ -1856,6 +1963,18 @@ class ContextGovernor:
             tool_choice=tool_choice,
             provider_context=replace(provider_context, selected_route=None),
         )
+        if (
+            next_context.selected_route is not None
+            and next_context.request_limits is not None
+            and next_context.request_limits.soft_token_admission
+        ):
+            next_context = replace(
+                next_context,
+                request_limits=replace(
+                    next_context.request_limits,
+                    soft_token_admission=False,
+                ),
+            )
         state.messages = deepcopy(prepared)
         state.tool_definitions = deepcopy(tool_definitions)
         state.capture_prepared_context_usage(next_context)

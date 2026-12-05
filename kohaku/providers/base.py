@@ -21,6 +21,7 @@ from loguru import logger
 
 from kohaku.events import NO_EVENTS, EventSink, RetryStatusEvent, RetryWaitEvent
 from kohaku.providers.capabilities import ModelCapabilities
+from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.image_history import recent_image_messages
 from kohaku.providers.request_budget import BackendContextOverflow as BackendContextOverflow
 from kohaku.providers.request_budget import (
@@ -46,6 +47,7 @@ from kohaku.providers.request_budget import ProviderRouteChanged as ProviderRout
 from kohaku.utils.helpers import sanitize_surrogates_deep
 
 if TYPE_CHECKING:
+    from kohaku.context.budget import PromptUsageAnchor
     from kohaku.llm_usage.models import LLMCallRecord
 
 STREAM_IDLE_TIMEOUT_ENV = "KOHAKU_STREAM_IDLE_TIMEOUT_S"
@@ -451,6 +453,7 @@ class ProviderCallContext:
     source_summary_mode: Literal["prefix", "canonical"] | None = None
     preserve_image_history: bool = False
     local_usage_anchor: LocalUsageAnchor | None = field(default=None, repr=False)
+    prompt_usage_anchor: PromptUsageAnchor | None = field(default=None, repr=False)
     direct_tool_count: int | None = None
     on_transport_attempt: Callable[[str], None] | None = field(
         default=None, repr=False, compare=False,
@@ -798,6 +801,8 @@ class LLMResponse:
     # Resolved context window capacity of the leaf provider that actually produced
     # this response, used when pre-request route preview was unavailable.
     context_window_tokens: int | None = field(default=None, repr=False)
+    response_provider: str | None = field(default=None, repr=False)
+    response_model: str | None = field(default=None, repr=False)
 
     @property
     def has_tool_calls(self) -> bool:
@@ -1349,44 +1354,12 @@ class LLMProvider(ABC):
     @classmethod
     def is_transient_response(cls, response: LLMResponse) -> bool:
         """Prefer structured error metadata, fallback to text markers for legacy providers."""
-        if response.error_should_retry is not None:
-            return bool(response.error_should_retry)
-
-        if response.error_status_code is not None:
-            status = int(response.error_status_code)
-            if status == 429:
-                return cls._is_retryable_429_response(response)
-            if status in cls._RETRYABLE_STATUS_CODES or status >= 500:
-                return True
-
-        kind = (response.error_kind or "").strip().lower()
-        if kind in cls._TRANSIENT_ERROR_KINDS:
-            return True
-
-        return cls._is_transient_error(response.content)
+        return classify_provider_error(response).retryable
 
     @classmethod
     def is_arrearage_response(cls, response: LLMResponse) -> bool:
-        """Detect API-key arrearage / quota / billing errors that won't clear on retry.
-
-        These surface as HTTP 402 or as billing semantic tokens (e.g.
-        ``insufficient_quota``, ``payment_required``); reuses the same token and
-        text markers the 429 retry policy treats as non-retryable.
-        """
-        if response.error_status_code is not None and int(response.error_status_code) == 402:
-            return True
-
-        type_token = cls._normalize_error_token(response.error_type)
-        code_token = cls._normalize_error_token(response.error_code)
-        if any(
-            token in cls._NON_RETRYABLE_429_ERROR_TOKENS
-            for token in (type_token, code_token)
-            if token is not None
-        ):
-            return True
-
-        content = (response.content or "").lower()
-        return any(marker in content for marker in cls._NON_RETRYABLE_429_TEXT_MARKERS)
+        """Detect API-key arrearage / quota / billing errors that won't clear on retry."""
+        return classify_provider_error(response).category == "quota_billing"
 
     @staticmethod
     def _normalize_error_token(value: Any) -> str | None:
@@ -2154,10 +2127,23 @@ class LLMProvider(ABC):
         max_attempts: int | None,
         on_retry_wait: RetryEventCallback | None = None,
         on_retry_status: RetryStatusCallback | None = None,
+        deadline_monotonic: float | None = None,
     ) -> None:
-        next_retry_at = time.time() + max(0.0, delay)
         remaining = max(0.0, delay)
+        if deadline_monotonic is not None:
+            remaining = min(
+                remaining,
+                max(0.0, deadline_monotonic - asyncio.get_running_loop().time()),
+            )
+        next_retry_at = time.time() + remaining
         while remaining > 0:
+            if deadline_monotonic is not None:
+                remaining = min(
+                    remaining,
+                    max(0.0, deadline_monotonic - asyncio.get_running_loop().time()),
+                )
+                if remaining <= 0:
+                    break
             if on_retry_wait:
                 kind = "persistent retry" if persistent else "retry"
                 await on_retry_wait(
@@ -2247,16 +2233,33 @@ class LLMProvider(ABC):
                 identical_error_count = 1 if error_key else 0
 
             if not self.is_transient_response(response):
-                payload_too_large = response.error_status_code == 413 or any(
-                    marker in (response.content or "").lower()
-                    for marker in ("payload too large", "request entity too large")
+                classification = classify_provider_error(response)
+                payload_too_large = classification.payload_too_large
+                allow_image_strip = not (
+                    classification.context_overflow and not payload_too_large
                 )
-                stripped = self._strip_image_content(
-                    kw["messages"], payload_too_large=payload_too_large,
-                )
+                has_images = allow_image_strip and self._contains_image_content(kw["messages"])
                 provider_context = kw.get("provider_context")
+                state_has_images = (
+                    allow_image_strip
+                    and isinstance(provider_context, ProviderCallContext)
+                    and provider_context.conversation_state is not None
+                    and (
+                        self._contains_image_content(provider_context.conversation_state.pending_messages)
+                        or self._contains_image_content(provider_context.conversation_state.payload)
+                    )
+                )
+                # Only attempt image stripping when images actually exist; text-only
+                # 413/overflow errors must fall through to BackendContextOverflow.
+                stripped = (
+                    self._strip_image_content(
+                        kw["messages"], payload_too_large=payload_too_large,
+                    )
+                    if has_images
+                    else None
+                )
                 stripped_context: ProviderCallContext | None = None
-                if isinstance(provider_context, ProviderCallContext):
+                if (has_images or state_has_images) and isinstance(provider_context, ProviderCallContext):
                     state = provider_context.conversation_state
                     if state is not None and (
                         stripped is not None
@@ -2349,6 +2352,17 @@ class LLMProvider(ABC):
                 int(round(delay)),
                 (response.content or "")[:120].lower(),
             )
+            retry_ctx = kw.get("provider_context")
+            deadline_monotonic = (
+                retry_ctx.request_deadline_monotonic
+                if isinstance(retry_ctx, ProviderCallContext)
+                else None
+            )
+            if (
+                deadline_monotonic is not None
+                and asyncio.get_running_loop().time() >= deadline_monotonic
+            ):
+                break
             await self._sleep_with_heartbeat(
                 delay,
                 attempt=attempt,
@@ -2357,6 +2371,7 @@ class LLMProvider(ABC):
                 max_attempts=None if persistent else len(delays) + 1,
                 on_retry_wait=on_retry_wait,
                 on_retry_status=on_retry_status,
+                deadline_monotonic=deadline_monotonic,
             )
 
         return last_response if last_response is not None else await call(**kw)  # pyright: ignore[reportUnnecessaryComparison]

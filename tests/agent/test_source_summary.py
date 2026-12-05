@@ -271,3 +271,79 @@ async def test_auxiliary_disables_anthropic_output_budget_expansion():
         kwargs['temperature'], kwargs['reasoning_effort'], None)
     assert built['max_tokens'] == 256
     assert built.get('thinking', {}).get('type') != 'enabled'
+
+
+async def test_compaction_transient_520_retries_within_deadline_and_stays_pinned(monkeypatch):
+    from kohaku.providers.fallback_provider import FallbackProvider
+
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("kohaku.agent.memory.asyncio.sleep", fake_sleep)
+
+    responses = [
+        LLMResponse(content="HTTP 520: Cloudflare origin error", finish_reason="error", error_status_code=520),
+        LLMResponse(content="Recovered summary after 520."),
+    ]
+
+    class SequenceProvider(SummaryProvider):
+        async def chat_stream(self, messages, **kwargs):
+            self.calls.append((messages, kwargs))
+            return responses.pop(0)
+
+    primary = SequenceProvider(None)
+    factory = Mock(side_effect=AssertionError("compaction must stay pinned to primary leaf"))
+    routed = FallbackProvider(primary, [object()], factory)
+    attempt_calls = 0
+
+    def on_attempt(_kind: str) -> None:
+        nonlocal attempt_calls
+        attempt_calls += 1
+
+    deadline = asyncio.get_running_loop().time() + 120.0
+    result = await Consolidator.summarize_prepared_source_chunk(
+        [{"role": "user", "content": "evidence"}],
+        runtime=runtime(routed),
+        max_output_tokens=32,
+        request_deadline_monotonic=deadline,
+        stream_idle_timeout_seconds=30.0,
+        source_summary_mode="canonical",
+        on_transport_attempt=on_attempt,
+        max_transient_retries=3,
+    )
+    assert result.status == "complete"
+    assert result.summary == "Recovered summary after 520."
+    assert result.calls == 2
+    assert len(primary.calls) == 2
+    assert delays == [1.0]
+    factory.assert_not_called()
+
+
+async def test_compaction_retry_aborts_immediately_when_deadline_too_close(monkeypatch):
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("kohaku.agent.memory.asyncio.sleep", fake_sleep)
+
+    provider = SummaryProvider(
+        LLMResponse(content="HTTP 520", finish_reason="error", error_status_code=520),
+    )
+    # Remaining time is 2.5s (< delay 1.0 + 2.0s headroom) -> must NOT sleep or retry!
+    deadline = asyncio.get_running_loop().time() + 2.5
+    result = await Consolidator.summarize_prepared_source_chunk(
+        [{"role": "user", "content": "evidence"}],
+        runtime=runtime(provider),
+        max_output_tokens=32,
+        request_deadline_monotonic=deadline,
+        stream_idle_timeout_seconds=30.0,
+        source_summary_mode="canonical",
+        max_transient_retries=3,
+    )
+    assert result.status == "provider_error"
+    assert result.calls == 1
+    assert len(provider.calls) == 1
+    assert delays == []

@@ -366,7 +366,7 @@ class ProviderConversationStateController:
             self._provider,
             self._model,
             pending_messages,
-            tool_definitions,
+            None if context_tokens > 0 else tool_definitions,
         )
         return context_tokens + max(0, delta_tokens)
 

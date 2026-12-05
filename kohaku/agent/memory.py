@@ -27,10 +27,12 @@ from loguru import logger
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.llm_usage.context import llm_usage_source
 from kohaku.providers.base import (
+    LLMResponse,
     LLMUsage,
     ProviderCallContext,
     ProviderConversationState,
 )
+from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.request_budget import (
     DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER,
     BackendContextOverflow,
@@ -1399,12 +1401,13 @@ class Consolidator:
         runtime: LLMRuntime,
         max_output_tokens: int = 2048,
         timeout_seconds: float = 60,
+        max_transient_retries: int = 0,
     ) -> SourceSummaryResult:
         """Summarize one governor-selected closed chunk without storage effects.
 
         The governor owns evidence selection, the four-call attempt limit, and
-        checkpoint publication. This method never archives, truncates, retries,
-        supplies tools, or resumes provider conversation state.
+        checkpoint publication. This method never archives, truncates, falls back
+        to raw text, supplies tools, or resumes provider conversation state.
         """
         if (type(max_output_tokens) is not int
                 or max_output_tokens <= 0
@@ -1417,7 +1420,7 @@ class Consolidator:
                                        None, 'input_overflow', 0)
         return await Consolidator.summarize_prepared_source_chunk(
             messages, runtime=runtime, max_output_tokens=max_output_tokens,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds, max_transient_retries=max_transient_retries,
         )
 
     @staticmethod
@@ -1434,12 +1437,15 @@ class Consolidator:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | dict[str, Any] | None = None,
         on_transport_attempt: Callable[[str], None] | None = None,
+        max_transient_retries: int = 0,
     ) -> SourceSummaryResult:
-        """Transport one already-built and preflighted auxiliary payload exactly once."""
+        """Transport one already-built and preflighted auxiliary payload with bounded retries."""
         if (type(max_output_tokens) is not int
                 or max_output_tokens <= 0
                 or not 0 < timeout_seconds <= 60):
             raise ValueError('Invalid source summary limits')
+        if type(max_transient_retries) is not int or max_transient_retries < 0:
+            raise ValueError('Invalid max_transient_retries')
         retained = max_output_tokens if retained_text_tokens is None else retained_text_tokens
         if type(retained) is not int or not 0 < retained <= max_output_tokens:
             raise ValueError('Invalid retained source summary limit')
@@ -1449,7 +1455,7 @@ class Consolidator:
         )
 
         transport_attempts = 0
-        transport_invoked = False
+        non_authoritative_calls = 0
 
         def record_transport_attempt(kind: str) -> None:
             nonlocal transport_attempts
@@ -1460,7 +1466,7 @@ class Consolidator:
         def physical_calls() -> int:
             if transport_attempts or transport_attempts_authoritative:
                 return transport_attempts
-            return int(transport_invoked)
+            return non_authoritative_calls
 
         provider_context = ProviderCallContext(
             request_limits=derive_provider_request_limits(
@@ -1496,86 +1502,131 @@ class Consolidator:
                 error_retry_after_s=error_retry_after_s,
             )
 
-        try:
-            if request_deadline_monotonic is None:
-                transport_invoked = True
-                call_kwargs: dict[str, Any] = {
-                    'messages': messages,
-                    'tools': tools,
-                    'model': runtime.model,
-                    'max_tokens': max_output_tokens,
-                    'temperature': runtime.generation.temperature,
-                    'reasoning_effort': 'none',
-                    'provider_context': provider_context,
-                }
-                if tool_choice is not None:
-                    call_kwargs['tool_choice'] = tool_choice
-                async with asyncio.timeout(timeout_seconds):
-                    response = await provider.chat_once(**call_kwargs)
-            else:
-                loop = asyncio.get_running_loop()
-                if loop.time() >= request_deadline_monotonic:
-                    return result('timeout', failure_reason='summary_overall_timeout')
-                generation = runtime.generation
-                transport_invoked = True
-                call_kwargs = {
-                    'messages': messages,
-                    'tools': tools,
-                    'model': runtime.model,
-                    'max_tokens': max_output_tokens,
-                    'temperature': generation.temperature,
-                    'reasoning_effort': 'none',
-                    'provider_context': provider_context,
-                }
-                if tool_choice is not None:
-                    call_kwargs['tool_choice'] = tool_choice
-                async with asyncio.timeout_at(request_deadline_monotonic):
-                    response = await provider.chat_stream_once(**call_kwargs)
-        except FinalizedRequestBudgetExceeded:
-            return result(
-                'input_overflow',
-                calls=transport_attempts,
-                failure_reason='local_estimated_admission',
-            )
-        except RequestPayloadBytesExceeded:
-            return result('input_overflow', calls=transport_attempts, failure_reason='payload_bytes')
-        except BackendContextOverflow:
-            return result(
-                'input_overflow',
-                calls=transport_attempts,
-                failure_reason='backend_context_overflow',
-            )
-        except ProviderRequestRejected as exc:
-            request_rejection_reason: SourceSummaryFailureReason = (
-                'unsupported_auxiliary_envelope'
-                if exc.reason == 'unsupported_auxiliary_envelope'
-                else 'invalid_request_envelope'
-            )
-            return result(
-                'input_overflow',
-                calls=transport_attempts,
-                failure_reason=request_rejection_reason,
-            )
-        except TimeoutError:
-            deadline_expired = (
-                request_deadline_monotonic is not None
-                and asyncio.get_running_loop().time() >= request_deadline_monotonic
-            )
-            return result(
-                'timeout',
-                calls=physical_calls(),
-                failure_reason=(
-                    'summary_overall_timeout'
-                    if deadline_expired
-                    else 'summary_idle_timeout'
-                ),
-            )
-        except Exception:
-            return result(
-                'provider_error',
-                calls=physical_calls(),
-                failure_reason='summary_provider_error',
-            )
+        backoff_delays = (1.0, 2.0, 4.0)
+        response: LLMResponse | None = None
+        for attempt in range(max_transient_retries + 1):
+            try:
+                if request_deadline_monotonic is None:
+                    non_authoritative_calls += 1
+                    call_kwargs: dict[str, Any] = {
+                        'messages': messages,
+                        'tools': tools,
+                        'model': runtime.model,
+                        'max_tokens': max_output_tokens,
+                        'temperature': runtime.generation.temperature,
+                        'reasoning_effort': 'none',
+                        'provider_context': provider_context,
+                    }
+                    if tool_choice is not None:
+                        call_kwargs['tool_choice'] = tool_choice
+                    async with asyncio.timeout(timeout_seconds):
+                        response = await provider.chat_once(**call_kwargs)
+                else:
+                    loop = asyncio.get_running_loop()
+                    if loop.time() >= request_deadline_monotonic:
+                        return result(
+                            'timeout',
+                            calls=physical_calls(),
+                            failure_reason='summary_overall_timeout',
+                        )
+                    generation = runtime.generation
+                    non_authoritative_calls += 1
+                    call_kwargs = {
+                        'messages': messages,
+                        'tools': tools,
+                        'model': runtime.model,
+                        'max_tokens': max_output_tokens,
+                        'temperature': generation.temperature,
+                        'reasoning_effort': 'none',
+                        'provider_context': provider_context,
+                    }
+                    if tool_choice is not None:
+                        call_kwargs['tool_choice'] = tool_choice
+                    async with asyncio.timeout_at(request_deadline_monotonic):
+                        response = await provider.chat_stream_once(**call_kwargs)
+            except FinalizedRequestBudgetExceeded:
+                return result(
+                    'input_overflow',
+                    calls=transport_attempts,
+                    failure_reason='local_estimated_admission',
+                )
+            except RequestPayloadBytesExceeded:
+                return result(
+                    'input_overflow',
+                    calls=transport_attempts,
+                    failure_reason='payload_bytes',
+                )
+            except BackendContextOverflow:
+                return result(
+                    'input_overflow',
+                    calls=transport_attempts,
+                    failure_reason='backend_context_overflow',
+                )
+            except ProviderRequestRejected as exc:
+                request_rejection_reason: SourceSummaryFailureReason = (
+                    'unsupported_auxiliary_envelope'
+                    if exc.reason == 'unsupported_auxiliary_envelope'
+                    else 'invalid_request_envelope'
+                )
+                return result(
+                    'input_overflow',
+                    calls=transport_attempts,
+                    failure_reason=request_rejection_reason,
+                )
+            except TimeoutError:
+                deadline_expired = (
+                    request_deadline_monotonic is not None
+                    and asyncio.get_running_loop().time() >= request_deadline_monotonic
+                )
+                return result(
+                    'timeout',
+                    calls=physical_calls(),
+                    failure_reason=(
+                        'summary_overall_timeout'
+                        if deadline_expired
+                        else 'summary_idle_timeout'
+                    ),
+                )
+            except Exception:
+                return result(
+                    'provider_error',
+                    calls=physical_calls(),
+                    failure_reason='summary_provider_error',
+                )
+
+            if (
+                response.finish_reason == 'error'
+                and response.error_kind not in {'summary_idle_timeout', 'summary_overall_timeout'}
+                and attempt < max_transient_retries
+            ):
+                classification = classify_provider_error(response)
+                if (
+                    classification.retryable
+                    and not classification.context_overflow
+                    and not classification.payload_too_large
+                ):
+                    raw_delay = (
+                        classification.retry_after_s
+                        if classification.retry_after_s is not None and classification.retry_after_s > 0
+                        else backoff_delays[min(attempt, len(backoff_delays) - 1)]
+                    )
+                    delay = min(10.0, raw_delay)
+                    if request_deadline_monotonic is not None:
+                        remaining = request_deadline_monotonic - asyncio.get_running_loop().time()
+                        if remaining <= 0:
+                            return result(
+                                'timeout',
+                                usage=response.usage,
+                                calls=physical_calls() or int(not transport_attempts_authoritative),
+                                failure_reason='summary_overall_timeout',
+                            )
+                        if remaining < delay + 2.0:
+                            break
+                    await asyncio.sleep(delay)
+                    continue
+            break
+
+        assert response is not None
         summary = response.content
         calls = physical_calls() or int(not transport_attempts_authoritative)
         if response.error_kind in {'summary_idle_timeout', 'summary_overall_timeout'}:

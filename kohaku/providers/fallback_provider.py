@@ -30,6 +30,7 @@ from kohaku.providers.base import (
     RetryStatusCallback,
     track_stream_delivery,
 )
+from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.request_budget import PreparedRequestRoute
 
 # Circuit breaker tuned to match OpenAICompatProvider's Responses API breaker.
@@ -205,9 +206,19 @@ class FallbackProvider(LLMProvider):
     def _with_leaf_context_window(
         response: LLMResponse,
         window: object,
+        *,
+        provider_name: str | None = None,
+        model: str | None = None,
     ) -> LLMResponse:
+        updates: dict[str, Any] = {}
         if type(window) is int and window > 0:
-            return replace(response, context_window_tokens=window)
+            updates["context_window_tokens"] = window
+        if provider_name and not response.response_provider:
+            updates["response_provider"] = provider_name
+        if model and not response.response_model:
+            updates["response_model"] = model
+        if updates:
+            return replace(response, **updates)
         return response
 
     @staticmethod
@@ -788,7 +799,10 @@ class FallbackProvider(LLMProvider):
                 self._primary_failures = 0
                 self._primary_tripped_at = None
                 return self._with_leaf_context_window(
-                    response, self._primary_context_window_tokens,
+                    response,
+                    self._primary_context_window_tokens,
+                    provider_name=self._primary.provider_name,
+                    model=primary_model,
                 )
             primary_response = response
             primary_error = (response.content or primary_error)[:120]
@@ -919,7 +933,10 @@ class FallbackProvider(LLMProvider):
                     fallback_model, primary_model,
                 )
                 return self._with_leaf_context_window(
-                    fallback_response, getattr(fallback, "context_window_tokens", None),
+                    fallback_response,
+                    getattr(fallback, "context_window_tokens", None),
+                    provider_name=fallback_provider.provider_name,
+                    model=fallback_model,
                 )
 
             last_response = fallback_response
@@ -990,57 +1007,8 @@ class FallbackProvider(LLMProvider):
 
     @staticmethod
     def _should_fallback(response: LLMResponse) -> bool:
-        if LLMProvider.is_arrearage_response(response):
-            return True
-        status = response.error_status_code
-        kind = (response.error_kind or "").lower()
-        error_type = (response.error_type or "").lower()
-        code = (response.error_code or "").lower()
-        text = (response.content or "").lower()
-        structured_values = (kind, error_type, code)
-
-        if kind in _AUTHENTICATION_ERROR_KINDS:
-            return True
-        if any(
-            token in value
-            for value in structured_values
-            for token in _AUTHENTICATION_ERROR_TOKENS
-        ):
-            return True
-        if kind in _NON_FALLBACK_ERROR_KINDS:
-            return False
-        if any(
-            token in value
-            for value in structured_values
-            for token in _NON_FALLBACK_ERROR_KINDS
-        ):
-            return False
-        if status in {401, 403}:
-            return True
-        if any(token in text for token in _AUTHENTICATION_ERROR_TOKENS):
-            return True
-        if response.error_should_retry is False:
-            return False
-        if status in {400, 404, 422}:
-            return False
-        if response.error_should_retry is True:
-            return True
-        if status is not None and (status in {408, 409, 429} or 500 <= status <= 599):
-            return True
-        if kind in _FALLBACK_ERROR_KINDS:
-            return True
-        return any(token in value for value in (kind, error_type, code, text) for token in _FALLBACK_ERROR_TOKENS)
+        return classify_provider_error(response).fallbackable
 
     @staticmethod
     def _is_authentication_failure(response: LLMResponse) -> bool:
-        structured_values = (
-            (response.error_kind or "").lower(),
-            (response.error_type or "").lower(),
-            (response.error_code or "").lower(),
-            (response.content or "").lower(),
-        )
-        return response.error_status_code in {401, 403} or any(
-            token in value
-            for value in structured_values
-            for token in _AUTHENTICATION_ERROR_TOKENS
-        )
+        return classify_provider_error(response).category == "auth"

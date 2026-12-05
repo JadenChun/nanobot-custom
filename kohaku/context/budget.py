@@ -2,15 +2,48 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from kohaku.providers.base import LLMProvider
 from kohaku.providers.request_budget import DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER
 from kohaku.utils.helpers import (
     count_text_tokens,
+    estimate_message_tokens,
     estimate_prompt_tokens_chain,
     truncate_text_to_tokens,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class PromptUsageAnchor:
+    """Provider-reported input token anchor for fast incremental delta metering."""
+
+    provider_name: str
+    model: str
+    projection_epoch: int | None
+    anchored_message_count: int
+    anchored_prefix_digest: str
+    prompt_tokens: int
+    output_tokens: int
+
+
+def prompt_prefix_digest(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+) -> str:
+    """Compute a deterministic content digest over an anchored prefix and tools."""
+    payload = json.dumps(
+        {"messages": messages, "tools": tools or []},
+        ensure_ascii=False,
+        sort_keys=True,
+        default=str,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 class TokenMeter:
@@ -27,6 +60,48 @@ class TokenMeter:
         tools: list[dict[str, Any]] | None = None,
     ) -> tuple[int, str]:
         return estimate_prompt_tokens_chain(provider, model, messages, tools)
+
+    @staticmethod
+    def estimate_anchored_tokens(
+        provider: object,
+        model: str | None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        *,
+        anchor: PromptUsageAnchor | None = None,
+        projection_epoch: int | None = None,
+        fallback: Callable[
+            [object, str | None, list[dict[str, Any]], list[dict[str, Any]] | None],
+            tuple[int, str],
+        ] | None = None,
+    ) -> tuple[int, str]:
+        """Measure prompt tokens using a valid provider usage anchor plus delta."""
+        fallback_fn = fallback or estimate_prompt_tokens_chain
+        if callable(getattr(provider, "estimate_prompt_tokens", None)):
+            return fallback_fn(provider, model, messages, tools)
+        if anchor is not None:
+            active_provider = (
+                TokenMeter.unwrap_anchor_provider(provider).provider_name
+                if isinstance(provider, LLMProvider)
+                else str(getattr(provider, "provider_name", "") or "")
+            )
+            active_model = model or ""
+            if (
+                anchor.provider_name == active_provider
+                and anchor.model == active_model
+                and anchor.projection_epoch == projection_epoch
+                and 0 < anchor.anchored_message_count <= len(messages)
+                and prompt_prefix_digest(
+                    messages[:anchor.anchored_message_count],
+                    tools,
+                ) == anchor.anchored_prefix_digest
+            ):
+                delta_messages = messages[anchor.anchored_message_count:]
+                delta_tokens = sum(
+                    estimate_message_tokens(msg) for msg in delta_messages
+                )
+                return max(1, anchor.prompt_tokens + delta_tokens), "provider_usage_anchor_plus_delta"
+        return fallback_fn(provider, model, messages, tools)
 
     @staticmethod
     def unwrap_anchor_provider(provider: LLMProvider) -> LLMProvider:

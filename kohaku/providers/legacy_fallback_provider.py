@@ -19,6 +19,7 @@ from kohaku.providers.base import (
     RetryEventCallback,
     RetryStatusCallback,
 )
+from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.fallback_provider import FallbackModelObserver, FallbackProvider
 
 _OWNER = '_nanobot_legacy_candidate'
@@ -163,6 +164,13 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
                     transport_receipt=None,
                     continuation_metadata_present=False,
                 )
+        if response.finish_reason != 'error':
+            updates: dict[str, Any] = {'local_usage_receipt': None}
+            if not response.response_provider:
+                updates['response_provider'] = self._candidates[slot].provider_name
+            if not response.response_model:
+                updates['response_model'] = self._model(slot)
+            return replace(response, **states, **updates)
         if not states and response.local_usage_receipt is None:
             return response
         return replace(response, **states, local_usage_receipt=None)
@@ -363,7 +371,7 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
 
     @classmethod
     def _eligible(cls, response: LLMResponse) -> bool:
-        return cls._is_quota_exhaustion_response(response) or cls._is_rate_limit_response(response)
+        return classify_provider_error(response).legacy_quota_fallbackable
 
     async def _try_with_fallback(
         self,

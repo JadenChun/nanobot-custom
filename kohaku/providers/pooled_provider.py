@@ -19,6 +19,7 @@ from kohaku.providers.base import (
     RetryEventCallback,
     RetryStatusCallback,
 )
+from kohaku.providers.error_classification import rotation_cooldown_s
 from kohaku.providers.key_pool import KeyPoolCoordinator
 
 _OWNER = '_nanobot_credential_owner'
@@ -55,26 +56,7 @@ _RATE_LIMIT_TEXT_MARKERS = (
 
 
 def _rotation_cooldown(response: LLMResponse) -> float | None:
-    if response.finish_reason != 'error':
-        return None
-    text = (response.content or '').lower()
-    status = response.error_status_code
-    if status not in (429, 503) and ('timeout' in text or 'timed out' in text or response.error_kind == 'timeout'):
-        return None
-    eligible = status in (429, 503) or any(marker in text for marker in (
-        'rate limit', 'rate_limit', 'quota', 'resource_exhausted', '429', 'unavailable', 'high demand', '503'))
-    if not eligible:
-        return None
-    if status == 503 or any(marker in text for marker in ('high demand', 'unavailable', 'timeout', 'timed out')):
-        return 15.0
-    quota = any(marker in text for marker in _QUOTA_EXHAUSTION_TEXT_MARKERS)
-    definitive = 'all configured api keys' in text or 'all api keys exhausted' in text
-    transient = any(marker in text for marker in _RATE_LIMIT_TEXT_MARKERS)
-    if (quota and (definitive or not transient)) or any(
-        marker in text for marker in ('current quota', 'plan and billing', 'resource_exhausted')
-    ):
-        return 1800.0
-    return 60.0
+    return rotation_cooldown_s(response)
 
 
 class PooledProvider(LLMProvider):

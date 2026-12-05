@@ -39,7 +39,7 @@ from kohaku.agent.tools.execution import (
 )
 from kohaku.agent.tools.registry import CapturedToolBindings, PolicyToolView, ToolRegistry
 from kohaku.agent.turn import ToolOutcome, TurnContext
-from kohaku.context.budget import TokenMeter
+from kohaku.context.budget import PromptUsageAnchor, TokenMeter, prompt_prefix_digest
 from kohaku.context.compaction import CompactionEngine
 from kohaku.context.tool_surface import ToolSurface
 from kohaku.events import NO_EVENTS, EventSink
@@ -2172,10 +2172,12 @@ class AgentRunner:
             exc.actual_provider, exc.actual_model,
         ):
             request_state.local_usage_anchor = None
+            request_state.prompt_usage_anchor = None
         next_context = replace(
             provider_context,
             selected_route=None,
             local_usage_anchor=request_state.local_usage_anchor,
+            prompt_usage_anchor=request_state.prompt_usage_anchor,
             route_candidate_index=max(
                 provider_context.route_candidate_index,
                 actual_index,
@@ -2504,6 +2506,18 @@ class AgentRunner:
                         source_view=source_view,
                         stream=wants_streaming,
                         provider_context=self._recovery_provider_context(provider_context, exc),
+                        rejected_input_tokens=(
+                            exc.measurement.input_tokens
+                            if isinstance(exc, FinalizedRequestBudgetExceeded)
+                            and exc.measurement is not None
+                            else (
+                                exc.n_prompt_tokens
+                                if isinstance(exc, BackendContextOverflow)
+                                and type(exc.n_prompt_tokens) is int
+                                and exc.n_prompt_tokens > 0
+                                else None
+                            )
+                        ),
                     )
                     recovery_failure_reason = recovered.unavailable_reason
                     if recovered.recovered:
@@ -2997,6 +3011,18 @@ class AgentRunner:
                         stream=False,
                         tool_choice='none' if tool_choice_none else None,
                         provider_context=self._recovery_provider_context(provider_context, exc),
+                        rejected_input_tokens=(
+                            exc.measurement.input_tokens
+                            if isinstance(exc, FinalizedRequestBudgetExceeded)
+                            and exc.measurement is not None
+                            else (
+                                exc.n_prompt_tokens
+                                if isinstance(exc, BackendContextOverflow)
+                                and type(exc.n_prompt_tokens) is int
+                                and exc.n_prompt_tokens > 0
+                                else None
+                            )
+                        ),
                     )
                     recovery_failure_reason = recovered.unavailable_reason
                     if recovered.recovered:
@@ -3183,6 +3209,7 @@ class AgentRunner:
     ) -> LLMUsage:
         assert state.messages is not None
         state.local_usage_anchor = None
+        state.prompt_usage_anchor = None
         state.usage = self._usage_or_estimate(
             spec,
             state.messages,
@@ -3211,12 +3238,10 @@ class AgentRunner:
         leaf = TokenMeter.unwrap_anchor_provider(spec.runtime.provider)
         reported = response.usage
         receipt = response.local_usage_receipt
-        if (
-            getattr(leaf, "supports_usage_anchor", False) is True
-            and recorded_response is not None
+        anchor_common_ok = (
+            recorded_response is not None
             and recorded_response.response is response
             and recorded_response.local_usage_anchor_eligible
-            and type(receipt) is LocalRequestUsageReceipt
             and response.finish_reason in {"stop", "tool_calls", "function_call"}
             and response.error_kind is None
             and reported is not None
@@ -3225,6 +3250,35 @@ class AgentRunner:
             and reported.input_tokens > 0
             and reported.reported_tokens > 0
             and reported.estimated_tokens == 0
+        )
+        if anchor_common_ok and reported is not None:
+            actual_provider = response.response_provider or getattr(leaf, "provider_name", None)
+            actual_model = response.response_model or getattr(spec.runtime, "model", None)
+            if (
+                isinstance(actual_provider, str)
+                and actual_provider
+                and isinstance(actual_model, str)
+                and actual_model
+            ):
+                state.prompt_usage_anchor = PromptUsageAnchor(
+                    provider_name=actual_provider,
+                    model=actual_model,
+                    projection_epoch=(
+                        state.source.projection_epoch if state.source is not None else None
+                    ),
+                    anchored_message_count=len(state.messages),
+                    anchored_prefix_digest=prompt_prefix_digest(
+                        state.messages,
+                        state.tool_definitions,
+                    ),
+                    prompt_tokens=reported.input_tokens,
+                    output_tokens=reported.output_tokens,
+                )
+        if (
+            anchor_common_ok
+            and getattr(leaf, "supports_usage_anchor", False) is True
+            and type(receipt) is LocalRequestUsageReceipt
+            and reported is not None
         ):
             state.local_usage_anchor = LocalUsageAnchor(
                 receipt=receipt,

@@ -88,8 +88,11 @@ class ProviderRequestLimits:
     completion_reserve_tokens: int | None = None
     safety_buffer_tokens: int = DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER
     model_context_window_tokens: int | None = None
+    soft_token_admission: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.soft_token_admission) is not bool:
+            raise ValueError("soft_token_admission must be a boolean")
         for name, value, allow_none in (
             ("total_tokens", self.total_tokens, False),
             ("completion_reserve_tokens", self.completion_reserve_tokens, True),
@@ -386,7 +389,7 @@ class BackendContextOverflow(ProviderRequestRejected):
     @property
     def verified(self) -> bool:
         if self.error_type == "context_length_exceeded":
-            return self.status_code in (400, 422) and self.code == self.error_type
+            return self.status_code in (400, 413, 422) and self.code == self.error_type
         return (
             self.status_code == self.code == 400
             and self.error_type == "exceed_context_size_error"
@@ -400,20 +403,18 @@ class BackendContextOverflow(ProviderRequestRejected):
         cls, status: int | None, code: str | None, error_type: str | None, content: str | None,
     ) -> BackendContextOverflow | None:
         """Recognize context rejection from normalized provider error fields."""
-        kinds = {"context_length_exceeded", "context_window_exceeded",
-                 "prompt_too_long", "input_too_long"}
-        known_code = code in kinds or error_type in kinds
-        if status not in (400, 422) and not (status is None and known_code):
-            return None
-        message = (content or "").lower()
-        if known_code or any(phrase in message for phrase in (
-            "prompt is too long", "input is too long", "input is too long for",
-            "exceeds the maximum context length", "maximum context length is",
-            "token count exceeds the maximum", "input length and `max_tokens` exceed context",
-            "input is too long for requested model", "exceeds the maximum input token count",
-        )):
+        from kohaku.providers.error_classification import classify_error_fields
+
+        classification = classify_error_fields(
+            status_code=status,
+            error_code=code,
+            error_type=error_type,
+            content=content,
+        )
+        if classification.context_overflow or (status == 413 and classification.payload_too_large):
             return cls(
-                status_code=status or 400, code="context_length_exceeded",
+                status_code=status or 400,
+                code="context_length_exceeded",
                 error_type="context_length_exceeded",
             )
         return None
@@ -1273,6 +1274,8 @@ def validate_finalized_request(
             measurement.limit_bytes,
         )
     if not measurement.fits:
+        if limits is not None and limits.soft_token_admission:
+            return measurement
         reason = "local_estimated_admission" if policy == ESTIMATED_COMPAT_POLICY else (
             "estimated_admission"
         )

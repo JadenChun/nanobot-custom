@@ -1843,6 +1843,13 @@ class OpenAICompatProvider(LLMProvider):
         except ValueError as exc:
             raise ProviderRequestRejected(reason="invalid_request_envelope") from exc
         if not measurement.fits:
+            limits = provider_context.request_limits if provider_context is not None else None
+            if (
+                limits is not None
+                and limits.soft_token_admission
+                and (provider_context is None or provider_context.source_summary_mode is None)
+            ):
+                return measurement
             raise FinalizedRequestBudgetExceeded(
                 measurement,
                 reason="local_estimated_admission",
@@ -3183,11 +3190,7 @@ class OpenAICompatProvider(LLMProvider):
         except ProviderRequestRejected:
             raise
         except Exception as e:
-            overflow = (
-                self._backend_context_overflow(e)
-                if self.policy.overflow_detection == "compat_400"
-                else None
-            )
+            overflow = self._backend_context_overflow(e)
             if overflow is not None:
                 raise overflow from e
             return self._handle_error(e, spec=self._spec, api_base=self.api_base)
@@ -3648,11 +3651,7 @@ class OpenAICompatProvider(LLMProvider):
             preserve_cleanup_outcome = True
             raise
         except Exception as e:
-            overflow = (
-                self._backend_context_overflow(e)
-                if self.policy.overflow_detection == "compat_400"
-                else None
-            )
+            overflow = self._backend_context_overflow(e)
             if overflow is not None:
                 raise overflow from e
             return self._handle_error(e, spec=self._spec, api_base=self.api_base)
