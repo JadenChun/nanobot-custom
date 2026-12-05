@@ -144,6 +144,17 @@ def _cache_tools_content_token_count(
     _TOOLS_CONTENT_TOKEN_CACHE[content_key] = token_count
 
 
+def _encode_text(enc: Any, text: str) -> list[int]:
+    """Encode text while allowing special-token literals like ``<|endoftext|>``."""
+    try:
+        return cast(list[int], enc.encode(text, disallowed_special=()))
+    except TypeError as exc:
+        # Lightweight test stubs sometimes define ``encode(self, text)`` without kwargs.
+        if "disallowed_special" in str(exc):
+            return cast(list[int], enc.encode(text))
+        raise
+
+
 def _estimate_tools_tokens(
     enc: Any,
     tools: list[dict[str, Any]],
@@ -179,7 +190,7 @@ def _estimate_tools_tokens(
         _cache_tools_token_count(cache_key, fingerprint, counts)
         return cached_count
 
-    token_count = len(enc.encode(rendered))
+    token_count = len(_encode_text(enc, rendered))
     counts[leading_separator] = token_count
     _cache_tools_token_count(cache_key, fingerprint, counts)
     _cache_tools_content_token_count(content_key, token_count)
@@ -448,11 +459,11 @@ def truncate_text(text: str, max_chars: int) -> str:
 
 
 def count_text_tokens(text: str) -> int:
-    """Measure text with the workspace tokenizer or a UTF-8 byte bound."""
+    """Measure text with the workspace tokenizer or a ~4-byte-per-token fallback."""
     try:
-        return len(_get_token_encoding().encode(text, disallowed_special=()))
+        return len(_encode_text(_get_token_encoding(), text))
     except Exception:
-        return len(text.encode("utf-8"))
+        return max(1, (len(text.encode("utf-8")) + 3) // 4) if text else 0
 
 
 def truncate_text_to_tokens(
@@ -850,7 +861,7 @@ def _estimate_prompt_tokens_with_source(
             if tools
             else 0
         )
-        message_tokens = len(enc.encode(message_payload)) if message_payload else 0
+        message_tokens = len(_encode_text(enc, message_payload)) if message_payload else 0
         return (
             message_tokens + tool_tokens + per_message_overhead + media_tokens,
             counter_source,
@@ -862,7 +873,7 @@ def _estimate_prompt_tokens_with_source(
             else ""
         )
         payload = message_payload + tool_payload
-        estimated = len(payload.encode("utf-8"))
+        estimated = max(1, (len(payload.encode("utf-8")) + 3) // 4) if payload else 0
         return estimated + per_message_overhead + media_tokens, "heuristic"
 
 
@@ -924,9 +935,9 @@ def estimate_message_tokens(message: dict[str, Any]) -> int:
         return max(4, media_tokens + 4)
     try:
         enc = _get_token_encoding()
-        return max(4, len(enc.encode(payload)) + 4 + media_tokens)
+        return max(4, len(_encode_text(enc, payload)) + 4 + media_tokens)
     except Exception:
-        return max(4, len(payload.encode("utf-8")) + 4 + media_tokens)
+        return max(4, (len(payload.encode("utf-8")) + 3) // 4 + 4 + media_tokens)
 
 
 def estimate_prompt_tokens_chain(

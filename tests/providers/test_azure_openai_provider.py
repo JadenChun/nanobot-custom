@@ -615,3 +615,20 @@ def test_get_default_model():
         api_key="k", api_base="https://r.com", default_model="my-deploy",
     )
     assert provider.get_default_model() == "my-deploy"
+
+
+@pytest.mark.parametrize("deployment", ["o3-mini", "gpt-5.4", "gpt-6.2-sol"])
+def test_azure_omits_reasoning_when_effort_is_none(deployment: str):
+    provider = AzureOpenAIProvider(
+        api_key="k", api_base="https://r.com", default_model=deployment,
+    )
+    body = provider._build_body(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=None,
+        model=deployment,
+        max_tokens=256,
+        temperature=0.2,
+        reasoning_effort="none",
+        tool_choice=None,
+    )
+    assert "reasoning" not in body

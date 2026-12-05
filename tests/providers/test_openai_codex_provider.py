@@ -125,6 +125,27 @@ def test_codex_http_friendly_error_omits_raw_body() -> None:
     assert "PRIVATE PROMPT MUST NOT APPEAR" not in message
 
 
+def test_codex_http_friendly_error_preserves_safe_400_metadata_without_raw_prompt() -> None:
+    raw = (
+        '{"error": {"message": "Unsupported value: \'none\' is not supported; PRIVATE PROMPT", '
+        '"type": "invalid_request_error", "param": "reasoning.effort", "code": "unsupported_value"}}'
+    )
+    message = _friendly_error(400, raw)
+    assert "HTTP 400: Codex API request failed" in message
+    assert "code=unsupported_value" in message
+    assert "type=invalid_request_error" in message
+    assert "param=reasoning.effort" in message
+    assert "PRIVATE PROMPT" not in message
+
+    overflow_raw = (
+        '{"error": {"message": "Your input exceeds the context window of this model; SECRET", '
+        '"type": "invalid_request_error", "code": "context_length_exceeded"}}'
+    )
+    overflow_msg = _friendly_error(400, overflow_raw)
+    assert "code=context_length_exceeded" in overflow_msg
+    assert "SECRET" not in overflow_msg
+
+
 @pytest.mark.asyncio
 async def test_codex_request_non_200_populates_http_metadata(monkeypatch) -> None:
     original_client = httpx.AsyncClient

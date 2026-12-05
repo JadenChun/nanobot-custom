@@ -414,6 +414,8 @@ class CompactionEngine(ContextGovernor):
         summary = candidate.previous_checkpoint.summary if candidate.previous_checkpoint is not None else None
         consumed: list[ConsumedSummaryChunk] = []
 
+        started_emitted = False
+
         async def emit_phase(
             phase: Literal['started', 'succeeded', 'failed', 'cancelled'],
         ) -> None:
@@ -425,7 +427,6 @@ class CompactionEngine(ContextGovernor):
             check_deadline()
 
         try:
-            await emit_phase('started')
             def fitting_chunk(
                 after: int, previous: str | None, upper: int,
             ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, str | None]:
@@ -553,6 +554,9 @@ class CompactionEngine(ContextGovernor):
                 ]))
                 self._preflight_summary_dependencies(state, attempt, preflight)
                 check_deadline()
+                if not started_emitted:
+                    started_emitted = True
+                    await emit_phase('started')
                 calls_before = metrics.calls
 
                 def record_auxiliary_attempt(_kind: str) -> None:
@@ -676,7 +680,7 @@ class CompactionEngine(ContextGovernor):
         except TimeoutError as exc:
             metrics.status = 'failed'
             metrics.failure_reason = 'summary_overall_timeout'
-            if asyncio.get_running_loop().time() < deadline:
+            if started_emitted and asyncio.get_running_loop().time() < deadline:
                 try:
                     await emit_phase('failed')
                 except TimeoutError:
@@ -698,7 +702,7 @@ class CompactionEngine(ContextGovernor):
                     'cancelled' if isinstance(exc, asyncio.CancelledError)
                     else 'summary_provider_error'
                 )
-            if asyncio.get_running_loop().time() < deadline:
+            if started_emitted and asyncio.get_running_loop().time() < deadline:
                 try:
                     await emit_phase(
                         'cancelled' if isinstance(exc, asyncio.CancelledError) else 'failed',

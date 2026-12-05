@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import ssl
 from collections.abc import Awaitable, Callable
 from typing import Any, cast
@@ -555,11 +556,46 @@ def _prompt_cache_key(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()
 
 
+_SAFE_CODEX_PARAM_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+_SAFE_CODEX_OVERFLOW_MARKERS = (
+    "context_length_exceeded",
+    "model_context_window_exceeded",
+    "exceeds the context window",
+    "maximum context length",
+    "reduce the length of the messages",
+)
+
+
 def _friendly_error(status_code: int, raw: str) -> str:
-    _ = raw
     if status_code == 429:
         return "ChatGPT usage quota exceeded or rate limit triggered. Please try again later."
-    return f"HTTP {status_code}: Codex API request failed"
+    base = f"HTTP {status_code}: Codex API request failed"
+    if status_code not in {400, 413, 422} or not raw:
+        return base
+    details: list[str] = []
+    error_type, error_code = LLMProvider._extract_error_type_code(raw)
+    if error_type:
+        details.append(f"type={error_type}")
+    if error_code:
+        details.append(f"code={error_code}")
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        parsed = None
+    if isinstance(parsed, dict):
+        err_obj = cast(dict[str, Any], parsed).get("error")
+        if isinstance(err_obj, dict):
+            param = cast(dict[str, Any], err_obj).get("param")
+            if isinstance(param, str) and _SAFE_CODEX_PARAM_RE.match(param):
+                details.append(f"param={param}")
+    lowered = raw.lower()
+    for marker in _SAFE_CODEX_OVERFLOW_MARKERS:
+        if marker in lowered and marker not in (error_code or "").lower():
+            details.append(marker)
+            break
+    if not details:
+        return base
+    return f"{base} ({', '.join(details)})"
 
 
 def _codex_error_response(exc: Exception) -> LLMResponse:

@@ -90,6 +90,34 @@ def test_build_kwargs_keeps_max_tokens_for_classic_model() -> None:
     assert kwargs["temperature"] == 0.3
 
 
+@pytest.mark.parametrize("model", ["o1", "o3-mini", "o4-mini", "gpt-5.4", "gpt-6.2-sol"])
+def test_build_kwargs_omits_reasoning_effort_when_none_on_always_reasoning_models(
+    model: str,
+) -> None:
+    spec = find_by_name("openai")
+    provider = OpenAICompatProvider(api_key="x", default_model=model, spec=spec)
+    kwargs = provider._build_kwargs(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=None,
+        model=model,
+        max_tokens=256,
+        temperature=0.2,
+        reasoning_effort="none",
+        tool_choice=None,
+    )
+    assert "reasoning_effort" not in kwargs
+    responses_body = provider._build_responses_body(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=None,
+        model=model,
+        max_tokens=256,
+        temperature=0.2,
+        reasoning_effort="none",
+        tool_choice=None,
+    )
+    assert "reasoning" not in responses_body
+
+
 def test_build_kwargs_uses_max_completion_tokens_for_copilot_classic_model() -> None:
     spec = find_by_name("github_copilot")
     assert spec is not None

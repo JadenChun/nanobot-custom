@@ -121,7 +121,7 @@ class ContextWindowExceededError(RuntimeError):
         )
 
 
-class SourceCompactionUnavailableError(SourceValidationError):
+class SourceCompactionUnavailableError(RuntimeError):
     """A bounded summary cannot be prepared or completed for this request."""
 
     def __init__(self, message: str, *, reason: str = 'no_progress') -> None:
@@ -1643,16 +1643,25 @@ class ContextGovernor:
                     request_context,
                     local_usage_anchor=state.local_usage_anchor,
                 )
-                source_view = await self.compact_source_request(
-                    state,
-                    source_view,
-                    tool_definitions=tool_definitions,
-                    force=force_source_compaction,
-                    stream=stream,
-                    tool_choice=tool_choice,
-                    provider_context=request_context,
-                    recovery_root_reason=recovery_root_reason,
-                )
+                try:
+                    source_view = await self.compact_source_request(
+                        state,
+                        source_view,
+                        tool_definitions=tool_definitions,
+                        force=force_source_compaction,
+                        stream=stream,
+                        tool_choice=tool_choice,
+                        provider_context=request_context,
+                        recovery_root_reason=recovery_root_reason,
+                    )
+                except SourceCompactionUnavailableError as exc:
+                    if force_source_compaction:
+                        raise
+                    logger.warning(
+                        'Proactive source compaction skipped after error (reason={}); '
+                        'continuing with uncompacted request',
+                        exc.reason,
+                    )
                 messages = source_view.messages()
             else:
                 messages = recent_image_messages(messages)

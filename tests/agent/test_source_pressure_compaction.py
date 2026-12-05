@@ -85,10 +85,10 @@ def install_test_stream_dispatch(provider, *, after_response=None, observe_conte
     provider.chat_stream_with_context = dispatch
 
 
-async def prepare(state):
+async def prepare(state, *, force: bool = False):
     return await ContextGovernor().prepare_request(state, state.source.transcript.messages(),
         source_view=state.source.transcript, transcript=state.source_compaction.raw_messages,
-        tool_definitions=None)
+        tool_definitions=None, force_source_compaction=force)
 
 
 @pytest.mark.parametrize('local', [False, True])
@@ -152,8 +152,16 @@ async def test_failed_attempt_retains_old_checkpoint_and_reports_cost(store, fai
                 return _response
 
             install_test_stream_dispatch(state.config.provider, after_response=mutate)
-        with pytest.raises((SourceValidationError, SessionWriteConflict, asyncio.CancelledError)):
-            await prepare(state)
+        if failure == 'invalid':
+            # Proactive compaction fails open when the uncompacted prompt still fits.
+            messages, context = await prepare(state)
+            assert context is not None
+            assert messages == active.messages()
+            with pytest.raises(SourceCompactionUnavailableError):
+                await prepare(state, force=True)
+        else:
+            with pytest.raises((SourceValidationError, SessionWriteConflict, asyncio.CancelledError)):
+                await prepare(state)
         after = owner.read_snapshot()
         assert after.events == before.events and after.checkpoint == before.checkpoint
         assert state.source.transcript == active and not state.source.has_pending_requests
@@ -186,8 +194,12 @@ async def test_fitting_early_group_does_not_spend_calls_before_impossible_later_
 
         state.config.provider.estimate_prompt_tokens = giant_group
         before, active = owner.read_snapshot(), state.source.transcript
-        with pytest.raises(SourceValidationError, match='Indivisible source group'):
-            await prepare(state)
+        with pytest.raises(SourceCompactionUnavailableError, match='Indivisible source group'):
+            await prepare(state, force=True)
+        assert state.config.provider.calls == []
+        assert owner.read_snapshot() == before and state.source.transcript == active
+        messages, context = await prepare(state)
+        assert context is not None and messages == active.messages()
         assert state.config.provider.calls == []
         assert owner.read_snapshot() == before and state.source.transcript == active
 
@@ -780,7 +792,7 @@ async def test_shared_overall_deadline_expires_across_progressing_summary_folds(
             SourceCompactionUnavailableError,
             match='operation deadline expired',
         ) as timeout:
-            await prepare(state)
+            await prepare(state, force=True)
 
         assert timeout.value.reason == 'summary_overall_timeout'
         assert started_calls == 2
@@ -1221,3 +1233,72 @@ async def test_compaction_shrinks_chunk_and_succeeds_after_local_estimated_admis
         assert metrics.status == 'succeeded'
         assert metrics.boundary > 0
         assert owner.read_snapshot().checkpoint is not None
+
+
+async def test_session_43b36887_endoftext_tail_meters_without_compaction(store):
+    """Literal <|endoftext|> in tool output must use tiktoken, not 1-byte/token fallback."""
+    async with acquire_execution(store, 'test:compact', run_id='run-endoftext') as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id='run-endoftext')
+        state = state_for(writer)
+        state.config.model = 'gpt-6.2-sol'
+        state.config.context_window_tokens = 500_000
+        state.config.max_tool_result_chars = 1_000_000
+        # Real tiktoken path (SummaryProvider has no estimate_prompt_tokens).
+        # ~605 KB payload (~110k tokens via tiktoken, ~22% of 500k window;
+        # old 1-byte/token fallback would inflate to ~605k and falsely trigger compaction).
+        payload = '<|endoftext|> ' + ('token word ' * 55_000)
+        writer.begin_tool_batch({
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [{'id': 'c1', 'type': 'function', 'function': {'name': 'exec', 'arguments': '{}'}}],
+        })
+        await writer.record_tool_result_event(KnownToolResult(
+            0, 'c1', 'exec', ToolOutcome(content=payload), payload, {'status': 'ok'}, True,
+        ))
+        writer.append_message({'role': 'user', 'content': 'continue'})
+        nodes = source_nodes(writer.owner.read_snapshot().events)
+        active = SourceTranscript((RuntimeNode('policy', {'role': 'system', 'content': 'policy'}), *nodes))
+        state.source = SourceRequestLedger(active, initial_eligible_ids=frozenset(n.event_id for n in nodes[:-1]))
+        state.source_compaction.raw_messages[:] = active.messages()
+        state.source_compaction.runtime = replace(
+            state.source_compaction.runtime, model='gpt-6.2-sol', context_window_tokens=500_000,
+        )
+
+        messages, _ = await prepare(state)
+        assert messages == active.messages()
+        assert state.config.provider.calls == []
+        assert state.source_compaction.attempts == []
+
+
+async def test_proactive_compaction_transient_520_fails_open_while_validation_error_raises(store):
+    async with acquire_execution(store, 'test:compact', run_id='run-failopen') as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id='run-failopen')
+        state = pressure_state(writer)
+        state.config.provider.response = LLMResponse(
+            content='HTTP 520: Cloudflare edge error',
+            finish_reason='error',
+            error_status_code=520,
+            error_should_retry=True,
+        )
+        before = owner.read_snapshot()
+        messages, context = await prepare(state)
+        assert context is not None
+        assert messages == before_msgs(state)
+        assert state.source_compaction.attempts[-1].status == 'failed'
+        assert state.source_compaction.attempts[-1].failure_reason == 'summary_provider_error'
+        assert owner.read_snapshot() == before
+
+        # Genuine SourceValidationError must never be swallowed by fail-open.
+        corrupt = SourceTranscript(state.source.transcript.nodes[:-1])
+        with pytest.raises(SourceValidationError):
+            await ContextGovernor().prepare_request(
+                state,
+                state.source.transcript.messages(),
+                source_view=corrupt,
+                transcript=state.source_compaction.raw_messages,
+                tool_definitions=None,
+            )
+
+
+def before_msgs(state):
+    return state.source.transcript.messages()

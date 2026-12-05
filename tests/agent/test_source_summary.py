@@ -101,17 +101,22 @@ async def test_prepared_summary_sends_the_exact_preflighted_payload_unchanged():
     assert provider.contexts[0].request_limits.total_tokens == 8192
 
 
-@pytest.mark.parametrize('response', [
-    LLMResponse(content=''), LLMResponse(content='partial', finish_reason='length'),
-    LLMResponse(content='error', finish_reason='error'),
-    LLMResponse(content='tool', tool_calls=[ToolCallRequest(id='x', name='write_file', arguments={})]),
-    LLMResponse(content='word ' * 5000), RuntimeError('provider failure'),
+@pytest.mark.parametrize(('response', 'expected_status'), [
+    (LLMResponse(content=''), 'invalid_response'),
+    (LLMResponse(content='partial', finish_reason='length'), 'invalid_response'),
+    (LLMResponse(content='error', finish_reason='error'), 'provider_error'),
+    (
+        LLMResponse(content='tool', tool_calls=[ToolCallRequest(id='x', name='write_file', arguments={})]),
+        'invalid_response',
+    ),
+    (LLMResponse(content='word ' * 5000), 'invalid_response'),
+    (RuntimeError('provider failure'), 'provider_error'),
 ])
-async def test_invalid_summary_has_no_raw_fallback_or_retry(response):
+async def test_invalid_summary_has_no_raw_fallback_or_retry(response, expected_status):
     provider = SummaryProvider(response)
     result = await Consolidator.summarize_source_chunk([{'role': 'user', 'content': 'raw evidence'}],
         None, runtime=runtime(provider), max_output_tokens=32)
-    assert result.status == 'invalid_response' and result.summary is None
+    assert result.status == expected_status and result.summary is None
     assert result.calls == 1 and len(provider.calls) == 1
 
 
@@ -245,7 +250,7 @@ async def test_summary_does_not_fallback_or_rotate_credentials():
     routed = FallbackProvider(pooled, [object()], factory)
     result = await Consolidator.summarize_source_chunk([{'role': 'user', 'content': 'input'}],
         None, runtime=runtime(routed))
-    assert result.status == 'invalid_response' and result.calls == 1
+    assert result.status == 'provider_error' and result.calls == 1
     assert len(primary.calls) == 1 and spare.calls == []
     factory.assert_not_called()
 

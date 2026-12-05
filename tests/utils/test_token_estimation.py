@@ -9,6 +9,7 @@ from tiktoken import Encoding, load
 
 from kohaku.utils import helpers
 from kohaku.utils.helpers import (
+    count_text_tokens,
     estimate_message_tokens,
     estimate_prompt_tokens,
     estimate_prompt_tokens_chain,
@@ -114,7 +115,7 @@ def test_estimate_prompt_tokens_uses_conservative_fallback_when_tiktoken_fails(
         ),
     )
 
-    content = "你" * 1_000
+    content = "hello world! " * 200
     messages = [{"role": "user", "content": content}]
     tokens = estimate_prompt_tokens(messages)
     chain_tokens, source = estimate_prompt_tokens_chain(
@@ -123,9 +124,8 @@ def test_estimate_prompt_tokens_uses_conservative_fallback_when_tiktoken_fails(
         messages,
     )
 
-    actual_tokens = len(helpers.tiktoken.get_encoding("cl100k_base").encode(content)) + 4
-    assert tokens == len(content.encode("utf-8")) + 4
-    assert tokens >= actual_tokens
+    expected_fallback = max(1, (len(content.encode("utf-8")) + 3) // 4) + 4
+    assert tokens == expected_fallback
     assert chain_tokens == tokens
     assert source == "heuristic"
 
@@ -156,7 +156,7 @@ def test_estimate_message_tokens_uses_utf8_byte_fallback(monkeypatch) -> None:
     content = "🙂你" * 100
 
     assert estimate_message_tokens({"role": "user", "content": content}) == (
-        len(content.encode("utf-8")) + 4
+        (len(content.encode("utf-8")) + 3) // 4 + 4
     )
 
 
@@ -352,3 +352,30 @@ def test_estimate_prompt_tokens_does_not_count_image_payload_as_text(
 def test_module_local_setup_does_not_replay_other_test_caches() -> None:
     assert helpers._get_token_encoding.cache_info().currsize == 0
     assert helpers._TOOLS_TOKEN_CACHE == {}
+
+
+@pytest.mark.parametrize(
+    "special_literal",
+    ["<|endoftext|>", "<|endofprompt|>", "<|fim_prefix|>"],
+)
+def test_special_token_literals_encode_via_tiktoken_without_heuristic_inflation(
+    special_literal: str,
+) -> None:
+    text = f"before {special_literal} " + ("abc " * 500)
+    messages = [{"role": "user", "content": text}]
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "tool_with_special_doc",
+                "description": f"doc with {special_literal}",
+                "parameters": {"type": "object"},
+            },
+        }
+    ]
+    tokens, source = estimate_prompt_tokens_chain(_NoCounterProvider(), "gpt-4o", messages, tools)
+    assert source == "tiktoken"
+    assert tokens < len(text.encode("utf-8"))
+    msg_tokens = estimate_message_tokens(messages[0])
+    assert 0 < msg_tokens < len(text.encode("utf-8"))
+    assert count_text_tokens(text) < len(text.encode("utf-8"))

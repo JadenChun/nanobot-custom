@@ -44,7 +44,16 @@ async def _checked(tmp_path, responses, summaries, *, messages=None, previous=No
         result = await Consolidator.summarize_source_chunk(
             source, prior, runtime=runtime, max_output_tokens=cap,
         )
-        assert result.status == ("complete" if summary is not None else "invalid_response")
+        expected_status = (
+            "complete"
+            if summary is not None
+            else (
+                "provider_error"
+                if getattr(responses[index], "finish_reason", None) == "error"
+                else "invalid_response"
+            )
+        )
+        assert result.status == expected_status
         assert result.summary == summary
         assert result.calls == 1
         assert provider.calls == index + 1  # No automatic retry consumes the next response.
@@ -194,7 +203,7 @@ async def test_transient_source_summary_failure_is_single_attempt(tmp_path, monk
     _, provider, results = await _checked(tmp_path, [
         LLMResponse(content="503 server error", finish_reason="error"), LLMResponse(content=text),
     ], [None, text])
-    assert [result.status for result in results] == ["invalid_response", "complete"]
+    assert [result.status for result in results] == ["provider_error", "complete"]
     assert provider.calls == 2
     assert delays == []
 
@@ -296,7 +305,7 @@ async def test_repeated_stateless_summary_calls_have_no_tool_fallback_learning(t
         LLMResponse(content="tool_choice required is unsupported", finish_reason="error"),
         LLMResponse(content="summary2"), LLMResponse(content="summary3"),
     ], [None, "summary2", "summary3"], previous=[None, "explicit prior2", "explicit prior3"])
-    assert [result.status for result in results] == ["invalid_response", "complete", "complete"]
+    assert [result.status for result in results] == ["provider_error", "complete", "complete"]
     assert provider.calls == 3
 
 
@@ -305,7 +314,7 @@ async def test_unrelated_error_is_single_attempt_invalid_summary(tmp_path):
     _, provider, results = await _checked(tmp_path, [
         LLMResponse(content="reasoning_effort is unsupported", finish_reason="error"),
     ], [None])
-    assert results[0].status == "invalid_response" and provider.calls == 1
+    assert results[0].status == "provider_error" and provider.calls == 1
 
 
 @pytest.mark.asyncio
@@ -325,7 +334,11 @@ async def test_repeated_invalid_summaries_never_raw_archive(tmp_path):
         LLMResponse(content="503", finish_reason="error"), _tool([]),
         LLMResponse(content="No tool call."),
     ], [None, None, None, "No tool call."], messages=_make_messages(10))
-    assert [result.status for result in results[:3]] == ["invalid_response"] * 3
+    assert [result.status for result in results[:3]] == [
+        "invalid_response",
+        "provider_error",
+        "invalid_response",
+    ]
     assert results[3].summary == "No tool call."
     assert provider.calls == 4
     assert not store.memory_file.exists()

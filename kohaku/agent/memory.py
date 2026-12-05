@@ -1296,6 +1296,9 @@ class SourceSummaryResult:
     status: str
     calls: int
     failure_reason: SourceSummaryFailureReason | None = None
+    error_status_code: int | None = None
+    error_should_retry: bool | None = None
+    error_retry_after_s: float | None = None
 
 
 class Consolidator:
@@ -1476,6 +1479,9 @@ class Consolidator:
         def result(status: str, *, summary: str | None = None,
                    usage: LLMUsage | None = None, calls: int = 0,
                    failure_reason: SourceSummaryFailureReason | None = None,
+                   error_status_code: int | None = None,
+                   error_should_retry: bool | None = None,
+                   error_retry_after_s: float | None = None,
                    ) -> SourceSummaryResult:
             return SourceSummaryResult(
                 summary,
@@ -1485,6 +1491,9 @@ class Consolidator:
                 status,
                 calls,
                 failure_reason,
+                error_status_code=error_status_code,
+                error_should_retry=error_should_retry,
+                error_retry_after_s=error_retry_after_s,
             )
 
         try:
@@ -1583,6 +1592,16 @@ class Consolidator:
             reason: SourceSummaryFailureReason = 'summary_tool_calls'
             return result('invalid_response', usage=response.usage, calls=calls,
                           failure_reason=reason)
+        if response.finish_reason == 'error':
+            return result(
+                'provider_error',
+                usage=response.usage,
+                calls=calls,
+                failure_reason='summary_provider_error',
+                error_status_code=response.error_status_code,
+                error_should_retry=response.error_should_retry,
+                error_retry_after_s=response.error_retry_after_s,
+            )
         if response.finish_reason != 'stop':
             reason = (
                 'summary_truncated'
