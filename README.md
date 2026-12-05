@@ -77,6 +77,7 @@ For package builds, the [WebUI source guide](./webui/README.md) explains the aut
 | Find commands and options | [CLI Reference](./docs/cli-reference.md) |
 | Use Kohaku from Python or an API client | [Python SDK](./docs/python-sdk.md) and [OpenAI-Compatible API](./docs/openai-api.md) |
 | Understand the source architecture | [Architecture](./docs/architecture.md) |
+| Check available features and their setup requirements | [Feature Map](./docs/feature-map.md) |
 | Diagnose a setup or runtime issue | [Troubleshooting](./docs/troubleshooting.md) |
 
 ## Architecture

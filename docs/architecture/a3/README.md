@@ -1,11 +1,10 @@
 # A3 architecture record
 
-This records the A3 audit and candidate refactor. The architecture baseline is
-dated 2026-11-11; implementation progress is updated through 2026-11-13. It collects
-the design, reasons, implementation order and evidence in the repository.
-**The plan is frozen as `A3-PLAN-2026-11-11`; the implementation merge is on HOLD.**
-The [freeze record](plan-review.md#frozen-baseline-and-subsequent-work) identifies the
-documentation baseline. Implementation and release acceptance remain open.
+This record preserves the A3 design, implementation order, and audit evidence.
+The plan freeze is `A3-PLAN-2026-11-11`. At that checkpoint, the implementation merge was on hold.
+Staging later merged the A3 implementation in [PR #27](https://github.com/JadenChun/nanobot-custom/pull/27).
+See [Architecture](../../architecture.md) and the [feature map](../../feature-map.md) for the current runtime.
+The [freeze record](plan-review.md#frozen-baseline-and-subsequent-work) identifies the original documentation baseline.
 
 The product decisions and plan are settled. Start with
 the [planning review and accepted D1–D7 direction](plan-review.md). The user selected Linux and
@@ -53,9 +52,8 @@ The handoff pins the artifacts and lists the remaining release acceptance work.
 
 ## Version boundary
 
-[The main architecture page](../../architecture.md) describes the staging baseline. This
-record describes a separately pinned implementation candidate; publishing these documents
-does not make that candidate merged behavior.
+The table records the source and evidence available during the A3 review.
+Each qualification result applies to its pinned revision.
 
 | Identity | Durable reference and meaning |
 | --- | --- |

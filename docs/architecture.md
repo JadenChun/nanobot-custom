@@ -1,36 +1,29 @@
 # Architecture
 
-This page maps Kohaku's runtime behavior to source files. Use it when you are debugging internals, reviewing a PR, adding a provider/channel/tool, or trying to understand where a user-visible behavior comes from.
+This guide maps the current staging runtime to the code that owns it. See the
+[feature map](./feature-map.md) for supported surfaces and setup requirements.
+See [Concepts](./concepts.md) for the product overview.
 
-For the product-level mental model, read [`concepts.md`](./concepts.md) first.
-
-This page describes the pre-refactor staging architecture. Its updated code baseline is
-`ab9598217f7bfe230466bc4c5513f188e869fced`, which combines remote staging
-`29612c3df01dc3dce3501fe349bcf555cd6c58b6` with the local feature repairs and a
-validated cancellation/recovery correction. The
-[feature repair results](./audits/feature-implementation-2026-11-05/repair-results.md)
-and [macOS follow-up](./audits/feature-implementation-2026-11-05/macos-repair-results.md)
-record those changes and their original validation limits.
-The separately pinned A3 candidate is documented in the [A3 architecture record](./architecture/a3/README.md),
-with its design, alternatives, decision status, ordered plan and review gates. Publishing that
-record does not make the candidate merged behavior; its implementation merge remains on hold.
+The [A3 architecture record](./architecture/a3/README.md) preserves the design decisions and audit evidence.
+The code now includes the A3 runtime, context pipeline redesign, shared run controls, and resilience fixes.
 
 ## Core Flow
 
 ```mermaid
 flowchart LR
-    Channel["Channel<br/>CLI, WebUI, chat apps"] --> Bus["MessageBus<br/>InboundMessage"]
-    Bus --> Loop["AgentLoop<br/>session, workspace, context"]
-    Loop --> Runner["AgentRunner<br/>provider/tool loop"]
-    Runner --> Provider["Provider<br/>LLM backend"]
-    Provider --> Runner
-    Runner --> Tools["Tools<br/>files, shell, web, MCP, cron"]
-    Tools --> Runner
-    Runner --> Loop
-    Loop --> Outbound["MessageBus<br/>OutboundMessage"]
-    Outbound --> Channel
-
-    Loop -. reads/writes .-> State["Session, memory,<br/>hooks, skills, templates"]
+    Channels["WebUI and chat channels"] --> Bus["MessageBus"]
+    Bus --> Loop["AgentLoop"]
+    Direct["CLI, SDK, API"] --> Loop
+    Loop --> Runner["Native AgentRunner"]
+    Loop --> External["ExternalHarnessRunner"]
+    Runner <--> Provider["Model providers"]
+    Runner <--> Tools["Tools and MCP"]
+    External <--> Bridge["Claude Agent SDK and model bridge"]
+    Runner --> Writer["SourceTurnWriter"]
+    External --> Writer
+    Writer --> Source["Canonical session records"]
+    Loop --> Controls["SessionRunController"]
+    Loop --> Delivery["Turn delivery and client projections"]
 ```
 
 Main files:
@@ -40,9 +33,12 @@ Main files:
 | Message events and queue | `kohaku/bus/events.py`, `kohaku/bus/queue.py` |
 | Turn orchestration | `kohaku/agent/loop.py` |
 | Provider/tool conversation loop | `kohaku/agent/runner.py` |
-| Context construction | `kohaku/agent/context.py` |
-| Session storage and compaction | `kohaku/session/manager.py` |
-| Long-term memory and Dream | `kohaku/agent/memory.py` |
+| Runtime setup and shutdown | [`runtime_composition.py`](../kohaku/runtime_composition.py), [`cli/gateway_runtime.py`](../kohaku/cli/gateway_runtime.py) |
+| Prompt and context construction | [`agent/context.py`](../kohaku/agent/context.py), [`context/compiler.py`](../kohaku/context/compiler.py) |
+| Request budgets and compaction | [`agent/context_governance.py`](../kohaku/agent/context_governance.py), [`context/compaction.py`](../kohaku/context/compaction.py) |
+| Run controls and approvals | [`agent/run_control.py`](../kohaku/agent/run_control.py), [`agent/approvals.py`](../kohaku/agent/approvals.py) |
+| Canonical session storage | [`session/source_store.py`](../kohaku/session/source_store.py), [`session/turn_writer.py`](../kohaku/session/turn_writer.py) |
+| External harness | [`harness/runner.py`](../kohaku/harness/runner.py), [`harness/anthropic_bridge.py`](../kohaku/harness/anthropic_bridge.py) |
 
 ## Agent Loop vs Agent Runner
 
@@ -71,6 +67,14 @@ that lifecycle. `AgentLoop.from_config()` therefore requires a caller-owned
 
 Keep this split in mind when debugging. If a problem is about channel routing, session keys, workspace selection, or outbound delivery, start in `agent/loop.py`. If it is about provider calls, tool calls, streaming, or iteration limits, start in `agent/runner.py`.
 
+`AgentLoop` dispatches a Claude Code session or child to `ExternalHarnessRunner`.
+The external runner uses the Claude Agent SDK and the configured model bridge.
+The [Claude Code design](./architecture/coding-harness-session-design.md) records the binding and ownership contracts.
+
+`SessionRunController` routes Stop, Steer, and approval decisions to the active run.
+An approval can pause the turn while the client displays a decision card.
+The WebUI composer queues follow-up input by default and offers Steer as an explicit action.
+
 ## Model capabilities
 
 The loop is model-agnostic. Model facts travel through an immutable
@@ -97,6 +101,9 @@ preset that declares `estimated_compat`; it is not a runtime branch. Any
 OpenAI-compatible provider can declare the same policy or opt in through
 `requestAccounting` / `maxRequestBytes` config. Generic budget, compaction, and
 pricing code consumes policy values rather than provider names.
+
+The [provider error classifier](../kohaku/providers/error_classification.py) identifies failures such as context overflow, rate limits, and authentication errors.
+Provider wrappers use that classification to decide when to retry, rotate keys, or use a fallback.
 
 ## Providers
 
@@ -138,9 +145,11 @@ Channels are discovered by scanning self-contained packages under `kohaku/channe
 
 - enabled chat channels;
 - the WebSocket channel when configured;
-- workspace-scoped cron service;
-- system jobs such as Dream and heartbeat;
+- scheduled execution and local triggers when enabled;
 - the health endpoint on `gateway.port`.
+
+The normal gateway exposes manual `/dream` and leaves periodic Dream and Heartbeat inactive.
+See [Automations](./automations.md) for the scheduler and delivery limits.
 
 The packaged WebUI is served by the WebSocket channel, not the health endpoint:
 
@@ -150,6 +159,9 @@ The packaged WebUI is served by the WebSocket channel, not the health endpoint:
 | WebUI/WebSocket | `http://127.0.0.1:8765` |
 
 WebUI source lives in `webui/`. The production build is written to `kohaku/web/dist/` and bundled into the wheel.
+
+The native desktop shell selects an installed Python runtime and opens its WebUI.
+The Android app uses shared WebUI assets and connects to its paired gateway.
 
 Useful docs:
 
@@ -163,6 +175,9 @@ Built-in tools are composed by the explicit foreground factories in
 `kohaku/agent/tools/fork_factories.py`. Installed tool packages may add a
 runtime tool through the `kohaku.tools` Python entry-point group. The loader
 validates and stages the complete manifest before changing the registry.
+
+The [tool surface](../kohaku/context/tool_surface.py) assembles the definitions for each model request.
+`tool_search` activates deferred tools when the model needs them. MCP tools use this mechanism by default.
 
 Important files:
 
@@ -226,15 +241,33 @@ a WebUI chat may select a separate project:
 | Project `AGENTS.md`, relative tool paths, and shell working directory | Effective project workspace |
 | Workspace access mode and project metadata | Session workspace scope |
 
-`ContextBuilder` combines project instructions with agent-owned profile and
-memory. Filesystem and search tools use the project as their ordinary boundary
+`ContextBuilder` uses `PromptCompiler` to combine project instructions with the agent profile and memory.
+Filesystem and search tools use the project as their ordinary boundary
 and receive only capability-specific read access to built-in/agent skills and
 the exact agent history file. Keep those cross-root capabilities read-only and
 explicit; do not treat the entire agent workspace as an allowed root.
 
+## Request Budgets and Compaction
+
+The runner measures the finalized provider request, including tool definitions and media.
+When the provider reports input usage, the [token meter](../kohaku/context/budget.py) can use it to anchor later estimates for that route.
+An uncertain token estimate can trigger compaction before it blocks a request.
+The provider's context overflow response can also trigger compaction and retry within the turn's limits.
+
+The compaction engine first tries to reuse the original message prefix for the summary request.
+If necessary, it reduces the evidence in stages before it requests a summary.
+The engine retains the canonical source events and checks [checkpoint dependencies](../kohaku/session/checkpoint_dependencies.py) against their boundaries.
+If a proactive summary fails, the runner can continue when the finalized request still fits.
+
 ## Memory and Sessions
 
-Session history is the near-term conversation replay. Memory is the longer-term workspace state.
+The canonical session store records admitted turns and tool results.
+The WebUI uses a display projection while the runner builds requests from the session source.
+`SourceTurnWriter` settles interrupted calls that the runner can prove were never dispatched or are safe to settle.
+Uncertain tool effects leave the session marked for recovery.
+
+The [attachment store](../kohaku/attachments/store.py) owns stored media.
+Typed references on session events let publication and cleanup check which assets those events retain.
 
 | Store | File area |
 |---|---|
@@ -243,7 +276,8 @@ Session history is the near-term conversation replay. Memory is the longer-term 
 | Consolidation source history | `<workspace>/memory/history.jsonl` |
 | Bootstrap identity files | `<workspace>/SOUL.md`, `<workspace>/USER.md`, templates under `kohaku/templates/` |
 
-Dream is implemented in `kohaku/agent/memory.py` and scheduled by the runtime when enabled.
+The [memory pipeline](../kohaku/context/memory_pipeline.py) maintains workspace memory separately from session replay.
+See [Memory](./memory.md) for consolidation and the manual Dream command.
 
 ## Security Boundaries
 
@@ -278,8 +312,8 @@ Prefer existing registry/discovery patterns over ad hoc wiring.
 Common checks:
 
 ```bash
-pytest tests/test_openai_api.py::test_function -v
-ruff check nanobot/
+pytest tests/test_openai_api.py::test_chat_completion_response_includes_usage -v
+ruff check kohaku/
 cd webui && bun run test
 cd webui && bun run build
 ```

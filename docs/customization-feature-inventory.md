@@ -1,5 +1,7 @@
 # Customization inventory: original nanobot, main and migration
 
+For the current staging feature map, see [Kohaku Feature Map](./feature-map.md).
+
 Date: 2026-10-22. Status: **source comparison with focused local checks**.
 This inventories implemented behavior and its origin; it does not qualify a
 production upgrade or authorize changes to the running marketing agent.

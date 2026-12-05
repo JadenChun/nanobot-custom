@@ -8,7 +8,7 @@ kohaku is a lightweight, open-source AI agent framework written in Python with a
 
 ```bash
 # Python: run single test / lint
-pytest tests/test_openai_api.py::test_function -v
+pytest tests/test_openai_api.py::test_chat_completion_response_includes_usage -v
 ruff check kohaku/
 
 # Strict type checking (matches CI)
@@ -42,14 +42,14 @@ Messages flow through an async `MessageBus` (`kohaku/bus/queue.py`) that decoupl
 - **Agent Loop** (`kohaku/agent/loop.py`, `runner.py`): The core processing engine. `AgentLoop` manages session keys, hooks, and context building. `AgentRunner` executes the multi-turn LLM conversation with tool execution.
 - **LLM Providers** (`kohaku/providers/`): Provider implementations (Anthropic, OpenAI-compatible, OpenAI Responses API, Azure, Bedrock, GitHub Copilot, OpenAI Codex, etc.) built on a common base (`base.py`). Includes image generation (`image_generation.py`) and audio transcription (`transcription.py`). `factory.py` and `registry.py` handle instantiation and model discovery.
 - **Channels** (`kohaku/channels/`): Platform integrations (Telegram, Discord, Slack, Feishu, Matrix, WhatsApp, QQ, WeChat, WeCom, DingTalk, Email, MoChat, MS Teams, WebSocket, Mattermost). `manager.py` discovers and coordinates them. Channels are self-contained packages auto-discovered via `pkgutil` scanning.
-- **Tools** (`kohaku/agent/tools/`): Agent capabilities exposed to the LLM: filesystem (read/write/edit/list), shell execution (with sandbox backends), web search/fetch, MCP servers, cron, notebook editing, subagent spawning, long-running tasks / sustained goals (`long_task.py`), image generation, and self-modification. Tools are auto-discovered via `pkgutil` scan + entry-point plugins.
-- **Memory** (`kohaku/agent/memory.py`): Session history persistence with Dream two-phase memory consolidation. Uses atomic writes with fsync for durability.
-- **Session Management** (`kohaku/session/`): Per-session history, context compaction, TTL-based auto-compaction (`manager.py`), and sustained goal state tracking (`goal_state.py`).
+- **Tools** (`kohaku/agent/tools/`): Foreground factories and entry-point plugins populate the tool registry. `kohaku/context/tool_surface.py` controls which definitions reach the model. `tool_search` activates deferred tools.
+- **Context and memory** (`kohaku/context/`): Prompt compilation, token budgeting, context compaction, and workspace memory. Run Dream manually with `/dream`.
+- **Session management** (`kohaku/session/`): Canonical history, turn writes, recovery, and sustained goal state. `kohaku/agent/run_control.py` routes Stop, Steer, and approvals to the active run.
 - **Config** (`kohaku/config/schema.py`, `loader.py`): Pydantic-based configuration loaded from `~/.kohaku/config.json`. Supports camelCase aliases for JSON compatibility.
 - **WebUI** (`webui/`): Vite-based React SPA that talks to the gateway over a WebSocket multiplex protocol. The dev server proxies `/api`, `/webui`, `/auth`, and WebSocket traffic to the gateway.
 - **API Server** (`kohaku/api/server.py`): OpenAI-compatible HTTP API (`/v1/chat/completions`, `/v1/models`) for programmatic access.
 - **Command Router** (`kohaku/command/`): Slash command routing and built-in command handlers.
-- **Heartbeat** (`kohaku/templates/HEARTBEAT.md`): Periodic task list checked via `cron` jobs (legacy dedicated service removed).
+- **Heartbeat** (`kohaku/templates/HEARTBEAT.md`): Retained task list. The standard gateway keeps periodic Heartbeat inactive.
 - **Pairing** (`kohaku/pairing/`): DM sender approval store with persistent pairing codes per channel.
 - **Skills** (`kohaku/skills/`): Built-in skill definitions (cron, github, image-generation, etc.) loaded into agent context.
 - **Security** (`kohaku/security/`): PTH file guard and other security measures activated at CLI entry.
@@ -61,6 +61,7 @@ Messages flow through an async `MessageBus` (`kohaku/bus/queue.py`) that decoupl
 
 ## Project-Specific Notes
 
+- Current architecture and feature map: [Architecture](docs/architecture.md) and [Feature Map](docs/feature-map.md)
 - Architecture constraints: [`.agent/design.md`](.agent/design.md)
 - Security boundaries: [`.agent/security.md`](.agent/security.md)
 - Common gotchas: [`.agent/gotchas.md`](.agent/gotchas.md)

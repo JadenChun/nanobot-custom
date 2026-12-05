@@ -68,6 +68,11 @@ Restart Kohaku and ask a question that requires the MCP tool.
   browser connection from **Apps → MCP**.
 - Keep MCP server commands stable and versioned in deployment docs or scripts.
 
+Kohaku preserves normalized MCP input schemas up to 16,384 characters.
+If a schema exceeds this limit, Kohaku exposes a generic object for its arguments.
+For example, the local ComfyUI `generate_image` schema fits within this limit.
+After `tool_search` activates the tool, the model can see parameters such as `workflow`, `prompt`, and `layout`.
+
 ## Security notes
 
 - Stdio MCP starts a local process; review the command before enabling it.

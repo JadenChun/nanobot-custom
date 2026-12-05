@@ -78,7 +78,8 @@ These pages explain implementation and extension points. You do not need them to
 | Goal | Read |
 |---|---|
 | Understand source ownership and runtime flow | [Architecture](./architecture.md) |
-| Review feature implementation gaps and acceptance criteria | [Feature implementation audit](./feature-implementation-audit-2026-11-05.md) |
+| Check which features staging provides and how to enable them | [Feature map](./feature-map.md) |
+| Review the November 5 findings and acceptance criteria | [Feature implementation audit](./feature-implementation-audit-2026-11-05.md) |
 | Review completed feature repairs and their validation limits | [Feature repair results](./audits/feature-implementation-2026-11-05/repair-results.md) |
 | Follow the code-quality audit scope and stages | [Code-quality audit charter](./code-quality-audit-2026-11-04.md) |
 | Review the A3 audit, candidate design, decisions and merge gates | [A3 architecture record](./architecture/a3/README.md) |
@@ -89,7 +90,6 @@ These pages explain implementation and extension points. You do not need them to
 | Add a channel package | [Channel Package Guide](./channel-package-guide.md) |
 | Build the WebUI source | [WebUI Development](../webui/README.md) |
 
-The A3 record describes a separately pinned candidate and links its immutable audit history.
-Its review and qualification states are separate from the staging runtime described by the main architecture page.
+The A3 record preserves the design, acceptance criteria, and audit history for its pinned revisions.
 
 If a command or screen does not match these docs, open an issue in [this repository](https://github.com/JadenChun/nanobot-custom/issues). Include your Kohaku version, operating system, and the page that needs correction.
