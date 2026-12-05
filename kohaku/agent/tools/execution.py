@@ -240,7 +240,16 @@ async def execute_tool_calls(
                 await asyncio.gather(*tasks, return_exceptions=True)
                 if tool_result_callback is not None:
                     for record_index in range(len(batch)):
-                        await _flush_records(record_index)
+                        try:
+                            await _flush_records(record_index)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as flush_exc:
+                            logger.warning(
+                                "Cancelled batch tool record {} could not flush: {}",
+                                record_index,
+                                type(flush_exc).__name__,
+                            )
 
             async def _await_cancelled_batch_settlement() -> None:
                 try:
@@ -307,14 +316,34 @@ async def execute_tool_calls(
             reconciliation_required = False
             try:
                 for index, raw_item in enumerate(batch_raw):
-                    reconciliation_required |= await _flush_records(index)
+                    try:
+                        reconciliation_required |= await _flush_records(index)
+                    except BaseException as flush_exc:
+                        if first_exception is None:
+                            first_exception = flush_exc
+                        for remaining_index in range(index + 1, len(batch_raw)):
+                            try:
+                                reconciliation_required |= await _flush_records(remaining_index)
+                            except BaseException:
+                                pass
+                        break
                     if isinstance(raw_item, BaseException):
                         if first_exception is None:
                             first_exception = raw_item
                         continue
                     if first_exception is None:
-                        for hook_cb in pending_hooks[index]:
-                            await hook_cb()
+                        try:
+                            for hook_cb in pending_hooks[index]:
+                                await hook_cb()
+                        except BaseException as hook_exc:
+                            if first_exception is None:
+                                first_exception = hook_exc
+                            for remaining_index in range(index + 1, len(batch_raw)):
+                                try:
+                                    reconciliation_required |= await _flush_records(remaining_index)
+                                except BaseException:
+                                    pass
+                            continue
                     outcome, event = raw_item
                     result_item: tuple[Any, dict[str, Any]] = (outcome, event)
                     if isinstance(outcome, ToolOutcome):

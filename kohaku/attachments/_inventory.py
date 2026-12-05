@@ -7,9 +7,10 @@ import json
 import os
 import re
 import stat
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 from urllib.parse import parse_qs, urlsplit
 
 from kohaku.attachments._media import (
@@ -112,6 +113,10 @@ class References:
                 return
             raise MediaRetentionError("unsupported foreign media path")
 
+    def scan_embedded_json_text(self, text: str) -> None:
+        """Scan free-form text that starts like JSON at root depth."""
+        self._scan_embedded_json_text(text, depth=0)
+
     def _scan_embedded_json_text(self, text: str, *, depth: int) -> None:
         """Extract media references from free-form text that starts like JSON.
 
@@ -127,7 +132,10 @@ class References:
         except (ValueError, OSError):
             pass
         else:
-            self.scan(embedded, depth=depth + 1, embedded_text=True)
+            try:
+                self.scan(embedded, depth=depth + 1, embedded_text=True)
+            except MediaRetentionError:
+                pass
             return
 
         decoder = json.JSONDecoder()
@@ -166,8 +174,16 @@ class References:
         in_media_record: bool = False,
         embedded_text: bool = False,
     ) -> None:
+        if key in {"tool_calls", "toolCalls"} or (
+            key in {"arguments", "args"} and not in_media_record
+        ):
+            # Tool invocation arguments are arbitrary model-supplied data, never
+            # durable media custody declarations.
+            return
         self.nodes += 1
         if self.nodes > MAX_NODES or depth > 80:
+            if embedded_text:
+                return
             raise MediaRetentionError("media reference traversal budget exhausted")
         media_record_keys = {
             "attachments",
@@ -180,6 +196,8 @@ class References:
         if isinstance(value, dict):
             raw_row = cast(dict[object, object], value)
             if any(not isinstance(name, str) for name in raw_row):
+                if embedded_text:
+                    return
                 raise MediaRetentionError("invalid media reference key")
             row = cast(dict[str, object], raw_row)
             next_in_media = in_media_record or key in media_record_keys
@@ -202,6 +220,10 @@ class References:
                     elif not embedded_text:
                         raise MediaRetentionError("invalid attachment storage identity")
             for name, item in row.items():
+                if name in {"tool_calls", "toolCalls"}:
+                    continue
+                if name in {"arguments", "args"} and not next_in_media:
+                    continue
                 if name in _MEDIA_LISTS and not isinstance(item, list):
                     if not embedded_text:
                         raise MediaRetentionError("invalid media reference collection")
@@ -308,16 +330,10 @@ class References:
                             return
                         raise MediaRetentionError("invalid media publication identity")
                     self.publications.add(publications[0])
-            if value.startswith("artifact:"):
+            if value.startswith("artifact:") and not embedded_text and key not in _FREE_TEXT_KEYS:
                 from kohaku.session.artifact import parse_artifact_reference
 
-                if embedded_text or key in _FREE_TEXT_KEYS:
-                    try:
-                        self.artifacts.add(parse_artifact_reference(value))
-                    except ValueError:
-                        pass
-                else:
-                    self.artifacts.add(parse_artifact_reference(value))
+                self.artifacts.add(parse_artifact_reference(value))
             if key in _FREE_TEXT_KEYS:
                 text = value.strip()
                 if text.startswith(("{", "[")):
@@ -338,6 +354,525 @@ class References:
         ):
             if not embedded_text:
                 raise MediaRetentionError("unsupported media reference value")
+
+
+def _extract_signed_media_url(value: str, references: References, *, strict: bool) -> None:
+    if not value.startswith("/api/media/"):
+        return
+    url = urlsplit(value)
+    parts = url.path.split("/")
+    if len(parts) != 5:
+        if not strict:
+            return
+        raise MediaRetentionError("invalid signed media reference")
+    try:
+        decoded = base64.urlsafe_b64decode(parts[-1] + "=" * (-len(parts[-1]) % 4)).decode()
+    except (ValueError, UnicodeError):
+        if not strict:
+            return
+        raise MediaRetentionError("invalid signed media reference") from None
+    references.path(decoded, relative=True, strict=strict)
+    publications = parse_qs(url.query).get("publication", [])
+    if len(publications) > 1:
+        if not strict:
+            return
+        raise MediaRetentionError("ambiguous media publication identity")
+    if publications:
+        if not re.fullmatch(r"media_[0-9a-f]{32}", publications[0]):
+            if not strict:
+                return
+            raise MediaRetentionError("invalid media publication identity")
+        references.publications.add(publications[0])
+
+
+def _extract_media_records(
+    raw: object,
+    references: References,
+    *,
+    kind: str,
+    strict: bool = True,
+) -> None:
+    """Strictly validate and extract a declared list of media object records."""
+    if not isinstance(raw, list):
+        if not strict:
+            return
+        raise MediaRetentionError("invalid media reference collection")
+    for entry in cast(list[object], raw):
+        if not isinstance(entry, dict):
+            if not strict:
+                continue
+            raise MediaRetentionError("invalid media record collection")
+        row = cast(dict[object, object], entry)
+        if any(not isinstance(k, str) for k in row):
+            if not strict:
+                continue
+            raise MediaRetentionError("invalid media reference key")
+        item = cast(dict[str, object], row)
+        if kind != "display_media" and strict:
+            if "version" in item and (type(item["version"]) is not int or item["version"] != 1):
+                raise MediaRetentionError("unsupported media record version")
+            if not any(name in item for name in ("path", "storage_key", "sha256", "url")):
+                raise MediaRetentionError("unknown media reference representation")
+        if kind == "attachments" and "sha256" in item and "mime" in item and not item.get("storage_key"):
+            from kohaku.utils.media_decode import mime_extension
+
+            sha, mime = item["sha256"], item["mime"]
+            if isinstance(sha, str) and _HASH.fullmatch(sha) and isinstance(mime, str):
+                references.path(str(references.root / "attachments" / sha[:2] / f"{sha}{mime_extension(mime)}"))
+            elif strict:
+                raise MediaRetentionError("invalid attachment storage identity")
+        for id_key in ("id", "artifact_id"):
+            val = item.get(id_key)
+            if isinstance(val, str):
+                references.publications.add(val)
+        if "sha256" in item:
+            sha_val = item["sha256"]
+            if isinstance(sha_val, str) and _HASH.fullmatch(sha_val):
+                references.hashes.add(sha_val)
+            elif strict:
+                raise MediaRetentionError("invalid media reference hash")
+        for path_key in ("path", "storage_key", "media_path"):
+            if path_key in item:
+                pval = item[path_key]
+                if not isinstance(pval, str):
+                    if strict:
+                        raise MediaRetentionError("unsupported media reference value")
+                else:
+                    references.path(pval, relative=(path_key == "storage_key"), strict=strict)
+        if "url" in item and isinstance(item["url"], str):
+            _extract_signed_media_url(item["url"], references, strict=strict)
+        if "source_images" in item:
+            _extract_media_paths(item["source_images"], references, strict=strict, allow_reference_dicts=False)
+        if "reference_images" in item:
+            _extract_media_paths(item["reference_images"], references, strict=strict, allow_reference_dicts=True)
+
+
+def _extract_media_paths(
+    raw: object,
+    references: References,
+    *,
+    strict: bool = True,
+    allow_reference_dicts: bool = False,
+) -> None:
+    """Validate and extract a declared list of path strings (or role-bound dicts)."""
+    if not isinstance(raw, list):
+        if not strict:
+            return
+        raise MediaRetentionError("invalid media reference collection")
+    for item in cast(list[object], raw):
+        if allow_reference_dicts and isinstance(item, dict):
+            ref = cast(dict[object, object], item)
+            path, role = ref.get("path"), ref.get("role")
+            if set(ref) != {"path", "role"} or not (isinstance(path, str) and isinstance(role, str) and role):
+                if strict:
+                    raise MediaRetentionError("invalid image reference")
+                continue
+            references.path(path, strict=strict)
+        elif isinstance(item, str):
+            references.path(item, strict=strict)
+        elif strict:
+            raise MediaRetentionError("invalid media path collection")
+
+
+def _extract_best_effort_text_media(
+    value: object,
+    references: References,
+    *,
+    legacy_artifacts_only: bool = False,
+) -> None:
+    """Strictly non-raising fallback for legacy free-text media & embedded artifacts JSON.
+
+    Never raises ``MediaRetentionError`` and never adds prose strings to
+    ``references.artifacts``.
+    """
+    if not isinstance(value, str) or not value:
+        return
+    try:
+        if legacy_artifacts_only:
+            trimmed = value.strip()
+            if not trimmed.startswith(("{", "[")):
+                return
+            refs = References(references.root)
+            refs.scan_embedded_json_text(trimmed)
+            references.hashes.update(refs.hashes)
+            references.paths.update(refs.paths)
+            references.publications.update(refs.publications)
+            return
+        refs = References(references.root)
+        refs.scan(value, key="content", embedded_text=True)
+        references.hashes.update(refs.hashes)
+        references.paths.update(refs.paths)
+        references.publications.update(refs.publications)
+    except (MediaRetentionError, ValueError, TypeError, RecursionError, UnicodeError, OSError):
+        return
+
+
+def _extract_content_text_fallback(
+    content: object,
+    references: References,
+    *,
+    legacy_artifacts_only: bool = False,
+) -> None:
+    if isinstance(content, str):
+        _extract_best_effort_text_media(
+            content, references, legacy_artifacts_only=legacy_artifacts_only,
+        )
+    elif isinstance(content, list):
+        for block in cast(list[object], content):
+            if isinstance(block, str):
+                _extract_best_effort_text_media(
+                    block, references, legacy_artifacts_only=legacy_artifacts_only,
+                )
+            elif isinstance(block, Mapping):
+                bmap = cast(Mapping[str, object], block)
+                if bmap.get("type") == "text" and isinstance(bmap.get("text"), str):
+                    _extract_best_effort_text_media(
+                        bmap["text"], references, legacy_artifacts_only=legacy_artifacts_only,
+                    )
+                elif isinstance(bmap.get("image_url"), Mapping):
+                    url = cast(Mapping[str, object], bmap["image_url"]).get("url")
+                    if isinstance(url, str):
+                        _extract_signed_media_url(url, references, strict=False)
+
+
+def extract_canonical_source_references(
+    header: Mapping[str, object] | None,
+    events: Sequence[Mapping[str, object]],
+    *,
+    references: References,
+    mode: Literal["publication", "gc"],
+    has_pending_pins: bool = False,
+    bound_artifact_texts: Sequence[bytes | str] = (),
+) -> None:
+    """Schema-addressed media/custody extractor for canonical JSONL sessions."""
+    from kohaku.session.artifact import parse_artifact_reference
+    from kohaku.session.pending_followups import parse_pending_followup_records
+    from kohaku.session.persistence_metadata import SOURCE_PENDING_FOLLOWUPS_METADATA_KEY
+
+    if header is not None:
+        metadata_val = header.get("metadata")
+        if isinstance(metadata_val, Mapping):
+            metadata = cast(Mapping[str, object], metadata_val)
+            if SOURCE_PENDING_FOLLOWUPS_METADATA_KEY in metadata:
+                records = parse_pending_followup_records(metadata[SOURCE_PENDING_FOLLOWUPS_METADATA_KEY])
+                for record in records:
+                    _extract_followup_media(record, references)
+            if "artifact_manifest" in metadata:
+                manifest_val = metadata["artifact_manifest"]
+                if not isinstance(manifest_val, Mapping):
+                    raise MediaRetentionError("invalid private artifact manifest")
+                manifest = cast(Mapping[str, object], manifest_val)
+                if set(manifest) != {"schema_version", "descriptors"} or manifest.get("schema_version") != 1:
+                    raise MediaRetentionError("invalid private artifact manifest")
+                descriptors = manifest.get("descriptors")
+                if isinstance(descriptors, Mapping):
+                    for aid, desc_val in cast(Mapping[object, object], descriptors).items():
+                        if mode == "gc" and isinstance(aid, str):
+                            try:
+                                references.artifacts.add(parse_artifact_reference(f"artifact:{aid}"))
+                            except ValueError:
+                                pass
+                        if isinstance(desc_val, Mapping):
+                            dmap = cast(Mapping[str, object], desc_val)
+                            if "artifact_id" in dmap and isinstance(dmap["artifact_id"], str) and mode == "gc":
+                                try:
+                                    references.artifacts.add(parse_artifact_reference(f"artifact:{dmap['artifact_id']}"))
+                                except ValueError:
+                                    pass
+            if "pending_followups" in metadata and metadata["pending_followups"] is not None:
+                # Pending followups under non-reserved delta key (if passed directly).
+                pf_val = metadata["pending_followups"]
+                if isinstance(pf_val, list):
+                    for item in cast(list[object], pf_val):
+                        _extract_followup_media(item, references)
+
+    for event in events:
+        if "attachments" in event:
+            _extract_media_records(event["attachments"], references, kind="attachments", strict=True)
+        if "media_artifacts" in event:
+            _extract_media_records(event["media_artifacts"], references, kind="media_artifacts", strict=True)
+        if "media_publications" in event:
+            _extract_media_records(event["media_publications"], references, kind="media_publications", strict=True)
+        if "media" in event:
+            _extract_media_paths(event["media"], references, strict=True)
+        if mode == "gc" and "_artifact_read" in event:
+            ar = event.get("_artifact_read")
+            if isinstance(ar, Mapping):
+                aid = cast(Mapping[str, object], ar).get("artifact_id")
+                if isinstance(aid, str):
+                    try:
+                        references.artifacts.add(parse_artifact_reference(
+                            aid if aid.startswith("artifact:") else f"artifact:{aid}"
+                        ))
+                    except ValueError:
+                        pass
+        if mode == "gc":
+            if "content" in event:
+                _extract_content_text_fallback(event.get("content"), references, legacy_artifacts_only=False)
+        elif has_pending_pins and "content" in event:
+            _extract_content_text_fallback(event.get("content"), references, legacy_artifacts_only=True)
+
+    if mode == "gc":
+        for raw_text in bound_artifact_texts:
+            text = raw_text.decode("utf-8", errors="replace") if isinstance(raw_text, bytes) else raw_text
+            _extract_best_effort_text_media(text, references, legacy_artifacts_only=False)
+
+
+def extract_webui_transcript_references(
+    row: Mapping[str, object],
+    *,
+    references: References,
+    mode: Literal["publication", "gc"],
+    has_pending_pins: bool = False,
+) -> None:
+    """Schema-addressed extractor for WebUI transcript JSONL records."""
+    if "attachments" in row:
+        _extract_media_records(row["attachments"], references, kind="attachments", strict=True)
+    if "media_artifacts" in row:
+        _extract_media_records(row["media_artifacts"], references, kind="media_artifacts", strict=True)
+    if "media_publications" in row:
+        _extract_media_records(row["media_publications"], references, kind="media_publications", strict=True)
+    if "media" in row:
+        _extract_media_paths(row["media"], references, strict=True)
+    if "media_urls" in row and isinstance(row["media_urls"], list):
+        for url in cast(list[object], row["media_urls"]):
+            if isinstance(url, str):
+                _extract_signed_media_url(url, references, strict=True)
+            else:
+                raise MediaRetentionError("invalid media path collection")
+    if "display_message" in row and isinstance(row["display_message"], Mapping):
+        dmsg = cast(Mapping[str, object], row["display_message"])
+        for field_name in ("images", "media"):
+            if field_name in dmsg:
+                _extract_media_records(dmsg[field_name], references, kind="display_media", strict=True)
+        if "media_publications" in dmsg:
+            _extract_media_records(dmsg["media_publications"], references, kind="media_publications", strict=True)
+        if "media_artifacts" in dmsg:
+            _extract_media_records(dmsg["media_artifacts"], references, kind="media_artifacts", strict=True)
+        if mode == "gc" and "content" in dmsg:
+            _extract_content_text_fallback(dmsg.get("content"), references)
+    if "tool_events" in row and isinstance(row["tool_events"], list):
+        for te in cast(list[object], row["tool_events"]):
+            if isinstance(te, Mapping):
+                temap = cast(Mapping[str, object], te)
+                if "media_artifacts" in temap:
+                    _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
+                if mode == "gc" and "result" in temap:
+                    _extract_content_text_fallback(temap.get("result"), references)
+    if "toolEvents" in row and isinstance(row["toolEvents"], list):
+        for te in cast(list[object], row["toolEvents"]):
+            if isinstance(te, Mapping):
+                temap = cast(Mapping[str, object], te)
+                if "media_artifacts" in temap:
+                    _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
+                if mode == "gc" and "result" in temap:
+                    _extract_content_text_fallback(temap.get("result"), references)
+    if mode == "gc":
+        for text_key in ("content", "text", "summary"):
+            if text_key in row:
+                _extract_content_text_fallback(row.get(text_key), references)
+    elif has_pending_pins:
+        for text_key in ("content", "text", "summary"):
+            val = row.get(text_key)
+            if isinstance(val, str):
+                for rec in retained_markdown_media(val):
+                    _extract_signed_media_url(rec["url"], references, strict=False)
+                if row.get("role") == "tool" or text_key == "content":
+                    _extract_content_text_fallback(val, references, legacy_artifacts_only=True)
+
+
+def extract_webui_thread_references(
+    data: Mapping[str, object],
+    *,
+    references: References,
+    mode: Literal["publication", "gc"],
+    has_pending_pins: bool = False,
+) -> None:
+    """Schema-addressed extractor for retained WebUI thread JSON documents."""
+    messages = data.get("messages")
+    if isinstance(messages, list):
+        for msg in cast(list[object], messages):
+            if not isinstance(msg, Mapping):
+                continue
+            mmap = cast(Mapping[str, object], msg)
+            for field_name in ("images", "media"):
+                if field_name in mmap:
+                    raw_val = mmap[field_name]
+                    if isinstance(raw_val, list) and all(isinstance(x, dict) for x in cast(list[object], raw_val)):
+                        _extract_media_records(cast(object, raw_val), references, kind="display_media", strict=True)
+                    else:
+                        _extract_media_paths(cast(object, raw_val), references, strict=True)
+            for field_name in ("attachments", "media_artifacts", "media_publications"):
+                if field_name in mmap:
+                    _extract_media_records(mmap[field_name], references, kind=field_name, strict=True)
+            if "toolEvents" in mmap and isinstance(mmap["toolEvents"], list):
+                for te in cast(list[object], mmap["toolEvents"]):
+                    if isinstance(te, Mapping):
+                        temap = cast(Mapping[str, object], te)
+                        if "media_artifacts" in temap:
+                            _extract_media_records(
+                                temap["media_artifacts"], references, kind="media_artifacts", strict=True,
+                            )
+                        if mode == "gc" and "result" in temap:
+                            _extract_content_text_fallback(temap.get("result"), references)
+            if mode == "gc" and "content" in mmap:
+                _extract_content_text_fallback(mmap.get("content"), references)
+            elif has_pending_pins and isinstance(mmap.get("content"), str):
+                for rec in retained_markdown_media(cast(str, mmap["content"])):
+                    _extract_signed_media_url(rec["url"], references, strict=False)
+
+
+def extract_memory_history_references(
+    row: Mapping[str, object],
+    *,
+    references: References,
+    mode: Literal["publication", "gc"],
+    has_pending_pins: bool = False,
+) -> None:
+    """Schema-addressed extractor for ``memory/history.jsonl`` rows."""
+    if "attachments" in row:
+        _extract_media_records(row["attachments"], references, kind="attachments", strict=True)
+    if "media_artifacts" in row:
+        _extract_media_records(row["media_artifacts"], references, kind="media_artifacts", strict=True)
+    if "media_publications" in row:
+        _extract_media_records(row["media_publications"], references, kind="media_publications", strict=True)
+    if "media" in row:
+        _extract_media_paths(row["media"], references, strict=True)
+    if mode == "gc":
+        if "content" in row:
+            _extract_content_text_fallback(row.get("content"), references)
+    elif has_pending_pins and isinstance(row.get("content"), str):
+        for rec in retained_markdown_media(cast(str, row["content"])):
+            _extract_signed_media_url(rec["url"], references, strict=False)
+
+
+def _extract_declared_media_tree(value: object, references: References, *, depth: int = 0) -> None:
+    """Extract declared media keys nested inside validated followup metadata."""
+    if depth > 40:
+        raise MediaRetentionError("media reference traversal budget exhausted")
+    if isinstance(value, Mapping):
+        for name, item in cast(Mapping[object, object], value).items():
+            if not isinstance(name, str):
+                continue
+            if name == "attachments":
+                _extract_media_records(item, references, kind="attachments", strict=True)
+            elif name == "media_artifacts":
+                _extract_media_records(item, references, kind="media_artifacts", strict=True)
+            elif name == "media_publications":
+                _extract_media_records(item, references, kind="media_publications", strict=True)
+            elif name in {"media", "media_paths"} and item is not None:
+                _extract_media_paths(item, references, strict=True)
+            elif isinstance(item, (Mapping, list, tuple)):
+                _extract_declared_media_tree(cast(object, item), references, depth=depth + 1)
+    elif isinstance(value, (list, tuple)):
+        for entry in cast(list[object] | tuple[object, ...], value):
+            if isinstance(entry, (Mapping, list, tuple)):
+                _extract_declared_media_tree(cast(object, entry), references, depth=depth + 1)
+
+
+def _extract_followup_media(record: object, references: References) -> None:
+    if isinstance(record, Mapping):
+        rec = cast(Mapping[str, object], record)
+        media_val = rec.get("media")
+        if media_val is not None:
+            _extract_media_paths(media_val, references, strict=True)
+        meta = rec.get("metadata")
+        if isinstance(meta, Mapping):
+            _extract_declared_media_tree(cast(object, meta), references)
+        return
+    media_attr = getattr(record, "media", None)
+    if media_attr:
+        _extract_media_paths(list(media_attr), references, strict=True)
+    meta_attr = getattr(record, "metadata", None)
+    if isinstance(meta_attr, Mapping):
+        _extract_declared_media_tree(cast(object, meta_attr), references)
+
+
+def _is_canonical_source_payload(items: Sequence[Mapping[str, object]]) -> bool:
+    if not items:
+        return False
+    first = items[0]
+    if "metadata" in first and isinstance(first.get("metadata"), Mapping) and (
+        "format" in first or "revision" in first or "incarnation" in first
+    ):
+        return True
+    return all("_event_id" in item for item in items)
+
+
+def collect_publication_references(
+    value: object,
+    *,
+    media_root: Path,
+    has_pending_pins: bool,
+) -> References:
+    """Extract only durable media publication/custody references using typed owner schemas."""
+    references = References(media_root)
+    if value is None:
+        return references
+    if isinstance(value, list):
+        items = cast(list[object], value)
+        if not items:
+            return references
+        if all(isinstance(item, Mapping) for item in items):
+            rows_list = [cast(Mapping[str, object], item) for item in items]
+            if _is_canonical_source_payload(rows_list):
+                first = rows_list[0]
+                if "metadata" in first and ("format" in first or "revision" in first):
+                    extract_canonical_source_references(
+                        first, rows_list[1:], references=references,
+                        mode="publication", has_pending_pins=has_pending_pins,
+                    )
+                else:
+                    extract_canonical_source_references(
+                        None, rows_list, references=references,
+                        mode="publication", has_pending_pins=has_pending_pins,
+                    )
+                return references
+            for row in rows_list:
+                extract_webui_transcript_references(
+                    row, references=references, mode="publication", has_pending_pins=has_pending_pins,
+                )
+            return references
+    if isinstance(value, Mapping):
+        row = cast(Mapping[str, object], value)
+        if "messages" in row and isinstance(row.get("messages"), list):
+            extract_webui_thread_references(
+                row, references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        if "cursor" in row and "timestamp" in row and "content" in row:
+            extract_memory_history_references(
+                row, references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        if "metadata" in row and ("format" in row or "revision" in row):
+            extract_canonical_source_references(
+                row, (), references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        if "artifact_manifest" in row:
+            extract_canonical_source_references(
+                {"metadata": {"artifact_manifest": row["artifact_manifest"]}},
+                (), references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        if "pending_followups" in row:
+            extract_canonical_source_references(
+                {"metadata": {"pending_followups": row["pending_followups"]}},
+                (), references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        if "_event_id" in row:
+            extract_canonical_source_references(
+                None, [row], references=references, mode="publication", has_pending_pins=has_pending_pins,
+            )
+            return references
+        extract_webui_transcript_references(
+            row, references=references, mode="publication", has_pending_pins=has_pending_pins,
+        )
+        return references
+    references.scan(cast(object, value))
+    return references
 
 
 def retained_markdown_media(text: str) -> list[dict[str, str]]:
@@ -396,8 +931,6 @@ def walk_files(root: Path) -> list[Path]:
 def canonical_references(data: bytes, *, expected_key: str | None, workspace_id: str,
                          references: References) -> None:
     from kohaku.session.artifact import bound_artifact_text, published_artifacts
-    from kohaku.session.pending_followups import parse_pending_followup_records
-    from kohaku.session.persistence_metadata import SOURCE_PENDING_FOLLOWUPS_METADATA_KEY
     from kohaku.session.source_store import (
         SourceSnapshot,
         SourceState,
@@ -405,21 +938,23 @@ def canonical_references(data: bytes, *, expected_key: str | None, workspace_id:
     )
 
     header, events = validate_source_session_bytes(data, expected_key=expected_key)
-    # Validate reserved nested followups independently of generic reference descent.
-    metadata = header["metadata"]
-    if SOURCE_PENDING_FOLLOWUPS_METADATA_KEY in metadata:
-        parse_pending_followup_records(metadata[SOURCE_PENDING_FOLLOWUPS_METADATA_KEY])
     state = SourceState("retention-inspection", header["key"], header["incarnation"],
                         header["revision"], header["generation"], None, "")
     snapshot = SourceSnapshot(state, header, events, None)
     descriptors = published_artifacts(snapshot, workspace_id=workspace_id)
     known_artifacts = {descriptor.artifact_id for descriptor in descriptors}
     prior_artifacts = set(references.artifacts)
-    references.scan(header)
-    references.scan(events)
-    for descriptor in descriptors:
-        # This is the full raw canonical tool text, never a retrieval preview.
-        references.scan(bound_artifact_text(descriptor, snapshot, workspace_id=workspace_id).decode(), key="content")
+    bound_texts = [
+        bound_artifact_text(descriptor, snapshot, workspace_id=workspace_id)
+        for descriptor in descriptors
+    ]
+    extract_canonical_source_references(
+        header,
+        events,
+        references=references,
+        mode="gc",
+        bound_artifact_texts=bound_texts,
+    )
     if references.artifacts - prior_artifacts - known_artifacts:
         raise MediaRetentionError("unbound private artifact reference")
 
@@ -443,7 +978,7 @@ def _memory(path: Path, references: References) -> None:
                 or any(not isinstance(row[name], str) for name in ("session_key", "source") if name in row)):
             raise MediaRetentionError("invalid retained memory journal")
         previous = row["cursor"]
-        references.scan(row)
+        extract_memory_history_references(row, references=references, mode="gc")
 
 
 def inspect_webui(path: Path, references: References) -> None:
@@ -463,7 +998,7 @@ def inspect_webui(path: Path, references: References) -> None:
         elif item.suffix == ".jsonl":
             for row in rows(references.read(item)):
                 validate_retained_transcript_record(row)
-                references.scan(row)
+                extract_webui_transcript_references(row, references=references, mode="gc")
         elif item.name == "manifest.json" and item.parent.name.endswith(".segments"):
             data = object_json(references.read(item))
             if (set(data) != {"version", "segments", "active"} or type(data["version"]) is not int
@@ -500,7 +1035,12 @@ def inspect_webui(path: Path, references: References) -> None:
             for raw in cast(list[object], data["groups"]):
                 if not isinstance(raw, dict) or not isinstance(cast(dict[str, object], raw).get("artifacts"), list):
                     raise MediaRetentionError("invalid generated display group")
-            references.scan(data)
+                _extract_media_records(
+                    cast(dict[str, object], raw)["artifacts"],
+                    references,
+                    kind="artifacts",
+                    strict=True,
+                )
         elif item.suffix == ".json" and len(relative.parts) == 1:
             data = object_json(references.read(item))
             if item.name in {"sidebar-state.json", "workspace-state.json"}:
@@ -510,9 +1050,7 @@ def inspect_webui(path: Path, references: References) -> None:
                 references.scan(data)
             elif isinstance(data.get("messages"), list):
                 validate_retained_webui_thread(data)
-                for row in cast(list[dict[str, object]], data["messages"]):
-                    references.scan(row, key="display_message")
-                references.scan({name: value for name, value in data.items() if name != "messages"})
+                extract_webui_thread_references(data, references=references, mode="gc")
             else:
                 raise MediaRetentionError("unknown retained display record")
         elif relative.parts[0] == "session-index" and item.suffix == ".json":
@@ -631,7 +1169,9 @@ def inventory(custody: MediaCustody, registry: dict[str, object]) -> MediaRefere
                         canonical_references(data, expected_key=key, workspace_id=root.name, references=references)
                     elif format_name == "legacy":
                         JsonlSessionStore.parse_legacy_bytes(data, expected_key=key)
-                        references.scan(rows(data))  # Validate/extract RAW rows; no legacy projection.
+                        extract_canonical_source_references(
+                            None, rows(data), references=references, mode="gc",
+                        )
                     else:
                         references.scan(unique_json(data))
                 memory = workspace / "memory"

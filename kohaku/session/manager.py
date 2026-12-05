@@ -1306,19 +1306,32 @@ class JsonlSessionStore:
         *,
         root_authority: "SourceRootAuthority | None" = None,
         observe_backend: Callable[[], "JsonlSessionStore"],
+        published_records: object | None = None,
+        skip_publication: bool = False,
     ) -> "SourceSnapshot":
         """Prepare actual source records before either existing namespace commit path."""
+        from contextlib import nullcontext
+
         from kohaku.session.source_store import SavedSourceProof, SourceSessionStore
 
         prepared = SourceSessionStore.prepare_source_persistence(source, header, events)
-        from kohaku.attachments._media import configured_custody
-        from kohaku.attachments.store import AttachmentStore
+        if skip_publication:
+            publication_ctx = nullcontext()
+        else:
+            from kohaku.attachments._media import configured_custody
+            from kohaku.attachments.store import AttachmentStore
 
-        custody = configured_custody()
-        media_store = AttachmentStore(custody.root / "attachments", media_root=custody.root)
+            custody = configured_custody()
+            media_store = AttachmentStore(custody.root / "attachments", media_root=custody.root)
+            scope = (
+                [prepared.snapshot.header, *prepared.snapshot.events]
+                if published_records is None
+                else published_records
+            )
+            publication_ctx = media_store.publication(scope)
         # The source owner already holds its existing namespace/execution locks.
-        # Both durable branches participate, including header-only followups.
-        with media_store.publication([prepared.snapshot.header, *prepared.snapshot.events]):
+        # Only newly published delta records are verified/adopted on write.
+        with publication_ctx:
             if root_authority is None:
                 write = observe_backend()._write_text_atomic
                 backend = observe_backend()

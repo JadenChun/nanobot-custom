@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from loguru import logger
 
@@ -34,6 +34,7 @@ from kohaku.session.source import (
     new_source_event,
 )
 from kohaku.session.source_store import SourceSessionStore, SourceSnapshot, SourceState
+from kohaku.utils.artifacts import media_artifact_ref
 
 
 def _intent_arguments_digest(value: object) -> str:
@@ -79,6 +80,7 @@ def _persisted_content(value: Any) -> Any:
 class _Writes:
     snapshot: SourceSnapshot
     failed: bool = False
+    storage_failed: bool = False
     pending: dict[str, Any] | None = None
     committed: list[dict[str, Any]] = field(default_factory=list)
 
@@ -198,6 +200,7 @@ class SourceTurnWriter:
             committed = self.store.append_source_events(self.owner.key, current.state, [event], owner=self.owner)
         except BaseException:
             self._writes.failed = True
+            self._writes.storage_failed = True
             raise
         self._writes.snapshot = committed
         self._writes.committed.append(event)
@@ -459,6 +462,21 @@ class SourceTurnWriter:
                     '_dispatched': value.dispatched,
                     '_outcome_status': value.event.get('status', ''),
                 }
+                raw_media_artifacts = value.event.get('media_artifacts')
+                if (
+                    not raw_media_artifacts
+                    and isinstance(value.raw_result, ToolOutcome)
+                    and value.raw_result.media_artifacts
+                ):
+                    raw_media_artifacts = value.raw_result.media_artifacts
+                if isinstance(raw_media_artifacts, (list, tuple)):
+                    normalized_artifacts = [
+                        media_artifact_ref(cast(Mapping[str, Any], item))
+                        for item in cast(list[object] | tuple[object, ...], raw_media_artifacts)
+                        if isinstance(item, Mapping)
+                    ]
+                    if normalized_artifacts:
+                        tool_event['media_artifacts'] = normalized_artifacts
                 preparation_error_kind = value.event.get('_prepare_error_kind')
                 if not value.dispatched and preparation_error_kind in {'unknown_tool', 'withheld_tool'}:
                     tool_event['_prepare_error_kind'] = preparation_error_kind
@@ -469,9 +487,11 @@ class SourceTurnWriter:
                 if any(fact.reconciliation_required for fact in value.filesystem_effects or ()):
                     self.owner.recovery_required = True
                     self._writes.failed = True
+                    self._writes.storage_failed = True
                 return committed['_event_id']
             except BaseException:
                 self._writes.failed = True
+                self._writes.storage_failed = True
                 raise
 
         self._batch_callback = record
@@ -489,11 +509,28 @@ class SourceTurnWriter:
         if safe_to_settle:
             self._active_batch_safe_to_settle.add(ordinal)
 
-    async def settle_cancelled_tool_results(self) -> None:
-        """Append deterministic results for known open calls after explicit Stop."""
+    async def settle_interrupted_tool_results(
+        self,
+        *,
+        outcome_status: Literal["cancelled", "error"] = "cancelled",
+        message: str | None = None,
+    ) -> None:
+        """Deterministically settle undispatched or safe-to-settle open tool calls."""
         callback = self._batch_callback
         if callback is None:
             return
+        if self._writes.storage_failed or self.owner.recovery_required:
+            self.owner.recovery_required = True
+            return
+        # Allow deterministic interruption settlement even if an in-process turn
+        # hook halted the runner before settlement ran, provided storage is intact.
+        self._writes.failed = False
+        default_msg = (
+            "Tool execution was cancelled."
+            if outcome_status == "cancelled"
+            else "Tool execution was interrupted before completion."
+        )
+        content = message if message is not None else default_msg
         for ordinal, (tool_call_id, name) in enumerate(self._active_tool_batch):
             if ordinal in self._active_batch_completed:
                 continue
@@ -503,16 +540,19 @@ class SourceTurnWriter:
             ):
                 self.owner.recovery_required = True
                 continue
-            content = "Tool execution was cancelled."
             await callback(KnownToolResult(
                 ordinal=ordinal,
                 tool_call_id=tool_call_id,
                 name=name,
                 raw_result=content,
                 result=content,
-                event={"status": "cancelled"},
+                event={"status": outcome_status},
                 dispatched=ordinal in self._active_batch_dispatched,
             ))
+
+    async def settle_cancelled_tool_results(self) -> None:
+        """Append deterministic results for known open calls after explicit Stop."""
+        await self.settle_interrupted_tool_results(outcome_status="cancelled")
 
     def bind_tool_intents(
         self,

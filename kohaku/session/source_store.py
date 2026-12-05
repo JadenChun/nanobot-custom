@@ -503,7 +503,9 @@ class SourceSessionStore:
             "recovery_required": recovery_required,
         }
         snapshot.header["revision"] += 1
-        return backend.source._write(snapshot.header, snapshot.events)
+        return backend.source._write(
+            snapshot.header, snapshot.events, skip_publication=True,
+        )
 
     @staticmethod
     def delete_unowned_source(backend: JsonlSessionStore, key: str) -> None:
@@ -824,16 +826,23 @@ class SourceSessionStore:
 
     def _write(
         self,
-        header: dict[str, object],
-        events: list[dict[str, object]],
+        header: dict[str, Any],
+        events: list[dict[str, Any]],
         *,
         root_authority: SourceRootAuthority | None = None,
+        published_records: object | None = None,
+        skip_publication: bool = False,
     ) -> SourceSnapshot:
         from kohaku.session.manager import JsonlSessionStore
 
         return JsonlSessionStore.persist_source_records(
-            self, header, events, root_authority=root_authority,
+            self,
+            header,
+            events,
+            root_authority=root_authority,
             observe_backend=lambda: self._backend,
+            published_records=published_records,
+            skip_publication=skip_publication,
         )
 
     @staticmethod
@@ -851,7 +860,7 @@ class SourceSessionStore:
             header["metadata"].pop("execution_lease", None)
             header["revision"] += 1
             try:
-                backend.source._write(header, snapshot.events)
+                backend.source._write(header, snapshot.events, skip_publication=True)
             except BaseException as failure:
                 # A replacement may have happened before fsync failed. Keep
                 # abandoned-owner evidence even in that complete-new-file case.
@@ -862,7 +871,7 @@ class SourceSessionStore:
                         current.header["metadata"]["execution_lease"] = retained_lease
                         current.header["metadata"]["execution_recovery_required"] = True
                         current.header["revision"] += 1
-                        backend.source._write(current.header, current.events)
+                        backend.source._write(current.header, current.events, skip_publication=True)
                 except BaseException:
                     failure.add_note("Persisting execution recovery metadata also failed.")
                 raise
@@ -933,12 +942,28 @@ class SourceSessionStore:
             if any(event.get("role") == "user" for event in events):
                 _invalidate_workspace_access_request(header["metadata"])
             # The result and its recovery fence are one atomic source replacement.
-            # A matching call/result link does not settle an unresolved effect.
-            if any("_filesystem_effects" in event for event in events) and validate_execution_links(merged):
+            # Only newly appended events carrying reconciliation_required=True raise the fence.
+            from kohaku.agent.tools.filesystem_effect import validate_persisted_filesystem_effects
+
+            if any(
+                "_filesystem_effects" in event
+                and validate_persisted_filesystem_effects(
+                    event["_filesystem_effects"],
+                    execution_id=str(event.get("_execution_id") or ""),
+                    name=event.get("name"),
+                )
+                for event in events
+            ):
                 header["metadata"]["execution_recovery_required"] = True
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()
-            return self._write(header, merged)
+            added_events = merged[len(committed):]
+            return self._write(
+                header,
+                merged,
+                published_records=added_events,
+                skip_publication=(not added_events),
+            )
 
     def invalidate_workspace_access_request(self, key: str) -> bool:
         """Consume any pending decision when canonical user input is accepted."""
@@ -954,7 +979,7 @@ class SourceSessionStore:
                 return False
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()
-            self._write(header, events)
+            self._write(header, events, skip_publication=True)
             return True
 
     def commit_context_checkpoint(self, key: str, expected: SourceState, candidate: dict[str, Any], *, owner: ExecutionOwner | None = None) -> SourceSnapshot:
@@ -972,7 +997,7 @@ class SourceSessionStore:
             )
             header["metadata"]["context_checkpoint"] = validated
             header["revision"] += 1
-            return self._write(header, events)
+            return self._write(header, events, skip_publication=True)
 
     def commit_dependent_context_checkpoint(self, key: str, expected: SourceState,
                                             candidate: dict[str, Any], proof: SummaryDependencyProof, *,
@@ -1032,7 +1057,7 @@ class SourceSessionStore:
             owner.validate_dispatch()
             header['metadata']['context_checkpoint'] = validated
             header['revision'] += 1
-            return self._write(header, events)
+            return self._write(header, events, skip_publication=True)
 
     def commit_artifact_descriptor(self, key: str, expected: SourceState, descriptor: ArtifactDescriptor, *,
                                    owner: ExecutionOwner, blobs: ArtifactBlobTransaction) -> SourceSnapshot:
@@ -1075,7 +1100,11 @@ class SourceSessionStore:
             }}
             header['revision'] += 1
             blobs.assert_reachable()
-            return self._write(header, events)
+            return self._write(
+                header,
+                events,
+                published_records={'artifact_manifest': header['metadata']['artifact_manifest']},
+            )
 
     def plan_source_reset(
         self,
@@ -1286,7 +1315,7 @@ class SourceSessionStore:
             else:
                 header["metadata"]["workspace_access_request"] = replacement_record
             header["revision"] += 1
-            return self._write(header, events)
+            return self._write(header, events, skip_publication=True)
 
     def admit_pending_followup(
         self,
@@ -1326,7 +1355,11 @@ class SourceSessionStore:
             _invalidate_workspace_access_request(header["metadata"])
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()
-            self._write(header, events)
+            self._write(
+                header,
+                events,
+                published_records={"pending_followups": [record.to_dict()]},
+            )
             return True
 
     def consume_pending_followup(
@@ -1378,7 +1411,11 @@ class SourceSessionStore:
                 metadata.pop(SOURCE_PENDING_FOLLOWUPS_METADATA_KEY, None)
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()
-            snapshot = self._write(header, [*events, event])
+            snapshot = self._write(
+                header,
+                [*events, event],
+                published_records=[event],
+            )
             return snapshot, dict(event)
 
     @staticmethod
@@ -1441,7 +1478,7 @@ class SourceSessionStore:
                 del header["metadata"][SOURCE_PENDING_FOLLOWUPS_METADATA_KEY]
             header["revision"] += 1
             header["updated_at"] = datetime.now().isoformat()
-            self._write(header, events)
+            self._write(header, events, skip_publication=True)
             return discarded
 
     def read_source_header_state(
@@ -1629,7 +1666,7 @@ class SourceSessionStore:
             if scope_changed:
                 _invalidate_workspace_access_request(metadata)
             header["revision"] += 1
-            return self._write(header, events)
+            return self._write(header, events, skip_publication=True)
 
     def read_canonical_events_by_ids(
         self,
@@ -1684,7 +1721,7 @@ class SourceSessionStore:
                 return self._snapshot(header, events)
             header["last_archived"] = header["last_consolidated"] = end_offset
             header["revision"] += 1
-            return self._write(header, events)
+            return self._write(header, events, skip_publication=True)
 
 
     def delete_source_session(self, key: str, expected: SourceState, *, owner: ExecutionOwner | None = None) -> None:

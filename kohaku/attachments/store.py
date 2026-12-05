@@ -235,28 +235,31 @@ class AttachmentStore:
         IDs select pins only inside this write scope. They are never deletion
         authority, and neither paths nor hashes acknowledge unrelated pins.
         """
-        from kohaku.attachments._inventory import References
-        from kohaku.attachments._media import read_bytes
+        from kohaku.attachments._inventory import collect_publication_references
+        from kohaku.attachments._media import verify_regular_media_file
 
-        references = References(self.media_root)
-        references.scan(value)
-        if not references.paths and not references.hashes:
+        pending_dir = self.custody.state / "pending"
+        has_pending_pins = pending_dir.is_dir() and any(pending_dir.iterdir())
+        references = collect_publication_references(
+            value,
+            media_root=self.media_root,
+            has_pending_pins=has_pending_pins,
+        )
+        if not references.paths and not references.hashes and not references.publications:
             yield
             return
         with self.custody.fence(create=True) as gate:
             selected: list[str] = []
             pending = self.custody.records("pending")
             for path in references.paths:
-                read_bytes(path)
+                verify_regular_media_file(path)
             for row in pending:
                 if row["publication_id"] not in references.publications:
                     continue
                 path = Path(str(row["path"]))
                 if path not in references.paths and row["sha256"] not in references.hashes:
                     continue
-                data = read_bytes(path)
-                if hashlib.sha256(data).hexdigest() != row["sha256"]:
-                    raise MediaRetentionError("publication media is missing or changed")
+                verify_regular_media_file(path, expected_sha256=str(row["sha256"]))
                 selected.append(str(row["token"]))
             gate.require(self.custody)
             yield

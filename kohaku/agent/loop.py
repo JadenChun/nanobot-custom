@@ -6426,7 +6426,6 @@ class AgentLoop:
                 and request.source in {TurnSource.DIRECT, TurnSource.GATEWAY, TurnSource.SDK, TurnSource.API}
                 and not reset
                 and workspace_access_continuation is None
-                and workspace_full_reference is None
             ),
         ) as owner:
             attempt = request.metadata.get(INPUT_ATTEMPT_METADATA_KEY) if request else None

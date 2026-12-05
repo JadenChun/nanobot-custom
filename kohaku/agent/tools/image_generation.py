@@ -321,7 +321,13 @@ class ImageGenerationTool(Tool):
             )
         except (ArtifactError, ImageGenerationError, OSError, ValueError) as exc:
             retained = f"; retained artifacts: {json.dumps(artifacts)}" if artifacts else ""
-            return ToolResult.error(f"Error: {exc}{retained}")
+            if artifacts:
+                return ToolResult(
+                    f"Error: {exc}{retained}",
+                    is_error=True,
+                    media_artifacts=tuple(media_artifact_ref(artifact) for artifact in artifacts),
+                )
+            return ToolResult.error(f"Error: {exc}")
 
     def _output_request(self, value: str) -> str:
         if not value.strip():

@@ -7,6 +7,7 @@ lock before entering the same media fence. No application callback runs here.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -79,6 +80,40 @@ def read_bytes(path: Path, *, limit: int = _LIMIT) -> bytes:
             if generation(current) != generation(before):
                 raise MediaRetentionError("media evidence was replaced")
             return data
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(parent)
+
+
+def verify_regular_media_file(
+    path: Path,
+    *,
+    expected_sha256: str | None = None,
+    chunk_size: int = 1024 * 1024,
+) -> None:
+    """Verify regularity and optional SHA-256 via O_NOFOLLOW without a 64 MiB cap."""
+    parent = directory_fd(path.parent)
+    try:
+        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            before = os.fstat(descriptor)
+            if not stat.S_ISREG(before.st_mode):
+                raise MediaRetentionError("invalid or nonregular media asset")
+            if expected_sha256 is not None:
+                hasher = hashlib.sha256()
+                while True:
+                    chunk = os.read(descriptor, chunk_size)
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+                if hasher.hexdigest() != expected_sha256:
+                    raise MediaRetentionError("publication media is missing or changed")
+            if generation(before) != generation(os.fstat(descriptor)):
+                raise MediaRetentionError("media asset changed while verifying")
+            current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if generation(current) != generation(before):
+                raise MediaRetentionError("media asset was replaced")
         finally:
             os.close(descriptor)
     finally:
