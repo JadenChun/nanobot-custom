@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "Processus",
+      "processesCount": "Processus ({{count}})",
       "process": {
         "running": "En cours",
         "resuming": "Reprise…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "Impossible d’arrêter le processus.",
         "runningCount_one": "{{count}} shell en cours",
         "runningCount_many": "{{count}} shells en cours",
-        "runningCount_other": "{{count}} shells en cours"
+        "runningCount_other": "{{count}} shells en cours",
+        "summaryRunning": "{{count}} en cours",
+        "summaryFailed": "{{count}} en échec",
+        "summaryCompleted": "{{count}} terminés"
       },
       "subagents": "Sous-agents",
       "subagentsCount": "Sous-agents ({{count}})",

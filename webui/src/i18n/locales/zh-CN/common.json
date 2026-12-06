@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "进程",
+      "processesCount": "进程（{{count}}）",
       "process": {
         "running": "运行中",
         "resuming": "正在恢复…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "无法停止进程。",
         "runningCount_one": "{{count}} 个 Shell 正在运行",
         "runningCount_many": "{{count}} 个 Shell 正在运行",
-        "runningCount_other": "{{count}} 个 Shell 正在运行"
+        "runningCount_other": "{{count}} 个 Shell 正在运行",
+        "summaryRunning": "{{count}} 个运行中",
+        "summaryFailed": "{{count}} 个失败",
+        "summaryCompleted": "{{count}} 个已完成"
       },
       "subagents": "子代理",
       "subagentsCount": "子代理（{{count}}）",

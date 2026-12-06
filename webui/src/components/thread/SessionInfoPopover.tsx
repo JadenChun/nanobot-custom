@@ -20,7 +20,11 @@ import {
   SessionArtifactList,
   type SessionArtifactsListProps,
 } from "@/components/thread/SessionArtifactList";
-import { SessionProcessList, type SessionProcessControls } from "@/components/thread/SessionProcessList";
+import {
+  SessionProcessList,
+  SessionProcessSummary,
+  type SessionProcessControls,
+} from "@/components/thread/SessionProcessList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
@@ -232,19 +236,11 @@ export function SessionSummaryCard({
           <SubagentList {...subagents} onViewAll={() => onOpenActivity("subagents")} />
         ) : null}
         {hasProcesses && processes ? (
-          <div className="min-w-0 space-y-1.5 border-t border-border/45 pt-2 first:border-t-0 first:pt-0">
-            <button
-              type="button"
-              className="flex min-h-8 w-full items-center gap-2 rounded-lg px-1.5 text-start text-[12.5px] font-medium hover:bg-muted/50"
-              onClick={() => onOpenActivity("processes")}
-            >
-              <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{t("thread.sessionInfo.processes")}</span>
-              <span className="shrink-0 tabular-nums">{processes.processes.length}</span>
-              <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
-            </button>
-            {active ? <SessionProcessList controls={processes} summary /> : null}
-          </div>
+          <SessionProcessSummary
+            controls={processes}
+            active={active}
+            onOpenAll={() => onOpenActivity("processes")}
+          />
         ) : null}
         {showAutomations ? (
           <section

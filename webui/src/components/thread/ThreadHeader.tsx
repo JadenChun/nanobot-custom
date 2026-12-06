@@ -87,9 +87,6 @@ export function ThreadHeader({
             <Menu className="h-3.5 w-3.5" />
           </Button>
         ) : null}
-        {processes?.length && onOpenProcesses ? (
-          <SessionProcessPill processes={processes} onOpen={onOpenProcesses} />
-        ) : null}
         {!minimal && !hideTitle ? (
           <div className="flex min-w-0 items-center rounded-md px-1.5 py-1 text-[12px] font-medium text-muted-foreground">
             <span className="max-w-[min(60vw,32rem)] truncate">{title}</span>
@@ -105,6 +102,9 @@ export function ThreadHeader({
               @{handle.name}
             </SessionHandleLabel>
           </span>
+        ) : null}
+        {processes?.length && onOpenProcesses ? (
+          <SessionProcessPill processes={processes} onOpen={onOpenProcesses} />
         ) : null}
       </div>
 

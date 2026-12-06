@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "Proses",
+      "processesCount": "Proses ({{count}})",
       "process": {
         "running": "Berjalan",
         "resuming": "Melanjutkan…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "Proses tidak dapat dihentikan.",
         "runningCount_one": "{{count}} shell berjalan",
         "runningCount_many": "{{count}} shell berjalan",
-        "runningCount_other": "{{count}} shell berjalan"
+        "runningCount_other": "{{count}} shell berjalan",
+        "summaryRunning": "{{count}} berjalan",
+        "summaryFailed": "{{count}} gagal",
+        "summaryCompleted": "{{count}} selesai"
       },
       "subagents": "Subagen",
       "subagentsCount": "Subagen ({{count}})",

@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "Processos",
+      "processesCount": "Processos ({{count}})",
       "process": {
         "running": "Em execução",
         "resuming": "Retomando…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "Não foi possível parar o processo.",
         "runningCount_one": "{{count}} shell em execução",
         "runningCount_many": "{{count}} shells em execução",
-        "runningCount_other": "{{count}} shells em execução"
+        "runningCount_other": "{{count}} shells em execução",
+        "summaryRunning": "{{count}} em execução",
+        "summaryFailed": "{{count}} com falha",
+        "summaryCompleted": "{{count}} concluídos"
       },
       "subagents": "Subagentes",
       "subagentsCount": "Subagentes ({{count}})",

@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "プロセス",
+      "processesCount": "プロセス（{{count}}）",
       "process": {
         "running": "実行中",
         "resuming": "再開中…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "プロセスを停止できませんでした。",
         "runningCount_one": "{{count}} 件のシェルが実行中",
         "runningCount_many": "{{count}} 件のシェルが実行中",
-        "runningCount_other": "{{count}} 件のシェルが実行中"
+        "runningCount_other": "{{count}} 件のシェルが実行中",
+        "summaryRunning": "実行中 {{count}} 件",
+        "summaryFailed": "失敗 {{count}} 件",
+        "summaryCompleted": "完了 {{count}} 件"
       },
       "subagents": "サブエージェント",
       "subagentsCount": "サブエージェント（{{count}}）",

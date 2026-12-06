@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "프로세스",
+      "processesCount": "프로세스 ({{count}})",
       "process": {
         "running": "실행 중",
         "resuming": "다시 시작하는 중…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "프로세스를 중지하지 못했습니다.",
         "runningCount_one": "셸 {{count}}개 실행 중",
         "runningCount_many": "셸 {{count}}개 실행 중",
-        "runningCount_other": "셸 {{count}}개 실행 중"
+        "runningCount_other": "셸 {{count}}개 실행 중",
+        "summaryRunning": "{{count}}개 실행 중",
+        "summaryFailed": "{{count}}개 실패",
+        "summaryCompleted": "{{count}}개 완료"
       },
       "subagents": "하위 에이전트",
       "subagentsCount": "하위 에이전트 ({{count}})",

@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "程序",
+      "processesCount": "程序（{{count}}）",
       "process": {
         "running": "執行中",
         "resuming": "正在繼續…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "無法停止程序。",
         "runningCount_one": "{{count}} 個 Shell 正在執行",
         "runningCount_many": "{{count}} 個 Shell 正在執行",
-        "runningCount_other": "{{count}} 個 Shell 正在執行"
+        "runningCount_other": "{{count}} 個 Shell 正在執行",
+        "summaryRunning": "{{count}} 個執行中",
+        "summaryFailed": "{{count}} 個失敗",
+        "summaryCompleted": "{{count}} 個已完成"
       },
       "subagents": "子代理",
       "subagentsCount": "子代理（{{count}}）",

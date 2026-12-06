@@ -1231,6 +1231,7 @@
     },
     "sessionInfo": {
       "processes": "Tiến trình",
+      "processesCount": "Tiến trình ({{count}})",
       "process": {
         "running": "Đang chạy",
         "resuming": "Đang tiếp tục…",
@@ -1253,7 +1254,10 @@
         "stopFailed": "Không dừng được tiến trình.",
         "runningCount_one": "{{count}} shell đang chạy",
         "runningCount_many": "{{count}} shell đang chạy",
-        "runningCount_other": "{{count}} shell đang chạy"
+        "runningCount_other": "{{count}} shell đang chạy",
+        "summaryRunning": "{{count}} đang chạy",
+        "summaryFailed": "{{count}} thất bại",
+        "summaryCompleted": "{{count}} đã hoàn tất"
       },
       "subagents": "Tác nhân phụ",
       "subagentsCount": "Tác nhân phụ ({{count}})",

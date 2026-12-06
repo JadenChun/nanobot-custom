@@ -155,7 +155,12 @@ describe("session processes", () => {
       sockets[0].process(runningProcess());
     });
 
-    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const header = within(screen.getByTestId("thread-header"));
+    const titleEl = header.getByText("Build chat");
+    const pillEl = header.getByRole("button", { name: livePill });
+    expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(pillEl);
     const dialog = within(screen.getByRole("dialog", { name: "Session" }));
     expect(dialog.getByText("Build package")).toBeVisible();
     expect(dialog.queryByText("Other chat")).not.toBeInTheDocument();
@@ -236,7 +241,12 @@ describe("session processes", () => {
     expect(card.getByText("Resumes on exit")).toBeVisible();
     expect(card.getByText("5s")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const header = within(screen.getByTestId("thread-header"));
+    const titleEl = header.getByText("Build chat");
+    const pillEl = header.getByRole("button", { name: livePill });
+    expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(pillEl);
     const tab = screen.getByRole("tab", { name: "Session" });
     expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
@@ -288,5 +298,84 @@ describe("session processes", () => {
     }));
     expect(dialog.getByText("Stopped")).toBeVisible();
     await waitFor(() => expect(dialog.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+  });
+
+  it("collapses completed processes to a single compact summary row and keeps full history in the inspector", async () => {
+    gatewayReads(() => [
+      exitedProcess({
+        process_id: "proc/7",
+        summary: "Monitor benchmark",
+        cwd: "/home/user/very-long-workspace-path",
+        started_at_ms: now - 120_000,
+        ended_at_ms: now,
+        notify_on_exit: true,
+      }),
+      exitedProcess({
+        process_id: "proc/8",
+        summary: "Apply template",
+        cwd: "/home/user/very-long-workspace-path",
+        started_at_ms: now - 60_000,
+        ended_at_ms: now - 59_000,
+        exit_code: 1,
+        notify_on_exit: true,
+      }),
+    ], () => "benchmark complete");
+    renderChat(client, 2_000);
+    await act(async () => sockets[0].attach());
+
+    const card = within(screen.getByTestId("session-summary-card"));
+    const header = card.getByRole("button", { name: "Processes (2)" });
+    expect(header).toHaveTextContent("1 failed");
+    expect(card.queryByText("Monitor benchmark")).not.toBeInTheDocument();
+    expect(card.queryByText("Apply template")).not.toBeInTheDocument();
+    expect(card.queryByText("/home/user/very-long-workspace-path")).not.toBeInTheDocument();
+    expect(card.queryByText("Resumes on exit")).not.toBeInTheDocument();
+    expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
+
+    fireEvent.click(header);
+    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
+    expect(panel.getByText("1 failed · 1 completed")).toBeVisible();
+    expect(panel.getByText("Monitor benchmark")).toBeVisible();
+    expect(panel.getByText("Apply template")).toBeVisible();
+    expect(panel.queryByText("Resumes on exit")).not.toBeInTheDocument();
+    expect(panel.queryByText("/home/user/very-long-workspace-path")).not.toBeInTheDocument();
+
+    const [, secondRow] = panel.getAllByRole("listitem");
+    fireEvent.click(within(secondRow).getByRole("button", { name: "Output", expanded: false }));
+    expect(await panel.findByText(/benchmark complete/)).toBeVisible();
+    expect(panel.getByText("/home/user/very-long-workspace-path")).toBeVisible();
+  });
+
+  it("shows only active processes in the summary card and prioritizes them first in the inspector", async () => {
+    gatewayReads(() => [
+      exitedProcess({
+        process_id: "proc/finished",
+        summary: "Older finished job",
+        started_at_ms: now - 1_000,
+        ended_at_ms: now,
+      }),
+      runningProcess({
+        process_id: "proc/7",
+        summary: "Long running server",
+        cwd: "/repo/server",
+        started_at_ms: now - 20_000,
+      }),
+    ]);
+    renderChat(client, 2_000);
+    await act(async () => sockets[0].attach());
+
+    const card = within(screen.getByTestId("session-summary-card"));
+    expect(card.getByRole("button", { name: "Processes (2)" })).toHaveTextContent("1 running");
+    expect(card.getByText("Long running server")).toBeVisible();
+    expect(card.queryByText("Older finished job")).not.toBeInTheDocument();
+    expect(card.queryByText("/repo/server")).not.toBeInTheDocument();
+    expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
+
+    fireEvent.click(card.getByRole("button", { name: /Long running server/ }));
+    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
+    const rows = panel.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Long running server");
+    expect(rows[1]).toHaveTextContent("Older finished job");
   });
 });
