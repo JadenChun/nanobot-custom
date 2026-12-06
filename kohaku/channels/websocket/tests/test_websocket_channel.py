@@ -18,6 +18,9 @@ from websockets.frames import Close
 from websockets.http11 import Request as WsRequest
 from websockets.http11 import Response as WsResponse
 
+from kohaku.agent.tools.context import RequestContext, request_context
+from kohaku.agent.tools.exec_session import ExecSessionManager
+from kohaku.agent.tools.shell import ExecTool
 from kohaku.bus.events import (
     INBOUND_META_RUNTIME_CONTROL,
     INBOUND_META_USER_SHELL,
@@ -49,6 +52,7 @@ from kohaku.channels.websocket.runtime import (
     _parse_envelope,
     _parse_inbound_payload,
 )
+from kohaku.cli.gateway_runtime import _ProcessBusObserver
 from kohaku.config.loader import load_config, save_config
 from kohaku.config.schema import Config, ModelPresetConfig
 from kohaku.providers.base import ContextUsageSnapshot, LLMUsage
@@ -86,6 +90,7 @@ from kohaku.webui.metadata import (
     WEBUI_SYSTEM_COMMAND_TURN_PREFIX,
     WEBUI_TURN_METADATA_KEY,
 )
+from kohaku.webui.session_processes import SessionProcesses
 from kohaku.webui.settings_api import settings_payload, update_provider_settings
 from kohaku.webui.transcript import (
     append_transcript_object,
@@ -93,6 +98,7 @@ from kohaku.webui.transcript import (
     read_transcript_lines,
     replay_transcript_to_ui_messages,
 )
+from tests.tools.test_exec_session_tools import _session_id, _waiting_shell_command
 
 from .ws_test_client import http_get as _http_get
 
@@ -158,6 +164,7 @@ def _basic_handler(bus: Any, **kw: Any) -> GatewayServices:
         runtime_model_name=None,
         runtime_surface=kw.get("runtime_surface", "browser"),
         runtime_capabilities_overrides=kw.get("runtime_capabilities_overrides"),
+        terminate_session_process=kw.get("terminate_session_process"),
     )
 
 
@@ -1153,6 +1160,84 @@ async def test_authenticated_webui_request_returns_correlated_success(bus: Magic
         "result": {"saved": True},
         "outcome": "applied",
     }
+
+
+@pytest.mark.asyncio
+async def test_ws_process_terminate_checks_chat_and_mobile_scope_then_broadcasts_transiently(tmp_path, monkeypatch):
+    from kohaku.remote.edge import AccessIdentity
+
+    monkeypatch.setattr("kohaku.config.paths.get_data_dir", lambda: tmp_path)
+    _relocate_instance_root(monkeypatch, tmp_path)
+    process_bus = MessageBus()
+    sessions = SessionManager(tmp_path)
+    manager = ExecSessionManager(observer=_ProcessBusObserver(process_bus))
+    processes = SessionProcesses(manager)
+    gateway = _basic_handler(
+        process_bus, session_manager=sessions, workspace_path=tmp_path,
+        terminate_session_process=processes.terminate,
+    )
+    channel = WebSocketChannel(WebSocketConfig(), process_bus, gateway=gateway)
+    coordinator = wth.WebuiTurnCoordinator(process_bus, sessions, lambda _awaitable: None)
+    mobile, desktop, unrelated = AsyncMock(), AsyncMock(), AsyncMock()
+    for connection in (mobile, desktop, unrelated):
+        _set_empty_request_headers(connection)
+    channel._webui_connections.add(desktop)
+    channel.webui_attach(desktop, "process-chat")
+    channel.webui_attach(unrelated, "other-chat")
+    channel.revalidate_mobile_connection = AsyncMock(return_value=True)
+    owner_key = "websocket:process-chat"
+    append_transcript_object(owner_key, {"event": "message", "text": "Existing transcript"})
+    before = read_transcript_lines(owner_key)
+
+    async def stop(request_id, identity):
+        mobile.mobile_identity = identity
+        await channel._dispatch_envelope(mobile, "mobile-client", {
+            "type": "webui_request", "action": "process.terminate", "request_id": request_id,
+            "payload": {"chat_id": "process-chat", "process_id": target_id},
+        })
+        await asyncio.gather(*tuple(channel._webui_request_tasks.values()))
+
+    async def deliver_bus_events():
+        await asyncio.sleep(0)
+        await process_bus.drain()
+        while process_bus.outbound_size:
+            await channel.send(await process_bus.consume_outbound())
+
+    with coordinator.connected():
+        try:
+            tool = ExecTool(working_dir=str(tmp_path), session_manager=manager)
+            with request_context(RequestContext("websocket", "process-chat", session_key=owner_key)):
+                target_id, sibling = [
+                    _session_id(await tool.execute(command=_waiting_shell_command("ready"), yield_time_ms=0))
+                    for _ in range(2)
+                ]
+            full = AccessIdentity("mobile-a", ("chat.read", "chat.write", "owner"), 1e12, 1)
+            await stop("detached", full)
+            assert json.loads(mobile.send.await_args.args[0])["error"]["status"] == 403
+            channel.webui_attach(mobile, "process-chat")
+            for index, scopes in enumerate((("chat.read", "chat.write"), ("chat.read", "owner"))):
+                await stop(f"scope-{index}", AccessIdentity("mobile-a", scopes, 1e12, 1))
+                assert json.loads(mobile.send.await_args.args[0])["detail"] == "scope_denied"
+            assert all(item.state == "running" for item in await manager.list_snapshots(owner_key))
+
+            await deliver_bus_events()
+            await stop("attached", full)
+            response = json.loads(mobile.send.await_args.args[0])
+            assert response["event"] == "webui_response"
+            assert response["request_id"] == "attached" and response["ok"] is True
+            assert set(response["result"]) == {"process"}
+            process = response["result"]["process"]
+            assert process["process_id"] == target_id and process["state"] == "terminated"
+            await deliver_bus_events()
+            frame = {"event": "process_state", "chat_id": "process-chat", "process": process}
+            for connection in (mobile, desktop):
+                assert frame in [json.loads(call.args[0]) for call in connection.send.await_args_list]
+            unrelated.send.assert_not_awaited()
+            assert (await manager.list_snapshots(owner_key))[0].process_id == sibling
+            assert read_transcript_lines(owner_key) == before
+        finally:
+            await manager.close_all()
+            await channel.stop()
 
 
 @pytest.mark.asyncio

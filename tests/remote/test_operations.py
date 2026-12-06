@@ -6,6 +6,7 @@ from pathlib import Path
 from kohaku.remote.operations import (
     CONTRACT_PATH,
     load_registry,
+    mobile_frame_allowed,
     owner_operation,
 )
 
@@ -27,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 115
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 115
+    assert len(registry.operations) == 118
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 118
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -36,6 +37,22 @@ def test_registry_matches_m36_inventory() -> None:
     assert delegated_children is not None
     assert delegated_children.scope == "chat.read"
     assert delegated_children.path == "/api/sessions/{key}/delegated-children"
+
+
+def test_process_reads_and_websocket_control_have_distinct_mobile_scopes() -> None:
+    registry = load_registry()
+    for path in (
+        "/api/sessions/websocket%3Aa/processes",
+        "/api/sessions/websocket%3Aa/processes/aaaaaaaaaaaa/output?max_chars=4",
+    ):
+        spec = registry.match_read(path)
+        assert spec is not None and spec.method == "GET" and spec.scope == "chat.read"
+    stop = registry.mutations["process.terminate"]
+    assert (stop.ws_type, stop.path, stop.method, stop.scope) == ("webui_request", None, None, "owner")
+    frame = {"type": "webui_request", "action": stop.action}
+    assert mobile_frame_allowed(("owner", "chat.write"), frame)
+    for scopes in (("chat.read", "chat.write"), ("owner", "chat.read"), ("chat.read",)):
+        assert not mobile_frame_allowed(scopes, frame)
 
 
 def test_enabled_mutations_match_websocket_source_routes() -> None:
@@ -122,9 +139,8 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
     for spec in registry.operations.values():
         if not spec.enabled:
             continue
-        assert spec.scope == (
-            "chat.read" if spec.id == "sessions.delegated_children" else "owner"
-        )
+        chat_reads = {"sessions.delegated_children", "sessions.processes", "sessions.process_output"}
+        assert spec.scope == ("chat.read" if spec.id in chat_reads else "owner")
         assert spec.timeout_s is not None and spec.timeout_s > 0
         if spec.kind in {"mutation", "attachment"}:
             assert spec.max_request_bytes is not None and spec.max_request_bytes > 0

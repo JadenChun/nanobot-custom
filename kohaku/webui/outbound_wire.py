@@ -15,6 +15,8 @@ from kohaku.bus.outbound_events import (
     DelegatedChildStreamEvent,
     DelegatedChildStreamKind,
     ExternalApprovalEvent,
+    ProcessPayload,
+    ProcessStateEvent,
     RecoveryStateEvent,
     RetryStatusEvent,
     RunState,
@@ -132,6 +134,12 @@ class RunStateWirePayload(TypedDict):
     run_state: RunState | None
 
 
+class ProcessStateWirePayload(TypedDict):
+    event: Literal["process_state"]
+    chat_id: str
+    process: ProcessPayload
+
+
 class ExternalApprovalPayload(TypedDict):
     session_key: str
     session_incarnation: str
@@ -220,6 +228,7 @@ WebUIWirePayload: TypeAlias = (
     | DelegatedChildStreamWirePayload
     | StopTargetWirePayload
     | RunStateWirePayload
+    | ProcessStateWirePayload
     | ExternalApprovalWirePayload
 )
 WebUIWirePersistence: TypeAlias = Literal[
@@ -359,6 +368,10 @@ def encode_run_state(chat_id: str, event: RunStateEvent) -> RunStateWirePayload:
         "chat_id": chat_id,
         "run_state": event.run_state,
     }
+
+
+def encode_process_state(chat_id: str, event: ProcessStateEvent) -> ProcessStateWirePayload:
+    return {"event": "process_state", "chat_id": chat_id, "process": event.process}
 
 
 @dataclass(frozen=True)

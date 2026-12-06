@@ -57,6 +57,8 @@ READ_TEMPLATES = {
     "/api/sessions/{key}/context": r"^/api/sessions/([^/]+)/context$",
     "/api/sessions/{key}/file-preview": r"^/api/sessions/([^/]+)/file-preview$",
     "/api/sessions/{key}/automations": r"^/api/sessions/([^/]+)/automations$",
+    "/api/sessions/{key}/processes": r"^/api/sessions/([^/]+)/processes$",
+    "/api/sessions/{key}/processes/{process_id}/output": r"^/api/sessions/([^/]+)/processes/([^/]+)/output$",
     "/api/media/{sig}/{payload}": r"^/api/media/([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$",
     "/api/webui/skills/{name}": r"^/api/webui/skills/([^/]+)$",
 }

@@ -16,6 +16,7 @@ from kohaku.bus.outbound_events import (
     GoalStateSyncEvent,
     GoalStatusEvent,
     MessageAdmittedEvent,
+    ProcessStateEvent,
     ProgressEvent,
     RetryStatusEvent,
     RetryWaitEvent,
@@ -42,6 +43,7 @@ from kohaku.webui.outbound_wire import (
     encode_delegated_child,
     encode_delegated_child_stream,
     encode_external_approval,
+    encode_process_state,
     encode_run_state,
     encode_stop_target,
     encode_turn_end,
@@ -260,6 +262,13 @@ class WebUIOutboundProjector:
                     msg.chat_id,
                     cast(WebUIWirePayload, encode_delegated_child_stream(msg.chat_id, event)),
                     persistence="transient",
+                )
+            return
+
+        if isinstance(event, ProcessStateEvent):
+            if event.process["session_key"] == webui_session_key(msg.chat_id):
+                await self._transport.send_payload(
+                    msg.chat_id, encode_process_state(msg.chat_id, event), persistence="transient",
                 )
             return
 

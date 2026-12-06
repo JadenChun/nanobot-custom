@@ -17,11 +17,7 @@ from rich.console import Console
 
 from kohaku import __logo__, __version__
 from kohaku.agent.hook import AgentHook, AgentRunHookContext
-from kohaku.agent.tools.exec_session import (
-    ExecSessionManager,
-    ProcessOutputSnapshot,
-    ProcessSnapshot,
-)
+from kohaku.agent.tools.exec_session import ExecSessionManager, ProcessSnapshot
 from kohaku.agent.tools.mcp import MCPProvider
 from kohaku.bus.runtime_events import ProcessStateChanged, RuntimeEventContext
 from kohaku.cli.runtime_config import _migrate_cron_store
@@ -46,6 +42,7 @@ from kohaku.security.network import is_loopback_host
 from kohaku.utils.helpers import sync_workspace_templates
 from kohaku.webui.build import BuildMode
 from kohaku.webui.dev import WebUIDevError, WebUIDevServer
+from kohaku.webui.session_processes import SessionProcesses
 
 if TYPE_CHECKING:
     from kohaku.agent.tools.registry import ToolRegistry
@@ -416,17 +413,14 @@ def _run_gateway(
     gateway_mcp: MCPProvider | None = None
     recovery: RecoveryCoordinator | None = None
     exec_sessions: ExecSessionManager | None = None
+    session_processes: SessionProcesses | None = None
     process_observer: _ProcessBusObserver | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
-        if gateway_agent is None or gateway_mcp is None or recovery is None or exec_sessions is None:
+        if gateway_agent is None or gateway_mcp is None or recovery is None or session_processes is None:
             raise RuntimeError("gateway foreground coordinators are unavailable")
         agent = gateway_agent
-        sessions = exec_sessions
-
-        async def read_process_output(key: str, identity: str, max_chars: int) -> ProcessOutputSnapshot | None:
-            return await sessions.peek_output(key, identity, max_chars=max_chars)
 
         def update_skill_state(disabled_skills: set[str]) -> None:
             config.agents.defaults.disabled_skills = sorted(disabled_skills)
@@ -458,16 +452,16 @@ def _run_gateway(
             webui_run_stop_target=agent.stop_run_target,
             webui_run_steer_target=agent.steer_run_target,
             webui_resolve_run_approval=agent.resolve_run_approval,
-            webui_list_session_processes=sessions.list_snapshots,
-            webui_read_session_process_output=read_process_output,
-            webui_terminate_session_process=sessions.terminate_owned,
+            webui_list_session_processes=session_processes.list,
+            webui_read_session_process_output=session_processes.output,
+            webui_terminate_session_process=session_processes.terminate,
             config_path=Path(config_path),
         )
 
     def build_agent(config: Config, bus: MessageBus, sessions: SessionManager,
                     tools: ToolRegistry, mcp: MCPProvider, cron: CronService,
                     delivery: TurnDeliveryFactory) -> AgentLoop:
-        nonlocal gateway_agent, gateway_mcp, recovery, exec_sessions, process_observer
+        nonlocal gateway_agent, gateway_mcp, recovery, exec_sessions, session_processes, process_observer
         fallback_model_observer = build_webui_fallback_model_observer(bus)
 
         def observe_provider(snapshot: ProviderSnapshot) -> ProviderSnapshot:
@@ -504,6 +498,7 @@ def _run_gateway(
             background_timeout=config.tools.exec.background_timeout,
             observer=process_observer,
         )
+        session_processes = SessionProcesses(exec_sessions)
         value = AgentLoop.from_config(
             config,
             bus,
@@ -669,6 +664,8 @@ def _run_gateway(
                     root / "process-completions" / identity, agent, observer=process_observer,
                 )
                 agent.install_process_completion_sink(processes)
+                assert session_processes is not None
+                session_processes.completions = processes
 
             def schedule_webui(awaitable: Awaitable[None]) -> None:
                 agent.schedule_background(cast(Coroutine[Any, Any, None], awaitable))

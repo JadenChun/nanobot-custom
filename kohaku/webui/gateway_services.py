@@ -213,6 +213,8 @@ def build_gateway_services(
         recovery_action=recovery_action,
         stop_target_for_key=stop_target_for_key,
         run_state_for_key=run_state_for_key,
+        list_session_processes=list_session_processes,
+        read_session_process_output=read_session_process_output,
         log=logger,
     )
     remote_owner = None

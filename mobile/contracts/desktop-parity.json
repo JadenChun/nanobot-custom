@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 25,
+      "row_count": 29,
       "rows": [
         {
           "id": "chat.sessions.list",
@@ -273,6 +273,187 @@
               "kohaku/webui/ws_http.py:_handle_delegated_children_get",
               "kohaku/remote/edge.py",
               "mobile/native-network/internal/broker/policy.go"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.processes.read",
+          "category": "chat",
+          "feature": "Managed processes",
+          "action": "List session processes",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_session_processes"
+            ],
+            "tests": [
+              "kohaku/channels/websocket/tests/test_websocket_http_routes.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/sessions/{key}/processes",
+            "query": []
+          },
+          "ui": {
+            "entry": "Session process panel"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "sessions.processes",
+            "scope": "chat.read",
+            "bounds": {
+              "max_response_bytes": 4194304,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The read returns live and retained processes."
+            ],
+            "negative": [
+              "The read requires chat.read."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Gateway process control plane"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.processes.output",
+          "category": "chat",
+          "feature": "Managed processes",
+          "action": "Read the process output tail",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_session_processes"
+            ],
+            "tests": [
+              "kohaku/channels/websocket/tests/test_websocket_http_routes.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/sessions/{key}/processes/{process_id}/output",
+            "query": [
+              "max_chars"
+            ]
+          },
+          "ui": {
+            "entry": "Session process panel"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "sessions.process_output",
+            "scope": "chat.read",
+            "bounds": {
+              "max_response_bytes": 524288,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The read returns a bounded output tail."
+            ],
+            "negative": [
+              "The read rejects a process from another chat."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Gateway process control plane"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.processes.terminate",
+          "category": "chat",
+          "feature": "Managed processes",
+          "action": "Stop one session process",
+          "desktop": {
+            "source": [
+              "kohaku/webui/inbound_commands.py:_terminate_session_process"
+            ],
+            "tests": [
+              "kohaku/channels/websocket/tests/test_websocket_channel.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "mutation_action": "process.terminate"
+          },
+          "ui": {
+            "entry": "Session process panel"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "process.terminate",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 1024,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The action stops one process in the attached chat."
+            ],
+            "negative": [
+              "The action requires owner and chat.write."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Gateway process control plane"
             ]
           },
           "exception": null,

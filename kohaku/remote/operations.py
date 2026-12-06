@@ -32,6 +32,8 @@ def mobile_mutation_allowed(scopes: Collection[str], action: str) -> bool:
     spec = load_registry().mutations.get(action)
     if spec is None or not spec.enabled:
         return False
+    if action == "process.terminate":
+        return "owner" in scopes and "chat.write" in scopes
     if action in CHAT_MUTATIONS:
         if action == "session.delete":
             return "chat.write" in scopes and "owner" in scopes and spec.scope in scopes
@@ -159,8 +161,10 @@ def _spec(raw: dict[str, Any]) -> OperationSpec:
     )
     if spec.kind == "read" and (spec.method != "GET" or not spec.path):
         raise OperationRegistryError(f"{spec.id}: read requires GET and a path")
-    if spec.kind == "mutation" and (not spec.action or not spec.path):
-        raise OperationRegistryError(f"{spec.id}: mutation requires action and path")
+    if spec.kind == "mutation":
+        websocket_only = spec.ws_type == "webui_request" and spec.method is None
+        if not spec.action or not (spec.path or websocket_only):
+            raise OperationRegistryError(f"{spec.id}: mutation requires an action and a route")
     if spec.kind == "ws_frame" and not spec.ws_type:
         raise OperationRegistryError(f"{spec.id}: ws_frame requires a ws_type")
     if spec.kind == "attachment" and not spec.path:
