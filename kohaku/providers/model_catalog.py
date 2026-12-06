@@ -67,18 +67,14 @@ def record_discovered_reasoning_efforts(
     provider_name: str,
     models: Sequence[DiscoveredModelPayload],
 ) -> None:
-    """Cache non-empty reasoning effort lists discovered from a provider's model list."""
+    """Update cached reasoning effort lists for each model in the provider's response."""
     provider_key = provider_name.strip().lower()
     if not provider_key:
         return
     updates: list[tuple[tuple[str, str], tuple[str, ...]]] = []
     for row in models:
-        efforts = row.get("reasoning_efforts")
-        if not efforts:
-            continue
+        efforts = row.get("reasoning_efforts", [])
         cleaned = tuple(dict.fromkeys(e.strip() for e in efforts if e.strip()))
-        if not cleaned:
-            continue
         model_id = row["id"].strip().lower()
         slug = model_id.rsplit("/", 1)[-1]
         updates.append(((provider_key, model_id), cleaned))
@@ -89,7 +85,8 @@ def record_discovered_reasoning_efforts(
     with _DISCOVERED_REASONING_EFFORTS_LOCK:
         for key, value in updates:
             _DISCOVERED_REASONING_EFFORTS.pop(key, None)
-            _DISCOVERED_REASONING_EFFORTS[key] = value
+            if value:
+                _DISCOVERED_REASONING_EFFORTS[key] = value
         while len(_DISCOVERED_REASONING_EFFORTS) > _DISCOVERED_REASONING_EFFORTS_MAX:
             oldest = next(iter(_DISCOVERED_REASONING_EFFORTS))
             _DISCOVERED_REASONING_EFFORTS.pop(oldest, None)
@@ -124,6 +121,7 @@ class DiscoveredModelPayload(TypedDict):
     context_window: int | None
     description: NotRequired[str | None]
     reasoning_efforts: NotRequired[list[str]]
+    default_reasoning_effort: NotRequired[str]
     supports_backend_search: NotRequired[bool]
 
 
@@ -236,6 +234,9 @@ def _model_row_payload(row: object) -> DiscoveredModelPayload | None:
     reasoning_efforts = _extract_reasoning_efforts(row_mapping)
     if reasoning_efforts:
         payload["reasoning_efforts"] = reasoning_efforts
+        raw_default = row_mapping.get("default_reasoning_effort")
+        if isinstance(raw_default, str) and raw_default in reasoning_efforts:
+            payload["default_reasoning_effort"] = raw_default
     supports_search = row_mapping.get("supports_backend_search")
     if isinstance(supports_search, bool):
         payload["supports_backend_search"] = supports_search
@@ -264,6 +265,7 @@ def discover_provider_models(
     provider_key: str | None = None,
     http_get: HttpGet = httpx.get,
     credential_owner: CredentialOwner | None = None,
+    timeout: float = 10.0,
 ) -> ProviderModelCatalogPayload:
     """Fetch an advisory model list for one provider."""
     catalog_kind = model_catalog_kind(spec)
@@ -376,7 +378,7 @@ def discover_provider_models(
         response = http_get(
             models_url,
             headers=request_headers,
-            timeout=10.0,
+            timeout=timeout,
             follow_redirects=False,
         )
         response.raise_for_status()

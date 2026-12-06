@@ -866,6 +866,19 @@ def _warm_preset_oauth_catalogs(
             continue
 
 
+def _local_manager_efforts(config: Config) -> dict[str, tuple[list[str], str | None]]:
+    provider = resolve_settings_provider(config, "local_manager")
+    if provider is None:
+        return {}
+    spec, key, settings = provider
+    catalog = discover_provider_models(spec, settings, provider_key=key, timeout=1.0)
+    efforts: dict[str, tuple[list[str], str | None]] = {}
+    for model in catalog.get("models", []):
+        if levels := model.get("reasoning_efforts"):
+            efforts[model["id"].lower()] = (levels, model.get("default_reasoning_effort"))
+    return efforts
+
+
 def model_settings_payload(
     config: Config,
     *,
@@ -956,6 +969,34 @@ def model_settings_payload(
             }
         )
 
+    active_reasoning_effort = effective_preset.reasoning_effort
+    if any(preset["resolved_provider"] == "local_manager" for preset in model_presets):
+        efforts = _local_manager_efforts(config)
+        for preset in model_presets:
+            if preset["resolved_provider"] != "local_manager":
+                continue
+            model = preset["model"]
+            if not isinstance(model, str):
+                continue
+            if declared := efforts.get(model.lower()):
+                supported, model_default = declared
+                preset["reasoning_effort_values"] = ["", *supported]
+                if model_default is not None:
+                    preset["default_reasoning_effort"] = model_default
+                previous = preset["reasoning_effort"]
+                selected = next(
+                    (
+                        value for value in supported
+                        if isinstance(previous, str) and value.lower() == previous.lower()
+                    ),
+                    None,
+                )
+                preset["reasoning_effort"] = selected
+                if preset["active"]:
+                    active_reasoning_effort = selected
+            else:
+                preset["reasoning_effort_values"] = reasoning_effort_values_for("local_manager", model)
+
     model_call_order, model_call_order_editable = _model_call_order_state(config)
     return {
         "agent": {
@@ -967,7 +1008,7 @@ def model_settings_payload(
             "max_tokens": effective_preset.max_tokens,
             "context_window_tokens": effective_preset.context_window_tokens,
             "temperature": effective_preset.temperature,
-            "reasoning_effort": effective_preset.reasoning_effort,
+            "reasoning_effort": active_reasoning_effort,
             "timezone": defaults.timezone,
             "tool_hint_max_length": defaults.tool_hint_max_length,
         },

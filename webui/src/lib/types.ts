@@ -1215,6 +1215,7 @@ export interface SettingsPayload {
     temperature: number;
     reasoning_effort: string | null;
     reasoning_effort_values?: string[];
+    default_reasoning_effort?: string;
     chat_reasoning_effort?: boolean;
   }>;
   model_call_order: string[];

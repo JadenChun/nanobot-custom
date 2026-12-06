@@ -1178,6 +1178,15 @@ class OpenAICompatProvider(LLMProvider):
 
         model_name = self._request_model_name(model_name)
 
+        if reasoning_effort is not None and self.provider_name == "local_manager":
+            from kohaku.providers.model_catalog import peek_discovered_reasoning_efforts
+
+            if levels := peek_discovered_reasoning_efforts(self.provider_name, model_name):
+                requested_effort = reasoning_effort.lower()
+                reasoning_effort = next(
+                    (level for level in levels if level.lower() == requested_effort), None
+                )
+
         if (
             spec is not None
             and spec.name in ("opencode", "opencode_zen", "opencode_go")

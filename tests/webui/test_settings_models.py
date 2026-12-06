@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from kohaku.config.schema import Config
@@ -57,3 +60,62 @@ def test_model_domain_owns_dto_and_config_updates() -> None:
         "providers",
     }
     assert payload["agent"]["model"] == "openai/gpt-5.4"
+
+
+def test_local_manager_presets_use_declared_gateway_efforts() -> None:
+    declared: dict[str, object] = {
+        "id": "Declared", "reasoning_efforts": ["medium", "HiGh", "LiTe"],
+    }
+    native_efforts = ["off", "low", "high", "xhigh"]
+    native = {"id": "Native", "reasoning_efforts": native_efforts, "default_reasoning_effort": "low"}
+    invalid = {"id": "Invalid", "reasoning_efforts": native_efforts, "default_reasoning_effort": "medium"}
+
+    class CatalogHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            body = json.dumps({"data": [declared, {"id": "Legacy"}, native, invalid]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), CatalogHandler) as gateway:
+        worker = threading.Thread(target=gateway.serve_forever, daemon=True)
+        worker.start()
+        try:
+            config = Config.model_validate({
+                "agents": {"defaults": {
+                    "provider": "local_manager", "model": "Declared", "reasoningEffort": "legacy",
+                }},
+                "providers": {"localManager": {
+                    "apiBase": f"http://127.0.0.1:{gateway.server_port}/v1", "apiKey": "local-test",
+                }},
+                "modelPresets": {
+                    "Legacy": {"provider": "local_manager", "model": "Legacy", "reasoningEffort": "legacy"},
+                    "Native": {"provider": "local_manager", "model": "Native", "reasoningEffort": "high"},
+                    "Invalid": {"provider": "local_manager", "model": "Invalid"},
+                },
+            })
+            payload = model_settings_payload(config, oauth_status=_oauth_status)
+            del declared["reasoning_efforts"]
+            fallback = model_settings_payload(config, oauth_status=_oauth_status)
+        finally:
+            gateway.shutdown()
+            worker.join()
+
+    presets = {preset["model"]: preset for preset in payload["model_presets"]}
+    assert presets["Declared"]["reasoning_effort_values"] == ["", "medium", "HiGh", "LiTe"]
+    assert presets["Declared"]["reasoning_effort"] is None
+    assert "default_reasoning_effort" not in presets["Declared"]
+    assert presets["Native"]["reasoning_effort_values"] == ["", "off", "low", "high", "xhigh"]
+    assert presets["Native"]["default_reasoning_effort"] == "low"
+    assert presets["Native"]["reasoning_effort"] == "high"
+    assert "default_reasoning_effort" not in presets["Invalid"]
+    assert payload["agent"]["reasoning_effort"] is None
+    assert presets["Legacy"]["reasoning_effort_values"] == ["", "low", "medium", "high"]
+    assert presets["Legacy"]["reasoning_effort"] == "legacy"
+    assert fallback["model_presets"][0]["reasoning_effort_values"] == ["", "low", "medium", "high"]
+    assert fallback["model_presets"][0]["reasoning_effort"] == "legacy"

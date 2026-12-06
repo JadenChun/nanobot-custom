@@ -85,6 +85,7 @@ export interface ModelPresetOption {
 export interface ModelReasoningControl {
   value: string | null;
   defaultValue: string | null;
+  modelDefaultValue?: string | null;
   options: string[];
   pending: boolean;
   failed: boolean;
@@ -599,11 +600,8 @@ interface ReasoningEffortPillsProps {
 }
 
 /**
- * One-click segmented effort pills.
- *
- * Every available option stays visible, including middle values, so the user
- * never has to drag a slider to discover or select an intermediate effort. A
- * preset default is offered as a labelled reset option.
+ * Show each named effort. Use the inherited effort as the reset stop when
+ * the model reports a default.
  */
 function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) {
   const { t } = useTranslation();
@@ -611,8 +609,13 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
   const [preview, setPreview] = useState<number | null>(null);
   const previewRef = useRef<number | null>(null);
   const pointer = useRef<number | null>(null);
-  const efforts: (string | null)[] = [null, ...control.options];
-  const committed = Math.max(0, efforts.indexOf(control.value));
+  const modelDefault = control.modelDefaultValue;
+  const presetDefault = control.defaultValue && control.options.includes(control.defaultValue)
+    ? control.defaultValue : null;
+  const namedDefault = modelDefault && control.options.includes(modelDefault) ? presetDefault ?? modelDefault : null;
+  const override = control.value && control.options.includes(control.value) ? control.value : null;
+  const efforts: (string | null)[] = namedDefault ? control.options : [null, ...control.options];
+  const committed = efforts.indexOf(override ?? namedDefault);
   const selected = preview ?? committed;
   const last = efforts.length - 1;
   const selectedEffort = efforts[selected];
@@ -623,9 +626,10 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
       : t("thread.composer.presetReasoningDefault", { defaultValue: "Preset default" });
 
   const commit = (index: number) => {
-    if (index !== committed && index >= 0 && index <= last) {
-      control.onChange(efforts[index]);
-    }
+    if (index < 0 || index > last) return;
+    const effort = efforts[index];
+    const next = effort === namedDefault ? null : effort;
+    if (next !== override) control.onChange(next);
   };
   const setPreviewIndex = (index: number) => {
     previewRef.current = index;

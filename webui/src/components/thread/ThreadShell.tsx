@@ -2572,6 +2572,7 @@ export function ThreadShell({
     ? {
       value: reasoningEffort,
       defaultValue: reasoningPreset?.reasoning_effort ?? null,
+      modelDefaultValue: reasoningPreset?.default_reasoning_effort ?? null,
       options: reasoningOptions,
       onChange: handleReasoningChange,
       pending: reasoningPending,

@@ -463,6 +463,7 @@ function renderReasoningComposer(
   effort: string | null,
   options: string[] = ["low", "medium", "high", "xhigh"],
   onChange: (next: string | null) => void = vi.fn(),
+  defaults: { model?: string | null; preset?: string | null } = {},
 ) {
   render(
     <ThreadComposer
@@ -476,7 +477,8 @@ function renderReasoningComposer(
       onModelPresetChange={vi.fn()}
       modelReasoning={{
         value: effort,
-        defaultValue: "medium",
+        defaultValue: defaults.preset === undefined ? "medium" : defaults.preset,
+        modelDefaultValue: defaults.model,
         options,
         pending: false,
         failed: false,
@@ -1060,6 +1062,49 @@ describe("ThreadComposer", () => {
     cleanup();
     renderReasoningComposer("high");
     expect(screen.getByTestId("composer-model-effort-tag")).toHaveTextContent("High");
+  });
+
+  it("places the slider on the advertised model default among the native stops", () => {
+    const { badge } = renderReasoningComposer(null, ["off", "low", "high", "xhigh"], undefined,
+      { model: "low", preset: null });
+    fireEvent.click(badge);
+    const efforts = screen.getByTestId("reasoning-effort-pills");
+    expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Off", "Low", "High", "Extra high",
+    ]);
+    const slider = within(efforts).getByRole("slider");
+    expect(slider).toHaveValue("1");
+    expect(slider).toHaveAttribute("aria-valuetext", "Low");
+  });
+
+  it("selects Off and restores the preset default at its named stop", () => {
+    const levels = ["off", "low", "high", "xhigh"];
+    const defaults = { model: "low", preset: "high" };
+    const { badge, onChange } = renderReasoningComposer(null, levels, undefined, defaults);
+    fireEvent.click(badge);
+    const slider = screen.getByRole("slider", { name: "Reasoning effort" });
+    expect(slider).toHaveAttribute("aria-valuetext", "High");
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(onChange).toHaveBeenCalledWith("off");
+
+    cleanup();
+    const reopened = renderReasoningComposer("off", levels, undefined, defaults);
+    fireEvent.click(reopened.badge);
+    const efforts = screen.getByTestId("reasoning-effort-pills");
+    expect(within(efforts).getByRole("slider")).toHaveAttribute("aria-valuetext", "Off");
+    fireEvent.click(within(efforts).getByRole("button", { name: "High" }));
+    expect(reopened.onChange).toHaveBeenCalledWith(null);
+  });
+
+  it.each([null, "medium"])("keeps Default if the model reports no supported default (%s)", (model) => {
+    const { badge } = renderReasoningComposer(null, ["off", "low", "high", "xhigh"], undefined,
+      { model, preset: null });
+    fireEvent.click(badge);
+    const efforts = screen.getByTestId("reasoning-effort-pills");
+    expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Default", "Off", "Low", "High", "Extra high",
+    ]);
+    expect(within(efforts).getByRole("slider")).toHaveValue("0");
   });
 
   it("collapses extra presets behind a searchable more-models view", () => {

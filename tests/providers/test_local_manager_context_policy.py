@@ -23,6 +23,7 @@ from kohaku.agent.context_governance import (
 )
 from kohaku.agent.memory import Consolidator
 from kohaku.agent.tools.registry import ToolRegistry
+from kohaku.config.schema import ProviderConfig
 from kohaku.providers import request_budget as budget_module
 from kohaku.providers.base import (
     GenerationSettings,
@@ -31,9 +32,10 @@ from kohaku.providers.base import (
     ProviderCallContext,
 )
 from kohaku.providers.fallback_provider import FallbackProvider
+from kohaku.providers.model_catalog import discover_provider_models
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.pooled_provider import PooledProvider
-from kohaku.providers.registry import find_by_name
+from kohaku.providers.registry import create_dynamic_spec, find_by_name
 from kohaku.providers.request_budget import (
     ESTIMATED_COMPAT_POLICY,
     BackendContextOverflow,
@@ -194,6 +196,49 @@ def _success_body(model: str = MODEL) -> dict[str, object]:
             "prompt_tokens_details": {"cached_tokens": 2},
         },
     }
+
+
+@pytest.mark.parametrize(("levels", "saved", "expected"), [
+    (["medium", "high"], "low", None),
+    (["medium", "high"], "high", "high"),
+    (None, "low", "low"),
+])
+async def test_local_manager_request_uses_discovered_reasoning_efforts(
+    levels: list[str] | None, saved: str, expected: str | None,
+) -> None:
+    model = "Catalog-effort-test-model"
+    received: list[dict[str, object]] = []
+    row: dict[str, object] = {"id": model}
+    if levels is not None:
+        row["reasoning_efforts"] = levels
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [row]})
+        received.append(json.loads(request.content))
+        return httpx.Response(200, json=_success_body(model))
+
+    spec = find_by_name("local_manager") or create_dynamic_spec("local_manager")
+    api_base = "http://manager.test/v1"
+    settings = ProviderConfig(api_base=api_base, api_key="fixture-credential")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        discovered = discover_provider_models(spec, settings, http_get=http.get)
+    assert discovered["models"][0]["id"] == model
+
+    provider = _local_provider()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        provider._client = AsyncOpenAI(
+            api_key="fixture-credential", base_url=api_base, http_client=http_client,
+        )
+        reply = await provider.chat(
+            [{"role": "user", "content": "request"}], model=model, reasoning_effort=saved,
+        )
+    assert reply.finish_reason == "stop"
+    assert len(received) == 1
+    if expected is None:
+        assert "reasoning_effort" not in received[0]
+    else:
+        assert received[0]["reasoning_effort"] == expected
 
 
 @pytest.mark.asyncio
