@@ -31,7 +31,10 @@ from loguru import logger
 
 from kohaku.agent import context as agent_context
 from kohaku.agent import model_presets as preset_helpers
-from kohaku.agent.automation_turns import publish_next_deferred_turn
+from kohaku.agent.automation_turns import (
+    ProcessContinuationCancelledError,
+    publish_next_deferred_turn,
+)
 from kohaku.agent.child_backend import ChildApprovalResume, ChildTurnRequest
 from kohaku.agent.child_sessions import (
     STOP_SETTLE_TIMEOUT,
@@ -2835,6 +2838,29 @@ class AgentLoop:
             session_key=session_key,
         )
 
+    def _cancel_deferred_process_turns(self, session_key: str) -> int:
+        """Cancel deferred background-process continuations when the owning session stops."""
+        queue = self._deferred_automation_turns.get(session_key)
+        if not queue:
+            return 0
+        kept: list[InboundMessage] = []
+        cancelled: list[InboundMessage] = []
+        for item in queue:
+            if item.sender_id == "system:process":
+                cancelled.append(item)
+            else:
+                kept.append(item)
+        if not cancelled:
+            return 0
+        if kept:
+            self._deferred_automation_turns[session_key] = kept
+        else:
+            self._deferred_automation_turns.pop(session_key, None)
+        error = ProcessContinuationCancelledError("owner_cancelled")
+        for item in cancelled:
+            self._local_trigger_turns.complete(item, error=error)
+        return len(cancelled)
+
     def _persist_user_message_early(
         self,
         msg: InboundMessage,
@@ -3702,6 +3728,9 @@ class AgentLoop:
             manager.abort_original_chat_stop(_stop_admission)
             self._release_original_chat_stop_followups(key, _stop_admission)
             return 0
+        # Drop deferred process continuations before cancelling/awaiting the active
+        # root task so its turn-scope cleanup cannot auto-launch them on Stop.
+        deferred_process_cancelled = self._cancel_deferred_process_turns(key)
         controller_cancelled = 0
         control_stop_task: asyncio.Task[None] | None = None
         if _explicit_stop:
@@ -3805,11 +3834,25 @@ class AgentLoop:
                 if still_current
                 else 0
             )
+            process_continuations_cancelled = deferred_process_cancelled
+            if still_current:
+                process_continuations_cancelled += self._cancel_deferred_process_turns(key)
+                process_continuations_cancelled += (
+                    await self._exec_session_manager.cancel_pending_continuations(
+                        key, reason="owner_cancelled",
+                    )
+                )
             if errors:
                 for error in errors[1:]:
                     logger.warning("Additional queued completion failed: {}", type(error).__name__)
                 raise errors[0]
-            return settled_root_count + sub_cancelled + child_cancelled + exec_cancelled
+            return (
+                settled_root_count
+                + sub_cancelled
+                + child_cancelled
+                + exec_cancelled
+                + process_continuations_cancelled
+            )
 
         cleanup = asyncio.create_task(join_and_settle())
         owner_cancelled = False
@@ -5618,6 +5661,10 @@ class AgentLoop:
             except Exception:
                 logger.warning('Bus turn clearing failed for {}', key)
             try:
+                if cancellation_cleanup_ready is not None or (
+                    run_for_task is not None and run_for_task.cancel_requested
+                ):
+                    self._cancel_deferred_process_turns(key)
                 await bounded(self._publish_next_deferred_automation_turn(key))
             except Exception:
                 logger.warning('Deferred automation publication failed for {}', key)
@@ -5625,7 +5672,14 @@ class AgentLoop:
         async def settle_cancelled_turn() -> None:
             nonlocal cancellation_cleanup_ready
             cancellation_cleanup_ready = False
-            notify(asyncio.CancelledError())
+            if (
+                msg.sender_id == "system:process"
+                and run_for_task is not None
+                and run_for_task.cancel_requested
+            ):
+                notify(ProcessContinuationCancelledError("owner_cancelled"))
+            else:
+                notify(asyncio.CancelledError())
             await settle_cancellation_operation(
                 delivery.abort_stream(), 'Stream abort',
             )
@@ -8429,6 +8483,7 @@ class AgentLoop:
         if ctx.visible_run_started_at is None:
             ctx.visible_run_started_at = time.time()
         await ctx.delivery.running(started_at=ctx.visible_run_started_at)
+        await self._publish_stop_target_for_key(ctx.session_key)
         assert ctx.transcript_input is not None
         if ctx.run_context is not None:
             ctx.sent_messages = ctx.run_context.delivery.sent_messages

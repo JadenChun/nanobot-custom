@@ -276,3 +276,284 @@ async def test_reused_session_key_cannot_receive_completion_or_read_retained_res
     finally:
         await runtime.aclose()
         await manager.close_all()
+
+
+@pytest.mark.asyncio
+async def test_websocket_process_continuation_is_stoppable_and_steerable(tmp_path):
+    from unittest.mock import MagicMock
+
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.run_control import RunStopTarget
+    from kohaku.bus.queue import MessageBus
+    from kohaku.providers.base import LLMResponse, ToolCallRequest
+    from kohaku.session.webui_turns import (
+        WebuiTurnCoordinator,
+        WebuiTurnRoutePolicy,
+        clear_websocket_turns,
+    )
+
+    project = tmp_path / "project-ws"
+    project.mkdir()
+    chat_id = "chat-proc-ctrl"
+    session_key = f"websocket:{chat_id}"
+    bus = MessageBus()
+    entered_steer = asyncio.Event()
+    release_steer = asyncio.Event()
+    entered_stop = asyncio.Event()
+    release_stop = asyncio.Event()
+    seen_user_texts: list[str] = []
+    phase = {"name": "steer"}
+    steer_calls = {"n": 0}
+
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+
+    async def chat_with_retry(*, messages, **kwargs):
+        if phase["name"] == "steer":
+            steer_calls["n"] += 1
+            if steer_calls["n"] == 1:
+                entered_steer.set()
+                await release_steer.wait()
+                return LLMResponse(
+                    content="",
+                    tool_calls=[ToolCallRequest(id="tc-1", name="noop_tool", arguments={})],
+                    usage=None,
+                )
+            for msg in messages:
+                if msg.get("role") == "user" and isinstance(msg.get("content"), str):
+                    seen_user_texts.append(msg["content"])
+            return LLMResponse(content="steered reply", tool_calls=[], usage=None)
+        entered_stop.set()
+        await release_stop.wait()
+        return LLMResponse(content="should not complete", tool_calls=[], usage=None)
+
+    provider.chat_with_retry = chat_with_retry
+    provider.chat_stream_with_retry = chat_with_retry
+    loop = AgentLoop(bus=bus, provider=provider, workspace=tmp_path / "agent", model="test-model")
+    loop.turn_delivery_factory.route_policy = WebuiTurnRoutePolicy(loop.sessions)
+    webui_coordinator = WebuiTurnCoordinator(
+        bus=bus,
+        sessions=loop.sessions,
+        schedule_background=lambda coro: asyncio.create_task(coro),
+    )
+    disconnect_webui = webui_coordinator.subscribe()
+
+    from kohaku.agent.tools.base import Tool
+
+    class _NoopTool(Tool):
+        name = "noop_tool"
+        description = "noop"
+        parameters = {"type": "object", "properties": {}}
+
+        async def execute(self, **_kwargs):
+            return "ok"
+
+    loop.tools.register(_NoopTool())
+
+    session = loop.sessions.get_or_create(session_key)
+    session.metadata["webui"] = True
+    session.add_message("user", "Start background check")
+    loop.sessions.save(session, fsync=True)
+    source = loop.sessions._jsonl_store.source
+    snapshot = source.upgrade_source_session(
+        session.key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    runtime = ProcessCompletionRuntime(tmp_path / "runtime", loop)
+    runtime.start()
+    loop.install_process_completion_sink(runtime)
+    origin = RequestContext(
+        channel="websocket",
+        chat_id=chat_id,
+        session_key=session_key,
+        original_user_text="Start background check",
+        turn_id="origin-turn-1",
+        metadata={"live_turn_controls": True, "webui": True, "_wants_stream": True},
+        workspace=project,
+        workspace_scope=build_workspace_scope(project, "restricted", source_channel="websocket"),
+        source_state=snapshot.state,
+    )
+
+    run_task = asyncio.create_task(loop.run())
+    try:
+        # 1) Steer a running WebSocket process continuation turn.
+        runtime.started("proc-steer", "echo ok", str(project), origin, summary="Check release")
+        runtime.finished("proc-steer", ExecCompletion("ok", 0))
+        await asyncio.wait_for(entered_steer.wait(), timeout=5)
+
+        state = loop.run_state_for_key(session_key)
+        assert state is not None
+        assert state["can_stop"] is True
+        assert state["can_steer"] is True
+        assert isinstance(state["turn_id"], str) and state["turn_id"].startswith("process:proc-steer:")
+
+        target = RunStopTarget(
+            chat_id=chat_id,
+            source_incarnation=str(state["source_incarnation"]),
+            turn_id=str(state["turn_id"]),
+            run_id=str(state["run_id"]),
+        )
+        assert await loop.steer_run_target(target, "Pivot to checking logs instead") is True
+        release_steer.set()
+        await settled(runtime, "proc-steer", "done")
+        assert any("Pivot to checking logs instead" in text for text in seen_user_texts)
+
+        # 2) Stop a running WebSocket process continuation turn.
+        phase["name"] = "stop"
+        current_source = loop.sessions.read_existing_canonical_source(session_key)[1].state
+        origin_stop = replace(origin, source_state=current_source)
+        runtime.started("proc-stop", "echo ok", str(project), origin_stop, summary="Long job")
+        runtime.finished("proc-stop", ExecCompletion("done", 0))
+        await asyncio.wait_for(entered_stop.wait(), timeout=5)
+
+        stop_state = loop.run_state_for_key(session_key)
+        assert stop_state is not None
+        assert stop_state["can_stop"] is True
+        assert stop_state["can_steer"] is True
+        stop_target = RunStopTarget(
+            chat_id=chat_id,
+            source_incarnation=str(stop_state["source_incarnation"]),
+            turn_id=str(stop_state["turn_id"]),
+            run_id=str(stop_state["run_id"]),
+        )
+        assert await loop.stop_run_target(stop_target) is True
+        await settled(runtime, "proc-stop", "cancelled")
+        assert runtime.get("proc-stop").reason == "owner_cancelled"
+    finally:
+        release_steer.set()
+        release_stop.set()
+        disconnect_webui()
+        loop.stop()
+        run_task.cancel()
+        await asyncio.gather(run_task, return_exceptions=True)
+        await runtime.aclose()
+        clear_websocket_turns(chat_id)
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_deferred_process_continuation_instead_of_auto_resuming(tmp_path):
+    from unittest.mock import MagicMock
+
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.run_control import RunStopTarget
+    from kohaku.bus.events import InboundMessage
+    from kohaku.bus.queue import MessageBus
+    from kohaku.providers.base import LLMResponse
+    from kohaku.session.webui_turns import (
+        WebuiTurnCoordinator,
+        WebuiTurnRoutePolicy,
+        clear_websocket_turns,
+        register_queued_websocket_turn_if_idle,
+    )
+    from kohaku.webui.metadata import (
+        WEBSOCKET_TURN_OWNER_METADATA_KEY,
+        WEBUI_TURN_METADATA_KEY,
+    )
+
+    project = tmp_path / "project-defer"
+    project.mkdir()
+    chat_id = "chat-stop-deferred"
+    session_key = f"websocket:{chat_id}"
+    bus = MessageBus()
+    user_turn_entered = asyncio.Event()
+    user_turn_release = asyncio.Event()
+    provider_calls = 0
+
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+
+    async def chat_with_retry(*, messages, **kwargs):
+        nonlocal provider_calls
+        provider_calls += 1
+        user_turn_entered.set()
+        await user_turn_release.wait()
+        return LLMResponse(content="finished", tool_calls=[], usage=None)
+
+    provider.chat_with_retry = chat_with_retry
+    provider.chat_stream_with_retry = chat_with_retry
+    loop = AgentLoop(bus=bus, provider=provider, workspace=tmp_path / "agent", model="test-model")
+    loop.turn_delivery_factory.route_policy = WebuiTurnRoutePolicy(loop.sessions)
+    webui_coordinator = WebuiTurnCoordinator(
+        bus=bus,
+        sessions=loop.sessions,
+        schedule_background=lambda coro: asyncio.create_task(coro),
+    )
+    disconnect_webui = webui_coordinator.subscribe()
+
+    session = loop.sessions.get_or_create(session_key)
+    session.metadata["webui"] = True
+    session.add_message("user", "Initial setup")
+    loop.sessions.save(session, fsync=True)
+    source = loop.sessions._jsonl_store.source
+    snapshot = source.upgrade_source_session(
+        session.key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    runtime = ProcessCompletionRuntime(tmp_path / "runtime", loop)
+    runtime.start()
+    loop.install_process_completion_sink(runtime)
+    origin = RequestContext(
+        channel="websocket",
+        chat_id=chat_id,
+        session_key=session_key,
+        original_user_text="Initial setup",
+        turn_id="origin-turn-1",
+        metadata={"live_turn_controls": True, "webui": True, "_wants_stream": True},
+        workspace=project,
+        workspace_scope=build_workspace_scope(project, "restricted", source_channel="websocket"),
+        source_state=snapshot.state,
+    )
+
+    run_task = asyncio.create_task(loop.run())
+    try:
+        owner = register_queued_websocket_turn_if_idle(chat_id, "user-turn-1")
+        await bus.publish_inbound(InboundMessage(
+            channel="websocket",
+            sender_id="webui",
+            chat_id=chat_id,
+            content="Run long foreground turn",
+            metadata={
+                "webui": True,
+                "_wants_stream": True,
+                "live_turn_controls": True,
+                WEBUI_TURN_METADATA_KEY: "user-turn-1",
+                WEBSOCKET_TURN_OWNER_METADATA_KEY: owner,
+            },
+        ))
+        await asyncio.wait_for(user_turn_entered.wait(), timeout=5)
+
+        # Background process completes while the foreground turn is active -> deferred.
+        runtime.started("proc-deferred", "echo done", str(project), origin, summary="Strata download")
+        runtime.finished("proc-deferred", ExecCompletion("downloaded", 0))
+        async with asyncio.timeout(5):
+            while not loop._deferred_automation_turns.get(session_key):
+                await asyncio.sleep(0.01)
+
+        state = loop.run_state_for_key(session_key)
+        assert state is not None and state["can_stop"] is True
+        target = RunStopTarget(
+            chat_id=chat_id,
+            source_incarnation=str(state["source_incarnation"]),
+            turn_id=str(state["turn_id"]),
+            run_id=str(state["run_id"]),
+        )
+        assert await loop.stop_run_target(target) is True
+
+        await settled(runtime, "proc-deferred", "cancelled")
+        assert runtime.get("proc-deferred").reason == "owner_cancelled"
+        # Wait briefly to ensure no second turn auto-launches after Stop.
+        await asyncio.sleep(0.1)
+        assert provider_calls == 1
+        assert loop.run_state_for_key(session_key) is None
+    finally:
+        user_turn_release.set()
+        disconnect_webui()
+        loop.stop()
+        run_task.cancel()
+        await asyncio.gather(run_task, return_exceptions=True)
+        await runtime.aclose()
+        clear_websocket_turns(chat_id)

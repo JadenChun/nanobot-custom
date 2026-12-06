@@ -21,6 +21,10 @@ class AutomationTurnError(RuntimeError):
     """Raised when an automation turn reaches the agent and finishes with an error."""
 
 
+class ProcessContinuationCancelledError(AutomationTurnError):
+    """Raised when the owning session stops before or during a process continuation turn."""
+
+
 class LocalTriggerAssistant(Protocol):
     async def submit_local_trigger_turn(self, msg: InboundMessage) -> OutboundMessage | None: ...
 

@@ -10,7 +10,7 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from loguru import logger
 
@@ -103,6 +103,13 @@ class ExecCompletion:
     state: Literal["completed", "cancelled", "unknown"] = "completed"
     ended_at_ms: int | None = None
     output_truncated: bool = False
+
+
+@runtime_checkable
+class _SessionContinuationCanceller(Protocol):
+    async def acancel_pending_for_session(
+        self, session_key: str, *, reason: str = "owner_cancelled",
+    ) -> int: ...
 
 
 class ExecCompletionSink(Protocol):
@@ -921,6 +928,15 @@ class ExecSessionManager:
                 [result for _, result in failures],
             )
         return len(victims)
+
+    async def cancel_pending_continuations(
+        self, owner_session_key: str, *, reason: str = "owner_cancelled",
+    ) -> int:
+        """Cancel ready process continuations owned by *owner_session_key*."""
+        sink = self._completion_sink
+        if not isinstance(sink, _SessionContinuationCanceller):
+            return 0
+        return await sink.acancel_pending_for_session(owner_session_key, reason=reason)
 
     async def _cleanup_locked(self) -> None:
         now = time.monotonic()

@@ -7,9 +7,11 @@ import concurrent.futures
 import contextlib
 import json
 import queue
+import re
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -19,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from kohaku.agent.automation_turns import (
     AutomationTurnError,
     LocalTriggerAssistant,
+    ProcessContinuationCancelledError,
     submit_process_completion_turn,
 )
 from kohaku.agent.tools.context import RequestContext
@@ -35,6 +38,7 @@ from kohaku.security.workspace_access import WorkspaceAccessMode, build_workspac
 from kohaku.session.manager import SessionManager
 from kohaku.session.source_store import SourceOriginMismatchError, SourceState
 from kohaku.triggers.local_session_turns import LOCAL_TRIGGER_META
+from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
 
 _INSPECTION_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=1, thread_name_prefix="process-completion-inspection"
@@ -300,6 +304,9 @@ class ProcessCompletionRuntime:
         live_controls = origin.metadata.get("live_turn_controls")
         if live_controls is True or live_controls == "approval":
             reply_metadata["live_turn_controls"] = live_controls
+        for flag in ("webui", "_wants_stream"):
+            if origin.metadata.get(flag) is True:
+                reply_metadata[flag] = True
         record = ProcessRecord(
             id=session_id, started_at_ms=started_at_ms if started_at_ms is not None else int(time.time() * 1000),
             session_key=origin.session_key, summary=summary,
@@ -337,6 +344,33 @@ class ProcessCompletionRuntime:
         self._transition(record, "unknown" if self._closed else "ready", **self._completion_fields(result))
         if not self._closed:
             self._schedule(session_id)
+
+    def _cancel_ready_records_for_session(
+        self, session_key: str, *, reason: str = "owner_cancelled",
+    ) -> list[str]:
+        cancelled_ids: list[str] = []
+        for record in self.list_for_session(session_key, limit=4096):
+            if record.state != "ready":
+                continue
+            try:
+                self._transition(record, "cancelled", reason=reason)
+            except ValueError:
+                continue
+            cancelled_ids.append(record.id)
+        return cancelled_ids
+
+    async def acancel_pending_for_session(
+        self, session_key: str, *, reason: str = "owner_cancelled",
+    ) -> int:
+        """Cancel queued ready continuations for *session_key* without cancelling active turns."""
+        cancelled_ids = await asyncio.to_thread(
+            self._cancel_ready_records_for_session, session_key, reason=reason,
+        )
+        for identity in cancelled_ids:
+            task = self._tasks.get(identity)
+            if task is not None and not task.done():
+                task.cancel()
+        return len(cancelled_ids)
 
     def cancelled(self, session_id: str, reason: str, result: ExecCompletion | None = None) -> None:
         record = self.get(session_id)
@@ -443,6 +477,12 @@ class ProcessCompletionRuntime:
                 "trigger_id": f"process:{identity}", "trigger_name": "Background process completion",
                 "delivery_id": f"process:{identity}", "persist_content": f"Background process {identity} completed.",
             }}
+            if record.channel == "websocket":
+                safe_id = re.sub(r"[^A-Za-z0-9._-]", "-", identity)[:48] or "job"
+                metadata.pop(WEBUI_TURN_METADATA_KEY, None)
+                metadata[WEBUI_TURN_METADATA_KEY] = f"process:{safe_id}:{uuid.uuid4().hex}"
+                metadata.setdefault("webui", True)
+                metadata.setdefault("_wants_stream", True)
             details = record.model_dump(exclude={"state", "session_key", "channel", "chat_id", "reply_metadata", "source_state"})
             await submit_process_completion_turn(
                 self.assistant, channel=record.channel, chat_id=record.chat_id,
@@ -468,13 +508,18 @@ class ProcessCompletionRuntime:
                 stale_origin = (isinstance(exc, SourceOriginMismatchError)
                                 or isinstance(exc, AutomationTurnError)
                                 and isinstance(exc.__cause__, SourceOriginMismatchError))
+                owner_cancelled = isinstance(exc, ProcessContinuationCancelledError)
                 await asyncio.to_thread(
                     self._transition,
                     current,
-                    "cancelled" if stale_origin else "unknown",
-                    reason="source_changed" if stale_origin else "continuation_interrupted",
+                    "cancelled" if (stale_origin or owner_cancelled) else "unknown",
+                    reason=(
+                        "source_changed" if stale_origin
+                        else "owner_cancelled" if owner_cancelled
+                        else "continuation_interrupted"
+                    ),
                 )
-                if stale_origin:
+                if stale_origin or owner_cancelled:
                     return
             raise
 
