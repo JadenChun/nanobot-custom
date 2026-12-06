@@ -31,6 +31,8 @@ import type {
   RepositoryDiscoveryPayload,
   RepositoryRecord,
   RecoveryState,
+  SessionArtifactKind,
+  SessionArtifactsPayload,
   SessionDeleteResult,
   SessionGeneratedAssetsPayload,
   SessionHandle,
@@ -1051,6 +1053,31 @@ export async function fetchAllGeneratedAssets(
   const suffix = query.toString() ? `?${query.toString()}` : "";
   return request<SessionGeneratedAssetsPayload>(
     `${base}/api/generated-assets${suffix}`,
+    token,
+    undefined,
+    API_READ_TIMEOUT_MS,
+  );
+}
+
+export interface FetchSessionArtifactsOptions {
+  cursor?: string | null;
+  limit?: number;
+  kind?: SessionArtifactKind | null;
+}
+
+export async function fetchSessionArtifacts(
+  token: string,
+  key: string,
+  base: string = "",
+  options: FetchSessionArtifactsOptions = {},
+): Promise<SessionArtifactsPayload> {
+  const query = new URLSearchParams();
+  if (options.limit !== undefined) query.set("limit", String(options.limit));
+  if (options.cursor) query.set("cursor", options.cursor);
+  if (options.kind) query.set("kind", options.kind);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return request<SessionArtifactsPayload>(
+    `${base}/api/sessions/${encodeURIComponent(key)}/artifacts${suffix}`,
     token,
     undefined,
     API_READ_TIMEOUT_MS,

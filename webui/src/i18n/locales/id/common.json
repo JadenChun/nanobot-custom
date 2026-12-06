@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} perlu perhatian",
       "completedSubagents": "{{count}} selesai",
       "loadedHistoryOnly": "Hanya dari riwayat yang dimuat",
-      "nothingYet": "File yang diedit, subagen, dan otomatisasi dari chat ini akan muncul di sini."
+      "nothingYet": "File yang diedit, subagen, dan otomatisasi dari chat ini akan muncul di sini.",
+      "artifacts": "Artefak",
+      "artifactsCount": "Artefak ({{count}})",
+      "viewAllArtifacts": "Lihat semua artefak",
+      "loadMoreArtifacts": "Muat lainnya",
+      "openArtifact": "Buka {{title}}",
+      "referenceArtifact": "Referensikan {{title}} di chat",
+      "referenceInChat": "Referensikan di chat",
+      "filterArtifacts": "Filter artefak",
+      "filterAll": "Semua",
+      "filterPlans": "Rencana",
+      "filterDocs": "Dokumen",
+      "filterMedia": "Media",
+      "artifactKindPlan": "Rencana",
+      "artifactKindDocument": "Dokumen",
+      "artifactKindMedia": "Media"
     },
     "composer": {
       "placeholderThread": "Ketik pesan Anda…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "Sandbox terisolasi",
         "full": "Akses penuh",
         "fullShort": "Penuh"
-      }
+      },
+      "referencedArtifacts": "Artefak yang direferensikan",
+      "removeReferencedArtifact": "Hapus {{title}}"
     },
     "scrollToBottom": "Gulir ke bawah",
     "loadEarlier": "Muat pesan sebelumnya",

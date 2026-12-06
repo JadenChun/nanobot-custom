@@ -1018,6 +1018,7 @@ class ToolOutcome:
     recovery_kind: ToolDenialKind | None = field(default=None, repr=False, compare=False)
     # None means no trusted evidence; () proves a concrete pre-effect refusal.
     filesystem_effects: tuple[FilesystemEffectFact, ...] | None = field(default=None, repr=False)
+    session_artifacts: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def result(self) -> Any:

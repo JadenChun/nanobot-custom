@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "要確認 {{count}} 件",
       "completedSubagents": "完了 {{count}} 件",
       "loadedHistoryOnly": "読み込み済みの履歴のみ",
-      "nothingYet": "このチャットで編集したファイル、サブエージェント、オートメーションがここに表示されます。"
+      "nothingYet": "このチャットで編集したファイル、サブエージェント、オートメーションがここに表示されます。",
+      "artifacts": "アーティファクト",
+      "artifactsCount": "アーティファクト ({{count}})",
+      "viewAllArtifacts": "すべてのアーティファクトを表示",
+      "loadMoreArtifacts": "さらに読み込む",
+      "openArtifact": "{{title}} を開く",
+      "referenceArtifact": "チャットで {{title}} を参照",
+      "referenceInChat": "チャットで参照",
+      "filterArtifacts": "アーティファクトを絞り込む",
+      "filterAll": "すべて",
+      "filterPlans": "計画",
+      "filterDocs": "ドキュメント",
+      "filterMedia": "メディア",
+      "artifactKindPlan": "計画",
+      "artifactKindDocument": "ドキュメント",
+      "artifactKindMedia": "メディア"
     },
     "composer": {
       "placeholderThread": "メッセージを入力…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "サンドボックス",
         "full": "フルアクセス",
         "fullShort": "フル"
-      }
+      },
+      "referencedArtifacts": "参照中のアーティファクト",
+      "removeReferencedArtifact": "{{title}} を削除"
     },
     "scrollToBottom": "一番下へスクロール",
     "loadEarlier": "以前のメッセージを読み込む",

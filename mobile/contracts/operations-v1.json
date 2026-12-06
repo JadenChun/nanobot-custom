@@ -944,6 +944,26 @@
       }
     },
     {
+      "id": "sessions.artifacts",
+      "inventory_row": "chat.session_artifacts.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/artifacts",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 4194304,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "sessions.context",
       "inventory_row": "chat.context.read",
       "category": "chat",
@@ -1044,26 +1064,6 @@
       }
     },
     {
-      "id": "sessions.turns",
-      "inventory_row": "chat.session_turns.read",
-      "category": "chat",
-      "kind": "read",
-      "method": "GET",
-      "path": "/api/sessions/{key}/turns",
-      "action": null,
-      "ws_type": null,
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "none",
-      "bounds": {
-        "max_request_bytes": null,
-        "max_response_bytes": 2097152,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "sessions.generated_assets.library",
       "inventory_row": "chat.generated_assets.library",
       "category": "chat",
@@ -1121,6 +1121,26 @@
         "max_response_bytes": 8388608,
         "timeout_s": 30,
         "range_requests": true
+      }
+    },
+    {
+      "id": "sessions.turns",
+      "inventory_row": "chat.session_turns.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/turns",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 2097152,
+        "timeout_s": 30,
+        "range_requests": false
       }
     },
     {

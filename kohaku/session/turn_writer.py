@@ -478,6 +478,9 @@ class SourceTurnWriter:
                     ]
                     if normalized_artifacts:
                         tool_event['media_artifacts'] = normalized_artifacts
+                session_artifacts: object = value.event.get('session_artifacts')
+                if value.event.get('status') == 'ok' and isinstance(session_artifacts, list):
+                    tool_event['session_artifacts'] = session_artifacts
                 preparation_error_kind = value.event.get('_prepare_error_kind')
                 if not value.dispatched and preparation_error_kind in {'unknown_tool', 'withheld_tool'}:
                     tool_event['_prepare_error_kind'] = preparation_error_kind

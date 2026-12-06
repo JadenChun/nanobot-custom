@@ -141,6 +141,12 @@ from kohaku.webui.outbound_wire import (
     delegated_child_display_fields,
     delegated_child_run_total,
 )
+from kohaku.webui.session_artifacts import (
+    SessionArtifactKind,
+    build_session_artifacts_payload,
+    load_or_build_session_artifacts_index,
+    resolve_session_artifact_path,
+)
 from kohaku.webui.session_automations import (
     all_automations_payload,
     serialize_automation_jobs,
@@ -1564,6 +1570,10 @@ class GatewayHTTPHandler:
         if m:
             return await self._handle_generated_assets(request, m.group(1))
 
+        m = re.match(r"^/api/sessions/([^/]+)/artifacts$", got)
+        if m:
+            return await self._handle_session_artifacts(request, m.group(1))
+
         m = re.match(r"^/api/sessions/([^/]+)/automations$", got)
         if m:
             return await self._handle_session_automations_async(request, m.group(1))
@@ -2592,6 +2602,7 @@ class GatewayHTTPHandler:
                         permission_reference=permission_reference,
                         restrict_to_root=None if full_preview_access else scope.project_path,
                         referenced_path=referenced_path,
+                        session_key=decoded_key,
                     )
                 return file_preview_payload(
                     target_path,
@@ -2604,6 +2615,7 @@ class GatewayHTTPHandler:
                     restrict_to_root=None if full_preview_access else scope.project_path,
                     media_url=self.media.sign_authorized_preview_media,
                     referenced_path=referenced_path,
+                    session_key=decoded_key,
                 )
 
             try:
@@ -2651,6 +2663,15 @@ class GatewayHTTPHandler:
                             canonical_events_loader=canonical_events_loader,
                         )
                         referenced_path = file_preview_reference(resolved_path, extra_lines)
+                if referenced_path is None:
+                    referenced_path = (
+                        self._resolve_session_artifact_reference(
+                            decoded_key, requested_path, workspace_root=scope.project_path,
+                        )
+                        or self._resolve_session_artifact_reference(
+                            decoded_key, resolved_path, workspace_root=scope.project_path,
+                        )
+                    )
                 if referenced_path is None and resolved_path == path:
                     raise
                 payload = _run_preview(resolved_path, referenced_path=referenced_path)
@@ -2737,6 +2758,7 @@ class GatewayHTTPHandler:
                     permission_reference=permission_reference,
                     restrict_to_root=None,
                     referenced_path=referenced_path,
+                    session_key=decoded_key,
                 )
 
             try:
@@ -2784,6 +2806,15 @@ class GatewayHTTPHandler:
                             canonical_events_loader=canonical_events_loader,
                         )
                         referenced_path = file_preview_reference(resolved_path, extra_lines)
+                if referenced_path is None:
+                    referenced_path = (
+                        self._resolve_session_artifact_reference(
+                            decoded_key, requested_path, workspace_root=scope.project_path,
+                        )
+                        or self._resolve_session_artifact_reference(
+                            decoded_key, resolved_path, workspace_root=scope.project_path,
+                        )
+                    )
                 if referenced_path is None and resolved_path == path:
                     raise
                 resolved = _resolve_target(resolved_path, referenced_path=referenced_path)
@@ -2880,6 +2911,95 @@ class GatewayHTTPHandler:
             self._log.exception("generated assets projection failed")
             return _http_error(500, "generated_assets_unavailable")
         return _http_json_response(payload, extra_headers=_NO_STORE_HEADERS)
+
+    def _resolve_session_artifact_reference(
+        self,
+        session_key: str,
+        raw_path: str | None,
+        *,
+        workspace_root: Path | None = None,
+    ) -> Path | None:
+        if not raw_path or not raw_path.strip():
+            return None
+        try:
+            signature = webui_transcript_signature(session_key)
+            indexed = load_or_build_session_artifacts_index(
+                session_key,
+                signature=signature,
+                records_loader=lambda: read_transcript_lines(session_key),
+            )
+            return resolve_session_artifact_path(
+                indexed,
+                raw_path,
+                workspace_root=workspace_root,
+                media_root=get_media_dir(),
+                session_key=session_key,
+            )
+        except Exception:
+            self._log.exception("session artifact path resolution failed for {}", session_key)
+            return None
+
+    async def _handle_session_artifacts(self, request: WsRequest, key: str) -> Response:
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        decoded_key = _decode_api_key(key)
+        if decoded_key is None:
+            return _http_error(400, "invalid session key")
+        if not _is_websocket_channel_session_key(decoded_key):
+            return _http_error(404, "session not found")
+        query = _parse_query(request.path)
+        raw_limit = _query_first(query, "limit")
+        raw_cursor = _query_first(query, "cursor")
+        raw_kind = _query_first(query, "kind")
+        limit: int | None = 50
+        cursor = 0
+        kind: SessionArtifactKind | None = None
+        if raw_limit is not None and raw_limit.strip():
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                return _http_error(400, "invalid limit")
+            if not 1 <= limit <= 200:
+                return _http_error(400, "invalid limit")
+        if raw_cursor is not None and raw_cursor.strip():
+            try:
+                cursor = int(raw_cursor)
+            except ValueError:
+                return _http_error(400, "invalid cursor")
+            if cursor < 0:
+                return _http_error(400, "invalid cursor")
+        if raw_kind is not None and raw_kind.strip():
+            candidate_kind = raw_kind.strip().lower()
+            if candidate_kind not in {"plan", "document", "media"}:
+                return _http_error(400, "invalid kind")
+            kind = cast(SessionArtifactKind, candidate_kind)
+        try:
+            scope = self.workspaces.scope_for_session_key(decoded_key)
+            signature = await asyncio.to_thread(webui_transcript_signature, decoded_key)
+            indexed = await asyncio.to_thread(
+                load_or_build_session_artifacts_index,
+                decoded_key,
+                signature=signature,
+                records_loader=lambda: read_transcript_lines(decoded_key),
+            )
+            payload = await asyncio.to_thread(
+                build_session_artifacts_payload,
+                indexed,
+                session_key=decoded_key,
+                media_root=get_media_dir(),
+                workspace_root=scope.project_path,
+                sign_path=lambda path: self.media.sign_media_read(
+                    path,
+                    allow_folder_grants=False,
+                ),
+                kind=kind,
+                cursor=cursor,
+                limit=limit,
+            )
+        except Exception:
+            self._log.exception("session artifacts projection failed")
+            return _http_error(500, "session_artifacts_unavailable")
+        return _http_json_response(dict(payload), extra_headers=_NO_STORE_HEADERS)
 
     async def _handle_session_automations_async(
         self,

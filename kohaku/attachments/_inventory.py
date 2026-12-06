@@ -32,7 +32,7 @@ MAX_NODES = 1_000_000
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _BREADCRUMB = re.compile(r"\[(?:image|file|video|audio|attachment):\s*([^\]\n]+)\]")
 _MARKDOWN = re.compile(r"!\[[^\]\n]*\]\((?:<([^>\n]+)>|([^\s)]+))\)")
-_RECOGNIZED = re.compile(r'"(?:attachments|media|media_artifacts|artifacts|storage_key|source_images|sha256|artifact_manifest)"\s*:')
+_RECOGNIZED = re.compile(r'"(?:attachments|media|media_artifacts|session_artifacts|artifacts|storage_key|source_images|sha256|artifact_manifest)"\s*:')
 _EMBEDDED_SHA256 = re.compile(r'"sha256"\s*:\s*"([0-9a-f]{64})"')
 _EMBEDDED_API_MEDIA = re.compile(r"/api/media/[^\s\"'<>)]+")
 _FREE_TEXT_KEYS = {
@@ -46,7 +46,8 @@ _FREE_TEXT_KEYS = {
     "source_record",
 }
 _PATH_KEYS = {"path", "storage_key", "media_path", "media_paths", "media", "source_images", "reference_images"}
-_MEDIA_LISTS = {"attachments", "media_artifacts", "artifacts", "media_publications", "source_images", "reference_images", "media", "media_paths"}
+_MEDIA_RECORD_LISTS = {"attachments", "media_artifacts", "session_artifacts", "artifacts", "media_publications"}
+_MEDIA_LISTS = _MEDIA_RECORD_LISTS | {"source_images", "reference_images", "media", "media_paths"}
 
 
 @dataclass
@@ -196,14 +197,7 @@ class References:
             if embedded_text:
                 return
             raise MediaRetentionError("media reference traversal budget exhausted")
-        media_record_keys = {
-            "attachments",
-            "media_artifacts",
-            "artifacts",
-            "media_publications",
-            "display_media",
-            "reference_images",
-        }
+        media_record_keys = _MEDIA_RECORD_LISTS | {"display_media", "reference_images"}
         if isinstance(value, dict):
             raw_row = cast(dict[object, object], value)
             if any(not isinstance(name, str) for name in raw_row):
@@ -216,7 +210,7 @@ class References:
                 # The source owner validates manifest membership and full text.
                 if set(row) != {"schema_version", "descriptors"} or row.get("schema_version") != 1:
                     raise MediaRetentionError("invalid private artifact manifest")
-            if key in {"attachments", "media_artifacts", "artifacts", "media_publications"}:
+            if key in _MEDIA_RECORD_LISTS:
                 if not embedded_text:
                     if "version" in row and (type(row["version"]) is not int or row["version"] != 1):
                         raise MediaRetentionError("unsupported media record version")
@@ -302,7 +296,7 @@ class References:
                 if key in {"media", "media_paths", "source_images", "reference_images"} and not isinstance(item, str):
                     if not embedded_text:
                         raise MediaRetentionError("invalid media path collection")
-                if key in {"attachments", "media_artifacts", "artifacts", "media_publications"} and not isinstance(item, dict):
+                if key in _MEDIA_RECORD_LISTS and not isinstance(item, dict):
                     if not embedded_text:
                         raise MediaRetentionError("invalid media record collection")
                 self.scan(
@@ -425,6 +419,21 @@ def _extract_media_records(
                 continue
             raise MediaRetentionError("invalid media reference key")
         item = cast(dict[str, object], row)
+        if kind == "session_artifacts":
+            for field_name in ("path", "preview_path", "previewPath"):
+                if field_name != "path" and field_name not in item:
+                    continue
+                artifact_path = item.get(field_name)
+                if not isinstance(artifact_path, str) or not artifact_path or "\x00" in artifact_path:
+                    if strict and (field_name == "path" or artifact_path is not None):
+                        raise MediaRetentionError("invalid session artifact path")
+                    continue
+                if Path(artifact_path).is_relative_to(references.root):
+                    references.path(artifact_path, strict=strict)
+            publication_id = item.get("publication_id")
+            if isinstance(publication_id, str):
+                references.publications.add(publication_id)
+            continue
         if kind != "display_media" and strict:
             if "version" in item and (type(item["version"]) is not int or item["version"] != 1):
                 raise MediaRetentionError("unsupported media record version")
@@ -633,8 +642,9 @@ def extract_canonical_source_references(
     for event in events:
         if "attachments" in event:
             _extract_media_records(event["attachments"], references, kind="attachments", strict=True)
-        if "media_artifacts" in event:
-            _extract_media_records(event["media_artifacts"], references, kind="media_artifacts", strict=True)
+        for field_name in ("media_artifacts", "session_artifacts"):
+            if field_name in event:
+                _extract_media_records(event[field_name], references, kind=field_name, strict=True)
         if "media_publications" in event:
             _extract_media_records(event["media_publications"], references, kind="media_publications", strict=True)
         if "media" in event:
@@ -702,8 +712,9 @@ def extract_webui_transcript_references(
     """Schema-addressed extractor for WebUI transcript JSONL records."""
     if "attachments" in row:
         _extract_media_records(row["attachments"], references, kind="attachments", strict=True)
-    if "media_artifacts" in row:
-        _extract_media_records(row["media_artifacts"], references, kind="media_artifacts", strict=True)
+    for field_name in ("media_artifacts", "session_artifacts"):
+        if field_name in row:
+            _extract_media_records(row[field_name], references, kind=field_name, strict=True)
     if "media_publications" in row:
         _extract_media_records(row["media_publications"], references, kind="media_publications", strict=True)
     if "media" in row:
@@ -740,8 +751,9 @@ def extract_webui_transcript_references(
                 _extract_media_records(dmsg[field_name], references, kind="display_media", strict=True)
         if "media_publications" in dmsg:
             _extract_media_records(dmsg["media_publications"], references, kind="media_publications", strict=True)
-        if "media_artifacts" in dmsg:
-            _extract_media_records(dmsg["media_artifacts"], references, kind="media_artifacts", strict=True)
+        for field_name in ("media_artifacts", "session_artifacts"):
+            if field_name in dmsg:
+                _extract_media_records(dmsg[field_name], references, kind=field_name, strict=True)
         if mode == "gc" and "content" in dmsg:
             _extract_content_text_fallback(dmsg.get("content"), references)
     for key in ("tool_events", "toolEvents"):
@@ -749,8 +761,9 @@ def extract_webui_transcript_references(
             for te in cast(list[object], row[key]):
                 if isinstance(te, Mapping):
                     temap = cast(Mapping[str, object], te)
-                    if "media_artifacts" in temap:
-                        _extract_media_records(temap["media_artifacts"], references, kind="media_artifacts", strict=True)
+                    for field_name in ("media_artifacts", "session_artifacts"):
+                        if field_name in temap:
+                            _extract_media_records(temap[field_name], references, kind=field_name, strict=True)
                     if "result" in temap:
                         _extract_tool_event_result(temap.get("result"), references, mode=mode)
     if mode == "gc":
@@ -788,17 +801,18 @@ def extract_webui_thread_references(
                         _extract_media_records(cast(object, raw_val), references, kind="display_media", strict=True)
                     else:
                         _extract_media_paths(cast(object, raw_val), references, strict=True)
-            for field_name in ("attachments", "media_artifacts", "media_publications"):
+            for field_name in ("attachments", "media_artifacts", "session_artifacts", "media_publications"):
                 if field_name in mmap:
                     _extract_media_records(mmap[field_name], references, kind=field_name, strict=True)
             if "toolEvents" in mmap and isinstance(mmap["toolEvents"], list):
                 for te in cast(list[object], mmap["toolEvents"]):
                     if isinstance(te, Mapping):
                         temap = cast(Mapping[str, object], te)
-                        if "media_artifacts" in temap:
-                            _extract_media_records(
-                                temap["media_artifacts"], references, kind="media_artifacts", strict=True,
-                            )
+                        for field_name in ("media_artifacts", "session_artifacts"):
+                            if field_name in temap:
+                                _extract_media_records(
+                                    temap[field_name], references, kind=field_name, strict=True,
+                                )
                         if "result" in temap:
                             _extract_tool_event_result(temap.get("result"), references, mode=mode)
             if mode == "gc" and "content" in mmap:
@@ -870,8 +884,8 @@ def _extract_declared_media_tree(
                 continue
             if name == "attachments":
                 _extract_media_records(item, references, kind="attachments", strict=strict)
-            elif name in {"media_artifacts", "artifacts"}:
-                _extract_media_records(item, references, kind="media_artifacts", strict=strict)
+            elif name in {"media_artifacts", "artifacts", "session_artifacts"}:
+                _extract_media_records(item, references, kind=name, strict=strict)
             elif name == "media_publications":
                 _extract_media_records(item, references, kind="media_publications", strict=strict)
             elif name in {"media", "media_paths"} and item is not None:
@@ -1205,7 +1219,8 @@ def inventory(custody: MediaCustody, registry: dict[str, object]) -> MediaRefere
         ):
             raise MediaRetentionError("undeclared sessions reference root")
         for kind, selected in (("webui", custody.root.parent / "webui"),
-                               ("temporary", custody.root.parent / "temporary-chat-cleanup")):
+                               ("temporary", custody.root.parent / "temporary-chat-cleanup"),
+                               ("session-artifacts", custody.root / "session-artifacts")):
             if (selected.exists() or selected.is_symlink()) and not any(
                 row["kind"] == kind and row["path"] == str(selected) for row in declarations
             ):
@@ -1223,6 +1238,12 @@ def inventory(custody: MediaCustody, registry: dict[str, object]) -> MediaRefere
             kind = declaration["kind"]
             if kind == "unsupported_sessions":
                 raise MediaRetentionError("selected custom session backend has unsupported retained media evidence")
+            if kind == "session-artifacts":
+                for path in references.files(root):
+                    relative = path.relative_to(root)
+                    if len(relative.parts) != 2 or not re.fullmatch(r"[A-Za-z0-9_-]+", relative.parts[0]):
+                        raise MediaRetentionError("invalid session artifact storage path")
+                    assets[path] = generation(path.lstat())
             if kind == "sessions":
                 from kohaku.session.manager import JsonlSessionStore
                 from kohaku.session.session_mode import (

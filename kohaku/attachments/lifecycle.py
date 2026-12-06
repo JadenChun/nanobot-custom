@@ -59,9 +59,11 @@ def prune_unreferenced_result(
             if not evidence.complete:
                 return AttachmentPruneResult([], False, evidence.reasons)
             assets = [path for path in walk_files(store.root) if path.suffix != ".json"] if store.root.exists() else []
+            session_artifacts = store.media_root / "session-artifacts"
+            assets.extend(path for path, _ in evidence.assets if path.is_relative_to(session_artifacts))
             for intent in store.custody.records("deletions"):
                 path = Path(str(intent["path"]))
-                if path.is_relative_to(store.root) and path not in assets:
+                if (path.is_relative_to(store.root) or path.is_relative_to(session_artifacts)) and path not in assets:
                     assets.append(path)
             now = time.time()
             for path in assets:

@@ -14,10 +14,11 @@ from posixpath import normpath
 from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import unquote, urlparse
 
-from kohaku.config.paths import get_media_dir
+from kohaku.config.paths import get_media_dir, inspect_media_dir
 from kohaku.context_repo.policy import ResourceAccessPolicy
 from kohaku.security.workspace_access import WorkspaceScope
 from kohaku.security.workspace_policy import WorkspaceBoundaryError, resolve_allowed_path
+from kohaku.utils.artifacts import session_artifact_path_allowed
 from kohaku.webui.media_api import guess_media_mime, is_allowed_media_mime
 
 if TYPE_CHECKING:
@@ -222,6 +223,7 @@ def file_preview_payload(
     image_url: Callable[[Path], dict[str, str] | None] | None = None,
     media_url: Callable[[Path], dict[str, str] | None] | None = None,
     referenced_path: Path | None = None,
+    session_key: str | None = None,
 ) -> dict[str, Any]:
     """Return a text, media, PDF, or directory preview for an allowed path."""
 
@@ -236,6 +238,7 @@ def file_preview_payload(
         restrict_to_root=restrict_to_root,
         allow_directory=True,
         referenced_path=referenced_path,
+        session_key=session_key,
     )
     if resolved.is_dir():
         return _directory_preview_payload(resolved, scope)
@@ -326,6 +329,7 @@ def file_preview_availability_payload(
     permission_reference: WorkspacePermissionReference | None = None,
     restrict_to_root: Path | None = None,
     referenced_path: Path | None = None,
+    session_key: str | None = None,
 ) -> dict[str, bool]:
     """Confirm that a path is a readable preview candidate without loading it fully."""
 
@@ -340,6 +344,7 @@ def file_preview_availability_payload(
         restrict_to_root=restrict_to_root,
         allow_directory=True,
         referenced_path=referenced_path,
+        session_key=session_key,
     )
     if resolved.is_dir():
         return {"available": True}
@@ -369,6 +374,7 @@ def _resolve_preview_path(
     restrict_to_root: Path | None = None,
     allow_directory: bool = False,
     referenced_path: Path | None = None,
+    session_key: str | None = None,
 ) -> Path:
     path = _clean_preview_path(raw_path)
     if not path:
@@ -378,6 +384,7 @@ def _resolve_preview_path(
     # Only the server-resolved, assistant-shared file extends the preview scope;
     # its parent folder and unrelated files receive no additional access.
     shared_files = [referenced_path] if referenced_path is not None and resource_policy else []
+    requested_path = path
     if referenced_path is not None:
         path = str(referenced_path)
 
@@ -411,6 +418,15 @@ def _resolve_preview_path(
         raise WebUIFilePreviewError(403, "file is outside the current workspace") from e
     except OSError as e:
         raise WebUIFilePreviewError(400, "invalid path") from e
+
+    media_root = inspect_media_dir().resolve()
+    requested = Path(requested_path).expanduser()
+    lexical = Path(os.path.abspath(scope.project_path / requested))
+    if (
+        not session_artifact_path_allowed(resolved, media_root=media_root, session_key=session_key)
+        or (lexical.is_relative_to(media_root / "session-artifacts") and lexical != resolved)
+    ):
+        raise WebUIFilePreviewError(403, "file is outside this chat")
 
     if not resolved.is_file() and not (allow_directory and resolved.is_dir()):
         raise WebUIFilePreviewError(404, "file not found")
@@ -546,6 +562,7 @@ def resolve_file_preview_path(
     permission_reference: WorkspacePermissionReference | None = None,
     restrict_to_root: Path | None = None,
     referenced_path: Path | None = None,
+    session_key: str | None = None,
 ) -> Path:
     """Resolve and authorize a preview target path (file or directory)."""
     return _resolve_preview_path(
@@ -559,6 +576,7 @@ def resolve_file_preview_path(
         restrict_to_root=restrict_to_root,
         allow_directory=True,
         referenced_path=referenced_path,
+        session_key=session_key,
     )
 
 

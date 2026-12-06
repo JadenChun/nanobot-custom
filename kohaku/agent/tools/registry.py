@@ -410,8 +410,12 @@ class ToolRegistry:
                 result = ToolOutcome(content=ToolResult.error(f"Error executing {tool.name}: {exc}"))
         if isinstance(result, ToolOutcome):
             outcome = result
-        elif isinstance(result, ToolResult) and result.media_artifacts:
-            outcome = ToolOutcome(content=result, media_artifacts=result.media_artifacts)
+        elif isinstance(result, ToolResult):
+            outcome = ToolOutcome(
+                content=result,
+                media_artifacts=result.media_artifacts,
+                session_artifacts=result.session_artifacts,
+            )
         else:
             outcome = ToolOutcome(content=result)
         effects = None

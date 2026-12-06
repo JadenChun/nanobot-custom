@@ -472,7 +472,7 @@ def test_loader_registers_the_foreground_manifest_with_config_gates(loader_conte
 
     expected = {
         "read_file", "write_file", "edit_file", "list_dir", "find_files", "grep",
-        "memory_search",
+        "publish_artifact", "memory_search",
         "exec", "exec_session", "list_exec_sessions",
         "web_search", "web_fetch",
         "list_sessions", "read_session",

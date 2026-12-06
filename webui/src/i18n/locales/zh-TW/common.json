@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} 個需要注意",
       "completedSubagents": "{{count}} 個已完成",
       "loadedHistoryOnly": "僅統計已載入的歷史",
-      "nothingYet": "此對話中編輯的檔案、子代理和自動化會顯示在這裡。"
+      "nothingYet": "此對話中編輯的檔案、子代理和自動化會顯示在這裡。",
+      "artifacts": "產物",
+      "artifactsCount": "產物 ({{count}})",
+      "viewAllArtifacts": "查看全部產物",
+      "loadMoreArtifacts": "載入更多",
+      "openArtifact": "開啟 {{title}}",
+      "referenceArtifact": "在對話中引用 {{title}}",
+      "referenceInChat": "在對話中引用",
+      "filterArtifacts": "篩選產物",
+      "filterAll": "全部",
+      "filterPlans": "計畫",
+      "filterDocs": "文件",
+      "filterMedia": "媒體",
+      "artifactKindPlan": "計畫",
+      "artifactKindDocument": "文件",
+      "artifactKindMedia": "媒體"
     },
     "composer": {
       "placeholderThread": "輸入訊息…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "沙箱",
         "full": "完整存取權",
         "fullShort": "完整"
-      }
+      },
+      "referencedArtifacts": "已引用的產物",
+      "removeReferencedArtifact": "移除 {{title}}"
     },
     "scrollToBottom": "捲動到底部",
     "loadEarlier": "載入更早訊息",

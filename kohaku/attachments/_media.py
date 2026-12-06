@@ -370,10 +370,12 @@ class MediaCustody:
             expected = {"kind", "path", "identity"}
             if kind == "sessions":
                 expected |= {"sessions_root", "workspace", "workspace_identity"}
-            if (kind not in {"sessions", "webui", "memory", "temporary", "generated", "unsupported_sessions"}
+            if (kind not in {"sessions", "webui", "memory", "temporary", "generated", "session-artifacts", "unsupported_sessions"}
                     or set(row) != expected or not isinstance(path, str)
                     or not Path(path).is_absolute() or ".." in Path(path).parts):
                 raise MediaRetentionError("unsupported media root declaration")
+            if kind == "session-artifacts" and Path(path) != self.root / "session-artifacts":
+                raise MediaRetentionError("invalid session artifact declaration")
             if kind == "generated" and not Path(path).is_relative_to(self.root):
                 raise MediaRetentionError("generated media declaration escapes store")
             for name in ("identity", "workspace_identity") if kind == "sessions" else ("identity",):
@@ -663,7 +665,8 @@ class MediaCustody:
             return False
         if any(row.path == path and row is not consuming for row in evidence.temporary):
             return False
-        if not path.is_relative_to(self.root) or path.suffix == ".json":
+        session_artifact = path.is_relative_to(self.root / "session-artifacts")
+        if not path.is_relative_to(self.root) or (path.suffix == ".json" and not session_artifact):
             raise MediaRetentionError("invalid media deletion target")
         rows = self.records("deletions")
         matching = [row for row in rows if row["path"] == str(path)]
@@ -679,10 +682,14 @@ class MediaCustody:
                 raise MediaRetentionError("media asset changed after inventory")
             if not stat.S_ISREG(info.st_mode):
                 raise MediaRetentionError("invalid media blob")
-            sidecar_info = sidecar.lstat() if sidecar.exists() or sidecar.is_symlink() else None
+            sidecar_info = (
+                sidecar.lstat()
+                if not session_artifact and (sidecar.exists() or sidecar.is_symlink())
+                else None
+            )
             if sidecar_info is not None and not stat.S_ISREG(sidecar_info.st_mode):
                 raise MediaRetentionError("invalid media sidecar")
-            expected_sidecar = dict(evidence.assets).get(sidecar)
+            expected_sidecar = None if session_artifact else dict(evidence.assets).get(sidecar)
             if (generation(sidecar_info) if sidecar_info is not None else None) != expected_sidecar:
                 raise MediaRetentionError("media sidecar changed after inventory")
             intent = {"version": 1, "token": uuid.uuid4().hex, "path": str(path),

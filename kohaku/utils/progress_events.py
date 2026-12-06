@@ -174,6 +174,9 @@ def build_tool_event_finish_payloads(context: AgentHookContext) -> list[dict[str
                 else []
             ),
         }
+        session_artifacts = event.get("session_artifacts")
+        if phase == "end" and isinstance(session_artifacts, list) and session_artifacts:
+            payload["session_artifacts"] = session_artifacts
         if phase == "error":
             if isinstance(result, str) and result.strip():
                 payload["error"] = result.strip()

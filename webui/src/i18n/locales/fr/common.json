@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} à vérifier",
       "completedSubagents": "{{count}} avec tâche terminée",
       "loadedHistoryOnly": "Historique chargé uniquement",
-      "nothingYet": "Les fichiers modifiés, sous-agents et automatisations de ce chat apparaîtront ici."
+      "nothingYet": "Les fichiers modifiés, sous-agents et automatisations de ce chat apparaîtront ici.",
+      "artifacts": "Artefacts",
+      "artifactsCount": "Artefacts ({{count}})",
+      "viewAllArtifacts": "Voir tous les artefacts",
+      "loadMoreArtifacts": "Charger plus",
+      "openArtifact": "Ouvrir {{title}}",
+      "referenceArtifact": "Référencer {{title}} dans le chat",
+      "referenceInChat": "Référencer dans le chat",
+      "filterArtifacts": "Filtrer les artefacts",
+      "filterAll": "Tous",
+      "filterPlans": "Plans",
+      "filterDocs": "Documents",
+      "filterMedia": "Médias",
+      "artifactKindPlan": "Plan",
+      "artifactKindDocument": "Document",
+      "artifactKindMedia": "Média"
     },
     "composer": {
       "placeholderThread": "Saisissez votre message…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "Bac à sable",
         "full": "Accès complet",
         "fullShort": "Complet"
-      }
+      },
+      "referencedArtifacts": "Artefacts référencés",
+      "removeReferencedArtifact": "Retirer {{title}}"
     },
     "scrollToBottom": "Faire défiler vers le bas",
     "loadEarlier": "Charger les messages précédents",
