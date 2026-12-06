@@ -1004,7 +1004,7 @@ function GoalStateStrip({
           </div>
           <div
             id="nanobot-goal-panel-scroll"
-            className="min-h-0 flex-1 overflow-y-auto scrollbar-thin px-3 pb-3 pt-2"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin px-3 pb-3 pt-2"
           >
             <MarkdownText className="max-w-none text-[13.5px] leading-relaxed text-foreground/90">
               {markdownBody}
@@ -3591,7 +3591,7 @@ function QueuedPromptStack({
       style={{ "--composer-strip-max-height": "260px" } as CSSProperties}
       aria-label={label}
     >
-      <div className="queued-prompt-list flex min-w-0 max-h-[216px] flex-col gap-1 overflow-y-auto">
+      <div className="queued-prompt-list flex min-w-0 max-h-[216px] flex-col gap-1 overflow-y-auto overscroll-contain">
         {prompts.map((prompt) => edit?.key === prompt.id ? edit : (
           <QueuedPromptRow
             key={prompt.id}
@@ -3875,7 +3875,7 @@ function CliAppMentionPalette({
         isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
       )}
     >
-      <div ref={listRef} className="overflow-y-auto" style={{ maxHeight: listMaxHeight }}>
+      <div ref={listRef} className="overflow-y-auto overscroll-contain" style={{ maxHeight: listMaxHeight }}>
         {groupedCandidates.map((group) => (
           <div key={group.kind} role="group" aria-label={group.label} className="mt-1.5 first:mt-0">
             <div className="px-2 pb-1 pt-1 text-[12px] font-medium text-muted-foreground/72">
@@ -4033,7 +4033,7 @@ function SlashCommandPalette({
         isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
       )}
     >
-      <div ref={listRef} className="overflow-y-auto pr-0.5" style={{ maxHeight: listMaxHeight }}>
+      <div ref={listRef} className="overflow-y-auto overscroll-contain pr-0.5" style={{ maxHeight: listMaxHeight }}>
         {commands.map((command, index) => {
           const Icon = COMMAND_ICONS[command.icon] ?? CircleHelp;
           const selected = index === selectedIndex;

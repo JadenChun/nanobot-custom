@@ -1127,6 +1127,7 @@ describe("ThreadComposer", () => {
 
     fireEvent.click(within(picker).getByTestId("model-picker-more"));
     const all = screen.getByTestId("model-picker-all");
+    expect(within(all).getByRole("listbox")).toHaveClass("overflow-y-auto", "overscroll-contain");
     expect(within(all).getAllByRole("option")).toHaveLength(MANY_MODEL_PRESETS.length);
     fireEvent.change(within(all).getByRole("searchbox", { name: "Search models" }), {
       target: { value: "unc" },

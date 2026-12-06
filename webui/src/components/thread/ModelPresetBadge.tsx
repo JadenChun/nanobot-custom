@@ -496,7 +496,7 @@ export function ModelPresetBadge({
             <div
               role="listbox"
               aria-label={switchModelLabel}
-              className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto py-1 scrollbar-thin scrollbar-track-transparent"
+              className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain py-1 scrollbar-thin scrollbar-track-transparent"
             >
               {filteredPresets.map((preset) => (
                 <PresetOption

@@ -394,8 +394,11 @@ export const PromptRail = memo(function PromptRail({
       onPointerLeave={() => setFocusedMarkerIndex(null)}
       onWheel={(event) => {
         const scrollEl = scrollRef.current;
+        const target = event.target;
         if (
           !scrollEl
+          || !(target instanceof Node)
+          || !event.currentTarget.contains(target)
           || event.defaultPrevented
           || event.ctrlKey
           || Math.abs(event.deltaY) <= Math.abs(event.deltaX)

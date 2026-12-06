@@ -1588,7 +1588,11 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       return;
     }
     const target = event.target;
-    if (target instanceof Element && target.closest("[data-testid='thread-composer-motion']")) {
+    if (!(target instanceof Node) || !event.currentTarget.contains(target)) {
+      return;
+    }
+    const targetElement = target instanceof Element ? target : target.parentElement;
+    if (targetElement?.closest("[data-testid='thread-composer-motion']")) {
       return;
     }
     const scrollEl = messageRegionRef.current;

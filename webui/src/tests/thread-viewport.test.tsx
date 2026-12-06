@@ -1,4 +1,5 @@
 import { createRef, useRef } from "react";
+import { createPortal } from "react-dom";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -3410,5 +3411,189 @@ describe("ThreadViewport", () => {
     );
     await flushAnimationFrame();
     expect(scroller.scrollTop).toBe(1_300);
+  });
+
+  it("does not forward wheel events from portaled composer popovers or modals to the chat scroller", async () => {
+    const PortaledComposer = () => (
+      <div>
+        <textarea aria-label="Message input" />
+        {createPortal(
+          <div role="dialog" aria-label="Portaled picker">
+            <div data-testid="portaled-scroll-list" className="max-h-48 overflow-y-auto overscroll-contain">
+              <button type="button">Option 1</button>
+            </div>
+          </div>,
+          document.body,
+        )}
+      </div>
+    );
+
+    const streamMessages: UIMessage[] = [
+      { id: "u-portal", role: "user", content: "hello", turnId: "turn-portal-1" },
+      { id: "a-portal", role: "assistant", content: "streaming reply", turnId: "turn-portal-1" },
+    ];
+
+    const { container, rerender } = render(
+      <ThreadViewport
+        messages={streamMessages}
+        isStreaming
+        composer={<PortaledComposer />}
+        activeTurnId="turn-portal-1"
+        activeTurnStartedHere
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2_400 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 1_800 },
+    });
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_800);
+
+    // Wheel inside a React portal owned by the composer bubbles through the
+    // React tree to thread-composer-dock, but is outside the dock DOM subtree
+    // and must never scroll the chat viewport or pause auto-follow.
+    fireEvent.wheel(screen.getByRole("button", { name: "Option 1" }), { deltaY: -180 });
+    fireEvent.wheel(screen.getByTestId("portaled-scroll-list"), { deltaY: -120 });
+    expect(scroller.scrollTop).toBe(1_800);
+
+    // Streaming auto-follow remains active after scrolling inside the portal.
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2_600 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          streamMessages[0],
+          { ...streamMessages[1], content: `${streamMessages[1].content}\nmore text` },
+        ]}
+        isStreaming
+        composer={<PortaledComposer />}
+        activeTurnId="turn-portal-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(2_000);
+
+    // Direct wheel on the actual empty side gutter of the dock still forwards.
+    fireEvent.wheel(screen.getByTestId("thread-composer-dock"), { deltaY: -120 });
+    expect(scroller.scrollTop).toBe(1_880);
+  });
+
+  it("does not scroll the chat viewport when scrolling inside the model list or workspace selector popovers", () => {
+    const modelPresets = [
+      { name: "kimi", model: "moonshot/kimi" },
+      { name: "claude", model: "anthropic/claude-sonnet" },
+      { name: "gpt", model: "openai/gpt-5" },
+      { name: "gemini", model: "google/gemini-2.5-pro" },
+      { name: "qwen", model: "qwen/qwen-3" },
+    ];
+    const defaultScope = {
+      project_path: "/agent/home",
+      project_name: "workspace",
+      access_mode: "restricted" as const,
+      restrict_to_workspace: true,
+    };
+    const effectiveAccess = {
+      policy: "managed" as const,
+      source: "grant" as const,
+      grant_root: "/projects",
+      exists: true,
+      read: true,
+      write: true,
+      commands: {
+        requested: false,
+        available: false,
+        backend: "none" as const,
+        reason: null,
+      },
+    };
+    const controls = {
+      can_change_project: true,
+      can_use_full_access: false,
+      can_pick_folder: false,
+      can_manage_folders: true,
+      can_manage_catalog: true,
+      can_discover_repositories: true,
+    };
+
+    const { container } = render(
+      <ThreadViewport
+        messages={messages}
+        isStreaming={false}
+        composer={(
+          <ThreadComposer
+            onSend={vi.fn()}
+            modelLabel="kimi"
+            modelPreset="kimi"
+            modelPresets={modelPresets}
+            onModelPresetChange={vi.fn()}
+            workspaceScope={defaultScope}
+            workspaceDefaultScope={defaultScope}
+            workspaceControls={controls}
+            workspaces={{
+              schema_version: 2,
+              default_access_mode: "default",
+              default_scope: defaultScope,
+              managed_access: true,
+              controls,
+              management: {
+                grants_revision: 1,
+                grants: [],
+                repositories: [
+                  {
+                    name: "alpha",
+                    path: "/projects/alpha",
+                    purpose: "",
+                    kind: "project" as const,
+                    knowledge_repos: [],
+                    auto_sync: false,
+                    sync_paths: [],
+                    exists: true,
+                    effective_access: effectiveAccess,
+                  },
+                  {
+                    name: "beta",
+                    path: "/projects/beta",
+                    purpose: "",
+                    kind: "project" as const,
+                    knowledge_repos: [],
+                    auto_sync: false,
+                    sync_paths: [],
+                    exists: true,
+                    effective_access: effectiveAccess,
+                  },
+                ],
+              },
+            }}
+            onWorkspaceScopeChange={vi.fn()}
+            placeholder="Type your message..."
+          />
+        )}
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 2_400 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 700 },
+    });
+
+    // Open model list popover -> expand all models -> scroll inside listbox.
+    fireEvent.click(screen.getByRole("button", { name: "kimi" }));
+    const modelPicker = screen.getByRole("dialog", { name: "Switch model for this chat" });
+    fireEvent.click(within(modelPicker).getByTestId("model-picker-more"));
+    const allModelsList = within(screen.getByTestId("model-picker-all")).getByRole("listbox");
+    fireEvent.wheel(within(allModelsList).getByRole("option", { name: "qwen" }), { deltaY: -160 });
+    expect(scroller.scrollTop).toBe(700);
+    fireEvent.keyDown(modelPicker, { key: "Escape" });
+
+    // Open workspace selector popover -> scroll inside workspace list.
+    fireEvent.click(screen.getByRole("button", { name: "Choose project folder" }));
+    const workspaceOption = screen.getByRole("button", { name: /beta/i });
+    fireEvent.wheel(workspaceOption, { deltaY: -160 });
+    expect(scroller.scrollTop).toBe(700);
   });
 });

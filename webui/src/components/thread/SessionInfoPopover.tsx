@@ -208,7 +208,7 @@ export function SessionSummaryCard({
         </Button>
       ) : null}
 
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2 overflow-y-auto rounded-xl px-2 py-2">
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain rounded-xl px-2 py-2">
         {hasArtifacts && artifacts ? (
           <SessionArtifactList {...artifacts} onViewAll={() => onOpenActivity("artifacts")} />
         ) : null}
@@ -374,7 +374,7 @@ export function SessionActivityPanel({
           </Button>
         ))}
       </div>
-      <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto px-4 py-3">
+      <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto overscroll-contain px-4 py-3">
         {view === "artifacts" && hasArtifacts && artifacts ? (
           <SessionArtifactList {...artifacts} />
         ) : view === "changes" && hasChanges && fileChanges ? (
@@ -570,7 +570,7 @@ export function SessionInfoPopover({ sessionKey, token, title, processes }: Sess
           </Button>
         </div>
 
-        <div className="scrollbar-thin scrollbar-track-transparent max-h-[min(65vh,28rem)] space-y-3 overflow-y-auto px-4 py-3">
+        <div className="scrollbar-thin scrollbar-track-transparent max-h-[min(65vh,28rem)] space-y-3 overflow-y-auto overscroll-contain px-4 py-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2">
               <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground/80" />
