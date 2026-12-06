@@ -2992,7 +2992,7 @@ export function ThreadComposer({
         if (!handleSessionDrop(event)) onDrop(event);
       }}
       className={cn(
-        "relative w-full",
+        "relative min-w-0 w-full",
         isHero ? "px-0" : "px-1 pb-1.5 sm:px-0",
         mobileComposer ? "pt-3" : isHero ? "" : "pt-1",
       )}
@@ -3059,11 +3059,15 @@ export function ThreadComposer({
         <QueuedPromptStack
           prompts={visibleQueuedPrompts}
           edit={queuedEdit ? (
-            <div key={queuedEdit.id} data-queued-prompt-row="true" className="flex flex-wrap items-center gap-1 px-2 py-1">
+            <div
+              key={queuedEdit.id}
+              data-queued-prompt-row="true"
+              className="flex min-w-0 w-full flex-col gap-1.5 px-1.5 py-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1 sm:px-2"
+            >
               <textarea
                 autoFocus
                 aria-label={t("thread.composer.queued.edit")}
-                className="min-w-24 flex-1 rounded-control border border-border bg-background p-1.5 text-sm"
+                className="min-w-0 w-full rounded-control border border-border bg-background p-1.5 text-sm sm:min-w-24 sm:w-auto sm:flex-1"
                 rows={2}
                 value={queuedEdit.text}
                 onChange={(event) => setQueuedEdit({ id: queuedEdit.id, text: event.target.value })}
@@ -3071,12 +3075,14 @@ export function ThreadComposer({
                   if (event.key === "Escape" && !event.nativeEvent.isComposing) setQueuedEdit(null);
                 }}
               />
-              <Button type="button" size="sm" onClick={saveQueuedEdit}>
-                {t("thread.composer.queued.saveEdit", { defaultValue: "Save edit" })}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => setQueuedEdit(null)}>
-                {t("thread.composer.queued.cancelEdit", { defaultValue: "Cancel" })}
-              </Button>
+              <div className="flex shrink-0 items-center justify-end gap-1">
+                <Button type="button" size="sm" onClick={saveQueuedEdit}>
+                  {t("thread.composer.queued.saveEdit", { defaultValue: "Save edit" })}
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setQueuedEdit(null)}>
+                  {t("thread.composer.queued.cancelEdit", { defaultValue: "Cancel" })}
+                </Button>
+              </div>
             </div>
           ) : null}
           awaitingConfirmationPromptIds={awaitingConfirmationPromptIds}
@@ -3158,10 +3164,10 @@ export function ThreadComposer({
               <span
                 key={artifact.id}
                 title={artifact.path}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-muted/45 py-1 pl-2.5 pr-1 text-[12px] text-foreground"
+                className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-muted/45 py-1 pl-2.5 pr-1 text-[12px] text-foreground"
               >
                 <SessionArtifactIcon artifact={artifact} className="size-3.5" />
-                <span className="max-w-[14rem] truncate font-medium">{artifact.title}</span>
+                <span className="min-w-0 max-w-[min(14rem,calc(100vw-6rem))] truncate font-medium">{artifact.title}</span>
                 {onRemoveReferencedArtifact ? (
                   <button
                     type="button"
@@ -3576,16 +3582,16 @@ function QueuedPromptStack({
       role="group"
       data-state="enter"
       className={cn(
-        "composer-status-strip relative z-0 mx-auto -mb-px w-[calc(100%-1.5rem)] overflow-hidden rounded-t-floating",
+        "composer-status-strip relative z-0 mx-auto -mb-px min-w-0 w-[calc(100%-1.5rem)] overflow-hidden rounded-t-floating",
         "border border-b-0 border-black/[0.06] bg-muted p-1.5",
         "dark:border-white/[0.08]",
-        isHero ? "max-w-[56.5rem]" : "max-w-[48rem]",
+        isHero ? "max-w-[min(56.5rem,100%)]" : "max-w-[min(48rem,100%)]",
         className,
       )}
       style={{ "--composer-strip-max-height": "260px" } as CSSProperties}
       aria-label={label}
     >
-      <div className="queued-prompt-list flex max-h-[216px] flex-col gap-1 overflow-y-auto">
+      <div className="queued-prompt-list flex min-w-0 max-h-[216px] flex-col gap-1 overflow-y-auto">
         {prompts.map((prompt) => edit?.key === prompt.id ? edit : (
           <QueuedPromptRow
             key={prompt.id}
@@ -3664,7 +3670,7 @@ function QueuedPromptRow({
       onDragEnd={onDragEnd}
       aria-busy={awaitingConfirmation || undefined}
       className={cn(
-        "queued-prompt-row group/queued flex min-h-8 shrink-0 items-start gap-1.5 rounded-control px-2 py-0.5",
+        "queued-prompt-row group/queued flex min-h-8 min-w-0 w-full shrink-0 items-start gap-1 rounded-control px-1.5 py-0.5 sm:gap-1.5 sm:px-2",
         "text-[13px] transition-colors hover:bg-muted/55 dark:hover:bg-white/[0.055]",
         isHero && "text-[13.5px]",
       )}
@@ -3687,7 +3693,7 @@ function QueuedPromptRow({
         }}
         onDragEnd={onDragEnd}
         className={cn(
-          "inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-lg",
+          "inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-lg [@media(pointer:coarse)]:hidden",
           "text-muted-foreground/45 transition-colors hover:bg-background/80 hover:text-muted-foreground",
           "active:cursor-grabbing dark:hover:bg-white/[0.06]",
           awaitingConfirmation && "cursor-default opacity-50",
@@ -3716,11 +3722,11 @@ function QueuedPromptRow({
         variant="ghost"
         size="sm"
         disabled={awaitingConfirmation || actionDisabled}
-        className="h-7 shrink-0 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:hover:bg-white/[0.07]"
+        className="h-7 max-w-[7.5rem] shrink-0 rounded-full px-1.5 text-[11.5px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground dark:hover:bg-white/[0.07] sm:max-w-none sm:px-2"
         onClick={() => onAction(prompt)}
       >
-        <CornerDownRight className="mr-1 h-3 w-3" aria-hidden />
-        {actionLabel}
+        <CornerDownRight className="mr-1 h-3 w-3 shrink-0" aria-hidden />
+        <span className="truncate">{actionLabel}</span>
       </Button>
       <Button
         type="button"
@@ -3915,11 +3921,11 @@ function CliAppMentionPalette({
                   {isArtifact
                     ? <SessionArtifactIcon artifact={candidate.artifact} className="size-5 shrink-0" />
                     : <MentionCandidateLogo candidate={candidate} selected={selected} />}
-                  <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-2">
                     <span className="min-w-0 truncate text-[15px] font-medium tracking-normal text-foreground">
                       {candidate.displayName}
                     </span>
-                    <span className="truncate text-[15px] font-normal tracking-normal text-muted-foreground/72">
+                    <span className="min-w-0 truncate text-[13px] font-normal tracking-normal text-muted-foreground/72 sm:text-[15px]">
                       {isArtifact ? name : `@${name}`}
                     </span>
                   </span>
@@ -4090,7 +4096,7 @@ function SlashCommandPalette({
                     </span>
                   ) : null}
                   {!isSkill ? (
-                    <span className="font-mono text-[12px] text-muted-foreground/60">
+                    <span className="truncate font-mono text-[12px] text-muted-foreground/60">
                       {command.argHint ? `${command.command} ${command.argHint}` : command.command}
                     </span>
                   ) : null}
@@ -4137,7 +4143,7 @@ function AttachmentChip({
   return (
     <div
       className={cn(
-        "group relative flex items-center gap-2 rounded-control border px-2 py-1.5",
+        "group relative flex max-w-full min-w-0 items-center gap-2 rounded-control border px-2 py-1.5",
         "transition-colors motion-reduce:transition-none",
         tone,
       )}

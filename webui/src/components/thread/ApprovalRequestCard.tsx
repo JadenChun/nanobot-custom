@@ -66,24 +66,24 @@ export function ApprovalRequestCard({
 
   return (
     <section
-      className="mx-4 space-y-3 rounded-xl border bg-card p-4"
+      className="mx-0 mb-2 min-w-0 space-y-3 rounded-xl border bg-card p-3.5 sm:mx-4 sm:p-4"
       aria-label={requestLabel ?? t("approval.title", { defaultValue: "Approval required" })}
     >
       <div className="flex items-center gap-2 text-sm font-medium">
-        <ShieldAlert className="size-4" aria-hidden />
+        <ShieldAlert className="size-4 shrink-0" aria-hidden />
         {t("approval.title", { defaultValue: "Approval required" })}
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {approvalDescription}
       </p>
       {contextLabel ? (
-        <p className="text-xs font-medium text-foreground">{contextLabel}</p>
+        <p className="text-xs font-medium text-foreground [overflow-wrap:anywhere]">{contextLabel}</p>
       ) : null}
-      <div className="rounded-control bg-muted/35 px-3 py-2 text-[12px] leading-relaxed">
+      <div className="min-w-0 rounded-control bg-muted/35 px-3 py-2 text-[12px] leading-relaxed">
         <span className="font-medium">
           {t("approval.plannedAction", { defaultValue: "Planned action" })}:{" "}
         </span>
-        <div className="min-w-0 break-words">
+        <div className="min-w-0 break-words [overflow-wrap:anywhere]">
           {summary}
           {command ? (
             <code className="mt-1 block max-h-32 overflow-auto whitespace-pre-wrap break-all">{command}</code>

@@ -1101,7 +1101,7 @@ function McpCustomServerPanel({
                 className="h-9 rounded-full bg-background/80 text-[12.5px]"
               />
             </label>
-            <div className="min-w-[228px]">
+            <div className="min-w-0 xl:min-w-[228px]">
               <span className="mb-1.5 block text-[11.5px] font-medium text-muted-foreground">
                 {tx("settings.mcp.transport", "Transport")}
               </span>

@@ -146,7 +146,7 @@ export function DelegatedChildRow({
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatWorkDuration(child.duration_ms)}</span>
             ) : null}
             {settled && child.step_count !== undefined ? (
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
                 {t("thread.delegatedChild.stepCount", { count: child.step_count, defaultValue: "{{count}} steps" })}
               </span>
             ) : null}

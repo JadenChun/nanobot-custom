@@ -3766,12 +3766,12 @@ export function ThreadShell({
         />
       ) : null}
       {stopFeedback ? (
-        <p role="status" className="mx-4 px-3 py-1.5 text-xs text-muted-foreground">
+        <p role="status" className="mx-0 mb-1.5 px-3 py-1.5 text-xs text-muted-foreground sm:mx-4">
           {stopFeedback}
         </p>
       ) : null}
       {stopNotice ? (
-        <div role="alert" className="mx-4 flex items-center gap-2 rounded-control border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <div role="alert" className="mx-0 mb-1.5 flex flex-wrap items-center gap-2 rounded-control border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:mx-4">
           <span className="min-w-0 flex-1">
             {stopNotice === "stale_target"
               ? t("thread.stop.targetChanged", {
@@ -3799,14 +3799,14 @@ export function ThreadShell({
         </div>
       ) : null}
       {delegatedChildrenError ? (
-        <p role="status" className="mx-4 rounded-control border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+        <p role="status" className="mx-0 mb-1.5 rounded-control border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground sm:mx-4">
           {t("thread.delegatedChild.refreshRequired", {
             defaultValue: "Delegated activity could not be fully verified. Refresh the conversation to update task status.",
           })}
         </p>
       ) : null}
       {childHistoryError ? (
-        <p role="alert" className="mx-4 rounded-control border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="mx-0 mb-1.5 rounded-control border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-destructive sm:mx-4">
           {childHistoryError}
         </p>
       ) : null}
@@ -4456,7 +4456,11 @@ export function ThreadShell({
               retryStatus={viewingHistoricalWindow ? null : retryStatus}
               emptyState={emptyState}
               composer={(
-                <div hidden={!composerActive} data-testid={composerActive ? "active-pane-composer" : undefined}>
+                <div
+                  hidden={!composerActive}
+                  className="min-w-0"
+                  data-testid={composerActive ? "active-pane-composer" : undefined}
+                >
                   {composer}
                 </div>
               )}

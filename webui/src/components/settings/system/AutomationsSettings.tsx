@@ -224,7 +224,7 @@ export function AutomationsSettings({
           {tx("settings.automations.loading", "Loading automations...")}
         </div>
       ) : filtered.length && selectedJob ? (
-        <section className="grid min-h-0 overflow-hidden rounded-panel bg-settings-surface xl:grid-cols-[minmax(15rem,17rem)_minmax(0,1fr)] xl:items-stretch">
+        <section className="grid min-h-0 grid-cols-1 overflow-hidden rounded-panel bg-settings-surface xl:grid-cols-[minmax(15rem,17rem)_minmax(0,1fr)] xl:items-stretch">
           <aside className="flex min-h-0 flex-col overflow-hidden border-b border-border/35 dark:border-white/10 xl:border-b-0 xl:border-r">
             <div
               className="max-h-[20rem] space-y-0.5 overflow-y-auto overscroll-contain p-2 xl:max-h-[calc(100vh-16rem)]"

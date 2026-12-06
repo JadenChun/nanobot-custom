@@ -404,7 +404,7 @@ function hasScrollableNestedAncestor(
 ): boolean {
   let node = target instanceof Element ? target : null;
   while (node && node !== boundary) {
-    if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 1) {
+    if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 2) {
       const style = window.getComputedStyle(node);
       const overflowY = style.overflowY;
       if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
@@ -579,9 +579,14 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     messages.length,
     visibleMessageCount,
   ]);
+  const lastObservedScrollTopRef = useRef(0);
   const threadMotionRef = useRef<ThreadMotionCoordinator | null>(null);
   if (threadMotionRef.current === null) {
-    const camera = new ThreadCameraController(() => scrollRef.current);
+    const camera = new ThreadCameraController(() => scrollRef.current, {
+      onWrite: (top) => {
+        lastObservedScrollTopRef.current = top;
+      },
+    });
     threadMotionRef.current = new ThreadMotionCoordinator({
       camera,
       measure: (promptId) => {
@@ -1391,12 +1396,45 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       }
     };
 
+    lastObservedScrollTopRef.current = el.scrollTop;
     onScroll(false);
     let pointerDownOnScroller = false;
+    let touchActive = false;
+    let touchScrollGraceTimer: number | null = null;
+    const clearTouchGrace = () => {
+      if (touchScrollGraceTimer !== null) {
+        window.clearTimeout(touchScrollGraceTimer);
+        touchScrollGraceTimer = null;
+      }
+    };
+    const armTouchScrollGrace = () => {
+      clearTouchGrace();
+      // Keep watching native scroll events briefly after touchend or
+      // touchcancel (Android/Chromium fires touchcancel as soon as the
+      // compositor claims a native vertical scroll gesture, stopping touchmove).
+      touchScrollGraceTimer = window.setTimeout(() => {
+        touchScrollGraceTimer = null;
+        touchActive = false;
+      }, 800);
+    };
     const handleScroll = () => {
+      const currentTop = el.scrollTop;
+      const prevTop = lastObservedScrollTopRef.current;
+      const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      lastObservedScrollTopRef.current = currentTop;
       if (pointerDownOnScroller) {
         pointerDownOnScroller = false;
         scrollHandlersRef.current.yieldCameraToUser();
+      } else if (
+        touchActive
+        && currentTop < prevTop - 1
+        && currentTop < maxScrollTop - 1
+      ) {
+        setComposerChromeHidden(true);
+        scrollHandlersRef.current.yieldCameraToUser();
+      }
+      if (touchScrollGraceTimer !== null) {
+        armTouchScrollGrace();
       }
       onScroll(true);
     };
@@ -1418,6 +1456,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       }
     };
     const handleWheel = (event: WheelEvent) => {
+      clearTouchGrace();
+      touchActive = false;
       if (
         event.defaultPrevented
         || event.ctrlKey
@@ -1448,21 +1488,47 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     const handlePointerEnd = () => {
       pointerDownOnScroller = false;
     };
+    let lastTouchX: number | null = null;
     let lastTouchY: number | null = null;
     const handleTouchStart = (event: TouchEvent) => {
-      lastTouchY = event.touches[0]?.clientY ?? null;
+      if (event.touches.length !== 1) {
+        lastTouchX = null;
+        lastTouchY = null;
+        return;
+      }
+      clearTouchGrace();
+      touchActive = true;
+      lastObservedScrollTopRef.current = el.scrollTop;
+      const touch = event.touches[0];
+      lastTouchX = typeof touch?.clientX === "number" ? touch.clientX : null;
+      lastTouchY = typeof touch?.clientY === "number" ? touch.clientY : null;
     };
     const handleTouchMove = (event: TouchEvent) => {
-      const currentY = event.touches[0]?.clientY;
+      if (event.touches.length !== 1) {
+        lastTouchX = null;
+        lastTouchY = null;
+        return;
+      }
+      const touch = event.touches[0];
+      const currentX = typeof touch?.clientX === "number" ? touch.clientX : null;
+      const currentY = typeof touch?.clientY === "number" ? touch.clientY : null;
+      const scrollDeltaX =
+        lastTouchX !== null && currentX !== null
+          ? lastTouchX - currentX
+          : 0;
       const scrollDeltaY =
-        lastTouchY !== null && currentY !== undefined
+        lastTouchY !== null && currentY !== null
           ? lastTouchY - currentY
           : 0;
-      lastTouchY = currentY ?? null;
+      lastTouchX = currentX;
+      lastTouchY = currentY;
+      if (Math.abs(scrollDeltaY) <= Math.abs(scrollDeltaX)) return;
       handleDirectionalInput(directionFromDelta(scrollDeltaY), event.target);
     };
     const handleTouchEnd = () => {
+      lastTouchX = null;
       lastTouchY = null;
+      if (touchActive) armTouchScrollGrace();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (
@@ -1497,6 +1563,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     window.addEventListener("pointercancel", handlePointerEnd);
     el.addEventListener("keydown", handleKeyDown);
     return () => {
+      clearTouchGrace();
       el.removeEventListener("scroll", handleScroll);
       el.removeEventListener("wheel", handleWheel);
       el.removeEventListener("touchstart", handleTouchStart);
@@ -1563,7 +1630,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 "thread-viewport-scrollbar scroll-auto",
                 "[overflow-anchor:none] [scrollbar-width:none]",
                 "[&::-webkit-scrollbar]:hidden",
-                hasVerticalOverflow ? "overflow-y-auto" : "overflow-hidden",
+                hasVerticalOverflow ? "overflow-y-auto overscroll-y-contain" : "overflow-hidden",
               ),
         )}
         style={scrollViewportStyle}
@@ -1573,7 +1640,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           data-testid={!dockedLayout ? "thread-welcome-layout" : undefined}
           data-layout={hasComposer ? (dockedLayout ? "thread" : "hero") : "external"}
           className={cn(
-            "thread-layout mx-auto grid min-h-full w-full",
+            "thread-layout mx-auto grid min-h-full w-full grid-cols-1",
             dockedLayout
               ? "h-full"
               : "max-w-[72rem] px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-6 sm:px-4 sm:py-12",
@@ -1586,7 +1653,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 data-testid="thread-message-region"
                 className={cn(
                   "thread-message-viewport thread-viewport-scrollbar relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col",
-                  "scroll-auto justify-start overflow-x-hidden px-3 pb-0 pt-3 sm:px-4",
+                  "scroll-auto justify-start overflow-x-hidden overscroll-y-contain px-3 pb-0 pt-3 sm:px-4",
                   !virtualize && (!atBottom || hasMoreAfter)
                     ? "[overflow-anchor:auto]"
                     : "[overflow-anchor:none]",
@@ -1683,12 +1750,13 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 }
               }}
               className={cn(
-                "row-start-2 z-10 w-full",
+                "row-start-2 z-10 min-w-0 w-full",
                 dockedLayout ? "thread-composer-dock relative" : "relative self-center",
               )}
             >
               <div
                 className={cn(
+                  "min-w-0",
                   dockedLayout
                     ? "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-4"
                     : "",
@@ -1696,7 +1764,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
               >
                 <div
                   data-testid="thread-composer-motion"
-                  className="mx-auto w-full max-w-[58rem]"
+                  className="mx-auto min-w-0 w-full max-w-[58rem]"
                 >
                   <ThreadComposerChromeHiddenProvider value={hasMessages && composerChromeHidden}>
                     {composer}
@@ -1725,7 +1793,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         <div
           role="status"
           data-testid="prompt-reveal-error"
-          className="absolute left-1/2 top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur"
+          className="absolute left-1/2 top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-border bg-background/95 px-3.5 py-1.5 text-center text-xs text-foreground shadow-md backdrop-blur sm:rounded-full"
         >
           <span>
             {pendingReveal.errorCode === "stale_history_cursor"

@@ -363,9 +363,9 @@ export function ProviderModelsCatalog({
                   return (
                     <div key={model.id} className="flex min-h-12 items-center gap-2 px-4 py-3 sm:gap-4 sm:pl-[3.25rem] sm:pr-5">
                       <div className="min-w-0 flex-1">
-                        <div className="break-words text-[14px] font-medium leading-5">{displayName}</div>
+                        <div className="break-words [overflow-wrap:anywhere] text-[14px] font-medium leading-5">{displayName}</div>
                         {displayName !== model.id || model.description ? (
-                          <p className="mt-0.5 break-words text-xs text-muted-foreground">
+                          <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-xs text-muted-foreground">
                             {[displayName !== model.id ? model.id : null, model.description].filter(Boolean).join(" · ")}
                           </p>
                         ) : null}

@@ -42,6 +42,7 @@ export type ThreadCameraFollowResult = "started" | "retargeted" | "settled";
 interface ThreadCameraOptions {
   scheduler?: ThreadCameraScheduler;
   prefersReducedMotion?: () => boolean;
+  onWrite?: (top: number) => void;
 }
 
 /**
@@ -83,6 +84,7 @@ export class ThreadCameraController {
   private readonly getViewport: () => ThreadCameraViewport | null;
   private readonly scheduler: ThreadCameraScheduler;
   private readonly prefersReducedMotion: () => boolean;
+  private readonly onWrite?: (top: number) => void;
   private frameId: number | null = null;
   private phase: "idle" | "following" = "idle";
   private target = 0;
@@ -95,6 +97,7 @@ export class ThreadCameraController {
     this.getViewport = getViewport;
     this.scheduler = options.scheduler ?? defaultScheduler();
     this.prefersReducedMotion = options.prefersReducedMotion ?? defaultPrefersReducedMotion;
+    this.onWrite = options.onWrite;
   }
 
   isFollowing(): boolean {
@@ -227,5 +230,6 @@ export class ThreadCameraController {
         // Test DOMs can expose read-only scrollTop; browsers keep this writable.
       }
     }
+    this.onWrite?.(viewport.scrollTop);
   }
 }

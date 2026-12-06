@@ -676,7 +676,7 @@ function ReasoningEffortDropdown({
           aria-label={ariaLabel}
           data-testid="reasoning-effort-dropdown"
           className={cn(
-            "h-8 w-[190px] justify-between rounded-full border-input bg-background px-3 text-[13px] font-normal shadow-none",
+            "h-8 w-full justify-between rounded-full border-input bg-background px-3 text-[13px] font-normal shadow-none sm:w-[190px]",
             "hover:bg-accent/55 focus-visible:ring-2 focus-visible:ring-ring",
             disabled && "text-muted-foreground",
           )}

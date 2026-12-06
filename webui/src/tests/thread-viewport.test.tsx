@@ -3292,4 +3292,123 @@ describe("ThreadViewport", () => {
     await flushAnimationFrame();
     expect(scroller.scrollTop).toBe(1_400);
   });
+
+  it("constrains the thread grid and composer dock to prevent horizontal blowout on mobile", () => {
+    const { container } = render(
+      <ThreadViewport
+        messages={[
+          { id: "u-1", role: "user", content: "hello" },
+          { id: "a-1", role: "assistant", content: "hi there" },
+        ]}
+        isStreaming={false}
+        composer={<div />}
+      />,
+    );
+
+    const layout = container.querySelector(".thread-layout");
+    expect(layout).toHaveClass("grid-cols-1");
+    expect(screen.getByTestId("thread-message-region")).toHaveClass("overscroll-y-contain");
+    expect(screen.getByTestId("thread-composer-dock")).toHaveClass("min-w-0");
+    expect(screen.getByTestId("thread-composer-motion")).toHaveClass("min-w-0");
+  });
+
+  it("yields auto-follow when mobile touch scrolling hands off via touchcancel before touchmove", async () => {
+    const messages: UIMessage[] = [
+      { id: "u-mobile", role: "user", content: "tell me a story", turnId: "turn-mobile-1" },
+      { id: "a-mobile", role: "assistant", content: "once upon a time", turnId: "turn-mobile-1" },
+    ];
+
+    const { container, rerender } = render(
+      <ThreadViewport
+        messages={messages}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-mobile-1"
+        activeTurnStartedHere
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1_800 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 1_200 },
+    });
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_200);
+
+    // Simulate Android/Chromium compositor claiming a vertical touch scroll:
+    // touchstart fires on a message, touchcancel fires immediately without a
+    // backward touchmove, then native scroll moves scrollTop upward.
+    const messageEl = screen.getByText("once upon a time");
+    fireEvent.touchStart(messageEl, { touches: [{ clientX: 180, clientY: 420 }] });
+    fireEvent.touchCancel(messageEl);
+    scroller.scrollTop = 900;
+    fireEvent.scroll(scroller);
+
+    // Next streamed chunk must NOT snap the user back to the bottom.
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2_000 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          messages[0],
+          { ...messages[1], content: `${messages[1].content}\nnext paragraph` },
+        ]}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-mobile-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(900);
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
+  });
+
+  it("keeps streaming auto-follow active during horizontal touch swipes", async () => {
+    const messages: UIMessage[] = [
+      { id: "u-horiz", role: "user", content: "show a wide table", turnId: "turn-horiz-1" },
+      { id: "a-horiz", role: "assistant", content: "wide content", turnId: "turn-horiz-1" },
+    ];
+
+    const { container, rerender } = render(
+      <ThreadViewport
+        messages={messages}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-horiz-1"
+        activeTurnStartedHere
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1_600 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 1_000 },
+    });
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_000);
+
+    // Horizontal swipe with slight 2px vertical drift should not pause auto-follow.
+    fireEvent.touchStart(scroller, { touches: [{ clientX: 240, clientY: 400 }] });
+    fireEvent.touchMove(scroller, { touches: [{ clientX: 160, clientY: 402 }] });
+    fireEvent.touchEnd(scroller);
+
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_900 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          messages[0],
+          { ...messages[1], content: `${messages[1].content}\nmore rows` },
+        ]}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-horiz-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_300);
+  });
 });

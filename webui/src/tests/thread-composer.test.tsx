@@ -941,7 +941,7 @@ describe("ThreadComposer", () => {
     expect(badge).toHaveClass("w-fit");
     fireEvent.click(badge);
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    expect(picker).toHaveClass("w-[min(18rem,calc(100vw-2rem))]");
+    expect(picker).toHaveClass("w-[min(19.5rem,calc(100vw-2rem))]");
     expect(badge).toHaveClass("w-fit");
     expect(badge.querySelector(".composer-model-pill")).not.toHaveClass("w-full");
     expect(within(picker).getByTestId("model-picker-active")).toHaveTextContent("kimi");
@@ -3677,19 +3677,20 @@ describe("ThreadComposer", () => {
     expect(surface).not.toContainElement(queue);
     expect(queue.parentElement?.isSameNode(surface!.parentElement)).toBe(true);
     expect(queue.nextElementSibling?.isSameNode(surface)).toBe(true);
-    expect(queue).toHaveClass("mx-auto", "-mb-px", "w-[calc(100%-1.5rem)]", "rounded-t-floating", "bg-muted");
+    expect(queue).toHaveClass("mx-auto", "-mb-px", "min-w-0", "w-[calc(100%-1.5rem)]", "rounded-t-floating", "bg-muted");
     expect(queue.className).not.toMatch(/(?:shadow|backdrop-blur)/);
     expect(within(queue).queryByText("Queued guidance")).not.toBeInTheDocument();
     expect(within(queue).queryByRole("textbox")).not.toBeInTheDocument();
     expect(within(queue).queryByText("2")).not.toBeInTheDocument();
     expect(queue.querySelector(".queued-prompt-list")).toHaveClass(
+      "min-w-0",
       "max-h-[216px]",
       "overflow-y-auto",
     );
     const queuedRows = queue.querySelectorAll("[data-queued-prompt-row='true']");
     expect(queuedRows).toHaveLength(2);
     for (const row of Array.from(queuedRows)) {
-      expect(row).toHaveClass("shrink-0");
+      expect(row).toHaveClass("min-w-0", "w-full", "shrink-0");
       const preview = row.querySelector("p");
       expect(preview).toHaveClass("w-full", "truncate");
       expect(preview).toHaveAttribute("title", preview!.textContent);
