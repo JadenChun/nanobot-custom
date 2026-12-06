@@ -32,7 +32,8 @@ from websockets.datastructures import Headers
 from websockets.http11 import Request as WsRequest
 from websockets.http11 import Response
 
-from kohaku.bus.outbound_events import SessionUpdatedEvent
+from kohaku.agent.tools.exec_session import DEFAULT_PROCESS_OUTPUT_CHARS, MAX_OUTPUT_CHARS
+from kohaku.bus.outbound_events import SessionUpdatedEvent, process_payload
 from kohaku.command.builtin import builtin_command_palette
 from kohaku.config.errors import ConfigLoadError
 from kohaku.config.paths import get_media_dir, get_webui_dir
@@ -154,13 +155,18 @@ from kohaku.webui.session_automations import (
     session_automations_payload,
 )
 from kohaku.webui.session_context import session_context_payload
-from kohaku.webui.session_identity import is_webui_session_key
+from kohaku.webui.session_identity import (
+    is_valid_webui_chat_id,
+    is_webui_session_key,
+    webui_chat_id,
+)
 from kohaku.webui.session_list_index import (
     HAS_HISTORY_FIELD,
     WEBUI_SESSION_INDEX_INTERNAL_FIELDS,
     indexed_workspace_scope,
     list_webui_sessions,
 )
+from kohaku.webui.session_processes import is_process_id
 from kohaku.webui.sidebar_state import (
     read_webui_sidebar_state,
     write_webui_sidebar_state,
@@ -492,6 +498,7 @@ for _ext, _ctype in _MIME_FIXES.items():
 
 if TYPE_CHECKING:
     from kohaku.agent.stop_target import StopTargetReader
+    from kohaku.agent.tools.exec_session import ProcessOutputSnapshot, ProcessSnapshot
     from kohaku.bus.outbound_events import RunState
     from kohaku.bus.queue import MessageBus
     from kohaku.channels.websocket.runtime import WebSocketConfig
@@ -642,6 +649,8 @@ class GatewayHTTPHandler:
         ) = None,
         stop_target_for_key: StopTargetReader | None = None,
         run_state_for_key: Callable[[str], RunState | None] | None = None,
+        list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
+        read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
         log: Any = logger,
     ) -> None:
         self.config = config
@@ -696,6 +705,8 @@ class GatewayHTTPHandler:
         self.recovery_action = recovery_action
         self.stop_target_for_key = stop_target_for_key
         self.run_state_for_key = run_state_for_key
+        self.list_session_processes = list_session_processes
+        self.read_session_process_output = read_session_process_output
         self.live_approvals_for_key: Callable[[str], list[ExternalApprovalWirePayload]] | None = None
         self._skill_install_lock = asyncio.Lock()
         self._folder_picker_lock = asyncio.Lock()
@@ -1535,6 +1546,14 @@ class GatewayHTTPHandler:
         request: WsRequest,
         got: str,
     ) -> Response | None:
+        m = re.match(r"^/api/sessions/([^/]+)/processes$", got)
+        if m:
+            return await self._handle_session_processes(request, m.group(1))
+
+        m = re.match(r"^/api/sessions/([^/]+)/processes/([^/]+)/output$", got)
+        if m:
+            return await self._handle_session_processes(request, m.group(1), m.group(2))
+
         m = re.match(r"^/api/sessions/([^/]+)/delegated-children$", got)
         if m:
             # The Stop target reads live event-loop task state, so resolve it
@@ -1585,6 +1604,42 @@ class GatewayHTTPHandler:
             )
 
         return None
+
+    async def _handle_session_processes(
+        self, request: WsRequest, key: str, process_id: str | None = None,
+    ) -> Response:
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        decoded_key = _decode_api_key(key)
+        if decoded_key is None or not is_valid_webui_chat_id(webui_chat_id(decoded_key)):
+            return _http_error(404, "session not found")
+        if process_id is None:
+            list_processes = self.list_session_processes
+            snapshots = await list_processes(decoded_key) if list_processes is not None else []
+            return _http_json_response(
+                {"processes": [process_payload(snapshot) for snapshot in snapshots]},
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        read_output = self.read_session_process_output
+        if not is_process_id(process_id) or read_output is None:
+            return _http_error(404, "process not found")
+        raw_max = _parse_query(request.path).get("max_chars")
+        max_chars = DEFAULT_PROCESS_OUTPUT_CHARS
+        if raw_max is not None:
+            if len(raw_max) != 1 or re.fullmatch(r"[0-9]{1,5}", raw_max[0]) is None:
+                return _http_error(400, "invalid max_chars")
+            max_chars = int(raw_max[0])
+            if not 1 <= max_chars <= MAX_OUTPUT_CHARS:
+                return _http_error(400, "invalid max_chars")
+        result = await read_output(decoded_key, process_id, max_chars)
+        if result is None:
+            return _http_error(404, "process not found")
+        return _http_json_response({
+            "process_id": result.process_id,
+            "output": result.output,
+            "truncated": result.truncated,
+            "state": result.state,
+        }, extra_headers=_NO_STORE_HEADERS)
 
     async def _dispatch_recovery_route(
         self,

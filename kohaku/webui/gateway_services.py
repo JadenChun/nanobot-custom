@@ -28,6 +28,7 @@ from kohaku.webui.ws_http import GatewayHTTPHandler
 if TYPE_CHECKING:
     from kohaku.agent.run_control import RunStopTarget
     from kohaku.agent.stop_target import StopTargetReader
+    from kohaku.agent.tools.exec_session import ProcessOutputSnapshot, ProcessSnapshot
     from kohaku.agent.turn import ApprovalDecision
     from kohaku.bus.outbound_events import RunState
     from kohaku.bus.queue import MessageBus
@@ -63,6 +64,9 @@ class GatewayServices:
     cron_pending_job_ids: Callable[[str], set[str]] | None
     local_trigger_pending_ids: Callable[[str], set[str]] | None
     remote_owner: GatewayRemoteOwner | None = None
+    list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None
+    read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None
+    terminate_session_process: Callable[[str, str], Awaitable[ProcessSnapshot | None]] | None = None
 
 
 def build_gateway_services(
@@ -76,6 +80,9 @@ def build_gateway_services(
     run_steer_target: Callable[[RunStopTarget, str], Awaitable[bool]] | None = None,
     resolve_run_approval: Callable[[str, ApprovalDecision], bool] | None = None,
     child_control: Callable[[str, str, str, str | None], Awaitable[dict[str, Any]]] | None = None,
+    list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
+    read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
+    terminate_session_process: Callable[[str, str], Awaitable[ProcessSnapshot | None]] | None = None,
     static_dist_path: Path | None = None,
     workspace_path: Path,
     context_manager: ContextRepoManager | None = None,
@@ -206,6 +213,8 @@ def build_gateway_services(
         recovery_action=recovery_action,
         stop_target_for_key=stop_target_for_key,
         run_state_for_key=run_state_for_key,
+        list_session_processes=list_session_processes,
+        read_session_process_output=read_session_process_output,
         log=logger,
     )
     remote_owner = None
@@ -258,4 +267,7 @@ def build_gateway_services(
         cron_pending_job_ids=cron_pending_job_ids,
         local_trigger_pending_ids=local_trigger_pending_ids,
         remote_owner=remote_owner,
+        list_session_processes=list_session_processes,
+        read_session_process_output=read_session_process_output,
+        terminate_session_process=terminate_session_process,
     )

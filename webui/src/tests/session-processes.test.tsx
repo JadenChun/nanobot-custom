@@ -1,0 +1,292 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ThreadShell } from "@/components/thread/ThreadShell";
+import { KohakuClient } from "@/lib/kohaku-client";
+import type { SessionProcess } from "@/lib/types";
+import { ClientProvider } from "@/providers/ClientProvider";
+
+const chatId = "chat/42";
+const sessionKey = `websocket:${chatId}`;
+const processPath = "/api/sessions/websocket%3Achat%2F42/processes";
+const outputPath = processPath + "/proc%2F7/output?max_chars=16000";
+const livePill = /^Processes · (1 shell running|Resuming…)/;
+const now = 1_796_548_000_000;
+const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+function runningProcess(overrides: Partial<SessionProcess> = {}): SessionProcess {
+  return {
+    process_id: "proc/7",
+    session_key: sessionKey,
+    command: "npm run build",
+    summary: "Build package",
+    cwd: "/repo",
+    state: "running",
+    started_at_ms: now - 5_000,
+    ended_at_ms: null,
+    exit_code: null,
+    notify_on_exit: true,
+    continuation_state: "waiting",
+    continuation_reason: null,
+    has_output: true,
+    ...overrides,
+  };
+}
+
+function exitedProcess(overrides: Partial<SessionProcess> = {}): SessionProcess {
+  return runningProcess({
+    state: "exited", ended_at_ms: now, exit_code: 0, continuation_state: "done", ...overrides,
+  });
+}
+
+class ProcessSocket {
+  readyState = 0;
+  sent: Array<{ type: string; action?: string; request_id?: string }> = [];
+  onopen?: () => void;
+  onclose?: (event: { code: number }) => void;
+  onmessage?: (event: { data: string }) => void;
+
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+
+  close() {
+    this.readyState = 3;
+    this.onclose?.({ code: 1006 });
+  }
+
+  receive(frame: unknown) {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+
+  attach() {
+    expect(this.sent).toContainEqual({ type: "attach", chat_id: chatId });
+    this.receive({ event: "attached", chat_id: chatId });
+  }
+
+  process(process: SessionProcess, owner = chatId) {
+    this.receive({ event: "process_state", chat_id: owner, process });
+  }
+}
+
+function gateway() {
+  const sockets: ProcessSocket[] = [];
+  const client = new KohakuClient({
+    url: "ws://gateway/ws?token=test-token",
+    socketFactory: () => {
+      const socket = new ProcessSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    },
+  });
+  return { client, sockets };
+}
+
+function renderChat(client: KohakuClient, width: number) {
+  vi.stubGlobal("ResizeObserver", undefined);
+  const view = render(
+    <ClientProvider client={client} token="test-token">
+      <ThreadShell
+        session={{ key: sessionKey, channel: "websocket", chatId, createdAt: null, updatedAt: null, preview: "" }}
+        title="Build chat"
+        onToggleSidebar={() => {}}
+      />
+    </ClientProvider>,
+  );
+  Object.defineProperty(view.container.firstElementChild, "clientWidth", { value: width });
+  fireEvent(window, new Event("resize"));
+}
+
+function gatewayReads(snapshot: () => SessionProcess[] | Promise<SessionProcess[]>, output = () => "") {
+  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === processPath) return Response.json({ processes: await snapshot() });
+    if (url === outputPath) {
+      return Response.json({ process_id: "proc/7", output: output(), truncated: false, state: "running" });
+    }
+    if (url.includes("/webui-thread?")) {
+      return Response.json({ schemaVersion: 3, active_turn_id: null, has_pending_tool_calls: false, messages: [] });
+    }
+    if (url.endsWith("/automations")) return Response.json({ jobs: [] });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+
+function expectAuthenticatedRead(fetch: ReturnType<typeof gatewayReads>, path: string) {
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({
+    headers: { Authorization: "Bearer test-token" },
+  }));
+}
+
+describe("session processes", () => {
+  let client: KohakuClient;
+  let sockets: ProcessSocket[];
+
+  beforeEach(() => {
+    ({ client, sockets } = gateway());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    client.connect();
+    sockets[0].open();
+  });
+
+  afterEach(() => {
+    cleanup();
+    client.close();
+    if (visibilityDescriptor) Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+    else Reflect.deleteProperty(document, "visibilityState");
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("upserts live shell and continuation updates for the attached chat", async () => {
+    gatewayReads(() => []);
+    renderChat(client, 320);
+    await act(async () => sockets[0].attach());
+    act(() => {
+      sockets[0].process(runningProcess({ summary: "Other chat" }), "other-chat");
+      sockets[0].process(runningProcess());
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    expect(dialog.getByText("Build package")).toBeVisible();
+    expect(dialog.queryByText("Other chat")).not.toBeInTheDocument();
+
+    act(() => {
+      sockets[0].process(exitedProcess({ process_id: "proc-8", summary: "Notify chat", continuation_state: "ready" }));
+      sockets[0].process(exitedProcess());
+    });
+    expect(dialog.getByText("Exited 0")).toBeVisible();
+    expect(dialog.getByText("Resuming…")).toBeVisible();
+    expect(dialog.getAllByRole("listitem")).toHaveLength(2);
+    expect(within(screen.getByTestId("thread-header")).getByRole("button", { name: livePill, hidden: true }))
+      .toHaveAttribute("aria-label", "Processes · Resuming…");
+
+    act(() => sockets[0].process(exitedProcess({ process_id: "proc-8", summary: "Notify chat" })));
+    expect(within(screen.getByTestId("thread-header")).queryByRole("button", { name: livePill, hidden: true }))
+      .not.toBeInTheDocument();
+  });
+
+  it("reconciles on attach, reconnect, visibility restore and focus", async () => {
+    let snapshot = [runningProcess()];
+    const fetch = gatewayReads(() => snapshot);
+    renderChat(client, 320);
+    await act(async () => sockets[0].attach());
+    expectAuthenticatedRead(fetch, processPath);
+    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    expect(dialog.getByText("Running")).toBeVisible();
+
+    await act(async () => {
+      sockets[0].close();
+      snapshot = [exitedProcess({ ended_at_ms: now + 5_000 })];
+      await client.retry();
+      sockets[1].open();
+      sockets[1].attach();
+    });
+    expect(dialog.getByText("Exited 0")).toBeVisible();
+    expect(dialog.getByText("10s")).toBeVisible();
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    fireEvent(document, new Event("visibilitychange"));
+    snapshot = [exitedProcess({ state: "timed_out" })];
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await dialog.findByText("Timed out")).toBeVisible();
+
+    snapshot = [exitedProcess({ state: "terminated", continuation_state: "cancelled" })];
+    fireEvent(window, new Event("focus"));
+    expect(await dialog.findByText("Stopped")).toBeVisible();
+  });
+
+  it("keeps a live update that arrives during a snapshot read", async () => {
+    let finishSnapshot!: (processes: SessionProcess[]) => void;
+    const delayedSnapshot = new Promise<SessionProcess[]>((resolve) => { finishSnapshot = resolve; });
+    gatewayReads(() => delayedSnapshot);
+    renderChat(client, 320);
+    act(() => {
+      sockets[0].attach();
+      sockets[0].process(runningProcess());
+    });
+    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+
+    await act(async () => {
+      sockets[0].process(exitedProcess());
+      finishSnapshot([runningProcess()]);
+    });
+    expect(dialog.getByText("Exited 0")).toBeVisible();
+  });
+
+  it("shows the running summary and elapsed time in the summary card and docked inspector", async () => {
+    gatewayReads(() => [runningProcess()]);
+    renderChat(client, 2_000);
+    await act(async () => sockets[0].attach());
+    const card = within(screen.getByTestId("session-summary-card"));
+    expect(card.getByText("Build package")).toBeVisible();
+    expect(card.getByText("Running")).toBeVisible();
+    expect(card.getByText("Resumes on exit")).toBeVisible();
+    expect(card.getByText("5s")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const tab = screen.getByRole("tab", { name: "Session" });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
+    expect(panel.getByRole("button", { name: "Processes", pressed: true })).toBeVisible();
+    expect(panel.getByText("Build package")).toBeVisible();
+    expect(panel.queryByText("npm run build")).not.toBeInTheDocument();
+    vi.setSystemTime(now + 3_000);
+    expect(await panel.findByText("8s", {}, { timeout: 2_000 })).toBeVisible();
+  });
+
+  it("pulls and refreshes output and stops one shell from the full-screen sheet at 320px", async () => {
+    const summary = "Build-package-".repeat(30);
+    let output = "build output\nartifact ready\n";
+    const fetch = gatewayReads(() => [runningProcess({
+      summary, command: "command".repeat(70), cwd: "/" + "directory".repeat(50),
+    })], () => output);
+    renderChat(client, 320);
+    await act(async () => sockets[0].attach());
+    fireEvent.click(screen.getByRole("button", { name: livePill }));
+    const sheet = screen.getByRole("dialog", { name: "Session" });
+    expect(sheet).toHaveClass("fixed", "inset-0");
+    const dialog = within(sheet);
+    expect(dialog.getByText(summary)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(fetch.mock.calls.some(([url]) => url === outputPath)).toBe(false);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Output", expanded: false }));
+    expect(await dialog.findByText(/artifact ready/)).toBeVisible();
+    expectAuthenticatedRead(fetch, outputPath);
+    output = "refreshed output";
+    fireEvent.click(dialog.getByRole("button", { name: "Refresh output" }));
+    expect(await dialog.findByText(output)).toBeVisible();
+    expect(fetch.mock.calls.filter(([url]) => url === outputPath)).toHaveLength(2);
+
+    fireEvent.click(dialog.getByRole("button", { name: "Stop" }));
+    expect(dialog.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    const request = sockets[0].sent.find(({ action }) => action === "process.terminate");
+    expect(request).toEqual({
+      type: "webui_request",
+      request_id: expect.any(String),
+      action: "process.terminate",
+      payload: { chat_id: chatId, process_id: "proc/7" },
+    });
+    await act(async () => sockets[0].receive({
+      event: "webui_response",
+      request_id: request?.request_id,
+      ok: true,
+      result: { process: exitedProcess({ summary, state: "terminated", continuation_state: "cancelled" }) },
+    }));
+    expect(dialog.getByText("Stopped")).toBeVisible();
+    await waitFor(() => expect(dialog.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+  });
+});

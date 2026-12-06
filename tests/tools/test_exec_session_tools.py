@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -103,6 +103,61 @@ def test_exec_accepts_command_aliases(tmp_path):
 
     assert str(tmp_path) in result
     assert "Exit code: 0" in result
+
+
+@pytest.mark.asyncio
+async def test_process_tail_preserves_agent_output_and_owner_isolation(tmp_path):
+    class Observer:
+        def __init__(self):
+            self.snapshots = []
+
+        def notify(self, snapshot):
+            self.snapshots.append(snapshot)
+
+    observer = Observer()
+    manager = ExecSessionManager(observer=observer)
+    tool = ExecTool(working_dir=str(tmp_path), session_manager=manager)
+    try:
+        ids = []
+        for owner in ("websocket:a", "websocket:b"):
+            token = bind_request_context(RequestContext("websocket", owner[-1], session_key=owner))
+            try:
+                result = await tool.execute(
+                    command=_waiting_shell_command("abcdefgh"), yield_time_ms=0, summary="Write test output"
+                )
+                ids.append(_session_id(result))
+            finally:
+                reset_request_context(token)
+        first, second = ids
+        async with asyncio.timeout(5):
+            while not (await manager.peek_output("websocket:a", first)).output:
+                await asyncio.sleep(0.01)
+        snapshots = await manager.list_snapshots("websocket:a")
+        assert [(row.process_id, row.summary) for row in snapshots] == [(first, "Write test output")]
+        for _ in range(2):
+            tail = await manager.peek_output("websocket:a", first, max_chars=4)
+            assert tail.output == "fgh\n"
+            assert tail.truncated
+        poll = await manager.write(
+            session_id=first, chars=None, close_stdin=False, terminate=False, yield_time_ms=0,
+            max_output_chars=1000, owner_session_key="websocket:a",
+        )
+        assert poll.output == "abcdefgh\n"
+        assert (await manager.peek_output("websocket:a", first, max_chars=4)).output == "fgh\n"
+        assert await manager.peek_output("websocket:a", second) is None
+        assert await manager.terminate_owned("websocket:a", second) is None
+        assert [(item.process_id, item.state) for item in observer.snapshots] == [
+            (first, "running"), (second, "running"),
+        ]
+        assert await manager.terminate_by_owner("websocket:a") == 1
+        assert (await manager.list_snapshots("websocket:b"))[0].state == "running"
+        assert await manager.close_all() == 1
+        assert [(item.process_id, item.state) for item in observer.snapshots] == [
+            (first, "running"), (second, "running"),
+            (first, "terminated"), (second, "terminated"),
+        ]
+    finally:
+        await manager.close_all()
 
 
 def test_exec_returns_completed_session_output_when_yield_time_ms_is_used(tmp_path):
@@ -812,10 +867,12 @@ def test_exec_session_manager_retains_and_aggregates_failed_cleanup():
         first = SimpleNamespace(
             session_id="first",
             kill=AsyncMock(side_effect=OSError("first failed")),
+            request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
         second = SimpleNamespace(
             session_id="second",
             kill=AsyncMock(side_effect=RuntimeError("second failed")),
+            request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
         manager._sessions = {first.session_id: first, second.session_id: second}
 
@@ -841,6 +898,7 @@ def test_exec_session_manager_preserves_single_cleanup_error():
         session = SimpleNamespace(
             session_id="failed",
             kill=AsyncMock(side_effect=OSError("cleanup failed")),
+            request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
         manager._sessions = {session.session_id: session}
 
@@ -968,6 +1026,7 @@ def test_terminate_by_owner_retains_failed_sessions():
             session_id="failed",
             owner_session_key="cli:a",
             kill=AsyncMock(side_effect=OSError("termination failed")),
+            request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
         manager._sessions[session.session_id] = session
 
@@ -990,8 +1049,10 @@ def test_stale_cleanup_retains_session_when_kill_fails():
         session = SimpleNamespace(
             session_id="stale-failed",
             owner_session_key="cli:a",
-            last_access=time.monotonic() - 10,
+            last_activity_at=time.monotonic() - 10,
+            notify_on_exit=False,
             kill=AsyncMock(side_effect=OSError("termination failed")),
+            request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
         manager._sessions[session.session_id] = session
 

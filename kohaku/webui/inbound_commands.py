@@ -27,6 +27,7 @@ from kohaku.bus.events import (
     INBOUND_META_STOP_EXPECTATION,
     INBOUND_META_USER_SHELL,
 )
+from kohaku.bus.outbound_events import process_payload
 from kohaku.command.builtin import USER_SHELL_COMMAND, builtin_command_starts_agent_turn
 from kohaku.harness.claude_sdk import harness_capabilities
 from kohaku.runtime_context import (
@@ -87,6 +88,7 @@ from kohaku.webui.session_identity import (
     is_valid_webui_chat_id,
     webui_session_key,
 )
+from kohaku.webui.session_processes import is_process_id
 from kohaku.webui.sidebar_state import write_webui_sidebar_state
 from kohaku.webui.temporary_chats import TemporaryChatError, TemporaryChatMessagePolicy
 from kohaku.webui.transcription_ws import webui_transcription_event
@@ -357,6 +359,14 @@ def _mobile_mutation_allowed(connection: Any, action: str) -> bool:
         return mobile_mutation_allowed(identity.scopes, action)
     except Exception:
         return False
+
+
+def _process_terminate_target(payload: Mapping[str, object]) -> tuple[str, str] | None:
+    chat_id, process_id = payload.get("chat_id"), payload.get("process_id")
+    if (set(payload) != {"chat_id", "process_id"} or getattr(payload, "duplicate_keys", ())
+            or not is_valid_webui_chat_id(chat_id) or not is_process_id(process_id)):
+        return None
+    return chat_id, process_id
 
 
 class WebUICommandRouter:
@@ -2221,6 +2231,18 @@ class WebUICommandRouter:
             return
 
         typed_payload = cast(dict[str, Any], payload)
+        if action == "process.terminate":
+            target = _process_terminate_target(typed_payload)
+            if target is None:
+                await self.send_webui_response(
+                    connection, request_id, status=400, message="invalid_process_target", outcome="not_applied",
+                )
+                return
+            if target[0] not in self._transport.webui_connection_chats(connection):
+                await self.send_webui_response(
+                    connection, request_id, status=403, message="chat_not_attached", outcome="not_applied",
+                )
+                return
         if action == "run.stop":
             try:
                 stop_target = parse_run_stop_payload(typed_payload)
@@ -2750,6 +2772,14 @@ class WebUICommandRouter:
                 message=authorization.message,
             )
             return
+        if action == "process.terminate":
+            target = _process_terminate_target(payload)
+            denial = self._process_chat_denial(connection, target[0]) if target is not None else "invalid_process_target"
+            if denial is not None:
+                await self.send_webui_response(
+                    connection, request_id, status=403, message=denial, outcome="not_applied",
+                )
+                return
         if action == _PREPARE_FULL_ACTION and result.status is None:
             failure = self._workspaces.validate_prepare_full_delivery(
                 payload.get("chat_id"),
@@ -2877,6 +2907,44 @@ class WebUICommandRouter:
             status=200, message="accepted", result={"accepted": True}, outcome="applied",
         )
 
+    def _process_chat_denial(self, connection: ServerConnection, chat_id: str) -> str | None:
+        if chat_id not in self._transport.webui_connection_chats(connection):
+            return "chat_not_attached"
+        sessions = self.gateway.session_manager
+        session = sessions.get_cached(webui_session_key(chat_id)) if sessions is not None else None
+        if session is not None and not session.policy.persist and not self._temporary_chats.owns(connection, chat_id):
+            return "temporary_chat_unavailable"
+        return None
+
+    async def _terminate_session_process(
+        self, connection: ServerConnection, payload: dict[str, Any],
+    ) -> WebUIRequestResult:
+        target = _process_terminate_target(payload)
+        if target is None:
+            return WebUIRequestResult(status=400, message="invalid_process_target", outcome="not_applied")
+        chat_id, process_id = target
+        lock = self.request_locks.setdefault(connection, asyncio.Lock())
+        async with lock:
+            if _typed_mobile_identity(connection) is not None:
+                if (not await self._transport.revalidate_mobile_connection(connection)
+                        or not _mobile_mutation_allowed(connection, "process.terminate")):
+                    return WebUIRequestResult(status=403, message="scope_denied", outcome="not_applied")
+            elif connection not in self._webui_connections:
+                return WebUIRequestResult(status=403, message="access_denied", outcome="not_applied")
+            if (denial := self._process_chat_denial(connection, chat_id)) is not None:
+                return WebUIRequestResult(status=403, message=denial, outcome="not_applied")
+            terminate = self.gateway.terminate_session_process
+            if terminate is None:
+                return WebUIRequestResult(status=503, message="process_control_unavailable", outcome="not_applied")
+            try:
+                # Bound the request, using the same ownership check as the read routes.
+                snapshot = await asyncio.wait_for(terminate(webui_session_key(chat_id), process_id), timeout=30.0)
+            except TimeoutError:
+                return WebUIRequestResult(status=504, message="timeout", outcome="uncertain")
+            if snapshot is None:
+                return WebUIRequestResult(status=404, message="process_not_found", outcome="not_applied")
+            return WebUIRequestResult(result={"process": process_payload(snapshot)}, outcome="applied")
+
     async def execute_webui_request(
         self,
         connection: ServerConnection,
@@ -2886,6 +2954,8 @@ class WebUICommandRouter:
         source_binding: dict[str, object] | None = None,
         source_binding_captured: bool = False,
     ) -> WebUIRequestResult:
+        if action == "process.terminate":
+            return await self._terminate_session_process(connection, payload)
         if action == "delegation.child.control":
             return await self._control_delegated_child(connection, payload)
         if action == "run.approve":

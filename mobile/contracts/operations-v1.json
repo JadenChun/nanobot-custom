@@ -944,6 +944,26 @@
       }
     },
     {
+      "id": "process.terminate",
+      "inventory_row": "chat.processes.terminate",
+      "category": "chat",
+      "kind": "mutation",
+      "method": null,
+      "path": null,
+      "action": "process.terminate",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 1024,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "sessions.artifacts",
       "inventory_row": "chat.session_artifacts.read",
       "category": "chat",
@@ -1093,6 +1113,46 @@
       "action": null,
       "ws_type": null,
       "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 4194304,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "sessions.process_output",
+      "inventory_row": "chat.processes.output",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/processes/{process_id}/output",
+      "action": null,
+      "ws_type": null,
+      "scope": "chat.read",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 524288,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "sessions.processes",
+      "inventory_row": "chat.processes.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/processes",
+      "action": null,
+      "ws_type": null,
+      "scope": "chat.read",
       "enabled": true,
       "planned_task": null,
       "replay": "none",

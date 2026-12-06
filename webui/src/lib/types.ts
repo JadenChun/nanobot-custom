@@ -625,6 +625,31 @@ export interface GoalStateWsPayload {
   recap?: string;
 }
 
+export type SessionProcessState = "running" | "exited" | "timed_out" | "terminated" | "unknown";
+
+export interface SessionProcess {
+  process_id: string;
+  session_key: string;
+  command: string;
+  summary: string | null;
+  cwd: string;
+  state: SessionProcessState;
+  started_at_ms: number;
+  ended_at_ms: number | null;
+  exit_code: number | null;
+  notify_on_exit: boolean;
+  continuation_state: "waiting" | "ready" | "dispatching" | "done" | "cancelled" | "unknown" | null;
+  continuation_reason: string | null;
+  has_output: boolean;
+}
+
+export interface SessionProcessOutput {
+  process_id: string;
+  output: string;
+  truncated: boolean;
+  state: SessionProcessState;
+}
+
 export interface ToolProgressEvent {
   version?: number;
   /** `progress` frames are live-only updates for a running tool call. */
@@ -2168,6 +2193,11 @@ export type InboundEvent =
       event: "goal_state";
       chat_id: string;
       goal_state: GoalStateWsPayload;
+    }
+  | {
+      event: "process_state";
+      chat_id: string;
+      process: SessionProcess;
     }
   | {
       event: "session_updated";

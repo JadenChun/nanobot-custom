@@ -837,6 +837,7 @@ class AgentLoop:
         ] | None = None,
         media_root: Path | None = None,
         config_path: Path | None = None,
+        exec_session_manager: ExecSessionManager | None = None,
     ):
         from kohaku.config.paths import get_default_sessions_root
 
@@ -978,7 +979,9 @@ class AgentLoop:
         # duplicating cleanup in each consumer.
         self.sessions.set_delete_observer(self._file_state_store.discard)
         self.tools = tool_registry if tool_registry is not None else ToolRegistry()
-        self._exec_session_manager = ExecSessionManager()
+        self._exec_session_manager = exec_session_manager or ExecSessionManager(
+            background_timeout=_tc.exec.background_timeout,
+        )
         self.media_root = (
             Path(media_root).expanduser().resolve(strict=False)
             if media_root is not None else None

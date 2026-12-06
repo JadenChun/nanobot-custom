@@ -11,19 +11,26 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Protocol
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
-from kohaku.agent.automation_turns import AutomationTurnError
-from kohaku.agent.tools.context import RequestContext
-from kohaku.agent.tools.exec_session import ExecCompletion
-from kohaku.bus.events import InboundMessage, OutboundMessage
-from kohaku.security.desktop_permissions import (
-    WorkspaceFullAccessReference,
-    attach_full_permission_to_message,
+from kohaku.agent.automation_turns import (
+    AutomationTurnError,
+    LocalTriggerAssistant,
+    submit_process_completion_turn,
 )
+from kohaku.agent.tools.context import RequestContext
+from kohaku.agent.tools.exec_session import (
+    ContinuationState,
+    ExecCompletion,
+    ProcessObserver,
+    ProcessSnapshot,
+    ProcessState,
+    notify_process_observer,
+)
+from kohaku.security.desktop_permissions import WorkspaceFullAccessReference
 from kohaku.security.workspace_access import WorkspaceAccessMode, build_workspace_scope
 from kohaku.session.manager import SessionManager
 from kohaku.session.source_store import SourceOriginMismatchError, SourceState
@@ -34,30 +41,32 @@ _INSPECTION_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
 )
 
 
-class ProcessAssistant(Protocol):
+class ProcessAssistant(LocalTriggerAssistant, Protocol):
     sessions: SessionManager
-
-    async def submit_local_trigger_turn(self, msg: InboundMessage) -> OutboundMessage | None: ...
 
 
 class ProcessRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
-    state: Literal["waiting", "ready", "dispatching", "done", "cancelled", "unknown"] = "waiting"
+    state: ContinuationState = "waiting"
     started_at_ms: int
+    ended_at_ms: int | None = None
     session_key: str
     channel: str
     chat_id: str
     instruction: str = Field(max_length=64000)
     instruction_ref: str | None = None
     command: str = Field(max_length=16000)
+    summary: str | None = None
     cwd: str
     project_path: str
     access_mode: WorkspaceAccessMode
     reply_metadata: dict[str, Any] = Field(default_factory=dict)
     output: str = ""
+    output_truncated: bool = False
     exit_code: int | None = None
     timed_out: bool = False
+    terminated: bool = False
     reason: str | None = None
     source_state: SourceState | None = None
     _stored_json: str | None = PrivateAttr(default=None)
@@ -74,6 +83,29 @@ class ProcessRecord(BaseModel):
         if self._stored_json is None:
             raise ValueError("process transition requires its original stored bytes")
         return self._stored_json
+
+    def snapshot(self) -> ProcessSnapshot:
+        state: ProcessState
+        if self.state == "waiting":
+            state = "running"
+        elif self.terminated or self.reason in {
+            "terminated", "owner_cancelled", "runtime_shutdown", "user_terminated", "initial_turn_interrupted",
+        }:
+            state = "terminated"
+        elif self.timed_out:
+            state = "timed_out"
+        elif (self.ended_at_ms is not None or self.exit_code is not None
+              or self.state in ("ready", "dispatching", "done")):
+            state = "exited"
+        else:
+            state = "unknown"
+        return ProcessSnapshot(
+            process_id=self.id, session_key=self.session_key, channel=self.channel, chat_id=self.chat_id,
+            command=self.command, summary=self.summary, cwd=self.cwd, state=state,
+            started_at_ms=self.started_at_ms, ended_at_ms=self.ended_at_ms, exit_code=self.exit_code,
+            notify_on_exit=True, continuation_state=self.state, continuation_reason=self.reason,
+            has_output=bool(self.output),
+        )
 
 
 class _PersistenceLane:
@@ -150,10 +182,13 @@ class ProcessCompletionRuntime:
     retained for inspection and never treated as permission to replay effects.
     """
 
-    def __init__(self, root: Path, assistant: ProcessAssistant):
+    def __init__(
+        self, root: Path, assistant: ProcessAssistant, *, observer: ProcessObserver | None = None,
+    ):
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = root / "processes.sqlite3"
         self.assistant = assistant
+        self._observer = observer
         self._started = False
         self._closed = False
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -185,6 +220,20 @@ class ProcessCompletionRuntime:
     def records(self) -> list[ProcessRecord]:
         rows = self._read(lambda db: db.execute("SELECT data FROM processes").fetchall())
         return [self._parse_record(row[0]) for row in rows]
+
+    def list_for_session(self, session_key: str, *, limit: int = 50) -> list[ProcessRecord]:
+        def select(db: sqlite3.Connection) -> list[tuple[str]]:
+            return db.execute(
+                """SELECT data FROM processes
+                   WHERE json_extract(data, '$.session_key') = ?
+                   ORDER BY json_extract(data, '$.started_at_ms') DESC, id DESC LIMIT ?""",
+                (session_key, max(0, limit)),
+            ).fetchall()
+
+        return [self._parse_record(raw) for (raw,) in self._read(select)]
+
+    async def alist_for_session(self, session_key: str, *, limit: int = 50) -> list[ProcessRecord]:
+        return await asyncio.to_thread(self.list_for_session, session_key, limit=limit)
 
     @staticmethod
     def _parse_record(raw: str) -> ProcessRecord:
@@ -226,11 +275,16 @@ class ProcessCompletionRuntime:
 
         self._lane.run(operation)
 
-    def _transition(self, record: ProcessRecord, state: Literal["waiting", "ready", "dispatching", "done", "cancelled", "unknown"], **updates: object) -> None:
+    def _transition(self, record: ProcessRecord, state: ContinuationState, **updates: object) -> None:
         replacement = ProcessRecord.model_validate({**record.model_dump(), **updates, "state": state})
         self._save(replacement, expected=record.original_json)
+        if self._observer is not None:
+            notify_process_observer(self._observer, replacement.snapshot())
 
-    def started(self, session_id: str, command: str, cwd: str, origin: RequestContext) -> None:
+    def started(
+        self, session_id: str, command: str, cwd: str, origin: RequestContext, *,
+        summary: str | None = None, started_at_ms: int | None = None,
+    ) -> None:
         if self._closed or not self._started or not origin.session_key or origin.workspace_scope is None:
             raise ValueError("background completion requires a running gateway and a captured workspace scope")
         if not origin.persistent_session:
@@ -247,7 +301,8 @@ class ProcessCompletionRuntime:
         if live_controls is True or live_controls == "approval":
             reply_metadata["live_turn_controls"] = live_controls
         record = ProcessRecord(
-            id=session_id, started_at_ms=int(time.time() * 1000), session_key=origin.session_key,
+            id=session_id, started_at_ms=started_at_ms if started_at_ms is not None else int(time.time() * 1000),
+            session_key=origin.session_key, summary=summary,
             channel=origin.channel, chat_id=origin.chat_id, command=command, cwd=cwd,
             project_path=str(scope.project_path), access_mode=scope.access_mode,
             instruction=origin.original_user_text or "", instruction_ref=origin.turn_id,
@@ -255,24 +310,39 @@ class ProcessCompletionRuntime:
             source_state=origin.source_state,
         )
         self._save(record, expected=None)
+        # The manager publishes the start after a successful spawn.
+        if started_at_ms is None and self._observer is not None:
+            notify_process_observer(self._observer, record.snapshot())
 
-    def inline_completed(self, session_id: str) -> None:
+    @staticmethod
+    def _completion_fields(result: ExecCompletion) -> dict[str, object]:
+        return {
+            "output": result.output,
+            "output_truncated": result.output_truncated,
+            "exit_code": result.exit_code,
+            "ended_at_ms": result.ended_at_ms if result.ended_at_ms is not None else int(time.time() * 1000),
+            "timed_out": result.timed_out,
+            "terminated": result.terminated,
+        }
+
+    def inline_completed(self, session_id: str, result: ExecCompletion | None = None) -> None:
         record = self.get(session_id)
-        self._transition(record, "done", reason="returned_to_foreground")
+        self._transition(record, "done", reason="returned_to_foreground",
+                         **(self._completion_fields(result) if result is not None else {}))
 
     def finished(self, session_id: str, result: ExecCompletion) -> None:
         record = self.get(session_id)
         if record.state != "waiting":
             return  # One event per process; duplicates never enqueue a turn.
-        self._transition(record, "unknown" if self._closed else "ready", output=result.output,
-                         exit_code=result.exit_code, timed_out=result.timed_out)
+        self._transition(record, "unknown" if self._closed else "ready", **self._completion_fields(result))
         if not self._closed:
             self._schedule(session_id)
 
-    def cancelled(self, session_id: str, reason: str) -> None:
+    def cancelled(self, session_id: str, reason: str, result: ExecCompletion | None = None) -> None:
         record = self.get(session_id)
         if record.state == "waiting":
-            self._transition(record, "cancelled", reason=reason)
+            self._transition(record, "cancelled", reason=reason,
+                             **(self._completion_fields(result) if result is not None else {}))
 
     def result(self, session_id: str, owner_session_key: str | None, *,
                source_state: SourceState | None = None) -> ExecCompletion | None:
@@ -374,9 +444,9 @@ class ProcessCompletionRuntime:
                 "delivery_id": f"process:{identity}", "persist_content": f"Background process {identity} completed.",
             }}
             details = record.model_dump(exclude={"state", "session_key", "channel", "chat_id", "reply_metadata", "source_state"})
-            message = InboundMessage(
-                channel=record.channel, chat_id=record.chat_id, sender_id="system:process",
-                session_key_override=record.session_key, metadata=metadata, input_role="system",
+            await submit_process_completion_turn(
+                self.assistant, channel=record.channel, chat_id=record.chat_id,
+                session_key=record.session_key, metadata=metadata, full_reference=full_reference,
                 workspace_scope=build_workspace_scope(
                     record.project_path,
                     effective_access_mode,
@@ -387,9 +457,6 @@ class ProcessCompletionRuntime:
                          "using the retained project and process directory. The conversation may now be on "
                          "another project. Inspect this result; do not rerun the completed command.\n" + json.dumps(details)),
             )
-            if full_reference is not None:
-                attach_full_permission_to_message(message, full_reference)
-            await self.assistant.submit_local_trigger_turn(message)
             await asyncio.to_thread(
                 self._transition,
                 await asyncio.to_thread(self.get, identity),

@@ -418,6 +418,35 @@ async def test_edge_allowlisted_chat_api_proxy(edge_setup) -> None:
 
 
 @pytest.mark.asyncio
+async def test_edge_forwards_process_reads_only_with_chat_read(edge_setup) -> None:
+    owner, edge, _ = edge_setup
+    reader = owner.tokens.issue_device(
+        "process-reader", ("chat.read",), device_fingerprint="b" * 64,
+        device_generation=1, origin=ORIGIN,
+    )
+    denied_reader = owner.tokens.issue_device(
+        "process-nonreader", ("chat.write", "owner"), device_fingerprint="c" * 64,
+        device_generation=1, origin=ORIGIN,
+    )
+    for raw_path in (
+        "/api/sessions/websocket%3Achat-1/processes",
+        "/api/sessions/websocket%3Achat-1/processes/aaaaaaaaaaaa/output?max_chars=4",
+    ):
+        path = "/mobile/v1/api?path=" + quote(raw_path, safe="")
+        response = await edge.handle(None, request(path, reader.access_token))
+        assert response is not None and response.status_code == 200
+        assert body(response)["path"] == raw_path
+        response = await edge.handle(None, request(path, denied_reader.access_token))
+        assert response is not None and response.status_code == 403
+
+    invalid = "/mobile/v1/api?path=" + quote(
+        "/api/sessions/websocket%3Achat-1/processes/aaaaaaaaaaaa/output?unexpected=1", safe="",
+    )
+    response = await edge.handle(None, request(invalid, reader.access_token))
+    assert response is not None and response.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_edge_scope_denial_and_ws_frame_epoch(edge_setup) -> None:
     owner, edge, _pair = edge_setup
     limited = owner.tokens.issue_device(

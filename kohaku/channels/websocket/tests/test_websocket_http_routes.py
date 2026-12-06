@@ -3,18 +3,25 @@
 import asyncio
 import json
 import socket
+import sqlite3
 import time
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import quote
 
 import httpx
 import pytest
 from websockets.datastructures import Headers
+from websockets.http11 import Request as WsRequest
 
+from kohaku.agent.tools.context import RequestContext, request_context
+from kohaku.agent.tools.exec_session import ExecSessionManager
+from kohaku.agent.tools.shell import ExecTool
 from kohaku.bus.events import OutboundMessage
+from kohaku.bus.queue import MessageBus
 from kohaku.channels.base import BaseChannel
 from kohaku.channels.websocket.runtime import WebSocketChannel, WebSocketConfig
 from kohaku.config.loader import load_config, save_config
@@ -22,12 +29,15 @@ from kohaku.config.schema import Config, ModelPresetConfig
 from kohaku.cron.service import CRON_DEFINITION_ONLY_DIAGNOSTIC, CronService
 from kohaku.cron.types import CronJob, CronPayload, CronSchedule
 from kohaku.optional_features import InstallResult
+from kohaku.process_completion import ProcessCompletionRuntime, ProcessRecord
 from kohaku.security.workspace_access import WORKSPACE_SCOPE_METADATA_KEY
 from kohaku.session.keys import UNIFIED_SESSION_KEY
 from kohaku.session.manager import Session, SessionManager
 from kohaku.session.session_handles import SessionHandleResolver
 from kohaku.triggers.local_store import LocalTriggerStore
 from kohaku.webui.gateway_services import GatewayServices, build_gateway_services
+from kohaku.webui.session_processes import SessionProcesses
+from tests.tools.test_exec_session_tools import _session_id, _waiting_shell_command
 
 from .ws_test_client import InProcessHttpChannel
 from .ws_test_client import http_get as _http_get
@@ -167,6 +177,88 @@ def _seed_session(workspace: Path, key: str = "websocket:test") -> SessionManage
     s.add_message("assistant", "hello back")
     sm.save(s)
     return sm
+
+
+@pytest.mark.asyncio
+async def test_session_process_reads_reconcile_retained_and_live_output(tmp_path):
+    key = "websocket:process-chat"
+    sessions = _seed_session(tmp_path, key)
+    journal = ProcessCompletionRuntime(tmp_path / "runtime", SimpleNamespace(sessions=sessions))
+    manager = ExecSessionManager()
+    processes = SessionProcesses(manager)
+    processes.completions = journal
+    gateway = build_gateway_services(
+        config=WebSocketConfig(), bus=MessageBus(), session_manager=sessions,
+        workspace_path=tmp_path, default_restrict_to_workspace=False,
+        runtime_model_name=None, runtime_surface="browser", runtime_capabilities_overrides=None,
+        list_session_processes=processes.list, read_session_process_output=processes.output,
+    )
+    token = gateway.tokens.issue_api_token(300)
+    root = f"/api/sessions/{quote(key, safe='')}/processes"
+
+    async def get(path, *, authorized=True):
+        headers = Headers([("Authorization", f"Bearer {token}")] if authorized else [])
+        return await gateway.http.dispatch(None, WsRequest(path, headers))
+
+    try:
+        tool = ExecTool(working_dir=str(tmp_path), session_manager=manager)
+        with request_context(RequestContext("websocket", "process-chat", session_key=key)):
+            result = await tool.execute(command=_waiting_shell_command("abcdefgh"), yield_time_ms=0)
+        live_id = _session_id(result)
+        retained = [
+            ("aaaaaaaaaaaa", "done", "abcdefgh", None, 0),
+            ("bbbbbbbbbbbb", "cancelled", "", "owner_cancelled", None),
+            ("cccccccccccc", "unknown", "", "runtime_interrupted", None),
+            (live_id, "waiting", "", None, None),
+        ]
+        with sqlite3.connect(journal.path) as db:
+            for index, (identity, state, output, reason, exit_code) in enumerate(retained):
+                record = ProcessRecord(
+                    id=identity, started_at_ms=100 - index, channel="websocket", chat_id="process-chat",
+                    session_key=key, command="echo test", cwd=str(tmp_path), project_path=str(tmp_path),
+                    access_mode="restricted", instruction="", state=state, reason=reason,
+                    output=output, exit_code=exit_code,
+                )
+                db.execute("INSERT INTO processes VALUES (?, ?)", (identity, record.model_dump_json(exclude={"summary"})))
+        assert (await get(root, authorized=False)).status_code == 401
+        first = await get(root)
+        assert first.status_code == 200
+        listing = json.loads(first.body)
+        assert set(listing) == {"processes"}
+        rows = listing["processes"]
+        assert [row["process_id"] for row in rows] == [live_id, "aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc"]
+        assert [(row["state"], row["continuation_state"]) for row in rows] == [
+            ("running", None), ("exited", "done"), ("terminated", "cancelled"), ("unknown", "unknown"),
+        ]
+        fields = {
+            "process_id", "session_key", "command", "summary", "cwd", "state", "started_at_ms",
+            "ended_at_ms", "exit_code", "notify_on_exit", "continuation_state", "continuation_reason", "has_output",
+        }
+        assert all(set(row) == fields and row["summary"] is None for row in rows)
+        tail_route = f"{root}/aaaaaaaaaaaa/output?max_chars=4"
+        assert (await get(tail_route, authorized=False)).status_code == 401
+        assert json.loads((await get(tail_route)).body) == {
+            "process_id": "aaaaaaaaaaaa", "state": "exited", "output": "efgh", "truncated": True,
+        }
+        assert (await get(tail_route.replace("process-chat", "other-chat"))).status_code == 404
+        assert (await get(tail_route.replace("aaaaaaaaaaaa", "dddddddddddd"))).status_code == 404
+        assert (await get(tail_route.replace("aaaaaaaaaaaa", "invalid"))).status_code == 404
+        assert (await get(f"{root}/{live_id}/terminate")).status_code == 404
+        live_route = f"{root}/{live_id}/output?max_chars=4"
+        async with asyncio.timeout(5):
+            while not json.loads((await get(live_route)).body)["output"]:
+                await asyncio.sleep(0.01)
+        assert json.loads((await get(live_route)).body) == {
+            "process_id": live_id, "state": "running", "output": "fgh\n", "truncated": True,
+        }
+        poll = await manager.write(
+            session_id=live_id, chars=None, close_stdin=False, terminate=False, yield_time_ms=0,
+            max_output_chars=1000, owner_session_key=key,
+        )
+        assert poll.output == "abcdefgh\n"
+    finally:
+        await manager.close_all()
+        await journal.aclose()
 
 
 def _seed_many(workspace: Path, keys: list[str]) -> SessionManager:

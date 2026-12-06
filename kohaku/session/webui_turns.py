@@ -19,17 +19,20 @@ from kohaku.bus.outbound_events import (
     GoalStateSyncEvent,
     GoalStatusEvent,
     MessageAdmittedEvent,
+    ProcessStateEvent,
     RuntimeModelUpdatedEvent,
     SessionUpdatedEvent,
     TurnEndEvent,
     TurnModelUpdatedEvent,
     UserInputEvent,
     outbound_message_for_event,
+    process_payload,
 )
 from kohaku.bus.queue import MessageBus
 from kohaku.bus.runtime_events import (
     GoalStateChanged,
     InjectionCommitted,
+    ProcessStateChanged,
     RuntimeEventContext,
     RuntimeModelChanged,
     SessionTurnStarted,
@@ -817,6 +820,7 @@ class WebuiTurnCoordinator:
                 self._handle_goal_state_changed,
                 GoalStateChanged,
             ),
+            self.bus.subscribe(self._handle_process_state_changed, ProcessStateChanged),
             self.bus.subscribe(
                 self._handle_runtime_model_changed,
                 RuntimeModelChanged,
@@ -1100,6 +1104,18 @@ class WebuiTurnCoordinator:
                     model_preset=event.model_preset,
                 ),
             )
+        )
+
+    async def _handle_process_state_changed(self, event: ProcessStateChanged) -> None:
+        ctx = event.context
+        if (not self._is_websocket_event(ctx) or not ctx.chat_id
+                or ctx.session_key != f"websocket:{ctx.chat_id}"
+                or event.process.session_key != ctx.session_key):
+            return
+        await self.bus.publish_event(
+            ProcessStateEvent(process_payload(event.process)),
+            channel="websocket",
+            chat_id=ctx.chat_id,
         )
 
     async def handle_turn_end(

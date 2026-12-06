@@ -4,10 +4,13 @@ import asyncio
 import json
 import re
 import sqlite3
+import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from kohaku.agent.tools import exec_session
 from kohaku.agent.tools.context import RequestContext, request_context
 from kohaku.agent.tools.exec_session import ExecCompletion, ExecSessionManager
 from kohaku.agent.tools.shell import ExecTool
@@ -36,7 +39,7 @@ class Assistant:
         return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id, content="continued")
 
 
-def setup(tmp_path):
+def setup(tmp_path, *, observer=None, idle_timeout=1800):
     project = tmp_path / "project-a"
     project.mkdir()
     assistant = Assistant(tmp_path / "agent")
@@ -44,9 +47,9 @@ def setup(tmp_path):
     session = assistant.sessions.get_cached("telegram:42")
     snapshot = source.upgrade_source_session(session.key, expected_revision=session.revision,
         expected_generation=session.generation, expected_incarnation=session.incarnation)
-    runtime = ProcessCompletionRuntime(tmp_path / "runtime", assistant)
+    runtime = ProcessCompletionRuntime(tmp_path / "runtime", assistant, observer=observer)
     runtime.start()
-    manager = ExecSessionManager()
+    manager = ExecSessionManager(observer=observer, idle_timeout=idle_timeout)
     manager.install_completion_sink(runtime)
     tool = ExecTool(working_dir=str(project), timeout=3, session_manager=manager)
     origin = RequestContext(channel="telegram", chat_id="42", session_key="telegram:42",
@@ -148,6 +151,58 @@ async def test_cancelled_process_does_not_wake_another_turn(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_monitored_shell_survives_idle_and_foreground_deadlines_and_can_be_stopped(tmp_path, monkeypatch):
+    observed = []
+    clock = SimpleNamespace(offset=0)
+    monkeypatch.setattr(exec_session, "time", SimpleNamespace(
+        monotonic=lambda: time.monotonic() + clock.offset, time=time.time,
+    ))
+    observer = SimpleNamespace(notify=observed.append)
+    project, assistant, runtime, manager, tool, origin = setup(
+        tmp_path, observer=observer, idle_timeout=30,
+    )
+    command = _python_command(
+        "from pathlib import Path; import time\n"
+        "while not Path('release').exists(): time.sleep(.01)\n"
+        "print('finished')"
+    )
+    try:
+        with request_context(origin):
+            first = await tool.execute(command=command, notify_on_exit=True, yield_time_ms=0, summary="Wait for release")
+            second = await tool.execute(command=command, notify_on_exit=True, yield_time_ms=0)
+        first_id, second_id = (re.search(r"session_id: ([a-f0-9]+)", result).group(1) for result in (first, second))
+        clock.offset = 601
+        active = await manager.list(owner_session_key=origin.session_key)
+        assert len(active) == 2
+        assert all(shell.remaining_s > 0 for shell in active)
+        stopped = await manager.terminate_owned(origin.session_key, first_id)
+        assert (stopped.state, stopped.continuation_state, stopped.continuation_reason) == (
+            "terminated", "cancelled", "user_terminated",
+        )
+        assert [(item.process_id, item.state) for item in await manager.list_snapshots(origin.session_key)] == [
+            (second_id, "running"),
+        ]
+        (project / "release").touch()
+        await settled(runtime, second_id, "done")
+        assert len(assistant.messages) == 1
+        rows = await runtime.alist_for_session(origin.session_key)
+        assert {row.id: (row.summary, row.state) for row in rows} == {
+            first_id: ("Wait for release", "cancelled"), second_id: (None, "done"),
+        }
+        assert await runtime.alist_for_session("telegram:another") == []
+        assert [(row.state, row.continuation_state) for row in observed if row.process_id == first_id] == [
+            ("running", "waiting"), ("terminated", "waiting"), ("terminated", "cancelled"),
+        ]
+        assert [(row.state, row.continuation_state) for row in observed if row.process_id == second_id] == [
+            ("running", "waiting"), ("exited", "waiting"), ("exited", "ready"),
+            ("exited", "dispatching"), ("exited", "done"),
+        ]
+    finally:
+        await manager.close_all()
+        await runtime.aclose()
+
+
+@pytest.mark.asyncio
 async def test_inline_completion_has_no_second_model_turn_and_temporary_work_is_rejected(tmp_path):
     _project, assistant, runtime, manager, tool, origin = setup(tmp_path)
     try:
@@ -190,6 +245,7 @@ async def test_old_json_without_origin_is_inspectable_and_not_replayed(tmp_path,
     with sqlite3.connect(runtime.path) as db:
         data = json.loads(db.execute("SELECT data FROM processes WHERE id='old'").fetchone()[0])
         data.pop("source_state", None)
+        data.pop("summary", None)
         data["state"] = state
         # The bytes deliberately differ from Pydantic's default serialization.
         db.execute("UPDATE processes SET data=? WHERE id='old'", (json.dumps(data, indent=2),))
@@ -197,6 +253,7 @@ async def test_old_json_without_origin_is_inspectable_and_not_replayed(tmp_path,
     try:
         reopened.start()
         await settled(reopened, "old", "unknown" if state == "waiting" else "cancelled")
+        assert (await reopened.alist_for_session(origin.session_key))[0].summary is None
         assert reopened.result("old", origin.session_key, source_state=origin.source_state) is None
         assert not assistant.messages
     finally:

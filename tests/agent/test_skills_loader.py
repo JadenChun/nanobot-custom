@@ -381,6 +381,18 @@ def test_bundled_update_setup_description_is_valid_yaml(tmp_path: Path) -> None:
     assert "Triggers:" in metadata["description"]
 
 
+def test_bundled_cron_skill_describes_background_work(tmp_path: Path) -> None:
+    skill = SkillsLoader(tmp_path).load_skill("cron")
+
+    assert skill is not None
+    assert "`cron` tool for time-based reminders and tasks" in skill
+    assert "`exec` with `yield_time_ms`" in skill
+    assert "`notify_on_exit`" in skill
+    assert "external script or service" in skill
+    assert "`kohaku trigger <id>`" in skill
+    assert "HEARTBEAT.md" not in skill
+
+
 def test_bundled_skills_use_agent_owned_paths(tmp_path: Path) -> None:
     loader = SkillsLoader(tmp_path)
     memory = loader.load_skill("memory")

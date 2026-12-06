@@ -260,10 +260,15 @@ class ContextBuilder:
             ),
             PromptSection(
                 "scheduling_guidance", "static",
-                "For reminders or scheduled tasks, load and use `cron` (follow the `cron` "
-                "skill). For periodic silent checks that notify only on actionable changes, "
-                "update `HEARTBEAT.md`. Do not just write reminders to `MEMORY.md`.",
+                "Follow the `cron` skill for reminders or recurring tasks with scheduled delivery.",
                 requires_all_tools=frozenset({"cron"}),
+                priority=50,
+            ),
+            PromptSection(
+                "background_exec_guidance", "static",
+                "Use `exec` with `yield_time_ms` for background work. "
+                "If process continuations are enabled, set `notify_on_exit` to resume this session.",
+                requires_all_tools=frozenset({"exec"}),
                 priority=50,
             ),
             PromptSection(

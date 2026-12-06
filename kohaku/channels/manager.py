@@ -48,6 +48,7 @@ from kohaku.utils.restart import (
 if TYPE_CHECKING:
     from kohaku.agent.run_control import RunStopTarget
     from kohaku.agent.stop_target import StopTargetReader
+    from kohaku.agent.tools.exec_session import ProcessOutputSnapshot, ProcessSnapshot
     from kohaku.agent.turn import ApprovalDecision
     from kohaku.bus.outbound_events import RunState
     from kohaku.cron.service import CronService
@@ -157,6 +158,9 @@ class ChannelManager:
         webui_run_stop_target: Callable[[RunStopTarget], Awaitable[bool]] | None = None,
         webui_run_steer_target: Callable[[RunStopTarget, str], Awaitable[bool]] | None = None,
         webui_resolve_run_approval: Callable[[str, ApprovalDecision], bool] | None = None,
+        webui_list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
+        webui_read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
+        webui_terminate_session_process: Callable[[str, str], Awaitable[ProcessSnapshot | None]] | None = None,
         config_path: Path | None = None,
     ):
         if config_path is None:
@@ -186,6 +190,9 @@ class ChannelManager:
         self._webui_run_stop_target = webui_run_stop_target
         self._webui_run_steer_target = webui_run_steer_target
         self._webui_resolve_run_approval = webui_resolve_run_approval
+        self._webui_list_session_processes = webui_list_session_processes
+        self._webui_read_session_process_output = webui_read_session_process_output
+        self._webui_terminate_session_process = webui_terminate_session_process
         self.channels: dict[str, BaseChannel] = {}
         self._channel_owners: dict[str, str] = {}
         self._channel_runtime_specs: dict[str, tuple[str, str]] = {}
@@ -251,6 +258,9 @@ class ChannelManager:
                 run_stop_target=self._webui_run_stop_target,
                 run_steer_target=self._webui_run_steer_target,
                 resolve_run_approval=self._webui_resolve_run_approval,
+                list_session_processes=self._webui_list_session_processes,
+                read_session_process_output=self._webui_read_session_process_output,
+                terminate_session_process=self._webui_terminate_session_process,
                 child_control=self._webui_child_control,
                 static_dist_path=static_path,
                 workspace_path=workspace,

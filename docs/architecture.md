@@ -169,6 +169,29 @@ Useful docs:
 - [`../webui/README.md`](../webui/README.md) for frontend source development;
 - [`websocket.md`](./websocket.md) for protocol details.
 
+## Managed Process Control Plane
+
+The Managed Process Control Plane owns shell processes that the agent starts with `exec`.
+The `yield_time_ms` argument limits the initial wait. A command that is still running keeps
+its session ownership and runs in the background until it exits, times out, or is stopped.
+
+`ExecSessionManager` owns live shell state and the output tail. If the caller sets
+`notify_on_exit` to `true`, the enabled `ProcessCompletionRuntime` records completion
+and submits a continuation to the owning session. Set `gateway.processContinuations`
+to `true` in `config.json` to enable exit continuations. This setting defaults to `false`.
+
+The gateway publishes process changes through `MessageBus`. Desktop and Mobile clients
+receive `process_state` over WebSocket. They read session snapshots through
+`GET /api/sessions/{key}/processes` and request output tails through
+`GET /api/sessions/{key}/processes/{process_id}/output`. The WebSocket action
+`process.terminate` stops a process in the attached chat. See the [process protocol](./websocket.md#session-process-http-api).
+
+Use `cron` for time-based work on supported scheduled-delivery channels. Use
+`kohaku trigger <id>` to submit an external event to a chat when local triggers
+are enabled. The gateway retains `gateway.heartbeat.enabled` for config compatibility.
+Migration preflight requires an explicit `false` value to pass the background dormancy
+check. See [Automations](./automations.md).
+
 ## Tools
 
 Built-in tools are composed by the explicit foreground factories in

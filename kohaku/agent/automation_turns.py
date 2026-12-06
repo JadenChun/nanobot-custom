@@ -5,13 +5,39 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable, Iterable
+from typing import Any, Protocol
 
 from kohaku.bus.events import InboundMessage, OutboundMessage
-from kohaku.security.desktop_permissions import copy_full_permission_message_reference
+from kohaku.security.desktop_permissions import (
+    WorkspaceFullAccessReference,
+    attach_full_permission_to_message,
+    copy_full_permission_message_reference,
+)
+from kohaku.security.workspace_access import WorkspaceScope
+from kohaku.session.source_store import SourceState
 
 
 class AutomationTurnError(RuntimeError):
     """Raised when an automation turn reaches the agent and finishes with an error."""
+
+
+class LocalTriggerAssistant(Protocol):
+    async def submit_local_trigger_turn(self, msg: InboundMessage) -> OutboundMessage | None: ...
+
+
+async def submit_process_completion_turn(
+    assistant: LocalTriggerAssistant, *, channel: str, chat_id: str, session_key: str,
+    content: str, metadata: dict[str, Any], workspace_scope: WorkspaceScope,
+    source_state: SourceState, full_reference: WorkspaceFullAccessReference | None,
+) -> None:
+    message = InboundMessage(
+        channel=channel, chat_id=chat_id, sender_id="system:process",
+        session_key_override=session_key, metadata=metadata, input_role="system",
+        workspace_scope=workspace_scope, source_state=source_state, content=content,
+    )
+    if full_reference is not None:
+        attach_full_permission_to_message(message, full_reference)
+    await assistant.submit_local_trigger_turn(message)
 
 
 async def publish_next_deferred_turn(

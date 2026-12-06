@@ -57,6 +57,8 @@ _MOBILE_API_ROUTES: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"^/api/sessions/[^/]+/artifacts$"), frozenset({"limit", "cursor", "kind"})),
     (re.compile(r"^/api/generated-assets$"), frozenset({"limit", "cursor"})),
     (re.compile(r"^/api/sessions/[^/]+/automations$"), frozenset()),
+    (re.compile(r"^/api/sessions/[^/]+/processes$"), frozenset()),
+    (re.compile(r"^/api/sessions/[^/]+/processes/[^/]+/output$"), frozenset({"max_chars"})),
     (re.compile(r"^/api/webui/sidebar-state$"), frozenset()),
 )
 _LOCAL_ROUTES = {
