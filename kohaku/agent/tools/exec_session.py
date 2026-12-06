@@ -8,7 +8,7 @@ import time
 import uuid
 from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -48,6 +48,50 @@ MAX_WAIT_FOR_MS = 600_000
 DEFAULT_MAX_OUTPUT_CHARS = 10_000
 MAX_OUTPUT_CHARS = 50_000
 OUTPUT_DRAIN_GRACE_S = 0.1
+DEFAULT_BACKGROUND_TIMEOUT = 4 * 60 * 60
+DEFAULT_PROCESS_OUTPUT_CHARS = 16_000
+
+ProcessState = Literal["running", "exited", "timed_out", "terminated", "unknown"]
+ContinuationState = Literal["waiting", "ready", "dispatching", "done", "cancelled", "unknown"]
+
+
+@dataclass(frozen=True)
+class ProcessSnapshot:
+    process_id: str
+    session_key: str
+    channel: str
+    chat_id: str
+    command: str
+    summary: str | None
+    cwd: str
+    state: ProcessState
+    started_at_ms: int
+    ended_at_ms: int | None
+    exit_code: int | None
+    notify_on_exit: bool
+    continuation_state: ContinuationState | None
+    continuation_reason: str | None
+    has_output: bool
+
+
+@dataclass(frozen=True)
+class ProcessOutputSnapshot:
+    process_id: str
+    output: str
+    truncated: bool
+    state: ProcessState
+
+
+class ProcessObserver(Protocol):
+    def notify(self, snapshot: ProcessSnapshot) -> None: ...
+
+
+def notify_process_observer(observer: ProcessObserver | None, snapshot: ProcessSnapshot) -> None:
+    if observer is not None:
+        try:
+            observer.notify(snapshot)
+        except Exception:
+            logger.exception("Could not report state of process {}", snapshot.process_id)
 
 
 @dataclass(frozen=True)
@@ -57,13 +101,16 @@ class ExecCompletion:
     timed_out: bool = False
     terminated: bool = False
     state: Literal["completed", "cancelled", "unknown"] = "completed"
+    ended_at_ms: int | None = None
+    output_truncated: bool = False
 
 
 class ExecCompletionSink(Protocol):
-    def started(self, session_id: str, command: str, cwd: str, origin: RequestContext) -> None: ...
-    def inline_completed(self, session_id: str) -> None: ...
+    def started(self, session_id: str, command: str, cwd: str, origin: RequestContext, *,
+                summary: str | None = None, started_at_ms: int | None = None) -> None: ...
+    def inline_completed(self, session_id: str, result: ExecCompletion | None = None) -> None: ...
     def finished(self, session_id: str, result: ExecCompletion) -> None: ...
-    def cancelled(self, session_id: str, reason: str) -> None: ...
+    def cancelled(self, session_id: str, reason: str, result: ExecCompletion | None = None) -> None: ...
     def result(self, session_id: str, owner_session_key: str | None, *,
                source_state: SourceState | None = None) -> ExecCompletion | None: ...
     async def aresult(self, session_id: str, owner_session_key: str | None, *,
@@ -105,10 +152,17 @@ class _BoundedOutputBuffer:
         self._tail_chars = 0
         self._total_chars = 0
         self._truncated = False
+        self._recent: deque[str] = deque()
+        self._recent_chars = 0
+        self._lifetime_chars = 0
 
     @property
     def has_output(self) -> bool:
         return self._total_chars > 0
+
+    @property
+    def has_retained_output(self) -> bool:
+        return self._recent_chars > 0
 
     @property
     def retained_chars(self) -> int:
@@ -117,6 +171,11 @@ class _BoundedOutputBuffer:
     def append(self, text: str) -> None:
         if not text:
             return
+        self._lifetime_chars += len(text)
+        self._recent.append(text)
+        self._recent_chars = self._trim_tail(
+            self._recent, self._recent_chars + len(text), self.max_chars
+        )
         self._total_chars += len(text)
         if not self._truncated:
             combined = self._content + text
@@ -133,16 +192,25 @@ class _BoundedOutputBuffer:
 
         tail_chars = self.max_chars - len(self._content)
         self._tail.append(text)
-        self._tail_chars += len(text)
-        while self._tail_chars > tail_chars:
-            excess = self._tail_chars - tail_chars
-            first = self._tail[0]
+        self._tail_chars = self._trim_tail(self._tail, self._tail_chars + len(text), tail_chars)
+
+    @staticmethod
+    def _trim_tail(tail: deque[str], chars: int, limit: int) -> int:
+        while chars > limit:
+            excess = chars - limit
+            first = tail[0]
             if len(first) <= excess:
-                self._tail.popleft()
-                self._tail_chars -= len(first)
+                tail.popleft()
+                chars -= len(first)
             else:
-                self._tail[0] = first[excess:]
-                self._tail_chars -= excess
+                tail[0] = first[excess:]
+                chars -= excess
+        return chars
+
+    def peek_tail(self, max_chars: int) -> tuple[str, int]:
+        count = max(0, min(max_chars, self._recent_chars))
+        output = "".join(self._recent)[-count:] if count else ""
+        return output, self._lifetime_chars - count
 
     def drain(self) -> tuple[str, int]:
         output = self._content + "".join(self._tail)
@@ -165,6 +233,11 @@ class _ExecSession:
         cwd: str,
         timeout: int | None,
         owner_session_key: str | None = None,
+        summary: str | None = None,
+        origin: RequestContext | None = None,
+        started_at_ms: int | None = None,
+        notify_on_exit: bool = False,
+        observer: ProcessObserver | None = None,
         process_tree: bool = False,
         resource_policy: ResourceAccessPolicy | None = None,
         allow_folder_grants: bool = False,
@@ -175,8 +248,15 @@ class _ExecSession:
         self.session_id = session_id
         self.process = process
         self.command = command
+        self.summary = summary
         self.cwd = cwd
         self.owner_session_key = owner_session_key
+        channel, _, chat_id = (owner_session_key or "").partition(":")
+        self.channel = origin.channel if origin is not None else channel
+        self.chat_id = origin.chat_id if origin is not None else chat_id
+        self.notify_on_exit = notify_on_exit
+        self.stop_reason: str | None = None
+        self._observer = observer
         self._process_tree = process_tree
         self._resource_policy = resource_policy
         self._allow_folder_grants = allow_folder_grants
@@ -184,12 +264,15 @@ class _ExecSession:
         self._permission_owner = permission_owner
         self._permission_reference = permission_reference
         self.started_at = time.monotonic()
+        self.started_at_ms = started_at_ms if started_at_ms is not None else int(time.time() * 1000)
+        self.ended_at_ms: int | None = None
         # timeout None/0 means no limit; an infinite deadline is never reached.
         self.deadline = time.monotonic() + timeout if timeout else float("inf")
-        self.last_access = time.monotonic()
+        self.last_activity_at = self.started_at
         self._stdout = _BoundedOutputBuffer(MAX_OUTPUT_CHARS)
         self._stderr = _BoundedOutputBuffer(MAX_OUTPUT_CHARS)
         self._lock = asyncio.Lock()
+        self._settlement_lock = asyncio.Lock()
         self._timed_out = False
         self._termination_task: asyncio.Task[None] | None = None
         self._termination_lock = asyncio.Lock()
@@ -208,9 +291,8 @@ class _ExecSession:
         if await self._tree_quiescent():
             self._cancel_deadline()
             return
-        self._timed_out = True
         try:
-            await self.kill()
+            await self.expire()
         except Exception:
             logger.exception(
                 "Exec session {} deadline termination failed; owned process remains",
@@ -255,6 +337,63 @@ class _ExecSession:
             text = chunk.decode("utf-8", errors="replace")
             async with self._lock:
                 buffer.append(text)
+                self.last_activity_at = time.monotonic()
+
+    def snapshot(self) -> ProcessSnapshot:
+        state: ProcessState = "running"
+        if self.ended_at_ms is not None:
+            state = "terminated" if self.stop_reason else "timed_out" if self._timed_out else "exited"
+        return ProcessSnapshot(
+            process_id=self.session_id, session_key=self.owner_session_key or "",
+            channel=self.channel, chat_id=self.chat_id, command=self.command, summary=self.summary,
+            cwd=self.cwd, state=state, started_at_ms=self.started_at_ms, ended_at_ms=self.ended_at_ms,
+            exit_code=self.process.returncode if self.ended_at_ms is not None else None,
+            notify_on_exit=self.notify_on_exit,
+            continuation_state="waiting" if self.notify_on_exit else None,
+            continuation_reason=None,
+            has_output=self._stdout.has_retained_output or self._stderr.has_retained_output,
+        )
+
+    def report_state(self) -> None:
+        if self._observer is not None:
+            notify_process_observer(self._observer, self.snapshot())
+
+    def peek_output(self, max_chars: int) -> ProcessOutputSnapshot:
+        max_chars = max(0, min(MAX_OUTPUT_CHARS, max_chars))
+        stdout, stdout_omitted = self._stdout.peek_tail(max_chars)
+        stderr, stderr_omitted = self._stderr.peek_tail(max_chars)
+        output = "\n".join(part for part in (stdout, f"STDERR:\n{stderr}" if stderr else "") if part)
+        truncated = bool(stdout_omitted or stderr_omitted or len(output) > max_chars)
+        return ProcessOutputSnapshot(
+            self.session_id, output[-max_chars:] if max_chars else "", truncated, self.snapshot().state
+        )
+
+    async def settle(self) -> bool:
+        async with self._settlement_lock:
+            if self.ended_at_ms is not None:
+                return True
+            if not await self._tree_quiescent():
+                return False
+            self._cancel_deadline()
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    asyncio.gather(self._stdout_task, self._stderr_task),
+                    timeout=2.0,
+                )
+            # Safety-net reap after normal exit.
+            from kohaku.agent.tools.shell import (  # pyright: ignore[reportPrivateUsage]
+                ExecTool,
+                _reap_pid,  # pyright: ignore[reportPrivateUsage]
+            )
+            ExecTool._release_process_tree(self.process)  # pyright: ignore[reportPrivateUsage]
+            _reap_pid(self.process.pid)  # pyright: ignore[reportPrivateUsage]
+            self.ended_at_ms = int(time.time() * 1000)
+            self.report_state()
+            return True
+
+    def request_stop(self, reason: str) -> None:
+        if self.ended_at_ms is None and not self._timed_out and self.stop_reason is None:
+            self.stop_reason = reason
 
     async def write(self, chars: str) -> str | None:
         if self.process.returncode is not None:
@@ -302,20 +441,15 @@ class _ExecSession:
 
     async def wait_settled(self, timeout: float | None = None) -> bool:
         """Wait for root exit and whole-tree quiescence within one bound."""
-        if isinstance(self.process, NativeProcessHandle):
-            remaining = timeout
-            if self.process.returncode is None:
-                if remaining is None:
-                    await self.process.wait()
-                else:
-                    try:
-                        await asyncio.wait_for(self.process.wait(), timeout=max(0.0, remaining))
-                    except asyncio.TimeoutError:
-                        return False
-                if timeout is not None:
-                    remaining = max(0.0, timeout)
-            return await self.process.wait_quiescent(remaining)
         deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)
+        if self.process.returncode is None:
+            try:
+                await asyncio.wait_for(self.process.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                return False
+        if isinstance(self.process, NativeProcessHandle):
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            return await self.process.wait_quiescent(remaining)
         while True:
             if await self._tree_quiescent():
                 return True
@@ -331,7 +465,7 @@ class _ExecSession:
         terminated: bool = False,
         stdin_closed: bool = False,
     ) -> _SessionPoll:
-        self.last_access = time.monotonic()
+        self.last_activity_at = time.monotonic()
         wait_s = 0.0
         wait_started = time.monotonic()
         if yield_time_ms > 0:
@@ -353,31 +487,16 @@ class _ExecSession:
 
         deadline_reached = time.monotonic() >= self.deadline
         if deadline_reached and not await self._tree_quiescent():
-            self._timed_out = True
             try:
-                await self.kill()
+                await self.expire()
             except Exception:
                 logger.exception(
                     "Exec session {} deadline termination failed; owned process remains",
                     self.session_id,
                 )
 
-        quiescent = await self._tree_quiescent()
-        if quiescent:
-            self._cancel_deadline()
-            with suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(
-                    asyncio.gather(self._stdout_task, self._stderr_task),
-                    timeout=2.0,
-                )
-            # Safety-net reap after normal exit.
-            from kohaku.agent.tools.shell import (  # pyright: ignore[reportPrivateUsage]
-                ExecTool,
-                _reap_pid,  # pyright: ignore[reportPrivateUsage]
-            )
-            ExecTool._release_process_tree(self.process)  # pyright: ignore[reportPrivateUsage]
-            _reap_pid(self.process.pid)  # pyright: ignore[reportPrivateUsage]
-        elif yield_time_ms > 0:
+        quiescent = await self.settle()
+        if not quiescent and yield_time_ms > 0:
             await self._wait_for_buffered_output()
 
         async with self._lock:
@@ -437,7 +556,8 @@ class _ExecSession:
                 )
 
     async def expire(self) -> None:
-        self._timed_out = True
+        if self.stop_reason is None:
+            self._timed_out = True
         await self.kill()
 
     async def _wait_for_buffered_output(self) -> None:
@@ -450,15 +570,20 @@ class _ExecSession:
 
 
 class ExecSessionManager:
-    def __init__(self, *, max_sessions: int = 8, idle_timeout: int = 1800) -> None:
+    def __init__(
+        self, *, max_sessions: int = 8, idle_timeout: float = 1800,
+        background_timeout: int = DEFAULT_BACKGROUND_TIMEOUT,
+        observer: ProcessObserver | None = None,
+    ) -> None:
         self.max_sessions = max_sessions
         self.idle_timeout = idle_timeout
+        self.background_timeout = background_timeout
+        self._observer = observer
         self._sessions: dict[str, _ExecSession] = {}
         self._lock = asyncio.Lock()
         self._closed = False
         self._completion_sink: ExecCompletionSink | None = None
         self._monitors: dict[str, asyncio.Task[None]] = {}
-        self._cancel_reasons: dict[str, str] = {}
 
     def install_completion_sink(self, sink: ExecCompletionSink) -> None:
         if self._closed or self._completion_sink is not None:
@@ -478,6 +603,7 @@ class ExecSessionManager:
         yield_time_ms: int,
         max_output_chars: int,
         owner_session_key: str | None = None,
+        summary: str | None = None,
         notify_on_exit: bool = False,
         origin: RequestContext | None = None,
         native_admission: NativeProcessReservation | None = None,
@@ -500,6 +626,7 @@ class ExecSessionManager:
                 if len(self._sessions) >= self.max_sessions:
                     raise RuntimeError(f"maximum exec sessions reached ({self.max_sessions})")
                 session_id = uuid.uuid4().hex[:12]
+                started_at_ms = int(time.time() * 1000)
                 sink = self._completion_sink if notify_on_exit else None
                 if notify_on_exit:
                     if sink is None or origin is None or not owner_session_key or origin.session_key != owner_session_key:
@@ -510,6 +637,8 @@ class ExecSessionManager:
                         command,
                         effective_logical_cwd,
                         origin,
+                        summary=summary,
+                        started_at_ms=started_at_ms,
                     )
                 try:
                     spawn = (
@@ -533,8 +662,13 @@ class ExecSessionManager:
                     process=process,
                     command=command,
                     cwd=effective_logical_cwd,
-                    timeout=timeout,
+                    timeout=self.background_timeout if timeout is None else timeout,
                     owner_session_key=owner_session_key,
+                    summary=summary,
+                    origin=origin,
+                    started_at_ms=started_at_ms,
+                    notify_on_exit=notify_on_exit,
+                    observer=self._observer,
                     process_tree=True,
                     resource_policy=resource_policy,
                     allow_folder_grants=allow_folder_grants,
@@ -544,6 +678,11 @@ class ExecSessionManager:
                 )
                 ownership_transferred = True
                 self._sessions[session_id] = session
+                session.report_state()
+                initial: asyncio.Future[_SessionPoll | None] = asyncio.get_running_loop().create_future()
+                monitor = asyncio.create_task(self._watch_completion(session, sink, initial))
+                self._monitors[session_id] = monitor
+                monitor.add_done_callback(self._monitor_done)
         except BaseException:
             if native_admission is not None and not ownership_transferred:
                 native_admission.cancel_if_unlaunched()
@@ -552,23 +691,15 @@ class ExecSessionManager:
         try:
             poll = await session.poll(yield_time_ms, max_output_chars)
         except BaseException:
+            initial.set_result(None)
             if sink is not None:
+                session.request_stop("initial_turn_interrupted")
                 await session.kill()
-                await asyncio.to_thread(
-                    sink.cancelled,
-                    session_id,
-                    "initial_turn_interrupted",
-                )
+                await asyncio.shield(monitor)
             raise
+        initial.set_result(poll)
         if poll.done:
-            async with self._lock:
-                self._sessions.pop(session_id, None)
-            if sink is not None:
-                await asyncio.to_thread(sink.inline_completed, session_id)
-        elif sink is not None:
-            task = asyncio.create_task(self._watch_completion(session, sink, poll.output))
-            self._monitors[session_id] = task
-            task.add_done_callback(self._monitor_done)
+            await asyncio.shield(monitor)
         return session_id, poll
 
     @staticmethod
@@ -576,31 +707,38 @@ class ExecSessionManager:
         if not task.cancelled() and task.exception() is not None:
             logger.error("Process completion could not settle; retained job requires inspection: {}", type(task.exception()).__name__)
 
-    async def _watch_completion(self, session: _ExecSession, sink: ExecCompletionSink, initial_output: str) -> None:
+    async def _watch_completion(
+        self, session: _ExecSession, sink: ExecCompletionSink | None,
+        initial: asyncio.Future[_SessionPoll | None],
+    ) -> None:
+        poll = await initial
+        inline = poll is not None and poll.done
         remaining = session.deadline - time.monotonic()
-        settled = await session.wait_settled(
+        settled = inline or session.ended_at_ms is not None or await session.wait_settled(
             remaining if remaining != float("inf") else None
         )
         if not settled:
             await session.expire()
             settled = await session.wait_settled(0)
-        if not settled:
+        if not settled or not await session.settle():
             raise RuntimeError("exec session tree did not settle")
-        poll = await session.poll(0, MAX_OUTPUT_CHARS)
-        if not poll.done:
-            raise RuntimeError("exec session tree did not settle")
-        reason = self._cancel_reasons.pop(session.session_id, None)
-        if reason is not None:
-            await asyncio.to_thread(sink.cancelled, session.session_id, reason)
-        else:
-            output, _omitted = _truncate_output("\n".join(part for part in (initial_output, poll.output) if part), MAX_OUTPUT_CHARS)
-            await asyncio.to_thread(
-                sink.finished,
-                session.session_id,
-                ExecCompletion(output, poll.exit_code, poll.timed_out),
+        if sink is not None:
+            snapshot = session.snapshot()
+            output = session.peek_output(MAX_OUTPUT_CHARS)
+            result = ExecCompletion(
+                output.output, snapshot.exit_code, snapshot.state == "timed_out",
+                snapshot.state == "terminated", ended_at_ms=snapshot.ended_at_ms,
+                output_truncated=output.truncated,
             )
-        async with self._lock:
-            self._sessions.pop(session.session_id, None)
+            if session.stop_reason is not None:
+                await asyncio.to_thread(sink.cancelled, session.session_id, session.stop_reason, result)
+            elif inline:
+                await asyncio.to_thread(sink.inline_completed, session.session_id, result)
+            else:
+                await asyncio.to_thread(sink.finished, session.session_id, result)
+        if sink is not None or inline:
+            async with self._lock:
+                self._sessions.pop(session.session_id, None)
 
     async def write(
         self,
@@ -641,8 +779,7 @@ class ExecSessionManager:
                 raise RuntimeError(error)
             stdin_closed = True
         if terminate:
-            if session_id in self._monitors:
-                self._cancel_reasons[session_id] = "terminated"
+            session.request_stop("terminated")
             await session.kill()
         poll = await session.poll(
             yield_time_ms,
@@ -651,6 +788,9 @@ class ExecSessionManager:
             stdin_closed=stdin_closed,
         )
         if poll.done:
+            monitor = self._monitors.get(session_id)
+            if session.notify_on_exit and monitor is not None:
+                await asyncio.shield(monitor)
             async with self._lock:
                 self._sessions.pop(session_id, None)
         return poll
@@ -672,7 +812,7 @@ class ExecSessionManager:
                     command=session.command,
                     cwd=session.cwd,
                     elapsed_s=max(0.0, now - session.started_at),
-                    idle_s=max(0.0, now - session.last_access),
+                    idle_s=max(0.0, now - session.last_activity_at),
                     remaining_s=max(0.0, session.deadline - now),
                     returncode=session.process.returncode,
                     owner_session_key=session.owner_session_key,
@@ -681,16 +821,56 @@ class ExecSessionManager:
                 if session.owner_session_key == owner_session_key
             ]
 
+    async def list_snapshots(self, owner_session_key: str) -> list[ProcessSnapshot]:
+        async with self._lock:
+            return [
+                session.snapshot() for session in self._sessions.values()
+                if session.owner_session_key == owner_session_key
+            ]
+
+    async def peek_output(
+        self, owner_session_key: str, session_id: str, *, max_chars: int = DEFAULT_PROCESS_OUTPUT_CHARS,
+    ) -> ProcessOutputSnapshot | None:
+        async with self._lock:
+            session = self._sessions.get(session_id)
+            if session is not None and session.owner_session_key == owner_session_key:
+                return session.peek_output(max_chars)
+            return None
+
+    async def terminate_owned(
+        self, owner_session_key: str, session_id: str, *, reason: str = "user_terminated",
+    ) -> ProcessSnapshot | None:
+        async with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or session.owner_session_key != owner_session_key:
+                return None
+            session.request_stop(reason)
+        await self._stop_session(session)
+        async with self._lock:
+            self._sessions.pop(session_id, None)
+        snapshot = session.snapshot()
+        if session.notify_on_exit and session.stop_reason is not None:
+            return replace(snapshot, continuation_state="cancelled", continuation_reason=session.stop_reason)
+        return snapshot
+
+    async def _stop_session(self, session: _ExecSession) -> None:
+        if session.ended_at_ms is None:
+            await session.kill()
+            await session.settle()
+        monitor = self._monitors.get(session.session_id)
+        if monitor is not None:
+            await asyncio.shield(monitor)
+
     async def close_all(self) -> int:
         """Terminate and remove all active sessions during shutdown."""
         async with self._lock:
             self._closed = True
             sessions: list[_ExecSession] = list(self._sessions.values())
-            self._cancel_reasons.update({session.session_id: "runtime_shutdown" for session in sessions
-                                         if session.session_id in self._monitors})
+            for session in sessions:
+                session.request_stop("runtime_shutdown")
             self._sessions.clear()
         results: list[None | BaseException] = list(await asyncio.gather(
-            *(session.kill() for session in sessions),
+            *(self._stop_session(session) for session in sessions),
             return_exceptions=True,
         ))
         failures: list[tuple[_ExecSession, BaseException]] = [
@@ -719,11 +899,10 @@ class ExecSessionManager:
             victims: list[_ExecSession] = []
             for sid, s in list(self._sessions.items()):
                 if s.owner_session_key == owner_session_key:
-                    if sid in self._monitors:
-                        self._cancel_reasons[sid] = "owner_cancelled"
+                    s.request_stop("owner_cancelled")
                     victims.append(self._sessions.pop(sid))
         results: list[None | BaseException] = list(await asyncio.gather(
-            *(s.kill() for s in victims),
+            *(self._stop_session(s) for s in victims),
             return_exceptions=True,
         ))
         failures: list[tuple[_ExecSession, BaseException]] = [
@@ -748,14 +927,15 @@ class ExecSessionManager:
         stale = [
             session_id
             for session_id, session in self._sessions.items()
-            if now - session.last_access > self.idle_timeout
+            if not session.notify_on_exit and now - session.last_activity_at > self.idle_timeout
         ]
         for session_id in stale:
             session = self._sessions[session_id]
-            if session_id in self._monitors:
-                self._cancel_reasons[session_id] = "idle_timeout"
+            session.request_stop("idle_timeout")
             try:
-                await session.kill()
+                if session.ended_at_ms is None:
+                    await session.kill()
+                    await session.settle()
             except Exception:
                 logger.exception(
                     "Exec session {} idle cleanup failed; owned process remains",

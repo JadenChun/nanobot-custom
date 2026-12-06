@@ -47,6 +47,7 @@ from kohaku.agent.tools.context import (
     current_request_session_key,
 )
 from kohaku.agent.tools.exec_session import (
+    DEFAULT_BACKGROUND_TIMEOUT,
     DEFAULT_EXEC_SESSION_MANAGER,
     DEFAULT_MAX_OUTPUT_CHARS,
     DEFAULT_YIELD_MS,
@@ -193,6 +194,7 @@ class ExecToolConfig(Base):
     """Shell exec tool configuration."""
     enable: bool = True
     timeout: int = Field(default=60, ge=0)  # Hard timeout (s); 0 = no limit. Not capped by the per-call max.
+    background_timeout: int = Field(default=DEFAULT_BACKGROUND_TIMEOUT, ge=1)
     path_prepend: str = ""
     path_append: str = ""
     sandbox: str = ""
@@ -288,7 +290,7 @@ def _is_sensitive_env_key(key: str) -> bool:
         working_dir=StringSchema("Optional working directory for the command"),
         workdir=StringSchema("Compatibility alias for working_dir"),
         timeout=IntegerSchema(
-            description="Timeout in seconds. Default 60.",
+            description="Process lifetime in seconds. If omitted, foreground and background use separate defaults.",
             minimum=1,
             maximum=600,
         ),
@@ -306,13 +308,13 @@ def _is_sensitive_env_key(key: str) -> bool:
             nullable=True,
         ),
         yield_time_ms=IntegerSchema(
-            description="Return early after this many milliseconds, or omit to wait for exit.",
+            description="Wait up to this many milliseconds before returning a managed process ID.",
             minimum=0,
             maximum=MAX_YIELD_MS,
             nullable=True,
         ),
         notify_on_exit=BooleanSchema(
-            description="Resume the gateway conversation on process exit.",
+            description="Run as a managed background process and resume the gateway conversation on exit.",
             default=False,
         ),
         unsandboxed=BooleanSchema(
@@ -380,6 +382,7 @@ class ExecTool(Tool):
         return cls(
             working_dir=working_dir,
             timeout=cfg.timeout,
+            background_timeout=cfg.background_timeout,
             restrict_to_workspace=restrict_to_workspace,
             sandbox=cfg.sandbox,
             path_prepend=cfg.path_prepend,
@@ -404,6 +407,7 @@ class ExecTool(Tool):
         return cls(
             working_dir=ctx.workspace,
             timeout=cfg.timeout,
+            background_timeout=cfg.background_timeout,
             restrict_to_workspace=ctx.config.restrict_to_workspace,
             webui_allow_local_service_access=ctx.config.webui_allow_local_service_access,
             sandbox=cfg.sandbox,
@@ -445,11 +449,13 @@ class ExecTool(Tool):
         sandbox_excluded_commands: list[str] | None = None,
         sandbox_allow_local_binding: bool = True,
         sandbox_allow_unix_sockets: list[str] | None = None,
+        background_timeout: int | None = None,
     ):
         self.resource_policy = resource_policy
         self.desktop_use_active = desktop_use_active
         self._read_file_tool = read_file_tool
         self.timeout = timeout
+        self.background_timeout = background_timeout
         self.working_dir = working_dir
         self.sandbox = sandbox
         self.user_deny_patterns = list(deny_patterns or [])
@@ -739,7 +745,8 @@ class ExecTool(Tool):
     def description(self) -> str:
         return (
             "Execute a shell command. Always pass a brief 2-6 word `summary` "
-            "of what the command does."
+            "of what the command does. Set `yield_time_ms` to keep long jobs under process management. "
+            "Set `notify_on_exit` to resume the conversation when the job ends."
         )
 
     @property
@@ -844,6 +851,7 @@ class ExecTool(Tool):
             return await self._execute_impl(
                 command=command,
                 cmd=cmd,
+                summary=summary,
                 working_dir=working_dir,
                 workdir=workdir,
                 timeout=timeout,
@@ -871,6 +879,7 @@ class ExecTool(Tool):
         max_output_tokens: int | None = None,
         notify_on_exit: bool = False,
         *,
+        summary: str | None = None,
         unsandboxed: bool = False,
         input_mounts: tuple[tuple[Path, str], ...] = (),
         staged_inputs: list[_StagedInput] | None = None,
@@ -919,6 +928,8 @@ class ExecTool(Tool):
                 prepared,
                 yield_time_ms,
                 max_output_chars,
+                summary=summary,
+                timeout=min(timeout, self._MAX_TIMEOUT) if timeout else self.background_timeout,
                 notify_on_exit=notify_on_exit,
                 native_admission=native_admission,
             )
@@ -1023,6 +1034,8 @@ class ExecTool(Tool):
         yield_time_ms: int | None,
         max_output_chars: int | None,
         *,
+        summary: str | None = None,
+        timeout: int | None = None,
         notify_on_exit: bool = False,
         native_admission: NativeProcessReservation | None = None,
     ) -> str:
@@ -1033,10 +1046,11 @@ class ExecTool(Tool):
                 origin = replace(origin, workspace_scope=scope)
             session_id, poll = await self._session_manager.start(
                 command=prepared.command,
+                summary=summary,
                 cwd=prepared.cwd,
                 logical_cwd=prepared.logical_cwd,
                 env=prepared.env,
-                timeout=prepared.timeout,
+                timeout=timeout,
                 shell_program=prepared.shell_program,
                 login=prepared.login,
                 yield_time_ms=clamp_session_int(yield_time_ms, DEFAULT_YIELD_MS, 0, MAX_YIELD_MS),
