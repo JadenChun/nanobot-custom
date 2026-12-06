@@ -120,6 +120,7 @@ describe("SessionInfoPopover", () => {
     );
 
     const summary = within(screen.getByRole("region", { name: "Session" }));
+    expect(summary.queryByText("Session")).not.toBeInTheDocument();
     const changes = summary.getByRole("button", { name: "Files changed (8)" });
     expect(changes).toHaveTextContent("+36");
     expect(changes).toHaveTextContent("-8");

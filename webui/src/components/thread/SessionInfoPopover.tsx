@@ -168,39 +168,38 @@ export function SessionSummaryCard({
       aria-label={t("thread.sessionInfo.title")}
       data-testid="session-summary-card"
       className={cn(
-        "flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-border/55 bg-card/90 shadow-sm",
+        "group/summary relative flex max-h-full w-full flex-col rounded-xl border border-border/55 bg-card/90 shadow-sm",
         "dark:border-white/[0.08] dark:bg-card/85",
         className,
       )}
     >
-      <div className="flex items-center justify-between gap-2 px-4 py-3">
-        <div className="min-w-0 text-[13px] font-semibold text-foreground">
-          {t("thread.sessionInfo.title")}
-        </div>
-        {onClose ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t("common.close", { defaultValue: "Close" })}
-            onClick={onClose}
-            className="-mr-1.5 h-6 w-6 shrink-0 rounded-full text-muted-foreground/75 hover:bg-accent/40 hover:text-foreground"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        ) : null}
-      </div>
+      {onClose ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("common.close", { defaultValue: "Close" })}
+          onClick={onClose}
+          className={cn(
+            "absolute -end-2 -top-2 z-10 h-6 w-6 rounded-full border border-border/65 bg-card/95 text-muted-foreground shadow-sm",
+            "opacity-0 transition-opacity duration-150",
+            "hover:bg-accent hover:text-foreground",
+            "group-hover/summary:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+            "dark:border-white/[0.12] dark:bg-card",
+          )}
+        >
+          <X className="h-3 w-3" aria-hidden />
+        </Button>
+      ) : null}
 
-      <div className="h-px bg-border/45" />
-
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-2.5">
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2 overflow-y-auto rounded-xl px-2 py-2">
         {files.length && fileChanges ? (
           <button
             type="button"
             aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
             title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
             onClick={() => onOpenActivity("changes")}
-            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
@@ -218,31 +217,33 @@ export function SessionSummaryCard({
         {showAutomations ? (
           <section
             aria-label={t("thread.sessionInfo.automations")}
-            className="space-y-2 border-t border-border/45 pt-3 first:border-t-0 first:pt-0"
+            className="space-y-1.5 border-t border-border/45 pt-2.5 first:border-t-0 first:pt-0"
           >
-            <SectionHeading icon={CalendarClock} label={t("thread.sessionInfo.automations")}>
-              {jobs.length ? (
-                <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
-                  {t("thread.sessionInfo.count", { count: jobs.length })}
-                </span>
-              ) : null}
-            </SectionHeading>
+            <div className="px-1.5">
+              <SectionHeading icon={CalendarClock} label={t("thread.sessionInfo.automations")}>
+                {jobs.length ? (
+                  <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+                    {t("thread.sessionInfo.count", { count: jobs.length })}
+                  </span>
+                ) : null}
+              </SectionHeading>
+            </div>
             {loadFailed ? (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-[12px] text-destructive">
+              <div className="mx-1.5 flex items-center gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-[12px] text-destructive">
                 <CircleAlert className="h-3.5 w-3.5" />
                 {t("thread.sessionInfo.loadFailed")}
               </div>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 {jobs.map((job) => (
-                  <AutomationRow key={job.id} job={job} now={now} />
+                  <AutomationRow key={job.id} job={job} now={now} compact />
                 ))}
               </div>
             )}
           </section>
         ) : null}
         {empty ? (
-          <p className="text-[12px] leading-relaxed text-muted-foreground" data-testid="session-summary-empty">
+          <p className="px-1.5 py-0.5 text-[12px] leading-relaxed text-muted-foreground" data-testid="session-summary-empty">
             {t("thread.sessionInfo.nothingYet")}
           </p>
         ) : null}
@@ -545,7 +546,15 @@ export function SessionInfoPopover({ sessionKey, token, title }: SessionInfoPopo
   );
 }
 
-function AutomationRow({ job, now }: { job: SessionAutomationJob; now: number }) {
+function AutomationRow({
+  job,
+  now,
+  compact = false,
+}: {
+  job: SessionAutomationJob;
+  now: number;
+  compact?: boolean;
+}) {
   const { t } = useTranslation("common");
   const schedule = formatSchedule(job, t);
   const nextRun = formatNextRun(job, t, now);
@@ -556,7 +565,14 @@ function AutomationRow({ job, now }: { job: SessionAutomationJob; now: number })
     : "bg-muted-foreground/35";
 
   return (
-    <div className="rounded-floating px-3 py-2.5 transition-colors hover:bg-muted/40">
+    <div
+      className={cn(
+        "transition-colors",
+        compact
+          ? "rounded-lg px-1.5 py-1.5 hover:bg-muted/50"
+          : "rounded-floating px-3 py-2.5 hover:bg-muted/40",
+      )}
+    >
       <div className="flex items-start gap-2.5">
         <span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", statusClass)} />
         <div className="min-w-0 flex-1">

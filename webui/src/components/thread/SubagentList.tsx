@@ -6,6 +6,7 @@ import { SubagentStatus, subagentTaskLabel } from "@/components/thread/SubagentS
 import { formatWorkDuration } from "@/components/thread/working-status";
 import { Button } from "@/components/ui/button";
 import type { DelegatedChildReference } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const SUBAGENT_PREVIEW_LIMIT = 2;
 const ACTIVE_STATES = new Set(["reserved", "active", "running", "joining", "stopping"]);
@@ -50,6 +51,7 @@ export function SubagentList({
     counts.attention > 0 && t("thread.sessionInfo.attentionSubagents", { count: counts.attention }),
     counts.completed > 0 && t("thread.sessionInfo.completedSubagents", { count: counts.completed }),
   ].filter(Boolean).join(" · ");
+  const compact = Boolean(onViewAll);
   return (
     <section
       className="space-y-1.5 border-t border-border/45 pt-2.5 first:border-t-0 first:pt-0"
@@ -57,7 +59,7 @@ export function SubagentList({
         count: entries.length, defaultValue: "Subagents ({{count}})",
       })}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className={cn("flex items-center justify-between gap-2", compact && "px-1.5")}>
         <h3 className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-foreground">
           <Bot className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden />
           {t("thread.sessionInfo.subagents", "Subagents")}
@@ -66,7 +68,7 @@ export function SubagentList({
           {t("thread.sessionInfo.count", { count: entries.length })}
         </span>
       </div>
-      {statuses ? <p className="text-[11px] text-muted-foreground">{statuses}</p> : null}
+      {statuses ? <p className={cn("text-[11px] text-muted-foreground", compact && "px-1.5")}>{statuses}</p> : null}
       <ul>
         {visible.map(({ child }) => {
           const title = subagentTaskLabel(child);
@@ -80,7 +82,10 @@ export function SubagentList({
                 title={title.full}
                 aria-label={openLabel}
                 onClick={(event) => onOpenHistory(child, event.currentTarget)}
-                className="group flex min-h-7 w-full min-w-0 flex-col justify-center gap-0.5 rounded-lg px-2 py-1 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={cn(
+                  "group flex min-h-7 w-full min-w-0 flex-col justify-center gap-0.5 rounded-lg py-1 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  compact ? "px-1.5" : "px-2",
+                )}
               >
                 <div className="flex w-full min-w-0 items-center justify-between gap-2">
                   <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-snug text-foreground">
@@ -133,7 +138,7 @@ export function SubagentList({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 w-full justify-between px-2 text-[11.5px] text-muted-foreground"
+          className="h-7 w-full justify-between px-1.5 text-[11.5px] text-muted-foreground"
           onClick={onViewAll}
         >
           {t("thread.sessionInfo.viewAllSubagents")}
