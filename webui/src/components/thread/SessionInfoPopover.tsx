@@ -7,6 +7,7 @@ import {
   FilePen,
   ListTodo,
   RefreshCcw,
+  Terminal,
   X,
 } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -19,6 +20,7 @@ import {
   SessionArtifactList,
   type SessionArtifactsListProps,
 } from "@/components/thread/SessionArtifactList";
+import { SessionProcessList, type SessionProcessControls } from "@/components/thread/SessionProcessList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
@@ -141,13 +143,14 @@ export interface SessionSummaryCardProps {
   className?: string;
   artifacts?: Omit<SessionArtifactsListProps, "onViewAll">;
   subagents?: SessionSubagents;
+  processes?: SessionProcessControls;
   /** Files edited in the loaded transcript, most recent first. */
   fileChanges?: SessionFileChangeSummary;
   historyPartial?: boolean;
   onOpenActivity: (view: SessionActivityView) => void;
 }
 
-export type SessionActivityView = "artifacts" | "changes" | "subagents";
+export type SessionActivityView = "artifacts" | "changes" | "subagents" | "processes";
 
 export function SessionSummaryCard({
   sessionKey,
@@ -157,6 +160,7 @@ export function SessionSummaryCard({
   className,
   artifacts,
   subagents,
+  processes,
   fileChanges,
   historyPartial = false,
   onOpenActivity,
@@ -168,7 +172,8 @@ export function SessionSummaryCard({
   const hasSubagents = !!subagents?.entries.length;
   // Automations only earn space when there is something to show or act on.
   const showAutomations = jobs.length > 0 || loadFailed;
-  const empty = !hasArtifacts && !files.length && !hasSubagents && !showAutomations;
+  const hasProcesses = !!processes?.processes.length;
+  const empty = !hasArtifacts && !files.length && !hasSubagents && !hasProcesses && !showAutomations;
 
   return (
     <section
@@ -225,6 +230,21 @@ export function SessionSummaryCard({
         ) : null}
         {hasSubagents && subagents ? (
           <SubagentList {...subagents} onViewAll={() => onOpenActivity("subagents")} />
+        ) : null}
+        {hasProcesses && processes ? (
+          <div className="min-w-0 space-y-1.5 border-t border-border/45 pt-2 first:border-t-0 first:pt-0">
+            <button
+              type="button"
+              className="flex min-h-8 w-full items-center gap-2 rounded-lg px-1.5 text-start text-[12.5px] font-medium hover:bg-muted/50"
+              onClick={() => onOpenActivity("processes")}
+            >
+              <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{t("thread.sessionInfo.processes")}</span>
+              <span className="shrink-0 tabular-nums">{processes.processes.length}</span>
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+            </button>
+            {active ? <SessionProcessList controls={processes} summary /> : null}
+          </div>
         ) : null}
         {showAutomations ? (
           <section
@@ -290,6 +310,7 @@ export function SessionActivityPanel({
   fileChanges,
   historyPartial,
   subagents,
+  processes,
   visible,
   modal,
   onViewChange,
@@ -301,6 +322,7 @@ export function SessionActivityPanel({
   fileChanges?: SessionFileChangeSummary;
   historyPartial: boolean;
   subagents: SessionSubagents;
+  processes?: SessionProcessControls;
   visible: boolean;
   modal: boolean;
   onViewChange: (view: SessionActivityView) => void;
@@ -320,6 +342,7 @@ export function SessionActivityPanel({
     },
     { id: "changes", label: t("thread.sessionInfo.changes"), available: hasChanges },
     { id: "subagents", label: t("thread.sessionInfo.subagents"), available: hasSubagents },
+    { id: "processes", label: t("thread.sessionInfo.processes"), available: !!processes },
   ] as const;
   const content = (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
@@ -348,7 +371,7 @@ export function SessionActivityPanel({
             variant="ghost"
             size="sm"
             aria-pressed={view === id}
-            className={cn("h-7 rounded-md px-2.5 text-xs text-muted-foreground", view === id && "bg-accent text-foreground")}
+            className={cn("h-7 rounded-md px-2.5 text-xs text-muted-foreground", id === "processes" && modal && "h-9", view === id && "bg-accent text-foreground")}
             onClick={() => onViewChange(id)}
           >
             {label}
@@ -362,6 +385,8 @@ export function SessionActivityPanel({
           <FileChangesSection summary={fileChanges} partial={historyPartial} onOpenFile={onOpenFile} />
         ) : view === "subagents" && hasSubagents ? (
           <SubagentList {...subagents} />
+        ) : view === "processes" && processes && visible ? (
+          <SessionProcessList controls={processes} />
         ) : (
           <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
         )}
@@ -472,9 +497,10 @@ interface SessionInfoPopoverProps {
   sessionKey: string;
   token: string;
   title: string;
+  processes?: SessionProcessControls;
 }
 
-export function SessionInfoPopover({ sessionKey, token, title }: SessionInfoPopoverProps) {
+export function SessionInfoPopover({ sessionKey, token, title, processes }: SessionInfoPopoverProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
   const { jobs, loading, loadFailed, now } = useSessionAutomationJobs(open, token, sessionKey);
@@ -562,6 +588,12 @@ export function SessionInfoPopover({ sessionKey, token, title }: SessionInfoPopo
           </div>
 
           {automationContent}
+          {processes && open ? (
+            <div className="min-w-0 space-y-2 border-t border-border/45 pt-3">
+              <SectionHeading icon={Terminal} label={t("thread.sessionInfo.processes")} />
+              <SessionProcessList controls={processes} summary />
+            </div>
+          ) : null}
         </div>
       </PopoverContent>
     </Popover>

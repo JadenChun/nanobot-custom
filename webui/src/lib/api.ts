@@ -35,6 +35,9 @@ import type {
   SessionArtifactsPayload,
   SessionDeleteResult,
   SessionGeneratedAssetsPayload,
+  SessionProcess,
+  SessionProcessOutput,
+  SessionProcessState,
   SessionHandle,
   HarnessBinding,
   SessionAutomationsPayload,
@@ -1013,6 +1016,81 @@ export async function fetchSessionAutomations(
     undefined,
     API_READ_TIMEOUT_MS,
   );
+}
+
+function isSessionProcessState(state: unknown): state is SessionProcessState {
+  return state === "running" || state === "exited" || state === "timed_out"
+    || state === "terminated" || state === "unknown";
+}
+
+export function isSessionProcess(value: unknown): value is SessionProcess {
+  return isObjectRecord(value)
+    && typeof value.process_id === "string" && value.process_id.length > 0
+    && typeof value.session_key === "string"
+    && typeof value.command === "string"
+    && (value.summary === null || typeof value.summary === "string")
+    && typeof value.cwd === "string"
+    && isSessionProcessState(value.state)
+    && typeof value.started_at_ms === "number" && Number.isFinite(value.started_at_ms)
+    && (value.ended_at_ms === null || (typeof value.ended_at_ms === "number" && Number.isFinite(value.ended_at_ms)))
+    && (value.exit_code === null || (typeof value.exit_code === "number" && Number.isInteger(value.exit_code)))
+    && typeof value.notify_on_exit === "boolean"
+    && (value.continuation_state === null || (
+      typeof value.continuation_state === "string" && [
+        "waiting", "ready", "dispatching", "done", "cancelled", "unknown",
+      ].includes(value.continuation_state)
+    ))
+    && (value.continuation_reason === null || typeof value.continuation_reason === "string")
+    && typeof value.has_output === "boolean";
+}
+
+export async function fetchSessionProcesses(
+  token: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<{ processes: SessionProcess[] }> {
+  const payload = await request<unknown>(
+    `/api/sessions/${encodeURIComponent(key)}/processes`,
+    token,
+    { cache: "no-store", signal },
+    API_READ_TIMEOUT_MS,
+  );
+  if (!isObjectRecord(payload) || !Array.isArray(payload.processes) || !payload.processes.every(isSessionProcess)) {
+    throw new Error("Invalid process list");
+  }
+  return { processes: payload.processes };
+}
+
+export async function fetchSessionProcessOutput(
+  token: string,
+  key: string,
+  processId: string,
+  signal?: AbortSignal,
+): Promise<SessionProcessOutput> {
+  const payload = await request<unknown>(
+    `/api/sessions/${encodeURIComponent(key)}/processes/${encodeURIComponent(processId)}/output?max_chars=16000`,
+    token,
+    { cache: "no-store", signal },
+    API_READ_TIMEOUT_MS,
+  );
+  if (!isObjectRecord(payload) || payload.process_id !== processId
+    || typeof payload.output !== "string" || typeof payload.truncated !== "boolean"
+    || !isSessionProcessState(payload.state)) {
+    throw new Error("Invalid process output");
+  }
+  return { process_id: processId, output: payload.output, truncated: payload.truncated, state: payload.state };
+}
+
+export async function terminateSessionProcess(
+  transport: WebUIMutationTransport,
+  chatId: string,
+  processId: string,
+): Promise<{ process: SessionProcess }> {
+  const payload = await mutation<unknown>(transport, "process.terminate", { chat_id: chatId, process_id: processId });
+  if (!isObjectRecord(payload) || !isSessionProcess(payload.process) || payload.process.process_id !== processId) {
+    throw new Error("Invalid process response");
+  }
+  return { process: payload.process };
 }
 
 export interface FetchSessionGeneratedAssetsOptions {

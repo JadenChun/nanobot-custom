@@ -1,6 +1,7 @@
 import { acceptsCompactionPhase } from "../../../packages/client-events/notifications";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useSessionProcesses } from "@/hooks/useSessionProcesses";
 import { useClient } from "@/providers/ClientProvider";
 import { toMediaAttachment } from "@/lib/media";
 import {
@@ -384,6 +385,7 @@ export function useKohakuStream(
   initialStopTargetSnapshotAvailable = initialStopTarget !== null,
   requireVerifiedStopTarget = false,
   initialRunStateInput: RunState | null | undefined = undefined,
+  processSessionKey: string | null = null,
 ): {
   messages: UIMessage[];
   /** Whether ``messages`` belongs to the current ``chatId`` after a session switch. */
@@ -400,6 +402,7 @@ export function useKohakuStream(
   stopTarget: StopExpectation | null;
   runState: RunState | null | undefined;
   connectionOpen: boolean;
+  sessionProcesses: ReturnType<typeof useSessionProcesses>;
   /** At least one input still awaits exact owner disposition, independent of activity. */
   hasUnknownMessageSend: boolean;
   /** Unix epoch seconds when the current user turn started (WebSocket ``goal_status``). */
@@ -433,6 +436,8 @@ export function useKohakuStream(
   dismissStreamError: () => void;
 } {
   const { client } = useClient();
+  const sessionProcesses = useSessionProcesses(chatId, processSessionKey);
+  const { upsert: upsertProcess, reconcile: reconcileProcesses } = sessionProcesses;
   const joinQueuedAttempt = useCallback((binding: QueuedAttemptBinding) => (
     chatId ? client.waitForQueuedAttempt(chatId, binding) : null
   ), [chatId, client]);
@@ -1262,6 +1267,10 @@ export function useKohakuStream(
     };
 
     const handle = (ev: InboundEvent, admission?: LocalInputAdmission, liveNaturalCompletion?: true) => {
+      if (ev.event === "process_state") {
+        if (ev.chat_id === chatId) upsertProcess(ev.process);
+        return;
+      }
       // Read the attempt owner after every existing callback, including receipt
       // early returns; transcript hydration never supplies this safety fact.
       refreshUnknownMessageSend();
@@ -1802,6 +1811,8 @@ export function useKohakuStream(
       }
 
       if (ev.event === "attached") {
+        // The client reattaches known chats after every WebSocket reconnect.
+        void reconcileProcesses();
         if ("run_state" in ev) acceptRunState(ev.run_state, "attached");
         if ("stop_target" in ev) acceptStopTarget(ev.stop_target);
         setRecoveryState(ev.recovery_state ?? null);
@@ -2059,8 +2070,10 @@ export function useKohakuStream(
     isSideChannelEvent,
     onTurnEnd,
     resolveAdmission,
+    reconcileProcesses,
     refreshUnknownMessageSend,
     schedulePendingStreamFlush,
+    upsertProcess,
     expectedRootSessionKey,
     initialStopTarget,
   ]);
@@ -2383,6 +2396,7 @@ export function useKohakuStream(
     stopTarget,
     runState,
     connectionOpen,
+    sessionProcesses,
     hasUnknownMessageSend: unknownMessageSend.chatId === chatId
       ? unknownMessageSend.value
       : chatId ? client.hasUnknownMessageSend(chatId) : false,

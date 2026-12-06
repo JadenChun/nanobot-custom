@@ -2,6 +2,7 @@ import { Menu, MessageCircleDashed, Moon, Sun } from "lucide-react";
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { SessionProcessPill } from "@/components/thread/SessionProcessList";
 import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
 import { Button } from "@/components/ui/button";
 import { SessionHandleLabel } from "@/components/SessionHandleLabel";
@@ -12,7 +13,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import type { SessionHandle } from "@/lib/types";
+import type { SessionHandle, SessionProcess } from "@/lib/types";
 
 interface ThreadHeaderProps {
   title: string;
@@ -29,6 +30,8 @@ interface ThreadHeaderProps {
   minimal?: boolean;
   promptNavigatorAction?: ReactNode;
   sessionInfoAction?: ReactNode;
+  processes?: SessionProcess[];
+  onOpenProcesses?: () => void;
   generatedAssetsAction?: ReactNode;
   temporaryChatEnabled?: boolean;
   temporaryChatDisabled?: boolean;
@@ -52,6 +55,8 @@ export function ThreadHeader({
   minimal = false,
   promptNavigatorAction,
   sessionInfoAction,
+  processes,
+  onOpenProcesses,
   generatedAssetsAction,
   temporaryChatEnabled = false,
   temporaryChatDisabled = false,
@@ -81,6 +86,9 @@ export function ThreadHeader({
           >
             <Menu className="h-3.5 w-3.5" />
           </Button>
+        ) : null}
+        {processes?.length && onOpenProcesses ? (
+          <SessionProcessPill processes={processes} onOpen={onOpenProcesses} />
         ) : null}
         {!minimal && !hideTitle ? (
           <div className="flex min-w-0 items-center rounded-md px-1.5 py-1 text-[12px] font-medium text-muted-foreground">

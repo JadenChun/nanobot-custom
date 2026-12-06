@@ -294,3 +294,21 @@ describe("standard owner dispatcher bridge", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 });
+
+it("reads session processes and their output through the mobile chat proxy", async () => {
+  const processPath = "/api/sessions/websocket%3Achat-1/processes";
+  const outputPath = processPath + "/proc-7/output?max_chars=16000";
+  const list = { processes: [] };
+  const output = { process_id: "proc-7", output: "recent output", truncated: false, state: "running" };
+  const path = (read: string) => "/mobile/v1/api?path=" + encodeURIComponent(read);
+  const { runtime, request } = runtimeWith({
+    [path(processPath)]: { requestId: 1, status: 200, headers: {}, bodyBase64: encode(list) },
+    [path(outputPath)]: { requestId: 2, status: 200, headers: {}, bodyBase64: encode(output) },
+  });
+  installMobileRuntime(runtime);
+
+  await expect((await fetchWithTimeout(processPath)).json()).resolves.toEqual(list);
+  await expect((await fetchWithTimeout(outputPath)).json()).resolves.toEqual(output);
+  expect(request).toHaveBeenCalledWith({ operation: "mobile_api", method: "GET", path: path(processPath) });
+  expect(request).toHaveBeenCalledWith({ operation: "mobile_api", method: "GET", path: path(outputPath) });
+});

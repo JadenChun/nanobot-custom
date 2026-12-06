@@ -1203,6 +1203,9 @@ export function ThreadShell({
   // A route can select a read before the sidebar supplies the chat summary.
   // Only the verified/optimistically created session can own a live composer.
   const historyKey = temporary ? null : session?.key ?? routeSessionKey;
+  const processSessionKey = chatId && temporary ? `websocket:${chatId}`
+    : chatId && historyKey?.startsWith("websocket:") ? historyKey : null;
+  const activityParentKey = historyKey ?? processSessionKey;
   // Explicit device-local choice; `null` follows the available space.
   const [sessionSummaryPreference, setSessionSummaryPreference] =
     useState<SessionSummaryPreference>(readSessionSummaryPreference);
@@ -1212,7 +1215,7 @@ export function ThreadShell({
     parentKey: string;
     view: SessionActivityView;
   } | null>(null);
-  const activityInspectorView = sessionActivityInspector?.parentKey === historyKey
+  const activityInspectorView = sessionActivityInspector?.parentKey === activityParentKey
     ? sessionActivityInspector.view
     : null;
   const permissionOwnerChatIdRef = useRef(chatId);
@@ -1671,6 +1674,7 @@ export function ThreadShell({
     stopTarget,
     runState,
     connectionOpen,
+    sessionProcesses,
     hasUnknownMessageSend,
     runStartedAt,
     retryStatus,
@@ -1698,7 +1702,12 @@ export function ThreadShell({
     historyStopTargetSnapshotAvailable,
     separateControls,
     historyRunState,
+    historyAccessDenied ? null : processSessionKey,
   );
+  const processControls = processSessionKey && !historyAccessDenied ? {
+    ...sessionProcesses,
+    canStop: connectionOpen && (!isMobileRuntimeActive() || mobileOwnerCapability()),
+  } : undefined;
 
   useEffect(() => {
     setExternalApprovals({});
@@ -2002,7 +2011,8 @@ export function ThreadShell({
   const inspectorTab = openInspectorTabs.includes(selectedInspector)
     ? selectedInspector
     : openInspectorTabs[0] ?? null;
-  const inspectorDocked = shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
+  const processSheet = inspectorTab === "session" && activityInspectorView === "processes" && isMobileRuntimeActive();
+  const inspectorDocked = !processSheet && shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
   const inspectorVisible = !inspectorCollapsed && (inspectorDocked || composerActive);
   const inspectorOpen = inspectorVisible && inspectorTab !== null;
   const inspectorModal = inspectorVisible && inspectorTab !== null && !inspectorDocked;
@@ -3614,11 +3624,12 @@ export function ThreadShell({
   }, [historyKey]);
 
   const handleOpenSessionActivity = useCallback((view: SessionActivityView) => {
-    if (!historyKey || historyAccessDenied) return;
-    setSessionActivityInspector({ parentKey: historyKey, view });
+    const parentKey = view === "processes" ? processSessionKey : historyKey;
+    if (!parentKey || historyAccessDenied) return;
+    setSessionActivityInspector({ parentKey, view });
     setSelectedInspector("session");
     setInspectorCollapsed(false);
-  }, [historyAccessDenied, historyKey]);
+  }, [historyAccessDenied, historyKey, processSessionKey]);
 
   // The whole-session rail loads bounded prompt summaries on demand and
   // reveals unloaded prompts by identity without clobbering the current view.
@@ -3718,6 +3729,7 @@ export function ThreadShell({
     setInspectorCollapsed(false);
   }, [assetsInspectorOpen, historyKey, inspectorCollapsed, inspectorTab, temporary]);
 
+  const hasSessionProcesses = !!processControls?.processes.length;
   const handleToggleInspectorPanel = useCallback(() => {
     if (inspectorOpen) {
       setInspectorCollapsed(true);
@@ -3727,11 +3739,15 @@ export function ThreadShell({
       setInspectorCollapsed(false);
       return;
     }
+    if (hasSessionProcesses) {
+      handleOpenSessionActivity("processes");
+      return;
+    }
     if (!historyKey || temporary) return;
     setSelectedInspector("assets");
     setAssetsInspectorOpen(true);
     setInspectorCollapsed(false);
-  }, [historyKey, inspectorOpen, inspectorTab, temporary]);
+  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, temporary]);
 
   const handleForkFromMessage = useCallback(
     async (beforeUserIndex: number) => {
@@ -4135,7 +4151,7 @@ export function ThreadShell({
       <HeroGreeting text={t(heroGreetingKey)} />
     </div>
   );
-  const canToggleInspector = Boolean(historyKey && !temporary) || inspectorTab !== null;
+  const canToggleInspector = Boolean(historyKey && !temporary) || hasSessionProcesses || inspectorTab !== null;
   const generatedAssetsAction = canToggleInspector ? (
     <>
       {historyKey && !temporary ? (
@@ -4247,6 +4263,7 @@ export function ThreadShell({
       onClose={() => setSessionSummaryChoice(false)}
       artifacts={sessionArtifacts}
       subagents={sessionSubagents}
+      processes={processControls}
       fileChanges={summaryData?.files}
       historyPartial={summaryHistoryPartial}
       onOpenActivity={handleOpenSessionActivity}
@@ -4328,6 +4345,7 @@ export function ThreadShell({
           fileChanges={summaryData?.files}
           historyPartial={summaryHistoryPartial}
           subagents={sessionSubagents}
+          processes={processControls}
           modal={!inspectorDocked}
           visible={inspectorVisible && inspectorTab === "session"}
           onViewChange={handleOpenSessionActivity}
@@ -4412,6 +4430,8 @@ export function ThreadShell({
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}
+      processes={processControls?.processes}
+      onOpenProcesses={() => handleOpenSessionActivity("processes")}
       generatedAssetsAction={rightPanelActionsInInspector ? undefined : generatedAssetsAction}
       temporaryChatEnabled={temporaryChatEnabled}
       temporaryChatDisabled={booting || turnActive}
@@ -4555,6 +4575,7 @@ export function ThreadShell({
         tabs={inspectorTabs}
         selected={inspectorTab}
         containerWidth={shellWidth}
+        forceSheet={processSheet}
         visible={inspectorVisible}
         headerActions={rightPanelActionsInInspector ? generatedAssetsAction : undefined}
         onSelect={setSelectedInspector}

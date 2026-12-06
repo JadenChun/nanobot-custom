@@ -54,6 +54,7 @@ interface ThreadInspectorProps {
   tabs: InspectorTab[];
   selected: InspectorTabId | null;
   containerWidth: number;
+  forceSheet?: boolean;
   visible: boolean;
   headerActions?: ReactNode;
   onSelect: (id: InspectorTabId) => void;
@@ -64,6 +65,7 @@ export function ThreadInspector({
   tabs,
   selected,
   containerWidth,
+  forceSheet = false,
   visible,
   headerActions,
   onSelect,
@@ -74,10 +76,6 @@ export function ThreadInspector({
   const [preferredWidth, setPreferredWidth] = useState<number | null>(null);
   const tabRefs = useRef<Partial<Record<InspectorTabId, HTMLButtonElement | null>>>({});
   const dragRef = useRef<{ pointer: number; startX: number; width: number; direction: number } | null>(null);
-  const docked = containerWidth >= MIN_INSPECTOR_DOCK_WIDTH;
-  const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, containerWidth - MIN_CHAT_WIDTH));
-  const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_INSPECTOR_WIDTH, Math.round(width)));
-  const width = clampWidth(preferredWidth ?? containerWidth * 0.44);
 
   // Keep the panel mounted while it animates closed. The docked panel animates
   // its width (see `.thread-inspector-dock` in globals.css) so the chat column
@@ -91,8 +89,13 @@ export function ThreadInspector({
   }
   const exiting = phase === "exiting";
   const asideRef = useRef<HTMLElement>(null);
-  const lastShownRef = useRef<{ tabs: InspectorTab[]; selected: InspectorTabId } | null>(null);
-  if (selected !== null) lastShownRef.current = { tabs, selected };
+  const lastShownRef = useRef<{ tabs: InspectorTab[]; selected: InspectorTabId; forceSheet: boolean } | null>(null);
+  if (selected !== null) lastShownRef.current = { tabs, selected, forceSheet };
+  const sheet = selected === null && exiting ? lastShownRef.current?.forceSheet : forceSheet;
+  const docked = !sheet && containerWidth >= MIN_INSPECTOR_DOCK_WIDTH;
+  const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, containerWidth - MIN_CHAT_WIDTH));
+  const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_INSPECTOR_WIDTH, Math.round(width)));
+  const width = clampWidth(preferredWidth ?? containerWidth * 0.44);
 
   useLayoutEffect(() => {
     if (!exiting) return;
