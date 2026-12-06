@@ -431,6 +431,30 @@ def websocket_turn_scope(chat_id: str) -> dict[str, Any] | None:
     return dict(turn.workspace_scope)
 
 
+def update_websocket_turn_scope(
+    chat_id: str,
+    workspace_scope: dict[str, Any],
+    *,
+    owner: str | None = None,
+    turn_id: str | None = None,
+) -> bool:
+    """Sync the active WebUI turn's captured scope after an in-turn focus change."""
+    turns = _WEBSOCKET_ACTIVE_TURNS.get(chat_id)
+    if not turns:
+        return False
+    target_owner = owner or _WEBSOCKET_TURN_OWNERS.get(chat_id)
+    if not target_owner or target_owner not in turns:
+        return False
+    turn = turns[target_owner]
+    if turn_id is not None and turn.turn_id != turn_id:
+        return False
+    turns[target_owner] = replace(
+        turn,
+        workspace_scope=dict(workspace_scope),
+    )
+    return True
+
+
 def upgrade_websocket_turn_scope_to_full(chat_id: str, project_path: str) -> bool:
     """Promote the active WebUI turn's captured scope from restricted to full on the same project."""
     owner = _WEBSOCKET_TURN_OWNERS.get(chat_id)

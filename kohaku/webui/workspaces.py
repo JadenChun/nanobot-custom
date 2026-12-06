@@ -1309,7 +1309,11 @@ class WebUIWorkspaceController:
                 )
             return {
                 "workspace_scope": self.scope_payload(
-                    self._scope_for_mode(scope.project_path, "full")
+                    self._scope_for_mode(
+                        scope.project_path,
+                        "full",
+                        selection_source=scope.selection_source,
+                    )
                 ),
                 "workspace_permissions": current_projection,
             }
@@ -1323,7 +1327,11 @@ class WebUIWorkspaceController:
                 raise WorkspacePermissionActionError(503, "permission_state_unavailable")
             try:
                 grant_store.snapshot()
-                source_scope = self._scope_for_mode(scope.project_path, "full")
+                source_scope = self._scope_for_mode(
+                    scope.project_path,
+                    "full",
+                    selection_source=scope.selection_source,
+                )
 
                 def full_only_counts() -> tuple[int, int]:
                     return grant_store.view.session_native_process_counts(
@@ -1407,7 +1415,11 @@ class WebUIWorkspaceController:
                 )
                 self._deferred_full_sources.pop(chat_id, None)
             except WorkspacePermissionConflictError as exc:
-                current_scope = self._scope_for_mode(scope.project_path, "full")
+                current_scope = self._scope_for_mode(
+                    scope.project_path,
+                    "full",
+                    selection_source=scope.selection_source,
+                )
                 projection = self.permission_owner.projection(
                     session_key=key,
                     source_binding=source,
@@ -1427,7 +1439,11 @@ class WebUIWorkspaceController:
                     "workspace_permissions": projection,
                 }
                 return conflict
-            restricted = self._scope_for_mode(scope.project_path, "restricted")
+            restricted = self._scope_for_mode(
+                scope.project_path,
+                "restricted",
+                selection_source=scope.selection_source,
+            )
             try:
                 self.persist_scope(
                     chat_id,
@@ -1613,11 +1629,18 @@ class WebUIWorkspaceController:
             active_turn=active_turn,
         )
 
-    def _scope_for_mode(self, path: Path, mode: str) -> WorkspaceScope:
+    def _scope_for_mode(
+        self,
+        path: Path,
+        mode: str,
+        *,
+        selection_source: Literal["user", "tool"] = "user",
+    ) -> WorkspaceScope:
         return build_workspace_scope(
             path,
             mode,
             source_channel=_WEBUI_SCOPE_CHANNEL,
+            selection_source=selection_source,
             preserve_path_identity=bool(self.focus_owner and self.focus_owner.managed),
         )
 

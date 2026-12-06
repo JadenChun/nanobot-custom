@@ -40,6 +40,7 @@ from kohaku.workspace_access_recovery import (
 )
 
 if TYPE_CHECKING:
+    from kohaku.agent.run_control import SessionRunController
     from kohaku.agent.turn import ToolOutcome, TurnContext
     from kohaku.bus.queue import MessageBus
     from kohaku.security.desktop_permissions import (
@@ -64,6 +65,7 @@ class WorkspaceFocusOwner:
         policy: ResourceAccessPolicy,
         catalog: RepositoryCatalog,
         bus: MessageBus | None = None,
+        run_control: SessionRunController | None = None,
     ) -> None:
         self.sessions = sessions
         self.agent_home = agent_home.expanduser().resolve(strict=False)
@@ -71,6 +73,7 @@ class WorkspaceFocusOwner:
         self.policy = policy
         self.catalog = catalog
         self.bus = bus
+        self.run_control = run_control
 
     @property
     def managed(self) -> bool:
@@ -574,6 +577,11 @@ class WorkspaceFocusOwner:
         from kohaku.agent.tools.context import current_request_context
         from kohaku.agent.turn import TurnSource
         from kohaku.bus.outbound_events import SessionUpdatedEvent
+        from kohaku.session.webui_turns import update_websocket_turn_scope
+        from kohaku.webui.metadata import (
+            WEBSOCKET_TURN_OWNER_METADATA_KEY,
+            WEBUI_TURN_METADATA_KEY,
+        )
         from kohaku.webui.session_identity import is_webui_session_key
 
         request = current_request_context()
@@ -607,6 +615,26 @@ class WorkspaceFocusOwner:
         current = current_workspace_scope()
         if current is None:
             return ToolResult.error("Workspace selection has no active run focus")
+        def _sync_active_run_scope(new_scope: WorkspaceScope) -> None:
+            focus = current_workspace_focus()
+            if focus is not None:
+                focus.replace(new_scope)
+            scope_meta = new_scope.metadata()
+            raw_owner = request.metadata.get(WEBSOCKET_TURN_OWNER_METADATA_KEY)
+            raw_turn_id = request.metadata.get(WEBUI_TURN_METADATA_KEY)
+            update_websocket_turn_scope(
+                request.chat_id,
+                scope_meta,
+                owner=raw_owner if isinstance(raw_owner, str) and raw_owner else None,
+                turn_id=raw_turn_id if isinstance(raw_turn_id, str) and raw_turn_id else None,
+            )
+            if self.run_control is not None:
+                self.run_control.update_workspace_scope(
+                    session_key,
+                    context.run_id,
+                    dict[str, object](scope_meta),
+                )
+
         try:
             scope = self.resolve_scope(
                 current=current,
@@ -627,18 +655,14 @@ class WorkspaceFocusOwner:
             except asyncio.CancelledError:
                 updated = await asyncio.shield(commit)
                 if updated:
-                    focus = current_workspace_focus()
-                    if focus is not None:
-                        focus.replace(scope)
+                    _sync_active_run_scope(scope)
                 raise
             if not updated:
                 return ToolResult.error("Workspace selection owner was deleted before commit")
         except (OSError, RuntimeError, ValueError, FolderGrantsUnavailableError) as exc:
             return ToolResult.error(f"Workspace selection failed: {exc}")
 
-        focus = current_workspace_focus()
-        if focus is not None:
-            focus.replace(scope)
+        _sync_active_run_scope(scope)
         if self.bus is not None:
             try:
                 await self.bus.publish_event(

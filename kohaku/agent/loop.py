@@ -2566,6 +2566,17 @@ class AgentLoop:
             key, message, turn_id=target.turn_id, exact_target=target,
         )
 
+    def _has_current_steer_full_reference(self, key: str, message: InboundMessage) -> bool:
+        """Return whether a steer message carries a live Full-access grant for *key*."""
+        steer_full_ref = full_permission_from_message(message)
+        if steer_full_ref is None or steer_full_ref.session_key != key:
+            return False
+        permission_owner = getattr(self.sessions, "desktop_permissions", None)
+        return (
+            permission_owner is not None
+            and permission_owner.is_current_full_reference(steer_full_ref)
+        )
+
     async def _admit_run_steer(
         self, key: str, run_id: str, message: InboundMessage,
     ) -> bool:
@@ -2579,11 +2590,28 @@ class AgentLoop:
             mailbox = handle.steer_mailbox
             if mailbox is None or mailbox.full():
                 return False
+            upgraded_scope: dict[str, object] | None = None
             if handle.workspace_scope is not None:
                 scope = message.metadata.get(WORKSPACE_SCOPE_METADATA_KEY)
                 if scope is not None and scope != handle.workspace_scope:
-                    return False
-                message.metadata[WORKSPACE_SCOPE_METADATA_KEY] = handle.workspace_scope
+                    scope_dict = (
+                        cast(dict[str, object], scope)
+                        if isinstance(scope, dict)
+                        else None
+                    )
+                    is_same_project_full_upgrade = (
+                        scope_dict is not None
+                        and scope_dict.get("access_mode") == "full"
+                        and handle.workspace_scope.get("access_mode") == "restricted"
+                        and scope_dict.get("project_path") == handle.workspace_scope.get("project_path")
+                        and self._has_current_steer_full_reference(key, message)
+                    )
+                    if not is_same_project_full_upgrade or scope_dict is None:
+                        return False
+                    upgraded_scope = dict[str, object](scope_dict)
+                    message.metadata[WORKSPACE_SCOPE_METADATA_KEY] = dict(upgraded_scope)
+                else:
+                    message.metadata[WORKSPACE_SCOPE_METADATA_KEY] = dict(handle.workspace_scope)
             admission = self._source_activity_admissions.get(key)
             identifier: str | None = None
             if admission is not None:
@@ -2601,6 +2629,8 @@ class AgentLoop:
                 if outcome.followup_pending is not True:
                     return False
                 if outcome.followup_duplicate and identifier in admission.followup_queued:
+                    if upgraded_scope is not None:
+                        handle.workspace_scope = upgraded_scope
                     return True
             if self.run_control.active_run(key) is not handle or handle.cancel_requested:
                 return False
@@ -2609,8 +2639,12 @@ class AgentLoop:
             except asyncio.QueueFull:
                 if admission is not None:
                     self._pending_republish.setdefault(key, []).append(message)
+                    if upgraded_scope is not None:
+                        handle.workspace_scope = upgraded_scope
                     return True
                 return False
+            if upgraded_scope is not None:
+                handle.workspace_scope = upgraded_scope
             if admission is not None and identifier is not None:
                 admission.mark_followup_enqueued(identifier)
             return True
@@ -2693,6 +2727,7 @@ class AgentLoop:
                 sessions_root=self.sessions.sessions_root,
             ),
             bus=self.bus,
+            run_control=self.run_control,
         )
 
     def register_runtime_context_provider(
@@ -5952,6 +5987,13 @@ class AgentLoop:
             )
         focus.full_reference = steer_full_ref
         run_context.workspace_full_reference = steer_full_ref
+        run_control = getattr(self, "run_control", None)
+        if run_control is not None:
+            run_control.update_workspace_scope(
+                active_session_key,
+                run_context.run_id,
+                dict[str, object](focus.scope.metadata()),
+            )
         return True
 
     @staticmethod
@@ -8355,7 +8397,23 @@ class AgentLoop:
             focus.replace(selected.scope)
             focus.task_reference = selected.task_reference
             context.workspace_task_reference = selected.task_reference
-            run.workspace_scope = dict[str, object](selected.scope.metadata())
+            scope_meta = selected.scope.metadata()
+            run.workspace_scope = dict[str, object](scope_meta)
+            chat_id = webui_chat_id(key)
+            if chat_id is not None:
+                from kohaku.session.webui_turns import update_websocket_turn_scope
+
+                raw_owner: object = (
+                    context.request.metadata.get(WEBSOCKET_TURN_OWNER_METADATA_KEY)
+                    if context.request is not None
+                    else None
+                )
+                update_websocket_turn_scope(
+                    chat_id,
+                    scope_meta,
+                    owner=raw_owner if isinstance(raw_owner, str) and raw_owner else None,
+                    turn_id=run.turn_id,
+                )
             return {"status": "allowed", "project_path": str(selected.scope.project_path)}
         finally:
             if self.sessions.live_folder_access.get(key) is waiter:

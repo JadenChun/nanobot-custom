@@ -444,8 +444,12 @@ export function useKohakuStream(
   const consumeQueuedAttempt = useCallback((binding: QueuedAttemptBinding) => (
     chatId ? client.consumeQueuedAttempt(chatId, binding) : false
   ), [chatId, client]);
-  const initialRunStartedAt = initialRunStateInput !== undefined
-    ? initialRunStateInput?.started_at ?? null
+  const cachedLiveRunState = chatId ? client.getRunState?.(chatId) : undefined;
+  const initialRunState = cachedLiveRunState !== undefined
+    ? cachedLiveRunState
+    : initialRunStateInput;
+  const initialRunStartedAt = initialRunState !== undefined
+    ? initialRunState?.started_at ?? null
     : (chatId ? client.getRunStartedAt(chatId) : null);
   const [messages, setMessages] = useState<UIMessage[]>(initialMessages);
   const messagesRef = useRef(messages);
@@ -457,13 +461,13 @@ export function useKohakuStream(
     initialStreaming
     || hasPendingToolCalls
     || initialRunStartedAt !== null
-    || (initialRunStateInput !== undefined && initialRunStateInput !== null),
+    || (initialRunState !== undefined && initialRunState !== null),
   );
   /** Unix epoch seconds when the current user turn started; cleared on ``idle``. */
   const [runStartedAt, setRunStartedAt] = useState<number | null>(initialRunStartedAt);
   const [retryStatus, setRetryStatus] = useState<RetryStatus | null>(null);
   const [goalState, setGoalState] = useState<GoalStateWsPayload | undefined>(undefined);
-  const [runState, setRunState] = useState<RunState | null | undefined>(initialRunStateInput);
+  const [runState, setRunState] = useState<RunState | null | undefined>(initialRunState);
   const [recoveryState, setRecoveryState] = useState<RecoveryState | null>(null);
   const [streamError, setStreamError] = useState<StreamError | null>(null);
   const [stopTarget, setStopTarget] = useState<StopExpectation | null>(initialStopTarget);
@@ -499,7 +503,7 @@ export function useKohakuStream(
   const deferredAnswersRef = useRef(new Map<string | undefined, string>());
   const sideChannelTurnIdsRef = useRef<Set<string>>(new Set());
   const liveStopTargetSeenRef = useRef(false);
-  const liveRunStateSeenRef = useRef(false);
+  const liveRunStateSeenRef = useRef(cachedLiveRunState !== undefined);
   const stopTargetRef = useRef(stopTarget);
   const runStateRef = useRef(runState);
   const stoppedTurnIdRef = useRef<string | null>(null);
@@ -1125,7 +1129,10 @@ export function useKohakuStream(
   // ``initialMessages`` update: a brand-new chat can receive an empty/404
   // history response after the optimistic first message has already rendered.
   useEffect(() => {
-    const restoredRunState = initialRunStateInput;
+    const liveCachedRunState = chatId ? client.getRunState?.(chatId) : undefined;
+    const restoredRunState = liveCachedRunState !== undefined
+      ? liveCachedRunState
+      : initialRunStateInput;
     const restoredRunStartedAt = restoredRunState !== undefined
       ? restoredRunState?.started_at ?? null
       : (chatId ? client.getRunStartedAt(chatId) : null);
@@ -1150,7 +1157,7 @@ export function useKohakuStream(
     stopTargetRef.current = initialStopTarget;
     trustedStopSourceRef.current = initialStopTarget?.source ?? null;
     liveStopTargetSeenRef.current = false;
-    liveRunStateSeenRef.current = false;
+    liveRunStateSeenRef.current = liveCachedRunState !== undefined;
     retiredRunIdentitiesRef.current.clear();
     staleStopTargetRef.current = null;
     staleStopTargetHistoryBaselineRef.current = null;

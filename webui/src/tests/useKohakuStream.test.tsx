@@ -5030,6 +5030,48 @@ describe("useKohakuStream", () => {
     expect(result.current.stopCanBeSent).toBe(false);
   });
 
+  it("hydrates cached live run_state before mount without letting stale history null disable steer", () => {
+    const fake = fakeClient();
+    const chatId = "chat-cached-live-run-state";
+    const activeRun: RunState = {
+      state: "running",
+      turn_id: "turn-cached",
+      run_id: "run-cached",
+      source_incarnation: "inc-cached",
+      started_at: 1_700_000_123,
+      can_stop: true,
+      can_steer: true,
+    };
+    (fake.client as unknown as { getRunState?: (id: string) => RunState | null | undefined }).getRunState =
+      (id: string) => (id === chatId ? activeRun : undefined);
+
+    const { result, rerender } = renderHook(
+      ({ initialRunState }: { initialRunState: RunState | null | undefined }) =>
+        useKohakuStream(
+          chatId,
+          EMPTY_MESSAGES,
+          false,
+          undefined,
+          chatId,
+          null,
+          undefined,
+          false,
+          false,
+          initialRunState,
+        ),
+      {
+        initialProps: { initialRunState: undefined as RunState | null | undefined },
+        wrapper: wrap(fake.client),
+      },
+    );
+
+    expect(result.current.isStreaming).toBe(true);
+    expect(result.current.runState).toEqual(activeRun);
+
+    rerender({ initialRunState: null });
+    expect(result.current.runState).toEqual(activeRun);
+  });
+
 });
 
 describe("live/replay projection before canonical-event revision migration", () => {

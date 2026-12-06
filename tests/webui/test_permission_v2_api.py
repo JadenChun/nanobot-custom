@@ -2782,3 +2782,454 @@ def test_saved_full_permission_does_not_carry_across_session_reset(
         key, new_source, can_enable_full=True, unavailable_reason=None,
     )
     assert proj["mode"] == "restricted"
+
+
+@pytest.mark.asyncio
+async def test_steer_succeeds_after_mid_turn_select_workspace_and_clear(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Mid-turn select_workspace (and clear) must keep active-turn steer scopes synced."""
+    import asyncio
+    from functools import partial
+    from types import SimpleNamespace
+
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.run_control import (
+        ActiveRunHandle,
+        SessionRunController,
+        TaskRunControlAdapter,
+    )
+    from kohaku.agent.tools.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from kohaku.agent.turn import TurnContext as RunTurnContext
+    from kohaku.agent.turn import TurnRequest, TurnSource
+    from kohaku.bus.events import InboundMessage
+    from kohaku.context_repo.catalog import RepositoryCatalog
+    from kohaku.context_repo.manager import ContextRepoManager
+    from kohaku.context_repo.policy import ResourceAccessPolicy
+    from kohaku.security.workspace_access import (
+        WORKSPACE_SCOPE_METADATA_KEY,
+        bind_workspace_scope,
+        build_workspace_scope,
+        reset_workspace_scope,
+    )
+    from kohaku.session.webui_turns import (
+        clear_websocket_turn_if_current,
+        register_queued_websocket_turn_if_idle,
+        websocket_turn_scope,
+    )
+    from kohaku.session.workspace_focus import WorkspaceFocusOwner
+    from kohaku.webui.inbound_commands import steering_target_error
+    from kohaku.webui.metadata import (
+        WEBSOCKET_TURN_OWNER_METADATA_KEY,
+        WEBUI_REQUEST_INTENT_METADATA_KEY,
+        WEBUI_TARGET_TURN_METADATA_KEY,
+        WEBUI_TURN_METADATA_KEY,
+    )
+
+    home = tmp_path / "agent"
+    project_a = tmp_path / "project-a"
+    project_b = tmp_path / "project-b"
+    instance = tmp_path / "instance"
+    for directory in (home, project_a, project_b):
+        directory.mkdir()
+
+    chat_id = "steer-after-select-workspace"
+    key = f"websocket:{chat_id}"
+    manager = SessionManager(home, sessions_root=tmp_path / "sessions")
+    grants = FolderGrantStore(
+        agent_home=home,
+        instance_root=instance,
+        path=instance / "webui" / "folder-grants.json",
+    )
+    snap = grants.upsert(
+        {"path": str(project_a), "file_access": "read_write", "commands": True},
+        expected_revision=grants.snapshot().revision,
+    )
+    grants.upsert(
+        {"path": str(project_b), "file_access": "read_write", "commands": True},
+        expected_revision=snap.revision,
+    )
+    scope_a = build_workspace_scope(project_a, "restricted", selection_source="tool")
+    session = Session(key, metadata={"webui": True, WORKSPACE_SCOPE_METADATA_KEY: scope_a.metadata()})
+    manager._jsonl_store.save(session)
+    manager._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    controller = WebUIWorkspaceController(
+        session_manager=manager,
+        default_workspace=home,
+        default_restrict_to_workspace=True,
+        grant_store=grants,
+        native_supervisor_available=True,
+    )
+
+    turn_owner = register_queued_websocket_turn_if_idle(
+        chat_id,
+        "turn-1",
+        workspace_scope=scope_a.metadata(),
+    )
+    assert turn_owner is not None
+    run_control = SessionRunController()
+    mailbox: asyncio.Queue[InboundMessage] = asyncio.Queue(maxsize=20)
+    fake_loop = SimpleNamespace(
+        run_control=run_control,
+        sessions=manager,
+        _source_activity_admissions={},
+        _pending_republish={},
+    )
+    fake_loop._has_current_steer_full_reference = partial(
+        AgentLoop._has_current_steer_full_reference, fake_loop,
+    )
+    admit = partial(AgentLoop._admit_run_steer, fake_loop, key, "run-1")
+    root_task = asyncio.create_task(asyncio.sleep(60))
+    handle = ActiveRunHandle(
+        run_id="run-1",
+        turn_id="turn-1",
+        source_incarnation="inc-1",
+        state="running",
+        cancel_requested=False,
+        active_task=root_task,
+        workspace_scope=dict[str, object](scope_a.metadata()),
+        started_at=1.0,
+        harness_kind="native",
+        steer_mailbox=mailbox,
+        adapter=TaskRunControlAdapter(root_task, admit_steer=admit),
+        can_steer=True,
+    )
+    run_control.register(key, handle)
+
+    policy = ResourceAccessPolicy(
+        workspace=home,
+        context_manager=ContextRepoManager(),
+        folder_grants=grants.view,
+        managed_webui_only=True,
+        sandbox_default=True,
+    )
+    focus_owner = WorkspaceFocusOwner(
+        sessions=manager,
+        agent_home=home,
+        grants=grants.view,
+        policy=policy,
+        catalog=RepositoryCatalog.for_workspace(home, sessions_root=manager.sessions_root),
+        run_control=run_control,
+    )
+
+    execution_owner = SimpleNamespace(validate_dispatch=lambda: None)
+    turn_ctx = RunTurnContext(
+        run_id="run-1",
+        session_key=key,
+        request=TurnRequest(
+            source=TurnSource.GATEWAY,
+            session_key=key,
+            content="investigate strata",
+            metadata={
+                WEBUI_TURN_METADATA_KEY: "turn-1",
+                WEBSOCKET_TURN_OWNER_METADATA_KEY: turn_owner,
+            },
+        ),
+        execution_owner=execution_owner,  # type: ignore[arg-type]
+    )
+    req_token = bind_request_context(RequestContext(
+        channel="websocket",
+        chat_id=chat_id,
+        session_key=key,
+        persistent_session=True,
+        metadata={
+            WEBUI_TURN_METADATA_KEY: "turn-1",
+            WEBSOCKET_TURN_OWNER_METADATA_KEY: turn_owner,
+        },
+    ))
+    ws_token = bind_workspace_scope(scope_a, permission_owner=manager.desktop_permissions)
+    try:
+        # 1. Agent calls select_workspace mid-turn to switch from project_a -> project_b.
+        select_result = await focus_owner.select_from_tool(
+            turn_ctx,
+            action="select",
+            path=str(project_b),
+        )
+        assert "project-b" in select_result
+
+        expected_b = build_workspace_scope(project_b, "restricted", selection_source="tool").metadata()
+        assert websocket_turn_scope(chat_id) == expected_b
+        assert handle.workspace_scope == expected_b
+
+        steer_envelope = {
+            "request_intent": "steer",
+            "target_turn_id": "turn-1",
+            "content": "do not edit strata",
+        }
+        steer_scope = controller.scope_for_message(
+            steer_envelope,
+            chat_id=chat_id,
+            chat_running=True,
+            controls_available=True,
+        )
+        assert steer_scope.metadata() == expected_b
+        assert steering_target_error(steer_envelope, chat_id=chat_id, scope=steer_scope) is None
+
+        steer_msg = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id=chat_id,
+            content="do not edit strata",
+            metadata={
+                WEBUI_REQUEST_INTENT_METADATA_KEY: "steer",
+                WEBUI_TARGET_TURN_METADATA_KEY: "turn-1",
+                WORKSPACE_SCOPE_METADATA_KEY: steer_scope.metadata(),
+            },
+        )
+        assert await run_control.enqueue_steer(key, steer_msg, turn_id="turn-1") is True
+        assert mailbox.get_nowait() is steer_msg
+
+        # 2. Agent calls select_workspace(action="clear") back to agent_home; steer still works.
+        clear_result = await focus_owner.select_from_tool(turn_ctx, action="clear")
+        assert "agent" in clear_result
+        expected_home = build_workspace_scope(home, "restricted", selection_source="user").metadata()
+        assert websocket_turn_scope(chat_id) == expected_home
+        assert handle.workspace_scope == expected_home
+
+        steer_scope_home = controller.scope_for_message(
+            steer_envelope,
+            chat_id=chat_id,
+            chat_running=True,
+            controls_available=True,
+        )
+        assert steering_target_error(steer_envelope, chat_id=chat_id, scope=steer_scope_home) is None
+        steer_msg_home = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id=chat_id,
+            content="continue in home",
+            metadata={
+                WEBUI_REQUEST_INTENT_METADATA_KEY: "steer",
+                WEBUI_TARGET_TURN_METADATA_KEY: "turn-1",
+                WORKSPACE_SCOPE_METADATA_KEY: steer_scope_home.metadata(),
+            },
+        )
+        assert await run_control.enqueue_steer(key, steer_msg_home, turn_id="turn-1") is True
+        assert mailbox.get_nowait() is steer_msg_home
+    finally:
+        reset_workspace_scope(ws_token)
+        reset_request_context(req_token)
+        root_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await root_task
+        clear_websocket_turn_if_current(chat_id, turn_owner)
+
+
+@pytest.mark.asyncio
+async def test_steer_admits_mid_turn_restricted_to_full_upgrade_through_run_controller(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Mid-turn restricted -> full upgrade must pass both ingress and _admit_run_steer."""
+    import asyncio
+    from functools import partial
+    from types import SimpleNamespace
+
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.run_control import (
+        ActiveRunHandle,
+        SessionRunController,
+        TaskRunControlAdapter,
+    )
+    from kohaku.agent.tools import native_process
+    from kohaku.bus.events import InboundMessage
+    from kohaku.security.desktop_permissions import attach_full_permission_to_message
+    from kohaku.security.workspace_access import (
+        WORKSPACE_SCOPE_METADATA_KEY,
+        build_workspace_scope,
+    )
+    from kohaku.session.webui_turns import (
+        clear_websocket_turn_if_current,
+        register_queued_websocket_turn_if_idle,
+        upgrade_websocket_turn_scope_to_full,
+        websocket_turn_scope,
+    )
+    from kohaku.webui.inbound_commands import steering_target_error
+
+    monkeypatch.setattr(native_process, "native_supervisor_available", lambda: True)
+    home = tmp_path / "agent"
+    project = tmp_path / "project"
+    instance = tmp_path / "instance"
+    home.mkdir()
+    project.mkdir()
+
+    chat_id = "steer-full-admit"
+    key = f"websocket:{chat_id}"
+    manager = SessionManager(home, sessions_root=tmp_path / "sessions")
+    grants = FolderGrantStore(
+        agent_home=home,
+        instance_root=instance,
+        path=instance / "webui" / "folder-grants.json",
+    )
+    controller = WebUIWorkspaceController(
+        session_manager=manager,
+        default_workspace=home,
+        default_restrict_to_workspace=True,
+        grant_store=grants,
+        native_supervisor_available=True,
+    )
+    # Start in restricted mode with selection_source="tool" (e.g., from select_workspace).
+    restricted_scope = build_workspace_scope(project, "restricted", selection_source="tool")
+    session = Session(key, metadata={"webui": True, WORKSPACE_SCOPE_METADATA_KEY: restricted_scope.metadata()})
+    manager._jsonl_store.save(session)
+    manager._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    owner = manager.desktop_permissions
+    source = controller._source_binding(key)
+    assert source is not None
+
+    turn_owner = register_queued_websocket_turn_if_idle(
+        chat_id,
+        "turn-1",
+        workspace_scope=restricted_scope.metadata(),
+    )
+    assert turn_owner is not None
+    run_control = SessionRunController()
+    mailbox: asyncio.Queue[InboundMessage] = asyncio.Queue(maxsize=20)
+    fake_loop = SimpleNamespace(
+        run_control=run_control,
+        sessions=manager,
+        _source_activity_admissions={},
+        _pending_republish={},
+    )
+    fake_loop._has_current_steer_full_reference = partial(
+        AgentLoop._has_current_steer_full_reference, fake_loop,
+    )
+    admit = partial(AgentLoop._admit_run_steer, fake_loop, key, "run-1")
+    root_task = asyncio.create_task(asyncio.sleep(60))
+    handle = ActiveRunHandle(
+        run_id="run-1",
+        turn_id="turn-1",
+        source_incarnation=source["incarnation"],
+        state="running",
+        cancel_requested=False,
+        active_task=root_task,
+        workspace_scope=dict[str, object](restricted_scope.metadata()),
+        started_at=1.0,
+        harness_kind="native",
+        steer_mailbox=mailbox,
+        adapter=TaskRunControlAdapter(root_task, admit_steer=admit),
+        can_steer=True,
+    )
+    run_control.register(key, handle)
+    try:
+        initial = controller._permission_projection(
+            key, source, can_enable_full=True, unavailable_reason=None,
+        )
+        enabled = controller.set_permission_mode({
+            "chat_id": chat_id,
+            "mode": "full",
+            "expected_runtime_id": owner.runtime_id,
+            "expected_permission_revision": initial["revision"],
+        }, local_ui=True)
+        assert "error" not in enabled
+
+        steer_envelope = {
+            "request_intent": "steer",
+            "target_turn_id": "turn-1",
+            "content": "go full",
+        }
+        steer_scope = controller.scope_for_message(
+            steer_envelope,
+            chat_id=chat_id,
+            chat_running=True,
+            controls_available=True,
+        )
+        assert steer_scope.access_mode == "full"
+        assert steer_scope.selection_source == "tool"
+        assert steering_target_error(steer_envelope, chat_id=chat_id, scope=steer_scope) is None
+
+        # Without a valid Full reference attached, _admit_run_steer must still reject the escalation.
+        unauth_msg = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id=chat_id,
+            content="forged full",
+            metadata={WORKSPACE_SCOPE_METADATA_KEY: steer_scope.metadata()},
+        )
+        assert await run_control.enqueue_steer(key, unauth_msg, turn_id="turn-1") is False
+
+        # With an authorized Full reference, _admit_run_steer admits and upgrades handle.workspace_scope.
+        full_ref = controller.ingress_full_reference(chat_id, local_ui=True, request_turn_id="steer-1")
+        assert full_ref is not None
+        controller.mark_full_request_admitted(chat_id)
+        assert upgrade_websocket_turn_scope_to_full(chat_id, str(steer_scope.project_path))
+        assert websocket_turn_scope(chat_id) == steer_scope.metadata()
+
+        auth_msg = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id=chat_id,
+            content="go full",
+            metadata={WORKSPACE_SCOPE_METADATA_KEY: steer_scope.metadata()},
+        )
+        attach_full_permission_to_message(auth_msg, full_ref)
+        assert await run_control.enqueue_steer(key, auth_msg, turn_id="turn-1") is True
+        assert mailbox.get_nowait() is auth_msg
+        assert handle.workspace_scope == steer_scope.metadata()
+
+        # A second steer after the upgrade also succeeds on both ingress and run_control.
+        assert steering_target_error(steer_envelope, chat_id=chat_id, scope=steer_scope) is None
+        second_msg = InboundMessage(
+            channel="websocket",
+            sender_id="user",
+            chat_id=chat_id,
+            content="second steer",
+            metadata={WORKSPACE_SCOPE_METADATA_KEY: steer_scope.metadata()},
+        )
+        assert await run_control.enqueue_steer(key, second_msg, turn_id="turn-1") is True
+        assert mailbox.get_nowait() is second_msg
+    finally:
+        root_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await root_task
+        clear_websocket_turn_if_current(chat_id, turn_owner)
+
+
+def test_update_websocket_turn_scope_guards_turn_identity() -> None:
+    from kohaku.session.webui_turns import (
+        clear_websocket_turn_if_current,
+        register_queued_websocket_turn_if_idle,
+        update_websocket_turn_scope,
+        websocket_turn_scope,
+    )
+
+    chat_id = "update-turn-scope-guard"
+    owner = register_queued_websocket_turn_if_idle(
+        chat_id,
+        "turn-live",
+        workspace_scope={"project_path": "/a", "access_mode": "restricted"},
+    )
+    assert owner is not None
+    try:
+        assert update_websocket_turn_scope(
+            chat_id,
+            {"project_path": "/b", "access_mode": "restricted"},
+            owner=owner,
+            turn_id="turn-other",
+        ) is False
+        assert websocket_turn_scope(chat_id) == {"project_path": "/a", "access_mode": "restricted"}
+
+        assert update_websocket_turn_scope(
+            chat_id,
+            {"project_path": "/b", "access_mode": "restricted"},
+            owner=owner,
+            turn_id="turn-live",
+        ) is True
+        assert websocket_turn_scope(chat_id) == {"project_path": "/b", "access_mode": "restricted"}
+    finally:
+        clear_websocket_turn_if_current(chat_id, owner)

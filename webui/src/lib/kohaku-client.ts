@@ -387,6 +387,7 @@ export class KohakuClient {
   private runGenerationByChatId = new Map<string, number>();
   /** Turn associated with the latest generation, retained after idle for reconciliation. */
   private latestRunTurnIdByChatId = new Map<string, string>();
+  private latestLiveRunStateByChatId = new Map<string, RunState | null>();
   /** Submitted or running turns not yet closed by lifecycle or canonical state. */
   private unsettledRunTurnIdsByChatId = new Map<string, Set<string>>();
   /** Correlated WebUI sends retained until protocol/canonical disposition. */
@@ -559,8 +560,32 @@ export class KohakuClient {
     return this.latestRunTurnIdByChatId.get(chatId) ?? null;
   }
 
+  /** Latest live ``run_state`` observed on the WebSocket for *chatId*, if any. */
+  getRunState(chatId: string): RunState | null | undefined {
+    return this.latestLiveRunStateByChatId.get(chatId);
+  }
+
   /** Restore the canonical active turn for controls and live completion. */
-  hydrateActiveRun(chatId: string, state: RunState | null | undefined): void {
+  hydrateActiveRun(
+    chatId: string,
+    state: RunState | null | undefined,
+    source: "history" | "live" = "history",
+  ): void {
+    if (source === "live" && state !== undefined) {
+      if (state === null) {
+        this.latestLiveRunStateByChatId.set(chatId, null);
+      } else if (
+        !state.turn_id
+        || !this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(state.turn_id)
+      ) {
+        const previousLive = this.latestLiveRunStateByChatId.get(chatId);
+        const olderThanLive = previousLive != null
+          && previousLive.started_at !== null
+          && state.started_at !== null
+          && state.started_at < previousLive.started_at;
+        if (!olderThanLive) this.latestLiveRunStateByChatId.set(chatId, state);
+      }
+    }
     if (!state?.turn_id) return;
     const turnId = state.turn_id;
     if (this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(turnId)) return;
@@ -578,6 +603,7 @@ export class KohakuClient {
     const unsettled = [...(this.unsettledRunTurnIdsByChatId.get(chatId) ?? [])];
     for (const turnId of unsettled) this.settleRunTurn(chatId, turnId);
     this.latestRunTurnIdByChatId.delete(chatId);
+    this.latestLiveRunStateByChatId.delete(chatId);
     this.clearOwnedRuns(chatId);
     this.clearSideChannelTurns(chatId);
     stopMobileRunKeepAlive(chatId);
@@ -1250,6 +1276,7 @@ export class KohakuClient {
       return;
     }
     this.latestRunTurnIdByChatId.delete(chatId);
+    this.latestLiveRunStateByChatId.delete(chatId);
     if (this.runStartedAtByChatId.delete(chatId)) {
       this.emitRunStatus(chatId, null);
     }
@@ -1323,6 +1350,10 @@ export class KohakuClient {
 
   private recordGoalStatusForRunStrip(chatId: string, ev: InboundEvent): void {
     if (ev.event === "turn_end") {
+      const liveState = this.latestLiveRunStateByChatId.get(chatId);
+      if (liveState && (!ev.turn_id || !liveState.turn_id || liveState.turn_id === ev.turn_id)) {
+        this.latestLiveRunStateByChatId.set(chatId, null);
+      }
       this.recordRunCompletion(chatId, ev.turn_id);
       return;
     }
@@ -2041,6 +2072,7 @@ export class KohakuClient {
   }
 
   private clearRunStatusesForReconnect(): void {
+    this.latestLiveRunStateByChatId.clear();
     if (this.runStartedAtByChatId.size === 0) return;
     const chatIds = [...this.runStartedAtByChatId.keys()];
     this.runStartedAtByChatId.clear();
@@ -2296,7 +2328,7 @@ export class KohakuClient {
     }
 
     if (parsed.event === "attached") {
-      this.hydrateActiveRun(parsed.chat_id, parsed.run_state);
+      this.hydrateActiveRun(parsed.chat_id, parsed.run_state, "live");
       this.externalApprovals.delete(parsed.chat_id);
       if (parsed.live_turn_controls === true) this.liveTurnControls.add(parsed.chat_id);
       else this.liveTurnControls.delete(parsed.chat_id);
@@ -2441,7 +2473,7 @@ export class KohakuClient {
       // Check before consuming the running state. A legacy synthesized ID,
       // duplicate terminal frame, or reconnect's idle snapshot is display
       // evidence only and cannot release a new input from the queue.
-      if (parsed.event === "run_state") this.hydrateActiveRun(chatId, parsed.run_state);
+      if (parsed.event === "run_state") this.hydrateActiveRun(chatId, parsed.run_state, "live");
       const liveNaturalCompletion = parsed.event === "turn_end"
         && this.status_ === "open"
         && receivedTurnId !== null
@@ -2879,6 +2911,7 @@ export class KohakuClient {
     if (wasRunning || hadOwnedRun) stopMobileRunKeepAlive(chatId);
     this.runGenerationByChatId.delete(chatId);
     this.latestRunTurnIdByChatId.delete(chatId);
+    this.latestLiveRunStateByChatId.delete(chatId);
     this.unsettledRunTurnIdsByChatId.delete(chatId);
     this.canonicalCompletedTurnIdsByChatId.delete(chatId);
     this.goalStateByChatId.delete(chatId);

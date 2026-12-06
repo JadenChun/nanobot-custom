@@ -282,6 +282,18 @@ class SessionRunController:
             return False
         return await handle.adapter.enqueue_steer(message)
 
+    def update_workspace_scope(
+        self,
+        session_key: str,
+        run_id: str,
+        workspace_scope: dict[str, object],
+    ) -> bool:
+        handle = self.active_run(session_key)
+        if handle is None or handle.run_id != run_id:
+            return False
+        handle.workspace_scope = dict(workspace_scope)
+        return True
+
     def set_active_children(
         self,
         session_key: str,

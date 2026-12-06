@@ -3579,4 +3579,44 @@ describe("WebUI mutation replay safety", () => {
     });
     await expect(pending).resolves.toEqual(state);
   });
+
+  it("caches live run_state across early delivery and clears it on turn_end", () => {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+
+    const chatId = "chat-early-run-state";
+    expect(client.getRunState(chatId)).toBeUndefined();
+
+    const activeRun = {
+      state: "running" as const,
+      turn_id: "turn-early",
+      run_id: "run-early",
+      source_incarnation: "inc-early",
+      started_at: 1_700_000_000,
+      can_stop: true,
+      can_steer: true,
+    };
+    socket.fakeMessage({
+      event: "run_state",
+      chat_id: chatId,
+      run_state: activeRun,
+    });
+
+    expect(client.getRunState(chatId)).toEqual(activeRun);
+
+    socket.fakeMessage({
+      event: "turn_end",
+      chat_id: chatId,
+      turn_id: "turn-early",
+      outcome: "completed",
+    });
+
+    expect(client.getRunState(chatId)).toBeNull();
+  });
 });
