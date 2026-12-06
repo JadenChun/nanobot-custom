@@ -2211,4 +2211,115 @@ describe("ThreadMessages", () => {
     expect(units[1].querySelector("[data-assistant-footer]")).not.toBeInTheDocument();
     expect(within(units[1]).getByText("First intermediate update.")).toBeVisible();
   });
+
+  it("keeps the Working shell mounted without remounting when the first activity step arrives", () => {
+    const turnId = "turn-continuous";
+    const prompt: UIMessage = {
+      id: "u-continuous",
+      role: "user",
+      content: "check files",
+      turnId,
+      turnPhase: "user",
+      deliveryStatus: "sending",
+      createdAt: 1_800_000_000_000,
+    };
+
+    const { container, rerender } = render(
+      <ThreadMessages
+        messages={[prompt]}
+        isStreaming
+        activeTurnId={turnId}
+        runStartedAt={1_800_000_000}
+      />,
+    );
+
+    const pendingStatus = screen.getByRole("status", { name: /^Working/ });
+    const shell = pendingStatus.closest<HTMLElement>("[data-state='thinking']");
+    expect(shell).not.toBeNull();
+    // Freshly sent prompt receives the compositor entrance animation.
+    const promptUnit = container.querySelector<HTMLElement>("[data-user-prompt-id='u-continuous']");
+    expect(promptUnit).toHaveClass("thread-user-message-enter");
+
+    // Delivery acknowledgement must not cut off the prompt entrance animation.
+    rerender(
+      <ThreadMessages
+        messages={[{ ...prompt, deliveryStatus: "accepted" }]}
+        isStreaming
+        activeTurnId={turnId}
+        runStartedAt={1_800_000_000}
+      />,
+    );
+    expect(promptUnit).toHaveClass("thread-user-message-enter");
+    fireEvent.animationEnd(promptUnit!);
+
+    // First tool trace arrives: the exact same ThinkingReasoningShell stays mounted.
+    rerender(
+      <ThreadMessages
+        messages={[
+          { ...prompt, deliveryStatus: "accepted" },
+          {
+            id: "tr-first",
+            role: "tool",
+            kind: "trace",
+            content: 'read_file({"path":"README.md"})',
+            traces: ['read_file({"path":"README.md"})'],
+            turnId,
+            turnPhase: "activity",
+            createdAt: 1_800_000_001_000,
+          },
+        ]}
+        isStreaming
+        activeTurnId={turnId}
+        runStartedAt={1_800_000_000}
+      />,
+    );
+
+    const liveButton = screen.getByRole("button", { name: /^Working/ });
+    expect(liveButton.closest("[data-state='thinking']")).toBe(shell);
+  });
+
+  it("replaces the reserved assistant footer slot with pending Working while streaming text", () => {
+    const turnId = "turn-direct-stream";
+    const prompt: UIMessage = {
+      id: "u-direct",
+      role: "user",
+      content: "hi",
+      turnId,
+      createdAt: 1_800_000_000_000,
+    };
+    const streamingReply: UIMessage = {
+      id: "a-direct",
+      role: "assistant",
+      content: "Hello there",
+      isStreaming: true,
+      turnId,
+      createdAt: 1_800_000_000_500,
+    };
+
+    const { container, rerender } = render(
+      <ThreadMessages
+        messages={[prompt, streamingReply]}
+        isStreaming
+        activeTurnId={turnId}
+        runStartedAt={1_800_000_000}
+      />,
+    );
+
+    expect(container.querySelector("[data-assistant-footer]")).toBeNull();
+    const pendingStatus = screen.getByRole("status", { name: /^Working/ });
+    expect(pendingStatus).toHaveClass("min-h-8");
+
+    rerender(
+      <ThreadMessages
+        messages={[prompt, { ...streamingReply, isStreaming: false, completedAt: 1_800_000_002_000 }]}
+        isStreaming={false}
+        activeTurnId={null}
+      />,
+    );
+
+    expect(screen.queryByRole("status", { name: /^Working/ })).toBeNull();
+    const footer = container.querySelector("[data-assistant-footer]");
+    expect(footer).toHaveAttribute("data-state", "visible");
+    expect(footer).toHaveClass("min-h-8");
+  });
 });

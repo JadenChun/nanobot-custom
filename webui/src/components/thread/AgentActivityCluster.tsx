@@ -191,6 +191,8 @@ interface AgentActivityClusterProps {
   childJump?: { childId: string } | null;
   /** Start unfolded even after the turn settles (read-only child transcripts). */
   defaultExpanded?: boolean;
+  /** Optional alignment class for the Working / Worked header row. */
+  headerClassName?: string;
 }
 
 /**
@@ -213,6 +215,7 @@ export function AgentActivityCluster({
   delegatedStatusAvailable = true,
   childJump = null,
   defaultExpanded = false,
+  headerClassName,
 }: AgentActivityClusterProps) {
   const { t } = useTranslation();
   const fileEditDisplayMode = useFileEditDisplayMode();
@@ -476,6 +479,7 @@ export function AgentActivityCluster({
           fadeBottom={activityScrollFade.bottom}
           hasDetails={hasVisibleActivity && !hasOnlyFileActivity}
           instantReveal={childJump !== null || (modelSegments > 0 && isTurnStreaming && !wasTurnStreaming)}
+          headerClassName={headerClassName}
           onToggle={toggleOuter}
           onScroll={onActivityScroll}
         >

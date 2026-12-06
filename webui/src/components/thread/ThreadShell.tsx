@@ -4084,14 +4084,19 @@ export function ThreadShell({
     </>
   );
 
+  const awaitingFirstMessage = Boolean(
+    pendingFirstRef.current && (booting || (chatId && pendingFirstTargetChatId === chatId)),
+  );
   const emptyState = historyAccessDenied ? (
     <div role="status" className="text-sm text-muted-foreground">
       {t("thread.conversationUnavailable", { defaultValue: "This conversation is unavailable." })}
     </div>
   ) : conversationLoading ? (
-    <div role="status" className="text-sm text-muted-foreground">
-      {t("thread.loadingConversation")}
-    </div>
+    awaitingFirstMessage ? null : (
+      <div role="status" className="text-sm text-muted-foreground">
+        {t("thread.loadingConversation")}
+      </div>
+    )
   ) : (
     <div className="flex w-full flex-col items-center text-center animate-in fade-in-0 slide-in-from-bottom-2 [animation-duration:220ms] motion-reduce:animate-none">
       <HeroGreeting text={t(heroGreetingKey)} />

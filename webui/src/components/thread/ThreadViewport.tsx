@@ -1098,16 +1098,29 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     const promptIndex = messages.findIndex(
       (message) => message.role === "user" && message.turnId === activeTurnId,
     );
-    if (
+    const isNewSubmittedTurn =
       activeTurnStartedHere
       && promptIndex >= 0
-      && threadMotionRef.current?.snapshot().turnId !== activeTurnId
-    ) {
+      && threadMotionRef.current?.snapshot().turnId !== activeTurnId;
+    if (isNewSubmittedTurn) {
       // A turn submitted in this mounted viewport establishes a new prompt
       // origin. A restored turn must first complete open-at-bottom instead.
       pendingConversationScrollRef.current = false;
+      historyScrollAnchorRef.current = null;
+      setAtBottom(true);
+      setComposerChromeHidden(false);
     }
     const prompt = promptIndex >= 0 ? messages[promptIndex] : null;
+    if (isNewSubmittedTurn && virtualize && prompt) {
+      const scrollEl = scrollRef.current;
+      if (scrollEl && !findPromptElement(scrollEl, prompt.id)) {
+        // When the user submits while scrolled far up in a virtualized chat,
+        // the newly appended prompt sits past the overscan window. Jump to the
+        // tail immediately so TanStack Virtual mounts it for anchoring.
+        const maxScrollTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        threadMotionRef.current?.jumpTo(maxScrollTop);
+      }
+    }
     const hasOutput = promptIndex >= 0
       ? messages
           .slice(promptIndex + 1)
@@ -1126,7 +1139,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       hasOutput,
       entry: activeTurnStartedHere ? "submitted" : "restored",
     });
-  }, [activeTurnId, activeTurnStartedHere, conversationReady, messages]);
+  }, [activeTurnId, activeTurnStartedHere, conversationReady, messages, virtualize]);
 
   const visibleFirstMessageId = visibleMessages[0]?.id ?? null;
   useLayoutEffect(() => {

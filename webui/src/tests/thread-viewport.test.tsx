@@ -3136,4 +3136,59 @@ describe("ThreadViewport", () => {
     fireEvent.wheel(textarea, { deltaY: 120 });
     expect(scroller.scrollTop).toBe(380);
   });
+
+  it("jumps a virtualized viewport to the tail when submitting while scrolled far up", async () => {
+    const jumpTo = vi.spyOn(ThreadCameraController.prototype, "jumpTo");
+    const longMessages = makeLongMessages(80);
+    const { container, rerender } = render(
+      <ThreadViewport
+        messages={longMessages}
+        isStreaming={false}
+        composer={<div />}
+        virtualize
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 8_000 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 0 },
+    });
+
+    // User scrolls up away from the bottom.
+    act(() => {
+      dispatchUserScroll(scroller);
+    });
+    expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
+    jumpTo.mockClear();
+
+    // User submits a new prompt while scrolled at the top: prompt is past the
+    // virtualized overscan window, so ThreadViewport must jump to the tail
+    // immediately and dismiss the Scroll to bottom button without flashing.
+    const submittedPrompt: UIMessage = {
+      id: "u-submitted-offscreen",
+      role: "user",
+      content: "fresh question",
+      turnId: "turn-offscreen",
+      deliveryStatus: "sending",
+      createdAt: 1_800_000_100_000,
+    };
+    await act(async () => {
+      rerender(
+        <ThreadViewport
+          messages={[...longMessages, submittedPrompt]}
+          isStreaming
+          composer={<div />}
+          activeTurnId="turn-offscreen"
+          activeTurnStartedHere
+          virtualize
+        />,
+      );
+    });
+
+    expect(jumpTo).toHaveBeenCalledWith(7_400);
+    expect(scroller.scrollTop).toBe(7_400);
+    expect(screen.queryByRole("button", { name: "Scroll to bottom" })).not.toBeInTheDocument();
+  });
 });

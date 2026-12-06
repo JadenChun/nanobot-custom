@@ -1,10 +1,11 @@
-import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, type AnimationEvent as ReactAnimationEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { MessageBubble } from "@/components/MessageBubble";
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { AssistantSelectionAction } from "@/components/thread/AssistantSelectionAction";
 import { projectActivityTimeline, type TurnUnit } from "@/lib/activity-timeline";
+import { cn } from "@/lib/utils";
 import type {
   CliAppInfo,
   DelegatedChildReference,
@@ -50,6 +51,10 @@ interface ThreadMessagesProps {
 }
 
 export type DisplayUnit = TurnUnit;
+
+type RenderDisplayUnit =
+  | (Extract<DisplayUnit, { type: "activity" }> & { isPendingActivity?: boolean })
+  | Extract<DisplayUnit, { type: "message" }>;
 
 export function buildDisplayUnits(messages: UIMessage[]): DisplayUnit[] {
   return projectActivityTimeline(messages);
@@ -149,14 +154,34 @@ export const ThreadMessages = memo(function ThreadMessages({
   const showPendingActivity = isStreaming
     && liveActivityClusterIndices.size === 0
     && (activePrompt !== null || activeStartedAtMs !== undefined);
-  const lastUnit = units[units.length - 1];
-  const pendingActivityMarginTop =
-    units.length === 0
-      ? undefined
-      : lastUnit?.type === "message" && lastUnit.message.role === "assistant"
-        ? "mt-2"
-        : "mt-5";
-  const unitKeys = useMemo(() => unitKeysForDisplay(units), [units]);
+  const pendingTurnId = activeTurnId ?? activePrompt?.turnId;
+  // Unify the pending "Working" indicator into the rendered unit list with the
+  // same turn-scoped key as the activity cluster that replaces it. Keeping one
+  // mounted row prevents unmount/remount blinks, pulse/timer resets, and
+  // virtualizer height overshoots when the first reasoning or tool step lands.
+  const renderUnits = useMemo<RenderDisplayUnit[]>(() => {
+    if (!showPendingActivity) return units;
+    return [
+      ...units,
+      {
+        type: "activity",
+        messages: [],
+        sourceMessageCount: 0,
+        ...(pendingTurnId ? { turnId: pendingTurnId } : {}),
+        showTurnDuration: true,
+        isPendingActivity: true,
+      },
+    ];
+  }, [pendingTurnId, showPendingActivity, units]);
+  const unitKeys = useMemo(() => unitKeysForDisplay(renderUnits), [renderUnits]);
+  const unitKeysRef = useRef(unitKeys);
+  unitKeysRef.current = unitKeys;
+  const animatingPromptKeysRef = useRef<Set<string>>(new Set());
+  const animatedPromptKeysRef = useRef<Set<string>>(new Set());
+  const handlePromptEnterAnimationEnd = useCallback((key: string) => {
+    animatingPromptKeysRef.current.delete(key);
+    animatedPromptKeysRef.current.add(key);
+  }, []);
   let revealMessageId: string | null = null;
   if (revealLatestHistoryMessage && !isStreaming) {
     for (let index = units.length - 1; index >= 0; index -= 1) {
@@ -193,13 +218,21 @@ export const ThreadMessages = memo(function ThreadMessages({
     return result;
   }, [forkFlags, hiddenUserMessageCount, units]);
 
-  const shouldVirtualize = Boolean(virtualize && scrollRef && units.length > 0);
+  const shouldVirtualize = Boolean(virtualize && scrollRef && renderUnits.length > 0);
 
   const virtualizer = useVirtualizer({
-    count: shouldVirtualize ? units.length : 0,
+    count: shouldVirtualize ? renderUnits.length : 0,
     getScrollElement: () => scrollRef?.current ?? null,
-    estimateSize: (index) =>
-      estimateDisplayUnitHeight(units[index], liveActivityClusterIndices.has(index)),
+    estimateSize: (index) => {
+      const unit = renderUnits[index];
+      const isPending = unit?.type === "activity" && unit.isPendingActivity === true;
+      return estimateDisplayUnitHeight(
+        unit,
+        isPending || liveActivityClusterIndices.has(index),
+        index,
+        index > 0 ? renderUnits[index - 1] : undefined,
+      );
+    },
     getItemKey: (index) => unitKeys[index] ?? index,
     measureElement: (element, entry, instance) => {
       const index = instance.indexFromElement(element);
@@ -230,12 +263,14 @@ export const ThreadMessages = memo(function ThreadMessages({
     directDomUpdatesMode: "transform",
   });
 
+  // Keep the ref callback identity stable across message/stream updates so
+  // React does not detach and re-measure every mounted virtual row on each render.
   const measureVirtualRow = useCallback(
     (node: HTMLDivElement | null) => {
       virtualizer.measureElement(node);
       if (!node || !node.isConnected || !virtualizer.isScrolling) return;
       const index = virtualizer.indexFromElement(node);
-      const key = unitKeys[index] ?? index;
+      const key = unitKeysRef.current[index] ?? index;
       if (virtualizer.itemSizeCache.has(key)) return;
       const measured =
         node.offsetHeight || Math.round(node.getBoundingClientRect().height);
@@ -243,7 +278,7 @@ export const ThreadMessages = memo(function ThreadMessages({
         virtualizer.resizeItem(index, measured);
       }
     },
-    [unitKeys, virtualizer],
+    [virtualizer],
   );
 
   useEffect(() => {
@@ -288,18 +323,22 @@ export const ThreadMessages = memo(function ThreadMessages({
     return () => window.cancelAnimationFrame(frame);
   }, [childJump, childJumpIndex, childJumpMounted, onChildJumpTarget, virtualizer]);
 
-  const renderUnit = (unit: DisplayUnit, index: number, usePaddingSpacing: boolean) => {
-    const prev = units[index - 1];
+  const renderUnit = (unit: RenderDisplayUnit, index: number, usePaddingSpacing: boolean) => {
+    const unitKey = unitKeys[index];
+    const prev = renderUnits[index - 1];
     const marginTop =
       index > 0
         ? (usePaddingSpacing ? paddingAfterPrevUnit(prev, unit) : marginAfterPrevUnit(prev, unit))
         : "";
-    const next = units[index + 1];
+    const next = renderUnits[index + 1];
+    const isPendingActivity = unit.type === "activity" && unit.isPendingActivity === true;
     const hasBodyBelow =
       unit.type === "activity"
+      && !isPendingActivity
       && next?.type === "message"
       && next.message.role === "assistant";
     const stoppedActivity = unit.type === "activity"
+      && !isPendingActivity
       && next?.type === "message"
       && next.message.kind === "run_stopped"
       && next.message.turnId === unit.turnId;
@@ -317,6 +356,18 @@ export const ThreadMessages = memo(function ThreadMessages({
       unit.type === "message" && unit.message.role === "user"
         ? (unit.message.promptId ?? unit.message.id)
         : undefined;
+    if (
+      unit.type === "message"
+      && unit.message.role === "user"
+      && unit.message.deliveryStatus === "sending"
+      && !animatedPromptKeysRef.current.has(unitKey)
+    ) {
+      animatingPromptKeysRef.current.add(unitKey);
+    }
+    const animateEnter =
+      unit.type === "message"
+      && unit.message.role === "user"
+      && animatingPromptKeysRef.current.has(unitKey);
     const isPromptHighlighted = Boolean(
       highlightedPromptId
       && unit.type === "message"
@@ -331,9 +382,12 @@ export const ThreadMessages = memo(function ThreadMessages({
     const isUnitInActiveTurn = isStreaming && (
       unit.type === "activity"
         ? (
-            unit.turnId && activeTurnId !== null
-              ? unit.turnId === activeTurnId
-              : index > currentTurnStartIndex
+            isPendingActivity
+            || (
+              unit.turnId && activeTurnId !== null
+                ? unit.turnId === activeTurnId
+                : index > currentTurnStartIndex
+            )
           )
         : (
             unit.message.turnId && activeTurnId !== null
@@ -341,16 +395,28 @@ export const ThreadMessages = memo(function ThreadMessages({
               : index > currentTurnStartIndex
           )
     );
-    const isActivityLive = unit.type === "activity" && liveActivityClusterIndices.has(index);
+    const isActivityLive = unit.type === "activity" && (
+      isPendingActivity || liveActivityClusterIndices.has(index)
+    );
     const showTurnDuration = unit.type === "activity"
       ? (isActivityLive || (unit.showTurnDuration === true && !isUnitInActiveTurn))
       : false;
+    // Match the 32px assistant footer slot when pending "Working" sits right
+    // beneath a streaming answer so turn_end swaps them with zero vertical shift.
+    const activityHeaderClassName =
+      isPendingActivity && prev?.type === "message" && prev.message.role === "assistant"
+        ? "min-h-8"
+        : undefined;
 
     return (
       <ThreadDisplayUnit
-        key={unitKeys[index]}
-        unitKey={unitKeys[index]}
+        key={unitKey}
+        unitKey={unitKey}
         unit={unit}
+        isPendingActivity={isPendingActivity}
+        activityHeaderClassName={activityHeaderClassName}
+        animateEnter={animateEnter}
+        onEnterAnimationEnd={handlePromptEnterAnimationEnd}
         marginTop={marginTop}
         userPromptId={userPromptId}
         userPromptKey={userPromptKey}
@@ -372,7 +438,13 @@ export const ThreadMessages = memo(function ThreadMessages({
             ? retryStatus
             : null
         }
-        activeStartedAtMs={isActivityLive ? activeStartedAtMs : undefined}
+        activeStartedAtMs={
+          isPendingActivity
+            ? pendingStartedAtMs
+            : isActivityLive
+              ? activeStartedAtMs
+              : undefined
+        }
         forkIndex={forkIndex}
         showForkBoundary={index === forkBoundaryAfterUnitIndex}
         forkBoundaryLabel={t("thread.forkedFromHistory")}
@@ -403,7 +475,7 @@ export const ThreadMessages = memo(function ThreadMessages({
           className="relative w-full"
         >
           {virtualItems.map((virtualRow) => {
-            const unit = units[virtualRow.index];
+            const unit = renderUnits[virtualRow.index];
             if (!unit) return null;
             return (
               <div
@@ -422,17 +494,6 @@ export const ThreadMessages = memo(function ThreadMessages({
             );
           })}
         </div>
-        {showPendingActivity ? (
-          <div className={pendingActivityMarginTop}>
-            <AgentActivityCluster
-              messages={[]}
-              isTurnStreaming
-              hasBodyBelow={false}
-              retryStatus={retryStatus}
-              startedAtMs={pendingStartedAtMs}
-            />
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -443,25 +504,18 @@ export const ThreadMessages = memo(function ThreadMessages({
         containerRef={messageListRef}
         onQuoteSelection={onQuoteSelection}
       />
-      {units.map((unit, index) => renderUnit(unit, index, false))}
-      {showPendingActivity ? (
-        <div className={pendingActivityMarginTop}>
-          <AgentActivityCluster
-            messages={[]}
-            isTurnStreaming
-            hasBodyBelow={false}
-            retryStatus={retryStatus}
-            startedAtMs={pendingStartedAtMs}
-          />
-        </div>
-      ) : null}
+      {renderUnits.map((unit, index) => renderUnit(unit, index, false))}
     </div>
   );
 });
 
 interface ThreadDisplayUnitProps {
   unitKey: string;
-  unit: DisplayUnit;
+  unit: RenderDisplayUnit;
+  isPendingActivity: boolean;
+  activityHeaderClassName?: string;
+  animateEnter: boolean;
+  onEnterAnimationEnd: (unitKey: string) => void;
   marginTop: string;
   userPromptId?: string;
   userPromptKey?: string;
@@ -492,6 +546,10 @@ interface ThreadDisplayUnitProps {
 const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   unitKey,
   unit,
+  isPendingActivity,
+  activityHeaderClassName,
+  animateEnter,
+  onEnterAnimationEnd,
   marginTop,
   userPromptId,
   userPromptKey,
@@ -521,15 +579,25 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   const onForkFromHere = useCallback(() => {
     if (forkIndex !== undefined) onForkFromMessage?.(forkIndex);
   }, [forkIndex, onForkFromMessage]);
+  const handleEnterAnimationEnd = useCallback(
+    (event: ReactAnimationEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget) {
+        onEnterAnimationEnd(unitKey);
+      }
+    },
+    [onEnterAnimationEnd, unitKey],
+  );
   return (
     <>
       <div
-        className={
+        className={cn(
+          marginTop,
+          animateEnter && "thread-user-message-enter",
           isPromptHighlighted
-            ? `${marginTop} rounded-2xl ring-2 ring-primary/40 bg-primary/5 transition-colors duration-500`.trim()
-            : marginTop
-        }
-        data-thread-display-unit={unitKey}
+            && "rounded-2xl ring-2 ring-primary/40 bg-primary/5 transition-colors duration-500",
+        )}
+        onAnimationEnd={animateEnter ? handleEnterAnimationEnd : undefined}
+        data-thread-display-unit={isPendingActivity ? undefined : unitKey}
         data-user-prompt-id={userPromptId}
         data-prompt-key={userPromptKey}
         data-prompt-highlighted={isPromptHighlighted ? "true" : undefined}
@@ -551,6 +619,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             delegatedStatusAvailable={delegatedStatusAvailable}
             childJump={childJump}
             defaultExpanded={expandActivity}
+            headerClassName={activityHeaderClassName}
           />
         ) : (
           <MessageBubble
@@ -581,7 +650,12 @@ function threadDisplayUnitPropsEqual(
   next: ThreadDisplayUnitProps,
 ): boolean {
   return (
-    displayUnitsEqual(previous.unit, next.unit)
+    previous.unitKey === next.unitKey
+    && displayUnitsEqual(previous.unit, next.unit)
+    && previous.isPendingActivity === next.isPendingActivity
+    && previous.activityHeaderClassName === next.activityHeaderClassName
+    && previous.animateEnter === next.animateEnter
+    && previous.onEnterAnimationEnd === next.onEnterAnimationEnd
     && previous.marginTop === next.marginTop
     && previous.userPromptId === next.userPromptId
     && previous.userPromptKey === next.userPromptKey
@@ -631,7 +705,7 @@ function activeTurnStartIndex(units: DisplayUnit[], activeTurnId: string | null)
   return -1;
 }
 
-function displayUnitsEqual(previous: DisplayUnit, next: DisplayUnit): boolean {
+function displayUnitsEqual(previous: RenderDisplayUnit, next: RenderDisplayUnit): boolean {
   if (previous.type !== next.type) return false;
   if (previous.type === "message" && next.type === "message") {
     return (
@@ -642,6 +716,7 @@ function displayUnitsEqual(previous: DisplayUnit, next: DisplayUnit): boolean {
   if (previous.type !== "activity" || next.type !== "activity") return false;
   return (
     previous.sourceMessageCount === next.sourceMessageCount
+    && previous.isPendingActivity === next.isPendingActivity
     && previous.turnId === next.turnId
     && previous.showTurnDuration === next.showTurnDuration
     && previous.turnLatencyMs === next.turnLatencyMs
@@ -749,7 +824,12 @@ function stableTurnMessageKey(message: UIMessage | undefined, fallbackPhase?: st
   return `turn-${message.turnId}-${phase}`;
 }
 
-function marginAfterPrevUnit(prev: DisplayUnit, current: DisplayUnit): string {
+function marginAfterPrevUnit(prev: RenderDisplayUnit, current: RenderDisplayUnit): string {
+  if (current.type === "activity" && current.isPendingActivity) {
+    return prev.type === "message" && prev.message.role === "assistant"
+      ? "mt-2"
+      : "mt-5";
+  }
   if (prev.type === "activity") {
     return "mt-4";
   }
@@ -773,7 +853,12 @@ function marginAfterPrevUnit(prev: DisplayUnit, current: DisplayUnit): string {
   return "mt-5";
 }
 
-function paddingAfterPrevUnit(prev: DisplayUnit, current: DisplayUnit): string {
+function paddingAfterPrevUnit(prev: RenderDisplayUnit, current: RenderDisplayUnit): string {
+  if (current.type === "activity" && current.isPendingActivity) {
+    return prev.type === "message" && prev.message.role === "assistant"
+      ? "pt-2"
+      : "pt-5";
+  }
   if (prev.type === "activity") {
     return "pt-4";
   }
@@ -797,13 +882,34 @@ function paddingAfterPrevUnit(prev: DisplayUnit, current: DisplayUnit): string {
   return "pt-5";
 }
 
+function estimatedTopSpacingPx(
+  prev: RenderDisplayUnit | undefined,
+  current: RenderDisplayUnit,
+  index: number,
+): number {
+  if (index <= 0 || !prev) return 0;
+  const spacing = paddingAfterPrevUnit(prev, current);
+  if (spacing === "pt-2") return 8;
+  if (spacing === "pt-3") return 12;
+  if (spacing === "pt-4") return 16;
+  return 20;
+}
+
 function estimateDisplayUnitHeight(
-  unit: DisplayUnit | undefined,
+  unit: RenderDisplayUnit | undefined,
   isLiveActivity: boolean,
+  index = 0,
+  prev?: RenderDisplayUnit,
 ): number {
   if (!unit) return 80;
+  const topPad = estimatedTopSpacingPx(prev, unit, index);
   if (unit.type === "activity") {
-    return isLiveActivity ? 180 : 48;
+    if (unit.isPendingActivity || unit.messages.length === 0) {
+      const headerHeight = prev?.type === "message" && prev.message.role === "assistant" ? 32 : 20;
+      return topPad + headerHeight;
+    }
+    if (!isLiveActivity) return topPad + 28;
+    return topPad + 24 + Math.min(280, unit.messages.length * 36);
   }
   const content = unit.message.content;
   const contentLen = content.length;
@@ -811,9 +917,9 @@ function estimateDisplayUnitHeight(
   const newlineCount = content.split("\n").length - 1;
   if (unit.message.role === "user") {
     const lines = Math.max(1, Math.ceil(contentLen / 60), newlineCount + 1);
-    return 44 + Math.min(280, lines * 24) + (hasMedia ? 160 : 0);
+    return topPad + 54 + Math.min(280, lines * 28) + (hasMedia ? 160 : 0);
   }
   const codeBlocks = Math.floor((content.split("```").length - 1) / 2);
   const lines = Math.max(1, Math.ceil(contentLen / 68), newlineCount + 1);
-  return 60 + Math.min(900, lines * 24 + codeBlocks * 44) + (hasMedia ? 260 : 0);
+  return topPad + 48 + Math.min(900, lines * 24 + codeBlocks * 44) + (hasMedia ? 260 : 0);
 }
