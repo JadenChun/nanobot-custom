@@ -492,7 +492,11 @@
       "loadFailed": "Daftar model tidak tersedia.",
       "unsupportedModelList": "Ketik ID model secara manual.",
       "providerNotConfigured": "Konfigurasikan penyedia ini sebelum memuat model.",
-      "autoProviderCustomOnly": "Mode penyedia otomatis memakai ID model kustom."
+      "autoProviderCustomOnly": "Mode penyedia otomatis memakai ID model kustom.",
+      "autoFallback": "Fallback otomatis",
+      "autoFallbackHelp": "Beralih ke model aktif berikutnya jika model saat ini gagal atau kehabisan kuota. Saat nonaktif, galat ditampilkan langsung.",
+      "presetsDescription": "Seret untuk mengatur urutan fallback. Perluas model untuk mengatur upaya penalaran bawaannya.",
+      "presetsDescriptionNoFallback": "Seret untuk mengurutkan ulang model yang aktif. Perluas model untuk mengatur upaya penalaran bawaannya."
     },
     "timezone": {
       "select": "Pilih zona waktu",

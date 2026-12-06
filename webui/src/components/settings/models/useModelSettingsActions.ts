@@ -27,6 +27,7 @@ import {
   logoutProviderOAuth,
   migrateModelConfigurations,
   toggleProviderModel as toggleProviderModelRequest,
+  updateAutoFallback,
   updateModelCallOrder,
   updateModelConfiguration,
   updateProviderSettings,
@@ -92,6 +93,7 @@ export function useModelSettingsActions({
   const [pendingProviderModelToggles, setPendingProviderModelToggles] =
     useState<ReadonlySet<string>>(new Set());
   const {
+    autoFallbackSaving,
     expandedProvider,
     form,
     modelCallOrder,
@@ -107,6 +109,7 @@ export function useModelSettingsActions({
     providerOAuthResponse,
     providerSaving,
     saving,
+    setAutoFallbackSaving,
     setEditingProviderKeys,
     setExpandedProvider,
     setForm,
@@ -360,6 +363,20 @@ export function useModelSettingsActions({
       setError((err as Error).message);
     } finally {
       setModelCallOrderSaving(false);
+    }
+  };
+
+  const toggleAutoFallback = async (enabled: boolean) => {
+    if (!settings || autoFallbackSaving) return;
+    setAutoFallbackSaving(true);
+    try {
+      const payload = await updateAutoFallback(client, enabled);
+      applyPayload(payload, { preserveAgentForm: true });
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setAutoFallbackSaving(false);
     }
   };
 
@@ -638,6 +655,7 @@ export function useModelSettingsActions({
     runProviderOAuth,
     saveModelSettings,
     saveProvider,
+    toggleAutoFallback,
     toggleProviderModel,
     toggleProviderKeyEditing,
     toggleProviderKeyVisibility,

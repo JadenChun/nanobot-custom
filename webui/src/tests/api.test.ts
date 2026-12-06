@@ -63,6 +63,7 @@ import {
   updateAutomation,
   updateSidebarState,
   updateImageGenerationSettings,
+  updateAutoFallback,
   updateModelCallOrder,
   updateModelConfiguration,
   updateMcpServerTools,
@@ -1022,6 +1023,16 @@ describe("webui API helpers", () => {
     expect(requestMutation).toHaveBeenCalledWith(
       "settings.model_call_order.update",
       { order: ["backup", "primary"] },
+      20_000,
+    );
+  });
+
+  it("updates the automatic fallback toggle via settings.agent.update", async () => {
+    await updateAutoFallback(mutationTransport, true);
+
+    expect(requestMutation).toHaveBeenCalledWith(
+      "settings.agent.update",
+      { auto_fallback: true },
       20_000,
     );
   });

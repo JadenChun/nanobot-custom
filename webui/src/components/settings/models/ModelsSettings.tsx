@@ -21,6 +21,7 @@ import {
   SettingsStatusMessage,
   StatusPill,
 } from "@/components/settings/shared/SettingsControls";
+import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -98,10 +99,12 @@ export function ModelsSettings({
   callOrder,
   saving,
   orderSaving,
+  autoFallbackSaving = false,
   migrationSaving,
   showBrandLogos,
   providerSaving,
   onChangeCallOrder,
+  onToggleAutoFallback,
   onProviderOAuthLogin,
   onSave,
   onMigrate,
@@ -120,10 +123,12 @@ export function ModelsSettings({
   callOrder: string[];
   saving: boolean;
   orderSaving: boolean;
+  autoFallbackSaving?: boolean;
   migrationSaving: boolean;
   showBrandLogos: boolean;
   providerSaving: string | null;
   onChangeCallOrder: (order: string[]) => void;
+  onToggleAutoFallback?: (enabled: boolean) => void;
   onProviderOAuthLogin: (provider: string) => void;
   onSave: () => void;
   onMigrate: () => void;
@@ -189,6 +194,7 @@ export function ModelsSettings({
     form.temperature < 0 ||
     form.temperature > 2;
   const callOrderBusy = orderSaving || saving;
+  const autoFallbackEnabled = Boolean(settings.agent.auto_fallback);
 
   const formatEffort = (effort: string) =>
     t(`thread.composer.reasoningEfforts.${effort}`, {
@@ -412,13 +418,18 @@ export function ModelsSettings({
               {tx("settings.models.presets", "Model presets")}
             </SettingsSectionTitle>
             <p className="px-1 text-xs text-muted-foreground">
-              {tx(
-                "settings.models.presetsDescription",
-                "Drag to set fallback order. Expand a model to configure its default reasoning effort.",
-              )}
+              {autoFallbackEnabled
+                ? tx(
+                    "settings.models.presetsDescription",
+                    "Drag to set fallback order. Expand a model to configure its default reasoning effort.",
+                  )
+                : tx(
+                    "settings.models.presetsDescriptionNoFallback",
+                    "Drag to reorder enabled models. Expand a model to configure its default reasoning effort.",
+                  )}
             </p>
           </div>
-          {orderSaving ? (
+          {orderSaving || autoFallbackSaving ? (
             <SettingsStatusMessage>
               <span className="inline-flex items-center gap-1.5 text-xs">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -630,6 +641,27 @@ export function ModelsSettings({
               })}
             </div>
           )}
+        </SettingsGroup>
+        <SettingsGroup>
+          <SettingsRow
+            title={tx("settings.models.autoFallback", "Automatic fallback")}
+            description={tx(
+              "settings.models.autoFallbackHelp",
+              "Switch to the next enabled model if the active model fails or runs out of quota. When off, errors are shown directly.",
+            )}
+          >
+            <ToggleButton
+              checked={autoFallbackEnabled}
+              disabled={autoFallbackSaving || !onToggleAutoFallback}
+              onChange={(enabled) => onToggleAutoFallback?.(enabled)}
+              ariaLabel={tx("settings.models.autoFallback", "Automatic fallback")}
+              label={
+                autoFallbackEnabled
+                  ? tx("settings.values.on", "On")
+                  : tx("settings.values.off", "Off")
+              }
+            />
+          </SettingsRow>
         </SettingsGroup>
       </section>
     </div>

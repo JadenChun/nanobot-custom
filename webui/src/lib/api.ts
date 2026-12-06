@@ -2035,6 +2035,15 @@ export async function updateModelCallOrder(
   return mutation<SettingsPayload>(transport, "settings.model_call_order.update", { order });
 }
 
+export async function updateAutoFallback(
+  transport: WebUIMutationTransport,
+  enabled: boolean,
+): Promise<SettingsPayload> {
+  return mutation<SettingsPayload>(transport, "settings.agent.update", {
+    auto_fallback: enabled,
+  });
+}
+
 export async function toggleProviderModel(
   transport: WebUIMutationTransport,
   update: ProviderModelToggle,

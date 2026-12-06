@@ -319,6 +319,8 @@ def _resolve_fallback_presets(config: Config, primary: ModelPresetConfig) -> lis
     defaults = config.agents.defaults
     if defaults.fallback and defaults.fallback_models:
         raise ValueError("Configure either legacy fallback or fallback_models, not both")
+    if not defaults.auto_fallback:
+        return []
     if defaults.fallback:
         presets = [
             primary.model_copy(update={"model": entry.model, "provider": entry.provider})

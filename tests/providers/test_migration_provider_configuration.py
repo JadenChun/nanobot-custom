@@ -74,6 +74,7 @@ def test_factory_default_timeout_precedes_upstream_environment(monkeypatch):
 
 def test_fallback_pool_changes_invalidate_signature():
     config = configured()
+    config.agents.defaults.auto_fallback = True
     config.agents.defaults.fallback_models = [InlineFallbackConfig(model="deepseek/deepseek-chat", provider="deepseek")]
     config.providers.deepseek.api_keys = ["fallback-first", "fallback-second"]
     before = provider_signature(config)
@@ -92,6 +93,7 @@ def test_legacy_and_upstream_fallback_are_mutually_exclusive():
 def test_legacy_fallback_transport_and_policy_invalidate_signature():
     from kohaku.config.schema import FallbackEntry
     config = configured()
+    config.agents.defaults.auto_fallback = True
     config.agents.defaults.fallback = [FallbackEntry(provider='deepseek', model='deepseek-chat')]
     config.providers.deepseek.api_keys = ['fallback']
     before = provider_signature(config)

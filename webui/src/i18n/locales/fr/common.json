@@ -492,7 +492,11 @@
       "loadFailed": "Liste des modèles indisponible.",
       "unsupportedModelList": "Saisissez manuellement un ID de modèle.",
       "providerNotConfigured": "Configurez ce fournisseur avant de charger les modèles.",
-      "autoProviderCustomOnly": "Le mode fournisseur automatique utilise des IDs de modèle personnalisés."
+      "autoProviderCustomOnly": "Le mode fournisseur automatique utilise des IDs de modèle personnalisés.",
+      "autoFallback": "Basculement automatique",
+      "autoFallbackHelp": "Bascule vers le modèle activé suivant si le modèle actif échoue ou dépasse son quota. Lorsqu’il est désactivé, les erreurs s’affichent directement.",
+      "presetsDescription": "Faites glisser pour définir l’ordre de basculement. Développez un modèle pour configurer son effort de raisonnement par défaut.",
+      "presetsDescriptionNoFallback": "Faites glisser pour réorganiser les modèles activés. Développez un modèle pour configurer son effort de raisonnement par défaut."
     },
     "timezone": {
       "select": "Choisir un fuseau horaire",

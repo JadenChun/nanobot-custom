@@ -182,7 +182,11 @@
       "loadFailed": "Lista de modelos indisponível.",
       "unsupportedModelList": "Digite o ID do modelo manualmente.",
       "providerNotConfigured": "Configure este provedor antes de carregar modelos.",
-      "autoProviderCustomOnly": "O modo de provedor automático usa IDs de modelo personalizados."
+      "autoProviderCustomOnly": "O modo de provedor automático usa IDs de modelo personalizados.",
+      "autoFallback": "Fallback automático",
+      "autoFallbackHelp": "Muda para o próximo modelo ativado se o modelo atual falhar ou atingir a cota. Quando desativado, os erros são exibidos diretamente.",
+      "presetsDescription": "Arraste para definir a ordem de fallback. Expanda um modelo para configurar o esforço de raciocínio padrão.",
+      "presetsDescriptionNoFallback": "Arraste para reordenar os modelos ativados. Expanda um modelo para configurar o esforço de raciocínio padrão."
     },
     "rows": {
       "theme": "Tema",

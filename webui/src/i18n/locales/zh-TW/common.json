@@ -492,7 +492,11 @@
       "loadFailed": "無法取得模型清單。",
       "unsupportedModelList": "手動輸入模型 ID。",
       "providerNotConfigured": "載入模型前請先設定此供應商。",
-      "autoProviderCustomOnly": "自動選擇供應商時會使用自訂模型 ID。"
+      "autoProviderCustomOnly": "自動選擇供應商時會使用自訂模型 ID。",
+      "autoFallback": "自動回退",
+      "autoFallbackHelp": "當目前模型發生錯誤或配額用盡時，自動切換到下一個已啟用的模型。關閉時將直接顯示錯誤。",
+      "presetsDescription": "拖曳以設定回退順序。展開模型可設定其預設推理強度。",
+      "presetsDescriptionNoFallback": "拖曳以重新排序已啟用的模型。展開模型可設定其預設推理強度。"
     },
     "timezone": {
       "select": "選擇時區",

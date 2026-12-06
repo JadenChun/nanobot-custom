@@ -182,7 +182,11 @@
       "loadFailed": "模型列表不可用。",
       "unsupportedModelList": "手动输入模型 ID。",
       "providerNotConfigured": "加载模型前请先配置此提供商。",
-      "autoProviderCustomOnly": "自动提供商模式使用自定义模型 ID。"
+      "autoProviderCustomOnly": "自动提供商模式使用自定义模型 ID。",
+      "autoFallback": "自动回退",
+      "autoFallbackHelp": "当当前模型出错或配额耗尽时，自动切换到下一个已启用的模型。关闭时将直接显示错误。",
+      "presetsDescription": "拖动以设置回退顺序。展开模型可配置其默认推理强度。",
+      "presetsDescriptionNoFallback": "拖动以调整已启用模型的顺序。展开模型可配置其默认推理强度。"
     },
     "rows": {
       "theme": "主题",

@@ -1194,6 +1194,7 @@ export interface SettingsPayload {
     resolved_provider: string | null;
     has_api_key: boolean;
     model_preset: string | null;
+    auto_fallback?: boolean;
     max_tokens: number;
     context_window_tokens: number;
     temperature: number;

@@ -1056,4 +1056,74 @@ describe("Settings models", () => {
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 
+  it("renders the automatic fallback switch off by default and toggles it via settings.agent.update", async () => {
+    const { payload } = settingsPayloadWithBackup();
+    const initialPayload: SettingsPayload = {
+      ...payload,
+      agent: {
+        ...payload.agent,
+        auto_fallback: false,
+      },
+    };
+    const enabledPayload: SettingsPayload = {
+      ...initialPayload,
+      agent: {
+        ...initialPayload.agent,
+        auto_fallback: true,
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/settings") return jsonResponse(initialPayload);
+        if (url === "/api/settings/cli-apps") {
+          return jsonResponse({ apps: [], installed_count: 0 });
+        }
+        if (url === "/api/settings/mcp-presets") {
+          return jsonResponse({ presets: [], installed_count: 0 });
+        }
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+    requestMutationMock
+      .mockResolvedValueOnce(enabledPayload)
+      .mockResolvedValueOnce(initialPayload);
+
+    renderSettingsView({ initialSection: "models" });
+
+    const toggle = await screen.findByRole("switch", { name: "Automatic fallback" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText(/Drag to reorder enabled models/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(requestMutationMock).toHaveBeenNthCalledWith(
+        1,
+        "settings.agent.update",
+        { auto_fallback: true },
+        20_000,
+      );
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+    });
+    expect(
+      screen.getByText(/Drag to set fallback order/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(requestMutationMock).toHaveBeenNthCalledWith(
+        2,
+        "settings.agent.update",
+        { auto_fallback: false },
+        20_000,
+      );
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    });
+  });
+
 });

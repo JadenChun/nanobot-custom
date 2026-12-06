@@ -2856,3 +2856,31 @@ def test_toggle_provider_model_cannot_disable_last_enabled_model(tmp_path) -> No
 
     assert error.value.status == 409
     assert config_path.read_bytes() == original
+
+
+def test_auto_fallback_defaults_false_and_toggles_without_restart(tmp_path) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.providers.openai.api_key = "key-test"
+    config.model_presets = {
+        "primary": ModelPresetConfig(model="gpt-4.1", provider="openai"),
+        "backup": ModelPresetConfig(model="gpt-4.1-mini", provider="openai"),
+    }
+    config.agents.defaults.model_preset = "primary"
+    config.agents.defaults.fallback_models = ["backup"]
+    save_config(config, config_path)
+
+    initial = settings_payload(config_path=config_path)
+    assert initial["agent"]["auto_fallback"] is False
+
+    enabled = update_agent_settings({"auto_fallback": ["true"]}, config_path=config_path)
+    assert enabled["agent"]["auto_fallback"] is True
+    assert enabled["requires_restart"] is False
+    saved = load_config(config_path)
+    assert saved.agents.defaults.auto_fallback is True
+    assert saved.agents.defaults.fallback_models == ["backup"]
+
+    disabled = update_agent_settings({"autoFallback": ["false"]}, config_path=config_path)
+    assert disabled["agent"]["auto_fallback"] is False
+    assert disabled["requires_restart"] is False
+    assert load_config(config_path).agents.defaults.auto_fallback is False

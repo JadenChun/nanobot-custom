@@ -492,7 +492,11 @@
       "loadFailed": "Không tải được danh sách mô hình.",
       "unsupportedModelList": "Nhập ID mô hình thủ công.",
       "providerNotConfigured": "Hãy cấu hình nhà cung cấp này trước khi tải mô hình.",
-      "autoProviderCustomOnly": "Chế độ nhà cung cấp tự động dùng ID mô hình tùy chỉnh."
+      "autoProviderCustomOnly": "Chế độ nhà cung cấp tự động dùng ID mô hình tùy chỉnh.",
+      "autoFallback": "Tự động chuyển dự phòng",
+      "autoFallbackHelp": "Chuyển sang mô hình đã bật tiếp theo nếu mô hình hiện tại lỗi hoặc hết hạn mức. Khi tắt, lỗi sẽ được hiển thị trực tiếp.",
+      "presetsDescription": "Kéo để đặt thứ tự dự phòng. Mở rộng mô hình để cấu hình mức suy luận mặc định.",
+      "presetsDescriptionNoFallback": "Kéo để sắp xếp lại các mô hình đã bật. Mở rộng mô hình để cấu hình mức suy luận mặc định."
     },
     "timezone": {
       "select": "Chọn múi giờ",

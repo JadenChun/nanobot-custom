@@ -141,6 +141,50 @@ def test_fallback_models_default_empty() -> None:
     defaults = AgentDefaults()
 
     assert defaults.fallback_models == []
+    assert defaults.auto_fallback is False
+
+
+def test_auto_fallback_disabled_by_default_returns_primary_directly() -> None:
+    from kohaku.config.schema import Config
+    from kohaku.providers.factory import build_provider_snapshot, provider_signature
+
+    config = Config.model_validate({
+        "agents": {
+            "defaults": {
+                "modelPreset": "fast",
+                "fallbackModels": ["deep"],
+            }
+        },
+        "modelPresets": {
+            "fast": {
+                "model": "openai/gpt-4.1",
+                "provider": "openai",
+                "contextWindowTokens": 128000,
+            },
+            "deep": {
+                "model": "deepseek/deepseek-chat",
+                "provider": "deepseek",
+                "contextWindowTokens": 64000,
+            },
+        },
+        "providers": {
+            "openai": {"apiKey": "primary-key"},
+            "deepseek": {"apiKey": "fallback-key"},
+        },
+    })
+
+    with patch("kohaku.providers.openai_compat_provider.AsyncOpenAI"):
+        disabled_snapshot = build_provider_snapshot(config)
+
+    assert not isinstance(disabled_snapshot.provider, FallbackProvider)
+    disabled_sig = provider_signature(config)
+
+    config.agents.defaults.auto_fallback = True
+    with patch("kohaku.providers.openai_compat_provider.AsyncOpenAI"):
+        enabled_snapshot = build_provider_snapshot(config)
+
+    assert isinstance(enabled_snapshot.provider, FallbackProvider)
+    assert provider_signature(config) != disabled_sig
 
 
 def test_fallback_models_accept_preset_refs_and_inline_configs() -> None:
@@ -212,6 +256,7 @@ def test_provider_signature_tracks_fallback_presets_and_provider_config() -> Non
         "agents": {
             "defaults": {
                 "modelPreset": "fast",
+                "autoFallback": True,
                 "fallbackModels": ["deep"],
             }
         },
@@ -226,7 +271,13 @@ def test_provider_signature_tracks_fallback_presets_and_provider_config() -> Non
     }
     changed_fallback = {
         **base,
-        "agents": {"defaults": {"modelPreset": "fast", "fallbackModels": ["backup"]}},
+        "agents": {
+            "defaults": {
+                "modelPreset": "fast",
+                "autoFallback": True,
+                "fallbackModels": ["backup"],
+            }
+        },
         "modelPresets": {
             **base["modelPresets"],
             "backup": {"model": "deepseek/deepseek-chat", "provider": "deepseek"},
@@ -258,6 +309,7 @@ def test_provider_snapshot_uses_selected_primary_context_window() -> None:
         "agents": {
             "defaults": {
                 "modelPreset": "fast",
+                "autoFallback": True,
                 "fallbackModels": ["deep"],
             }
         },
@@ -304,6 +356,7 @@ async def test_large_primary_request_keeps_capacity_and_smaller_fallback_stays_g
         "agents": {
             "defaults": {
                 "modelPreset": "deepseek",
+                "autoFallback": True,
                 "fallbackModels": ["local-qwen"],
             }
         },
@@ -385,6 +438,7 @@ def test_fallback_chain_omits_primary_and_duplicate_presets() -> None:
         "agents": {
             "defaults": {
                 "modelPreset": "primary",
+                "autoFallback": True,
                 "fallbackModels": ["primary", "backup", "backup"],
             }
         },
@@ -461,6 +515,7 @@ def test_factory_injects_configured_identity_into_primary_and_fallback_leaves() 
         "agents": {
             "defaults": {
                 "modelPreset": "primary",
+                "autoFallback": True,
                 "fallbackModels": ["backup"],
             }
         },
@@ -496,6 +551,7 @@ def test_inline_fallback_reasoning_effort_does_not_inherit_primary() -> None:
         "agents": {
             "defaults": {
                 "modelPreset": "fast",
+                "autoFallback": True,
                 "fallbackModels": [
                     {"provider": "openai", "model": "gpt-4.1"}
                 ],

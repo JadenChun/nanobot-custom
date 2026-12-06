@@ -96,7 +96,7 @@ export function useSettingsController({
   const [localPrefs, setLocalPrefs] = useState<LocalPreferences>(() => readLocalPreferences());
   const modelState = useModelSettingsState(initialSettings);
   const {
-    editingProviderKeys, expandedProvider, form, modelCallOrder, modelCallOrderSaving,
+    autoFallbackSaving, editingProviderKeys, expandedProvider, form, modelCallOrder, modelCallOrderSaving,
     modelConfigurationSaving, modelMigrationSaving, modelPresetBeforeCreateRef,
     modelPresetCreating, modelPresetEditingName, modelPresetNameError,
     providerForms, providerOAuthCompleting,
@@ -434,6 +434,7 @@ export function useSettingsController({
     runProviderOAuth,
     saveModelSettings,
     saveProvider,
+    toggleAutoFallback,
     toggleProviderKeyEditing,
     toggleProviderKeyVisibility,
     toggleProviderModel,
@@ -470,6 +471,7 @@ export function useSettingsController({
     apiServiceLoading,
     appsKindFilter,
     appsQuery,
+    autoFallbackSaving,
     automationAction,
     automationPendingDelete,
     automationPendingEdit,
@@ -609,6 +611,7 @@ export function useSettingsController({
     setWebSearchKeyVisible,
     settings,
     t,
+    toggleAutoFallback,
     toggleProviderKeyEditing,
     toggleProviderKeyVisibility,
     toggleProviderModel,

@@ -492,7 +492,11 @@
       "loadFailed": "Lista de modelos no disponible.",
       "unsupportedModelList": "Escribe un ID de modelo manualmente.",
       "providerNotConfigured": "Configura este proveedor antes de cargar modelos.",
-      "autoProviderCustomOnly": "El modo de proveedor automático usa IDs de modelo personalizados."
+      "autoProviderCustomOnly": "El modo de proveedor automático usa IDs de modelo personalizados.",
+      "autoFallback": "Cambio automático de respaldo",
+      "autoFallbackHelp": "Cambia al siguiente modelo habilitado si el modelo activo falla o se queda sin cuota. Cuando está desactivado, los errores se muestran directamente.",
+      "presetsDescription": "Arrastra para definir el orden de respaldo. Expande un modelo para configurar su esfuerzo de razonamiento predeterminado.",
+      "presetsDescriptionNoFallback": "Arrastra para reordenar los modelos habilitados. Expande un modelo para configurar su esfuerzo de razonamiento predeterminado."
     },
     "timezone": {
       "select": "Seleccionar zona horaria",

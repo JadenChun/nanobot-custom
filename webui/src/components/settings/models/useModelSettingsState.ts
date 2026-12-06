@@ -17,6 +17,7 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
   const [modelPresetNameError, setModelPresetNameError] = useState<string | null>(null);
   const [modelConfigurationSaving, setModelConfigurationSaving] = useState(false);
   const [modelCallOrderSaving, setModelCallOrderSaving] = useState(false);
+  const [autoFallbackSaving, setAutoFallbackSaving] = useState(false);
   const [modelMigrationSaving, setModelMigrationSaving] = useState(false);
   const modelPresetBeforeCreateRef = useRef<string | null>(null);
   const [providerSaving, setProviderSaving] = useState<string | null>(null);
@@ -39,6 +40,7 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
   );
 
   return {
+    autoFallbackSaving,
     editingProviderKeys,
     expandedProvider,
     form,
@@ -58,6 +60,7 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
     providerOAuthResponse,
     providerSaving,
     saving,
+    setAutoFallbackSaving,
     setEditingProviderKeys,
     setExpandedProvider,
     setForm,

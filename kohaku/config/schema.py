@@ -389,6 +389,7 @@ class AgentDefaults(Base):
     context_window_tokens: int = 120_000
     temperature: float = 0.1
     fallback_models: list[FallbackCandidate] = Field(default_factory=list)
+    auto_fallback: bool = False  # Automatically fail over through fallback_models on primary provider errors
     max_tool_iterations: int = 200
     max_concurrent_subagents: int = Field(default=4, ge=1)
     delegation_tree: DelegationTreeConfig = Field(default_factory=DelegationTreeConfig)

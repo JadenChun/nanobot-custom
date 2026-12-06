@@ -492,7 +492,11 @@
       "loadFailed": "モデル一覧を利用できません。",
       "unsupportedModelList": "モデル ID を手動で入力してください。",
       "providerNotConfigured": "モデルを読み込む前にこのプロバイダーを設定してください。",
-      "autoProviderCustomOnly": "自動プロバイダーモードではカスタムモデル ID を使用します。"
+      "autoProviderCustomOnly": "自動プロバイダーモードではカスタムモデル ID を使用します。",
+      "autoFallback": "自動フォールバック",
+      "autoFallbackHelp": "使用中のモデルでエラーやクォータ超過が発生した場合、次の有効なモデルに自動で切り替えます。オフの場合、エラーをそのまま表示します。",
+      "presetsDescription": "ドラッグしてフォールバック順を設定します。モデルを展開するとデフォルトの推論レベルを設定できます。",
+      "presetsDescriptionNoFallback": "ドラッグして有効なモデルの順序を変更します。モデルを展開するとデフォルトの推論レベルを設定できます。"
     },
     "timezone": {
       "select": "タイムゾーンを選択",

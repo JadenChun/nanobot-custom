@@ -182,7 +182,11 @@
       "loadFailed": "Model list unavailable.",
       "unsupportedModelList": "Type a model ID manually.",
       "providerNotConfigured": "Configure this provider before loading models.",
-      "autoProviderCustomOnly": "Auto provider mode uses custom model IDs."
+      "autoProviderCustomOnly": "Auto provider mode uses custom model IDs.",
+      "autoFallback": "Automatic fallback",
+      "autoFallbackHelp": "Switch to the next enabled model if the active model fails or runs out of quota. When off, errors are shown directly.",
+      "presetsDescription": "Drag to set fallback order. Expand a model to configure its default reasoning effort.",
+      "presetsDescriptionNoFallback": "Drag to reorder enabled models. Expand a model to configure its default reasoning effort."
     },
     "rows": {
       "theme": "Theme",

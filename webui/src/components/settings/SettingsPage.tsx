@@ -85,6 +85,7 @@ export function SettingsPage({
     apiServiceLoading,
     appsKindFilter,
     appsQuery,
+    autoFallbackSaving,
     automationAction,
     automationPendingDelete,
     automationPendingEdit,
@@ -224,6 +225,7 @@ export function SettingsPage({
     setWebSearchKeyVisible,
     settings,
     t,
+    toggleAutoFallback,
     toggleProviderKeyEditing,
     toggleProviderKeyVisibility,
     token,
@@ -283,10 +285,12 @@ export function SettingsPage({
               callOrder={modelCallOrder}
               saving={saving}
               orderSaving={modelCallOrderSaving || modelConfigurationSaving || pendingProviderModelToggles.size > 0}
+              autoFallbackSaving={autoFallbackSaving}
               migrationSaving={modelMigrationSaving}
               showBrandLogos={localPrefs.brandLogos}
               providerSaving={providerSaving}
               onChangeCallOrder={changeModelCallOrder}
+              onToggleAutoFallback={toggleAutoFallback}
               onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
               onSave={saveModelSettings}
               onMigrate={handleMigrateModelConfigurations}

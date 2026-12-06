@@ -1005,6 +1005,7 @@ def model_settings_payload(
             "resolved_provider": provider_name,
             "has_api_key": bool(provider and provider.api_key),
             "model_preset": active_preset_name,
+            "auto_fallback": defaults.auto_fallback,
             "max_tokens": effective_preset.max_tokens,
             "context_window_tokens": effective_preset.context_window_tokens,
             "temperature": effective_preset.temperature,
@@ -1069,6 +1070,13 @@ def update_agent_model_settings(
     ):
         defaults.context_window_tokens = context_window_tokens
         changed = True
+
+    raw_auto_fallback = query_first_alias(query, "auto_fallback", "autoFallback")
+    if raw_auto_fallback is not None:
+        auto_fallback = parse_bool(raw_auto_fallback, "auto_fallback")
+        if defaults.auto_fallback != auto_fallback:
+            defaults.auto_fallback = auto_fallback
+            changed = True
     return changed
 
 
