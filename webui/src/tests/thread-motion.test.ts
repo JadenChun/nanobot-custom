@@ -708,4 +708,66 @@ describe("ThreadMotionCoordinator", () => {
 
     expect(camera.jumpTo.mock.calls).toEqual([[430], [458], [490]]);
   });
+
+  it("keeps following output when user scrolls downward while already following", () => {
+    const {
+      camera,
+      coordinator,
+      advanceFrame,
+      setGeometry,
+    } = motionHarness();
+    coordinator.updateTurn({
+      id: "turn-1",
+      promptId: "prompt-1",
+      hasOutput: true,
+    });
+    advanceFrame();
+    camera.followTo.mockClear();
+    camera.cancel.mockClear();
+
+    // Streaming grew scrollHeight slightly before the next layout frame, so
+    // canScroll is true when the user nudges the wheel downward.
+    setGeometry({ scrollTop: 1_400, scrollHeight: 1_960 });
+    coordinator.handleUserScrollIntent(true, true);
+
+    expect(coordinator.snapshot().mode).toBe("follow-output");
+    expect(camera.cancel).not.toHaveBeenCalled();
+
+    advanceFrame();
+    expect(camera.followTo).toHaveBeenCalledWith(1_460);
+  });
+
+  it("follows streaming output even when a submitted prompt is unmounted from the virtual window", () => {
+    const {
+      camera,
+      coordinator,
+      advanceFrame,
+      setGeometry,
+    } = motionHarness({
+      scrollTop: 1_000,
+      scrollHeight: 1_900,
+      clientHeight: 500,
+      maxScrollTop: 1_400,
+      promptTop: null,
+    });
+
+    coordinator.updateTurn({
+      id: "turn-virtual",
+      promptId: "prompt-unmounted",
+      hasOutput: true,
+      entry: "submitted",
+    });
+    advanceFrame();
+
+    expect(coordinator.snapshot()).toMatchObject({
+      mode: "follow-output",
+      promptPositioned: true,
+    });
+    expect(camera.followTo).toHaveBeenCalledWith(1_400);
+
+    setGeometry({ scrollTop: 1_400, scrollHeight: 2_300, promptTop: null });
+    coordinator.invalidateGeometry();
+    advanceFrame();
+    expect(camera.followTo).toHaveBeenLastCalledWith(1_800);
+  });
 });

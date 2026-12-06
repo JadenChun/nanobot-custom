@@ -267,6 +267,12 @@ export class ThreadMotionCoordinator {
       this.transitionToAutoFollow(false);
       return;
     }
+    // Scrolling downward toward the live tail while already in an automatic
+    // follow mode must never pause auto-follow into browsing-history.
+    if (towardLatest && !this.isHistoryMode()) {
+      if (this.mode !== "idle") this.invalidateGeometry();
+      return;
+    }
     const event = canScroll ? "user-scroll" : "boundary-scroll";
     const transitioned = this.transition(event);
     if (this.mode === "browsing-history" && canScroll) {
@@ -461,13 +467,34 @@ export class ThreadMotionCoordinator {
     }
     if (this.isHistoryMode() || !this.turn.id) return;
     if (!this.turn.promptId && this.turn.entry !== "restored") {
+      if (this.turn.hasOutput) {
+        this.promptPositioned = true;
+        this.mode = "follow-output";
+        this.followGeometry(geometry);
+        return;
+      }
       this.mode = "anchor-prompt";
+      if (Math.abs(geometry.maxScrollTop - geometry.scrollTop) > GEOMETRY_EPSILON_PX) {
+        this.camera.jumpTo(geometry.maxScrollTop);
+      }
       return;
     }
 
     if (!this.promptPositioned) {
       if (geometry.promptTop === null) {
+        // In virtualized transcripts, the prompt may not yet be mounted (or may
+        // already have scrolled out of the overscan window once output grows).
+        // Never freeze auto-follow waiting for a missing prompt element.
+        if (this.turn.hasOutput) {
+          this.promptPositioned = true;
+          this.mode = "follow-output";
+          this.followGeometry(geometry);
+          return;
+        }
         this.mode = "anchor-prompt";
+        if (Math.abs(geometry.maxScrollTop - geometry.scrollTop) > GEOMETRY_EPSILON_PX) {
+          this.camera.jumpTo(geometry.maxScrollTop);
+        }
         return;
       }
       // Before output exists, the real lower scroll boundary is the only

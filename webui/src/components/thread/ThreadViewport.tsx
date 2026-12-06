@@ -397,6 +397,37 @@ function canScrollInDirection(
   }
 }
 
+function hasScrollableNestedAncestor(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  direction: ThreadScrollDirection,
+): boolean {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== boundary) {
+    if (node instanceof HTMLElement && node.scrollHeight > node.clientHeight + 1) {
+      const style = window.getComputedStyle(node);
+      const overflowY = style.overflowY;
+      if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+        if (
+          canScrollInDirection(node, direction)
+          || style.overscrollBehaviorY === "contain"
+          || style.overscrollBehaviorY === "none"
+        ) {
+          return true;
+        }
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function isPointerOnScrollbar(element: HTMLElement, event: PointerEvent): boolean {
+  if (element.offsetWidth <= element.clientWidth) return false;
+  const rect = element.getBoundingClientRect();
+  return event.clientX >= rect.left + element.clientWidth || event.clientX < rect.left;
+}
+
 function readSoftKeyboardInsetBottom(container: HTMLElement | null): number {
   const viewport = window.visualViewport;
   if (!viewport) return 0;
@@ -1361,11 +1392,20 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     };
 
     onScroll(false);
-    const handleScroll = () => onScroll(true);
+    let pointerDownOnScroller = false;
+    const handleScroll = () => {
+      if (pointerDownOnScroller) {
+        pointerDownOnScroller = false;
+        scrollHandlersRef.current.yieldCameraToUser();
+      }
+      onScroll(true);
+    };
     const handleDirectionalInput = (
       direction: ThreadScrollDirection | null,
+      target?: EventTarget | null,
     ) => {
       if (!direction) return;
+      if (target && hasScrollableNestedAncestor(target, el, direction)) return;
       const canScroll = canScrollInDirection(el, direction);
       const towardLatest = direction === "forward";
       // Respond to the user's direction, not scroll events emitted when the
@@ -1385,12 +1425,18 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       ) {
         return;
       }
-      handleDirectionalInput(directionFromDelta(event.deltaY));
+      handleDirectionalInput(directionFromDelta(event.deltaY), event.target);
     };
     const handlePointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       if (event.target === el) {
-        scrollHandlersRef.current.yieldCameraToUser();
+        if (isPointerOnScrollbar(el, event)) {
+          scrollHandlersRef.current.yieldCameraToUser();
+          return;
+        }
+        // Clicking empty side margins of the full-width scroller must not pause
+        // streaming auto-follow unless a scroll actually occurs while pressed.
+        pointerDownOnScroller = true;
         return;
       }
       if (isThreadDisclosureTarget(event.target)) {
@@ -1398,6 +1444,9 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           findThreadDisclosureUnit(event.target, messageContentRef.current),
         );
       }
+    };
+    const handlePointerEnd = () => {
+      pointerDownOnScroller = false;
     };
     let lastTouchY: number | null = null;
     const handleTouchStart = (event: TouchEvent) => {
@@ -1410,7 +1459,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
           ? lastTouchY - currentY
           : 0;
       lastTouchY = currentY ?? null;
-      handleDirectionalInput(directionFromDelta(scrollDeltaY));
+      handleDirectionalInput(directionFromDelta(scrollDeltaY), event.target);
     };
     const handleTouchEnd = () => {
       lastTouchY = null;
@@ -1435,7 +1484,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         return;
       }
       if (isKeyboardControl(event.target as Element | null)) return;
-      handleDirectionalInput(keyboardScrollDirection(event));
+      handleDirectionalInput(keyboardScrollDirection(event), event.target);
     };
     el.addEventListener("scroll", handleScroll, { passive: true });
     el.addEventListener("wheel", handleWheel, { passive: true });
@@ -1444,6 +1493,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
     el.addEventListener("touchend", handleTouchEnd, { passive: true });
     el.addEventListener("touchcancel", handleTouchEnd, { passive: true });
     el.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
     el.addEventListener("keydown", handleKeyDown);
     return () => {
       el.removeEventListener("scroll", handleScroll);
@@ -1453,6 +1504,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
       el.removeEventListener("touchend", handleTouchEnd);
       el.removeEventListener("touchcancel", handleTouchEnd);
       el.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
       el.removeEventListener("keydown", handleKeyDown);
     };
   }, [hasMessages]);

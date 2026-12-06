@@ -3191,4 +3191,105 @@ describe("ThreadViewport", () => {
     expect(scroller.scrollTop).toBe(7_400);
     expect(screen.queryByRole("button", { name: "Scroll to bottom" })).not.toBeInTheDocument();
   });
+
+  it("keeps following streamed output after clicking empty side margins, scrolling downward, or scrolling a nested container", async () => {
+    const streamingMessages: UIMessage[] = [
+      {
+        id: "u-stream",
+        role: "user",
+        content: "write a long answer",
+        turnId: "turn-stream-1",
+      },
+      {
+        id: "a-stream",
+        role: "assistant",
+        content: "```ts\nconst a = 1;\nconst b = 2;\n```",
+        turnId: "turn-stream-1",
+      },
+    ];
+
+    const { container, rerender } = render(
+      <ThreadViewport
+        messages={streamingMessages}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-stream-1"
+        activeTurnStartedHere
+      />,
+    );
+
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1_600 },
+      clientHeight: { configurable: true, value: 600 },
+      scrollTop: { configurable: true, writable: true, value: 1_000 },
+    });
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_000);
+
+    // 1. Plain click in the empty side margin of the full-width scroller.
+    fireEvent.pointerDown(scroller, { button: 0 });
+    fireEvent.pointerUp(window, { button: 0 });
+
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_800 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          streamingMessages[0],
+          { ...streamingMessages[1], content: `${streamingMessages[1].content}\nmore text` },
+        ]}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-stream-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_200);
+
+    // 2. Downward wheel while slightly behind newly arrived height.
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 1_860 });
+    fireEvent.wheel(scroller, { deltaY: 40 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          streamingMessages[0],
+          { ...streamingMessages[1], content: `${streamingMessages[1].content}\nmore text\neven more` },
+        ]}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-stream-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_260);
+
+    // 3. Upward wheel inside a nested scrollable container must not pause outer follow.
+    const nestedScroller = document.createElement("div");
+    nestedScroller.style.overflowY = "auto";
+    Object.defineProperties(nestedScroller, {
+      scrollHeight: { configurable: true, value: 400 },
+      clientHeight: { configurable: true, value: 100 },
+      scrollTop: { configurable: true, writable: true, value: 80 },
+    });
+    scroller.firstElementChild!.appendChild(nestedScroller);
+    fireEvent.wheel(nestedScroller, { deltaY: -40 });
+
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2_000 });
+    rerender(
+      <ThreadViewport
+        messages={[
+          streamingMessages[0],
+          { ...streamingMessages[1], content: `${streamingMessages[1].content}\nfinal chunk` },
+        ]}
+        isStreaming
+        composer={<div />}
+        activeTurnId="turn-stream-1"
+        activeTurnStartedHere
+      />,
+    );
+    await flushAnimationFrame();
+    expect(scroller.scrollTop).toBe(1_400);
+  });
 });
