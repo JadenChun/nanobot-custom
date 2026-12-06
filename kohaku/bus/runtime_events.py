@@ -12,6 +12,7 @@ from kohaku.providers.base import ContextUsageSnapshot, LLMUsage
 from kohaku.session.input_attempt import InputAttemptProof
 
 if TYPE_CHECKING:
+    from kohaku.agent.tools.exec_session import ProcessSnapshot
     from kohaku.bus.queue import MessageBus
     from kohaku.utils.llm_runtime import LLMRuntime
 
@@ -110,6 +111,14 @@ class GoalStateChanged(AgentEvent):
 
     context: RuntimeEventContext
     session_metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ProcessStateChanged(AgentEvent):
+    """A managed process or its continuation changed state."""
+
+    context: RuntimeEventContext
+    process: ProcessSnapshot
 
 
 @dataclass(frozen=True)

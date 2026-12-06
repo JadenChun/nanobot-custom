@@ -17,7 +17,13 @@ from rich.console import Console
 
 from kohaku import __logo__, __version__
 from kohaku.agent.hook import AgentHook, AgentRunHookContext
+from kohaku.agent.tools.exec_session import (
+    ExecSessionManager,
+    ProcessOutputSnapshot,
+    ProcessSnapshot,
+)
 from kohaku.agent.tools.mcp import MCPProvider
+from kohaku.bus.runtime_events import ProcessStateChanged, RuntimeEventContext
 from kohaku.cli.runtime_config import _migrate_cron_store
 from kohaku.cli.webui_support import (
     _gateway_health_bind_note,
@@ -64,6 +70,20 @@ def _webui_refresh_notification(refresh: Callable[[], LLMRuntime]) -> Callable[[
         refresh()
 
     return notify
+
+
+class _ProcessBusObserver:
+    def __init__(self, bus: MessageBus) -> None:
+        self._bus = bus
+        self._loop = asyncio.get_running_loop()
+
+    def notify(self, snapshot: ProcessSnapshot) -> None:
+        event = ProcessStateChanged(
+            context=RuntimeEventContext(snapshot.channel, snapshot.chat_id, snapshot.session_key),
+            process=snapshot,
+        )
+        # The completion journal reports from a worker thread.
+        self._loop.call_soon_threadsafe(self._bus.publish_nowait, event)
 
 
 class _MCPReadinessHook(AgentHook):
@@ -395,12 +415,18 @@ def _run_gateway(
     gateway_agent: AgentLoop | None = None
     gateway_mcp: MCPProvider | None = None
     recovery: RecoveryCoordinator | None = None
+    exec_sessions: ExecSessionManager | None = None
+    process_observer: _ProcessBusObserver | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
-        if gateway_agent is None or gateway_mcp is None or recovery is None:
+        if gateway_agent is None or gateway_mcp is None or recovery is None or exec_sessions is None:
             raise RuntimeError("gateway foreground coordinators are unavailable")
         agent = gateway_agent
+        sessions = exec_sessions
+
+        async def read_process_output(key: str, identity: str, max_chars: int) -> ProcessOutputSnapshot | None:
+            return await sessions.peek_output(key, identity, max_chars=max_chars)
 
         def update_skill_state(disabled_skills: set[str]) -> None:
             config.agents.defaults.disabled_skills = sorted(disabled_skills)
@@ -432,13 +458,16 @@ def _run_gateway(
             webui_run_stop_target=agent.stop_run_target,
             webui_run_steer_target=agent.steer_run_target,
             webui_resolve_run_approval=agent.resolve_run_approval,
+            webui_list_session_processes=sessions.list_snapshots,
+            webui_read_session_process_output=read_process_output,
+            webui_terminate_session_process=sessions.terminate_owned,
             config_path=Path(config_path),
         )
 
     def build_agent(config: Config, bus: MessageBus, sessions: SessionManager,
                     tools: ToolRegistry, mcp: MCPProvider, cron: CronService,
                     delivery: TurnDeliveryFactory) -> AgentLoop:
-        nonlocal gateway_agent, gateway_mcp, recovery
+        nonlocal gateway_agent, gateway_mcp, recovery, exec_sessions, process_observer
         fallback_model_observer = build_webui_fallback_model_observer(bus)
 
         def observe_provider(snapshot: ProviderSnapshot) -> ProviderSnapshot:
@@ -470,6 +499,11 @@ def _run_gateway(
             bus=bus,
             unified_session=config.agents.defaults.unified_session,
         )
+        process_observer = _ProcessBusObserver(bus)
+        exec_sessions = ExecSessionManager(
+            background_timeout=config.tools.exec.background_timeout,
+            observer=process_observer,
+        )
         value = AgentLoop.from_config(
             config,
             bus,
@@ -488,6 +522,7 @@ def _run_gateway(
             hooks=[_MCPReadinessHook(mcp)],
             hook_factories=[create_file_edit_activity_hook],
             recovery_admission=recovery,
+            exec_session_manager=exec_sessions,
         )
         value.bus = bus
         value.sessions = sessions
@@ -630,7 +665,9 @@ def _run_gateway(
                 if root is None:
                     raise RuntimeError("process continuations require an instance runtime data root")
                 identity = hashlib.sha256(str(config.workspace_path).encode()).hexdigest()[:24]
-                processes = ProcessCompletionRuntime(root / "process-completions" / identity, agent)
+                processes = ProcessCompletionRuntime(
+                    root / "process-completions" / identity, agent, observer=process_observer,
+                )
                 agent.install_process_completion_sink(processes)
 
             def schedule_webui(awaitable: Awaitable[None]) -> None:
@@ -798,6 +835,12 @@ def _run_gateway(
             if cron_gateway is not None:
                 try:
                     await cron_gateway.aclose()
+                except BaseException as exc:
+                    record_cleanup_error(exc)
+            if exec_sessions is not None:
+                try:
+                    await exec_sessions.close_all()
+                    await handle.bus.drain()
                 except BaseException as exc:
                     record_cleanup_error(exc)
             if processes is not None:

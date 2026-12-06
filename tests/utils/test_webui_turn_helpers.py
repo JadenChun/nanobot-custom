@@ -1,15 +1,19 @@
 """Tests for WebSocket turn timing strip bookkeeping."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from kohaku.agent.tools.context import RequestContext, request_context
+from kohaku.agent.tools.exec_session import ExecSessionManager
+from kohaku.agent.tools.shell import ExecTool
 from kohaku.agent.turn_delivery import TurnDeliveryFactory
 from kohaku.bus.events import InboundMessage
 from kohaku.bus.outbound_events import (
     GoalStatusEvent,
     MessageAdmittedEvent,
+    ProcessStateEvent,
     RetryStatusEvent,
     TurnEndEvent,
     TurnModelUpdatedEvent,
@@ -18,12 +22,14 @@ from kohaku.bus.outbound_events import (
 from kohaku.bus.queue import MessageBus
 from kohaku.bus.runtime_events import (
     InjectionCommitted,
+    ProcessStateChanged,
     RuntimeEventContext,
     SessionTurnStarted,
     TurnRuntimeAdmitted,
     UserInputAccepted,
     UserInputCommitted,
 )
+from kohaku.cli.gateway_runtime import _ProcessBusObserver
 from kohaku.providers.base import GenerationSettings
 from kohaku.session import webui_turns as wth
 from kohaku.session.manager import SessionManager
@@ -32,6 +38,7 @@ from kohaku.session.session_messages import SESSION_MESSAGE_METADATA_KEY
 from kohaku.utils.llm_runtime import LLMRuntime
 from kohaku.webui.metadata import WEBSOCKET_TURN_OWNER_METADATA_KEY
 from kohaku.webui.session_projection import WebUISessionProjection
+from tests.tools.test_exec_session_tools import _session_id, _waiting_shell_command
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +52,40 @@ def _clear_turn_wall_clock() -> None:
     wth._WEBSOCKET_TURN_WALL_STARTED_AT.clear()
     wth._WEBSOCKET_TURN_IDS.clear()
     wth._WEBSOCKET_TURN_OWNERS.clear()
+
+
+@pytest.mark.asyncio
+async def test_managed_process_states_route_to_the_owning_websocket_chat(tmp_path):
+    bus = MessageBus()
+    coordinator = wth.WebuiTurnCoordinator(bus, SessionManager(tmp_path), lambda _awaitable: None)
+    observations = []
+    bus.subscribe(observations.append, ProcessStateChanged)
+    manager = ExecSessionManager(observer=_ProcessBusObserver(bus))
+    tool = ExecTool(working_dir=str(tmp_path), session_manager=manager)
+    with coordinator.connected():
+        try:
+            ids = {}
+            for channel, chat_id in (("websocket", "a"), ("websocket", "b"), ("telegram", "c")):
+                with request_context(RequestContext(channel, chat_id, session_key=f"{channel}:{chat_id}")):
+                    started = await tool.execute(command=_waiting_shell_command("ready"), yield_time_ms=0)
+                    ids[chat_id] = _session_id(started)
+            assert await manager.terminate_by_owner("websocket:a") == 1
+            await asyncio.sleep(0)
+            await bus.drain()
+            messages = [await bus.consume_outbound() for _ in range(bus.outbound_size)]
+            assert all(isinstance(message.event, ProcessStateEvent) for message in messages)
+            assert [(message.channel, message.chat_id, message.event.process["process_id"],
+                     message.event.process["state"]) for message in messages] == [
+                ("websocket", "a", ids["a"], "running"),
+                ("websocket", "b", ids["b"], "running"),
+                ("websocket", "a", ids["a"], "terminated"),
+            ]
+            assert (await manager.list_snapshots("websocket:b"))[0].state == "running"
+            assert any(event.process.process_id == ids["c"] for event in observations)
+        finally:
+            await manager.close_all()
+            await asyncio.sleep(0)
+            await bus.drain()
 
 
 @pytest.mark.asyncio

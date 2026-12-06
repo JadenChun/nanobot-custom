@@ -21,6 +21,7 @@ from kohaku.providers.base import ContextUsageSnapshot, LLMUsage
 from kohaku.session.input_attempt import InputAttemptProof
 
 if TYPE_CHECKING:
+    from kohaku.agent.tools.exec_session import ContinuationState, ProcessSnapshot, ProcessState
     from kohaku.harness.backend import PendingExternalApproval
     from kohaku.security.desktop_permissions import WorkspacePermissionProjection
     from kohaku.session.harness_binding import HarnessBindingPayload
@@ -106,6 +107,38 @@ class GoalStatusEvent(AgentEvent):
 @dataclass(frozen=True)
 class GoalStateSyncEvent(AgentEvent):
     goal_state: dict[str, Any]
+
+
+class ProcessPayload(TypedDict):
+    process_id: str
+    session_key: str
+    command: str
+    summary: str | None
+    cwd: str
+    state: ProcessState
+    started_at_ms: int
+    ended_at_ms: int | None
+    exit_code: int | None
+    notify_on_exit: bool
+    continuation_state: ContinuationState | None
+    continuation_reason: str | None
+    has_output: bool
+
+
+def process_payload(snapshot: ProcessSnapshot) -> ProcessPayload:
+    return ProcessPayload(
+        process_id=snapshot.process_id, session_key=snapshot.session_key,
+        command=snapshot.command, summary=snapshot.summary, cwd=snapshot.cwd, state=snapshot.state,
+        started_at_ms=snapshot.started_at_ms, ended_at_ms=snapshot.ended_at_ms,
+        exit_code=snapshot.exit_code, notify_on_exit=snapshot.notify_on_exit,
+        continuation_state=snapshot.continuation_state, continuation_reason=snapshot.continuation_reason,
+        has_output=snapshot.has_output,
+    )
+
+
+@dataclass(frozen=True)
+class ProcessStateEvent(AgentEvent):
+    process: ProcessPayload
 
 
 @dataclass(frozen=True)
