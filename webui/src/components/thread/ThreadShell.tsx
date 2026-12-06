@@ -3744,6 +3744,12 @@ export function ThreadShell({
     [chatId, onForkChat],
   );
 
+  const sessionArtifactsState = useSessionArtifacts(
+    Boolean(historyKey) && !temporary && !historyAccessDenied,
+    token,
+    historyKey ?? null,
+    turnActive ? "running" : "idle",
+  );
   const composer = (
     <>
       {recoveryState ? (
@@ -4100,7 +4106,9 @@ export function ThreadShell({
         transcriptionProvider={settingsSnapshot?.transcription?.provider}
         ingressLimits={ingressLimits}
         quotedContext={quotedContext}
+        sessionArtifacts={sessionArtifactsState.artifacts}
         referencedArtifacts={referencedArtifacts}
+        onReferenceArtifact={handleReferenceArtifact}
         focusRequest={composerFocusSignal}
         onQuotedContextChange={setQuotedContext}
         onRemoveReferencedArtifact={handleRemoveReferencedArtifact}
@@ -4208,16 +4216,6 @@ export function ThreadShell({
       sessionInfoTriggerRef.current?.focus({ preventScroll: true });
     }
   }, [sessionSummaryOpen]);
-  const sessionArtifactsActive = Boolean(historyKey)
-    && !temporary
-    && !historyAccessDenied
-    && (sessionSummaryOpen || (inspectorOpen && inspectorTab === "session"));
-  const sessionArtifactsState = useSessionArtifacts(
-    sessionArtifactsActive,
-    token,
-    historyKey ?? null,
-    turnActive ? "running" : "idle",
-  );
   const sessionArtifacts = {
     artifacts: sessionArtifactsState.artifacts,
     total: sessionArtifactsState.total,

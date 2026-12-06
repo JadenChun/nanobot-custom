@@ -9,7 +9,6 @@ introduces unowned files into ``get_webui_dir()`` media-retention inventory.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import mimetypes
 import os
@@ -22,7 +21,12 @@ from typing import Any, Literal, TypedDict, cast
 
 from loguru import logger
 
-from kohaku.utils.artifacts import parse_embedded_text_payload, select_candidate_artifacts
+from kohaku.utils.artifacts import (
+    parse_embedded_text_payload,
+    select_candidate_artifacts,
+    session_artifact_id,
+    session_artifact_path_allowed,
+)
 from kohaku.webui.transcript_index import transcript_index_dir
 
 SCHEMA_VERSION = 1
@@ -121,11 +125,6 @@ def session_artifacts_index_path(session_key: str) -> Path:
 
 def _normalize_key(raw_path: str) -> str:
     return raw_path.replace("\\", "/").strip()
-
-
-def _artifact_id(canonical_key: str) -> str:
-    digest = hashlib.sha256(canonical_key.encode("utf-8")).hexdigest()[:16]
-    return f"art_{digest}"
 
 
 def _created_at_ms(value: object) -> int | None:
@@ -321,7 +320,7 @@ def collect_session_artifacts(
         existing = by_key.get(canonical)
         if existing is None:
             by_key[canonical] = {
-                "id": _artifact_id(canonical),
+                "id": session_artifact_id(canonical),
                 "canonicalKey": canonical,
                 "kind": kind,
                 "title": title,
@@ -606,15 +605,28 @@ def load_or_build_session_artifacts_index(
     return artifacts
 
 
-def _resolve_existing_file(raw_path: str, *, workspace_root: Path | None) -> Path | None:
+def _resolve_indexed_file(
+    entry: IndexedSessionArtifact,
+    *,
+    workspace_root: Path | None,
+    media_root: Path,
+    session_key: str | None,
+) -> Path | None:
     try:
-        candidate = Path(raw_path).expanduser()
+        candidate = Path(entry["previewPath"]).expanduser()
         if not candidate.is_absolute():
             if workspace_root is None:
                 return None
             candidate = workspace_root / candidate
+        lexical = Path(os.path.abspath(candidate))
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
+        return None
+    if lexical.is_relative_to(media_root / "session-artifacts") and lexical != resolved:
+        return None
+    if not session_artifact_path_allowed(resolved, media_root=media_root, session_key=session_key):
+        return None
+    if entry["source"] == "media_tool" and not resolved.is_relative_to(media_root):
         return None
     return resolved if resolved.is_file() else None
 
@@ -646,13 +658,10 @@ def build_session_artifacts_payload(
     counts: dict[str, int] = {"plan": 0, "document": 0, "media": 0}
 
     for entry in indexed:
-        file_path = _resolve_existing_file(entry["previewPath"], workspace_root=resolved_workspace)
+        file_path = _resolve_indexed_file(
+            entry, workspace_root=resolved_workspace, media_root=resolved_media_root, session_key=session_key,
+        )
         if file_path is None:
-            # Drop files that were deleted externally so the card never shows dead rows.
-            continue
-
-        # Media-tool artifacts must remain strictly inside media_root.
-        if entry["source"] == "media_tool" and not _is_under_root(file_path, resolved_media_root):
             continue
 
         try:
@@ -715,6 +724,7 @@ def resolve_session_artifact_path(
     *,
     workspace_root: Path | None = None,
     media_root: Path | None = None,
+    session_key: str | None = None,
 ) -> Path | None:
     """Resolve ``raw_path`` only if it matches an exact artifact indexed for this session."""
     if not raw_path or not raw_path.strip() or len(raw_path) > 4096:
@@ -724,21 +734,19 @@ def resolve_session_artifact_path(
         return None
     normalized = _normalize_key(cleaned)
     resolved_workspace = workspace_root.resolve() if workspace_root is not None else None
-    resolved_media_root = media_root.resolve() if media_root is not None else None
+    from kohaku.config.paths import inspect_media_dir
+
+    resolved_media_root = (media_root or inspect_media_dir()).resolve()
     try:
         requested_resolved = Path(cleaned).expanduser().resolve(strict=False)
     except (OSError, RuntimeError, ValueError):
         requested_resolved = None
 
     for entry in indexed:
-        candidate = _resolve_existing_file(entry["previewPath"], workspace_root=resolved_workspace)
+        candidate = _resolve_indexed_file(
+            entry, workspace_root=resolved_workspace, media_root=resolved_media_root, session_key=session_key,
+        )
         if candidate is None:
-            continue
-        if (
-            entry["source"] == "media_tool"
-            and resolved_media_root is not None
-            and not _is_under_root(candidate, resolved_media_root)
-        ):
             continue
         if (
             _normalize_key(entry["previewPath"]) == normalized

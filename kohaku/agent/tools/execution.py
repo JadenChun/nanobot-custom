@@ -81,6 +81,7 @@ def _copy_recorded_value(value: Any) -> Any:
             stop_reason=value.stop_reason,
             policy_metadata=deepcopy(value.policy_metadata),
             media_artifacts=deepcopy(value.media_artifacts),
+            session_artifacts=deepcopy(value.session_artifacts),
             producer_receipt=value.producer_receipt,
             retrieval_receipt=value.retrieval_receipt,
             handoff_receipt=value.handoff_receipt,
@@ -90,12 +91,14 @@ def _copy_recorded_value(value: Any) -> Any:
     return deepcopy(value)
 
 
-def _attach_media_artifacts(
+def _attach_artifact_references(
     event: dict[str, Any],
     outcome: ToolOutcome | None,
 ) -> dict[str, Any]:
     if outcome is not None and outcome.media_artifacts:
         event["media_artifacts"] = [dict(item) for item in outcome.media_artifacts]
+    if outcome is not None and outcome.session_artifacts and event.get("status") == "ok":
+        event["session_artifacts"] = [dict(item) for item in outcome.session_artifacts]
     return event
 
 
@@ -605,6 +608,7 @@ async def _execute_tool_call(
                         target_error.stop_reason,
                         target_error.policy_metadata,
                         media_artifacts=target_error.media_artifacts,
+                        session_artifacts=target_error.session_artifacts,
                         recovery_kind=trusted_kind,
                         filesystem_effects=target_error.filesystem_effects,
                     )
@@ -806,7 +810,7 @@ async def _execute_tool_call(
                 "status": "stopped",
                 "detail": f"Comfy media request settled as {outcome.disposition}",
             }
-            _attach_media_artifacts(event, outcome)
+            _attach_artifact_references(event, outcome)
             await _record_result(
                 tool_result_callback,
                 ordinal,
@@ -822,13 +826,17 @@ async def _execute_tool_call(
             )
             return outcome, event
         # A plugin or generic registry result cannot mint the Comfy settlement.
-        outcome = ToolOutcome(content=outcome.content, media_artifacts=outcome.media_artifacts)
+        outcome = ToolOutcome(
+            content=outcome.content,
+            media_artifacts=outcome.media_artifacts,
+            session_artifacts=outcome.session_artifacts,
+        )
         raw_result = outcome
     if outcome is not None:
         result = outcome.content
         if outcome.stop_reason and outcome.stop_reason != "tool_error":
             event = {"name": tool_call.name, "status": "stopped", "detail": outcome.stop_reason}
-            _attach_media_artifacts(event, outcome)
+            _attach_artifact_references(event, outcome)
             await _record_result(tool_result_callback, ordinal, tool_call, raw_result,
                                  outcome, event, dispatched=dispatched)
             await _dispatch_post_hook(
@@ -860,10 +868,11 @@ async def _execute_tool_call(
             "tool_error",
             outcome.policy_metadata if outcome else {},
             media_artifacts=outcome.media_artifacts if outcome else (),
+            session_artifacts=outcome.session_artifacts if outcome else (),
             recovery_kind=recovery_kind,
             filesystem_effects=outcome.filesystem_effects if outcome else None,
         )
-        _attach_media_artifacts(event, classified)
+        _attach_artifact_references(event, classified)
         await _record_result(tool_result_callback, ordinal, tool_call, raw_result,
                              classified, event, dispatched=dispatched)
         await _dispatch_post_hook(
@@ -879,7 +888,7 @@ async def _execute_tool_call(
     elif len(detail) > 120:
         detail = detail[:120] + "..."
     event = {"name": tool_call.name, "status": "ok", "detail": detail}
-    _attach_media_artifacts(event, outcome)
+    _attach_artifact_references(event, outcome)
     await _record_result(tool_result_callback, ordinal, tool_call, raw_result,
                          result, event, dispatched=dispatched,
                          producer_receipt=outcome.producer_receipt if outcome else None,

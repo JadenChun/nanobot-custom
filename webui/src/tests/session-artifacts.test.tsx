@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -132,6 +133,48 @@ describe("session artifacts", () => {
     expect(screen.queryByText("Auth Plan")).not.toBeInTheDocument();
     expect(screen.getByText("hero.png")).toBeInTheDocument();
   });
+
+  it.each(["bud", "ledger", "Budget summary", "ledger-draft.md"])(
+    "inserts and removes an artifact reference from @%s",
+    async (query) => {
+      const user = userEvent.setup();
+      const artifact = makeArtifact({
+        title: "Budget summary",
+        path: "docs/ledger-draft.md",
+      });
+
+      function ComposerWithReferences() {
+        const [references, setReferences] = useState<SessionArtifact[]>([]);
+        return (
+          <ThreadComposer
+            onSend={vi.fn()}
+            sessionArtifacts={[artifact]}
+            referencedArtifacts={references}
+            onReferenceArtifact={(item) => setReferences([item])}
+            onRemoveReferencedArtifact={(id) => (
+              setReferences((current) => current.filter((item) => item.id !== id))
+            )}
+          />
+        );
+      }
+
+      render(<ComposerWithReferences />);
+      const input = screen.getByRole("textbox");
+      const prefix = `Before @${query}`;
+      fireEvent.change(input, {
+        target: { value: `${prefix} after`, selectionStart: prefix.length, selectionEnd: prefix.length },
+      });
+      const option = screen.getByRole("option", { name: /Reference Budget summary in chat/ });
+      fireEvent.mouseDown(option);
+
+      expect(input).toHaveValue("Before  after");
+      const chips = screen.getByTestId("composer-referenced-artifacts");
+      expect(within(chips).getByText("Budget summary")).toBeInTheDocument();
+      await user.click(within(chips).getByRole("button", { name: "Remove Budget summary" }));
+      expect(screen.queryByTestId("composer-referenced-artifacts")).not.toBeInTheDocument();
+      expect(input).toHaveValue("Before  after");
+    },
+  );
 
   it("renders removable referenced artifact chips in ThreadComposer and prepends them on send", async () => {
     const user = userEvent.setup();

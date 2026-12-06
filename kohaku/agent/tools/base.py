@@ -269,6 +269,7 @@ class ToolResult(str):
 
     is_error: bool
     media_artifacts: tuple[Mapping[str, Any], ...]
+    session_artifacts: tuple[Mapping[str, Any], ...]
 
     def __new__(
         cls,
@@ -276,10 +277,12 @@ class ToolResult(str):
         *,
         is_error: bool = False,
         media_artifacts: tuple[Mapping[str, Any], ...] = (),
+        session_artifacts: tuple[Mapping[str, Any], ...] = (),
     ) -> ToolResult:
         obj = str.__new__(cls, content)
         obj.is_error = is_error
         obj.media_artifacts = media_artifacts
+        obj.session_artifacts = session_artifacts
         return obj
 
     @classmethod

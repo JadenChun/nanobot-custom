@@ -325,7 +325,9 @@ interface ThreadComposerProps {
   transcriptionProvider?: string | null;
   ingressLimits?: WebUIIngressLimits | null;
   quotedContext?: string | null;
+  sessionArtifacts?: readonly SessionArtifact[];
   referencedArtifacts?: readonly SessionArtifact[];
+  onReferenceArtifact?: (artifact: SessionArtifact) => void;
   focusRequest?: number;
   onQuotedContextChange?: (text: string | null) => void;
   onRemoveReferencedArtifact?: (artifactId: string) => void;
@@ -441,6 +443,7 @@ type MentionCandidate = {
   displayName: string;
 } & (
   | { kind: "session"; mention: SessionMention }
+  | { kind: "artifact"; artifact: SessionArtifact }
   | {
       kind: "cli" | "mcp";
       brandColor: string | null;
@@ -1133,7 +1136,9 @@ export function ThreadComposer({
   transcriptionProvider = null,
   ingressLimits = null,
   quotedContext = null,
+  sessionArtifacts = EMPTY_REFERENCED_ARTIFACTS,
   referencedArtifacts = EMPTY_REFERENCED_ARTIFACTS,
+  onReferenceArtifact,
   focusRequest = 0,
   onQuotedContextChange,
   onRemoveReferencedArtifact,
@@ -1657,6 +1662,16 @@ export function ThreadComposer({
     };
   }, [cliAppMenuDismissed, cursorPosition, interactionDisabled, value]);
 
+  const artifactMention = useMemo<CliAppMentionQuery | null>(() => {
+    if (!onReferenceArtifact || !sessionArtifacts.length || interactionDisabled || cliAppMenuDismissed) {
+      return null;
+    }
+    const caret = Math.min(Math.max(cursorPosition, 0), value.length);
+    const match = /(?:^|\s)@([^@\r\n]*)$/u.exec(value.slice(0, caret));
+    if (!match) return null;
+    return { query: match[1].toLowerCase(), start: caret - match[1].length - 1, end: caret };
+  }, [cliAppMenuDismissed, cursorPosition, interactionDisabled, onReferenceArtifact, sessionArtifacts.length, value]);
+
   const availableSessionMentions = useMemo(
     () => sessionMentionOptions(sessions),
     [sessions],
@@ -1690,7 +1705,17 @@ export function ThreadComposer({
     }).slice(0, SESSION_MENTIONS_LIMIT);
   }, [mentionSegments]);
   const filteredMentionCandidates = useMemo<MentionCandidate[]>(() => {
-    if (!cliAppMention) return [];
+    const artifactCandidates: MentionCandidate[] = artifactMention
+      ? sessionArtifacts.flatMap<MentionCandidate>((artifact) => {
+          if (referencedArtifacts.some((reference) => reference.id === artifact.id)) return [];
+          const name = artifact.path.split(/[\\/]/).pop() || artifact.title;
+          if (![name, artifact.title].some((text) => text.toLowerCase().includes(artifactMention.query))) {
+            return [];
+          }
+          return [{ kind: "artifact", name, displayName: artifact.title, artifact }];
+        }).slice(0, 4)
+      : [];
+    if (!cliAppMention) return artifactCandidates;
     const sessionCandidates: MentionCandidate[] = availableSessionMentions
       .filter((mention) => (
         activeSessionMentions.length < SESSION_MENTIONS_LIMIT
@@ -1769,8 +1794,12 @@ export function ThreadComposer({
       counts[index] += extra;
       remaining -= extra;
     }
-    return groups.flatMap(({ candidates }, index) => candidates.slice(0, counts[index]));
-  }, [activeSessionMentions, availableSessionMentions, cliAppMention, cliApps, mcpPresets]);
+    return [
+      ...groups.flatMap(({ candidates }, index) => candidates.slice(0, counts[index])),
+      ...artifactCandidates,
+    ];
+  }, [activeSessionMentions, artifactMention, availableSessionMentions, cliAppMention, cliApps,
+    mcpPresets, referencedArtifacts, sessionArtifacts]);
 
   const showCliAppMenu = filteredMentionCandidates.length > 0;
   const showAnyPalette = showSlashMenu || showCliAppMenu;
@@ -1804,7 +1833,7 @@ export function ThreadComposer({
 
   useEffect(() => {
     setSelectedCliAppIndex(0);
-  }, [cliAppMention?.query]);
+  }, [artifactMention?.query, cliAppMention?.query]);
 
   useEffect(() => {
     if (selectedCommandIndex >= filteredSlashCommands.length) {
@@ -2204,7 +2233,10 @@ export function ThreadComposer({
           candidate.mention,
         ]);
       }
-      const insertion = mentionInsertion(value, candidate.name, start, end);
+      const insertion = candidate.kind === "artifact"
+        ? { value: value.slice(0, start) + value.slice(end), cursor: start }
+        : mentionInsertion(value, candidate.name, start, end);
+      if (candidate.kind === "artifact") onReferenceArtifact?.(candidate.artifact);
       setValue(insertion.value);
       setCursorPosition(insertion.cursor);
       setCliAppMenuDismissed(true);
@@ -2218,15 +2250,16 @@ export function ThreadComposer({
         el.setSelectionRange(insertion.cursor, insertion.cursor);
       });
     },
-    [activeSessionMentions, resizeTextarea, value],
+    [activeSessionMentions, onReferenceArtifact, resizeTextarea, value],
   );
 
   const chooseMentionCandidate = useCallback(
     (candidate: MentionCandidate) => {
-      if (!cliAppMention) return;
-      insertMentionCandidate(candidate, cliAppMention.start, cliAppMention.end);
+      const query = candidate.kind === "artifact" ? artifactMention : cliAppMention;
+      if (!query) return;
+      insertMentionCandidate(candidate, query.start, query.end);
     },
-    [cliAppMention, insertMentionCandidate],
+    [artifactMention, cliAppMention, insertMentionCandidate],
   );
 
   const handleSessionDrop = useCallback((event: React.DragEvent) => {
@@ -3792,14 +3825,16 @@ function CliAppMentionPalette({
     layout.maxHeight - SLASH_PALETTE_CHROME_PX,
   );
   const listRef = useSelectedOptionScroll(selectedIndex);
-  const groupedCandidates = (["session", "cli", "mcp"] as const)
+  const groups = {
+    session: t("thread.composer.mentions.sessionGroup"),
+    cli: t("thread.composer.mentions.cliGroup"),
+    mcp: t("thread.composer.mentions.mcpGroup"),
+    artifact: t("thread.sessionInfo.artifacts"),
+  };
+  const groupedCandidates = (["session", "cli", "mcp", "artifact"] as const)
     .map((kind) => ({
       kind,
-      label: kind === "session"
-        ? t("thread.composer.mentions.sessionGroup")
-        : kind === "cli"
-          ? t("thread.composer.mentions.cliGroup")
-          : t("thread.composer.mentions.mcpGroup"),
+      label: groups[kind],
       items: candidates
         .map((candidate, index) => ({ candidate, index }))
         .filter(({ candidate }) => candidate.kind === kind),
@@ -3826,6 +3861,7 @@ function CliAppMentionPalette({
             {group.items.map(({ candidate, index }) => {
               const selected = index === selectedIndex;
               const name = candidate.name;
+              const isArtifact = candidate.kind === "artifact";
               const typeLabel = candidate.kind === "cli"
                 ? t("thread.composer.mentions.cliBadge")
                 : candidate.kind === "mcp"
@@ -3838,12 +3874,14 @@ function CliAppMentionPalette({
                   : t("thread.composer.mentions.sessionDescription", { name });
               return (
                 <button
-                  key={`${candidate.kind}-${name}`}
+                  key={`${candidate.kind}-${isArtifact ? candidate.artifact.id : name}`}
                   type="button"
                   role="option"
                   data-palette-index={index}
                   aria-selected={selected}
-                  aria-label={`${candidate.displayName} @${name} ${ariaDescription} ${typeLabel}`}
+                  aria-label={isArtifact
+                    ? `${t("thread.sessionInfo.referenceArtifact", { title: candidate.displayName })} · ${name}`
+                    : `${candidate.displayName} @${name} ${ariaDescription} ${typeLabel}`}
                   onMouseEnter={() => onHover(index)}
                   onMouseDown={(e) => {
                     e.preventDefault();
@@ -3857,16 +3895,18 @@ function CliAppMentionPalette({
                       : "text-foreground/90 hover:bg-foreground/[0.04]",
                   )}
                 >
-                  <MentionCandidateLogo candidate={candidate} selected={selected} />
+                  {isArtifact
+                    ? <SessionArtifactIcon artifact={candidate.artifact} className="size-5 shrink-0" />
+                    : <MentionCandidateLogo candidate={candidate} selected={selected} />}
                   <span className="flex min-w-0 flex-1 items-baseline gap-2">
                     <span className="min-w-0 truncate text-[15px] font-medium tracking-normal text-foreground">
                       {candidate.displayName}
                     </span>
                     <span className="truncate text-[15px] font-normal tracking-normal text-muted-foreground/72">
-                      @{name}
+                      {isArtifact ? name : `@${name}`}
                     </span>
                   </span>
-                  {candidate.kind !== "session" ? (
+                  {candidate.kind === "cli" || candidate.kind === "mcp" ? (
                     <span
                       className={cn(
                         "ml-2 shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tracking-normal",
@@ -3892,7 +3932,7 @@ function MentionCandidateLogo({
   candidate,
   selected,
 }: {
-  candidate: MentionCandidate;
+  candidate: Exclude<MentionCandidate, { kind: "artifact" }>;
   selected: boolean;
 }) {
   const color = candidate.kind === "session"

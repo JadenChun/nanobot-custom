@@ -2602,6 +2602,7 @@ class GatewayHTTPHandler:
                         permission_reference=permission_reference,
                         restrict_to_root=None if full_preview_access else scope.project_path,
                         referenced_path=referenced_path,
+                        session_key=decoded_key,
                     )
                 return file_preview_payload(
                     target_path,
@@ -2614,6 +2615,7 @@ class GatewayHTTPHandler:
                     restrict_to_root=None if full_preview_access else scope.project_path,
                     media_url=self.media.sign_authorized_preview_media,
                     referenced_path=referenced_path,
+                    session_key=decoded_key,
                 )
 
             try:
@@ -2756,6 +2758,7 @@ class GatewayHTTPHandler:
                     permission_reference=permission_reference,
                     restrict_to_root=None,
                     referenced_path=referenced_path,
+                    session_key=decoded_key,
                 )
 
             try:
@@ -2930,6 +2933,7 @@ class GatewayHTTPHandler:
                 raw_path,
                 workspace_root=workspace_root,
                 media_root=get_media_dir(),
+                session_key=session_key,
             )
         except Exception:
             self._log.exception("session artifact path resolution failed for {}", session_key)

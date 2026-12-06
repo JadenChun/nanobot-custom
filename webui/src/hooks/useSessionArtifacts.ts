@@ -4,6 +4,7 @@ import { ApiError, fetchSessionArtifacts } from "@/lib/api";
 import type { SessionArtifact, SessionArtifactKind } from "@/lib/types";
 
 const PAGE_LIMIT = 50;
+const EMPTY_ARTIFACTS: SessionArtifact[] = [];
 const EMPTY_COUNTS: Record<SessionArtifactKind, number> = {
   plan: 0,
   document: 0,
@@ -29,6 +30,7 @@ export function useSessionArtifacts(
   refreshKey: string | number = 0,
 ): SessionArtifactsState {
   const [artifacts, setArtifacts] = useState<SessionArtifact[]>([]);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState<Record<SessionArtifactKind, number>>(EMPTY_COUNTS);
   const [next, setNext] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export function useSessionArtifacts(
         if (generationRef.current !== gen || sessionKeyRef.current !== key) return;
         const nextCursor = payload.next ?? null;
         nextRef.current = nextCursor;
+        setLoadedSessionKey(key);
         setArtifacts(payload.artifacts ?? []);
         setTotal(typeof payload.total === "number" ? payload.total : (payload.artifacts?.length ?? 0));
         setCounts({
@@ -90,6 +93,7 @@ export function useSessionArtifacts(
     sessionKeyRef.current = sessionKey;
     nextRef.current = null;
     loadingMoreRef.current = false;
+    setLoadedSessionKey(null);
     setArtifacts([]);
     setTotal(0);
     setCounts(EMPTY_COUNTS);
@@ -147,7 +151,7 @@ export function useSessionArtifacts(
   }, [active, sessionKey, token]);
 
   return {
-    artifacts,
+    artifacts: loadedSessionKey === sessionKey ? artifacts : EMPTY_ARTIFACTS,
     total,
     counts,
     next,

@@ -149,6 +149,9 @@ class AgentProgressHook(AgentHook):
                 else []
             ),
         }
+        session_artifacts = event.get("session_artifacts")
+        if phase == "end" and isinstance(session_artifacts, list) and session_artifacts:
+            payload["session_artifacts"] = session_artifacts
         if phase == "start":
             await self.emit_reasoning_end()
             tool_call = ToolCallRequest(id=str(call_id), name=name, arguments=arguments)
