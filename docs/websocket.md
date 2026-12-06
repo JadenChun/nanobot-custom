@@ -80,7 +80,7 @@ ws://{host}:{port}{path}?client_id={id}&token={token}
 
 ## Wire Protocol
 
-All frames are JSON text. Each message has an `event` field.
+Typed frames use JSON text. Server events have an `event` field. Client envelopes have a `type` field.
 
 ### Server → Client
 
@@ -168,6 +168,37 @@ to refresh model settings after default-runtime and config changes. `/model <pre
 is session-scoped; its selection is reflected through `session_updated` and the
 session row's `model_preset` field instead of this global event.
 
+**`process_state`** reports a change to a managed shell or its exit continuation.
+The gateway sends the event to clients attached to the chat.
+
+```json
+{
+  "event": "process_state",
+  "chat_id": "d350cdbc-6aac-4cab-958f-d3fe06139490",
+  "process": {
+    "process_id": "a1b2c3d4e5f6",
+    "session_key": "websocket:d350cdbc-6aac-4cab-958f-d3fe06139490",
+    "command": "bash run-bench.sh",
+    "summary": "Run the benchmark",
+    "cwd": "/home/user/workspace",
+    "state": "running",
+    "started_at_ms": 1796548000000,
+    "ended_at_ms": null,
+    "exit_code": null,
+    "notify_on_exit": true,
+    "continuation_state": "waiting",
+    "continuation_reason": null,
+    "has_output": true
+  }
+}
+```
+
+The `process` object is a `ProcessPayload`. Its fields have these values.
+
+- `state` is `running`, `exited`, `timed_out`, `terminated`, or `unknown`.
+- `continuation_state` is `waiting`, `ready`, `dispatching`, `done`, `cancelled`, `unknown`, or `null`.
+- `summary`, `ended_at_ms`, `exit_code`, and `continuation_reason` are `null` when absent.
+
 **`attached`** — confirmation for `new_chat` / `attach` inbound envelopes (see [Multi-chat multiplexing](#multi-chat-multiplexing)):
 
 ```json
@@ -203,6 +234,51 @@ Recognized fields: `content`, `text`, `message` (checked in that order). Invalid
 | `message` | `chat_id`, `content` | Send `content` on `chat_id`. First use auto-attaches; no explicit `attach` needed. |
 
 See [Multi-chat multiplexing](#multi-chat-multiplexing) for the full flow.
+
+#### Terminate a managed process
+
+Send a `webui_request` with the action `process.terminate` to stop a process
+in an attached chat. The Mobile App requires both `owner` and `chat.write` scopes.
+
+```json
+{
+  "type": "webui_request",
+  "request_id": "stop-1",
+  "action": "process.terminate",
+  "payload": {
+    "chat_id": "d350cdbc-6aac-4cab-958f-d3fe06139490",
+    "process_id": "a1b2c3d4e5f6"
+  }
+}
+```
+
+On success, the `webui_response` has the same `request_id`, `ok: true`, and a
+`result` object with the updated `process` (`ProcessPayload`). The gateway broadcasts
+`process_state` to all clients attached to the chat.
+
+## Session Process HTTP API
+
+Desktop and Mobile use these authenticated Managed Process Control Plane
+routes to read a session snapshot and request output. For Mobile access,
+both routes require the `chat.read` scope. Use the WebSocket session key for `{key}`.
+
+- `GET /api/sessions/{key}/processes` returns `200` with a `processes` array
+  of `ProcessPayload` objects. The most recent `started_at_ms` comes first.
+- `GET /api/sessions/{key}/processes/{process_id}/output?max_chars=16000`
+  returns `200` with the fields shown below. It returns `404` if the process is
+  missing or belongs to a different session. Reading the tail preserves unread
+  output for `exec_session`.
+
+```json
+{
+  "process_id": "a1b2c3d4e5f6",
+  "output": "Starting benchmark...",
+  "truncated": false,
+  "state": "running"
+}
+```
+
+For the shared field definitions, see the [frozen wire contract](./architecture/managed-process-control-plane-design.md#appendix-a-frozen-shared-wire-contract-backend--desktopmobile-ui).
 
 ## Configuration Reference
 

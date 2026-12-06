@@ -5,13 +5,15 @@ description: Schedule reminders and recurring tasks.
 
 # Cron
 
-Use the `cron` tool to schedule reminders or recurring tasks that should report back to the originating chat/session when they run.
+Use the built-in `cron` tool for time-based reminders and tasks. Create jobs from the destination chat when the gateway enables scheduled delivery. The standard gateway supports scheduled delivery to eligible Telegram chats.
 
-Do not use `cron` for periodic background checks that should stay quiet when there is nothing useful to report. For those, update `HEARTBEAT.md`; the protected heartbeat job runs those checks and only delivers results that pass the notification gate.
+Use managed `exec` with `yield_time_ms` to limit the initial wait for a long-running command. If process continuations are enabled, set `notify_on_exit` to `true` to resume the owning session when the command exits.
+
+If the gateway enables local triggers, an external script or service can submit an event with `kohaku trigger <id>`. The gateway delivers the event to the chat linked to that trigger.
 
 ## Three Modes
 
-Every job starts an agent turn that receives the job message as its instruction. The agent then replies to the originating chat/session.
+Each job starts a fresh agent turn in its own session. The turn uses the job message as its instruction. The scheduler delivers the result to the configured destination.
 
 1. **Reminder** - message tells the agent what to remind the user about
 2. **Task** - message is a task description, agent executes and sends result

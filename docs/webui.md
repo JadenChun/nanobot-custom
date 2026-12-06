@@ -144,6 +144,22 @@ When Kohaku compacts context, the timeline shows its progress and outcome.
 The compacted summary keeps earlier work available while recent messages remain
 in context. See [Memory](./memory.md) for compaction and Dream consolidation.
 
+### Managed background processes
+
+The Managed Process Control Plane tracks long-running commands that the agent
+starts with `exec`. A process indicator appears in the topic header when a
+shell is running or the gateway is resuming the session after exit.
+
+Select the indicator to open **Processes** in the session inspector. The list
+shows the command or its summary, its status, and the elapsed time. Expand a
+process to read its recent output. Select **Stop** to terminate that process.
+
+Desktop and Mobile receive `process_state` events over WebSocket. The apps refresh
+the process list through HTTP when you attach to a topic, reconnect, or return
+to the app. The output tail loads on demand. **Stop** sends the WebSocket action
+`process.terminate`. See the [session process routes](./websocket.md#session-process-http-api)
+and the [WebSocket action](./websocket.md#terminate-a-managed-process).
+
 ## Temporary Chats
 
 Use a temporary chat for a conversation that should not be added to Kohaku's
@@ -384,9 +400,13 @@ There are two user-facing automation types:
   command such as `kohaku trigger trg_8K4P2Q9X "Review PR #4502"` and the
   gateway has `localTriggers: true`.
 
-Periodic Heartbeat and Dream are inactive in the normal gateway. Editing
-`HEARTBEAT.md` does not start background execution; use `/dream` for manual
-memory consolidation.
+Use the [Processes inspector](#managed-background-processes) to follow a
+managed shell started in a topic. Set `gateway.processContinuations` to `true`
+in `config.json` to allow a process to resume its session on exit when the
+agent requests it with `notify_on_exit`.
+
+Periodic Heartbeat and Dream are inactive in the standard gateway.
+Use `/dream` for manual memory consolidation.
 
 Use the Automations view to:
 

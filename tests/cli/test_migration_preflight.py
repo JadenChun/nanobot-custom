@@ -69,5 +69,8 @@ def test_clean_explicit_cli_is_deterministic_not_ready(tmp_path, capsys):
     first = capsys.readouterr().out
     assert main(args) == 1
     assert first == capsys.readouterr().out
-    assert json.loads(first)["result"] == "NOT_READY"
+    report = json.loads(first)
+    assert report["result"] == "NOT_READY"
+    checks = {item["check"]: item["status"] for item in report["checks"]}
+    assert checks["background_dormancy"] == "PASS"
     assert str(root) not in first

@@ -12,20 +12,8 @@ Use this file for project-specific preferences, recurring workflow conventions, 
 - Prefer small safe changes over broad speculative rewrites.
 - Verify important work before saying it is done.
 
-## Scheduled Reminders
+## Background Work
 
-- Before scheduling reminders, check available skills and follow skill guidance first.
-- Use the built-in `cron` tool to create/list/remove jobs (do not call `kohaku cron` via `exec`).
-- Get the chat ID and channel from the current turn.
-- Cron jobs run as scheduled turns in the origin chat/session and normally deliver the result back to that channel. Do not use cron for background checks that should stay silent when there is nothing useful to report; use `HEARTBEAT.md` instead.
-
-**Do NOT just write reminders to MEMORY.md** — that won't trigger actual notifications.
-
-## Heartbeat Tasks
-
-`HEARTBEAT.md` is checked periodically by the protected heartbeat cron job that `kohaku gateway` registers when `gateway.heartbeat.enabled` is true. Do not create a duplicate heartbeat job unless the user has disabled the built-in one and explicitly wants a custom schedule.
-
-- Use `edit_file` for targeted updates copied from the current `HEARTBEAT.md`.
-- Use `write_file` for first creation or intentional full-file rewrites.
-
-When the user asks for a recurring/periodic heartbeat task, or for a periodic background check that should only notify on actionable changes, update `HEARTBEAT.md` instead of creating a one-time reminder. Use the built-in `cron` tool for explicit reminders, scheduled tasks that should report every run, or custom schedules that should not be part of the heartbeat task list.
+- For reminders and recurring tasks, follow the `cron` skill. Use the built-in `cron` tool when the gateway enables scheduled delivery for the destination. The standard gateway supports scheduled delivery to eligible Telegram chats.
+- For long-running commands, use managed `exec` with `yield_time_ms` to limit the initial wait. If process continuations are enabled, set `notify_on_exit` to `true` to resume this session when the command exits.
+- For events from external scripts or services, use a local trigger bound to the target chat. If local triggers are enabled, the external caller can submit an event with `kohaku trigger <id>`.
