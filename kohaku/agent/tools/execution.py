@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 from loguru import logger
 
 from kohaku.agent.hook import AgentHook, AgentHookContext
-from kohaku.agent.policy import ToolPolicy
+from kohaku.agent.policy import ToolPolicy, ToolPolicyDecision
 from kohaku.agent.tools.base import (
     PRIVATE_NETWORK_DENIAL_NOTE,
     Tool,
@@ -47,6 +47,7 @@ from kohaku.utils.runtime import (
 if TYPE_CHECKING:
     from kohaku.agent.tools.artifact import ArtifactRetrievalReceipt
     from kohaku.agent.tools.read_provenance import FilesystemReadReceipt
+    from kohaku.agent.turn_admission import EffectApprovalAuthority
     from kohaku.session.artifact_grants import ArtifactHandoffReceipt
     from kohaku.session.turn_writer import SourceToolIntentBinding
 
@@ -197,16 +198,49 @@ async def execute_tool_calls(
         raise ValueError("Execution ownership requires durable tool-result recording")
     # Policy inspects the complete response before any side effect can begin.
     terminal: ToolOutcome | None = None
+    auto_approved_ids: list[str] = []
     if tool_policy is not None:
         tool_policy = tool_policy.for_tools(tools)
         decision = await tool_policy.evaluate(messages=messages or [], tool_calls=tool_calls)
-        if decision.action != "allow" and not (
-            decision.requires_approval
-            and turn_context is not None
-            and turn_context.request_live_approval is not None
-        ):
-            terminal = ToolOutcome(decision.response, decision.stop_reason or "policy_blocked",
-                                   decision.metadata)
+        if decision.action != "allow":
+            if (
+                decision.requires_approval
+                and turn_context is not None
+                and turn_context.request_live_approval is not None
+            ):
+                pass
+            elif (
+                decision.requires_approval
+                and turn_context is not None
+                and turn_context.auto_review_approval is not None
+            ):
+                blocked_calls = tool_policy.blocked_approval_calls()
+                approved: list[tuple[str, EffectApprovalAuthority]] = []
+                rejected: ToolPolicyDecision | None = None if blocked_calls else decision
+                for blocked_call, blocked_decision in blocked_calls:
+                    authority = await turn_context.auto_review_approval(
+                        blocked_decision, blocked_call,
+                    )
+                    if authority is None:
+                        rejected = blocked_decision
+                        break
+                    approved.append((blocked_call.id, authority))
+                if rejected is None:
+                    for call_id, authority in approved:
+                        turn_context.live_effect_approvals[call_id] = authority
+                        auto_approved_ids.append(call_id)
+                else:
+                    terminal = ToolOutcome(
+                        rejected.response,
+                        rejected.stop_reason or "policy_blocked",
+                        rejected.metadata,
+                    )
+            else:
+                terminal = ToolOutcome(
+                    decision.response,
+                    decision.stop_reason or "policy_blocked",
+                    decision.metadata,
+                )
     tool_results: list[tuple[Any, dict[str, Any]]] = []
 
     ordinal = 0
@@ -451,6 +485,9 @@ async def execute_tool_calls(
                     result = (terminal, event)
                 tool_results.append(result)
 
+    if auto_approved_ids and turn_context is not None:
+        for call_id in auto_approved_ids:
+            turn_context.live_effect_approvals.pop(call_id, None)
     results = [result for result, _event in tool_results]
     events = [event for _result, event in tool_results]
     return results, events

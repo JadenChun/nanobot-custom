@@ -200,8 +200,10 @@ from kohaku.security.desktop_permissions import (
     SESSION_PERMISSION_MODE_METADATA_KEY,
     PermissionRetirementReason,
     PermissionSourceBinding,
+    WorkspaceFullAccessReference,
     copy_full_permission_message_reference,
     full_permission_from_message,
+    persisted_permission_mode_from_metadata,
 )
 from kohaku.security.network import bind_network_policy_for_cidrs
 from kohaku.security.workspace_access import (
@@ -2711,6 +2713,67 @@ class AgentLoop:
     async def submit_local_trigger_turn(self, msg: InboundMessage) -> OutboundMessage | None:
         return await self._local_trigger_turns.submit(msg)
 
+    def restore_process_continuation_full_access(
+        self,
+        session_key: str,
+        source_state: SourceState,
+    ) -> WorkspaceFullAccessReference | None:
+        """Rehydrate a WebUI session's saved Full access for a process continuation when safe."""
+        if webui_chat_id(session_key) is None:
+            return None
+        current = self.sessions.read_existing_canonical_source(session_key)
+        if current is None or not current[1].state.same_origin(source_state):
+            return None
+        state = current[1].state
+        source_binding: PermissionSourceBinding = {
+            "store_identity": state.store_identity,
+            "incarnation": state.incarnation,
+            "generation": state.generation,
+        }
+        metadata = current[1].header.get("metadata")
+        if not isinstance(metadata, Mapping):
+            return None
+        resolved_metadata = cast(Mapping[object, object], metadata)
+        if (
+            resolved_metadata.get("webui") is not True
+            or persisted_permission_mode_from_metadata(
+                resolved_metadata,
+                expected_source=source_binding,
+            )
+            != "full"
+        ):
+            return None
+        if self.exec_config.sandbox:
+            return None
+        from kohaku.agent.tools.native_process import native_supervisor_available
+        from kohaku.security.folder_grants import FolderGrantsUnavailableError
+
+        if not native_supervisor_available():
+            return None
+        grants = self._fork_dependencies.resource_policy.folder_grants
+        if grants is None:
+            return None
+        try:
+            grants.snapshot()
+        except FolderGrantsUnavailableError:
+            return None
+
+        def full_process_counts() -> tuple[int, int]:
+            return grants.session_native_process_counts(
+                session_key=session_key,
+                kind="chat_full",
+            )
+
+        return self.sessions.desktop_permissions.restore_full(
+            session_key=session_key,
+            source_binding=source_binding,
+            persistent=True,
+            configured_sandbox=False,
+            supervisor_available=True,
+            stores_healthy=True,
+            process_counts=full_process_counts,
+        )
+
     def install_process_completion_sink(self, sink: ExecCompletionSink) -> None:
         """Attach the gateway-owned process edge; direct SDK use stays explicit."""
         self._exec_session_manager.install_completion_sink(sink)
@@ -2762,6 +2825,8 @@ class AgentLoop:
         if has_text or media_paths or runtime_context_meta:
             extra: dict[str, Any] = ({"media": list(media_paths)} if media_paths else {}) | agent_context.session_extra(msg.metadata)
             extra.update(kwargs)
+            if msg.metadata.get("webui") is True and msg.metadata.get("approval_decision") is not None:
+                extra[HIDDEN_HISTORY_META] = {"kind": "approval_decision"}
             text = content_value if isinstance(content_value, str) else ""
             text_override, automation_extra = automation_history_overrides(msg.metadata)
             if text_override is not None:
@@ -4104,20 +4169,11 @@ class AgentLoop:
             },
         )
 
-    async def _await_live_tool_approval(
+    def _build_live_pending_approval(
         self,
         context: RunTurnContext,
-        events: EventSink,
         decision: ToolPolicyDecision,
-        call: ToolCallRequest,
-        *,
-        runtime: LLMRuntime | None = None,
-        user_prompt: str = "",
-        active_goal: str | None = None,
-    ) -> EffectApprovalAuthority | None:
-        from kohaku.agent.approvals import PendingTurnApproval
-        from kohaku.agent.auto_review import review_sandbox_escalation, sanitize_tool_arguments
-
+    ) -> tuple[str, ActiveRunHandle, PendingApproval, Callable[[], bool]] | None:
         key = context.session_key
         owner = context.execution_owner
         if key is None or owner is None:
@@ -4144,20 +4200,6 @@ class AgentLoop:
             save_exclusion_command=decision.metadata.get("save_exclusion_command")
             if isinstance(decision.metadata.get("save_exclusion_command"), str) else None,
         )
-        if call.name == "exec":
-            command = call.arguments.get("command")
-            serialized_arguments = json.dumps({"command": command} if isinstance(command, str) else {})
-        else:
-            serialized_arguments = json.dumps(
-                sanitize_tool_arguments(call.arguments),
-                ensure_ascii=False,
-            )
-        approval = PendingTurnApproval(
-            pending.approval_id, key, source.incarnation, context.run_id, source.generation,
-            effect, call.name,
-            serialized_arguments,
-            summary, pending.saveable_command(),
-        )
 
         def current_run() -> bool:
             return (
@@ -4166,6 +4208,117 @@ class AgentLoop:
                 and not context.cancelled
                 and not self._lifecycle_is_closing()
             )
+
+        return key, run, pending, current_run
+
+    async def _auto_review_tool_approval(
+        self,
+        context: RunTurnContext,
+        decision: ToolPolicyDecision,
+        call: ToolCallRequest,
+        *,
+        runtime: LLMRuntime | None = None,
+        user_prompt: str = "",
+        active_goal: str | None = None,
+        prepared: tuple[str, ActiveRunHandle, PendingApproval, Callable[[], bool]] | None = None,
+    ) -> EffectApprovalAuthority | None:
+        if (
+            not self.tools_config.permissions.sandbox_auto_review
+            or decision.metadata.get("private_network_exception")
+        ):
+            return None
+        resolved = prepared or self._build_live_pending_approval(context, decision)
+        if resolved is None:
+            return None
+        key, _run, pending, current_run = resolved
+        if not current_run():
+            return None
+        from kohaku.agent.auto_review import build_auto_review_context, review_sandbox_escalation
+
+        review_workspace = context.policy.workspace or self.workspace
+        history_messages = (
+            context.source_history.messages()
+            if context.source_history is not None
+            else None
+        )
+        review_context = build_auto_review_context(
+            history_messages,
+            current_user_prompt=user_prompt,
+            active_goal=active_goal,
+            tools_used=context.tools_used,
+        )
+        review = await review_sandbox_escalation(
+            runtime=runtime,
+            permissions=self.tools_config.permissions,
+            workspace=review_workspace,
+            call=call,
+            summary=pending.summary,
+            user_prompt=user_prompt,
+            review_context=review_context,
+        )
+        if review.decision == "approve" and current_run():
+            logger.info(
+                "Sandbox auto-review approved escalation for session={} summary={!r} reason={!r}",
+                key,
+                pending.summary,
+                review.reason,
+            )
+            return self.approval_admission.issue_live_effect(pending, context, current_run)
+        logger.info(
+            "Sandbox auto-review deferred to user for session={} stage={} summary={!r} reason={!r}",
+            key,
+            review.stage,
+            pending.summary,
+            review.reason,
+        )
+        return None
+
+    async def _await_live_tool_approval(
+        self,
+        context: RunTurnContext,
+        events: EventSink,
+        decision: ToolPolicyDecision,
+        call: ToolCallRequest,
+        *,
+        runtime: LLMRuntime | None = None,
+        user_prompt: str = "",
+        active_goal: str | None = None,
+    ) -> EffectApprovalAuthority | None:
+        from kohaku.agent.approvals import PendingTurnApproval
+        from kohaku.agent.auto_review import sanitize_tool_arguments
+
+        resolved = self._build_live_pending_approval(context, decision)
+        if resolved is None:
+            return None
+        key, run, pending, current_run = resolved
+        auto_approved = await self._auto_review_tool_approval(
+            context,
+            decision,
+            call,
+            runtime=runtime,
+            user_prompt=user_prompt,
+            active_goal=active_goal,
+            prepared=resolved,
+        )
+        if auto_approved is not None:
+            return auto_approved
+        if call.name == "exec":
+            command = call.arguments.get("command")
+            serialized_arguments = json.dumps({"command": command} if isinstance(command, str) else {})
+        else:
+            serialized_arguments = json.dumps(
+                sanitize_tool_arguments(call.arguments),
+                ensure_ascii=False,
+            )
+        source = pending.source_state
+        if source is None or pending.effect_id is None:
+            return None
+        approval = PendingTurnApproval(
+            pending.approval_id, key, source.incarnation, context.run_id, source.generation,
+            pending.effect_id, call.name,
+            serialized_arguments,
+            pending.summary, pending.saveable_command(),
+        )
 
         async def requested(approval: PendingTurnApproval) -> None:
             self.run_control.set_state(key, run.run_id, "waiting_approval")
@@ -4177,50 +4330,6 @@ class AgentLoop:
             if not self.external_harness.approvals.pending_tool_calls(run.run_id):
                 self.run_control.set_state(key, run.run_id, "running")
                 await self._publish_run_state_for_key(key)
-
-        if (
-            self.tools_config.permissions.sandbox_auto_review
-            and not decision.metadata.get("private_network_exception")
-            and current_run()
-        ):
-            from kohaku.agent.auto_review import build_auto_review_context
-
-            review_workspace = context.policy.workspace or self.workspace
-            history_messages = (
-                context.source_history.messages()
-                if context.source_history is not None
-                else None
-            )
-            review_context = build_auto_review_context(
-                history_messages,
-                current_user_prompt=user_prompt,
-                active_goal=active_goal,
-                tools_used=context.tools_used,
-            )
-            review = await review_sandbox_escalation(
-                runtime=runtime,
-                permissions=self.tools_config.permissions,
-                workspace=review_workspace,
-                call=call,
-                summary=summary,
-                user_prompt=user_prompt,
-                review_context=review_context,
-            )
-            if review.decision == "approve" and current_run():
-                logger.info(
-                    "Sandbox auto-review approved live escalation for session={} summary={!r} reason={!r}",
-                    key,
-                    summary,
-                    review.reason,
-                )
-                return self.approval_admission.issue_live_effect(pending, context, current_run)
-            logger.info(
-                "Sandbox auto-review deferred to user for session={} stage={} summary={!r} reason={!r}",
-                key,
-                review.stage,
-                summary,
-                review.reason,
-            )
 
         action = await self.external_harness.approvals.wait_for_decision(
             approval, is_authorized=current_run, control_session_key=key,
@@ -4283,12 +4392,21 @@ class AgentLoop:
         )
         request = run_context.request
         live_controls = request.metadata.get("live_turn_controls") if request is not None else None
-        if (
+        gateway_turn = (
             request is not None
-            and request.source is TurnSource.GATEWAY
-            and (live_controls is True or live_controls == "approval")
+            and (
+                request.source is TurnSource.GATEWAY
+                or local_trigger(request.metadata) is not None
+            )
             and source_writer is not None
+        )
+        live_approval_enabled = (
+            gateway_turn
+            and (live_controls is True or live_controls == "approval")
             and webui_chat_id(run_context.session_key or "") is not None
+        )
+        if live_approval_enabled or (
+            gateway_turn and self.tools_config.permissions.sandbox_auto_review
         ):
             user_prompt = (
                 (request_context.original_user_text if request_context is not None else None)
@@ -4304,14 +4422,23 @@ class AgentLoop:
                     raw_obj = parsed_goal.get("objective")
                     if isinstance(raw_obj, str) and raw_obj.strip():
                         active_goal_text = raw_obj.strip()
-            run_context.request_live_approval = partial(
-                self._await_live_tool_approval,
-                run_context,
-                events,
-                runtime=runtime,
-                user_prompt=user_prompt,
-                active_goal=active_goal_text,
-            )
+            if live_approval_enabled:
+                run_context.request_live_approval = partial(
+                    self._await_live_tool_approval,
+                    run_context,
+                    events,
+                    runtime=runtime,
+                    user_prompt=user_prompt,
+                    active_goal=active_goal_text,
+                )
+            else:
+                run_context.auto_review_approval = partial(
+                    self._auto_review_tool_approval,
+                    run_context,
+                    runtime=runtime,
+                    user_prompt=user_prompt,
+                    active_goal=active_goal_text,
+                )
         tool_policy: ToolPolicy = risky_policy
         if run_context.internal_tool_policy is not None:
             tool_policy = CompositeToolPolicy((run_context.internal_tool_policy, risky_policy))
@@ -7153,6 +7280,7 @@ class AgentLoop:
                                 if hasattr(envelope, "_media_paths"):
                                     object.__setattr__(msg, "_media_paths", envelope._media_paths)
                                 copy_pending_followup_proof(envelope, msg)
+                                copy_full_permission_message_reference(envelope, msg)
                                 if options.silent_output:
                                     io.delivery = self.turn_delivery_factory.silent(msg, key)
                                 elif options.suppress_channel_output:

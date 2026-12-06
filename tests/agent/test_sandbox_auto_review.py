@@ -655,3 +655,230 @@ async def test_stage2_3tier_context_pins_opening_goal_and_agent_summary(tmp_path
         "Start InvoiceShelf and mark INV-000009 sent"
     )
     assert user_payload["untrusted_agent_context"]["turn_tools_used"] == ["exec", "read_file"]
+
+
+async def test_messaging_channel_auto_approves_safe_escalation_in_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kohaku.agent.tools.agent_browser import AgentBrowserTool
+
+    config = _config(tmp_path)
+    config.tools.permissions.profile = "balanced"
+    config.tools.permissions.sandbox_auto_review = True
+
+    provider = _ScriptedProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCallRequest(
+                    id="tg-browser-1",
+                    name="agent_browser",
+                    arguments={"args": ["click", "@e1"]},
+                ),
+            ],
+        ),
+        LLMResponse(
+            content='{"decision": "approve", "reason": "Matches user request to click button"}',
+        ),
+        LLMResponse(content="Clicked the button."),
+    ])
+
+    async with _running_composition(config, provider, monkeypatch) as (handle, _):
+        recorded: list[list[str]] = []
+
+        async def _fake_browser(self: AgentBrowserTool, args: list[str], **kwargs: Any) -> str:
+            recorded.append(list(args))
+            return "clicked"
+
+        monkeypatch.setattr(AgentBrowserTool, "execute", _fake_browser)
+        await handle.bus.publish_inbound(InboundMessage(
+            channel="telegram",
+            sender_id="user-1",
+            chat_id="tg-auto-ok",
+            content="Click the refresh button in the browser.",
+        ))
+
+        async with asyncio.timeout(5):
+            while True:
+                outbound = await handle.bus.consume_outbound()
+                if (
+                    outbound.event is None
+                    and outbound.channel == "telegram"
+                    and outbound.chat_id == "tg-auto-ok"
+                ):
+                    break
+
+        assert recorded == [["click", "@e1"]]
+        assert outbound.content == "Clicked the button."
+        assert len(provider.requests) == 3  # tool call + auto-review + final response
+
+
+async def test_messaging_channel_auto_review_rejection_preserves_atomic_batch_and_prompts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kohaku.agent.tools.agent_browser import AgentBrowserTool
+
+    config = _config(tmp_path)
+    config.tools.permissions.profile = "balanced"
+    config.tools.permissions.sandbox_auto_review = True
+    safe_new = config.workspace_path / "safe_new.txt"
+
+    provider = _ScriptedProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCallRequest(
+                    id="tg-batch-1",
+                    name="write_file",
+                    arguments={"path": str(safe_new), "content": "new file\n"},
+                ),
+                ToolCallRequest(
+                    id="tg-batch-2",
+                    name="agent_browser",
+                    arguments={"args": ["click", "@e1"]},
+                ),
+            ],
+        ),
+        LLMResponse(
+            content='{"decision": "ask_user", "reason": "Browser action needs user confirmation"}',
+        ),
+    ])
+
+    async with _running_composition(config, provider, monkeypatch) as (handle, _):
+        recorded: list[list[str]] = []
+
+        async def _fake_browser(self: AgentBrowserTool, args: list[str], **kwargs: Any) -> str:
+            recorded.append(list(args))
+            return "clicked"
+
+        monkeypatch.setattr(AgentBrowserTool, "execute", _fake_browser)
+        await handle.bus.publish_inbound(InboundMessage(
+            channel="telegram",
+            sender_id="user-1",
+            chat_id="tg-auto-reject",
+            content="Save notes and click the button.",
+        ))
+
+        async with asyncio.timeout(5):
+            while True:
+                outbound = await handle.bus.consume_outbound()
+                if (
+                    outbound.event is None
+                    and outbound.channel == "telegram"
+                    and outbound.chat_id == "tg-auto-reject"
+                ):
+                    break
+
+        assert not safe_new.exists()
+        assert recorded == []
+        assert "Approval ID:" in outbound.content
+        assert len(provider.requests) == 2  # tool call + auto-review
+        pending = (await handle.agent.approval_admission.snapshot_decision("telegram:tg-auto-reject", None)).pending
+        assert pending is not None
+
+
+async def test_messaging_channel_when_auto_review_disabled_prompts_without_reviewer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kohaku.agent.tools.agent_browser import AgentBrowserTool
+
+    config = _config(tmp_path)
+    config.tools.permissions.profile = "balanced"
+    config.tools.permissions.sandbox_auto_review = False
+
+    provider = _ScriptedProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCallRequest(
+                    id="tg-disabled-1",
+                    name="agent_browser",
+                    arguments={"args": ["click", "@e1"]},
+                ),
+            ],
+        ),
+    ])
+
+    async with _running_composition(config, provider, monkeypatch) as (handle, _):
+        recorded: list[list[str]] = []
+
+        async def _fake_browser(self: AgentBrowserTool, args: list[str], **kwargs: Any) -> str:
+            recorded.append(list(args))
+            return "clicked"
+
+        monkeypatch.setattr(AgentBrowserTool, "execute", _fake_browser)
+        await handle.bus.publish_inbound(InboundMessage(
+            channel="telegram",
+            sender_id="user-1",
+            chat_id="tg-auto-off",
+            content="Click the refresh button.",
+        ))
+
+        async with asyncio.timeout(5):
+            while True:
+                outbound = await handle.bus.consume_outbound()
+                if (
+                    outbound.event is None
+                    and outbound.channel == "telegram"
+                    and outbound.chat_id == "tg-auto-off"
+                ):
+                    break
+
+        assert recorded == []
+        assert "Approval ID:" in outbound.content
+        assert len(provider.requests) == 1
+
+
+async def test_messaging_channel_skips_auto_review_on_private_network_exception(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _config(tmp_path)
+    config.tools.permissions.profile = "autonomous"
+    config.tools.permissions.sandbox_auto_review = True
+
+    cmd = "curl http://127.0.0.1:8080/health"
+    provider = _ScriptedProvider([
+        LLMResponse(
+            content=None,
+            tool_calls=[
+                ToolCallRequest(
+                    id="tg-priv-1",
+                    name="exec",
+                    arguments={"command": cmd},
+                ),
+            ],
+        ),
+    ])
+
+    async with _running_composition(config, provider, monkeypatch) as (handle, _):
+        recorded: list[str] = []
+
+        async def _fake_exec(self: ExecTool, command: str, **kwargs: Any) -> str:
+            recorded.append(command)
+            return f"ran: {command}"
+
+        monkeypatch.setattr(ExecTool, "execute", _fake_exec)
+        await handle.bus.publish_inbound(InboundMessage(
+            channel="telegram",
+            sender_id="user-1",
+            chat_id="tg-priv-net",
+            content="Check http://127.0.0.1:8080/health",
+        ))
+
+        async with asyncio.timeout(5):
+            while True:
+                outbound = await handle.bus.consume_outbound()
+                if (
+                    outbound.event is None
+                    and outbound.channel == "telegram"
+                    and outbound.chat_id == "tg-priv-net"
+                ):
+                    break
+
+        assert recorded == []
+        assert "Approval ID:" in outbound.content
+        assert len(provider.requests) == 1

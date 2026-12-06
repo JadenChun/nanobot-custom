@@ -39,6 +39,7 @@ from kohaku.security.workspace_access import (
     WORKSPACE_SCOPE_METADATA_KEY,
     WorkspaceScope,
     WorkspaceScopeError,
+    build_workspace_scope,
 )
 from kohaku.session.execution_owner import ExecutionBusyError
 from kohaku.session.input_attempt import (
@@ -1593,6 +1594,30 @@ class WebUICommandRouter:
                     reason="approval_source_unavailable", **rejection_fields,
                 )
                 return
+            permission_reference = None
+            mobile_identity = getattr(connection, "mobile_identity", None)
+            mobile_installation = getattr(mobile_identity, "installation_id", None)
+            if scope.access_mode == "full":
+                local_controls = self.workspace_controls_available(connection)
+                permission_reference = self._workspaces.ingress_full_reference(
+                    chat_id,
+                    local_ui=local_controls,
+                    installation_id=(
+                        mobile_installation
+                        if isinstance(mobile_installation, str) and mobile_installation
+                        else None
+                    ),
+                    request_turn_id=turn_id,
+                )
+                if permission_reference is None:
+                    scope = build_workspace_scope(
+                        scope.project_path,
+                        "restricted",
+                        source_channel="websocket",
+                        selection_source=scope.selection_source,
+                    )
+                else:
+                    self._workspaces.mark_full_request_admitted(chat_id)
             metadata = {
                 "remote": getattr(connection, "remote_address", None),
                 "webui": True,
@@ -1600,6 +1625,15 @@ class WebUICommandRouter:
                 WEBUI_SOURCE_TOKEN_METADATA_KEY: current_source_token,
                 "approval_decision": dict(cast(dict[str, Any], envelope["approval_decision"])),
             }
+            if isinstance(mobile_installation, str) and mobile_installation:
+                metadata[WEBUI_INSTALLATION_METADATA_KEY] = mobile_installation
+            live_controls = envelope.get("live_turn_controls")
+            if (
+                (live_controls is True or live_controls == "approval")
+                and self.gateway.resolve_run_approval is not None
+                and self._owner_chat_controls_available(connection)
+            ):
+                metadata["live_turn_controls"] = live_controls
             self._transport.webui_attach(connection, chat_id)
             await self._transport.webui_dispatch_message(
                 sender_id=client_id, chat_id=chat_id, content=content,
@@ -1612,6 +1646,7 @@ class WebUICommandRouter:
                     ) else None
                 ),
                 require_existing_session=False, workspace_scope=scope,
+                permission_reference=permission_reference,
             )
             await self._transport.webui_send_event(
                 connection, "message_accepted", chat_id=chat_id, turn_id=turn_id,

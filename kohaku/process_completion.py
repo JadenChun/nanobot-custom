@@ -20,6 +20,10 @@ from kohaku.agent.automation_turns import AutomationTurnError
 from kohaku.agent.tools.context import RequestContext
 from kohaku.agent.tools.exec_session import ExecCompletion
 from kohaku.bus.events import InboundMessage, OutboundMessage
+from kohaku.security.desktop_permissions import (
+    WorkspaceFullAccessReference,
+    attach_full_permission_to_message,
+)
 from kohaku.security.workspace_access import WorkspaceAccessMode, build_workspace_scope
 from kohaku.session.manager import SessionManager
 from kohaku.session.source_store import SourceOriginMismatchError, SourceState
@@ -234,13 +238,20 @@ class ProcessCompletionRuntime:
         if not isinstance(origin.source_state, SourceState) or origin.source_state.session_key != origin.session_key:
             raise ValueError("background completion requires an admitted canonical source")
         scope = origin.workspace_scope
+        reply_metadata = {
+            name: origin.metadata[name]
+            for name in ("message_id", "message_thread_id", "thread_id")
+            if name in origin.metadata
+        }
+        live_controls = origin.metadata.get("live_turn_controls")
+        if live_controls is True or live_controls == "approval":
+            reply_metadata["live_turn_controls"] = live_controls
         record = ProcessRecord(
             id=session_id, started_at_ms=int(time.time() * 1000), session_key=origin.session_key,
             channel=origin.channel, chat_id=origin.chat_id, command=command, cwd=cwd,
             project_path=str(scope.project_path), access_mode=scope.access_mode,
             instruction=origin.original_user_text or "", instruction_ref=origin.turn_id,
-            reply_metadata={name: origin.metadata[name] for name in ("message_id", "message_thread_id", "thread_id")
-                            if name in origin.metadata},
+            reply_metadata=reply_metadata,
             source_state=origin.source_state,
         )
         self._save(record, expected=None)
@@ -348,6 +359,16 @@ class ProcessCompletionRuntime:
             return
         await asyncio.to_thread(self._transition, record, "dispatching")
         try:
+            effective_access_mode: WorkspaceAccessMode = record.access_mode
+            full_reference: WorkspaceFullAccessReference | None = None
+            if record.channel == "websocket" and record.access_mode == "full":
+                restore = getattr(self.assistant, "restore_process_continuation_full_access", None)
+                if callable(restore):
+                    restored = restore(record.session_key, record.source_state)
+                    if isinstance(restored, WorkspaceFullAccessReference):
+                        full_reference = restored
+                if full_reference is None:
+                    effective_access_mode = "restricted"
             metadata = {**record.reply_metadata, LOCAL_TRIGGER_META: {
                 "trigger_id": f"process:{identity}", "trigger_name": "Background process completion",
                 "delivery_id": f"process:{identity}", "persist_content": f"Background process {identity} completed.",
@@ -356,12 +377,18 @@ class ProcessCompletionRuntime:
             message = InboundMessage(
                 channel=record.channel, chat_id=record.chat_id, sender_id="system:process",
                 session_key_override=record.session_key, metadata=metadata, input_role="system",
-                workspace_scope=build_workspace_scope(record.project_path, record.access_mode),
+                workspace_scope=build_workspace_scope(
+                    record.project_path,
+                    effective_access_mode,
+                    source_channel=record.channel,
+                ),
                 source_state=record.source_state,
                 content=("A background process from this conversation finished. Continue its original task "
                          "using the retained project and process directory. The conversation may now be on "
                          "another project. Inspect this result; do not rerun the completed command.\n" + json.dumps(details)),
             )
+            if full_reference is not None:
+                attach_full_permission_to_message(message, full_reference)
             await self.assistant.submit_local_trigger_turn(message)
             await asyncio.to_thread(
                 self._transition,

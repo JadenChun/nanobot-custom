@@ -200,6 +200,16 @@ describe("KohakuClient", () => {
       approval_id: "sandbox-approval",
       decision: "approve_and_save",
     });
+    expect(frame.live_turn_controls).toBeUndefined();
+
+    socket.fakeMessage({
+      event: "attached",
+      chat_id: "sandbox-chat",
+      live_turn_controls: true,
+    });
+    client.sendApprovalDecision("sandbox-chat", "sandbox-approval-2", "approve");
+    const liveFrame = JSON.parse(socket.sent.at(-1) as string);
+    expect(liveFrame.live_turn_controls).toBe(true);
   });
 
   it("sends a typed approval decision with the exact child source and run identity", () => {

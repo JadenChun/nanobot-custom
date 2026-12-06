@@ -125,6 +125,10 @@ class ToolPolicy:
     ) -> tuple[str | ToolOutcome | None, Path | None]:
         return None, None
 
+    def blocked_approval_calls(self) -> list[tuple[ToolCallRequest, ToolPolicyDecision]]:
+        """Return prepared calls and decisions requiring approval from the last evaluate()."""
+        return []
+
 
 @dataclass(slots=True)
 class CompositeToolPolicy(ToolPolicy):
@@ -185,6 +189,12 @@ class CompositeToolPolicy(ToolPolicy):
             if assessed is not None:
                 target = assessed
         return None, target
+
+    def blocked_approval_calls(self) -> list[tuple[ToolCallRequest, ToolPolicyDecision]]:
+        calls: list[tuple[ToolCallRequest, ToolPolicyDecision]] = []
+        for policy in self.policies:
+            calls.extend(policy.blocked_approval_calls())
+        return calls
 
 
 @dataclass(slots=True)
@@ -364,6 +374,9 @@ class RiskyActionPolicy(ToolPolicy):
     _risky_calls: dict[str, tuple[str, str]] = field(
         default_factory=dict, init=False, repr=False, compare=False,
     )
+    _blocked_calls: list[tuple[ToolCallRequest, ToolPolicyDecision]] = field(
+        default_factory=list, init=False, repr=False, compare=False,
+    )
 
     _LOCAL_DESTRUCTIVE_EXEC_PATTERNS = LOCAL_DESTRUCTIVE_EXEC_PATTERNS
     _EXTERNAL_EXEC_PATTERNS = EXTERNAL_EXEC_PATTERNS
@@ -394,6 +407,9 @@ class RiskyActionPolicy(ToolPolicy):
     def batch_has_mutation(self, tool_calls: list[ToolCallRequest]) -> bool:
         return any(tc.name in self.mutating_tool_names() for tc in tool_calls)
 
+    def blocked_approval_calls(self) -> list[tuple[ToolCallRequest, ToolPolicyDecision]]:
+        return list(self._blocked_calls)
+
     async def evaluate(
         self,
         *,
@@ -401,12 +417,12 @@ class RiskyActionPolicy(ToolPolicy):
         tool_calls: list[ToolCallRequest],
     ) -> ToolPolicyDecision:
         _ = messages
+        self._blocked_calls.clear()
         if not tool_calls:
             return ToolPolicyDecision()
 
         self._write_guard.clear()
         self._risky_calls.clear()
-        blocked: list[tuple[str, str, str | None, bool]] = []
         for tool_call in tool_calls:
             prepared = self._prepare_effect_call(tool_call)
             if prepared is None:
@@ -423,20 +439,17 @@ class RiskyActionPolicy(ToolPolicy):
             if reason:
                 self._risky_calls[tool_call.id] = (effect_id, reason)
                 if self.effect_authority is None or not self.effect_authority.permits(effect_id):
-                    blocked.append((
-                        effect_id,
-                        reason,
-                        assessment.save_exclusion_command,
-                        assessment.private_network_exception,
+                    self._blocked_calls.append((
+                        prepared,
+                        self._request_approval(
+                            effect_id,
+                            reason,
+                            assessment.save_exclusion_command,
+                            private_network_exception=assessment.private_network_exception,
+                        ),
                     ))
-        if blocked:
-            effect_id, reason, save_exclusion_command, private_network_exception = blocked[0]
-            return self._request_approval(
-                effect_id,
-                reason,
-                save_exclusion_command,
-                private_network_exception=private_network_exception,
-            )
+        if self._blocked_calls:
+            return self._blocked_calls[0][1]
         return ToolPolicyDecision()
 
     def authorize_dispatch(

@@ -1794,7 +1794,8 @@ export class KohakuClient {
             request_intent: options?.requestIntent ?? "new",
             ...(options?.targetTurnId ? { target_turn_id: options.targetTurnId } : {}),
           }),
-      ...(this.liveTurnControls.has(chatId) && options?.startsNewRun !== false
+      ...(this.liveTurnControls.has(chatId)
+        && (options?.startsNewRun !== false || Boolean(options?.approvalDecision))
         ? { live_turn_controls: true as const }
         : {}),
       webui: true,

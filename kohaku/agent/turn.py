@@ -558,6 +558,9 @@ class TurnContext:
     request_live_approval: Callable[
         [ToolPolicyDecision, ToolCallRequest], Awaitable[EffectApprovalAuthority | None]
     ] | None = field(default=None, repr=False)
+    auto_review_approval: Callable[
+        [ToolPolicyDecision, ToolCallRequest], Awaitable[EffectApprovalAuthority | None]
+    ] | None = field(default=None, repr=False)
     live_effect_approvals: dict[str, EffectApprovalAuthority] = field(default_factory=dict, repr=False)
     request_live_folder_access: Callable[
         [ToolOutcome], Awaitable[dict[str, object]]

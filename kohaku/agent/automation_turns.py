@@ -7,6 +7,7 @@ import dataclasses
 from collections.abc import Awaitable, Callable, Iterable
 
 from kohaku.bus.events import InboundMessage, OutboundMessage
+from kohaku.security.desktop_permissions import copy_full_permission_message_reference
 
 
 class AutomationTurnError(RuntimeError):
@@ -109,6 +110,7 @@ class AutomationTurnCoordinator:
                 msg,
                 session_key_override=session_key,
             )
+            copy_full_permission_message_reference(msg, pending_msg)
         self.deferred_queues.setdefault(session_key, []).append(pending_msg)
         return True
 
