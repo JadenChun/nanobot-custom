@@ -59,6 +59,7 @@ import {
 } from "@/components/thread/ThreadViewport";
 import { useKohakuStream, type SendAttachment, type SendOptions } from "@/hooks/useKohakuStream";
 import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
+import { useSessionArtifacts } from "@/hooks/useSessionArtifacts";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
 import {
@@ -107,6 +108,7 @@ import type {
   DelegatedChildStreamFrame,
   FolderAccessRequest,
   RoundUsage,
+  SessionArtifact,
   SettingsPayload,
   SlashCommand,
   SkillSummary,
@@ -1562,6 +1564,7 @@ export function ThreadShell({
     setDraftOwner({ client, namespace: draftNamespace });
   }
   const [quotedContext, setQuotedContext] = useState<string | null>(null);
+  const [referencedArtifacts, setReferencedArtifacts] = useState<SessionArtifact[]>([]);
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const shellRef = useRef<HTMLElement | null>(null);
   const chatPaneRef = useRef<HTMLDivElement | null>(null);
@@ -1776,6 +1779,25 @@ export function ThreadShell({
     setQuotedContext(text);
     setComposerFocusSignal((value) => value + 1);
   }, []);
+
+  const handleReferenceArtifact = useCallback((artifact: SessionArtifact) => {
+    setReferencedArtifacts((current) => (
+      current.some((item) => item.id === artifact.id) ? current : [...current, artifact]
+    ));
+    setComposerFocusSignal((value) => value + 1);
+  }, []);
+
+  const handleRemoveReferencedArtifact = useCallback((artifactId: string) => {
+    setReferencedArtifacts((current) => current.filter((item) => item.id !== artifactId));
+  }, []);
+
+  const handleClearReferencedArtifacts = useCallback(() => {
+    setReferencedArtifacts([]);
+  }, []);
+
+  useEffect(() => {
+    setReferencedArtifacts([]);
+  }, [historyKey]);
 
   const subscribeDelegatedChildOutput = useCallback(
     (childSessionKey: string, handler: (frame: DelegatedChildStreamFrame) => void) =>
@@ -4078,8 +4100,11 @@ export function ThreadShell({
         transcriptionProvider={settingsSnapshot?.transcription?.provider}
         ingressLimits={ingressLimits}
         quotedContext={quotedContext}
+        referencedArtifacts={referencedArtifacts}
         focusRequest={composerFocusSignal}
         onQuotedContextChange={setQuotedContext}
+        onRemoveReferencedArtifact={handleRemoveReferencedArtifact}
+        onClearReferencedArtifacts={handleClearReferencedArtifacts}
       />
     </>
   );
@@ -4183,6 +4208,26 @@ export function ThreadShell({
       sessionInfoTriggerRef.current?.focus({ preventScroll: true });
     }
   }, [sessionSummaryOpen]);
+  const sessionArtifactsActive = Boolean(historyKey)
+    && !temporary
+    && !historyAccessDenied
+    && (sessionSummaryOpen || (inspectorOpen && inspectorTab === "session"));
+  const sessionArtifactsState = useSessionArtifacts(
+    sessionArtifactsActive,
+    token,
+    historyKey ?? null,
+    turnActive ? "running" : "idle",
+  );
+  const sessionArtifacts = {
+    artifacts: sessionArtifactsState.artifacts,
+    total: sessionArtifactsState.total,
+    counts: sessionArtifactsState.counts,
+    hasMore: Boolean(sessionArtifactsState.next),
+    loadingMore: sessionArtifactsState.loadingMore,
+    onLoadMore: sessionArtifactsState.loadMore,
+    onOpenArtifact: (artifact: SessionArtifact) => handleOpenFilePreview(artifact.previewPath),
+    onReferenceArtifact: handleReferenceArtifact,
+  };
   const sessionSubagents = {
     entries: summaryData?.subagents ?? [],
     statusAvailable: connectionOpen && !delegatedChildrenError,
@@ -4202,6 +4247,7 @@ export function ThreadShell({
       token={token}
       active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
+      artifacts={sessionArtifacts}
       subagents={sessionSubagents}
       fileChanges={summaryData?.files}
       historyPartial={summaryHistoryPartial}
@@ -4280,6 +4326,7 @@ export function ThreadShell({
       content: (
         <SessionActivityPanel
           view={activityInspectorView}
+          artifacts={sessionArtifacts}
           fileChanges={summaryData?.files}
           historyPartial={summaryHistoryPartial}
           subagents={sessionSubagents}
@@ -4302,6 +4349,9 @@ export function ThreadShell({
     });
   }
   if (filePreviewPath && historyKey) {
+    const previewedArtifact = sessionArtifactsState.artifacts.find(
+      (item) => item.previewPath === filePreviewPath || item.path === filePreviewPath,
+    ) ?? null;
     inspectorTabs.push({
       id: "file",
       icon: FileText,
@@ -4318,6 +4368,7 @@ export function ThreadShell({
           modal={!inspectorDocked}
           visible={inspectorVisible && inspectorTab === "file"}
           active={composerActive && inspectorTab === "file"}
+          onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
           onClose={inspectorDocked || activityInspectorView ? handleCloseFilePreview : handleCloseInspectorDialog}
         />
       ),

@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  CornerDownLeft,
   Download,
   ExternalLink,
   FolderOpen,
@@ -52,6 +53,7 @@ interface FilePreviewPanelProps {
   modal?: boolean;
   active?: boolean;
   visible?: boolean;
+  onReference?: () => void;
   onClose: () => void;
 }
 
@@ -81,6 +83,7 @@ export function FilePreviewPanel({
   modal = true,
   active = true,
   visible = true,
+  onReference,
   onClose,
 }: FilePreviewPanelProps) {
   const { t } = useTranslation();
@@ -405,6 +408,22 @@ export function FilePreviewPanel({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+        ) : null}
+        {onReference ? (
+          <button
+            type="button"
+            onClick={onReference}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+              "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            title={t("thread.sessionInfo.referenceInChat", { defaultValue: "Reference in chat" })}
+            aria-label={t("thread.sessionInfo.referenceInChat", { defaultValue: "Reference in chat" })}
+            data-testid="file-preview-reference"
+          >
+            <CornerDownLeft className="h-4 w-4" aria-hidden />
+          </button>
         ) : null}
         {state.status === "ready" && resolvedMediaUrl ? (
           <a

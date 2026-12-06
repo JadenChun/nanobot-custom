@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}}개 확인 필요",
       "completedSubagents": "{{count}}개 완료",
       "loadedHistoryOnly": "불러온 기록 기준",
-      "nothingYet": "이 채팅에서 편집한 파일, 서브에이전트, 자동화가 여기에 표시됩니다."
+      "nothingYet": "이 채팅에서 편집한 파일, 서브에이전트, 자동화가 여기에 표시됩니다.",
+      "artifacts": "아티팩트",
+      "artifactsCount": "아티팩트 ({{count}})",
+      "viewAllArtifacts": "모든 아티팩트 보기",
+      "loadMoreArtifacts": "더 보기",
+      "openArtifact": "{{title}} 열기",
+      "referenceArtifact": "채팅에서 {{title}} 참조",
+      "referenceInChat": "채팅에서 참조",
+      "filterArtifacts": "아티팩트 필터",
+      "filterAll": "전체",
+      "filterPlans": "계획",
+      "filterDocs": "문서",
+      "filterMedia": "미디어",
+      "artifactKindPlan": "계획",
+      "artifactKindDocument": "문서",
+      "artifactKindMedia": "미디어"
     },
     "composer": {
       "placeholderThread": "메시지를 입력하세요…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "샌드박스",
         "full": "전체 접근 권한",
         "fullShort": "전체"
-      }
+      },
+      "referencedArtifacts": "참조된 아티팩트",
+      "removeReferencedArtifact": "{{title}} 제거"
     },
     "scrollToBottom": "맨 아래로 스크롤",
     "loadEarlier": "이전 메시지 불러오기",

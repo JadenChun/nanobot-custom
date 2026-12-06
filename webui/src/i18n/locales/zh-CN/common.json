@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} 个需要关注",
       "completedSubagents": "{{count}} 个已完成",
       "loadedHistoryOnly": "仅统计已加载的历史",
-      "nothingYet": "此会话中编辑的文件、子代理和自动化会显示在这里。"
+      "nothingYet": "此会话中编辑的文件、子代理和自动化会显示在这里。",
+      "artifacts": "产物",
+      "artifactsCount": "产物 ({{count}})",
+      "viewAllArtifacts": "查看全部产物",
+      "loadMoreArtifacts": "加载更多",
+      "openArtifact": "打开 {{title}}",
+      "referenceArtifact": "在对话中引用 {{title}}",
+      "referenceInChat": "在对话中引用",
+      "filterArtifacts": "筛选产物",
+      "filterAll": "全部",
+      "filterPlans": "计划",
+      "filterDocs": "文档",
+      "filterMedia": "媒体",
+      "artifactKindPlan": "计划",
+      "artifactKindDocument": "文档",
+      "artifactKindMedia": "媒体"
     },
     "composer": {
       "placeholderThread": "输入消息…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "沙箱",
         "full": "完全访问权限",
         "fullShort": "完全"
-      }
+      },
+      "referencedArtifacts": "已引用的产物",
+      "removeReferencedArtifact": "移除 {{title}}"
     },
     "scrollToBottom": "滚动到底部",
     "loadEarlier": "加载更早消息",

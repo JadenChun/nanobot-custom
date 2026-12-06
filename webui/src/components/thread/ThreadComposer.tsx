@@ -86,6 +86,8 @@ import {
   type ComposerContextUsage,
   type ComposerRoundUsage,
 } from "@/components/thread/ComposerUsagePopover";
+import { SessionArtifactIcon } from "@/components/thread/SessionArtifactList";
+import { formatArtifactReferencesMessage } from "@/lib/artifact-reference";
 import {
   ACCEPT_ATTR,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -127,6 +129,7 @@ import type {
   McpPresetInfo,
   OutboundCliAppMention,
   OutboundMcpPresetMention,
+  SessionArtifact,
   SessionMention,
   SlashCommand,
   SkillSummary,
@@ -153,6 +156,7 @@ import { formatQuotedUserMessage } from "@/lib/user-message-quote";
 import { cn } from "@/lib/utils";
 
 const VOICE_SHORTCUT_CODE = "KeyD";
+const EMPTY_REFERENCED_ARTIFACTS: readonly SessionArtifact[] = [];
 const VOICE_SHORTCUT_ARIA = "Control+Shift+D";
 const VOICE_ERROR_VISIBLE_MS = 3_500;
 const VOICE_ERROR_FADE_MS = 500;
@@ -321,8 +325,11 @@ interface ThreadComposerProps {
   transcriptionProvider?: string | null;
   ingressLimits?: WebUIIngressLimits | null;
   quotedContext?: string | null;
+  referencedArtifacts?: readonly SessionArtifact[];
   focusRequest?: number;
   onQuotedContextChange?: (text: string | null) => void;
+  onRemoveReferencedArtifact?: (artifactId: string) => void;
+  onClearReferencedArtifacts?: () => void;
 }
 
 const COMMAND_ICONS: Record<string, LucideIcon> = {
@@ -1126,8 +1133,11 @@ export function ThreadComposer({
   transcriptionProvider = null,
   ingressLimits = null,
   quotedContext = null,
+  referencedArtifacts = EMPTY_REFERENCED_ARTIFACTS,
   focusRequest = 0,
   onQuotedContextChange,
+  onRemoveReferencedArtifact,
+  onClearReferencedArtifacts,
 }: ThreadComposerProps) {
   const { t } = useTranslation();
   const hasStopAction = isStreaming || stopAvailable;
@@ -1465,7 +1475,8 @@ export function ThreadComposer({
     && workspacePermissions?.mode === "full"
     && workspacePermissions.state === "retiring";
 
-  const hasComposerContent = value.trim().length > 0 || readyImages.length > 0;
+  const hasComposerContent =
+    value.trim().length > 0 || readyImages.length > 0 || referencedArtifacts.length > 0;
   const canSend =
     !interactionDisabled
     && !newTurnBlocked
@@ -2304,7 +2315,7 @@ export function ThreadComposer({
   }, [resizeTextarea]);
 
   const queueGuidancePrompt = useCallback(() => {
-    const text = value.trim();
+    const text = formatArtifactReferencesMessage(value.trim(), referencedArtifacts);
     if (!canQueueGuidance || (!text && readyImages.length === 0)) return;
     if (utf8Bytes(formatQuotedUserMessage(text, normalizedQuotedContext)) > maxTextBytes) {
       setInlineError(textTooLargeMessage());
@@ -2327,6 +2338,7 @@ export function ThreadComposer({
     clear();
     clearComposerText();
     onQuotedContextChange?.(null);
+    onClearReferencedArtifacts?.();
   }, [
     activeSessionMentions,
     canQueueGuidance,
@@ -2335,8 +2347,10 @@ export function ThreadComposer({
     commitQueuedPrompts,
     maxTextBytes,
     normalizedQuotedContext,
+    onClearReferencedArtifacts,
     onQuotedContextChange,
     readyImages,
+    referencedArtifacts,
     textTooLargeMessage,
     value,
   ]);
@@ -2569,7 +2583,8 @@ export function ThreadComposer({
       return;
     }
     if (steer ? !canQueueGuidance || steerDisabled || stopPending : !canSend) return;
-    if (utf8Bytes(formatQuotedUserMessage(content, normalizedQuotedContext)) > maxTextBytes) {
+    const outboundContent = formatArtifactReferencesMessage(content, referencedArtifacts);
+    if (utf8Bytes(formatQuotedUserMessage(outboundContent, normalizedQuotedContext)) > maxTextBytes) {
       setInlineError(textTooLargeMessage());
       return;
     }
@@ -2605,6 +2620,7 @@ export function ThreadComposer({
         : undefined;
     const hasPlainTextCommandPayload =
       payload === undefined
+      && referencedArtifacts.length === 0
       && attachedCliApps.length === 0
       && attachedMcpPresets.length === 0
       && activeSessionMentions.length === 0;
@@ -2630,9 +2646,10 @@ export function ThreadComposer({
       reattachNamesRef.current = [];
       setReattachNames([]);
       onQuotedContextChange?.(null);
+      onClearReferencedArtifacts?.();
     };
     const result = onSend(
-      content,
+      outboundContent,
       payload,
       steer ? { ...options, continueActiveTurn: true } : isSlashSideChannel
         ? {
@@ -2681,11 +2698,13 @@ export function ThreadComposer({
     handleStop,
     maxTextBytes,
     modelNeedsSetup,
+    onClearReferencedArtifacts,
     onSend,
     onStop,
     onQuotedContextChange,
     normalizedQuotedContext,
     readyImages,
+    referencedArtifacts,
     slashCommands,
     steerDisabled,
     stopPending,
@@ -3076,6 +3095,37 @@ export function ThreadComposer({
                   else chipRefs.current.delete(img.id);
                 }}
               />
+            ))}
+          </div>
+        ) : null}
+        {referencedArtifacts.length > 0 ? (
+          <div
+            className="mx-3 mt-2.5 flex flex-wrap items-center gap-1.5"
+            aria-label={t("thread.composer.referencedArtifacts", { defaultValue: "Referenced artifacts" })}
+            data-testid="composer-referenced-artifacts"
+          >
+            {referencedArtifacts.map((artifact) => (
+              <span
+                key={artifact.id}
+                title={artifact.path}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/65 bg-muted/45 py-1 pl-2.5 pr-1 text-[12px] text-foreground"
+              >
+                <SessionArtifactIcon artifact={artifact} className="size-3.5" />
+                <span className="max-w-[14rem] truncate font-medium">{artifact.title}</span>
+                {onRemoveReferencedArtifact ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveReferencedArtifact(artifact.id)}
+                    aria-label={t("thread.composer.removeReferencedArtifact", {
+                      title: artifact.title,
+                      defaultValue: "Remove {{title}}",
+                    })}
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="size-3" aria-hidden />
+                  </button>
+                ) : null}
+              </span>
             ))}
           </div>
         ) : null}

@@ -465,6 +465,33 @@ export interface SessionGeneratedAssetsPayload {
   nextSessionCursor?: string | null;
   truncated?: boolean;
 }
+
+export type SessionArtifactKind = "plan" | "document" | "media";
+export type SessionArtifactSource = "explicit" | "media_tool" | "inferred";
+
+export interface SessionArtifact {
+  id: string;
+  kind: SessionArtifactKind;
+  title: string;
+  path: string;
+  previewPath: string;
+  mime: string;
+  sizeBytes?: number | null;
+  url?: string | null;
+  turnId: string;
+  createdAt: number;
+  updatedAt: number;
+  source: SessionArtifactSource;
+}
+
+export interface SessionArtifactsPayload {
+  schemaVersion: number;
+  sessionKey: string;
+  total: number;
+  counts: Record<SessionArtifactKind, number>;
+  artifacts: SessionArtifact[];
+  next?: string | null;
+}
 export interface AutomationUpdatePayload {
   name?: string;
   message?: string;

@@ -15,6 +15,10 @@ import { useTranslation } from "react-i18next";
 import { splitFilePath } from "@/components/FileReferenceChip";
 import { DiffPair } from "@/components/thread/activity/DiffPair";
 import type { SessionFileChangeSummary } from "@/components/thread/session-file-changes";
+import {
+  SessionArtifactList,
+  type SessionArtifactsListProps,
+} from "@/components/thread/SessionArtifactList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
@@ -135,6 +139,7 @@ export interface SessionSummaryCardProps {
   active: boolean;
   onClose?: () => void;
   className?: string;
+  artifacts?: Omit<SessionArtifactsListProps, "onViewAll">;
   subagents?: SessionSubagents;
   /** Files edited in the loaded transcript, most recent first. */
   fileChanges?: SessionFileChangeSummary;
@@ -142,7 +147,7 @@ export interface SessionSummaryCardProps {
   onOpenActivity: (view: SessionActivityView) => void;
 }
 
-export type SessionActivityView = "changes" | "subagents";
+export type SessionActivityView = "artifacts" | "changes" | "subagents";
 
 export function SessionSummaryCard({
   sessionKey,
@@ -150,6 +155,7 @@ export function SessionSummaryCard({
   active,
   onClose,
   className,
+  artifacts,
   subagents,
   fileChanges,
   historyPartial = false,
@@ -157,11 +163,12 @@ export function SessionSummaryCard({
 }: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
+  const hasArtifacts = !!artifacts?.artifacts.length;
   const files = fileChanges?.files ?? [];
   const hasSubagents = !!subagents?.entries.length;
   // Automations only earn space when there is something to show or act on.
   const showAutomations = jobs.length > 0 || loadFailed;
-  const empty = !files.length && !hasSubagents && !showAutomations;
+  const empty = !hasArtifacts && !files.length && !hasSubagents && !showAutomations;
 
   return (
     <section
@@ -193,23 +200,28 @@ export function SessionSummaryCard({
       ) : null}
 
       <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2 overflow-y-auto rounded-xl px-2 py-2">
+        {hasArtifacts && artifacts ? (
+          <SessionArtifactList {...artifacts} onViewAll={() => onOpenActivity("artifacts")} />
+        ) : null}
         {files.length && fileChanges ? (
-          <button
-            type="button"
-            aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
-            title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
-            onClick={() => onOpenActivity("changes")}
-            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
-              {t("thread.sessionInfo.filesChangedCount", { count: files.length })}
-            </span>
-            <span className="shrink-0 text-[11px]">
-              <DiffPair added={fileChanges.added} deleted={fileChanges.deleted} />
-            </span>
-            <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
-          </button>
+          <div className={cn(hasArtifacts && "border-t border-border/45 pt-2")}>
+            <button
+              type="button"
+              aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
+              title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
+              onClick={() => onOpenActivity("changes")}
+              className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
+                {t("thread.sessionInfo.filesChangedCount", { count: files.length })}
+              </span>
+              <span className="shrink-0 text-[11px]">
+                <DiffPair added={fileChanges.added} deleted={fileChanges.deleted} />
+              </span>
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+            </button>
+          </div>
         ) : null}
         {hasSubagents && subagents ? (
           <SubagentList {...subagents} onViewAll={() => onOpenActivity("subagents")} />
@@ -274,6 +286,7 @@ function SectionHeading({
 
 export function SessionActivityPanel({
   view,
+  artifacts,
   fileChanges,
   historyPartial,
   subagents,
@@ -284,6 +297,7 @@ export function SessionActivityPanel({
   onClose,
 }: {
   view: SessionActivityView;
+  artifacts?: Omit<SessionArtifactsListProps, "onViewAll">;
   fileChanges?: SessionFileChangeSummary;
   historyPartial: boolean;
   subagents: SessionSubagents;
@@ -295,9 +309,15 @@ export function SessionActivityPanel({
 }) {
   const { t } = useTranslation("common");
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const hasArtifacts = !!artifacts?.artifacts.length;
   const hasChanges = !!fileChanges?.files.length;
   const hasSubagents = !!subagents.entries.length;
   const viewOptions = [
+    {
+      id: "artifacts",
+      label: t("thread.sessionInfo.artifacts", { defaultValue: "Artifacts" }),
+      available: hasArtifacts,
+    },
     { id: "changes", label: t("thread.sessionInfo.changes"), available: hasChanges },
     { id: "subagents", label: t("thread.sessionInfo.subagents"), available: hasSubagents },
   ] as const;
@@ -336,7 +356,9 @@ export function SessionActivityPanel({
         ))}
       </div>
       <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto px-4 py-3">
-        {view === "changes" && hasChanges && fileChanges ? (
+        {view === "artifacts" && hasArtifacts && artifacts ? (
+          <SessionArtifactList {...artifacts} />
+        ) : view === "changes" && hasChanges && fileChanges ? (
           <FileChangesSection summary={fileChanges} partial={historyPartial} onOpenFile={onOpenFile} />
         ) : view === "subagents" && hasSubagents ? (
           <SubagentList {...subagents} />

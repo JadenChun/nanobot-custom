@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} need attention",
       "completedSubagents": "{{count}} completed",
       "loadedHistoryOnly": "From loaded history only",
-      "nothingYet": "Edited files, subagents, and automations from this chat will show up here."
+      "nothingYet": "Edited files, subagents, and automations from this chat will show up here.",
+      "artifacts": "Artifacts",
+      "artifactsCount": "Artifacts ({{count}})",
+      "viewAllArtifacts": "View all artifacts",
+      "loadMoreArtifacts": "Load more",
+      "openArtifact": "Open {{title}}",
+      "referenceArtifact": "Reference {{title}} in chat",
+      "referenceInChat": "Reference in chat",
+      "filterArtifacts": "Filter artifacts",
+      "filterAll": "All",
+      "filterPlans": "Plans",
+      "filterDocs": "Docs",
+      "filterMedia": "Media",
+      "artifactKindPlan": "Plan",
+      "artifactKindDocument": "Document",
+      "artifactKindMedia": "Media"
     },
     "composer": {
       "placeholderThread": "Type your message…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "Sandbox",
         "full": "Full access",
         "fullShort": "Full"
-      }
+      },
+      "referencedArtifacts": "Referenced artifacts",
+      "removeReferencedArtifact": "Remove {{title}}"
     },
     "scrollToBottom": "Scroll to bottom",
     "loadEarlier": "Load earlier messages",

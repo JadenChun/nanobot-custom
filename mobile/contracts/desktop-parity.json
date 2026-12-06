@@ -466,6 +466,68 @@
           "notes": ""
         },
         {
+          "id": "chat.session_artifacts.read",
+          "category": "chat",
+          "feature": "Session artifacts",
+          "action": "List session artifacts (plans, documents, and media)",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_session_artifacts",
+              "kohaku/webui/session_artifacts.py"
+            ],
+            "tests": [
+              "tests/webui/test_session_artifacts.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/sessions/{key}/artifacts"
+          },
+          "ui": {
+            "entry": "Session summary card and inspector Artifacts tab"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "sessions.artifacts",
+            "bounds": {
+              "max_response_bytes": 4194304,
+              "timeout_s": 30,
+              "range_requests": false
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner lists session artifacts filtered by kind with signed media thumbnails"
+            ],
+            "negative": [
+              "foreign session key denied",
+              "non-owner denied",
+              "missing backing files skipped"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "mobile edge allowlist includes session artifacts"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
           "id": "chat.session_turns.read",
           "category": "chat",
           "feature": "Chat history",

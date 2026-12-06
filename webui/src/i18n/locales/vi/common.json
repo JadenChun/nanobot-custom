@@ -1280,7 +1280,22 @@
       "attentionSubagents_other": "{{count}} cần xử lý",
       "completedSubagents": "{{count}} đã hoàn tất",
       "loadedHistoryOnly": "Chỉ từ lịch sử đã tải",
-      "nothingYet": "Tệp đã chỉnh sửa, tác tử con và tự động hóa của cuộc trò chuyện này sẽ hiển thị ở đây."
+      "nothingYet": "Tệp đã chỉnh sửa, tác tử con và tự động hóa của cuộc trò chuyện này sẽ hiển thị ở đây.",
+      "artifacts": "Tài nguyên",
+      "artifactsCount": "Tài nguyên ({{count}})",
+      "viewAllArtifacts": "Xem tất cả tài nguyên",
+      "loadMoreArtifacts": "Tải thêm",
+      "openArtifact": "Mở {{title}}",
+      "referenceArtifact": "Tham chiếu {{title}} trong trò chuyện",
+      "referenceInChat": "Tham chiếu trong trò chuyện",
+      "filterArtifacts": "Lọc tài nguyên",
+      "filterAll": "Tất cả",
+      "filterPlans": "Kế hoạch",
+      "filterDocs": "Tài liệu",
+      "filterMedia": "Phương tiện",
+      "artifactKindPlan": "Kế hoạch",
+      "artifactKindDocument": "Tài liệu",
+      "artifactKindMedia": "Phương tiện"
     },
     "composer": {
       "placeholderThread": "Nhập tin nhắn…",
@@ -1491,7 +1506,9 @@
         "defaultShort": "Hộp cát",
         "full": "Toàn quyền truy cập",
         "fullShort": "Toàn quyền"
-      }
+      },
+      "referencedArtifacts": "Tài nguyên được tham chiếu",
+      "removeReferencedArtifact": "Bỏ {{title}}"
     },
     "scrollToBottom": "Cuộn xuống cuối",
     "loadEarlier": "Tải tin nhắn trước đó",
