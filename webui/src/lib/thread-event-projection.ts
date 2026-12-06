@@ -135,6 +135,7 @@ export function stampLastAssistantCompletion(
     "latencyMs" | "completedAt" | "usage" | "roundUsages" | "contextWindowTokens" | "contextUsage"
   >,
   turnId?: string,
+  observationOnly = false,
 ): UIMessage[] {
   const { contextUsage, ...assistantCompletion } = completion;
   for (let i = prev.length - 1; i >= 0; i -= 1) {
@@ -151,6 +152,7 @@ export function stampLastAssistantCompletion(
     if (
       m.role === "assistant"
       && m.kind !== "trace"
+      && (!observationOnly || !m.isStreaming)
       && (
         !turnId
         // Completion metadata applies only within the originating turn. An
@@ -159,7 +161,7 @@ export function stampLastAssistantCompletion(
       )
     ) {
       const merged: UIMessage = {
-        ...m, ...assistantCompletion, isStreaming: false,
+        ...m, ...assistantCompletion, ...(!observationOnly ? { isStreaming: false } : {}),
         ...(contextUsage !== undefined && turnId && m.turnId === turnId ? { contextUsage } : {}),
       };
       return [...prev.slice(0, i), merged, ...prev.slice(i + 1)];
@@ -168,7 +170,7 @@ export function stampLastAssistantCompletion(
   return prev;
 }
 
-/** Normalize a present completion snapshot at the live protocol edge. */
+/** Normalize a context observation at the live protocol edge. */
 export function contextUsageFromEvent(ev: {
   context_usage?: unknown;
   turn_seq?: unknown;

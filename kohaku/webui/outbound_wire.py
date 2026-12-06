@@ -10,6 +10,7 @@ from typing import Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
+    ContextUsageEvent,
     DelegatedChildEvent,
     DelegatedChildStreamEvent,
     DelegatedChildStreamKind,
@@ -68,6 +69,11 @@ class ContextCompactionWirePayload(_ChatWirePayload):
     event: Literal["context_compaction"]
     compaction_id: str
     phase: Literal["started", "succeeded", "failed", "cancelled"]
+
+
+class ContextUsageWirePayload(_ChatWirePayload):
+    event: Literal["context_usage"]
+    context_usage: ContextUsagePayload
 
 
 class DelegatedChildWirePayload(TypedDict):
@@ -207,6 +213,7 @@ def encode_delegated_child_stream(
 WebUIWirePayload: TypeAlias = (
     RetryStatusWirePayload
     | ContextCompactionWirePayload
+    | ContextUsageWirePayload
     | RecoveryStateWirePayload
     | TurnEndWirePayload
     | DelegatedChildWirePayload
@@ -372,6 +379,14 @@ def project_notification(
         return NotificationProjection(
             encode_context_compaction(chat_id, event),
             persistence="transient" if event.phase == "started" else "turn_activity",
+            deliver_offline=True,
+            attach_turn_metadata=True,
+        )
+    if isinstance(event, ContextUsageEvent):
+        return NotificationProjection(
+            {"event": "context_usage", "chat_id": chat_id,
+             "context_usage": event.context_usage.to_dict()},
+            persistence="turn_activity",
             deliver_offline=True,
             attach_turn_metadata=True,
         )

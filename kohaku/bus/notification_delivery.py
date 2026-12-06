@@ -3,6 +3,7 @@
 from typing import Literal
 
 from kohaku.bus.outbound_events import (
+    ContextUsageEvent,
     ExternalApprovalEvent,
     FileEditEvent,
     ProgressEvent,
@@ -21,6 +22,7 @@ NOTIFICATION_AUDIENCES: dict[type[AgentEvent], NotificationAudience] = {
     StreamDeltaEvent: "channel",
     StreamEndEvent: "channel",
     ContextCompactionEvent: "channel",
+    ContextUsageEvent: "interactive",
     RetryWaitEvent: "lifecycle",
     RecoveryStateEvent: "interactive",
     RetryStatusEvent: "interactive",
@@ -40,7 +42,9 @@ def notification_is_deliverable(
         return publish_lifecycle
     if audience == "interactive":
         return channel == "websocket" and (
-            event_type not in {RetryStatusEvent, ExternalApprovalEvent, SessionUpdatedEvent}
+            event_type not in {
+                ContextUsageEvent, RetryStatusEvent, ExternalApprovalEvent, SessionUpdatedEvent,
+            }
             or publish_lifecycle
         )
     return True

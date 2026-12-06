@@ -2061,6 +2061,11 @@ export type InboundEvent =
     } & InboundTurnMetadata)
   | (NotificationEvent & InboundTurnMetadata)
   | ({
+      event: "context_usage";
+      chat_id: string;
+      context_usage: ContextUsageSnapshot;
+    } & InboundTurnMetadata)
+  | ({
       event: "file_edit";
       chat_id: string;
       edits: UIFileEdit[];

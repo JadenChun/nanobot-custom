@@ -78,6 +78,11 @@ class StreamedResponseEvent(AgentEvent):
 
 
 @dataclass(frozen=True)
+class ContextUsageEvent(AgentEvent):
+    context_usage: ContextUsageSnapshot
+
+
+@dataclass(frozen=True)
 class TurnEndEvent(AgentEvent):
     latency_ms: int | None = None
     goal_state: dict[str, Any] | None = None

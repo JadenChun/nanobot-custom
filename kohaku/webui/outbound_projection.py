@@ -9,6 +9,7 @@ from loguru import logger
 from kohaku.bus.events import CommittedUserInput, OutboundMessage
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
+    ContextUsageEvent,
     DelegatedChildEvent,
     DelegatedChildStreamEvent,
     ExternalApprovalEvent,
@@ -273,6 +274,7 @@ class WebUIOutboundProjector:
                 GoalStatusEvent,
                 GoalStateSyncEvent,
                 ContextCompactionEvent,
+                ContextUsageEvent,
                 WebUIAdmissionRejectedEvent,
                 RunStateEvent,
             )

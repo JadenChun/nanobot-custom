@@ -466,7 +466,7 @@ def validate_retained_transcript_record(row: dict[str, object]) -> None:
     """Qualify known durable display rows without replay normalization/repair."""
     supported = {
         "user", "message", "delta", "reasoning_delta", "reasoning_end", "stream_end",
-        "turn_end", "file_edit", "fork_marker", "delegated_child", "context_compaction",
+        "turn_end", "file_edit", "fork_marker", "delegated_child", "context_compaction", "context_usage",
         "goal_state", "goal_status", "session_updated", "user_message", "error",
         "runtime_model_updated", "turn_model_updated",
     }
@@ -3799,6 +3799,7 @@ def replay_transcript_to_ui_messages(
         context_usage: ContextUsageSnapshot | None = None,
         turn_id: str | None = None,
         completion_turn_seq: int | None = None,
+        observation_only: bool = False,
     ) -> None:
         context_fields: dict[str, Any] = {}
         if context_usage is not None and turn_id:
@@ -3814,8 +3815,9 @@ def replay_transcript_to_ui_messages(
                     messages[i] = {**row, **context_fields}
                 break
             if (row.get("role") == "assistant" and row.get("kind") != "trace"
-                    and (not turn_id or row.get("turnId") == turn_id)):
-                completion: dict[str, Any] = {"isStreaming": False}
+                    and (not turn_id or row.get("turnId") == turn_id)
+                    and (not observation_only or not row.get("isStreaming"))):
+                completion: dict[str, Any] = {} if observation_only else {"isStreaming": False}
                 if row.get("turnId") == turn_id:
                     completion.update(context_fields)
                 if latency_ms is not None:
@@ -4537,6 +4539,18 @@ def replay_transcript_to_ui_messages(
                 deferred_answers.pop(turn_id, None)
             if media and content_s.strip():
                 media_reply_texts.add((turn_id, content_s.strip()))
+            continue
+
+        if ev == "context_usage":
+            turn_id = rec.get("turn_id")
+            seq = rec.get("turn_seq")
+            if isinstance(turn_id, str) and turn_id and type(seq) is int and seq >= 0:
+                stamp_completion(
+                    turn_id=turn_id,
+                    completion_turn_seq=seq,
+                    context_usage=ContextUsageSnapshot.from_value(rec.get("context_usage")),
+                    observation_only=True,
+                )
             continue
 
         if ev == "turn_end":

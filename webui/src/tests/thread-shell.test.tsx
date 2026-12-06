@@ -1536,6 +1536,68 @@ describe("ThreadShell", () => {
     expect(screen.getAllByTestId("round-usage-bar")).toHaveLength(4);
   });
 
+  it("refreshes context during a tool turn after compaction and reload", async () => {
+    const chatId = "live-context-usage";
+    const turnId = "tool-turn";
+    const user: UIMessage = {
+      id: "question", role: "user", content: "Check the build", createdAt: 1000, turnId, turnSeq: 1,
+    };
+    const compact: UIMessage = {
+      id: "compact", role: "assistant", kind: "compaction", content: "", createdAt: 2000,
+      turnId, turnSeq: 3, compaction: { id: "compact", phase: "succeeded" },
+    };
+    let history = [user];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
+      String(input).includes(`websocket%3A${chatId}/webui-thread`)
+        ? httpJson({ schemaVersion: 3, messages: history })
+        : { ok: false, status: 404, json: async () => ({}) },
+    )));
+    async function openChat() {
+      const client = makeClient();
+      const view = render(wrap(client, <ThreadShell session={session(chatId)} title="Live context"
+        onToggleSidebar={() => {}} settingsSnapshot={modelSettings("test-model", "deepseek")} />));
+      await screen.findByText("Check the build");
+      return { client, unmount: view.unmount, meter: screen.getByTestId("composer-context-usage") };
+    }
+
+    const first = await openChat();
+    act(() => first.client._emitChat(chatId, {
+      event: "context_usage", chat_id: chatId, turn_id: turnId, turn_seq: 2,
+      context_usage: { context_tokens: 800, context_window_tokens: 1000 },
+    }));
+    expect(first.meter).toHaveAccessibleName("Context 80%. Open context usage");
+
+    act(() => first.client._emitChat(chatId, {
+      event: "context_compaction", chat_id: chatId, turn_id: turnId, turn_seq: 3,
+      compaction_id: "compact", phase: "succeeded",
+    }));
+    expect(first.meter).toHaveAccessibleName("Open context usage");
+    first.unmount();
+
+    history = [{ ...user, contextUsage: {
+      contextTokens: 800, contextWindowTokens: 1000, completionTurnSeq: 2,
+    } }, compact];
+    const second = await openChat();
+    expect(second.meter).toHaveAccessibleName("Open context usage");
+    act(() => second.client._emitChat(chatId, {
+      event: "stream_end", chat_id: chatId, turn_id: turnId, turn_seq: 4, resuming: true,
+    }));
+    expect(second.meter).toHaveAccessibleName("Open context usage");
+
+    act(() => second.client._emitChat(chatId, {
+      event: "context_usage", chat_id: chatId, turn_id: turnId, turn_seq: 5,
+      context_usage: { context_tokens: 202, context_window_tokens: 600 },
+    }));
+    expect(second.meter).toHaveAccessibleName("Context 34%. Open context usage");
+    second.unmount();
+
+    history = [user, { ...compact, contextUsage: {
+      contextTokens: 202, contextWindowTokens: 600, completionTurnSeq: 5,
+    } }];
+    const third = await openChat();
+    expect(third.meter).toHaveAccessibleName("Context 34%. Open context usage");
+  });
+
   it.each([false, true])("restores context after compaction only with certified completion usage (%s)", async (newReply) => {
     const client = makeClient();
     const messages: UIMessage[] = [

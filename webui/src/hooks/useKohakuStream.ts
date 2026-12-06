@@ -1332,6 +1332,15 @@ export function useKohakuStream(
         return;
       }
       const turnId = eventTurnId(ev);
+      if (ev.event === "context_usage") {
+        const observation = contextUsageFromEvent(ev);
+        if (turnId && observation?.completionTurnSeq !== undefined) {
+          setMessages((prev) => stampLastAssistantCompletion(
+            prev, { contextUsage: observation }, turnId, true,
+          ));
+        }
+        return;
+      }
       const unresolvedAdmission = admission?.disposition === "unresolved"
         && admission.turnId === turnId;
       // Route-level `message_accepted` confirms the gateway received the

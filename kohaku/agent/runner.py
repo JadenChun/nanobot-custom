@@ -39,6 +39,7 @@ from kohaku.agent.tools.execution import (
 )
 from kohaku.agent.tools.registry import CapturedToolBindings, PolicyToolView, ToolRegistry
 from kohaku.agent.turn import ToolOutcome, TurnContext
+from kohaku.bus.outbound_events import ContextUsageEvent
 from kohaku.context.budget import PromptUsageAnchor, TokenMeter, prompt_prefix_digest
 from kohaku.context.compaction import CompactionEngine
 from kohaku.context.tool_surface import ToolSurface
@@ -2619,12 +2620,20 @@ class AgentRunner:
             current_request_boundary=(len(transcript) if transcript is not None else None),
         )
         request_state.provider_compaction_applied |= response.provider_compaction_applied
+        previous_context_usage = request_state.context_usage
         round_usage = self._record_request_usage(
             spec,
             request_state,
             response,
             recorded_response=recorded,
         )
+        snapshot = request_state.context_usage
+        if (
+            snapshot is not None
+            and snapshot is not previous_context_usage
+            and spec.events.accepts(ContextUsageEvent)
+        ):
+            await spec.events.emit(ContextUsageEvent(context_usage=snapshot))
         # chat_stream_with_retry may recover internally, so only fail unfinished
         # hosted calls after the provider returns its final error response.
         if response.finish_reason == "error":

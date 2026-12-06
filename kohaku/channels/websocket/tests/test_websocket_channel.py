@@ -27,6 +27,7 @@ from kohaku.bus.events import (
 )
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
+    ContextUsageEvent,
     GoalStateSyncEvent,
     GoalStatusEvent,
     ProgressEvent,
@@ -50,7 +51,7 @@ from kohaku.channels.websocket.runtime import (
 )
 from kohaku.config.loader import load_config, save_config
 from kohaku.config.schema import Config, ModelPresetConfig
-from kohaku.providers.base import LLMUsage
+from kohaku.providers.base import ContextUsageSnapshot, LLMUsage
 from kohaku.runtime_context import RUNTIME_CONTEXT_INPUT_META, WEBUI_QUOTE_SOURCE
 from kohaku.security.workspace_access import (
     WORKSPACE_SCOPE_METADATA_KEY,
@@ -90,6 +91,7 @@ from kohaku.webui.transcript import (
     append_transcript_object,
     build_webui_thread_response,
     read_transcript_lines,
+    replay_transcript_to_ui_messages,
 )
 
 from .ws_test_client import http_get as _http_get
@@ -3180,6 +3182,46 @@ async def test_context_compaction_is_structured_persisted_and_summary_free() -> 
     assert _sent_ws_payloads(mock_ws) == [expected]
     [persisted] = read_transcript_lines("websocket:chat-compaction")
     assert {key: persisted[key] for key in expected} == expected
+
+
+@pytest.mark.asyncio
+async def test_context_rounds_are_sent_and_replayed_before_turn_end() -> None:
+    bus = MagicMock()
+    channel = WebSocketChannel(
+        {"enabled": True, "allowFrom": ["*"]}, bus, gateway=_basic_handler(bus),
+    )
+    chat_id = "chat-live-context"
+    turn_id = "tool-turn"
+    session_key = f"websocket:{chat_id}"
+    mock_ws = AsyncMock()
+    channel._attach(mock_ws, chat_id)
+    append_transcript_object(session_key, {
+        "event": "user", "text": "Check the build", "turn_id": turn_id, "turn_seq": 0,
+    })
+
+    for event in (
+        ContextUsageEvent(ContextUsageSnapshot(800, 1000)),
+        ContextCompactionEvent(compaction_id="compact", phase="succeeded"),
+        ContextUsageEvent(ContextUsageSnapshot(202, 600)),
+    ):
+        await channel.send(OutboundMessage(
+            channel="websocket", chat_id=chat_id, content="", event=event,
+            metadata={WEBUI_TURN_METADATA_KEY: turn_id},
+        ))
+
+    initial, compacted, resumed = _sent_ws_payloads(mock_ws)
+    assert initial["context_usage"] == {"context_tokens": 800, "context_window_tokens": 1000}
+    assert resumed["context_usage"] == {"context_tokens": 202, "context_window_tokens": 600}
+    assert initial["turn_id"] == compacted["turn_id"] == resumed["turn_id"] == turn_id
+    assert initial["turn_seq"] < compacted["turn_seq"] < resumed["turn_seq"]
+    retained = read_transcript_lines(session_key)
+    assert all(record["event"] != "turn_end" for record in retained)
+    rows = replay_transcript_to_ui_messages(retained)
+    latest = max((row["contextUsage"] for row in rows if "contextUsage" in row),
+                 key=lambda observation: observation["completionTurnSeq"])
+    assert latest == {
+        "contextTokens": 202, "contextWindowTokens": 600, "completionTurnSeq": resumed["turn_seq"],
+    }
 
 
 @pytest.mark.asyncio
