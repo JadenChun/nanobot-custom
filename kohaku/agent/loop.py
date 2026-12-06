@@ -2838,28 +2838,121 @@ class AgentLoop:
             session_key=session_key,
         )
 
-    def _cancel_deferred_process_turns(self, session_key: str) -> int:
-        """Cancel deferred background-process continuations when the owning session stops."""
-        queue = self._deferred_automation_turns.get(session_key)
-        if not queue:
-            return 0
-        kept: list[InboundMessage] = []
+    def _cancel_deferred_process_turns(
+        self,
+        session_key: str,
+        *,
+        process_id: str | None = None,
+        reason: str = "owner_cancelled",
+    ) -> int:
+        """Cancel queued or deferred background-process continuations for *session_key*."""
         cancelled: list[InboundMessage] = []
-        for item in queue:
-            if item.sender_id == "system:process":
-                cancelled.append(item)
+        queue = self._deferred_automation_turns.get(session_key)
+        if queue:
+            kept: list[InboundMessage] = []
+            for item in queue:
+                matches = item.sender_id == "system:process" and (
+                    process_id is None or item.metadata.get("process_id") == process_id
+                )
+                if matches:
+                    cancelled.append(item)
+                else:
+                    kept.append(item)
+            if kept:
+                self._deferred_automation_turns[session_key] = kept
             else:
-                kept.append(item)
+                self._deferred_automation_turns.pop(session_key, None)
+        pending = self._pending_queues.get(session_key)
+        if pending is not None and not pending.empty():
+            pending_kept: list[InboundMessage] = []
+            while not pending.empty():
+                item = pending.get_nowait()
+                matches = item.sender_id == "system:process" and (
+                    process_id is None or item.metadata.get("process_id") == process_id
+                )
+                if matches:
+                    cancelled.append(item)
+                else:
+                    pending_kept.append(item)
+            for item in pending_kept:
+                pending.put_nowait(item)
         if not cancelled:
             return 0
-        if kept:
-            self._deferred_automation_turns[session_key] = kept
-        else:
-            self._deferred_automation_turns.pop(session_key, None)
-        error = ProcessContinuationCancelledError("owner_cancelled")
+        error = ProcessContinuationCancelledError(reason)
         for item in cancelled:
             self._local_trigger_turns.complete(item, error=error)
         return len(cancelled)
+
+    def cancel_deferred_process_turn(
+        self,
+        session_key: str,
+        process_id: str,
+        *,
+        reason: str = "consumed_by_foreground",
+    ) -> bool:
+        """Drop a pending background wakeup for *process_id* after foreground consumption."""
+        return self._cancel_deferred_process_turns(
+            session_key, process_id=process_id, reason=reason,
+        ) > 0
+
+    def _try_inject_busy_process_completion(
+        self, msg: InboundMessage, effective_key: str,
+    ) -> bool:
+        """Inject a background process completion directly into an active native turn."""
+        if msg.sender_id != "system:process":
+            return False
+        queue = self._pending_queues.get(effective_key)
+        if queue is None:
+            return False
+        handle = self.run_control.active_run(effective_key)
+        if handle is None or handle.harness_kind != "native" or handle.cancel_requested:
+            return False
+        if msg.source_state is not None:
+            current_source = self.sessions.read_existing_canonical_source(effective_key)
+            if current_source is None or not current_source[1].state.same_origin(msg.source_state):
+                return False
+        if msg.workspace_scope is not None:
+            active_scope = handle.workspace_scope
+            if active_scope is None:
+                session = self.sessions.get_cached(effective_key)
+                raw_scope = (
+                    session.metadata.get(WORKSPACE_SCOPE_METADATA_KEY)
+                    if session is not None
+                    else None
+                )
+                active_scope = (
+                    cast(dict[str, object], raw_scope)
+                    if isinstance(raw_scope, dict)
+                    else None
+                )
+            active_project = (
+                active_scope["project_path"]
+                if active_scope is not None and isinstance(active_scope.get("project_path"), str)
+                else str(self.workspace)
+            )
+            active_access = (
+                active_scope["access_mode"]
+                if active_scope is not None and isinstance(active_scope.get("access_mode"), str)
+                else (
+                    "restricted"
+                    if self.workspace_scopes.default_restrict_to_workspace
+                    else "full"
+                )
+            )
+            if (
+                active_project != str(msg.workspace_scope.project_path)
+                or active_access != msg.workspace_scope.access_mode
+            ):
+                return False
+        try:
+            queue.put_nowait(msg)
+        except asyncio.QueueFull:
+            return False
+        logger.info(
+            "Injected background process completion into active session {}",
+            effective_key,
+        )
+        return True
 
     def _persist_user_message_early(
         self,
@@ -4629,6 +4722,17 @@ class AgentLoop:
                         row["subagent_task_id"] = task_id
                     row[HIDDEN_HISTORY_META] = subagent_marker
                     row["injected_event"] = "subagent_result"
+                elif (
+                    pending_msg.sender_id == "system:process"
+                    and metadata.get("injected_event") == "process_completion"
+                ):
+                    process_marker: dict[str, Any] = {"kind": "process_completion"}
+                    proc_id = metadata.get("process_id")
+                    if isinstance(proc_id, str) and proc_id:
+                        process_marker["process_id"] = proc_id
+                        row["process_id"] = proc_id
+                    row[HIDDEN_HISTORY_META] = process_marker
+                    row["injected_event"] = "process_completion"
                 followup_id = metadata.get(PENDING_FOLLOWUP_ID_KEY)
                 if isinstance(followup_id, str) and followup_id:
                     row[PENDING_FOLLOWUP_ID_KEY] = followup_id
@@ -4688,7 +4792,7 @@ class AgentLoop:
                              **({RUNTIME_CONTEXT_HISTORY_META: runtime_history}
                                 if runtime_history is not None else {}),
                              **{name: row[name] for name in (
-                                 HIDDEN_HISTORY_META, "injected_event", "subagent_task_id",
+                                 HIDDEN_HISTORY_META, "injected_event", "subagent_task_id", "process_id",
                              ) if name in row}},
                             row,
                         )
@@ -4719,21 +4823,24 @@ class AgentLoop:
                         self._retain_pending_for_republish(active_session_key, pending_msg)
                     raise
                 if binding is not None and active_session_key is not None:
-                    self._apply_steer_full_permission_upgrade(
-                        pending_msg,
-                        active_session_key=active_session_key,
-                        run_context=run_context,
-                    )
-                    await self._publish_injection_committed(
-                        pending_msg, active_session_key,
-                        source=(
-                            source_writer.committed_state
-                            if source_writer is not None and isinstance(binding, SourceInjectionBinding)
-                            else None
-                        ),
-                        source_event_id=binding.event_id if isinstance(binding, SourceInjectionBinding) else None,
-                        delivery=delivery,
-                    )
+                    if pending_msg.sender_id == "system:process":
+                        self._local_trigger_turns.complete(pending_msg)
+                    else:
+                        self._apply_steer_full_permission_upgrade(
+                            pending_msg,
+                            active_session_key=active_session_key,
+                            run_context=run_context,
+                        )
+                        await self._publish_injection_committed(
+                            pending_msg, active_session_key,
+                            source=(
+                                source_writer.committed_state
+                                if source_writer is not None and isinstance(binding, SourceInjectionBinding)
+                                else None
+                            ),
+                            source_event_id=binding.event_id if isinstance(binding, SourceInjectionBinding) else None,
+                            delivery=delivery,
+                        )
                 return binding
 
             items: list[SourceInjectionBinding | dict[str, object]] = []
@@ -5381,6 +5488,8 @@ class AgentLoop:
                         self.commands.dispatch_priority,
                     )
                     continue
+                if self._try_inject_busy_process_completion(msg, effective_key):
+                    continue
                 deferred = False
                 for label, coordinator in self._automation_turn_coordinators:
                     if coordinator.defer_if_active(
@@ -5632,10 +5741,18 @@ class AgentLoop:
             items = self._pending_republish.pop(key, [])
             while not pending.empty():
                 items.append(pending.get_nowait())
+            turn_stopped = cancellation_cleanup_ready is not None or (
+                run_for_task is not None and run_for_task.cancel_requested
+            )
             for index, item in enumerate(items):
                 if pending_child_followup(item) is not None:
                     continue
                 if pending_followup_id(item) in self._stopped_pending_followup_ids.get(key, set()):
+                    continue
+                if item.sender_id == "system:process" and turn_stopped:
+                    self._local_trigger_turns.complete(
+                        item, error=ProcessContinuationCancelledError("owner_cancelled"),
+                    )
                     continue
                 try:
                     self.bus.publish_inbound_nowait(item)

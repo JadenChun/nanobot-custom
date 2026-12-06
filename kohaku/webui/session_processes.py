@@ -31,7 +31,7 @@ class SessionProcesses:
         live = {item.process_id: item for item in await self.manager.list_snapshots(key)}
         if self.completions is not None:
             for record in await self.completions.alist_for_session(key):
-                if record.state != "waiting":
+                if record.state != "waiting" and record.reason != "returned_to_foreground":
                     live[record.id] = record.snapshot()
         return sorted(live.values(), key=lambda item: (item.started_at_ms, item.process_id), reverse=True)
 

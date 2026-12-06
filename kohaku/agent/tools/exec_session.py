@@ -112,10 +112,20 @@ class _SessionContinuationCanceller(Protocol):
     ) -> int: ...
 
 
+@runtime_checkable
+class _ForegroundContinuationConsumer(Protocol):
+    async def aconsume_for_foreground(
+        self, session_id: str, owner_session_key: str | None,
+    ) -> bool: ...
+
+
 class ExecCompletionSink(Protocol):
     def started(self, session_id: str, command: str, cwd: str, origin: RequestContext, *,
                 summary: str | None = None, started_at_ms: int | None = None) -> None: ...
-    def inline_completed(self, session_id: str, result: ExecCompletion | None = None) -> None: ...
+    def inline_completed(
+        self, session_id: str, result: ExecCompletion | None = None, *,
+        reason: str = "returned_to_foreground",
+    ) -> None: ...
     def finished(self, session_id: str, result: ExecCompletion) -> None: ...
     def cancelled(self, session_id: str, reason: str, result: ExecCompletion | None = None) -> None: ...
     def result(self, session_id: str, owner_session_key: str | None, *,
@@ -281,6 +291,11 @@ class _ExecSession:
         self._lock = asyncio.Lock()
         self._settlement_lock = asyncio.Lock()
         self._timed_out = False
+        self._backgrounded_reported = False
+        self._foreground_pollers = 0
+        self._foreground_consumed = False
+        self._foreground_poll_done = asyncio.Event()
+        self._foreground_poll_done.set()
         self._termination_task: asyncio.Task[None] | None = None
         self._termination_lock = asyncio.Lock()
         self._stdout_task = asyncio.create_task(self._read_stream(process.stdout, self._stdout))
@@ -361,6 +376,35 @@ class _ExecSession:
             has_output=self._stdout.has_retained_output or self._stderr.has_retained_output,
         )
 
+    @property
+    def backgrounded_reported(self) -> bool:
+        return self._backgrounded_reported
+
+    @property
+    def foreground_consumed(self) -> bool:
+        return self._foreground_consumed
+
+    def mark_backgrounded(self) -> None:
+        if self._backgrounded_reported:
+            return
+        self._backgrounded_reported = True
+        self.report_state()
+
+    def begin_foreground_poll(self) -> None:
+        self._foreground_pollers += 1
+        self._foreground_poll_done.clear()
+
+    def end_foreground_poll(self, *, consumed: bool) -> None:
+        if consumed:
+            self._foreground_consumed = True
+        self._foreground_pollers = max(0, self._foreground_pollers - 1)
+        if self._foreground_pollers == 0:
+            self._foreground_poll_done.set()
+
+    async def wait_foreground_pollers(self) -> None:
+        if self._foreground_pollers > 0:
+            await self._foreground_poll_done.wait()
+
     def report_state(self) -> None:
         if self._observer is not None:
             notify_process_observer(self._observer, self.snapshot())
@@ -395,7 +439,8 @@ class _ExecSession:
             ExecTool._release_process_tree(self.process)  # pyright: ignore[reportPrivateUsage]
             _reap_pid(self.process.pid)  # pyright: ignore[reportPrivateUsage]
             self.ended_at_ms = int(time.time() * 1000)
-            self.report_state()
+            if self._backgrounded_reported:
+                self.report_state()
             return True
 
     def request_stop(self, reason: str) -> None:
@@ -469,19 +514,23 @@ class _ExecSession:
         yield_time_ms: int,
         max_output_chars: int,
         *,
+        wait_seconds: float | None = None,
         terminated: bool = False,
         stdin_closed: bool = False,
     ) -> _SessionPoll:
         self.last_activity_at = time.monotonic()
         wait_s = 0.0
         wait_started = time.monotonic()
-        if yield_time_ms > 0:
+        if wait_seconds is not None and wait_seconds > 0:
+            remaining_s = self.deadline - time.monotonic()
+            wait_s = 0 if remaining_s <= 0 else min(wait_seconds, remaining_s)
+        elif yield_time_ms > 0:
             wait_s = min(yield_time_ms, MAX_YIELD_MS) / 1000
             remaining_s = self.deadline - time.monotonic()
             wait_s = 0 if remaining_s <= 0 else min(wait_s, remaining_s)
-            if wait_s > 0 and self.process.returncode is None:
-                with suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self.process.wait(), timeout=wait_s)
+        if wait_s > 0 and self.process.returncode is None:
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.process.wait(), timeout=wait_s)
 
         if (
             wait_s > 0
@@ -592,6 +641,10 @@ class ExecSessionManager:
         self._completion_sink: ExecCompletionSink | None = None
         self._monitors: dict[str, asyncio.Task[None]] = {}
 
+    @property
+    def has_capacity(self) -> bool:
+        return not self._closed and len(self._sessions) < self.max_sessions
+
     def install_completion_sink(self, sink: ExecCompletionSink) -> None:
         if self._closed or self._completion_sink is not None:
             raise RuntimeError("process completion sink requires an open, unregistered manager")
@@ -618,6 +671,8 @@ class ExecSessionManager:
         resource_policy: ResourceAccessPolicy | None = None,
         allow_folder_grants: bool = False,
         grant_snapshot: FolderGrantSnapshot | None = None,
+        foreground_wait_s: float | None = None,
+        stdin_devnull: bool = False,
     ) -> tuple[str, _SessionPoll]:
         ownership_transferred = False
         effective_logical_cwd = logical_cwd or cwd
@@ -658,6 +713,7 @@ class ExecSessionManager:
                         env,
                         shell_program,
                         login,
+                        stdin_devnull=stdin_devnull,
                         native_admission=native_admission,
                     )
                 except BaseException:
@@ -685,7 +741,6 @@ class ExecSessionManager:
                 )
                 ownership_transferred = True
                 self._sessions[session_id] = session
-                session.report_state()
                 initial: asyncio.Future[_SessionPoll | None] = asyncio.get_running_loop().create_future()
                 monitor = asyncio.create_task(self._watch_completion(session, sink, initial))
                 self._monitors[session_id] = monitor
@@ -695,15 +750,26 @@ class ExecSessionManager:
                 native_admission.cancel_if_unlaunched()
             raise
 
+        session.begin_foreground_poll()
+        poll: _SessionPoll | None = None
         try:
-            poll = await session.poll(yield_time_ms, max_output_chars)
+            poll = await session.poll(
+                yield_time_ms,
+                max_output_chars,
+                wait_seconds=foreground_wait_s,
+            )
         except BaseException:
+            session.end_foreground_poll(consumed=False)
             initial.set_result(None)
-            if sink is not None:
-                session.request_stop("initial_turn_interrupted")
-                await session.kill()
-                await asyncio.shield(monitor)
+            session.request_stop("initial_turn_interrupted")
+            await session.kill()
+            await asyncio.shield(monitor)
+            async with self._lock:
+                self._sessions.pop(session_id, None)
             raise
+        session.end_foreground_poll(consumed=poll.done)
+        if not poll.done:
+            session.mark_backgrounded()
         initial.set_result(poll)
         if poll.done:
             await asyncio.shield(monitor)
@@ -729,6 +795,7 @@ class ExecSessionManager:
             settled = await session.wait_settled(0)
         if not settled or not await session.settle():
             raise RuntimeError("exec session tree did not settle")
+        await session.wait_foreground_pollers()
         if sink is not None:
             snapshot = session.snapshot()
             output = session.peek_output(MAX_OUTPUT_CHARS)
@@ -740,7 +807,15 @@ class ExecSessionManager:
             if session.stop_reason is not None:
                 await asyncio.to_thread(sink.cancelled, session.session_id, session.stop_reason, result)
             elif inline:
-                await asyncio.to_thread(sink.inline_completed, session.session_id, result)
+                await asyncio.to_thread(
+                    sink.inline_completed, session.session_id, result,
+                    reason="returned_to_foreground",
+                )
+            elif session.foreground_consumed:
+                await asyncio.to_thread(
+                    sink.inline_completed, session.session_id, result,
+                    reason="consumed_by_foreground",
+                )
             else:
                 await asyncio.to_thread(sink.finished, session.session_id, result)
         if sink is not None or inline:
@@ -767,6 +842,10 @@ class ExecSessionManager:
                 completed = await self._completion_sink.aresult(session_id, owner_session_key,
                     source_state=request.source_state if request is not None else None)
                 if completed is not None:
+                    if isinstance(self._completion_sink, _ForegroundContinuationConsumer):
+                        await self._completion_sink.aconsume_for_foreground(
+                            session_id, owner_session_key,
+                        )
                     return _SessionPoll(completed.output, True, completed.exit_code, timed_out=completed.timed_out,
                                         terminated=completed.terminated, completion_state=completed.state)
             raise KeyError(session_id)
@@ -788,12 +867,18 @@ class ExecSessionManager:
         if terminate:
             session.request_stop("terminated")
             await session.kill()
-        poll = await session.poll(
-            yield_time_ms,
-            max_output_chars,
-            terminated=terminate,
-            stdin_closed=stdin_closed,
-        )
+        session.begin_foreground_poll()
+        consumed = False
+        try:
+            poll = await session.poll(
+                yield_time_ms,
+                max_output_chars,
+                terminated=terminate,
+                stdin_closed=stdin_closed,
+            )
+            consumed = poll.done and not terminate
+        finally:
+            session.end_foreground_poll(consumed=consumed)
         if poll.done:
             monitor = self._monitors.get(session_id)
             if session.notify_on_exit and monitor is not None:
@@ -832,7 +917,7 @@ class ExecSessionManager:
         async with self._lock:
             return [
                 session.snapshot() for session in self._sessions.values()
-                if session.owner_session_key == owner_session_key
+                if session.owner_session_key == owner_session_key and session.backgrounded_reported
             ]
 
     async def peek_output(
@@ -968,6 +1053,7 @@ class ExecSessionManager:
         shell_program: str | None,
         login: bool,
         *,
+        stdin_devnull: bool = False,
         native_admission: NativeProcessReservation | None = None,
         confinement: SeatbeltConfinement | None = None,
     ) -> asyncio.subprocess.Process | NativeProcessHandle:
@@ -981,7 +1067,7 @@ class ExecSessionManager:
         )
         return await spawn(
             command, cwd, env, shell_program, login,
-            stdin=asyncio.subprocess.PIPE,
+            stdin=asyncio.subprocess.DEVNULL if stdin_devnull else asyncio.subprocess.PIPE,
             process_tree=True,
             native_admission=native_admission,
         )

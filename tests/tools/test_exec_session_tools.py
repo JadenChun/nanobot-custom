@@ -1234,3 +1234,55 @@ async def test_failed_kill_leaves_session_inspectable(tmp_path):
             if process is not None and process.returncode is None:
                 process.kill()
                 await process.wait()
+
+
+@pytest.mark.asyncio
+async def test_auto_background_on_timeout_promotes_slow_command_and_keeps_fast_inline(tmp_path):
+    observed = []
+    observer = SimpleNamespace(notify=observed.append)
+    manager = ExecSessionManager(observer=observer)
+    tool = ExecTool(
+        working_dir=str(tmp_path),
+        timeout=1,
+        session_manager=manager,
+        auto_background_on_timeout=True,
+    )
+    session_tool = ExecSessionTool(manager=manager)
+    ctx = RequestContext("websocket", "c1", session_key="websocket:c1")
+    try:
+        token = bind_request_context(ctx)
+        try:
+            fast = await tool.execute(command="echo quick-inline")
+            assert "quick-inline" in fast
+            assert "Exit code: 0" in fast
+            assert "session_id:" not in fast
+            assert observed == []
+            assert await manager.list_snapshots("websocket:c1") == []
+
+            slow = await tool.execute(
+                command=_python_command("import time; print('still-going', flush=True); time.sleep(10)"),
+                summary="Long build",
+            )
+            assert "session_id:" in slow
+            assert "still running after 1s and moved to a managed background session" in slow
+            sid = _session_id(slow)
+            assert [(snap.process_id, snap.state) for snap in observed] == [(sid, "running")]
+            snapshots = await manager.list_snapshots("websocket:c1")
+            assert [(snap.process_id, snap.summary, snap.notify_on_exit) for snap in snapshots] == [
+                (sid, "Long build", False),
+            ]
+            stopped = await session_tool.execute(session_id=sid, terminate=True)
+            assert "terminated" in stopped.lower()
+
+            observed_count = len(observed)
+            hard_timed_out = await tool.execute(
+                command=_python_command("import time; time.sleep(10)"),
+                timeout=1,
+            )
+            assert "timed out after 1 seconds" in hard_timed_out
+            assert "session_id:" not in hard_timed_out
+            assert len(observed) == observed_count
+        finally:
+            reset_request_context(token)
+    finally:
+        await manager.close_all()

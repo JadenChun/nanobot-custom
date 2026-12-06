@@ -127,12 +127,16 @@ Composition wiring (`kohaku/cli/gateway_runtime.py`) constructs `ExecSessionMana
 
 ### 4.1 Shell & Process Plane (`kohaku/agent/tools/shell.py`, `exec_session.py`, `process_completion.py`)
 
-1. **Foreground wait vs. background lifetime:**
-   - Foreground `exec` (no `yield_time_ms` and `notify_on_exit=False`) keeps the existing bounded blocking `timeout` (default `60s`, max `600s`).
+1. **Foreground wait, auto-promotion, and background lifetime:**
+   - Default foreground `exec` (no `timeout`, no `yield_time_ms`, `notify_on_exit=False`, no `input_files`, in an owned session with capacity): when `ExecToolConfig.auto_background_on_timeout=True` (default), if the command finishes within the foreground wait bound (`ExecToolConfig.timeout`, default `60s`), it returns inline with zero background UI record. If it exceeds that bound, it is promoted in-place to a live managed background session (`notify_on_exit=False`, `stdin=DEVNULL`) and returns its `session_id` + partial output instead of killing it.
+   - Explicit `timeout` on a foreground `exec` keeps strict bounded hard-kill semantics.
    - Managed background `exec` (`yield_time_ms` set or `notify_on_exit=True`):
      - `yield_time_ms` bounds only how long the initial tool call waits before returning `session_id` (0–30,000 ms).
      - Background process lifetime uses a separate `background_timeout` policy (no forced 600s kill when `timeout` is omitted on a yielded/notified process; optional explicit `max_lifetime_s` cap with a generous default such as 4 hours / configurable in `ExecToolConfig`, or explicit `timeout` when the caller asks for one).
      - `ExecSessionManager._cleanup_locked()` tracks `last_activity_at` (updated on stdout/stderr bytes *and* polls) and **never** reaps monitored `notify_on_exit=True` sessions for idle polling timeout. Unmonitored interactive sessions still obey `idle_timeout` based on `last_activity_at`.
+   - **Deferred background UI visibility & single-consumer completion:**
+     - `ExecSessionManager` notifies `ProcessObserver` only after a command actually yields to the background (`mark_backgrounded`). Commands that finish inline during the initial foreground wait (`reason="returned_to_foreground"`) emit no background UI events and are excluded from `SessionProcesses.list()`.
+     - When a foreground `exec_session(..., until_exit=True)` (or post-exit `exec_session` read) consumes a `notify_on_exit=True` process's exit, the completion is marked `consumed_by_foreground` and its automatic wakeup turn is suppressed/cancelled so the model never receives a duplicate phantom continuation.
 2. **Non-destructive inspection (`peek_tail`) vs. agent consumption (`drain`):**
    - `_BoundedOutputBuffer` keeps `drain()` exclusively for agent tool reads (`exec` initial poll, `exec_session` poll, and `ProcessCompletionRuntime` final capture).
    - Add a separate ring-buffered `peek_tail(max_chars: int) -> tuple[str, int]` that returns the most recent stdout/stderr bytes **without** mutating unread drain state. Viewing logs in the WebUI can never swallow output the agent has not yet read.
@@ -173,9 +177,10 @@ Composition wiring (`kohaku/cli/gateway_runtime.py`) constructs `ExecSessionMana
 2. **Dependency injection into `AgentLoop`:**
    - `AgentLoop.__init__` accepts an optional `exec_session_manager: ExecSessionManager | None = None` (defaulting to `ExecSessionManager()` for direct SDK/test callers).
    - `gateway_runtime.py` constructs `ExecSessionManager`, installs `ProcessCompletionRuntime`, bridges `ProcessObserver` → `MessageBus`, passes `exec_session_manager` to `AgentLoop`, and injects narrow callbacks into `GatewayServices`.
-3. **Preserved Stop & Teardown Semantics:**
+3. **Preserved Stop, Busy-Session Injection, and Teardown Semantics:**
+   - **Idle vs. busy completion delivery:** When a `notify_on_exit=True` process exits while the owning session is idle, `ProcessCompletionRuntime` starts a stoppable/steerable continuation turn (`WEBUI_TURN_METADATA_KEY` attached for WebUI sessions). When the owning session is already running an active native turn with the same origin and workspace scope, `AgentLoop` injects the completion directly into that turn's `pending_queue` as a hidden `process_completion` message (re-queued if the turn finishes before draining, or cancelled cleanly if the user stops the turn) instead of spawning a stale post-turn wakeup. If the active turn is on a different workspace scope or harness, the completion defers until the turn ends so it runs with its retained `workspace_scope`.
    - **Per-process Stop (`process.terminate`)**: Terminates only that single background shell (`terminate_owned(session_key, process_id, reason="user_terminated")`), marks any pending continuation `cancelled`, emits `ProcessStateChanged`, and leaves the active LLM turn and other background shells untouched.
-   - **Chat-level Stop (`cancel_session` in `loop.py:3765`)**: Preserves the existing safety invariant — stops active turn, delegated children, and `terminate_by_owner(key)` (now emitting `ProcessStateChanged` for each terminated process so the WebUI clears live badges immediately).
+   - **Chat-level Stop (`cancel_session` in `loop.py:3765`)**: Preserves the existing safety invariant — stops active turn, cancels any queued/deferred process continuations (`reason="owner_cancelled"`), stops delegated children, and runs `terminate_by_owner(key)` (emitting `ProcessStateChanged` for each terminated process so the WebUI clears live badges immediately).
    - **Session delete / discard / gateway shutdown**: Continues calling `terminate_by_owner(key)` / `close_all()` with observer notifications.
 4. **Security & Permission Boundaries (`.agent/security.md`):**
    - Background shells remain bound to `NativeProcessReservation`, `DesktopPermissionOwner`, and `FolderGrantSnapshot`.

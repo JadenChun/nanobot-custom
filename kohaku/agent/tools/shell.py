@@ -193,8 +193,9 @@ class ExecProcessStopped(asyncio.CancelledError):
 class ExecToolConfig(Base):
     """Shell exec tool configuration."""
     enable: bool = True
-    timeout: int = Field(default=60, ge=0)  # Hard timeout (s); 0 = no limit. Not capped by the per-call max.
+    timeout: int = Field(default=60, ge=0)  # Foreground wait / hard timeout (s); 0 = no limit.
     background_timeout: int = Field(default=DEFAULT_BACKGROUND_TIMEOUT, ge=1)
+    auto_background_on_timeout: bool = True
     path_prepend: str = ""
     path_append: str = ""
     sandbox: str = ""
@@ -308,13 +309,20 @@ def _is_sensitive_env_key(key: str) -> bool:
             nullable=True,
         ),
         yield_time_ms=IntegerSchema(
-            description="Return a managed process ID after this many ms, or omit to wait for exit.",
+            description=(
+                "Return a managed process ID after this many ms for an in-turn async/interactive "
+                "shell; omit to wait for exit in foreground."
+            ),
             minimum=0,
             maximum=MAX_YIELD_MS,
             nullable=True,
         ),
         notify_on_exit=BooleanSchema(
-            description="Run as a managed background process and resume the gateway conversation on exit.",
+            description=(
+                "Resume the conversation automatically when this long-running background process "
+                "exits. Only set true when ending the turn to wait for exit, not for commands "
+                "you will poll in the same turn."
+            ),
             default=False,
         ),
         unsandboxed=BooleanSchema(
@@ -383,6 +391,7 @@ class ExecTool(Tool):
             working_dir=working_dir,
             timeout=cfg.timeout,
             background_timeout=cfg.background_timeout,
+            auto_background_on_timeout=cfg.auto_background_on_timeout,
             restrict_to_workspace=restrict_to_workspace,
             sandbox=cfg.sandbox,
             path_prepend=cfg.path_prepend,
@@ -408,6 +417,7 @@ class ExecTool(Tool):
             working_dir=ctx.workspace,
             timeout=cfg.timeout,
             background_timeout=cfg.background_timeout,
+            auto_background_on_timeout=cfg.auto_background_on_timeout,
             restrict_to_workspace=ctx.config.restrict_to_workspace,
             webui_allow_local_service_access=ctx.config.webui_allow_local_service_access,
             sandbox=cfg.sandbox,
@@ -450,12 +460,14 @@ class ExecTool(Tool):
         sandbox_allow_local_binding: bool = True,
         sandbox_allow_unix_sockets: list[str] | None = None,
         background_timeout: int | None = None,
+        auto_background_on_timeout: bool = False,
     ):
         self.resource_policy = resource_policy
         self.desktop_use_active = desktop_use_active
         self._read_file_tool = read_file_tool
         self.timeout = timeout
         self.background_timeout = background_timeout
+        self.auto_background_on_timeout = auto_background_on_timeout
         self.working_dir = working_dir
         self.sandbox = sandbox
         self.user_deny_patterns = list(deny_patterns or [])
@@ -744,8 +756,8 @@ class ExecTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Execute a shell command. Pass a 2-6 word `summary`; "
-            "use `yield_time_ms`/`notify_on_exit` for background jobs."
+            "Execute a shell command. Pass a 2-6 word summary. "
+            "Use yield_time_ms for async shells, notify_on_exit to wake on exit."
         )
 
     @property
@@ -933,6 +945,24 @@ class ExecTool(Tool):
                 native_admission=native_admission,
             )
 
+        owner_session_key = current_request_session_key()
+        if (
+            self.auto_background_on_timeout
+            and timeout is None
+            and not input_mounts
+            and prepared.timeout is not None
+            and prepared.timeout > 0
+            and owner_session_key is not None
+            and self._session_manager.has_capacity
+        ):
+            return await self._execute_foreground_promotable(
+                prepared,
+                max_output_chars,
+                summary=summary,
+                owner_session_key=owner_session_key,
+                native_admission=native_admission,
+            )
+
         process: asyncio.subprocess.Process | NativeProcessHandle | None = None
         try:
             spawn = (
@@ -1076,6 +1106,87 @@ class ExecTool(Tool):
             return ToolResult.error(result) if poll.timed_out else result
         except Exception as exc:
             return ToolResult.error(f"Error executing command: {exc}")
+
+    async def _execute_foreground_promotable(
+        self,
+        prepared: _PreparedCommand,
+        max_output_chars: int | None,
+        *,
+        summary: str | None = None,
+        owner_session_key: str,
+        native_admission: NativeProcessReservation | None = None,
+    ) -> str | ToolOutcome:
+        assert prepared.timeout is not None
+        try:
+            origin = current_request_context()
+            scope = current_workspace_scope()
+            if origin is not None and scope is not None:
+                origin = replace(origin, workspace_scope=scope)
+            max_len = clamp_session_int(max_output_chars, self._MAX_OUTPUT, 1000, MAX_OUTPUT_CHARS)
+            session_id, poll = await self._session_manager.start(
+                command=prepared.command,
+                summary=summary,
+                cwd=prepared.cwd,
+                logical_cwd=prepared.logical_cwd,
+                env=prepared.env,
+                timeout=self.background_timeout,
+                shell_program=prepared.shell_program,
+                login=prepared.login,
+                yield_time_ms=0,
+                foreground_wait_s=float(prepared.timeout),
+                stdin_devnull=True,
+                owner_session_key=owner_session_key,
+                notify_on_exit=False,
+                origin=origin,
+                native_admission=native_admission,
+                confinement=prepared.confinement,
+                resource_policy=self.resource_policy if prepared.managed else None,
+                allow_folder_grants=(
+                    self.resource_policy.folder_grants_allowed
+                    if prepared.managed and self.resource_policy is not None
+                    else False
+                ),
+                grant_snapshot=prepared.grant_snapshot,
+                max_output_chars=max_len,
+            )
+        except asyncio.CancelledError as exc:
+            raise ExecProcessStopped() from exc
+        except Exception as exc:
+            return ToolResult.error(f"Error executing command: {exc}")
+
+        if not poll.done:
+            parts: list[str] = []
+            if poll.output:
+                parts.append(poll.output.rstrip("\n"))
+            if poll.truncated_chars > 0:
+                parts.append(f"... ({poll.truncated_chars:,} chars truncated)")
+            parts.append(
+                f"Command is still running after {prepared.timeout}s and moved to a managed "
+                f"background session (session_id: {session_id}). Use exec_session to wait, "
+                "poll output, or terminate it."
+            )
+            return "\n".join(parts)
+
+        output_parts = [poll.output] if poll.output else []
+        if poll.truncated_chars > 0:
+            output_parts.append(f"... ({poll.truncated_chars:,} chars truncated)")
+        output_parts.append(f"\nExit code: {poll.exit_code}")
+        result = "\n".join(output_parts)
+        if (
+            prepared.confinement is not None and poll.exit_code != 0
+            and "operation not permitted" in result.lower()
+        ):
+            result += ("\n\nSandbox may have blocked this operation. Commands can change files "
+                       "only in folders with read/write access, and cannot run setuid programs "
+                       "or reach processes outside the command. Review access in Folders, or "
+                       "request the user's approval. This did not switch to Full access.")
+            return ToolResult.error(result)
+        if prepared.managed and poll.exit_code != 0 and "read-only file system" in result.lower():
+            result += ("\n\nSandbox blocked a write. Commands are allowed, but file changes need "
+                       "read/write access to that folder. Review its Sandbox access in Folders, "
+                       "or request the user's approval for that folder. This did not switch to Full access.")
+            return ToolResult.error(result)
+        return result
 
     def _resolve_timeout(self, timeout: int | None) -> int | None:
         """Resolve the effective hard timeout in seconds (None = no limit).

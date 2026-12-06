@@ -279,10 +279,17 @@ class ProcessCompletionRuntime:
 
         self._lane.run(operation)
 
-    def _transition(self, record: ProcessRecord, state: ContinuationState, **updates: object) -> None:
+    def _transition(
+        self,
+        record: ProcessRecord,
+        state: ContinuationState,
+        notify: bool = True,
+        /,
+        **updates: object,
+    ) -> None:
         replacement = ProcessRecord.model_validate({**record.model_dump(), **updates, "state": state})
         self._save(replacement, expected=record.original_json)
-        if self._observer is not None:
+        if notify and self._observer is not None:
             notify_process_observer(self._observer, replacement.snapshot())
 
     def started(
@@ -332,10 +339,64 @@ class ProcessCompletionRuntime:
             "terminated": result.terminated,
         }
 
-    def inline_completed(self, session_id: str, result: ExecCompletion | None = None) -> None:
+    def inline_completed(
+        self,
+        session_id: str,
+        result: ExecCompletion | None = None,
+        *,
+        reason: str = "returned_to_foreground",
+    ) -> None:
         record = self.get(session_id)
-        self._transition(record, "done", reason="returned_to_foreground",
-                         **(self._completion_fields(result) if result is not None else {}))
+        # Commands that finished inline before yielding were never surfaced as
+        # background processes, so skip UI observer noise for them.
+        self._transition(
+            record,
+            "done",
+            reason != "returned_to_foreground",
+            reason=reason,
+            **(self._completion_fields(result) if result is not None else {}),
+        )
+
+    def _consume_ready_record(self, session_id: str, owner_session_key: str | None) -> tuple[bool, bool]:
+        try:
+            record = self.get(session_id)
+        except ValueError:
+            return False, False
+        if record.session_key != owner_session_key:
+            return False, False
+        if record.state == "ready":
+            try:
+                self._transition(record, "done", reason="consumed_by_foreground")
+            except ValueError:
+                return False, True
+            return True, False
+        return False, record.state == "dispatching"
+
+    async def aconsume_for_foreground(
+        self, session_id: str, owner_session_key: str | None,
+    ) -> bool:
+        """Mark a completed process as consumed by an in-turn foreground poll."""
+        if not owner_session_key:
+            return False
+        consumed_ready, dispatching = await asyncio.to_thread(
+            self._consume_ready_record, session_id, owner_session_key,
+        )
+        if consumed_ready:
+            task = self._tasks.get(session_id)
+            if task is not None and not task.done():
+                task.cancel()
+            return True
+        if dispatching:
+            cancel_deferred = getattr(self.assistant, "cancel_deferred_process_turn", None)
+            if callable(cancel_deferred):
+                return bool(
+                    cancel_deferred(
+                        owner_session_key,
+                        session_id,
+                        reason="consumed_by_foreground",
+                    )
+                )
+        return False
 
     def finished(self, session_id: str, result: ExecCompletion) -> None:
         record = self.get(session_id)
@@ -473,10 +534,17 @@ class ProcessCompletionRuntime:
                         full_reference = restored
                 if full_reference is None:
                     effective_access_mode = "restricted"
-            metadata = {**record.reply_metadata, LOCAL_TRIGGER_META: {
-                "trigger_id": f"process:{identity}", "trigger_name": "Background process completion",
-                "delivery_id": f"process:{identity}", "persist_content": f"Background process {identity} completed.",
-            }}
+            metadata = {
+                **record.reply_metadata,
+                "injected_event": "process_completion",
+                "process_id": identity,
+                LOCAL_TRIGGER_META: {
+                    "trigger_id": f"process:{identity}",
+                    "trigger_name": "Background process completion",
+                    "delivery_id": f"process:{identity}",
+                    "persist_content": f"Background process {identity} completed.",
+                },
+            }
             if record.channel == "websocket":
                 safe_id = re.sub(r"[^A-Za-z0-9._-]", "-", identity)[:48] or "job"
                 metadata.pop(WEBUI_TURN_METADATA_KEY, None)
@@ -509,15 +577,23 @@ class ProcessCompletionRuntime:
                                 or isinstance(exc, AutomationTurnError)
                                 and isinstance(exc.__cause__, SourceOriginMismatchError))
                 owner_cancelled = isinstance(exc, ProcessContinuationCancelledError)
+                consumed_in_turn = owner_cancelled and str(exc) == "consumed_by_foreground"
+                next_state: ContinuationState = (
+                    "done" if consumed_in_turn
+                    else "cancelled" if (stale_origin or owner_cancelled)
+                    else "unknown"
+                )
+                next_reason = (
+                    "source_changed" if stale_origin
+                    else "consumed_by_foreground" if consumed_in_turn
+                    else "owner_cancelled" if owner_cancelled
+                    else "continuation_interrupted"
+                )
                 await asyncio.to_thread(
                     self._transition,
                     current,
-                    "cancelled" if (stale_origin or owner_cancelled) else "unknown",
-                    reason=(
-                        "source_changed" if stale_origin
-                        else "owner_cancelled" if owner_cancelled
-                        else "continuation_interrupted"
-                    ),
+                    next_state,
+                    reason=next_reason,
                 )
                 if stale_origin or owner_cancelled:
                     return

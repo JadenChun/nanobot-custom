@@ -266,8 +266,11 @@ class ContextBuilder:
             ),
             PromptSection(
                 "background_exec_guidance", "static",
-                "Use `exec` with `yield_time_ms` for background work. "
-                "If process continuations are enabled, set `notify_on_exit` to resume this session.",
+                "Use normal `exec` for routine commands (slow commands automatically move to a "
+                "managed background session). Use `exec` with `yield_time_ms` (without "
+                "`notify_on_exit`) for in-turn parallel or interactive shells. When process "
+                "continuations are enabled, add `notify_on_exit: true` only for multi-minute "
+                "jobs when you intend to end the turn and resume this session on exit.",
                 requires_all_tools=frozenset({"exec"}),
                 priority=50,
             ),

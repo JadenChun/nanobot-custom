@@ -15,5 +15,5 @@ Use this file for project-specific preferences, recurring workflow conventions, 
 ## Background Work
 
 - For reminders and recurring tasks, follow the `cron` skill. Use the built-in `cron` tool when the gateway enables scheduled delivery for the destination. The standard gateway supports scheduled delivery to eligible Telegram chats.
-- For long-running commands, use managed `exec` with `yield_time_ms` to limit the initial wait. If process continuations are enabled, set `notify_on_exit` to `true` to resume this session when the command exits.
+- Normal `exec` commands run in the foreground and automatically move to a managed background session if they outlast the foreground wait. Use `exec` with `yield_time_ms` (without `notify_on_exit`) for in-turn parallel or interactive shells, and set `notify_on_exit: true` only for multi-minute jobs when you intend to yield the turn and resume on exit.
 - For events from external scripts or services, use a local trigger bound to the target chat. If local triggers are enabled, the external caller can submit an event with `kohaku trigger <id>`.
