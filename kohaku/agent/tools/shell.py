@@ -308,7 +308,7 @@ def _is_sensitive_env_key(key: str) -> bool:
             nullable=True,
         ),
         yield_time_ms=IntegerSchema(
-            description="Wait up to this many milliseconds before returning a managed process ID.",
+            description="Return a managed process ID after this many ms, or omit to wait for exit.",
             minimum=0,
             maximum=MAX_YIELD_MS,
             nullable=True,
@@ -744,9 +744,8 @@ class ExecTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Execute a shell command. Always pass a brief 2-6 word `summary` "
-            "of what the command does. Set `yield_time_ms` to keep long jobs under process management. "
-            "Set `notify_on_exit` to resume the conversation when the job ends."
+            "Execute a shell command. Pass a 2-6 word `summary`; "
+            "use `yield_time_ms`/`notify_on_exit` for background jobs."
         )
 
     @property
