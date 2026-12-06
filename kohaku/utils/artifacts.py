@@ -119,6 +119,9 @@ def store_generated_image_artifact(
     return metadata
 
 
+MAX_SESSION_ARTIFACT_BYTES = 4 * 1024 * 1024
+
+
 class StoredSessionArtifact(TypedDict):
     id: str
     kind: Literal["plan", "document"]
@@ -136,17 +139,25 @@ def session_artifact_id(path: str) -> str:
 
 
 def session_artifact_path_allowed(
-    path: Path, *, media_root: Path, session_key: str | None
+    path: Path,
+    *,
+    media_root: Path,
+    session_key: str | None,
+    allow_session_dir: bool = False,
 ) -> bool:
     """Check ownership when a path points into managed session storage."""
+    resolved = path.resolve(strict=False)
     root = media_root.resolve() / "session-artifacts"
-    if not path.is_relative_to(root):
+    if not resolved.is_relative_to(root):
         return True
     if not session_key:
         return False
     from kohaku.session.manager import SessionManager
 
-    return path.parent == root / SessionManager.storage_key(session_key)
+    session_dir = root / SessionManager.storage_key(session_key)
+    if allow_session_dir and resolved == session_dir:
+        return True
+    return resolved.parent == session_dir
 
 
 def _validate_artifact_name(name: str) -> None:
@@ -205,6 +216,10 @@ def store_session_artifact(
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     raw = content.encode("utf-8")
+    if len(raw) > MAX_SESSION_ARTIFACT_BYTES:
+        raise ArtifactError(
+            f"Session artifact content exceeds {MAX_SESSION_ARTIFACT_BYTES // (1024 * 1024)} MiB limit."
+        )
     sha256 = hashlib.sha256(raw).hexdigest()
     publication_id = f"session_artifact_{uuid.uuid4().hex}"
     store = AttachmentStore(base / "attachments", media_root=base)

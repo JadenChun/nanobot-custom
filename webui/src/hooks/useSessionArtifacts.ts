@@ -150,11 +150,12 @@ export function useSessionArtifacts(
       });
   }, [active, sessionKey, token]);
 
+  const readyForSession = loadedSessionKey === sessionKey;
   return {
-    artifacts: loadedSessionKey === sessionKey ? artifacts : EMPTY_ARTIFACTS,
-    total,
-    counts,
-    next,
+    artifacts: readyForSession ? artifacts : EMPTY_ARTIFACTS,
+    total: readyForSession ? total : 0,
+    counts: readyForSession ? counts : EMPTY_COUNTS,
+    next: readyForSession ? next : null,
     loading,
     loadingMore,
     loadFailed,

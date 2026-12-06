@@ -366,21 +366,33 @@ class _FsTool(Tool):
             raise
         if _is_blocked(resolved):
             raise PermissionError("Access to protected credential filename is blocked")
-        if self._resource_policy:
-            from kohaku.agent.tools.path_utils import current_media_read_root
+        from kohaku.agent.tools.context import current_request_context
+        from kohaku.agent.tools.path_utils import current_media_read_root
+        from kohaku.utils.artifacts import session_artifact_path_allowed
 
+        media_root = current_media_read_root()
+        request = current_request_context()
+        allow_session_dir = self.name in {
+            "list_dir", "find_files", "grep_files", "search_files",
+        }
+        if not session_artifact_path_allowed(
+            resolved,
+            media_root=media_root,
+            session_key=request.session_key if request is not None else None,
+            allow_session_dir=allow_session_dir,
+        ):
+            raise PermissionError("Access to another chat's session artifacts is blocked")
+        if self._resource_policy:
             self._resource_policy.validate_path(
                 resolved,
                 "read",
                 extra_read_roots=[
                     *self._extra_read_allowed_dirs, *plugin_skill_dirs,
-                    current_media_read_root(),
+                    media_root,
                 ],
                 extra_read_files=self._extra_read_allowed_files,
                 target_kind=(
-                    "directory" if self.name in {
-                        "list_dir", "find_files", "grep_files", "search_files",
-                    }
+                    "directory" if allow_session_dir
                     else "file"
                 ),
             )

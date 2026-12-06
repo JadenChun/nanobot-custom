@@ -1662,16 +1662,6 @@ export function ThreadComposer({
     };
   }, [cliAppMenuDismissed, cursorPosition, interactionDisabled, value]);
 
-  const artifactMention = useMemo<CliAppMentionQuery | null>(() => {
-    if (!onReferenceArtifact || !sessionArtifacts.length || interactionDisabled || cliAppMenuDismissed) {
-      return null;
-    }
-    const caret = Math.min(Math.max(cursorPosition, 0), value.length);
-    const match = /(?:^|\s)@([^@\r\n]*)$/u.exec(value.slice(0, caret));
-    if (!match) return null;
-    return { query: match[1].toLowerCase(), start: caret - match[1].length - 1, end: caret };
-  }, [cliAppMenuDismissed, cursorPosition, interactionDisabled, onReferenceArtifact, sessionArtifacts.length, value]);
-
   const availableSessionMentions = useMemo(
     () => sessionMentionOptions(sessions),
     [sessions],
@@ -1680,6 +1670,33 @@ export function ThreadComposer({
     () => splitCapabilityMentionSegments(value, cliApps, mcpPresets, selectedSessionMentions),
     [cliApps, mcpPresets, selectedSessionMentions, value],
   );
+  const artifactMention = useMemo<CliAppMentionQuery | null>(() => {
+    if (!onReferenceArtifact || !sessionArtifacts.length || interactionDisabled || cliAppMenuDismissed) {
+      return null;
+    }
+    const caret = Math.min(Math.max(cursorPosition, 0), value.length);
+    const match = /(?:^|\s)@([^@\r\n]*)$/u.exec(value.slice(0, caret));
+    if (!match || /^\s/u.test(match[1])) return null;
+    const start = caret - match[1].length - 1;
+    // Never hijack an already-recognized @cli/@mcp/@session mention followed by text.
+    let offset = 0;
+    for (const segment of mentionSegments) {
+      const segEnd = offset + segment.text.length;
+      if (segment.kind !== "text" && offset === start && caret > segEnd) {
+        return null;
+      }
+      offset = segEnd;
+    }
+    return { query: match[1].toLowerCase(), start, end: caret };
+  }, [
+    cliAppMenuDismissed,
+    cursorPosition,
+    interactionDisabled,
+    mentionSegments,
+    onReferenceArtifact,
+    sessionArtifacts.length,
+    value,
+  ]);
   const sessionDragInsertion = sessionDragPreview
     ? mentionInsertion(
         value,

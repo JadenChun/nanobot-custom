@@ -176,6 +176,51 @@ describe("session artifacts", () => {
     },
   );
 
+  it("does not hijack an already-recognized @cli mention or leading space after @", async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onReference = vi.fn();
+    const artifact = makeArtifact({
+      id: "claude-plan",
+      kind: "plan",
+      title: "Claude Plan",
+      path: "docs/claude-plan.md",
+    });
+
+    render(
+      <ThreadComposer
+        onSend={onSend}
+        cliApps={[
+          {
+            name: "claude",
+            display_name: "Claude Code",
+            installed: true,
+            description: "Claude CLI",
+          },
+        ]}
+        sessionArtifacts={[artifact]}
+        onReferenceArtifact={onReference}
+      />,
+    );
+
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "@ ", selectionStart: 2, selectionEnd: 2 } });
+    expect(screen.queryByRole("option", { name: /Reference Claude Plan/ })).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: { value: "@claude plan", selectionStart: 12, selectionEnd: 12 },
+    });
+    expect(screen.queryByRole("option", { name: /Reference Claude Plan/ })).not.toBeInTheDocument();
+
+    await user.type(input, "{Enter}");
+    expect(onReference).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(
+      "@claude plan",
+      undefined,
+      expect.objectContaining({ cliApps: [expect.objectContaining({ name: "claude" })] }),
+    );
+  });
+
   it("renders removable referenced artifact chips in ThreadComposer and prepends them on send", async () => {
     const user = userEvent.setup();
     const onSend = vi.fn();

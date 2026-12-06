@@ -18,6 +18,7 @@ from kohaku.agent.hook import AgentHookContext
 from kohaku.agent.progress_hook import AgentProgressHook
 from kohaku.agent.tools.context import RequestContext, ToolContext, request_context
 from kohaku.agent.tools.execution import execute_tool_calls
+from kohaku.agent.tools.filesystem import ListDirTool, ReadFileTool
 from kohaku.agent.tools.publish_artifact import PublishArtifactTool
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.attachments.lifecycle import prune_unreferenced_result
@@ -30,7 +31,11 @@ from kohaku.config.schema import ToolsConfig
 from kohaku.events import EventSink
 from kohaku.providers.base import ToolCallRequest
 from kohaku.session.manager import SessionManager
-from kohaku.utils.artifacts import ArtifactError, store_session_artifact
+from kohaku.utils.artifacts import (
+    MAX_SESSION_ARTIFACT_BYTES,
+    ArtifactError,
+    store_session_artifact,
+)
 from kohaku.webui.gateway_services import build_gateway_services
 from kohaku.webui.session_artifacts import collect_session_artifacts, resolve_session_artifact_path
 from kohaku.webui.transcript import (
@@ -224,3 +229,55 @@ async def test_publish_tool_transcript_preview_and_retention(artifact_env, tmp_p
     assert reclaimed.evidence_complete, reclaimed.reasons
     assert managed in reclaimed.removed and not managed.exists()
     assert existing.read_text() == "Workspace report"
+
+
+def test_store_session_artifact_rejects_oversize_content(artifact_env):
+    _, store = artifact_env
+    with pytest.raises(ArtifactError, match="exceeds"):
+        store_session_artifact(
+            session_key=OWNER,
+            kind="document",
+            title="Too big",
+            content="a" * (MAX_SESSION_ARTIFACT_BYTES + 1),
+            media_root=store.media_root,
+        )
+    assert list(store.media_root.glob("session-artifacts/**/*")) == []
+
+
+def test_filesystem_tools_block_cross_session_artifact_reads_and_listings(artifact_env):
+    workspace, store = artifact_env
+    saved = store_session_artifact(
+        session_key=OWNER,
+        kind="plan",
+        title="Private Plan",
+        content="secret owner plan",
+        slug="private-plan",
+        media_root=store.media_root,
+    )
+    owner_file = Path(saved["path"])
+    owner_dir = owner_file.parent
+    artifacts_root = store.media_root / "session-artifacts"
+
+    ctx = ToolContext(config=ToolsConfig(restrict_to_workspace=True), workspace=str(workspace))
+    reader = ReadFileTool.create(ctx)
+    lister = ListDirTool.create(ctx)
+
+    with request_context(RequestContext(
+        channel="websocket", chat_id="artifact-owner", session_key=OWNER,
+        media_root=store.media_root,
+    )):
+        assert reader.resolve_read_path(str(owner_file)) == owner_file
+        assert lister._resolve_read(str(owner_dir)) == owner_dir
+        with pytest.raises(PermissionError, match="session artifacts"):
+            lister._resolve_read(str(artifacts_root))
+
+    with request_context(RequestContext(
+        channel="websocket", chat_id="other-chat", session_key=OTHER,
+        media_root=store.media_root,
+    )):
+        with pytest.raises(PermissionError, match="session artifacts"):
+            reader.resolve_read_path(str(owner_file))
+        with pytest.raises(PermissionError, match="session artifacts"):
+            lister._resolve_read(str(owner_dir))
+        with pytest.raises(PermissionError, match="session artifacts"):
+            lister._resolve_read(str(artifacts_root))
