@@ -5,7 +5,6 @@ import {
   GripVertical,
   ListOrdered,
   Loader2,
-  Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -23,14 +22,6 @@ import {
   StatusPill,
 } from "@/components/settings/shared/SettingsControls";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -97,63 +88,6 @@ export function agentDraftFromPayload(
   };
 }
 
-export function ModelPresetDeleteDialog({
-  preset,
-  deleting,
-  onOpenChange,
-  onConfirm,
-}: {
-  preset: SettingsPayload["model_presets"][number] | null;
-  deleting: boolean;
-  onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
-}) {
-  const { t } = useTranslation();
-  const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
-    t(key, { defaultValue: fallback, ...(values ?? {}) });
-  return (
-    <Dialog open={preset !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[440px]">
-        <DialogHeader className="text-left">
-          <DialogTitle>
-            {tx("settings.models.deletePresetTitle", "Delete model preset?")}
-          </DialogTitle>
-          <DialogDescription className="leading-5">
-            {tx(
-              "settings.models.deletePresetHelp",
-              "This removes the preset “{{name}}”. Provider credentials are not affected.",
-              { name: preset?.name ?? "" },
-            )}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={deleting}
-            onClick={() => onOpenChange(false)}
-          >
-            {tx("settings.actions.cancel", "Cancel")}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={deleting}
-            onClick={onConfirm}
-          >
-            {deleting ? (
-              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : null}
-            {deleting
-              ? tx("settings.actions.deleting", "Deleting...")
-              : tx("settings.actions.delete", "Delete")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function ModelsSettings({
   form,
   setForm,
@@ -173,7 +107,6 @@ export function ModelsSettings({
   onMigrate,
   onClearPresetNameError,
   onSelectConfiguration,
-  onDeleteConfiguration,
 }: {
   token?: string;
   form: AgentSettingsDraft;
@@ -198,7 +131,6 @@ export function ModelsSettings({
   onCancelCreate?: () => void;
   onClearPresetNameError: () => void;
   onSelectConfiguration: (name: string) => void;
-  onDeleteConfiguration: (preset: SettingsPayload["model_presets"][number]) => void;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
@@ -219,26 +151,17 @@ export function ModelsSettings({
 
   const namedPresets = settings.model_presets.filter((preset) => !preset.is_default);
   const namedPresetsByName = new Map(namedPresets.map((preset) => [preset.name, preset]));
-  const unorderedPresets = namedPresets.filter((preset) => !callOrder.includes(preset.name));
   const callOrderOccurrences = new Map<string, number>();
-  const presetRows = [
-    ...callOrder.map((name, orderIndex) => {
-      const occurrence = callOrderOccurrences.get(name) ?? 0;
-      callOrderOccurrences.set(name, occurrence + 1);
-      return {
-        key: `preset:${name}:${occurrence}`,
-        name,
-        orderIndex,
-        preset: namedPresetsByName.get(name),
-      };
-    }),
-    ...unorderedPresets.map((preset) => ({
-      key: `preset:${preset.name}:0`,
-      name: preset.name,
-      orderIndex: -1,
-      preset,
-    })),
-  ];
+  const presetRows = callOrder.map((name, orderIndex) => {
+    const occurrence = callOrderOccurrences.get(name) ?? 0;
+    callOrderOccurrences.set(name, occurrence + 1);
+    return {
+      key: `preset:${name}:${occurrence}`,
+      name,
+      orderIndex,
+      preset: namedPresetsByName.get(name),
+    };
+  });
   const selectedPreset = namedPresetsByName.get(editingPresetName) ?? null;
   const activeEditorRowKey =
     editorRowKey ??
@@ -265,9 +188,6 @@ export function ModelsSettings({
     form.maxTokens <= 0 ||
     form.temperature < 0 ||
     form.temperature > 2;
-  const selectedPresetReferenced = Boolean(
-    selectedPreset && callOrder.includes(selectedPreset.name),
-  );
   const callOrderBusy = orderSaving || saving;
 
   const formatEffort = (effort: string) =>
@@ -337,7 +257,7 @@ export function ModelsSettings({
     onChangeCallOrder(next);
   };
 
-  const renderPresetEditor = (orderIndex = -1) => {
+  const renderPresetEditor = (orderIndex: number) => {
     const supportedEfforts = (selectedPreset?.reasoning_effort_values ?? []).filter(Boolean);
     const dropdownEfforts = Array.from(
       new Set([
@@ -450,51 +370,15 @@ export function ModelsSettings({
           </div>
         ) : null}
         <div className="flex min-h-[56px] flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          {selectedPreset ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="rounded-full text-muted-foreground"
-                disabled={callOrderBusy || (orderIndex >= 0 && callOrder.length <= 1)}
-                onClick={() => {
-                  if (orderIndex >= 0) {
-                    removeCallOrderItem(orderIndex);
-                  } else {
-                    onChangeCallOrder([...callOrder, selectedPreset.name]);
-                  }
-                }}
-              >
-                {orderIndex >= 0
-                  ? tx("settings.models.removeFromOrder", "Disable preset")
-                  : tx("settings.models.addToOrder", "Enable preset")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="rounded-full text-muted-foreground hover:text-destructive"
-                disabled={selectedPresetReferenced || saving || orderSaving}
-                aria-describedby={
-                  selectedPresetReferenced ? "model-preset-delete-hint" : undefined
-                }
-                onClick={() => onDeleteConfiguration(selectedPreset)}
-              >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                {tx("settings.actions.delete", "Delete")}
-              </Button>
-              {selectedPresetReferenced ? (
-                <span
-                  id="model-preset-delete-hint"
-                  className="text-[11px] leading-4 text-muted-foreground"
-                >
-                  {tx(
-                    "settings.models.removeBeforeDelete",
-                    "Remove this preset from the call order before deleting it.",
-                  )}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="rounded-full text-muted-foreground"
+            disabled={callOrderBusy || callOrder.length <= 1}
+            onClick={() => removeCallOrderItem(orderIndex)}
+          >
+            {tx("settings.models.removeFromOrder", "Disable preset")}
+          </Button>
           <div className="flex items-center justify-end gap-3">
             <Button
               size="sm"
@@ -593,7 +477,6 @@ export function ModelsSettings({
           ) : (
             <div role="list" className="divide-y divide-border/45">
               {presetRows.map(({ key, name, orderIndex, preset }) => {
-                const ordered = orderIndex >= 0;
                 const provider = preset
                   ? modelPresetProviderKey(preset, settings)
                   : settings.agent.resolved_provider ?? settings.agent.provider;
@@ -605,7 +488,6 @@ export function ModelsSettings({
                     )
                   : true;
                 const isDropTarget =
-                  ordered &&
                   dragOverCallOrderIndex === orderIndex &&
                   draggedCallOrderIndex !== orderIndex;
                 const dropAfterTarget =
@@ -619,19 +501,12 @@ export function ModelsSettings({
                 const presetEffort = preset?.reasoning_effort?.trim() || "";
                 const presetRow = (
                   <div
-                    tabIndex={ordered ? 0 : -1}
-                    draggable={ordered && !callOrderBusy}
-                    aria-label={
-                      ordered
-                        ? `${name}. ${tx(
-                            "settings.models.dragToReorder",
-                            "Drag to reorder",
-                          )}`
-                        : name
-                    }
+                    tabIndex={0}
+                    draggable={!callOrderBusy}
+                    aria-label={`${name}. ${tx("settings.models.dragToReorder", "Drag to reorder")}`}
                     data-testid={`model-call-order-row-${name}`}
                     onDragStart={(event) => {
-                      if (!ordered || callOrderBusy) {
+                      if (callOrderBusy) {
                         event.preventDefault();
                         return;
                       }
@@ -645,27 +520,26 @@ export function ModelsSettings({
                       setDragOverCallOrderIndex(null);
                     }}
                     onDragEnter={(event) => {
-                      if (ordered && draggedCallOrderIndex !== null) {
+                      if (draggedCallOrderIndex !== null) {
                         event.preventDefault();
                         setDragOverCallOrderIndex(orderIndex);
                       }
                     }}
                     onDragOver={(event) => {
-                      if (!ordered || draggedCallOrderIndex === null) return;
+                      if (draggedCallOrderIndex === null) return;
                       event.preventDefault();
                       event.dataTransfer.dropEffect = "move";
                     }}
                     onDrop={(event) => {
-                      if (!ordered) return;
                       event.preventDefault();
                       dropCallOrderItem(orderIndex);
                     }}
                     onKeyDown={(event) => {
                       if (event.currentTarget !== event.target) return;
-                      if (ordered && event.key === "ArrowUp") {
+                      if (event.key === "ArrowUp") {
                         event.preventDefault();
                         moveCallOrderItem(orderIndex, -1);
-                      } else if (ordered && event.key === "ArrowDown") {
+                      } else if (event.key === "ArrowDown") {
                         event.preventDefault();
                         moveCallOrderItem(orderIndex, 1);
                       } else if ((event.key === "Enter" || event.key === " ") && preset) {
@@ -675,10 +549,7 @@ export function ModelsSettings({
                     }}
                     className={cn(
                       "group relative flex min-h-[72px] select-none items-center gap-3 px-4 py-3 outline-none transition-[background-color,opacity] duration-150 sm:px-5",
-                      ordered &&
-                        (callOrderBusy
-                          ? "cursor-wait"
-                          : "cursor-grab active:cursor-grabbing"),
+                      callOrderBusy ? "cursor-wait" : "cursor-grab active:cursor-grabbing",
                       "hover:bg-muted/25",
                       isDropTarget &&
                         !dropAfterTarget &&
@@ -686,19 +557,15 @@ export function ModelsSettings({
                       isDropTarget &&
                         dropAfterTarget &&
                         "after:absolute after:inset-x-4 after:bottom-0 after:z-10 after:h-0.5 after:rounded-full after:bg-foreground sm:after:inset-x-5",
-                      ordered && draggedCallOrderIndex === orderIndex && "opacity-35",
+                      draggedCallOrderIndex === orderIndex && "opacity-35",
                       isSelected && "bg-muted/45 hover:bg-muted/45",
                       "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     )}
                   >
-                    {ordered ? (
-                      <GripVertical
-                        className="pointer-events-none h-4 w-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground"
-                        aria-hidden
-                      />
-                    ) : (
-                      <span className="h-4 w-4 shrink-0" aria-hidden />
-                    )}
+                    <GripVertical
+                      className="pointer-events-none h-4 w-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground"
+                      aria-hidden
+                    />
                     <button
                       type="button"
                       aria-pressed={selectedPreset?.name === name}
@@ -708,13 +575,9 @@ export function ModelsSettings({
                       onClick={() => preset && selectPreset(preset, key)}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-control text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {ordered ? (
-                        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-semibold tabular-nums text-muted-foreground">
-                          {orderIndex + 1}
-                        </span>
-                      ) : (
-                        <span className="h-7 w-7 shrink-0" aria-hidden />
-                      )}
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-semibold tabular-nums text-muted-foreground">
+                        {orderIndex + 1}
+                      </span>
                       <ProviderPickerIcon
                         provider={provider}
                         showBrandLogos={showBrandLogos}
@@ -728,10 +591,6 @@ export function ModelsSettings({
                           {orderIndex === 0 ? (
                             <StatusPill tone="success">
                               {tx("settings.models.primary", "Primary")}
-                            </StatusPill>
-                          ) : !ordered ? (
-                            <StatusPill tone="neutral">
-                              {tx("settings.models.disabled", "Disabled")}
                             </StatusPill>
                           ) : null}
                           {presetEffort ? (

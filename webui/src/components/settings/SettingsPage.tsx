@@ -9,10 +9,7 @@ import { ImageGenerationSettings } from "@/components/settings/capabilities/Imag
 import { AdvancedSettings } from "@/components/settings/capabilities/SecuritySettings";
 import { TranscriptionSettings } from "@/components/settings/capabilities/TranscriptionSettings";
 import { WebSettings } from "@/components/settings/capabilities/WebSettings";
-import {
-  ModelPresetDeleteDialog,
-  ModelsSettings,
-} from "@/components/settings/models/ModelsSettings";
+import { ModelsSettings } from "@/components/settings/models/ModelsSettings";
 import { ProviderModelsCatalog } from "@/components/settings/models/ProviderModelsCatalog";
 import {
   ProviderOAuthLoginDialog,
@@ -120,7 +117,6 @@ export function SettingsPage({
     handleAutomationAction,
     handleAutomationEdit,
     handleCliAppAction,
-    handleDeleteModelConfiguration,
     handleImportMcpConfig,
     handleMcpOAuthCancel,
     handleMcpOAuthComplete,
@@ -162,7 +158,6 @@ export function SettingsPage({
     modelPresetCreating,
     modelPresetEditingName,
     modelPresetNameError,
-    modelPresetPendingDelete,
     nanobotFeatureAction,
     nanobotFeatureConfirm,
     nanobotFeatures,
@@ -216,7 +211,6 @@ export function SettingsPage({
     setModelPresetCreating,
     setModelPresetEditingName,
     setModelPresetNameError,
-    setModelPresetPendingDelete,
     setKohakuFeatureConfirm,
     setKohakuFeatures,
     setKohakuFeaturesError,
@@ -305,7 +299,6 @@ export function SettingsPage({
                 setModelPresetNameError(null);
                 modelPresetBeforeCreateRef.current = null;
               }}
-              onDeleteConfiguration={setModelPresetPendingDelete}
             />
             <ProviderModelsCatalog
               token={token}
@@ -601,15 +594,6 @@ export function SettingsPage({
           hostChromeInset={hostChromeInset}
         />
       ) : null}
-
-      <ModelPresetDeleteDialog
-        preset={modelPresetPendingDelete}
-        deleting={saving}
-        onOpenChange={(open) => {
-          if (!open) setModelPresetPendingDelete(null);
-        }}
-        onConfirm={handleDeleteModelConfiguration}
-      />
 
       <ProviderOAuthLoginDialog
         flow={providerOAuthFlow}

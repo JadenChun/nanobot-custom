@@ -22,7 +22,6 @@ import {
   completeProviderOAuth,
   createModelConfiguration,
   createProviderSettings,
-  deleteModelConfiguration,
   deleteProviderSettings,
   loginProviderOAuth,
   logoutProviderOAuth,
@@ -102,7 +101,6 @@ export function useModelSettingsActions({
     modelPresetBeforeCreateRef,
     modelPresetCreating,
     modelPresetEditingName,
-    modelPresetPendingDelete,
     providerForms,
     providerOAuthCompleting,
     providerOAuthFlowRef,
@@ -119,7 +117,6 @@ export function useModelSettingsActions({
     setModelPresetCreating,
     setModelPresetEditingName,
     setModelPresetNameError,
-    setModelPresetPendingDelete,
     setProviderForms,
     setProviderOAuthCompleting,
     setProviderOAuthDialogError,
@@ -381,28 +378,6 @@ export function useModelSettingsActions({
     }
   };
 
-  const handleDeleteModelConfiguration = async () => {
-    if (
-      !modelPresetPendingDelete ||
-      saving ||
-      modelCallOrderSaving ||
-      modelConfigurationSaving
-    ) {
-      return;
-    }
-    setSaving(true);
-    try {
-      const payload = await deleteModelConfiguration(client, modelPresetPendingDelete.name);
-      applyPayload(payload);
-      setModelPresetPendingDelete(null);
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const saveProvider = async (providerName: string) => {
     if (providerSaving) return;
     const provider = settings?.providers.find((item) => item.name === providerName);
@@ -654,7 +629,6 @@ export function useModelSettingsActions({
     changeModelCallOrder,
     completeProviderOAuthResponse,
     createCustomProvider,
-    handleDeleteModelConfiguration,
     handleMigrateModelConfigurations,
     handleToggleProvider,
     pendingProviderModelToggles,

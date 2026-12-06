@@ -89,8 +89,8 @@ async function togglePresetEditor(name = "primary") {
 describe("Settings models", () => {
   installSettingsViewTestHooks();
 
-  it("enables and disables a discovered Local Inference Manager model", async () => {
-    const payload = settingsPayload();
+  it("shows a saved provider preset only while its model is enabled", async () => {
+    const { payload } = settingsPayloadWithBackup();
     payload.providers.push({
       name: "local_manager",
       label: "Local Inference Manager",
@@ -104,11 +104,22 @@ describe("Settings models", () => {
       provider: "local_manager",
       resolved_provider: "local_manager",
       context_window_tokens: 32768,
+      temperature: 0.4,
       active: false,
     };
     const disabled = { ...payload, model_presets: [...payload.model_presets, profile] };
     const enabled = { ...disabled, model_call_order: [...payload.model_call_order, profile.name] };
-    requestMutationMock.mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled);
+    const edited = {
+      ...enabled,
+      model_presets: [...payload.model_presets, { ...profile, temperature: 0.6 }],
+    };
+    const reordered = { ...edited, model_call_order: ["primary", profile.name, "backup"] };
+    requestMutationMock
+      .mockResolvedValueOnce(enabled)
+      .mockResolvedValueOnce(disabled)
+      .mockResolvedValueOnce(enabled)
+      .mockResolvedValueOnce(edited)
+      .mockResolvedValueOnce(reordered);
     let refreshed = false;
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/settings/provider-models?provider=local_manager") {
@@ -123,11 +134,12 @@ describe("Settings models", () => {
       return { ok: false, status: 404, json: async () => ({}) } as Response;
     }));
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "models", initialSettings: disabled });
 
     const catalog = await screen.findByRole("region", { name: "Available models" });
     const toggle = await within(catalog).findByRole("switch", { name: "Enable Profile 32K" });
     expect(toggle).not.toBeChecked();
+    expect(screen.queryByTestId("model-call-order-row-profile-32k")).not.toBeInTheDocument();
     expect(within(catalog).getByText(profile.model)).toBeInTheDocument();
     expect(within(catalog).getByText("32.8K")).toBeInTheDocument();
 
@@ -143,10 +155,13 @@ describe("Settings models", () => {
       contextWindowTokens: 32768,
     }, expect.any(Number));
 
+    await togglePresetEditor(profile.name);
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
+    expect(screen.getByLabelText("Temperature")).toHaveValue(0.4);
+
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
-    const disabledRow = screen.getByTestId("model-call-order-row-profile-32k");
-    expect(disabledRow).toHaveTextContent("Disabled");
+    expect(screen.queryByTestId("model-call-order-row-profile-32k")).not.toBeInTheDocument();
     expect(requestMutationMock).toHaveBeenNthCalledWith(2, "settings.provider_model.toggle", {
       provider: "local_manager",
       model: profile.model,
@@ -154,6 +169,29 @@ describe("Settings models", () => {
       label: "Profile 32K",
       contextWindowTokens: 32768,
     }, expect.any(Number));
+
+    await togglePresetEditor();
+    fireEvent.click(toggle);
+    const restored = await screen.findByTestId("model-call-order-row-profile-32k");
+    expect(toggle).toBeChecked();
+    await togglePresetEditor(profile.name);
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }));
+    const temperature = screen.getByLabelText("Temperature");
+    expect(temperature).toHaveValue(0.4);
+    fireEvent.change(temperature, { target: { value: "0.6" } });
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toBeDisabled());
+    expect(temperature).toHaveValue(0.6);
+
+    fireEvent.keyDown(restored, { key: "ArrowUp" });
+    await waitFor(() => expect(
+      screen.getAllByTestId(/^model-call-order-row-/).map((row) => row.dataset.testid),
+    ).toEqual([
+      "model-call-order-row-primary",
+      "model-call-order-row-profile-32k",
+      "model-call-order-row-backup",
+    ]));
 
     refreshed = true;
     fireEvent.click(within(catalog).getByRole("button", { name: "Refresh" }));
@@ -530,12 +568,6 @@ describe("Settings models", () => {
       "rounded-floating",
     );
     expect(within(editor).getByTestId("reasoning-effort-dropdown")).toBeInTheDocument();
-    const deleteButton = within(editor).getByRole("button", { name: "Delete" });
-    expect(deleteButton).toBeDisabled();
-    expect(deleteButton).toHaveAttribute("aria-describedby", "model-preset-delete-hint");
-    expect(
-      within(editor).getByText("Remove this preset from the call order before deleting it."),
-    ).toBeInTheDocument();
 
     fireEvent.click(trigger);
 
@@ -734,67 +766,6 @@ describe("Settings models", () => {
       "model-call-order-row-primary",
       "model-call-order-row-backup",
     ]);
-  });
-
-  it("shows presets outside the call order and adds them from the preset editor", async () => {
-    const { payload } = settingsPayloadWithBackup();
-    const codexPreset = {
-      ...payload.model_presets[0],
-      name: "codex",
-      label: "Codex",
-      active: false,
-      model: "openai-codex/gpt-5.5",
-      provider: "openai",
-      resolved_provider: "openai",
-    };
-    const payloadWithCodex: SettingsPayload = {
-      ...payload,
-      model_presets: [...payload.model_presets, codexPreset],
-    };
-    const orderedPayload: SettingsPayload = {
-      ...payloadWithCodex,
-      model_call_order: ["primary", "backup", "codex"],
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url === "/api/settings") return jsonResponse(payloadWithCodex);
-      if (url === "/api/settings/cli-apps") {
-        return jsonResponse({ apps: [], installed_count: 0 });
-      }
-      if (url === "/api/settings/mcp-presets") {
-        return jsonResponse({ presets: [], installed_count: 0 });
-      }
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    requestMutationMock.mockResolvedValueOnce(orderedPayload);
-
-    renderSettingsView({ initialSection: "models", initialSettings: payloadWithCodex });
-
-    const codexRow = await screen.findByTestId("model-call-order-row-codex");
-    expect(codexRow).toHaveTextContent("codex");
-    expect(codexRow).not.toHaveTextContent("Codex");
-    expect(codexRow).toHaveTextContent("openai-codex/gpt-5.5");
-    expect(codexRow).toHaveTextContent("Disabled");
-    expect(codexRow).toHaveAttribute("draggable", "false");
-    expect(screen.queryByRole("button", { name: "Add preset" })).not.toBeInTheDocument();
-
-    await togglePresetEditor("codex");
-    fireEvent.click(within(screen.getByTestId("model-preset-editor")).getByRole("button", { name: "Enable preset" }));
-
-    await waitFor(() => {
-      expect(requestMutationMock).toHaveBeenCalledWith(
-        "settings.model_call_order.update",
-        { order: ["primary", "backup", "codex"] },
-        20_000,
-      );
-    });
-    const enabledCodexRow = await screen.findByTestId("model-call-order-row-codex");
-    expect(enabledCodexRow).not.toHaveTextContent("Disabled");
-    expect(enabledCodexRow).not.toHaveTextContent(/Fallback/);
-    expect(enabledCodexRow).toHaveAttribute("draggable", "true");
-    expect(within(screen.getByTestId("model-preset-editor")).getByRole("button", { name: "Disable preset" })).toBeEnabled();
-    expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
   });
 
   it("converts legacy model settings into presets before editing call order", async () => {

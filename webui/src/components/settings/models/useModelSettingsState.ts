@@ -18,8 +18,6 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
   const [modelConfigurationSaving, setModelConfigurationSaving] = useState(false);
   const [modelCallOrderSaving, setModelCallOrderSaving] = useState(false);
   const [modelMigrationSaving, setModelMigrationSaving] = useState(false);
-  const [modelPresetPendingDelete, setModelPresetPendingDelete] =
-    useState<SettingsPayload["model_presets"][number] | null>(null);
   const modelPresetBeforeCreateRef = useRef<string | null>(null);
   const [providerSaving, setProviderSaving] = useState<string | null>(null);
   const [providerOAuthFlow, setProviderOAuthFlow] =
@@ -52,7 +50,6 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
     modelPresetCreating,
     modelPresetEditingName,
     modelPresetNameError,
-    modelPresetPendingDelete,
     providerForms,
     providerOAuthCompleting,
     providerOAuthDialogError,
@@ -71,7 +68,6 @@ export function useModelSettingsState(initialSettings: SettingsPayload | null) {
     setModelPresetCreating,
     setModelPresetEditingName,
     setModelPresetNameError,
-    setModelPresetPendingDelete,
     setProviderForms,
     setProviderOAuthCompleting,
     setProviderOAuthDialogError,
