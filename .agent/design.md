@@ -36,6 +36,13 @@ Stable first-party dependencies must be typed where they are stored or passed. D
 
 Configuration must be declared explicitly in `config/schema.py` Pydantic models. Error handling should raise clear exceptions rather than silently correcting bad input. Provider auto-detection exists, but every resolution path must be traceable from the factory to the concrete provider class.
 
+## `webui/` is the Desktop App and Mobile App UI
+
+Although the frontend lives in `webui/` and runs as a React SPA, actual usage is through the **Desktop App** (embedded webview against the local gateway) and the **Mobile App** (shared assets over private Tailscale through `kohaku/remote/`), not primarily a standalone desktop browser. Design and test UI, HTTP, and WebSocket changes from that perspective:
+- Register any new Mobile-reachable HTTP read route or WebSocket mutation in `kohaku/remote/contracts/operations-v1.json`, `kohaku/remote/edge.py`, and `kohaku/remote/operations.py`.
+- Reconcile live state on Desktop window focus/visibility restore and Mobile app resume/Tailscale reconnect; avoid spamming continuous high-volume streams over WebSocket.
+- Keep headers, pills, and inspector panels touch-friendly and overflow-safe on narrow mobile viewports.
+
 ## Deferred design notes
 
 Decisions that are real but deliberately postponed live beside this file so the
