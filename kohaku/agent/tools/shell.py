@@ -939,6 +939,7 @@ class ExecTool(Tool):
                 prepared,
                 yield_time_ms,
                 max_output_chars,
+                display_command=command,
                 summary=summary,
                 timeout=min(timeout, self._MAX_TIMEOUT) if timeout else self.background_timeout,
                 notify_on_exit=notify_on_exit,
@@ -958,6 +959,7 @@ class ExecTool(Tool):
             return await self._execute_foreground_promotable(
                 prepared,
                 max_output_chars,
+                display_command=command,
                 summary=summary,
                 owner_session_key=owner_session_key,
                 native_admission=native_admission,
@@ -1063,6 +1065,7 @@ class ExecTool(Tool):
         yield_time_ms: int | None,
         max_output_chars: int | None,
         *,
+        display_command: str,
         summary: str | None = None,
         timeout: int | None = None,
         notify_on_exit: bool = False,
@@ -1075,6 +1078,7 @@ class ExecTool(Tool):
                 origin = replace(origin, workspace_scope=scope)
             session_id, poll = await self._session_manager.start(
                 command=prepared.command,
+                display_command=display_command,
                 summary=summary,
                 cwd=prepared.cwd,
                 logical_cwd=prepared.logical_cwd,
@@ -1112,6 +1116,7 @@ class ExecTool(Tool):
         prepared: _PreparedCommand,
         max_output_chars: int | None,
         *,
+        display_command: str,
         summary: str | None = None,
         owner_session_key: str,
         native_admission: NativeProcessReservation | None = None,
@@ -1125,6 +1130,7 @@ class ExecTool(Tool):
             max_len = clamp_session_int(max_output_chars, self._MAX_OUTPUT, 1000, MAX_OUTPUT_CHARS)
             session_id, poll = await self._session_manager.start(
                 command=prepared.command,
+                display_command=display_command,
                 summary=summary,
                 cwd=prepared.cwd,
                 logical_cwd=prepared.logical_cwd,

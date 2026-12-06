@@ -21,6 +21,7 @@ import type { SessionProcess, SessionProcessOutput } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SUMMARY_ACTIVE_LIMIT = 3;
+const LIVE_OUTPUT_POLL_MS = 2_500;
 
 export type SessionProcessControls = Pick<
   ReturnType<typeof useSessionProcesses>,
@@ -86,7 +87,9 @@ function processStatusLabel(process: SessionProcess, t: TFunction): string {
     running: t("thread.sessionInfo.process.running"),
     exited: process.exit_code === 0
       ? t("thread.sessionInfo.process.exited", { code: process.exit_code })
-      : t("thread.sessionInfo.process.failed"),
+      : process.exit_code !== null
+        ? `${t("thread.sessionInfo.process.failed")} (${process.exit_code})`
+        : t("thread.sessionInfo.process.failed"),
     timed_out: t("thread.sessionInfo.process.timedOut"),
     terminated: t("thread.sessionInfo.process.stopped"),
     unknown: t("thread.sessionInfo.process.unknown"),
@@ -166,10 +169,12 @@ export function SessionProcessSummary({
   controls,
   active,
   onOpenAll,
+  onOpenProcess,
 }: {
   controls: SessionProcessControls;
   active: boolean;
   onOpenAll: () => void;
+  onOpenProcess?: (processId: string) => void;
 }) {
   const { t } = useTranslation("common");
   const { processes } = controls;
@@ -205,7 +210,14 @@ export function SessionProcessSummary({
         {headerBadge}
         <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
       </button>
-      {active ? <SessionProcessList controls={controls} summary onOpenAll={onOpenAll} /> : null}
+      {active ? (
+        <SessionProcessList
+          controls={controls}
+          summary
+          onOpenAll={onOpenAll}
+          onOpenProcess={onOpenProcess}
+        />
+      ) : null}
     </div>
   );
 }
@@ -214,10 +226,14 @@ export function SessionProcessList({
   controls,
   summary = false,
   onOpenAll,
+  onOpenProcess,
+  initialExpandedProcessId = null,
 }: {
   controls: SessionProcessControls;
   summary?: boolean;
   onOpenAll?: () => void;
+  onOpenProcess?: (processId: string) => void;
+  initialExpandedProcessId?: string | null;
 }) {
   const { t } = useTranslation("common");
   const visible = usePageVisibility();
@@ -252,7 +268,11 @@ export function SessionProcessList({
                 process={process}
                 controls={controls}
                 now={now}
-                onOpenAll={onOpenAll}
+                onOpen={
+                  onOpenProcess
+                    ? () => onOpenProcess(process.process_id)
+                    : onOpenAll
+                }
               />
             ))}
           </ul>
@@ -279,6 +299,7 @@ export function SessionProcessList({
               process={process}
               controls={controls}
               now={now}
+              selected={initialExpandedProcessId === process.process_id}
             />
           ))}
         </ul>
@@ -291,12 +312,12 @@ function CompactProcessRow({
   process,
   controls,
   now,
-  onOpenAll,
+  onOpen,
 }: {
   process: SessionProcess;
   controls: SessionProcessControls;
   now: number;
-  onOpenAll?: () => void;
+  onOpen?: () => void;
 }) {
   const { t } = useTranslation("common");
   const running = process.state === "running";
@@ -332,11 +353,11 @@ function CompactProcessRow({
   return (
     <li className="min-w-0">
       <div className="flex min-w-0 items-start gap-1 rounded-lg transition-colors hover:bg-muted/50">
-        {onOpenAll ? (
+        {onOpen ? (
           <button
             type="button"
             title={process.command}
-            onClick={onOpenAll}
+            onClick={onOpen}
             className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-1.5 py-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             {content}
@@ -372,14 +393,21 @@ function ProcessRow({
   process,
   controls,
   now,
+  selected = false,
 }: {
   process: SessionProcess;
   controls: SessionProcessControls;
   now: number;
+  selected?: boolean;
 }) {
   const { t } = useTranslation("common");
   const outputId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(selected);
+  const [prevSelected, setPrevSelected] = useState(selected);
+  if (selected !== prevSelected) {
+    setPrevSelected(selected);
+    if (selected) setExpanded(true);
+  }
   const running = process.state === "running";
   const active = isProcessActive(process);
   const failed = isProcessFailed(process);
@@ -465,7 +493,9 @@ function ProcessRow({
         <ProcessOutputTail
           id={outputId}
           processId={process.process_id}
+          command={process.command}
           cwd={process.cwd}
+          state={process.state}
           readOutput={controls.readOutput}
         />
       ) : null}
@@ -476,18 +506,24 @@ function ProcessRow({
 function ProcessOutputTail({
   id,
   processId,
+  command,
   cwd,
+  state,
   readOutput,
 }: {
   id: string;
   processId: string;
+  command: string;
   cwd: string;
+  state: SessionProcess["state"];
   readOutput: SessionProcessControls["readOutput"];
 }) {
   const { t } = useTranslation("common");
+  const visible = usePageVisibility();
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{ revision: number; output: SessionProcessOutput | null }>();
   const pending = result?.revision !== revision;
+  const hasLoadedOutput = result?.output !== undefined && result.output !== null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -496,11 +532,21 @@ function ProcessOutputTail({
         if (!controller.signal.aborted) setResult({ revision, output });
       },
       () => {
-        if (!controller.signal.aborted) setResult({ revision, output: null });
+        if (!controller.signal.aborted) {
+          setResult((current) => ({ revision, output: current?.output ?? null }));
+        }
       },
     );
     return () => controller.abort();
-  }, [processId, readOutput, revision]);
+  }, [processId, readOutput, revision, state]);
+
+  useEffect(() => {
+    if (state !== "running" || !visible) return;
+    const timer = window.setInterval(() => {
+      setRevision((current) => current + 1);
+    }, LIVE_OUTPUT_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [state, visible]);
 
   return (
     <div id={id} className="mt-2 min-w-0 space-y-1.5 rounded-lg border border-border/45 bg-muted/40 p-2">
@@ -514,15 +560,22 @@ function ProcessOutputTail({
           size="sm"
           className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
           disabled={pending}
-          onClick={() => setRevision(revision + 1)}
+          onClick={() => setRevision((current) => current + 1)}
         >
           <RefreshCcw className={cn("size-3", pending && "motion-safe:animate-spin")} aria-hidden />
           {t("thread.sessionInfo.process.refreshOutput")}
         </Button>
       </div>
-      {pending ? (
+      <div
+        dir="ltr"
+        title={command}
+        className="truncate rounded bg-background/55 px-1.5 py-1 font-mono text-[11px] text-muted-foreground"
+      >
+        $ {command}
+      </div>
+      {pending && !hasLoadedOutput ? (
         <p role="status" className="text-xs text-muted-foreground">{t("thread.sessionInfo.process.loadingOutput")}</p>
-      ) : !result?.output ? (
+      ) : !pending && !hasLoadedOutput ? (
         <p role="status" className="text-xs text-destructive">{t("thread.sessionInfo.process.outputFailed")}</p>
       ) : null}
       {result?.output?.truncated ? (

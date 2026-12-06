@@ -28,7 +28,9 @@ class SessionProcesses:
 
     async def list(self, key: str) -> list[ProcessSnapshot]:
         # Read live state first. The journal commits before the manager drops a process.
-        live = {item.process_id: item for item in await self.manager.list_snapshots(key)}
+        live = {item.process_id: item for item in await self.manager.list_settled_snapshots(key)}
+        for item in await self.manager.list_snapshots(key):
+            live[item.process_id] = item
         if self.completions is not None:
             for record in await self.completions.alist_for_session(key):
                 if record.state != "waiting" and record.reason != "returned_to_foreground":

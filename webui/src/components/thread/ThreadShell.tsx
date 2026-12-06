@@ -1214,9 +1214,13 @@ export function ThreadShell({
   const [sessionActivityInspector, setSessionActivityInspector] = useState<{
     parentKey: string;
     view: SessionActivityView;
+    processId?: string;
   } | null>(null);
   const activityInspectorView = sessionActivityInspector?.parentKey === activityParentKey
     ? sessionActivityInspector.view
+    : null;
+  const activityInspectorProcessId = sessionActivityInspector?.parentKey === activityParentKey
+    ? sessionActivityInspector.processId ?? null
     : null;
   const permissionOwnerChatIdRef = useRef(chatId);
   permissionOwnerChatIdRef.current = chatId;
@@ -3624,10 +3628,10 @@ export function ThreadShell({
     setFilePreview({ parentKey: historyKey, path });
   }, [historyKey]);
 
-  const handleOpenSessionActivity = useCallback((view: SessionActivityView) => {
+  const handleOpenSessionActivity = useCallback((view: SessionActivityView, processId?: string) => {
     const parentKey = view === "processes" ? processSessionKey : historyKey;
     if (!parentKey || historyAccessDenied) return;
-    setSessionActivityInspector({ parentKey, view });
+    setSessionActivityInspector({ parentKey, view, processId });
     setSelectedInspector("session");
     setInspectorCollapsed(false);
   }, [historyAccessDenied, historyKey, processSessionKey]);
@@ -4268,6 +4272,7 @@ export function ThreadShell({
       fileChanges={summaryData?.files}
       historyPartial={summaryHistoryPartial}
       onOpenActivity={handleOpenSessionActivity}
+      onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
     />
   ) : null;
 
@@ -4347,6 +4352,7 @@ export function ThreadShell({
           historyPartial={summaryHistoryPartial}
           subagents={sessionSubagents}
           processes={processControls}
+          selectedProcessId={activityInspectorProcessId}
           modal={!inspectorDocked}
           visible={inspectorVisible && inspectorTab === "session"}
           onViewChange={handleOpenSessionActivity}

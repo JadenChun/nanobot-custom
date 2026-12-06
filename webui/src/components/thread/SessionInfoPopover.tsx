@@ -152,6 +152,7 @@ export interface SessionSummaryCardProps {
   fileChanges?: SessionFileChangeSummary;
   historyPartial?: boolean;
   onOpenActivity: (view: SessionActivityView) => void;
+  onOpenProcess?: (processId: string) => void;
 }
 
 export type SessionActivityView = "artifacts" | "changes" | "subagents" | "processes";
@@ -168,6 +169,7 @@ export function SessionSummaryCard({
   fileChanges,
   historyPartial = false,
   onOpenActivity,
+  onOpenProcess,
 }: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
@@ -240,6 +242,7 @@ export function SessionSummaryCard({
             controls={processes}
             active={active}
             onOpenAll={() => onOpenActivity("processes")}
+            onOpenProcess={onOpenProcess}
           />
         ) : null}
         {showAutomations ? (
@@ -307,6 +310,7 @@ export function SessionActivityPanel({
   historyPartial,
   subagents,
   processes,
+  selectedProcessId = null,
   visible,
   modal,
   onViewChange,
@@ -319,6 +323,7 @@ export function SessionActivityPanel({
   historyPartial: boolean;
   subagents: SessionSubagents;
   processes?: SessionProcessControls;
+  selectedProcessId?: string | null;
   visible: boolean;
   modal: boolean;
   onViewChange: (view: SessionActivityView) => void;
@@ -330,6 +335,7 @@ export function SessionActivityPanel({
   const hasArtifacts = !!artifacts?.artifacts.length;
   const hasChanges = !!fileChanges?.files.length;
   const hasSubagents = !!subagents.entries.length;
+  const hasProcesses = !!processes?.processes.length;
   const viewOptions = [
     {
       id: "artifacts",
@@ -338,7 +344,7 @@ export function SessionActivityPanel({
     },
     { id: "changes", label: t("thread.sessionInfo.changes"), available: hasChanges },
     { id: "subagents", label: t("thread.sessionInfo.subagents"), available: hasSubagents },
-    { id: "processes", label: t("thread.sessionInfo.processes"), available: !!processes },
+    { id: "processes", label: t("thread.sessionInfo.processes"), available: hasProcesses },
   ] as const;
   const content = (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
@@ -382,7 +388,7 @@ export function SessionActivityPanel({
         ) : view === "subagents" && hasSubagents ? (
           <SubagentList {...subagents} />
         ) : view === "processes" && processes && visible ? (
-          <SessionProcessList controls={processes} />
+          <SessionProcessList controls={processes} initialExpandedProcessId={selectedProcessId} />
         ) : (
           <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
         )}

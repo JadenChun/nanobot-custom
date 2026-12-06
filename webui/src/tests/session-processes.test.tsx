@@ -337,6 +337,7 @@ describe("session processes", () => {
     expect(panel.getByText("1 failed · 1 completed")).toBeVisible();
     expect(panel.getByText("Monitor benchmark")).toBeVisible();
     expect(panel.getByText("Apply template")).toBeVisible();
+    expect(panel.getByText("Failed (1)")).toBeVisible();
     expect(panel.queryByText("Resumes on exit")).not.toBeInTheDocument();
     expect(panel.queryByText("/home/user/very-long-workspace-path")).not.toBeInTheDocument();
 
@@ -344,9 +345,11 @@ describe("session processes", () => {
     fireEvent.click(within(secondRow).getByRole("button", { name: "Output", expanded: false }));
     expect(await panel.findByText(/benchmark complete/)).toBeVisible();
     expect(panel.getByText("/home/user/very-long-workspace-path")).toBeVisible();
+    expect(panel.getByText("$ npm run build")).toBeVisible();
   });
 
-  it("shows only active processes in the summary card and prioritizes them first in the inspector", async () => {
+  it("shows only active processes in the summary card, prioritizes them first, and auto-expands output when clicked", async () => {
+    let outputText = "server listening on :8765";
     gatewayReads(() => [
       exitedProcess({
         process_id: "proc/finished",
@@ -357,16 +360,19 @@ describe("session processes", () => {
       runningProcess({
         process_id: "proc/7",
         summary: "Long running server",
+        command: "bun run dev --port 8765",
         cwd: "/repo/server",
         started_at_ms: now - 20_000,
+        notify_on_exit: false,
       }),
-    ]);
+    ], () => outputText);
     renderChat(client, 2_000);
     await act(async () => sockets[0].attach());
 
     const card = within(screen.getByTestId("session-summary-card"));
     expect(card.getByRole("button", { name: "Processes (2)" })).toHaveTextContent("1 running");
     expect(card.getByText("Long running server")).toBeVisible();
+    expect(card.queryByText("Resumes on exit")).not.toBeInTheDocument();
     expect(card.queryByText("Older finished job")).not.toBeInTheDocument();
     expect(card.queryByText("/repo/server")).not.toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
@@ -377,5 +383,23 @@ describe("session processes", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Long running server");
     expect(rows[1]).toHaveTextContent("Older finished job");
+    expect(await panel.findByText(/server listening on :8765/)).toBeVisible();
+    expect(panel.getByText("$ bun run dev --port 8765")).toBeVisible();
+    expect(panel.getByText("/repo/server")).toBeVisible();
+
+    // When the process exits while expanded, output refreshes automatically.
+    outputText = "server listening on :8765\nshutting down cleanly";
+    act(() => {
+      sockets[0].process(exitedProcess({
+        process_id: "proc/7",
+        summary: "Long running server",
+        command: "bun run dev --port 8765",
+        cwd: "/repo/server",
+        started_at_ms: now - 20_000,
+        ended_at_ms: now,
+        notify_on_exit: false,
+      }));
+    });
+    expect(await panel.findByText(/shutting down cleanly/)).toBeVisible();
   });
 });

@@ -1025,6 +1025,7 @@ def test_terminate_by_owner_retains_failed_sessions():
         session = SimpleNamespace(
             session_id="failed",
             owner_session_key="cli:a",
+            backgrounded_reported=False,
             kill=AsyncMock(side_effect=OSError("termination failed")),
             request_stop=Mock(), settle=AsyncMock(return_value=True), ended_at_ms=None,
         )
@@ -1049,6 +1050,7 @@ def test_stale_cleanup_retains_session_when_kill_fails():
         session = SimpleNamespace(
             session_id="stale-failed",
             owner_session_key="cli:a",
+            backgrounded_reported=False,
             last_activity_at=time.monotonic() - 10,
             notify_on_exit=False,
             kill=AsyncMock(side_effect=OSError("termination failed")),
@@ -1284,5 +1286,49 @@ async def test_auto_background_on_timeout_promotes_slow_command_and_keeps_fast_i
             assert len(observed) == observed_count
         finally:
             reset_request_context(token)
+    finally:
+        await manager.close_all()
+
+
+@pytest.mark.asyncio
+async def test_settled_non_notified_background_process_stays_inspectable_with_output_and_owner_isolation(tmp_path):
+    from kohaku.webui.session_processes import SessionProcesses
+
+    manager = ExecSessionManager()
+    tool = ExecTool(
+        working_dir=str(tmp_path),
+        timeout=1,
+        session_manager=manager,
+        auto_background_on_timeout=True,
+    )
+    session_tool = ExecSessionTool(manager=manager)
+    session_processes = SessionProcesses(manager)
+    ctx = RequestContext("websocket", "c1", session_key="websocket:c1")
+    try:
+        token = bind_request_context(ctx)
+        try:
+            slow = await tool.execute(
+                command=_python_command("import time; time.sleep(1.2); print('settled-tail-line', flush=True)"),
+                summary="Promoted check",
+            )
+            sid = _session_id(slow)
+            polled = await session_tool.execute(session_id=sid, until_exit=True, timeout_ms=5000)
+            assert "settled-tail-line" in polled
+            assert "Exit code: 0" in polled
+        finally:
+            reset_request_context(token)
+
+        assert await manager.list_snapshots("websocket:c1") == []
+        listed = await session_processes.list("websocket:c1")
+        assert [(row.process_id, row.state, row.exit_code, row.summary) for row in listed] == [
+            (sid, "exited", 0, "Promoted check"),
+        ]
+        output = await session_processes.output("websocket:c1", sid, 16_000)
+        assert output is not None
+        assert "settled-tail-line" in output.output
+        assert output.state == "exited"
+
+        assert await session_processes.list("websocket:other") == []
+        assert await session_processes.output("websocket:other", sid, 16_000) is None
     finally:
         await manager.close_all()

@@ -6,7 +6,7 @@ import asyncio
 import functools
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -50,6 +50,8 @@ MAX_OUTPUT_CHARS = 50_000
 OUTPUT_DRAIN_GRACE_S = 0.1
 DEFAULT_BACKGROUND_TIMEOUT = 4 * 60 * 60
 DEFAULT_PROCESS_OUTPUT_CHARS = 16_000
+MAX_SETTLED_PROCESSES_PER_OWNER = 20
+MAX_SETTLED_PROCESS_OWNERS = 100
 
 ProcessState = Literal["running", "exited", "timed_out", "terminated", "unknown"]
 ContinuationState = Literal["waiting", "ready", "dispatching", "done", "cancelled", "unknown"]
@@ -80,6 +82,13 @@ class ProcessOutputSnapshot:
     output: str
     truncated: bool
     state: ProcessState
+
+
+@dataclass(frozen=True)
+class _SettledProcessRecord:
+    snapshot: ProcessSnapshot
+    output: str
+    truncated: bool
 
 
 class ProcessObserver(Protocol):
@@ -636,6 +645,7 @@ class ExecSessionManager:
         self.background_timeout = background_timeout
         self._observer = observer
         self._sessions: dict[str, _ExecSession] = {}
+        self._settled_history: OrderedDict[str, OrderedDict[str, _SettledProcessRecord]] = OrderedDict()
         self._lock = asyncio.Lock()
         self._closed = False
         self._completion_sink: ExecCompletionSink | None = None
@@ -664,6 +674,7 @@ class ExecSessionManager:
         max_output_chars: int,
         owner_session_key: str | None = None,
         summary: str | None = None,
+        display_command: str | None = None,
         notify_on_exit: bool = False,
         origin: RequestContext | None = None,
         native_admission: NativeProcessReservation | None = None,
@@ -676,6 +687,7 @@ class ExecSessionManager:
     ) -> tuple[str, _SessionPoll]:
         ownership_transferred = False
         effective_logical_cwd = logical_cwd or cwd
+        shown_command = display_command or command
         try:
             async with self._lock:
                 if self._closed:
@@ -696,7 +708,7 @@ class ExecSessionManager:
                     await asyncio.to_thread(
                         sink.started,
                         session_id,
-                        command,
+                        shown_command,
                         effective_logical_cwd,
                         origin,
                         summary=summary,
@@ -723,7 +735,7 @@ class ExecSessionManager:
                 session = _ExecSession(
                     session_id=session_id,
                     process=process,
-                    command=command,
+                    command=shown_command,
                     cwd=effective_logical_cwd,
                     timeout=self.background_timeout if timeout is None else timeout,
                     owner_session_key=owner_session_key,
@@ -884,6 +896,7 @@ class ExecSessionManager:
             if session.notify_on_exit and monitor is not None:
                 await asyncio.shield(monitor)
             async with self._lock:
+                self._record_settled_locked(session)
                 self._sessions.pop(session_id, None)
         return poll
 
@@ -913,12 +926,45 @@ class ExecSessionManager:
                 if session.owner_session_key == owner_session_key
             ]
 
+    def _record_settled_locked(self, session: _ExecSession) -> None:
+        if (
+            not session.backgrounded_reported
+            or session.notify_on_exit
+            or not session.owner_session_key
+        ):
+            return
+        owner = session.owner_session_key
+        bucket = self._settled_history.get(owner)
+        if bucket is None:
+            bucket = OrderedDict[str, _SettledProcessRecord]()
+            self._settled_history[owner] = bucket
+        else:
+            self._settled_history.move_to_end(owner)
+        tail = session.peek_output(DEFAULT_PROCESS_OUTPUT_CHARS)
+        bucket[session.session_id] = _SettledProcessRecord(
+            snapshot=session.snapshot(),
+            output=tail.output,
+            truncated=tail.truncated,
+        )
+        bucket.move_to_end(session.session_id)
+        while len(bucket) > MAX_SETTLED_PROCESSES_PER_OWNER:
+            bucket.popitem(last=False)
+        while len(self._settled_history) > MAX_SETTLED_PROCESS_OWNERS:
+            self._settled_history.popitem(last=False)
+
     async def list_snapshots(self, owner_session_key: str) -> list[ProcessSnapshot]:
         async with self._lock:
             return [
                 session.snapshot() for session in self._sessions.values()
                 if session.owner_session_key == owner_session_key and session.backgrounded_reported
             ]
+
+    async def list_settled_snapshots(self, owner_session_key: str) -> list[ProcessSnapshot]:
+        async with self._lock:
+            bucket = self._settled_history.get(owner_session_key)
+            if not bucket:
+                return []
+            return [entry.snapshot for entry in bucket.values()]
 
     async def peek_output(
         self, owner_session_key: str, session_id: str, *, max_chars: int = DEFAULT_PROCESS_OUTPUT_CHARS,
@@ -927,6 +973,17 @@ class ExecSessionManager:
             session = self._sessions.get(session_id)
             if session is not None and session.owner_session_key == owner_session_key:
                 return session.peek_output(max_chars)
+            bucket = self._settled_history.get(owner_session_key)
+            if bucket is not None:
+                settled = bucket.get(session_id)
+                if settled is not None:
+                    limit = max(0, min(max_chars, MAX_OUTPUT_CHARS))
+                    return ProcessOutputSnapshot(
+                        process_id=session_id,
+                        output=settled.output[-limit:] if limit else "",
+                        truncated=settled.truncated or len(settled.output) > limit,
+                        state=settled.snapshot.state,
+                    )
             return None
 
     async def terminate_owned(
@@ -939,6 +996,7 @@ class ExecSessionManager:
             session.request_stop(reason)
         await self._stop_session(session)
         async with self._lock:
+            self._record_settled_locked(session)
             self._sessions.pop(session_id, None)
         snapshot = session.snapshot()
         if session.notify_on_exit and session.stop_reason is not None:
@@ -961,6 +1019,7 @@ class ExecSessionManager:
             for session in sessions:
                 session.request_stop("runtime_shutdown")
             self._sessions.clear()
+            self._settled_history.clear()
         results: list[None | BaseException] = list(await asyncio.gather(
             *(self._stop_session(session) for session in sessions),
             return_exceptions=True,
@@ -1012,6 +1071,9 @@ class ExecSessionManager:
                 "failed to terminate exec sessions by owner",
                 [result for _, result in failures],
             )
+        async with self._lock:
+            for victim in victims:
+                self._record_settled_locked(victim)
         return len(victims)
 
     async def cancel_pending_continuations(
@@ -1043,6 +1105,7 @@ class ExecSessionManager:
                     session_id,
                 )
                 raise
+            self._record_settled_locked(session)
             self._sessions.pop(session_id, None)
 
     async def _spawn(
