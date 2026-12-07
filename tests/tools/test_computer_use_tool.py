@@ -52,7 +52,7 @@ def test_schema_is_enforceable_and_lists_design_actions(tmp_path: Path) -> None:
     assert unsupported_json_schema_constraint(tool.parameters) is None
     props = tool.parameters["properties"]
     assert props["action"]["enum"] == [
-        "list_windows", "open_app", "acquire", "release", "observe", "act", "wait_for"]
+        "status", "list_windows", "open_app", "acquire", "release", "observe", "act", "wait_for"]
     assert props["delivery"]["enum"] == ["background", "foreground"]
     assert set(props["kind"]["enum"]) == {
         "click", "double_click", "right_click", "type", "key", "hotkey",
@@ -264,3 +264,30 @@ async def test_end_session_and_close_hooks(monkeypatch: pytest.MonkeyPatch, tmp_
 
     await cu.close_computer_use()
     assert cu._shared is None and adapter.closed == 1
+
+
+# -- status / permissions ---------------------------------------------------
+
+async def test_status_reports_permission_owner_and_held_windows(tmp_path: Path) -> None:
+    tool, _, adapter = make(tmp_path)
+    adapter.permission_status["screen_recording"] = False
+    await call(tool, "s1", action="acquire", window_id=TEXTEDIT)
+    payload = text_of(await call(tool, "s1", action="status"))
+    assert payload["accessibility"] is True and payload["screen_recording"] is False
+    assert payload["permission_owner"] == "org.kohaku.desktop"
+    assert payload["held_windows"] == [TEXTEDIT]
+    assert len(payload["hints"]) == 1 and "Screen Recording" in payload["hints"][0]
+    assert "Kohaku" in payload["hints"][0]
+
+
+async def test_observe_without_screen_recording_explains_missing_image(tmp_path: Path) -> None:
+    tool, _, adapter = make(tmp_path)
+    adapter.permission_status["screen_recording"] = False
+    adapter.screenshot_error = "px_capture_unavailable"
+    await call(tool, "s1", action="acquire", window_id=TEXTEDIT)
+    result = await call(tool, "s1", action="observe", window_id=TEXTEDIT)
+    assert isinstance(result, str)  # no image block
+    payload = text_of(result)
+    assert payload["elements"]
+    assert "Screen Recording is not granted to Kohaku" in payload["note"]
+    assert "size budget" not in payload["note"]

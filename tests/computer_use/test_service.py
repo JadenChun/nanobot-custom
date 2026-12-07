@@ -221,8 +221,63 @@ async def test_observe_drops_image_when_never_within_budget(tmp_path: Path) -> N
     service, _, _ = make(tmp_path, adapter)
     await service.acquire("s1", "1:1")
     obs = await service.observe("s1", "1:1")
-    assert obs["image"] is None and "note" in obs
+    assert obs["image"] is None and "size budget" in obs.get("note", "")
     assert obs["elements"]
+
+
+async def test_worker_start_prompts_once_for_missing_macos_grants(tmp_path: Path) -> None:
+    adapter = FakeCuaAdapter([FakeWindow(1, 1, "TextEdit")])
+    adapter.permission_status["screen_recording"] = False
+    service, _, _ = make(tmp_path, adapter)
+    await service.acquire("s1", "1:1")
+    await service.observe("s1", "1:1")
+    # read-only check, then one prompt; later reads never prompt again
+    assert adapter.permission_calls[:2] == [False, True]
+    assert adapter.permission_calls.count(True) == 1
+
+
+async def test_no_prompt_when_grants_present_or_not_macos(tmp_path: Path) -> None:
+    for platform, granted in (("darwin", True), ("linux", False)):
+        adapter = FakeCuaAdapter([FakeWindow(1, 1, "TextEdit")])
+        adapter.permission_status["platform"] = platform
+        adapter.permission_status["screen_recording"] = granted
+        service, _, _ = make(tmp_path, adapter)
+        await service.acquire("s1", "1:1")
+        await service.observe("s1", "1:1")
+        assert True not in adapter.permission_calls
+
+
+async def test_permission_check_failure_never_blocks_the_tool(tmp_path: Path) -> None:
+    adapter = FakeCuaAdapter([FakeWindow(1, 1, "TextEdit")])
+    adapter.permission_error = "internal_error"
+    adapter.screenshot_error = "px_capture_unavailable"
+    service, _, _ = make(tmp_path, adapter)
+    await service.acquire("s1", "1:1")
+    obs = await service.observe("s1", "1:1")
+    assert obs["elements"] and "px_capture_unavailable" in obs.get("note", "")
+
+
+async def test_permission_hint_names_foreign_owner(tmp_path: Path) -> None:
+    adapter = FakeCuaAdapter([FakeWindow(1, 1, "TextEdit")])
+    adapter.permission_status.update(screen_recording=False, owner="com.apple.Terminal")
+    adapter.screenshot_error = "px_capture_unavailable"
+    service, _, _ = make(tmp_path, adapter)
+    await service.acquire("s1", "1:1")
+    note = (await service.observe("s1", "1:1")).get("note", "")
+    assert "not granted to com.apple.Terminal" in note
+    assert "not running under the Kohaku desktop app" in note
+
+
+async def test_cua_permission_error_carries_the_fix(tmp_path: Path) -> None:
+    adapter = FakeCuaAdapter([FakeWindow(1, 1, "TextEdit")])
+    adapter.permission_status["accessibility"] = False
+    service, _, _ = make(tmp_path, adapter)
+    await service.acquire("s1", "1:1")
+    adapter.observe_error = "accessibility_permission_missing"
+    with pytest.raises(ComputerUseError) as info:
+        await service.observe("s1", "1:1")
+    assert info.value.code == "permission_required"
+    assert "Accessibility is not granted to Kohaku" in info.value.message
 
 
 def test_jpeg_size_parser() -> None:

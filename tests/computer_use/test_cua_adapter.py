@@ -18,6 +18,7 @@ from kohaku.computer_use.cua_adapter import (
     build_action_call,
     outcome_from_action,
     outcome_from_tool_result,
+    parse_permissions,
     parse_window_state,
 )
 
@@ -145,3 +146,33 @@ def test_parse_window_state_real_068_elements_shape() -> None:
     assert [e["token"] for e in state["elements"]] == [
         "s00000001:0", "s00000001:1", "s00000001:2", None]
     assert state["elements"][-1]["value"] == "Count A: 0"
+
+
+def test_parse_permissions_real_068_shape() -> None:
+    # check_permissions(prompt=False) from cua 0.68.0 running under Kohaku.app
+    raw = {
+        "accessibility": True, "screen_recording": False, "direct_capture_status": "not_checked",
+        "source": {"attribution": "host", "host_bundle_id": "org.kohaku.desktop",
+                   "responsible_bundle_id": "org.kohaku.desktop",
+                   "responsible_executable": "/Applications/Kohaku.app/Contents/MacOS/kohaku-desktop",
+                   "responsible_pid": 1},
+    }
+    status = parse_permissions(raw, "darwin")
+    assert status == {"platform": "darwin", "accessibility": True, "screen_recording": False,
+                      "owner": "org.kohaku.desktop",
+                      "owner_path": "/Applications/Kohaku.app/Contents/MacOS/kohaku-desktop"}
+
+
+def test_parse_permissions_falls_back_to_executable_and_unknowns() -> None:
+    status = parse_permissions({"source": {"responsible_bundle_id": None,
+                                           "responsible_executable": "/usr/bin/python3"}}, "darwin")
+    assert status["owner"] == "python3"
+    assert status["accessibility"] is None and status["screen_recording"] is None
+
+
+def test_parse_window_state_keeps_screenshot_error_code() -> None:
+    state = parse_window_state({
+        "pid": 1, "window_id": 2, "elements": [],
+        "screenshot_error": {"code": "px_capture_unavailable", "reason": "capture failed"},
+    }, None, None)
+    assert state["image"] is None and state.get("image_error") == "px_capture_unavailable"

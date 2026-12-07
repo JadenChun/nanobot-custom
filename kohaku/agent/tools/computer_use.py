@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from kohaku.agent.tools.context import ToolContext
     from kohaku.config.schema import ComputerUseConfig
 
-_ACTIONS = ("list_windows", "open_app", "acquire", "release", "observe", "act", "wait_for")
+_ACTIONS = ("status", "list_windows", "open_app", "acquire", "release", "observe", "act", "wait_for")
 _KINDS: tuple[ActKind, ...] = (
     "click", "double_click", "right_click", "type", "key", "hotkey",
     "scroll", "drag", "set_value", "menu",
@@ -199,7 +199,9 @@ class ComputerUseTool(Tool):
             "`release` when done. Any new `observe` or `wait_for` makes older refs stale. "
             "`unverifiable` means observe and check; never repeat an action blindly. Use "
             "`delivery:\"foreground\"` only after a real signal (`escalation.target == "
-            "\"foreground\"` or `background_unavailable`). See the computer-use skill."
+            "\"foreground\"` or `background_unavailable`). `status` reports the OS "
+            "permissions and which app they are credited to: use it when a screenshot is "
+            "missing or a call returns `permission_required`. See the computer-use skill."
         )
 
     @property
@@ -269,6 +271,8 @@ class ComputerUseTool(Tool):
         action = args.get("action")
         window = args.get("window_id")
         try:
+            if action == "status":
+                return _dumps(dict(await service.status(session)))
             if action == "list_windows":
                 app = args.get("app")
                 return _dumps({"windows": await service.list_windows(

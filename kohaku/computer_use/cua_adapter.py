@@ -70,6 +70,18 @@ class WindowState(TypedDict):
     image_mime: str | None
     image_width: int | None
     image_height: int | None
+    # Why no image came back (cua's screenshot_error code, or "over_budget").
+    image_error: NotRequired[str]
+
+
+class PermissionStatus(TypedDict):
+    platform: str
+    accessibility: bool | None
+    screen_recording: bool | None
+    # Bundle ID (or executable name) the OS credits the grants to: on macOS this is
+    # the responsible app, which should be org.kohaku.desktop.
+    owner: str | None
+    owner_path: str | None
 
 
 class Escalation(TypedDict):
@@ -126,6 +138,7 @@ class CuaAdapter(Protocol):
         self, session: str, pid: int, window_id: int, *, max_edge: int, jpeg_quality: int,
     ) -> bytes | None: ...
     async def active_window(self) -> tuple[int, int] | None: ...
+    async def check_permissions(self, prompt: bool) -> PermissionStatus: ...
 
 
 def frontmost_window(windows: list[tuple[int, int, int | None, int | None, bool]]) -> tuple[int, int] | None:
@@ -154,6 +167,10 @@ def _opt_str(value: object) -> str | None:
 
 def _opt_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _opt_bool(value: object) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -215,7 +232,7 @@ def parse_window_state(
         elements.append({"token": None, "role": _opt_str(row.get("role")) or "",
                          "label": _opt_str(row.get("label")),
                          "value": _opt_str(row.get("value"))})
-    return {
+    state: WindowState = {
         "pid": _opt_int(structured.get("pid")) or 0,
         "window_id": _opt_int(structured.get("window_id")) or 0,
         "snapshot_id": _opt_str(structured.get("snapshot_id")),
@@ -226,6 +243,26 @@ def parse_window_state(
         "image_mime": image_mime if image is not None else None,
         "image_width": _opt_int(structured.get("screenshot_width")),
         "image_height": _opt_int(structured.get("screenshot_height")),
+    }
+    if image is None:
+        # e.g. {"code": "px_capture_unavailable", ...} when Screen Recording is missing.
+        error = _opt_str(_as_dict(structured.get("screenshot_error")).get("code"))
+        if error:
+            state["image_error"] = error
+    return state
+
+
+def parse_permissions(structured: dict[str, object], platform: str = sys.platform) -> PermissionStatus:
+    """cua's check_permissions result; its source names the app macOS credits."""
+    source = _as_dict(structured.get("source"))
+    path = _opt_str(source.get("responsible_executable"))
+    owner = _opt_str(source.get("responsible_bundle_id")) or (os.path.basename(path) if path else None)
+    return {
+        "platform": platform,
+        "accessibility": _opt_bool(structured.get("accessibility")),
+        "screen_recording": _opt_bool(structured.get("screen_recording")),
+        "owner": owner,
+        "owner_path": path,
     }
 
 
@@ -519,6 +556,14 @@ class CuaDriverAdapter:
             (w.pid, w.window_id, w.layer, w.z_index, w.is_on_screen)
             for w in output.windows if w.pid is not None
         ])
+
+    async def check_permissions(self, prompt: bool) -> PermissionStatus:
+        """Grant status as the OS sees it for this worker. With prompt=True the OS shows
+        its permission dialogs for missing grants (credited to the responsible app)."""
+        result = await self._call("check_permissions", {"prompt": prompt})
+        if result.is_error:
+            raise CuaToolError(result.error_code or "check_permissions_failed", result.text)
+        return parse_permissions(_parse_json_object(result.structured_json))
 
     async def act(self, session: str, request: ActRequest) -> ActionOutcome:
         import cua_driver

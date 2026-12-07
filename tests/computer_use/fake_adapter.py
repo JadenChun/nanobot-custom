@@ -14,6 +14,7 @@ from kohaku.computer_use.cua_adapter import (
     Element,
     Escalation,
     LaunchResult,
+    PermissionStatus,
     WindowInfo,
     WindowState,
 )
@@ -65,6 +66,13 @@ class FakeCuaAdapter:
         self.capture_error: str | None = None
         self.active: tuple[int, int] | None = None  # frontmost window for FocusWatcher
         self.active_calls = 0
+        self.permission_status: PermissionStatus = {
+            "platform": "darwin", "accessibility": True, "screen_recording": True,
+            "owner": "org.kohaku.desktop", "owner_path": None,
+        }
+        self.permission_calls: list[bool] = []  # prompt flag of each check_permissions
+        self.permission_error: str | None = None
+        self.screenshot_error: str | None = None  # observe returns no image, like cua
         self._snap = 0
         # Like cua: a full read replaces *this session's* snapshot of the window and
         # stales its tokens; other sessions' reads leave them alone.
@@ -125,10 +133,22 @@ class FakeCuaAdapter:
         # Pretend JPEG quality drives size: lower quality → fewer padding bytes.
         pad = w.jpeg_pad * jpeg_quality // 85 * max_edge // 1280
         image = fake_jpeg(*w.jpeg_size, pad=pad) if include_image else None
-        return {"pid": pid, "window_id": window_id, "snapshot_id": sid, "app": w.app,
-                "title": w.title, "elements": elements, "image": image,
-                "image_mime": "image/jpeg" if image else None,
-                "image_width": w.cua_size[0], "image_height": w.cua_size[1]}
+        if self.screenshot_error:
+            image = None
+        state: WindowState = {
+            "pid": pid, "window_id": window_id, "snapshot_id": sid, "app": w.app,
+            "title": w.title, "elements": elements, "image": image,
+            "image_mime": "image/jpeg" if image else None,
+            "image_width": w.cua_size[0], "image_height": w.cua_size[1]}
+        if include_image and self.screenshot_error:
+            state["image_error"] = self.screenshot_error
+        return state
+
+    async def check_permissions(self, prompt: bool) -> PermissionStatus:
+        self.permission_calls.append(prompt)
+        if self.permission_error:
+            raise CuaToolError(self.permission_error, "check failed")
+        return self.permission_status.copy()
 
     async def capture_image(
         self, session: str, pid: int, window_id: int, *, max_edge: int, jpeg_quality: int,

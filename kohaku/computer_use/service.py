@@ -16,12 +16,14 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from kohaku.computer_use.cua_adapter import (
+    HOST_BUNDLE_ID,
     ActionOutcome,
     ActKind,
     ActRequest,
     CuaAdapter,
     CuaToolError,
     CuaUnavailableError,
+    PermissionStatus,
     WindowInfo,
     WindowState,
 )
@@ -88,6 +90,51 @@ class Observation(TypedDict):
     image_width: int | None
     image_height: int | None
     note: NotRequired[str]
+
+
+class StatusReport(TypedDict):
+    platform: str | None
+    accessibility: bool | None
+    screen_recording: bool | None
+    permission_owner: str | None
+    held_windows: list[str]
+    hints: list[str]
+
+
+_PERMISSION_LABELS = {
+    "accessibility": ("Accessibility", "Accessibility"),
+    "screen_recording": ("Screen Recording", "Screen & System Audio Recording"),
+}
+
+
+def owner_name(status: PermissionStatus | None) -> str:
+    owner = status["owner"] if status is not None else None
+    if owner == HOST_BUNDLE_ID:
+        return "Kohaku"
+    return owner or "the app that started the Kohaku gateway"
+
+
+def permission_hint(status: PermissionStatus | None, missing: str) -> str:
+    """One-line, user-facing fix for a missing macOS grant."""
+    label, pane = _PERMISSION_LABELS[missing]
+    name = owner_name(status)
+    hint = (
+        f"{label} is not granted to {name}. Tell the user: System Settings > Privacy & "
+        f"Security > {pane}, turn on {name} (if it already looks on, remove it with '-' and "
+        f"add it again), then fully quit and reopen {name}."
+    )
+    if status is not None and status["owner"] and status["owner"] != HOST_BUNDLE_ID:
+        hint += (
+            f" The gateway is not running under the Kohaku desktop app, so macOS credits "
+            f"its permissions to {name}; start Kohaku from the desktop app instead."
+        )
+    return hint
+
+
+def missing_permissions(status: PermissionStatus | None) -> list[str]:
+    if status is None or status["platform"] != "darwin":
+        return []
+    return [name for name in ("accessibility", "screen_recording") if status[name] is False]
 
 
 class ActResult(TypedDict):
@@ -259,6 +306,8 @@ class ComputerUseService:
         self._foreground_ended = float("-inf")
         self._snapshot_seq = 0
         self._live_session = False
+        self._permissions: PermissionStatus | None = None
+        self._prompted = False
         # Sync callbacks (Live View, FocusWatcher). They must not raise or block.
         self.observers: list[Callable[[LeaseEvent], None]] = []
 
@@ -275,6 +324,44 @@ class ComputerUseService:
             except CuaUnavailableError as exc:
                 raise ComputerUseError("unavailable", str(exc)) from exc
             self._started = True
+            await self._request_missing_permissions()
+
+    async def _read_permissions(self, *, prompt: bool) -> PermissionStatus | None:
+        """Diagnostics only: a failing check never blocks the tool."""
+        try:
+            status = await self._adapter.check_permissions(prompt)
+        except (CuaToolError, CuaUnavailableError):
+            return None
+        if not prompt:
+            self._permissions = status
+        return status
+
+    async def _request_missing_permissions(self) -> None:
+        """Once per worker: if a macOS grant is missing, ask the OS to show its dialog.
+        cua never prompts on its own in embedded mode; the dialog is credited to the
+        responsible app (Kohaku.app when the desktop app started the gateway)."""
+        status = await self._read_permissions(prompt=False)
+        if self._prompted or not missing_permissions(status):
+            return
+        self._prompted = True
+        await self._read_permissions(prompt=True)
+
+    async def permissions(self) -> PermissionStatus | None:
+        """Fresh read: grants can change while the gateway runs."""
+        await self._ensure_worker()
+        return await self._read_permissions(prompt=False)
+
+    async def status(self, session: str) -> StatusReport:
+        status = await self.permissions()
+        held = sorted(key for key, lease in self._leases.items() if lease.session == session)
+        return {
+            "platform": status["platform"] if status is not None else None,
+            "accessibility": status["accessibility"] if status is not None else None,
+            "screen_recording": status["screen_recording"] if status is not None else None,
+            "permission_owner": status["owner"] if status is not None else None,
+            "held_windows": held,
+            "hints": [permission_hint(status, name) for name in missing_permissions(status)],
+        }
 
     async def _ensure_session(self, session: str) -> None:
         await self._ensure_worker()
@@ -349,7 +436,13 @@ class ComputerUseService:
         if key is not None and exc.code in _WINDOW_GONE_CODES:
             return self._window_gone(key, exc.code)
         if "permission" in exc.code:
-            return ComputerUseError("permission_required", exc.message or exc.code)
+            missing = "screen_recording" if (
+                "screen" in exc.code or "capture" in exc.code
+            ) else "accessibility"
+            message = exc.message or exc.code
+            if self._permissions is not None and self._permissions["platform"] == "darwin":
+                message = f"{message}. {permission_hint(self._permissions, missing)}"
+            return ComputerUseError("permission_required", message)
         return ComputerUseError(exc.code, exc.message)
 
     # -- leases ------------------------------------------------------------
@@ -547,7 +640,19 @@ class ComputerUseService:
         assert state is not None
         state["image"] = None  # still over budget after the smallest step
         state["image_mime"] = None
+        state["image_error"] = "over_budget"
         return state
+
+    async def _image_note(self, error: str | None) -> str:
+        if error == "over_budget":
+            return "image omitted: over the size budget even at the smallest step; use the elements"
+        status = await self._read_permissions(prompt=False)
+        if status is not None and "screen_recording" in missing_permissions(status):
+            return (
+                "no screenshot: " + permission_hint(status, "screen_recording")
+                + " Element refs still work meanwhile."
+            )
+        return f"no screenshot ({error or 'capture_unavailable'}); act on the elements instead"
 
     def _remember(self, session: str, key: str, state: WindowState) -> Observation:
         """Record a new snapshot: every earlier ref of this window becomes stale."""
@@ -590,7 +695,7 @@ class ComputerUseService:
             state = await self._capture(session, lease, include_image)
             obs = self._remember(session, key, state)
             if include_image and obs["image"] is None:
-                obs["note"] = "image omitted: over the size budget even at the smallest step"
+                obs["note"] = await self._image_note(state.get("image_error"))
             self._audit.write(session=session, window=key, action="observe")
             return obs
         finally:
