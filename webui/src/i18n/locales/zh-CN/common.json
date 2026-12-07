@@ -1571,6 +1571,22 @@
       "linkCopied": "已复制链接",
       "pathCopied": "已复制路径"
     },
+    "computerUse": {
+      "open": "显示电脑操作",
+      "title": "电脑操作",
+      "close": "关闭电脑操作",
+      "empty": "没有正在使用的窗口",
+      "stop": "停止",
+      "stopAll": "全部停止",
+      "enlarge": "放大 {{app}}",
+      "noFrame": "正在等待画面…",
+      "state": {
+        "working": "工作中",
+        "paused": "已暂停",
+        "foreground": "正在使用你的屏幕",
+        "stopped": "已停止"
+      }
+    },
     "promptNavigator": {
       "open": "打开提示词导航",
       "title": "提示词列表",

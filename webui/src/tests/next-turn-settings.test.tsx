@@ -222,6 +222,8 @@ function makeClient() {
       };
     },
     onRunStatus: () => () => {},
+    onComputerUse: () => () => {},
+    subscribeComputerUse: () => () => {},
     onRuntimeModelUpdate: () => () => {},
     onTaskNotification: () => () => {},
     onSettingsUpdated: () => () => {},

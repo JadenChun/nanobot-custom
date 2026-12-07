@@ -1571,6 +1571,22 @@
       "linkCopied": "Tautan disalin",
       "pathCopied": "Jalur disalin"
     },
+    "computerUse": {
+      "open": "Tampilkan penggunaan komputer",
+      "title": "Penggunaan komputer",
+      "close": "Tutup penggunaan komputer",
+      "empty": "Tidak ada jendela yang digunakan",
+      "stop": "Hentikan",
+      "stopAll": "Hentikan semua",
+      "enlarge": "Perbesar {{app}}",
+      "noFrame": "Menunggu gambar…",
+      "state": {
+        "working": "Bekerja",
+        "paused": "Dijeda",
+        "foreground": "Menggunakan layar Anda",
+        "stopped": "Dihentikan"
+      }
+    },
     "promptNavigator": {
       "open": "Buka navigasi instruksi",
       "title": "Instruksi",

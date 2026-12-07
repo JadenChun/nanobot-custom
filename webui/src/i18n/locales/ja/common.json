@@ -1571,6 +1571,22 @@
       "linkCopied": "リンクをコピーしました",
       "pathCopied": "パスをコピーしました"
     },
+    "computerUse": {
+      "open": "コンピューター操作を表示",
+      "title": "コンピューター操作",
+      "close": "コンピューター操作を閉じる",
+      "empty": "使用中のウィンドウはありません",
+      "stop": "停止",
+      "stopAll": "すべて停止",
+      "enlarge": "{{app}} を拡大",
+      "noFrame": "画像を待っています…",
+      "state": {
+        "working": "作業中",
+        "paused": "一時停止",
+        "foreground": "画面を使用中",
+        "stopped": "停止済み"
+      }
+    },
     "promptNavigator": {
       "open": "プロンプトナビゲーターを開く",
       "title": "プロンプト",

@@ -167,6 +167,8 @@ function makeClient() {
         statusHandlers.delete(handler);
       };
     },
+    onComputerUse: () => () => {},
+    subscribeComputerUse: () => () => {},
     onRunStatus: (handler: (chatId: string, startedAt: number | null) => void) => {
       runStatusHandlers.add(handler);
       for (const [chatId, startedAt] of runStartedAtByChatId) handler(chatId, startedAt);

@@ -1962,8 +1962,30 @@ interface InboundTurnMetadata {
   turn_seq?: number;
 }
 
+/** Live View tile state; `released` removes the tile (normal release / window gone). */
+export type ComputerUseTileState = "working" | "paused" | "foreground" | "stopped" | "released";
+
+export interface ComputerUseStateEvent {
+  event: "computer_use_state";
+  window_id: string;
+  session: string;
+  app: string;
+  title: string;
+  state: ComputerUseTileState;
+}
+
+export interface ComputerUseFrameEvent {
+  event: "computer_use_frame";
+  window_id: string;
+  session: string;
+  jpeg_b64: string;
+  ts: number;
+}
+
 export type InboundEvent =
   | { event: "ready"; chat_id: string; client_id: string; harness_capabilities?: HarnessCapabilities }
+  | ComputerUseStateEvent
+  | ComputerUseFrameEvent
   | {
       event: "external_approval";
       chat_id: string;
@@ -2539,6 +2561,10 @@ export type Outbound =
       next_workspace_scope: WorkspaceScopePayload;
     }
   | { type: "transcribe_audio"; request_id: string; data_url: string; duration_ms?: number }
+  | { type: "computer_use_subscribe"; frames: boolean }
+  | { type: "computer_use_unsubscribe"; frames: boolean }
+  | { type: "computer_use_stop"; session: string }
+  | { type: "computer_use_stop_all" }
   | {
       type: "attachment";
       request_id: string;

@@ -272,6 +272,8 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
       return () => sidebarStateUpdateHandlers.delete(handler);
     };
     onSettingsUpdated = () => () => {};
+    onComputerUse = () => () => {};
+    subscribeComputerUse = () => () => {};
     onRunStatus = (handler: (chatId: string, startedAt: number | null) => void) => {
       runStatusHandlers.add(handler);
       return () => runStatusHandlers.delete(handler);

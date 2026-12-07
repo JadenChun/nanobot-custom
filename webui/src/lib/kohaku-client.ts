@@ -2,6 +2,8 @@ import { decodeNotification } from "../../../packages/client-events/notification
 import type {
   ApprovalDecisionPayload,
   ChatHarness,
+  ComputerUseFrameEvent,
+  ComputerUseStateEvent,
   HarnessBinding,
   ConnectionStatus,
   InboundEvent,
@@ -116,6 +118,8 @@ type SessionUpdateHandler = (
   nextTurn?: NextTurnSessionUpdate,
 ) => void;
 type SidebarStateUpdateHandler = (state: SidebarStatePayload) => void;
+/** `null` means the socket reopened: drop tiles, a fresh snapshot follows. */
+type ComputerUseHandler = (event: ComputerUseStateEvent | ComputerUseFrameEvent | null) => void;
 type SettingsUpdatedHandler = () => void;
 type RunStatusHandler = (chatId: string, startedAt: number | null) => void;
 
@@ -352,6 +356,9 @@ export class KohakuClient {
   private runtimeModelHandlers = new Set<RuntimeModelHandler>();
   private sessionUpdateHandlers = new Set<SessionUpdateHandler>();
   private sidebarStateUpdateHandlers = new Set<SidebarStateUpdateHandler>();
+  private computerUseHandlers = new Set<ComputerUseHandler>();
+  /** Live View subscriptions held by this client; re-sent after every reconnect. */
+  private computerUseSubs = { watch: 0, view: 0 };
   private settingsUpdatedHandlers = new Set<SettingsUpdatedHandler>();
   private runStatusHandlers = new Set<RunStatusHandler>();
   private taskNotificationHandlers = new Set<TaskNotificationHandler>();
@@ -2051,6 +2058,41 @@ export class KohakuClient {
     );
   }
 
+  onComputerUse(handler: ComputerUseHandler): Unsubscribe {
+    this.computerUseHandlers.add(handler);
+    return () => {
+      this.computerUseHandlers.delete(handler);
+    };
+  }
+
+  /** Watch computer-use state (`frames: false`, no capture) or also receive tile
+   * frames. Counted locally and on the gateway; the returned function undoes it. */
+  subscribeComputerUse(frames: boolean): Unsubscribe {
+    if (frames) this.computerUseSubs.view += 1;
+    else this.computerUseSubs.watch += 1;
+    if (this.socket?.readyState === WS_OPEN) {
+      this.rawSend({ type: "computer_use_subscribe", frames });
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      if (frames) this.computerUseSubs.view = Math.max(0, this.computerUseSubs.view - 1);
+      else this.computerUseSubs.watch = Math.max(0, this.computerUseSubs.watch - 1);
+      if (this.socket?.readyState === WS_OPEN) {
+        this.rawSend({ type: "computer_use_unsubscribe", frames });
+      }
+    };
+  }
+
+  stopComputerUse(session: string): void {
+    this.queueSend({ type: "computer_use_stop", session });
+  }
+
+  stopAllComputerUse(): void {
+    this.queueSend({ type: "computer_use_stop_all" });
+  }
+
   setSidebarState(
     state: SidebarStatePayload,
     requestId?: string,
@@ -2096,6 +2138,14 @@ export class KohakuClient {
     // Flush anything queued during reconnect.
     const queued = this.sendQueue.splice(0);
     for (const frame of queued) this.rawSend(frame);
+    // The gateway dropped our Live View subscriptions with the old socket.
+    for (const handler of this.computerUseHandlers) handler(null);
+    for (let i = 0; i < this.computerUseSubs.watch; i += 1) {
+      this.rawSend({ type: "computer_use_subscribe", frames: false });
+    }
+    for (let i = 0; i < this.computerUseSubs.view; i += 1) {
+      this.rawSend({ type: "computer_use_subscribe", frames: true });
+    }
   }
 
   private handleMessage(sock: WebSocket, ev: MessageEvent): void {
@@ -2317,6 +2367,11 @@ export class KohakuClient {
           && parsed.event !== "turn_end"
           && (parsed.event !== "goal_status" || parsed.status === "running"),
       );
+    }
+
+    if (parsed.event === "computer_use_state" || parsed.event === "computer_use_frame") {
+      for (const handler of this.computerUseHandlers) handler(parsed);
+      return;
     }
 
     if (parsed.event === "ready") {

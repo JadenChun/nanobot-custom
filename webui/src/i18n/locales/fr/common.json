@@ -1571,6 +1571,22 @@
       "linkCopied": "Lien copié",
       "pathCopied": "Chemin copié"
     },
+    "computerUse": {
+      "open": "Afficher l’utilisation de l’ordinateur",
+      "title": "Utilisation de l’ordinateur",
+      "close": "Fermer l’utilisation de l’ordinateur",
+      "empty": "Aucune fenêtre utilisée",
+      "stop": "Arrêter",
+      "stopAll": "Tout arrêter",
+      "enlarge": "Agrandir {{app}}",
+      "noFrame": "En attente d’une image…",
+      "state": {
+        "working": "En cours",
+        "paused": "En pause",
+        "foreground": "Utilise votre écran",
+        "stopped": "Arrêté"
+      }
+    },
     "promptNavigator": {
       "open": "Ouvrir le navigateur d’instructions",
       "title": "Instructions",

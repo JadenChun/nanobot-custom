@@ -1571,6 +1571,22 @@
       "linkCopied": "Enlace copiado",
       "pathCopied": "Ruta copiada"
     },
+    "computerUse": {
+      "open": "Mostrar uso del ordenador",
+      "title": "Uso del ordenador",
+      "close": "Cerrar uso del ordenador",
+      "empty": "No hay ventanas en uso",
+      "stop": "Detener",
+      "stopAll": "Detener todo",
+      "enlarge": "Ampliar {{app}}",
+      "noFrame": "Esperando una imagen…",
+      "state": {
+        "working": "Trabajando",
+        "paused": "En pausa",
+        "foreground": "Usando tu pantalla",
+        "stopped": "Detenido"
+      }
+    },
     "promptNavigator": {
       "open": "Abrir el navegador de instrucciones",
       "title": "Instrucciones",

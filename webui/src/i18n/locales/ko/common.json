@@ -1571,6 +1571,22 @@
       "linkCopied": "링크 복사됨",
       "pathCopied": "경로 복사됨"
     },
+    "computerUse": {
+      "open": "컴퓨터 사용 보기",
+      "title": "컴퓨터 사용",
+      "close": "컴퓨터 사용 닫기",
+      "empty": "사용 중인 창이 없습니다",
+      "stop": "중지",
+      "stopAll": "모두 중지",
+      "enlarge": "{{app}} 확대",
+      "noFrame": "화면을 기다리는 중…",
+      "state": {
+        "working": "작업 중",
+        "paused": "일시 중지됨",
+        "foreground": "화면 사용 중",
+        "stopped": "중지됨"
+      }
+    },
     "promptNavigator": {
       "open": "프롬프트 탐색기 열기",
       "title": "프롬프트",

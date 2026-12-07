@@ -1571,6 +1571,22 @@
       "linkCopied": "Đã sao chép liên kết",
       "pathCopied": "Đã sao chép đường dẫn"
     },
+    "computerUse": {
+      "open": "Hiện sử dụng máy tính",
+      "title": "Sử dụng máy tính",
+      "close": "Đóng sử dụng máy tính",
+      "empty": "Không có cửa sổ nào đang dùng",
+      "stop": "Dừng",
+      "stopAll": "Dừng tất cả",
+      "enlarge": "Phóng to {{app}}",
+      "noFrame": "Đang chờ hình ảnh…",
+      "state": {
+        "working": "Đang làm việc",
+        "paused": "Đã tạm dừng",
+        "foreground": "Đang dùng màn hình của bạn",
+        "stopped": "Đã dừng"
+      }
+    },
     "promptNavigator": {
       "open": "Mở trình điều hướng lời nhắc",
       "title": "Lời nhắc",

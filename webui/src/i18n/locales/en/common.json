@@ -1572,6 +1572,22 @@
       "linkCopied": "Link copied",
       "pathCopied": "Path copied"
     },
+    "computerUse": {
+      "open": "Show computer use",
+      "title": "Computer use",
+      "close": "Close computer use",
+      "empty": "No windows in use",
+      "stop": "Stop",
+      "stopAll": "Stop all",
+      "enlarge": "Enlarge {{app}}",
+      "noFrame": "Waiting for a frame…",
+      "state": {
+        "working": "Working",
+        "paused": "Paused",
+        "foreground": "Using your screen",
+        "stopped": "Stopped"
+      }
+    },
     "promptNavigator": {
       "open": "Open prompt navigator",
       "title": "Prompts",
