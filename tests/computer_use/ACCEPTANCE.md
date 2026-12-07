@@ -38,3 +38,18 @@ process chain; `test_protected_target_refused` skips when no Kohaku window is li
 - [ ] An XWayland app accepts pixel clicks.
 - [ ] Raw input to a native Wayland app returns `background_unavailable` cleanly.
 - [ ] Live View and Stop as on macOS.
+## macOS permission troubleshooting
+
+If macOS keeps asking for Screen Recording after you granted it:
+
+1. Check the log for a stale grant:
+   `log show --last 10m --predicate 'process == "tccd"' | grep "Failed to match existing code requirement"`.
+   A hit for `org.kohaku.desktop` means the stored grant was recorded against a different build
+   (typically an ad-hoc-signed copy), so toggling the switch cannot fix it.
+2. List every copy of the app that LaunchServices knows under the bundle id, and check each one with
+   `codesign -dr - <app>`. Only copies whose designated requirement names the Apple Development
+   certificate are fine; an ad-hoc copy (`designated => cdhash H"..."`) must go. Unregister it with
+   `lsregister -u <path>` (this removes the registration, not the files).
+3. Clear the bad row: `tccutil reset ScreenCapture org.kohaku.desktop`.
+4. Quit Kohaku, reopen `~/Applications/Kohaku.app`, let the app ask itself (call `computer_use`
+   `status`), then allow it in System Settings and relaunch once more.
