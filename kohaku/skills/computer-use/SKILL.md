@@ -63,9 +63,18 @@ uses element refs, and reports results honestly.
 | `stale_ref` | `observe` again. |
 | `stopped` | The user pressed Stop. End the task and say so. Don't restart on your own. |
 | `protected_target` | Kohaku itself or an OS password/permission dialog. Stop and tell the user. |
-| `permission_required` | An OS permission is missing. Tell the user which app needs it. |
+| `permission_required` | An OS permission is missing. The message names the app and the fix; pass it to the user. |
 | `unavailable` | Extra not installed or worker failed. Tell the user (`pip install 'kohaku[computer-use]'`). |
 | `window_id_not_found` | The window closed. Its lease is gone. `list_windows` again. |
+
+## Permissions and missing screenshots
+
+- `status` returns `accessibility`, `screen_recording`, `permission_owner` (the app the OS
+  credits) and `hints`. Call it when `observe` comes back without an image or a call returns
+  `permission_required`.
+- No screenshot but elements present: the `note` says why. Keep working with element refs and
+  tell the user the fix from the note once. Don't loop on `observe` waiting for the image.
+- Granting a permission only takes effect after the user fully quits and reopens Kohaku.
 
 ## Platform notes
 
