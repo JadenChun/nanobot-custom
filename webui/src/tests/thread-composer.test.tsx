@@ -998,7 +998,6 @@ describe("ThreadComposer", () => {
     const efforts = within(picker).getByTestId("reasoning-effort-pills");
     const buttons = within(efforts).getAllByRole("button");
     expect(buttons.map((button) => button.textContent)).toEqual([
-      "Default",
       "Low",
       "Medium",
       "High",
@@ -1009,8 +1008,8 @@ describe("ThreadComposer", () => {
       "true",
     );
 
-    fireEvent.click(within(efforts).getByRole("button", { name: "Medium" }));
-    expect(onChange).toHaveBeenCalledWith("medium");
+    fireEvent.click(within(efforts).getByRole("button", { name: "Low" }));
+    expect(onChange).toHaveBeenCalledWith("low");
   });
 
   it("lets users change reasoning effort via the slider click, drag, or keyboard", () => {
@@ -1019,16 +1018,16 @@ describe("ThreadComposer", () => {
     fireEvent.click(screen.getByRole("button", { name: "DeepSeek V4.1 Flash" }));
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
     const slider = within(picker).getByRole("slider", { name: "Reasoning effort" });
-    expect(slider).toHaveValue("1");
+    expect(slider).toHaveValue("0");
 
     // Keyboard / non-pointer change commits immediately.
-    fireEvent.change(slider, { target: { value: "3" } });
+    fireEvent.change(slider, { target: { value: "2" } });
     expect(onChange).toHaveBeenCalledWith("high");
 
     // Pointer drag previews without committing until pointerUp.
     onChange.mockClear();
     fireEvent.pointerDown(slider, { button: 0, pointerId: 1 });
-    fireEvent.change(slider, { target: { value: "4" } });
+    fireEvent.change(slider, { target: { value: "3" } });
     expect(onChange).not.toHaveBeenCalled();
     expect(slider).toHaveAttribute("aria-valuetext", "Extra high");
     fireEvent.pointerUp(slider, { pointerId: 1 });
@@ -1047,7 +1046,7 @@ describe("ThreadComposer", () => {
       y: 0,
       toJSON: () => ({}),
     });
-    fireEvent.pointerDown(slider, { button: 0, pointerId: 2, pointerType: "mouse", clientX: 50 });
+    fireEvent.pointerDown(slider, { button: 0, pointerId: 2, pointerType: "mouse", clientX: 0 });
     expect(slider).toHaveAttribute("aria-valuetext", "Low");
     fireEvent.pointerMove(slider, { pointerId: 2, pointerType: "mouse", clientX: 150 });
     expect(onChange).not.toHaveBeenCalled();
@@ -1064,27 +1063,32 @@ describe("ThreadComposer", () => {
     expect(screen.getByTestId("composer-model-effort-tag")).toHaveTextContent("High");
   });
 
-  it("places the slider on the advertised model default among the native stops", () => {
-    const { badge } = renderReasoningComposer(null, ["off", "low", "high", "xhigh"], undefined,
-      { model: "low", preset: null });
+  it.each([
+    { override: "high", preset: "low", selected: "High" },
+    { override: null, preset: "low", selected: "Low" },
+    { override: null, preset: null, selected: "Medium" },
+  ])("selects $selected from the chat, preset, or model effort", ({ override, preset, selected }) => {
+    const { badge } = renderReasoningComposer(override, ["low", "medium", "high"], undefined,
+      { model: "medium", preset });
     fireEvent.click(badge);
     const efforts = screen.getByTestId("reasoning-effort-pills");
     expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Off", "Low", "High", "Extra high",
+      "Low", "Medium", "High",
     ]);
-    const slider = within(efforts).getByRole("slider");
-    expect(slider).toHaveValue("1");
-    expect(slider).toHaveAttribute("aria-valuetext", "Low");
+    expect(within(efforts).getByRole("slider", { name: "Reasoning effort" }))
+      .toHaveAttribute("aria-valuetext", selected);
+    expect(within(efforts).getByRole("button", { name: selected, pressed: true })).toBeInTheDocument();
   });
 
-  it("selects Off and restores the preset default at its named stop", () => {
-    const levels = ["off", "low", "high", "xhigh"];
-    const defaults = { model: "low", preset: "high" };
+  it("selects Off and restores the configured preset effort without a model default", () => {
+    const levels = ["off", "low", "medium", "high"];
+    const defaults = { preset: "low" };
     const { badge, onChange } = renderReasoningComposer(null, levels, undefined, defaults);
     fireEvent.click(badge);
     const slider = screen.getByRole("slider", { name: "Reasoning effort" });
-    expect(slider).toHaveAttribute("aria-valuetext", "High");
-    fireEvent.change(slider, { target: { value: "0" } });
+    expect(slider).toHaveAttribute("aria-valuetext", "Low");
+    const off = screen.getByRole("button", { name: "Off" });
+    fireEvent.click(off);
     expect(onChange).toHaveBeenCalledWith("off");
 
     cleanup();
@@ -1092,19 +1096,21 @@ describe("ThreadComposer", () => {
     fireEvent.click(reopened.badge);
     const efforts = screen.getByTestId("reasoning-effort-pills");
     expect(within(efforts).getByRole("slider")).toHaveAttribute("aria-valuetext", "Off");
-    fireEvent.click(within(efforts).getByRole("button", { name: "High" }));
+    expect(within(efforts).getByRole("button", { name: "Off", pressed: true })).toBeInTheDocument();
+    fireEvent.click(within(efforts).getByRole("button", { name: "Low" }));
     expect(reopened.onChange).toHaveBeenCalledWith(null);
   });
 
-  it.each([null, "medium"])("keeps Default if the model reports no supported default (%s)", (model) => {
-    const { badge } = renderReasoningComposer(null, ["off", "low", "high", "xhigh"], undefined,
+  it.each([null, "xhigh"])("shows no selected effort with an unknown model default (%s)", (model) => {
+    const { badge } = renderReasoningComposer(null, ["low", "medium", "high"], undefined,
       { model, preset: null });
     fireEvent.click(badge);
     const efforts = screen.getByTestId("reasoning-effort-pills");
     expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Default", "Off", "Low", "High", "Extra high",
+      "Low", "Medium", "High",
     ]);
-    expect(within(efforts).getByRole("slider")).toHaveValue("0");
+    expect(within(efforts).getByRole("slider")).toHaveAttribute("aria-valuetext", "Reasoning level unknown");
+    expect(within(efforts).queryByRole("button", { pressed: true })).not.toBeInTheDocument();
   });
 
   it("collapses extra presets behind a searchable more-models view", () => {

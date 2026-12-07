@@ -599,36 +599,31 @@ interface ReasoningEffortPillsProps {
   labelFor: (effort: string) => string;
 }
 
-/**
- * Show each named effort. Use the inherited effort as the reset stop when
- * the model reports a default.
- */
 function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) {
   const { t } = useTranslation();
   const sliderId = useId();
   const [preview, setPreview] = useState<number | null>(null);
   const previewRef = useRef<number | null>(null);
   const pointer = useRef<number | null>(null);
+  const efforts = control.options;
   const modelDefault = control.modelDefaultValue;
-  const presetDefault = control.defaultValue && control.options.includes(control.defaultValue)
+  const presetDefault = control.defaultValue && efforts.includes(control.defaultValue)
     ? control.defaultValue : null;
-  const namedDefault = modelDefault && control.options.includes(modelDefault) ? presetDefault ?? modelDefault : null;
-  const override = control.value && control.options.includes(control.value) ? control.value : null;
-  const efforts: (string | null)[] = namedDefault ? control.options : [null, ...control.options];
-  const committed = efforts.indexOf(override ?? namedDefault);
+  const inheritedEffort = presetDefault ?? (modelDefault && efforts.includes(modelDefault) ? modelDefault : null);
+  const override = control.value && efforts.includes(control.value) ? control.value : null;
+  const currentEffort = override ?? inheritedEffort;
+  const committed = currentEffort === null ? -1 : efforts.indexOf(currentEffort);
   const selected = preview ?? committed;
   const last = efforts.length - 1;
   const selectedEffort = efforts[selected];
   const valueText = selectedEffort
     ? labelFor(selectedEffort)
-    : control.defaultValue
-      ? `${t("thread.composer.presetReasoningDefault", { defaultValue: "Preset default" })} (${labelFor(control.defaultValue)})`
-      : t("thread.composer.presetReasoningDefault", { defaultValue: "Preset default" });
+    : t("thread.composer.reasoningLevelUnknown", { defaultValue: "Reasoning level unknown" });
 
   const commit = (index: number) => {
     if (index < 0 || index > last) return;
     const effort = efforts[index];
-    const next = effort === namedDefault ? null : effort;
+    const next = effort === inheritedEffort ? null : effort;
     if (next !== override) control.onChange(next);
   };
   const setPreviewIndex = (index: number) => {
@@ -676,7 +671,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
           min={0}
           max={last}
           step={1}
-          value={selected}
+          value={Math.max(0, selected)}
           aria-valuetext={valueText}
           onChange={(event) => {
             const index = event.target.valueAsNumber;
@@ -705,7 +700,10 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
           onPointerUp={(event) => endPreview(event, true)}
           onPointerCancel={(event) => endPreview(event, false)}
           onLostPointerCapture={(event) => endPreview(event, false)}
-          className="block h-5 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50"
+          className={cn(
+            "block h-5 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50",
+            selected === -1 && "[&::-webkit-slider-thumb]:invisible [&::-moz-range-thumb]:invisible",
+          )}
         />
         <div
           aria-hidden="true"
@@ -713,7 +711,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
         >
           {efforts.map((effort, index) => (
             <span
-              key={effort ?? "default"}
+              key={effort}
               className={cn(
                 "h-1 w-1 rounded-full transition-colors",
                 index === selected
@@ -731,7 +729,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
           const active = index === selected;
           return (
             <button
-              key={effort ?? "default"}
+              key={effort}
               type="button"
               aria-pressed={index === committed}
               onClick={() => commit(index)}
@@ -744,7 +742,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
                   : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
               )}
             >
-              {effort ? labelFor(effort) : t("settings.values.default", { defaultValue: "Default" })}
+              {labelFor(effort)}
             </button>
           );
         })}

@@ -1353,6 +1353,7 @@
       "configureModel": "Configure model",
       "chooseAI": "Choose your AI",
       "switchModel": "Switch model for this chat",
+      "reasoningLevelUnknown": "Reasoning level unknown",
       "back": "Back",
       "backToQuickModels": "Back to quick models",
       "searchModels": "Search models",
