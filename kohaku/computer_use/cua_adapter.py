@@ -53,7 +53,7 @@ class WindowInfo(TypedDict):
 
 
 class Element(TypedDict):
-    token: str
+    token: str | None  # None: read-only row (cua `observations`, e.g. static text)
     role: str
     label: str | None
     value: str | None
@@ -196,23 +196,31 @@ def parse_window_state(
     structured: dict[str, object], image: bytes | None, image_mime: str | None
 ) -> WindowState:
     elements: list[Element] = []
+    title = _opt_str(structured.get("window_title"))
     for item in _as_list(structured.get("elements")):
         row = _as_dict(item)
         token = _opt_str(row.get("element_token"))
         if not token:
             continue  # rows without a token can't be acted on
-        elements.append({
-            "token": token,
-            "role": _opt_str(row.get("role")) or "",
-            "label": _opt_str(row.get("label")),
-            "value": _opt_str(row.get("value")),
-        })
+        role = _opt_str(row.get("role")) or ""
+        label = _opt_str(row.get("label"))
+        if title is None and role == "AXWindow":
+            title = _opt_str(row.get("title")) or label
+        elements.append({"token": token, "role": role, "label": label,
+                         "value": _opt_str(row.get("value"))})
+    # tree_format "elements" puts display-only rows (static text) in `observations`:
+    # readable by the model, not actionable.
+    for item in _as_list(structured.get("observations")):
+        row = _as_dict(item)
+        elements.append({"token": None, "role": _opt_str(row.get("role")) or "",
+                         "label": _opt_str(row.get("label")),
+                         "value": _opt_str(row.get("value"))})
     return {
         "pid": _opt_int(structured.get("pid")) or 0,
         "window_id": _opt_int(structured.get("window_id")) or 0,
         "snapshot_id": _opt_str(structured.get("snapshot_id")),
         "app": _opt_str(structured.get("app_name")),
-        "title": _opt_str(structured.get("window_title")),
+        "title": title,
         "elements": elements,
         "image": image,
         "image_mime": image_mime if image is not None else None,
@@ -458,6 +466,8 @@ class CuaDriverAdapter:
         args: dict[str, object] = {
             "session": session, "pid": pid, "window_id": window_id,
             "include_screenshot": include_image,
+            # 0.68.0 defaults to a markdown tree; we need structured rows with tokens.
+            "tree_format": "elements",
         }
         if include_image:
             args.update({"max_image_dimension": max_edge, "screenshot_format": "jpeg",

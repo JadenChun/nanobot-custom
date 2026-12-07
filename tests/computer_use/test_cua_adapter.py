@@ -123,3 +123,25 @@ def test_wayland_env_only_on_linux_wayland(monkeypatch: pytest.MonkeyPatch) -> N
     assert cua_adapter.worker_environment() == {"CUA_DRIVER_RS_ENABLE_WAYLAND": "1"}
     monkeypatch.setattr(cua_adapter.sys, "platform", "darwin")
     assert cua_adapter.worker_environment() == {}
+
+
+def test_parse_window_state_real_068_elements_shape() -> None:
+    # Trimmed from a live cua 0.68.0 get_window_state(tree_format="elements") response.
+    structured = {
+        "app_name": "KohakuCUFixture", "pid": 52907, "window_id": 11908,
+        "snapshot_id": "s00000001", "tree_format": "elements",
+        "elements": [
+            {"element_token": "s00000001:0", "role": "AXWindow", "label": "Kohaku Fixture A",
+             "title": "Kohaku Fixture A"},
+            {"element_token": "s00000001:1", "role": "AXTextField", "label": "Input A"},
+            {"element_token": "s00000001:2", "role": "AXButton", "label": "Increment A"},
+        ],
+        "observations": [
+            {"role": "AXStaticText", "label": "Count A: 0", "value": "Count A: 0"},
+        ],
+    }
+    state = parse_window_state(structured, None, None)
+    assert state["title"] == "Kohaku Fixture A"
+    assert [e["token"] for e in state["elements"]] == [
+        "s00000001:0", "s00000001:1", "s00000001:2", None]
+    assert state["elements"][-1]["value"] == "Count A: 0"

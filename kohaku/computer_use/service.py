@@ -71,7 +71,7 @@ class WindowEntry(TypedDict):
 
 
 class ElementRef(TypedDict):
-    ref: str
+    ref: str | None  # None: read-only row (static text); can't be acted on
     role: str
     label: str | None
     value: str | None
@@ -557,12 +557,16 @@ class ComputerUseService:
         snap = RefSnapshot(snapshot=snapshot)
         elements: list[ElementRef] = []
         for el in state["elements"]:
-            counter += 1
-            ref = f"@e{counter}"
-            snap.refs[ref] = el["token"]
+            token = el["token"]
+            ref: str | None = None
+            if token is not None:
+                counter += 1
+                ref = f"@e{counter}"
+                snap.refs[ref] = token
             item: ElementRef = {"ref": ref, "role": el["role"], "label": el["label"],
                                 "value": el["value"]}
-            snap.elements[ref] = item
+            if ref is not None:
+                snap.elements[ref] = item
             elements.append(item)
         self._ref_counter[(session, key)] = counter
         width, height = state["image_width"], state["image_height"]
