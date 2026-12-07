@@ -1581,6 +1581,13 @@
       "stopAll": "Hentikan semua",
       "enlarge": "Perbesar {{app}}",
       "noFrame": "Menunggu gambar…",
+      "move": "Pindahkan pratinjau ke sudut berikutnya",
+      "grow": "Perbesar pratinjau",
+      "shrink": "Perkecil pratinjau",
+      "collapse": "Minimalkan pratinjau",
+      "restore": "Pulihkan pratinjau",
+      "hide": "Sembunyikan pratinjau",
+      "switchTo": "Tampilkan {{app}}",
       "state": {
         "working": "Bekerja",
         "paused": "Dijeda",

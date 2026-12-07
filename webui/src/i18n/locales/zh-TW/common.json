@@ -1581,6 +1581,13 @@
       "stopAll": "全部停止",
       "enlarge": "放大 {{app}}",
       "noFrame": "正在等待畫面…",
+      "move": "將預覽移到下一個角落",
+      "grow": "放大預覽",
+      "shrink": "縮小預覽",
+      "collapse": "最小化預覽",
+      "restore": "還原預覽",
+      "hide": "隱藏預覽",
+      "switchTo": "顯示 {{app}}",
       "state": {
         "working": "工作中",
         "paused": "已暫停",

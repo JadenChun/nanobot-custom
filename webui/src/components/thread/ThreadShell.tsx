@@ -21,7 +21,11 @@ import {
   type FolderAccessResolveIntent,
 } from "@/components/thread/FolderAccessRequestCard";
 import { SessionHandleLabel } from "@/components/SessionHandleLabel";
-import { ComputerUseLiveView } from "@/components/thread/ComputerUseLiveView";
+import {
+  ComputerUseHeaderButton,
+  ComputerUsePip,
+  ComputerUseProvider,
+} from "@/components/thread/ComputerUseLiveView";
 import { GeneratedAssetsPanel } from "@/components/thread/GeneratedAssetsSheet";
 import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
@@ -4463,7 +4467,7 @@ export function ThreadShell({
       hideSidebarToggle={hideSidebarToggle}
       hideThemeButton={hideThemeButton}
       hideTitle={hideHeaderTitle}
-      actions={<>{headerActions}<ComputerUseLiveView /></>}
+      actions={<>{headerActions}<ComputerUseHeaderButton /></>}
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}
@@ -4479,6 +4483,7 @@ export function ThreadShell({
   ) : null;
 
   return (
+    <ComputerUseProvider sessionKey={historyKey ?? processSessionKey}>
     <section ref={shellRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
         ref={chatPaneRef}
@@ -4561,6 +4566,15 @@ export function ThreadShell({
               onQuoteSelection={session ? handleQuoteSelection : undefined}
             />
           </FilePreviewAvailabilityProvider>
+          {composerActive ? (
+            <ComputerUsePip
+              rightInset={
+                sessionSummaryCard && sessionSummaryOpen
+                  ? (sessionSummaryInGutterLayout ? sessionSummaryGutterWidth : 312)
+                  : 0
+              }
+            />
+          ) : null}
           {sessionSummaryCard ? (
             sessionSummaryInGutterLayout ? (
               <div
@@ -4624,5 +4638,6 @@ export function ThreadShell({
         }}
       />
     </section>
+    </ComputerUseProvider>
   );
 }

@@ -1581,6 +1581,13 @@
       "stopAll": "Dừng tất cả",
       "enlarge": "Phóng to {{app}}",
       "noFrame": "Đang chờ hình ảnh…",
+      "move": "Chuyển bản xem trước sang góc tiếp theo",
+      "grow": "Phóng to bản xem trước",
+      "shrink": "Thu nhỏ bản xem trước",
+      "collapse": "Thu gọn bản xem trước",
+      "restore": "Khôi phục bản xem trước",
+      "hide": "Ẩn bản xem trước",
+      "switchTo": "Hiện {{app}}",
       "state": {
         "working": "Đang làm việc",
         "paused": "Đã tạm dừng",

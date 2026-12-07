@@ -1581,6 +1581,13 @@
       "stopAll": "Detener todo",
       "enlarge": "Ampliar {{app}}",
       "noFrame": "Esperando una imagen…",
+      "move": "Mover la vista previa a la siguiente esquina",
+      "grow": "Ampliar vista previa",
+      "shrink": "Reducir vista previa",
+      "collapse": "Minimizar vista previa",
+      "restore": "Restaurar vista previa",
+      "hide": "Ocultar vista previa",
+      "switchTo": "Mostrar {{app}}",
       "state": {
         "working": "Trabajando",
         "paused": "En pausa",

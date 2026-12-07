@@ -1581,6 +1581,13 @@
       "stopAll": "すべて停止",
       "enlarge": "{{app}} を拡大",
       "noFrame": "画像を待っています…",
+      "move": "プレビューを次の隅へ移動",
+      "grow": "プレビューを拡大",
+      "shrink": "プレビューを縮小",
+      "collapse": "プレビューを最小化",
+      "restore": "プレビューを元に戻す",
+      "hide": "プレビューを非表示",
+      "switchTo": "{{app}} を表示",
       "state": {
         "working": "作業中",
         "paused": "一時停止",

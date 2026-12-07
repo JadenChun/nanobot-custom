@@ -1581,6 +1581,13 @@
       "stopAll": "모두 중지",
       "enlarge": "{{app}} 확대",
       "noFrame": "화면을 기다리는 중…",
+      "move": "미리보기를 다음 모서리로 이동",
+      "grow": "미리보기 확대",
+      "shrink": "미리보기 축소",
+      "collapse": "미리보기 최소화",
+      "restore": "미리보기 복원",
+      "hide": "미리보기 숨기기",
+      "switchTo": "{{app}} 표시",
       "state": {
         "working": "작업 중",
         "paused": "일시 중지됨",

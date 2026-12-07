@@ -1581,6 +1581,13 @@
       "stopAll": "Tout arrêter",
       "enlarge": "Agrandir {{app}}",
       "noFrame": "En attente d’une image…",
+      "move": "Déplacer l'aperçu vers le coin suivant",
+      "grow": "Agrandir l'aperçu",
+      "shrink": "Réduire l'aperçu",
+      "collapse": "Minimiser l'aperçu",
+      "restore": "Restaurer l'aperçu",
+      "hide": "Masquer l'aperçu",
+      "switchTo": "Afficher {{app}}",
       "state": {
         "working": "En cours",
         "paused": "En pause",

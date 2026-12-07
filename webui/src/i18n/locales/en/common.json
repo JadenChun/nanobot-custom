@@ -1582,6 +1582,13 @@
       "stopAll": "Stop all",
       "enlarge": "Enlarge {{app}}",
       "noFrame": "Waiting for a frame…",
+      "move": "Move preview to next corner",
+      "grow": "Enlarge preview",
+      "shrink": "Shrink preview",
+      "collapse": "Minimize preview",
+      "restore": "Restore preview",
+      "hide": "Hide preview",
+      "switchTo": "Show {{app}}",
       "state": {
         "working": "Working",
         "paused": "Paused",
