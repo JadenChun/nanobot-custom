@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
@@ -141,6 +142,23 @@ def reasoning_effort_values_for(provider_name: str, model: str) -> list[str]:
     if known_efforts:
         return ["", *known_efforts]
     return ["", "low", "medium", "high"]
+
+
+_REASONING_EFFORT_ORDER = {
+    level: index
+    for index, level in enumerate(
+        ("none", "off", "minimal", "lite", "low", "medium", "high", "xhigh", "max", "ultra")
+    )
+}
+
+
+def lowest_reasoning_effort(levels: Iterable[str]) -> str | None:
+    """Select the lowest named effort and keep catalog order for unknown levels."""
+    return min(
+        (level for level in levels if level),
+        key=lambda level: _REASONING_EFFORT_ORDER.get(level.casefold(), len(_REASONING_EFFORT_ORDER)),
+        default=None,
+    )
 
 
 @dataclass(frozen=True)

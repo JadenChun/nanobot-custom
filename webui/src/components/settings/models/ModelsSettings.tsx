@@ -265,13 +265,11 @@ export function ModelsSettings({
 
   const renderPresetEditor = (orderIndex: number) => {
     const supportedEfforts = (selectedPreset?.reasoning_effort_values ?? []).filter(Boolean);
-    const dropdownEfforts = Array.from(
-      new Set([
-        ...supportedEfforts,
-        ...(form.reasoningEffort ? [form.reasoningEffort] : []),
-      ]),
-    );
-    const hasReasoningEffortOptions = dropdownEfforts.length > 0;
+    const hasReasoningEffortOptions = supportedEfforts.length > 0;
+    const selectedEffort = form.reasoningEffort
+      || selectedPreset?.effective_reasoning_effort
+      || supportedEfforts[0]
+      || "";
 
     return (
       <div
@@ -294,10 +292,9 @@ export function ModelsSettings({
           }
         >
           <ReasoningEffortDropdown
-            value={form.reasoningEffort}
-            options={dropdownEfforts}
+            value={selectedEffort}
+            options={supportedEfforts}
             disabled={!hasReasoningEffortOptions}
-            defaultLabel={tx("settings.values.default", "Default")}
             managedLabel={tx("settings.models.managedByModel", "Managed by model")}
             ariaLabel={tx("settings.models.defaultReasoningEffort", "Default reasoning effort")}
             formatLabel={formatEffort}
@@ -509,7 +506,7 @@ export function ModelsSettings({
                   editorOpen &&
                   activeEditorRowKey === key &&
                   selectedPreset?.name === name;
-                const presetEffort = preset?.reasoning_effort?.trim() || "";
+                const presetEffort = (preset?.effective_reasoning_effort ?? preset?.reasoning_effort)?.trim() || "";
                 const presetRow = (
                   <div
                     tabIndex={0}
@@ -677,7 +674,6 @@ function ReasoningEffortDropdown({
   value,
   options,
   disabled,
-  defaultLabel,
   managedLabel,
   ariaLabel,
   formatLabel,
@@ -686,17 +682,12 @@ function ReasoningEffortDropdown({
   value: string;
   options: string[];
   disabled: boolean;
-  defaultLabel: string;
   managedLabel: string;
   ariaLabel: string;
   formatLabel: (effort: string) => string;
   onChange: (value: string) => void;
 }) {
-  const triggerLabel = disabled
-    ? managedLabel
-    : value
-      ? formatLabel(value)
-      : defaultLabel;
+  const triggerLabel = disabled ? managedLabel : formatLabel(value);
 
   return (
     <DropdownMenu modal={false}>
@@ -721,11 +712,11 @@ function ReasoningEffortDropdown({
         align="end"
         className="max-h-[18rem] w-[200px] overflow-y-auto scrollbar-thin scrollbar-track-transparent"
       >
-        {["", ...options].map((option) => {
+        {options.map((option) => {
           const selected = value === option;
           return (
             <DropdownMenuItem
-              key={option || "default"}
+              key={option}
               onSelect={() => onChange(option)}
               className={cn(
                 "flex cursor-default items-center justify-between gap-2 text-[13px]",
@@ -733,7 +724,7 @@ function ReasoningEffortDropdown({
               )}
             >
               <span className="truncate">
-                {option ? formatLabel(option) : defaultLabel}
+                {formatLabel(option)}
               </span>
               {selected ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
             </DropdownMenuItem>

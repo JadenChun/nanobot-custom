@@ -11,7 +11,13 @@ from kohaku.providers.capabilities import ModelCapabilities
 from kohaku.providers.fallback_provider import FallbackProvider
 from kohaku.providers.oauth_credentials import CredentialOwner
 from kohaku.providers.provider_policy import ProviderPolicy, resolve_provider_policy
-from kohaku.providers.registry import ProviderSpec, create_dynamic_spec, find_by_name
+from kohaku.providers.registry import (
+    ProviderSpec,
+    create_dynamic_spec,
+    find_by_name,
+    lowest_reasoning_effort,
+    reasoning_effort_values_for,
+)
 
 
 @dataclass(frozen=True)
@@ -358,6 +364,28 @@ def _deduplicate_fallback_presets(
     return unique
 
 
+def _with_lowest_preset_effort(
+    config: Config, preset: ModelPresetConfig, model: str | None = None,
+) -> ModelPresetConfig:
+    if preset.reasoning_effort:
+        return preset
+    model = model or preset.model
+    provider_name = config.get_provider_name(model, preset=preset) or preset.provider
+    if provider_name == "local_manager":
+        from kohaku.providers.model_catalog import (
+            discover_provider_models,
+            peek_discovered_reasoning_efforts,
+        )
+
+        if not peek_discovered_reasoning_efforts(provider_name, model):
+            spec = find_by_name(provider_name)
+            settings = config.get_provider(model, preset=preset)
+            if spec is not None and settings is not None:
+                discover_provider_models(spec, settings, provider_key=provider_name, timeout=1.0)
+    effort = lowest_reasoning_effort(reasoning_effort_values_for(provider_name, model))
+    return preset.model_copy(update={"reasoning_effort": effort}) if effort else preset
+
+
 def make_provider(
     config: Config,
     *,
@@ -372,6 +400,13 @@ def make_provider(
     """
     resolved = _resolve_model_preset(config, preset_name=preset_name, preset=preset)
     fallback_presets = _resolve_fallback_presets(config, resolved)
+    named_presets = {id(configured) for configured in config.model_presets.values()}
+    if id(resolved) in named_presets:
+        resolved = _with_lowest_preset_effort(config, resolved, model)
+    fallback_presets = [
+        _with_lowest_preset_effort(config, fallback) if id(fallback) in named_presets else fallback
+        for fallback in fallback_presets
+    ]
     provider = _make_provider_core(config, preset=resolved, model=model)
 
     if fallback_presets:
@@ -504,7 +539,7 @@ def build_provider_snapshot(
         # gets its own context window when the wrapper invokes that leaf.
         context_window_tokens=resolved.context_window_tokens,
         signature=provider_signature(config, preset=resolved),
-        generation=resolved.to_generation_settings(),
+        generation=provider.generation,
         model_preset=selected_preset,
         capabilities=provider.model_capabilities(
             resolved.model,

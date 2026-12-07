@@ -448,6 +448,8 @@ describe("Settings models", () => {
   it("displays a dynamic default reasoning effort dropdown for the model's supported levels and saves selection", async () => {
     const payload = settingsPayload();
     payload.model_presets[0].model = "claude-opus-4-7";
+    payload.model_presets[0].default_reasoning_effort = "high";
+    payload.model_presets[0].effective_reasoning_effort = "low";
     payload.model_presets[0].reasoning_effort_values = [
       "",
       "low",
@@ -462,6 +464,7 @@ describe("Settings models", () => {
         {
           ...payload.model_presets[0],
           reasoning_effort: "xhigh",
+          effective_reasoning_effort: "xhigh",
         },
       ],
     };
@@ -487,12 +490,11 @@ describe("Settings models", () => {
     await togglePresetEditor();
 
     const dropdown = await screen.findByTestId("reasoning-effort-dropdown");
-    expect(dropdown).toHaveTextContent("Default");
+    expect(dropdown).toHaveTextContent("Low");
 
     await openPopover(dropdown);
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Default",
       "Low",
       "Medium",
       "High",

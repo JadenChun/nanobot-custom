@@ -51,6 +51,7 @@ from kohaku.providers.registry import (
     ProviderSpec,
     create_dynamic_spec,
     find_by_name,
+    lowest_reasoning_effort,
     reasoning_effort_values_for,
 )
 from kohaku.webui.settings_contracts import (
@@ -996,6 +997,16 @@ def model_settings_payload(
                     active_reasoning_effort = selected
             else:
                 preset["reasoning_effort_values"] = reasoning_effort_values_for("local_manager", model)
+
+    for preset in model_presets:
+        if not preset["is_default"]:
+            effort = preset["reasoning_effort"]
+            levels = preset["reasoning_effort_values"]
+            if not effort and isinstance(levels, list):
+                effort = lowest_reasoning_effort(levels)
+            preset["effective_reasoning_effort"] = effort
+            if preset["active"]:
+                active_reasoning_effort = effort
 
     model_call_order, model_call_order_editable = _model_call_order_state(config)
     return {

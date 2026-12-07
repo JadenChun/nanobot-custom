@@ -2579,7 +2579,7 @@ export function ThreadShell({
   const modelReasoning = !modelBadge.needsSetup && reasoningPreset?.chat_reasoning_effort && reasoningOptions.length
     ? {
       value: reasoningEffort,
-      defaultValue: reasoningPreset?.reasoning_effort ?? null,
+      defaultValue: reasoningPreset.effective_reasoning_effort ?? reasoningPreset.reasoning_effort,
       modelDefaultValue: reasoningPreset?.default_reasoning_effort ?? null,
       options: reasoningOptions,
       onChange: handleReasoningChange,
