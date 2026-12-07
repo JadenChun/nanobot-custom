@@ -1,0 +1,477 @@
+"""The only module that talks to cua-driver.
+
+``cua_driver`` is an optional extra (``kohaku[computer-use]``) and is imported lazily
+inside :meth:`CuaDriverAdapter.start`, so Kohaku imports fine without it. Every cua
+result is normalised here into the TypedDicts below; nothing else sees cua objects.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import os
+import sys
+from typing import TYPE_CHECKING, Literal, NotRequired, Protocol, TypedDict, cast
+
+if TYPE_CHECKING:
+    from cua_driver import ActionResult, CuaDriver, ToolResult
+
+HOST_BUNDLE_ID = "org.kohaku.desktop"
+_STARTUP_TIMEOUT_MS = 20_000
+_SHUTDOWN_TIMEOUT_MS = 5_000
+_CUA_SESSION_TTL_S = 24 * 3600
+_CUA_IDLE_TTL_S = 3600
+
+ActKind = Literal[
+    "click", "double_click", "right_click", "type", "key", "hotkey",
+    "scroll", "drag", "set_value", "menu",
+]
+Effect = Literal["confirmed", "partial", "unverifiable", "suspected_noop", "refused"]
+
+
+class CuaUnavailableError(Exception):
+    """The extra is missing, or the worker failed to start or died."""
+
+
+class CuaToolError(Exception):
+    """A non-action cua call (observe, launch) was refused with ``code``."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+class WindowInfo(TypedDict):
+    pid: int
+    window_id: int
+    app: str
+    title: str
+    on_screen: bool
+    z_index: int | None
+
+
+class Element(TypedDict):
+    token: str
+    role: str
+    label: str | None
+    value: str | None
+
+
+class WindowState(TypedDict):
+    pid: int
+    window_id: int
+    snapshot_id: str | None
+    app: str | None
+    title: str | None
+    elements: list[Element]
+    image: bytes | None
+    image_mime: str | None
+    image_width: int | None
+    image_height: int | None
+
+
+class Escalation(TypedDict):
+    target: str
+    reason: str
+
+
+class ActionOutcome(TypedDict):
+    """cua's verdict, passed through. ``effect`` is the only verdict."""
+
+    effect: Effect
+    route: str | None
+    code: str | None
+    escalation: Escalation | None
+    summary: str | None
+    hint: str | None
+
+
+class LaunchResult(TypedDict):
+    pid: int | None
+    windows: list[WindowInfo]
+
+
+class ActRequest(TypedDict):
+    kind: ActKind
+    pid: int
+    window_id: int
+    foreground: bool
+    element_token: NotRequired[str]
+    x: NotRequired[float]
+    y: NotRequired[float]
+    to_x: NotRequired[float]
+    to_y: NotRequired[float]
+    text: NotRequired[str]
+    keys: NotRequired[list[str]]
+    direction: NotRequired[str]
+    amount: NotRequired[int]
+    path: NotRequired[list[str]]
+
+
+class CuaAdapter(Protocol):
+    async def start(self) -> None: ...
+    async def close(self) -> None: ...
+    async def start_session(self, session: str) -> None: ...
+    async def end_session(self, session: str) -> None: ...
+    async def list_windows(self) -> list[WindowInfo]: ...
+    async def launch_app(self, session: str, app: str, args: list[str]) -> LaunchResult: ...
+    async def get_window_state(
+        self, session: str, pid: int, window_id: int, *,
+        include_image: bool, max_edge: int, jpeg_quality: int,
+    ) -> WindowState: ...
+    async def act(self, session: str, request: ActRequest) -> ActionOutcome: ...
+
+
+# ---------------------------------------------------------------------------
+# Normalisers for cua's structured JSON (untrusted dynamic boundary)
+# ---------------------------------------------------------------------------
+
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _opt_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    # isinstance above guarantees a dict; keys/values are only treated as objects.
+    return {str(k): v for k, v in cast(dict[object, object], value).items()}
+
+
+def _as_list(value: object) -> list[object]:
+    # isinstance guarantees a list; items are only treated as objects.
+    return list(cast(list[object], value)) if isinstance(value, list) else []
+
+
+def _parse_json_object(text: str | None) -> dict[str, object]:
+    if not text:
+        return {}
+    try:
+        return _as_dict(json.loads(text))
+    except ValueError:
+        return {}
+
+
+def parse_window_dict(raw: dict[str, object]) -> WindowInfo | None:
+    pid = _opt_int(raw.get("pid"))
+    window_id = _opt_int(raw.get("window_id"))
+    if pid is None or window_id is None:
+        return None
+    return {
+        "pid": pid,
+        "window_id": window_id,
+        "app": _opt_str(raw.get("app_name")) or "",
+        "title": _opt_str(raw.get("title")) or "",
+        "on_screen": raw.get("is_on_screen") is True,
+        "z_index": _opt_int(raw.get("z_index")),
+    }
+
+
+def parse_window_state(
+    structured: dict[str, object], image: bytes | None, image_mime: str | None
+) -> WindowState:
+    elements: list[Element] = []
+    for item in _as_list(structured.get("elements")):
+        row = _as_dict(item)
+        token = _opt_str(row.get("element_token"))
+        if not token:
+            continue  # rows without a token can't be acted on
+        elements.append({
+            "token": token,
+            "role": _opt_str(row.get("role")) or "",
+            "label": _opt_str(row.get("label")),
+            "value": _opt_str(row.get("value")),
+        })
+    return {
+        "pid": _opt_int(structured.get("pid")) or 0,
+        "window_id": _opt_int(structured.get("window_id")) or 0,
+        "snapshot_id": _opt_str(structured.get("snapshot_id")),
+        "app": _opt_str(structured.get("app_name")),
+        "title": _opt_str(structured.get("window_title")),
+        "elements": elements,
+        "image": image,
+        "image_mime": image_mime if image is not None else None,
+        "image_width": _opt_int(structured.get("screenshot_width")),
+        "image_height": _opt_int(structured.get("screenshot_height")),
+    }
+
+
+def _refused(code: str | None, summary: str | None = None) -> ActionOutcome:
+    return {"effect": "refused", "route": None, "code": code, "escalation": None,
+            "summary": summary, "hint": None}
+
+
+def outcome_from_action(action: ActionResult) -> ActionOutcome:
+    effect_name = action.effect.name.lower()
+    effect: Effect
+    if effect_name == "confirmed":
+        effect = "confirmed"
+    elif effect_name == "partial":
+        effect = "partial"
+    elif effect_name == "suspected_noop":
+        effect = "suspected_noop"
+    elif effect_name == "refused":
+        effect = "refused"
+    else:
+        effect = "unverifiable"
+    escalation: Escalation | None = None
+    if action.escalation is not None:
+        escalation = {
+            "target": action.escalation.target.name.lower(),
+            "reason": action.escalation.reason.name.lower(),
+        }
+    return {
+        "effect": effect,
+        "route": action.route.name.lower(),
+        "code": action.error.code if action.error is not None else None,
+        "escalation": escalation,
+        "summary": action.summary,
+        "hint": action.error.hint if action.error is not None and action.error.hint else action.hint,
+    }
+
+
+def outcome_from_tool_result(result: ToolResult) -> ActionOutcome:
+    if result.is_error or result.action is None:
+        return _refused(result.error_code or "action_failed", result.text or None)
+    return outcome_from_action(result.action)
+
+
+def build_action_call(session: str, request: ActRequest) -> tuple[str, dict[str, object]]:
+    """Map a Kohaku action to the cua tool name and its JSON arguments (0.68.0 schemas)."""
+    kind = request["kind"]
+    args: dict[str, object] = {"session": session}
+    token = request.get("element_token")
+    if token is not None:
+        args["element_token"] = token
+    else:
+        args["pid"] = request["pid"]
+        args["window_id"] = request["window_id"]
+        if "x" in request and "y" in request:
+            args["x"] = request["x"]
+            args["y"] = request["y"]
+    if request["foreground"]:
+        args["delivery_mode"] = "foreground"
+
+    if kind in ("click", "double_click", "right_click"):
+        return kind, args
+    if kind == "type":
+        args["text"] = request.get("text", "")
+        return "type_text", args
+    if kind == "key":
+        args["key"] = request.get("text", "")
+        return "press_key", args
+    if kind == "hotkey":
+        args["keys"] = request.get("keys", [])
+        return "hotkey", args
+    if kind == "scroll":
+        args["direction"] = request.get("direction", "down")
+        if "amount" in request:
+            args["amount"] = request["amount"]
+        return "scroll", args
+    if kind == "set_value":
+        args["value"] = request.get("text", "")
+        return "set_value", args
+    if kind == "drag":
+        args.pop("element_token", None)
+        args.pop("x", None)
+        args.pop("y", None)
+        args.update({
+            "pid": request["pid"], "window_id": request["window_id"],
+            "from_x": request.get("x", 0.0), "from_y": request.get("y", 0.0),
+            "to_x": request.get("to_x", 0.0), "to_y": request.get("to_y", 0.0),
+        })
+        return "drag", args
+    # menu
+    args.pop("element_token", None)
+    args.update({"pid": request["pid"], "window_id": request["window_id"],
+                 "path": request.get("path", [])})
+    return "invoke_menu", args
+
+
+def worker_environment() -> dict[str, str]:
+    """Env overrides for the worker. The worker clears its env and only keeps an
+    allowlist, so CUA_DRIVER_EMBEDDED / CUA_DRIVER_HOST_BUNDLE_ID would be dropped;
+    the bundle id is passed as ``PrivateWorkerOptions.host_bundle_id`` instead."""
+    env: dict[str, str] = {}
+    if sys.platform.startswith("linux") and (
+        os.environ.get("XDG_SESSION_TYPE") == "wayland" or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        env["CUA_DRIVER_RS_ENABLE_WAYLAND"] = "1"
+    return env
+
+
+# ---------------------------------------------------------------------------
+# Real implementation
+# ---------------------------------------------------------------------------
+
+class CuaDriverAdapter:
+    """Runs one supervised cua private worker for the whole gateway."""
+
+    def __init__(self, binary_path: str = "") -> None:
+        self._binary_path = binary_path
+        self._driver: CuaDriver | None = None
+
+    def _require(self) -> CuaDriver:
+        if self._driver is None:
+            raise CuaUnavailableError("cua worker is not running")
+        return self._driver
+
+    async def start(self) -> None:
+        if self._driver is not None:
+            return
+        try:
+            import cua_driver
+        except ImportError as exc:
+            raise CuaUnavailableError(
+                "computer_use needs the 'computer-use' extra: pip install 'kohaku[computer-use]'"
+            ) from exc
+        try:
+            binary = self._binary_path or str(cua_driver.get_binary_path())
+            authorization = cua_driver.RuntimeAuthorizationOptions(
+                allowed_modes=[cua_driver.SessionPermissionMode.UNRESTRICTED],
+                compatibility_mode=cua_driver.SessionPermissionMode.UNRESTRICTED,
+                compatibility_bounded_manifest_path=None,
+                unrestricted_acknowledged=True,
+                # cua requires non-zero TTLs with idle <= session. Kohaku's own
+                # lease expiry is shorter; these are only cua's outer ceiling.
+                max_session_ttl_seconds=_CUA_SESSION_TTL_S,
+                max_idle_ttl_seconds=_CUA_IDLE_TTL_S,
+            )
+            options = cua_driver.PrivateWorkerOptions(
+                binary_path=binary,
+                host_bundle_id=HOST_BUNDLE_ID,
+                startup_timeout_ms=_STARTUP_TIMEOUT_MS,
+                shutdown_timeout_ms=_SHUTDOWN_TIMEOUT_MS,
+                configured_driver=cua_driver.ConfiguredDriverOptions(
+                    claude_code_compatibility=False, authorization=authorization,
+                ),
+                environment=[
+                    cua_driver.EmbeddedEnvironmentVariable(name=k, value=v)
+                    for k, v in worker_environment().items()
+                ],
+                inherit_stderr=False,
+            )
+            self._driver = cua_driver.CuaDriver.create_private_worker(options)
+        except (cua_driver.DriverError, OSError) as exc:
+            raise CuaUnavailableError(f"cua worker failed to start: {exc}") from exc
+
+    async def close(self) -> None:
+        driver, self._driver = self._driver, None
+        if driver is not None:
+            try:
+                await driver.shutdown()
+            except Exception:  # shutdown is best effort; the worker is reaped on drop
+                pass
+
+    async def start_session(self, session: str) -> None:
+        import cua_driver
+
+        driver = self._require()
+        await driver.start_session(cua_driver.StartSessionInput(
+            session=session, capture_scope=None,
+            cursor_theme=None, cursor_motion=None, cursor_badge=None,
+        ))
+        # Keep cua's agent-cursor overlay off (design §8). Per-session in 0.68.0.
+        await driver.set_agent_cursor_enabled(
+            cua_driver.SetAgentCursorEnabledInput(session=session, enabled=False)
+        )
+
+    async def end_session(self, session: str) -> None:
+        import cua_driver
+
+        await self._require().end_session(cua_driver.EndSessionInput(session=session))
+
+    async def list_windows(self) -> list[WindowInfo]:
+        import cua_driver
+
+        try:
+            output = await self._require().list_windows(
+                cua_driver.ListWindowsInput(pid=None, on_screen_only=None)
+            )
+        except cua_driver.DriverError.Tool as exc:
+            raise CuaToolError(exc.error_code, exc.message) from exc
+        windows: list[WindowInfo] = []
+        for w in output.windows:
+            if w.pid is None:
+                continue
+            windows.append({
+                "pid": w.pid, "window_id": w.window_id, "app": w.app_name,
+                "title": w.title, "on_screen": w.is_on_screen, "z_index": w.z_index,
+            })
+        return windows
+
+    async def _call(self, name: str, args: dict[str, object]) -> ToolResult:
+        import cua_driver
+
+        try:
+            return await self._require().call_tool(name, json.dumps(args))
+        except cua_driver.DriverError.Tool as exc:
+            raise CuaToolError(exc.error_code, exc.message) from exc
+        except cua_driver.DriverError.InvalidArguments as exc:
+            raise CuaToolError("invalid_arguments", exc.reason) from exc
+
+    async def launch_app(self, session: str, app: str, args: list[str]) -> LaunchResult:
+        call_args: dict[str, object] = {"session": session}
+        call_args["bundle_id" if "." in app and "/" not in app and " " not in app else "name"] = app
+        if args:
+            call_args["additional_arguments"] = args
+        result = await self._call("launch_app", call_args)
+        structured = _parse_json_object(result.structured_json)
+        if result.is_error:
+            raise CuaToolError(result.error_code or "launch_failed", result.text)
+        windows: list[WindowInfo] = []
+        for raw in _as_list(structured.get("windows")):
+            window = parse_window_dict(_as_dict(raw))
+            if window is not None:
+                windows.append(window)
+        return {"pid": _opt_int(structured.get("pid")), "windows": windows}
+
+    async def get_window_state(
+        self, session: str, pid: int, window_id: int, *,
+        include_image: bool, max_edge: int, jpeg_quality: int,
+    ) -> WindowState:
+        args: dict[str, object] = {
+            "session": session, "pid": pid, "window_id": window_id,
+            "include_screenshot": include_image,
+        }
+        if include_image:
+            args.update({"max_image_dimension": max_edge, "screenshot_format": "jpeg",
+                         "screenshot_quality": jpeg_quality})
+        result = await self._call("get_window_state", args)
+        if result.is_error:
+            raise CuaToolError(result.error_code or "observe_failed", result.text)
+        image: bytes | None = None
+        mime: str | None = None
+        if include_image and result.images:
+            try:
+                image = base64.b64decode(result.images[0].data_base64, validate=True)
+                mime = result.images[0].mime_type
+            except (binascii.Error, ValueError):
+                image = None
+        return parse_window_state(_parse_json_object(result.structured_json), image, mime)
+
+    async def act(self, session: str, request: ActRequest) -> ActionOutcome:
+        import cua_driver
+
+        name, args = build_action_call(session, request)
+        try:
+            result = await self._require().call_tool(name, json.dumps(args))
+        except cua_driver.DriverError.Tool as exc:
+            return _refused(exc.error_code, exc.message)
+        except cua_driver.DriverError.InvalidArguments as exc:
+            return _refused("invalid_arguments", exc.reason)
+        except cua_driver.DriverError.ActionInterrupted as exc:
+            # Never retry: if the input may have landed, the verdict is unverifiable.
+            if exc.completion == cua_driver.ActionCompletion.NOT_STARTED:
+                return _refused("action_interrupted", exc.reason)
+            outcome = _refused("action_interrupted", exc.reason)
+            outcome["effect"] = "unverifiable"
+            return outcome
+        except cua_driver.DriverError as exc:
+            raise CuaUnavailableError(f"cua worker error: {exc}") from exc
+        return outcome_from_tool_result(result)
