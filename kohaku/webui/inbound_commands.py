@@ -66,6 +66,7 @@ from kohaku.session.webui_turns import (
 )
 from kohaku.utils.helpers import safe_filename
 from kohaku.webui.cli_apps_api import normalize_cli_app_mentions
+from kohaku.webui.computer_use_ws import COMPUTER_USE_TYPES, ComputerUseWire
 from kohaku.webui.forking import handle_webui_fork_chat
 from kohaku.webui.gateway_services import GatewayServices
 from kohaku.webui.mcp_presets_api import normalize_mcp_preset_mentions
@@ -413,6 +414,12 @@ class WebUICommandRouter:
                     Path(config_path).parent / "webui" / "mutation-replay-v1.json"
                 )
         self._durable_replay = replay_store
+        self.computer_use = ComputerUseWire.for_config_path(
+            lambda connection, event, fields: self._transport.webui_send_event(
+                connection, event, **fields),
+            trusted=lambda connection: connection in self._webui_connections,
+            config_path=lambda: self.gateway.settings.config.path,
+        )
 
     def workspace_controls_available(self, connection: ServerConnection) -> bool:
         return (
@@ -486,6 +493,7 @@ class WebUICommandRouter:
         self._transport.webui_clear_connection_default(connection)
         self.gateway.endpoint.discard_connection(connection)
         self.discard_request_lock_if_idle(connection)
+        await self.computer_use.cleanup_connection(connection)
 
     async def broadcast_webui_event(
         self,
@@ -1161,6 +1169,9 @@ class WebUICommandRouter:
             return
         if command_type == "message":
             await self._dispatch_message(connection, client_id, envelope)
+            return
+        if command_type in COMPUTER_USE_TYPES:
+            await self.computer_use.handle(connection, envelope)
             return
         await self._transport.webui_send_event(
             connection,
