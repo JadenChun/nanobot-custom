@@ -931,3 +931,26 @@ async def test_request_persistence_commits_from_real_owned_gateway_turn(tmp_path
             "commands": False,
         }],
     }
+    assert once_result["workspace_scope"]["project_path"] == str(home)
+    reloaded_scope = workspaces.scope_for_session_key(session.key)
+    assert reloaded_scope.project_path == home
+    from kohaku.context_repo.policy import ResourceAccessPolicy
+    from kohaku.security.workspace_access import bind_workspace_scope, reset_workspace_scope
+
+    policy = ResourceAccessPolicy(
+        workspace=home,
+        context_manager=ContextRepoManager(),
+        folder_grants=grants.view,
+        sandbox_default=True,
+    )
+    token = bind_workspace_scope(reloaded_scope)
+    try:
+        assert policy.implicit_writable_workspace() != selected
+        with pytest.raises(PermissionError):
+            policy.validate_path(
+                selected / "probe.txt",
+                "write",
+                managed=True,
+            )
+    finally:
+        reset_workspace_scope(token)

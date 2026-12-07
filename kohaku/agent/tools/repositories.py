@@ -39,8 +39,8 @@ class RepositoryCatalogTool(Tool):
         return (
             "List, discover, remember/update, or forget existing local folders and their purposes. In local WebUI chats, remember proposes a folder for user approval. "
             "Use knowledge_repos to associate project repositories with designated knowledge repos. "
-            "Use roots then discover to find projects under authorized folders. Use select_workspace "
-            "to change the current project; catalog metadata never grants access. "
+            "Use roots then discover to find projects under authorized folders. Use explicit "
+            "absolute paths or working_dir to work inside authorized folders; catalog metadata never grants access. "
             "Only knowledge repos may opt into auto_sync with explicit sync_paths."
         )
 

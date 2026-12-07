@@ -495,7 +495,7 @@ describe("webui API helpers", () => {
   });
 
   it.each([
-    "submitted path", "relative canonical path", "selected path", "scope path", "grant root",
+    "submitted path", "relative canonical path", "selected path", "grant root",
     "task folder", "mode", "runtime", "request revision", "permission revision", "task",
     "file access", "commands", "effective write",
   ])("rejects a Once acknowledgement with mismatched %s", async (field) => {
@@ -522,7 +522,6 @@ describe("webui API helpers", () => {
       case "submitted path": receipt.submitted_path = "~/different"; break;
       case "relative canonical path": receipt.canonical_path = "relative/project"; break;
       case "selected path": request.selected_path = "/different"; break;
-      case "scope path": response.workspace_scope.project_path = "/different"; break;
       case "grant root": request.selected_access.grant_root = "/different"; break;
       case "task folder": response.workspace_permissions.task_access.folders[0]!.path = "/different"; break;
       case "mode": response.workspace_permissions.mode = "full"; break;
@@ -542,6 +541,31 @@ describe("webui API helpers", () => {
       status: 502,
       message: "Invalid workspace Once receipt or response",
     });
+  });
+
+  it("accepts a Once acknowledgement whose workspace_scope stays on the unchanged chat folder", async () => {
+    const response = structuredClone(onceResponseFixture) as WorkspaceOnceActionResult;
+    response.workspace_scope.project_path = "/agent/home";
+    const request = response.workspace_access_request;
+    const receipt = response.once_receipt;
+    requestMutation.mockResolvedValueOnce(response);
+    const parsed = await allowWorkspaceAccessOnce(
+      mutationTransport,
+      {
+        chat_id: request.chat_id,
+        access_request_id: request.access_request_id,
+        expected_revision: request.revision - 1,
+        path: receipt.submitted_path,
+        file_access: receipt.file_access,
+        commands: receipt.commands,
+        expected_grants_revision: 0,
+        expected_runtime_id: receipt.runtime_id,
+        expected_permission_revision: receipt.permission_revision - 1,
+      },
+      request.task.turn_id,
+    );
+    expect(parsed.workspace_scope.project_path).toBe("/agent/home");
+    expect(parsed.workspace_access_request.selected_path).toBe(receipt.canonical_path);
   });
 
   it("percent-encodes websocket keys when fetching webui-thread snapshot", async () => {

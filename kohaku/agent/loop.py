@@ -3151,6 +3151,29 @@ class AgentLoop:
             if explicit_goal_requested(ctx.msg.metadata):
                 surface.activate(["create_goal", "update_goal"])
             self._activate_request_tools(surface, ctx.request_context, blocks)
+        task_reference = (
+            ctx.run_context.workspace_task_reference
+            if ctx.run_context is not None
+            else None
+        )
+        if (
+            task_reference is not None
+            and task_reference.roots
+            and self.sessions.desktop_permissions.is_current_task_reference(task_reference)
+        ):
+            lines = [
+                (
+                    "One-time folder access granted for this task: "
+                    f"{runtime_metadata_value(root.path)} "
+                    f"(file_access={root.file_access}, "
+                    f"commands={'allowed' if root.commands else 'denied'}). "
+                    "Use explicit paths inside this folder; the chat's Working in workspace is unchanged."
+                )
+                for root in task_reference.roots
+            ]
+            blocks.append(
+                RuntimeContextBlock("workspace_task_access", wrap_runtime_context_lines(lines))
+            )
         return blocks
 
     @staticmethod
@@ -8126,13 +8149,8 @@ class AgentLoop:
             # shared registry.
             managed_registry = PolicyToolView(tools, lambda tool: True)
             if self.tools_config.file.enable:
-                from kohaku.agent.tools.workspace import (
-                    RequestFolderAccessTool,
-                    SelectWorkspaceTool,
-                )
+                from kohaku.agent.tools.workspace import RequestFolderAccessTool
 
-                if not managed_registry.has("select_workspace"):
-                    managed_registry.register(SelectWorkspaceTool(self._workspace_focus_owner()))
                 if session.policy.persist and not managed_registry.has("request_folder_access"):
                     managed_registry.register(RequestFolderAccessTool(self._workspace_focus_owner()))
             tools = managed_registry
@@ -8565,8 +8583,9 @@ class AgentLoop:
             focus_owner = self._workspace_focus_owner()
             if focus is None or focus_owner is None:
                 return denied
+            granted_path = selected.granted_path or selected.scope.project_path
             current_access = focus_owner.effective_access(
-                selected.scope.project_path, permission_reference=selected.task_reference,
+                granted_path, permission_reference=selected.task_reference,
             )
             if not current_access["read"]:
                 return denied
@@ -8590,7 +8609,7 @@ class AgentLoop:
                     owner=raw_owner if isinstance(raw_owner, str) and raw_owner else None,
                     turn_id=run.turn_id,
                 )
-            return {"status": "allowed", "project_path": str(selected.scope.project_path)}
+            return {"status": "allowed", "project_path": str(granted_path)}
         finally:
             if self.sessions.live_folder_access.get(key) is waiter:
                 self.sessions.live_folder_access.pop(key)

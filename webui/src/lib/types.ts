@@ -2482,7 +2482,9 @@ export type WebuiThreadControlsPayload = Pick<
   | "next_turn_preferences"
   | "model_preset"
   | "reasoning_effort"
->;
+> & {
+  view?: "controls";
+};
 
 export interface FilePreviewEntry {
   name: string;

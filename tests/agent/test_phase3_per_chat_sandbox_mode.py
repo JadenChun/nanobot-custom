@@ -131,7 +131,7 @@ async def test_brand_new_webui_chat_sandbox_default_with_zero_grants_gets_manage
     assert captured["workspace"] == home
     turn_tools = captured["tools"]
     assert isinstance(turn_tools, ToolRegistry)
-    assert turn_tools.has("select_workspace")
+    assert not turn_tools.has("select_workspace")
     assert turn_tools.has("request_folder_access")
     assert turn_tools.dispatch_error("exec") is None
 

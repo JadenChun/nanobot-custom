@@ -329,6 +329,7 @@ function folderResolveProjectionMatches(
     || !isCanonicalAbsolutePath(expectedCanonicalPath)) return false;
   const request = result.workspace_access_request;
   const scope = result.workspace_scope;
+  const isOnce = intent.duration === "once";
   const commonMatches = request.chat_id === intent.chatId
     && request.access_request_id === intent.accessRequestId
     && request.revision > intent.expectedRevision
@@ -337,10 +338,10 @@ function folderResolveProjectionMatches(
     && request.can_continue
     && request.selected_path === expectedCanonicalPath
     && request.selected_access !== null
-    && scope.project_path === expectedCanonicalPath
+    && (isOnce || scope.project_path === expectedCanonicalPath)
     && scope.access_mode === expectedAccessMode
     && scope.effective_access !== undefined
-    && sameManagedAccess(request.selected_access, scope.effective_access)
+    && (isOnce || sameManagedAccess(request.selected_access, scope.effective_access))
     && (intent.expectedFileAccess === undefined
       || request.selected_access.write === (intent.expectedFileAccess === "read_write"))
     && (intent.expectedCommands === undefined
@@ -422,8 +423,8 @@ function sameFolderResolveAcknowledgement(
     && !!right.workspace_access_request.selected_access
     && !!left.workspace_scope.effective_access
     && !!right.workspace_scope.effective_access
-    && sameManagedAccess(left.workspace_access_request.selected_access, right.workspace_scope.effective_access)
-    && sameManagedAccess(right.workspace_access_request.selected_access, left.workspace_scope.effective_access)
+    && sameManagedAccess(left.workspace_access_request.selected_access, right.workspace_access_request.selected_access)
+    && sameManagedAccess(left.workspace_scope.effective_access, right.workspace_scope.effective_access)
     && (leftPermissions === undefined
       ? rightPermissions === undefined
       : !!rightPermissions
@@ -2973,8 +2974,8 @@ export function ThreadShell({
           pendingResolve.baselineFocus.access_mode,
           pendingResolve.intent.duration === "once"
             ? pendingResolve.result?.once_receipt?.canonical_path
-              ?? pendingResolve.unconfirmedOnceProjection?.workspace_scope.project_path
-              ?? eventResult.workspace_scope.project_path
+              ?? pendingResolve.unconfirmedOnceProjection?.workspace_access_request.selected_path
+              ?? eventResult.workspace_access_request.selected_path
             : pendingResolve.intent.canonicalPath,
         )
         && sameWorkspaceFocus(
@@ -3793,6 +3794,9 @@ export function ThreadShell({
     historyKey ?? null,
     turnActive ? "running" : "idle",
   );
+  const awaitingFirstMessage = Boolean(
+    pendingFirstRef.current && (booting || (chatId && pendingFirstTargetChatId === chatId)),
+  );
   const composer = (
     <>
       {recoveryState ? (
@@ -4117,7 +4121,9 @@ export function ThreadShell({
         }
         onWorkspaceScopeChange={handleWorkspaceScopeChange}
         workspacePermissions={session || historyKey ? workspacePermissions : null}
-        workspacePermissionsLoading={session || historyKey ? workspacePermissionsLoading : false}
+        workspacePermissionsLoading={
+          session || historyKey ? (workspacePermissionsLoading || awaitingFirstMessage) : false
+        }
         workspacePermissionsError={session || historyKey ? workspacePermissionsError : false}
         persistentWorkspaceChat={Boolean((session || historyKey) && !temporary && chatId)}
         onWorkspaceAccessModeChange={
@@ -4160,9 +4166,6 @@ export function ThreadShell({
     </>
   );
 
-  const awaitingFirstMessage = Boolean(
-    pendingFirstRef.current && (booting || (chatId && pendingFirstTargetChatId === chatId)),
-  );
   const emptyState = historyAccessDenied ? (
     <div role="status" className="text-sm text-muted-foreground">
       {t("thread.conversationUnavailable", { defaultValue: "This conversation is unavailable." })}

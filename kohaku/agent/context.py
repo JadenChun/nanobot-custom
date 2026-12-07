@@ -536,7 +536,6 @@ class ContextBuilder:
             "user-selected **Working in** workspace, agent home, private temporary/cache storage, "
             "and additional approved folders from Settings -> Folders (or one-shot `Once` grants). "
             "More specific explicit `read_only` rules override writable parents and the workspace. "
-            "Calling `select_workspace` changes focus only and does not grant write access. "
             "Full access uses normal OS permissions; Kohaku's private runtime files and configured "
             "context-repository policies remain protected."
         )

@@ -24,12 +24,24 @@ vi.mock("@/lib/api", async (importOriginal) => {
 
 function fakeClient() {
   const sessionUpdateHandlers = new Set<(chatId: string, scope?: string) => void>();
+  const chatHandlers = new Map<string, Set<(event: { event: string; [key: string]: unknown }) => void>>();
   return {
     status: "open" as const,
     defaultChatId: null as string | null,
     onStatus: () => () => {},
     onError: () => () => {},
-    onChat: () => () => {},
+    onChat: (chatId: string, handler: (event: { event: string; [key: string]: unknown }) => void) => {
+      let handlers = chatHandlers.get(chatId);
+      if (!handlers) {
+        handlers = new Set();
+        chatHandlers.set(chatId, handlers);
+      }
+      handlers.add(handler);
+      return () => handlers?.delete(handler);
+    },
+    emitChat: (chatId: string, event: { event: string; [key: string]: unknown }) => {
+      for (const handler of chatHandlers.get(chatId) ?? []) handler(event);
+    },
     getRunStartedAt: () => null,
     onSessionUpdate: (handler: (chatId: string, scope?: string) => void) => {
       sessionUpdateHandlers.add(handler);
@@ -1717,6 +1729,90 @@ describe("useSessions", () => {
       "tok",
       "websocket:chat-permissions",
     );
+  });
+
+  it("hydrates live controls and permissions when a newly created chat materializes after an initial 404", async () => {
+    const client = fakeClient();
+    const permissions = {
+      version: 1 as const,
+      runtime_id: "c".repeat(32),
+      revision: 1,
+      mode: "restricted" as const,
+      state: "active" as const,
+      can_enable_full: true,
+      full_access_unavailable_reason: null,
+      task_access: null,
+      retirement: null,
+    };
+    vi.mocked(api.fetchWebuiThread).mockResolvedValueOnce(null);
+    vi.mocked(api.fetchWebuiThreadControls).mockResolvedValueOnce({
+      view: "controls",
+      sessionKey: "websocket:fresh-chat",
+      workspace_permissions: permissions,
+      workspace_access_request: null,
+    });
+
+    const { result } = renderHook(() => useSessionHistory("websocket:fresh-chat"), {
+      wrapper: wrap(client),
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.workspacePermissions).toBeNull();
+    expect(api.fetchWebuiThreadControls).not.toHaveBeenCalled();
+
+    act(() => {
+      client.emitChat("fresh-chat", { event: "message_admitted", chat_id: "fresh-chat", turn_id: "t-1" });
+      client.emitChat("fresh-chat", { event: "run_state", chat_id: "fresh-chat", run_state: null });
+    });
+
+    await waitFor(() => expect(result.current.workspacePermissions).toEqual(permissions));
+    expect(result.current.workspacePermissionsLoading).toBe(false);
+    expect(result.current.workspacePermissionsError).toBe(false);
+    expect(result.current.separateControls).toBe(true);
+    expect(api.fetchWebuiThreadControls).toHaveBeenCalledTimes(1);
+    expect(api.fetchWebuiThreadControls).toHaveBeenCalledWith("tok", "websocket:fresh-chat", undefined);
+  });
+
+  it("hydrates live controls when a newly created chat materializes before its stale 404 history response settles", async () => {
+    const client = fakeClient();
+    const permissions = {
+      version: 1 as const,
+      runtime_id: "d".repeat(32),
+      revision: 1,
+      mode: "restricted" as const,
+      state: "active" as const,
+      can_enable_full: true,
+      full_access_unavailable_reason: null,
+      task_access: null,
+      retirement: null,
+    };
+    let resolveHistory!: (value: Awaited<ReturnType<typeof api.fetchWebuiThread>>) => void;
+    vi.mocked(api.fetchWebuiThread).mockReturnValueOnce(new Promise((resolve) => {
+      resolveHistory = resolve;
+    }));
+    vi.mocked(api.fetchWebuiThreadControls).mockResolvedValueOnce({
+      view: "controls",
+      sessionKey: "websocket:fresh-race",
+      workspace_permissions: permissions,
+      workspace_access_request: null,
+    });
+
+    const { result } = renderHook(() => useSessionHistory("websocket:fresh-race"), {
+      wrapper: wrap(client),
+    });
+
+    await waitFor(() => expect(api.fetchWebuiThread).toHaveBeenCalledTimes(1));
+    act(() => {
+      client.emitChat("fresh-race", { event: "message_admitted", chat_id: "fresh-race", turn_id: "t-1" });
+    });
+    await act(async () => {
+      resolveHistory(null);
+    });
+
+    await waitFor(() => expect(result.current.workspacePermissions).toEqual(permissions));
+    expect(result.current.workspacePermissionsLoading).toBe(false);
+    expect(result.current.workspacePermissionsError).toBe(false);
+    expect(api.fetchWebuiThreadControls).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the session in the list when delete fails", async () => {

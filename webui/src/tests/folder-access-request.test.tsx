@@ -275,7 +275,17 @@ describe("FolderAccessRequestCard", () => {
         commands: { requested: true, available: true, backend: "native", reason: null },
       },
     }];
-    const mutation = vi.fn(async () => folderAccessActionResultFixture);
+    const mutation = vi.fn(async (action: string) => action === "workspace.access.continue"
+      ? {
+          ...folderAccessActionResultFixture,
+          workspace_access_request: {
+            ...folderAccessActionResultFixture.workspace_access_request,
+            status: "continued" as const,
+            revision: folderAccessActionResultFixture.workspace_access_request.revision + 1,
+            can_continue: false,
+          },
+        }
+      : folderAccessActionResultFixture);
     renderCard({
       request,
       requestMutation: mutation,
@@ -289,8 +299,16 @@ describe("FolderAccessRequestCard", () => {
     await waitFor(() => expect(mutation).toHaveBeenCalledWith("workspace.access.resolve", expect.objectContaining({
       path: "/projects/freelance",
     }), 20_000));
+    await waitFor(() => expect(mutation).toHaveBeenCalledWith("workspace.access.continue", {
+      chat_id: "chat-title",
+      access_request_id: folderAccessActionResultFixture.workspace_access_request.access_request_id,
+      expected_revision: folderAccessActionResultFixture.workspace_access_request.revision,
+    }, 20_000));
     expect(mutation).not.toHaveBeenCalledWith("workspace.grant.upsert", expect.anything(), expect.anything());
-    expect(mutation.mock.calls.map(([action]) => action)).toEqual(["workspace.access.resolve"]);
+    expect(mutation.mock.calls.map(([action]) => action)).toEqual([
+      "workspace.access.resolve",
+      "workspace.access.continue",
+    ]);
   });
 
   it("does not inherit an existing grant permission while typing past its path prefix", async () => {
@@ -638,11 +656,15 @@ describe("FolderAccessRequestCard", () => {
       path: "/projects/freelance",
       expected_grants_revision: 13,
     }, 20_000));
+    await waitFor(() => expect(mutation).toHaveBeenNthCalledWith(3, "workspace.access.continue", {
+      chat_id: "chat-title",
+      access_request_id: folderAccessActionResultFixture.workspace_access_request.access_request_id,
+      expected_revision: folderAccessActionResultFixture.workspace_access_request.revision,
+    }, 20_000));
     expect(onApplyWorkspaceScope).toHaveBeenCalledWith(folderAccessActionResultFixture.workspace_scope);
     expect(onUpdateRequest).toHaveBeenCalledWith(folderAccessActionResultFixture.workspace_access_request);
     expect(onRefreshWorkspaces).toHaveBeenCalled();
-    expect(onUpdateRequest.mock.calls.at(-1)?.[0]).toMatchObject({ status: "ready", can_continue: true });
-    expect(mutation).toHaveBeenCalledTimes(2);
+    expect(mutation).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -782,7 +804,7 @@ describe("FolderAccessRequestCard", () => {
     expect(screen.getByText(/Kohaku has not identified the exact folder yet/)).toBeInTheDocument();
   });
 
-  it("shows expired Once after continuation without offering another access action", () => {
+  it("hides a completed continued Once request once one-time access has ended", () => {
     const continuedOnce: FolderAccessRequest = {
       ...folderAccessActionResultFixture.workspace_access_request,
       status: "continued",
@@ -805,9 +827,7 @@ describe("FolderAccessRequestCard", () => {
 
     renderCard({ request: continuedOnce, workspacesPayload: v2Workspaces, workspacePermissions: permissions });
 
-    expect(screen.getByRole("heading", { name: "Task continued" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/One-time access has ended/);
-    expect(screen.queryByText(/Kohaku has not identified the exact folder yet/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue task" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Choose another folder" })).not.toBeInTheDocument();
@@ -883,7 +903,7 @@ describe("FolderAccessRequestCard", () => {
     expect(screen.getByRole("button", { name: "Choose folder" })).toBeEnabled();
   });
 
-  it("does not treat another task's expired projection as proof for a completed Once request", () => {
+  it("hides a completed Once request when another task has an expired projection", () => {
     const continuedOnce: FolderAccessRequest = {
       ...folderAccessActionResultFixture.workspace_access_request,
       status: "continued",
@@ -905,9 +925,7 @@ describe("FolderAccessRequestCard", () => {
 
     renderCard({ request: continuedOnce, workspacesPayload: v2Workspaces, workspacePermissions: stalePermissions });
 
-    expect(screen.getByRole("heading", { name: "Task continued" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("This task has been continued.");
-    expect(screen.getByRole("status")).not.toHaveTextContent(/One-time access has ended|One-time access.*ending/i);
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue task" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Choose folder" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Choose another folder" })).not.toBeInTheDocument();
@@ -939,12 +957,65 @@ describe("FolderAccessRequestCard", () => {
 
   it.each([
     ["continuing", "Continuing task"],
-    ["continued", "Task continued"],
-    ["cancelled", "Task cancelled"],
     ["invalidated", "Task can't continue"],
-  ] as const)("uses the %s heading for terminal recovery status", (status, heading) => {
+  ] as const)("uses the %s heading for compact status cards", (status, heading) => {
     renderCard({ request: { ...folderAccessRequestFixture, status, can_continue: false } });
     expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+  });
+
+  it.each(["continued", "cancelled"] as const)(
+    "hides non-retiring %s requests so the card does not linger above the composer",
+    (status) => {
+      renderCard({ request: { ...folderAccessRequestFixture, status, can_continue: false } });
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    },
+  );
+
+  it("lets the user dismiss an invalidated folder access notice", async () => {
+    const user = userEvent.setup();
+    renderCard({ request: { ...folderAccessRequestFixture, status: "invalidated", can_continue: false } });
+    expect(screen.getByRole("heading", { name: "Task can't continue" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+
+  it("auto-continues in one click when directly approving a known folder for this task", async () => {
+    const user = userEvent.setup();
+    const request: FolderAccessRequest = {
+      ...folderAccessRequestFixture,
+      operation: "write",
+      target: { kind: "directory", path: "/projects/freelance" },
+      purpose: "Update the service symlink.",
+    };
+    const onceResult = onceActionResult(request, "/projects/freelance", "read_write", false);
+    const continuedResult = {
+      ...onceResult,
+      workspace_access_request: {
+        ...onceResult.workspace_access_request,
+        status: "continued" as const,
+        revision: onceResult.workspace_access_request.revision + 1,
+        can_continue: false,
+      },
+    };
+    const v2Workspaces = workspaces();
+    v2Workspaces.controls.permission_v2 = true;
+    const mutation = vi.fn(async (action: string) => (
+      action === "workspace.access.continue" ? continuedResult : onceResult
+    ));
+    renderCard({
+      request,
+      requestMutation: mutation,
+      workspacesPayload: v2Workspaces,
+      workspacePermissions: restrictedPermissionProjection(),
+      onRefreshRequest: vi.fn(async () => onceResult.workspace_access_request),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Allow for this task" }));
+
+    await waitFor(() => expect(mutation.mock.calls.map(([action]) => action)).toEqual([
+      "workspace.access.allow_once",
+      "workspace.access.continue",
+    ]));
   });
 
   it("continues only through the dedicated action and hides actions for invalidated requests", async () => {

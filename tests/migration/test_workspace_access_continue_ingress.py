@@ -507,7 +507,7 @@ async def test_continue_survives_cache_invalidation_and_runs_once_on_real_bus(
             assert acknowledged_request["selected_access"]["read"] is True
             assert not acknowledged_request["can_continue"]
             assert acknowledged_request["unavailable_reason"] == "continuation_unknown"
-            assert continued["workspace_scope"]["effective_access"]["source"] == "task"
+            assert continued["workspace_scope"]["project_path"] == str(config.workspace_path)
             assert continued["workspace_scope"]["effective_access"]["read"] is True
         assert handle.sessions.get_cached(key) is None
         await asyncio.wait_for(provider.called.wait(), timeout=3)

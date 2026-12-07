@@ -169,6 +169,9 @@ def admit_workspace_access_continuation(
             "incarnation": snapshot.state.incarnation,
             "generation": snapshot.state.generation,
         }
+        selection = record.get("selection_authority")
+        is_once = selection is not None and selection["kind"] == "once"
+        header_scope = header_metadata.get("workspace_scope")
         if (
             record["status"] != "continuing"
             or record["access_request_id"] != reference.access_request_id
@@ -185,19 +188,21 @@ def admit_workspace_access_continuation(
             or task_input is None
             or task_input.get("role") != "user"
             or task_input.get("_command") is True
-            or header_metadata.get("workspace_scope") != reference.expected_scope
+            or (
+                header_scope != reference.expected_scope
+                and not (is_once and header_scope is None)
+            )
             or expected_scope != reference.expected_scope
             or metadata.get("workspace_scope") != reference.expected_scope
             or selected_path is None
             or selected_path != reference.selected_path
-            or selected_path != reference.project_path
+            or (not is_once and selected_path != reference.project_path)
             or type(record["resolved_grants_revision"]) is not int
             or record["resolved_grants_revision"] != reference.grants_revision
             or pending_followups
         ):
             raise WorkspaceAccessContinuationRejectedError()
 
-        selection = record.get("selection_authority")
         task_reference = reference.task_reference
         if selection is not None and selection["kind"] == "once":
             permission_owner = sessions.desktop_permissions
@@ -1161,7 +1166,6 @@ class WorkspaceAccessRecoveryOwner:
             raise WorkspaceAccessActionError(503, "access_recovery_unavailable")
         if focus_owner.grants.is_private_path(canonical):
             raise WorkspaceAccessActionError(403, "folder_access_required")
-        scope = self.workspaces._scope_for_mode(canonical, "restricted")
         old_focus = self._focus_metadata(snapshot)
         source = record["source_binding"]
         replacement_holder: list[WorkspaceAccessRecord] = []
@@ -1186,7 +1190,7 @@ class WorkspaceAccessRecoveryOwner:
                 "status": "ready",
                 "selected_path": str(canonical),
                 "expected_scope": {
-                    "project_path": str(scope.project_path),
+                    "project_path": str(current_scope.project_path),
                     "access_mode": "restricted",
                 },
                 "resolved_grants_revision": payload["expected_grants_revision"],
@@ -1202,10 +1206,7 @@ class WorkspaceAccessRecoveryOwner:
                 record,
                 replacement,
                 expected_workspace_scope=old_focus,
-                replacement_workspace_scope={
-                    "project_path": str(scope.project_path),
-                    "access_mode": "restricted",
-                },
+                replacement_workspace_scope=old_focus,
             )
             replacement_holder.append(replacement)
 
@@ -1250,7 +1251,7 @@ class WorkspaceAccessRecoveryOwner:
             chat_id,
             committed_snapshot,
             replacement,
-            scope,
+            current_scope,
             permission_reference=reference,
         )
         result["workspace_permissions"] = self._permission_projection(key, replacement)
@@ -1472,7 +1473,8 @@ class WorkspaceAccessRecoveryOwner:
             raise
         except Exception:
             raise WorkspaceAccessActionError(503, "folder_grants_unavailable") from None
-        if not access["read"] or current_scope.project_path != path:
+        is_once = selection is not None and selection["kind"] == "once"
+        if not access["read"] or (not is_once and current_scope.project_path != path):
             raise WorkspaceAccessActionError(409, "access_changed")
 
         live = self._live_request(key, record)
@@ -1493,7 +1495,9 @@ class WorkspaceAccessRecoveryOwner:
                 permission_reference=task_reference,
             )
             if not live.decision.done():
-                live.decision.set_result(LiveFolderSelection(current_scope, task_reference))
+                live.decision.set_result(
+                    LiveFolderSelection(current_scope, task_reference, granted_path=path)
+                )
             return result
 
         from kohaku.bus.events import InboundMessage

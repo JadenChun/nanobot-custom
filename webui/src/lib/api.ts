@@ -587,23 +587,6 @@ function parseWorkspaceOnceReceipt(
   return value as unknown as WorkspaceOnceReceipt;
 }
 
-function sameEffectiveWorkspaceAccess(
-  left: EffectiveWorkspaceAccess,
-  right: EffectiveWorkspaceAccess,
-): boolean {
-  return left.policy === right.policy
-    && left.source === right.source
-    && left.grant_root === right.grant_root
-    && left.exists === right.exists
-    && left.read === right.read
-    && left.write === right.write
-    && left.boundary === right.boundary
-    && left.commands.requested === right.commands.requested
-    && left.commands.available === right.commands.available
-    && left.commands.backend === right.commands.backend
-    && left.commands.reason === right.commands.reason;
-}
-
 function parseWorkspaceOnceResult(
   value: unknown,
   input: WorkspaceOnceActionInput,
@@ -638,7 +621,6 @@ function parseWorkspaceOnceResult(
     || request.task_access_state !== "active"
     || request.selected_path !== receipt.canonical_path
     || !selected
-    || scope.project_path !== receipt.canonical_path
     || scope.access_mode !== "restricted"
     || !scopeAccess
     || selected.policy !== "managed"
@@ -649,7 +631,6 @@ function parseWorkspaceOnceResult(
     || selected.write !== (input.file_access === "read_write")
     || selected.boundary !== "folder"
     || (input.commands && !selected.commands.requested)
-    || !sameEffectiveWorkspaceAccess(selected, scopeAccess)
     || permissions.mode !== "restricted"
     || permissions.state !== "active"
     || !task

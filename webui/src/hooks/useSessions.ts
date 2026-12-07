@@ -653,6 +653,12 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
   const accessRequestReadVersionRef = useRef(0);
   const permissionReadVersionRef = useRef(0);
   const controlsReadVersionRef = useRef(0);
+  // Tracks a newly opened chat whose initial thread fetch returned 404 before
+  // its first message persisted the canonical session, so live controls and
+  // permissions hydrate as soon as the session materializes.
+  const awaitingMaterializationKeyRef = useRef<string | null>(null);
+  const materializedDuringFetchRef = useRef<{ key: string; controlsVersion: number } | null>(null);
+  const liveControlsInFlightRef = useRef<{ key: string; version: number } | null>(null);
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [deferredInventory, setDeferredInventory] = useState<{
     client: typeof client;
@@ -791,6 +797,10 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     const controlsVersion = ++controlsReadVersionRef.current;
     const requestVersion = ++accessRequestReadVersionRef.current;
     const permissionVersion = ++permissionReadVersionRef.current;
+    if (awaitingMaterializationKeyRef.current === requestedKey) {
+      awaitingMaterializationKeyRef.current = null;
+    }
+    liveControlsInFlightRef.current = { key: requestedKey, version: controlsVersion };
     const current = () => !signal?.aborted && controlsVersion === controlsReadVersionRef.current;
     try {
       const body = await fetchWebuiThreadControls(getToken(), requestedKey, signal);
@@ -801,6 +811,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
       setState((prev) => prev.key === requestedKey && !prev.historyAccessDenied && current()
         ? {
           ...prev,
+          ...(body.view === "controls" ? { separateControls: true } : {}),
           stopTarget,
           stopTargetSnapshotAvailable: stopTarget !== null || body.stop_target === null,
           ...(runState !== undefined ? { runState } : {}),
@@ -852,6 +863,10 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
           } : {}),
         }
         : prev);
+    } finally {
+      if (liveControlsInFlightRef.current?.version === controlsVersion) {
+        liveControlsInFlightRef.current = null;
+      }
     }
   }, [getToken]);
 
@@ -860,6 +875,12 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
   }, [key, readLiveControls]);
 
   const denyHistoryRead = useCallback((requestedKey: string, error: string | null) => {
+    if (awaitingMaterializationKeyRef.current === requestedKey) {
+      awaitingMaterializationKeyRef.current = null;
+    }
+    if (materializedDuringFetchRef.current?.key === requestedKey) {
+      materializedDuringFetchRef.current = null;
+    }
     clearCachedSessionPage(client, requestedKey);
     olderRequestAbortRef.current?.abort();
     olderRequestAbortRef.current = null;
@@ -945,10 +966,14 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
   const prevEffectClientRef = useRef<typeof client>(client);
 
   useEffect(() => {
-    controlsReadVersionRef.current += 1;
+    const controlsReadVersion = ++controlsReadVersionRef.current;
     const keyChanged = prevEffectKeyRef.current !== key || prevEffectClientRef.current !== client;
     prevEffectKeyRef.current = key;
     prevEffectClientRef.current = client;
+    if (keyChanged) {
+      awaitingMaterializationKeyRef.current = null;
+      materializedDuringFetchRef.current = null;
+    }
     if (!key) {
       olderRequestAbortRef.current?.abort();
       olderRequestAbortRef.current = null;
@@ -1280,9 +1305,29 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
         }
         const responseVersion = historyVersionRef.current;
 
+        const materializedWhileFetching = body === null
+          && materializedDuringFetchRef.current?.key === key
+          && materializedDuringFetchRef.current.controlsVersion === controlsReadVersion;
+        if (body !== null) {
+          if (awaitingMaterializationKeyRef.current === key) {
+            awaitingMaterializationKeyRef.current = null;
+          }
+          if (materializedDuringFetchRef.current?.key === key) {
+            materializedDuringFetchRef.current = null;
+          }
+        } else if (materializedWhileFetching) {
+          materializedDuringFetchRef.current = null;
+          if (awaitingMaterializationKeyRef.current === key) {
+            awaitingMaterializationKeyRef.current = null;
+          }
+        } else {
+          awaitingMaterializationKeyRef.current = key;
+        }
+
         setState((prev) => {
-          const applyRequest = !separateControls && accessRequestReadVersion === accessRequestReadVersionRef.current;
-          const applyPermissions = !separateControls && permissionReadVersion === permissionReadVersionRef.current;
+          const applyControls = !separateControls && !materializedWhileFetching && controlsReadVersion === controlsReadVersionRef.current;
+          const applyRequest = !separateControls && !materializedWhileFetching && accessRequestReadVersion === accessRequestReadVersionRef.current;
+          const applyPermissions = !separateControls && !materializedWhileFetching && permissionReadVersion === permissionReadVersionRef.current;
           const activitySnapshotAvailable = body !== null
             && threadIdentityMatches
             && (body.active_turn_id === null || typeof body.active_turn_id === "string")
@@ -1299,7 +1344,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             return {
               ...prev,
               loading: false,
-              separateControls,
+              separateControls: separateControls || (!applyControls ? prev.separateControls : false),
               hasPendingToolCalls: hasPending,
               completedTurnIds,
               tailActivityPending: true,
@@ -1308,10 +1353,10 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
               activeTurnId: nextActiveTurnId,
               activitySnapshotAvailable,
               ...(threadRunStateSnapshotAvailable ? { runState: threadRunState } : {}),
-              stopTarget: separateControls ? prev.stopTarget : threadStopTarget,
-              stopTargetSnapshotAvailable: separateControls
-                ? prev.stopTargetSnapshotAvailable
-                : threadStopTargetSnapshotAvailable,
+              stopTarget: applyControls ? threadStopTarget : prev.stopTarget,
+              stopTargetSnapshotAvailable: applyControls
+                ? threadStopTargetSnapshotAvailable
+                : prev.stopTargetSnapshotAvailable,
               workspaceAccessRequest: applyRequest
                 ? body?.workspace_access_request ?? null
                 : prev.workspaceAccessRequest,
@@ -1372,7 +1417,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             loadingNewer: false,
             error: null,
             historyAccessDenied: false,
-            separateControls,
+            separateControls: separateControls || (!applyControls && prev.key === key ? prev.separateControls : false),
             hasPendingToolCalls: hasPending,
             completedTurnIds,
             forkBoundaryMessageCount: forkBoundary === null
@@ -1401,11 +1446,11 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             activitySnapshotAvailable,
             runState: threadRunStateSnapshotAvailable
               ? threadRunState
-              : separateControls && prev.key === key
+              : !applyControls && prev.key === key
                 ? prev.runState
                 : undefined,
-            stopTarget: separateControls && prev.key === key ? prev.stopTarget : threadStopTarget,
-            stopTargetSnapshotAvailable: separateControls && prev.key === key
+            stopTarget: !applyControls && prev.key === key ? prev.stopTarget : threadStopTarget,
+            stopTargetSnapshotAvailable: !applyControls && prev.key === key
               ? prev.stopTargetSnapshotAvailable
               : threadStopTargetSnapshotAvailable,
             delegatedChildren: [],
@@ -1447,7 +1492,12 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
               : {}),
           };
         });
-        if (body === null) return;
+        if (body === null) {
+          if (materializedWhileFetching) {
+            void readLiveControls(key, controller.signal);
+          }
+          return;
+        }
         // Do not await controls before making the saved window renderable.
         if (separateControls) void readLiveControls(key, controller.signal);
 
@@ -1516,6 +1566,44 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
       turnIndexRequestAbortRef.current?.abort();
     };
   }, [client, denyHistoryRead, getToken, key, readLiveControls, refreshSeq]);
+
+  // A freshly created chat starts in memory until its first message persists
+  // the canonical session. If the initial history read raced ahead and saw 404,
+  // hydrate live controls and permissions as soon as the session materializes.
+  useEffect(() => {
+    if (!key || !key.startsWith("websocket:")) return;
+    const chatId = key.slice("websocket:".length);
+    if (!chatId || typeof client.onChat !== "function") return;
+    return client.onChat(chatId, (event) => {
+      if (
+        event.event !== "message_admitted"
+        && event.event !== "run_state"
+        && event.event !== "stop_target"
+        && event.event !== "user_message"
+      ) {
+        return;
+      }
+      const current = stateRef.current;
+      if (current.client === client && current.key === key) {
+        if (current.historyAccessDenied || current.workspacePermissions !== null) return;
+      }
+      if (liveControlsInFlightRef.current?.key === key) return;
+      if (awaitingMaterializationKeyRef.current === key) {
+        awaitingMaterializationKeyRef.current = null;
+        setState((prev) => prev.client === client && prev.key === key && prev.workspacePermissions === null
+          ? { ...prev, workspacePermissionsLoading: true, workspacePermissionsError: false }
+          : prev);
+        void readLiveControls(key);
+        return;
+      }
+      if (current.client !== client || current.key !== key || current.loading) {
+        materializedDuringFetchRef.current = {
+          key,
+          controlsVersion: controlsReadVersionRef.current,
+        };
+      }
+    });
+  }, [client, key, readLiveControls]);
 
   // Keep the renderer cache in step with the settled tail window. Writing it
   // here, rather than mid-fetch, means a scroll-back prefix and any merged
@@ -1620,6 +1708,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
       const body = await fetchWebuiThreadControls(getToken(), requestedKey);
       const permissions = normalizeWorkspacePermissionProjection(body.workspace_permissions);
       if (permissions === null) throw new Error("permission_state_unavailable");
+      if (awaitingMaterializationKeyRef.current === requestedKey) {
+        awaitingMaterializationKeyRef.current = null;
+      }
       if (readVersion === permissionReadVersionRef.current) {
         setState((prev) => prev.key === requestedKey
           ? {
@@ -1660,6 +1751,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     if (current && current.runtime_id !== normalized.runtime_id) {
       void refreshWorkspacePermissions().catch(() => {});
       return;
+    }
+    if (awaitingMaterializationKeyRef.current === key) {
+      awaitingMaterializationKeyRef.current = null;
     }
     setState((prev) => prev.key === key
       ? {

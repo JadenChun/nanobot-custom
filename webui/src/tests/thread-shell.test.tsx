@@ -2845,6 +2845,62 @@ describe("ThreadShell", () => {
     expect(onCreateChat.mock.calls[0]).toHaveLength(3);
   });
 
+  it("hydrates Sandbox access after an initial 404 when the first message is admitted", async () => {
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockResolvedValue("new-chat-race");
+    let admitted = false;
+    const controlsPermissions = {
+      version: 1 as const,
+      runtime_id: "e".repeat(32),
+      revision: 1,
+      mode: "restricted" as const,
+      state: "active" as const,
+      can_enable_full: true,
+      full_access_unavailable_reason: null,
+      task_access: null,
+      retirement: null,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("websocket%3Anew-chat-race/webui-thread")) {
+        if (url.includes("view=controls") && admitted) {
+          return httpJson({
+            view: "controls",
+            sessionKey: "websocket:new-chat-race",
+            workspace_permissions: controlsPermissions,
+            workspace_access_request: null,
+          });
+        }
+        return { ok: false, status: 404, json: async () => ({ error: "session not found" }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }));
+
+    const { rerender } = render(fullDraftShell(client, onCreateChat).element);
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "check status" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onCreateChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      rerender(fullDraftShell(client, onCreateChat, session("new-chat-race")).element);
+    });
+    await waitFor(() => expectSendMessageWithTurn(client, "new-chat-race", "check status"));
+
+    admitted = true;
+    await act(async () => {
+      client._emitChat("new-chat-race", {
+        event: "message_admitted",
+        chat_id: "new-chat-race",
+        turn_id: "t-first",
+        starts_turn: true,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Workspace access mode: Sandbox" })).toBeEnabled();
+    });
+  });
+
   it("keeps the message when Full cannot be applied at first send", async () => {
     const user = (await import("@testing-library/user-event")).default.setup();
     const client = makeClient();
@@ -5195,6 +5251,17 @@ describe("ThreadShell", () => {
     let replySent = false;
     let owningReads = 0;
     client.requestMutation.mockImplementation(async <T,>(action: string): Promise<T> => {
+      if (action === "workspace.access.continue") {
+        return {
+          workspace_scope: fixture.readyScope,
+          workspace_access_request: {
+            ...fixture.readyRequest,
+            status: "continued",
+            revision: fixture.readyRequest.revision + 1,
+            can_continue: false,
+          },
+        } as T;
+      }
       if (action !== "workspace.access.allow_once") throw new Error(`Unexpected mutation ${action}`);
       started();
       await replyGate;
@@ -5248,13 +5315,94 @@ describe("ThreadShell", () => {
     act(() => { emit(); emit(); });
     expect(owningReads).toBe(2);
     await act(async () => { releaseReads(); });
-    await screen.findByRole("heading", { name: "Ready to continue" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Continue task" })).toBeEnabled());
-    expect(acknowledged).toHaveBeenCalledTimes(1);
-    expect(client.requestMutation).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(client.requestMutation).toHaveBeenCalledWith(
+      "workspace.access.continue",
+      {
+        chat_id: "chat-title",
+        access_request_id: fixture.readyRequest.access_request_id,
+        expected_revision: fixture.readyRequest.revision,
+      },
+      20_000,
+    ));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Ready to continue" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Task continued" })).not.toBeInTheDocument();
+    });
+    expect(client.requestMutation).toHaveBeenCalledTimes(2);
     expect(client.requestMutation).toHaveBeenCalledWith("workspace.access.allow_once",
       expect.objectContaining({ path: submittedPath }), 20_000);
     expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the chat Working in workspace unchanged when Once approves a separate folder", async () => {
+    const client = makeClient();
+    const fixture = onceRecoveryFixtures("/projects/one-time-check");
+    const unchangedScope = fixture.initialScope;
+    fixture.onceResult.workspace_scope = unchangedScope;
+    const acknowledged = vi.fn();
+    let replySent = false;
+    client.requestMutation.mockImplementation(async <T,>(action: string): Promise<T> => {
+      if (action === "workspace.access.allow_once") {
+        replySent = true;
+        return fixture.onceResult as T;
+      }
+      if (action === "workspace.access.continue") {
+        return {
+          workspace_scope: unchangedScope,
+          workspace_access_request: {
+            ...fixture.readyRequest,
+            status: "continued",
+            revision: fixture.readyRequest.revision + 1,
+            can_continue: false,
+          },
+        } as T;
+      }
+      throw new Error(`Unexpected mutation ${action}`);
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes("websocket%3Achat-title/webui-thread")) {
+        return { ok: false, status: 404, json: async () => ({}) };
+      }
+      return httpJson({
+        ...folderAccessThreadFixture,
+        workspace_scope: unchangedScope,
+        workspace_access_request: replySent ? fixture.readyRequest : folderAccessRequestFixture,
+        workspace_permissions: replySent ? fixture.readyPermissions : fixture.initialPermissions,
+      });
+    }));
+    const workspaces = managedRecoveryWorkspaces();
+    workspaces.default_scope = unchangedScope;
+    workspaces.controls.permission_v2 = true;
+    render(wrap(client, <ThreadShell
+      session={{ ...session("chat-title"), workspaceScope: unchangedScope }}
+      title="Chat chat-title" onToggleSidebar={() => {}}
+      workspaceScope={unchangedScope} workspaces={workspaces}
+      onRefreshWorkspaces={async () => {}} onWorkspaceScopeAcknowledged={acknowledged}
+    />));
+    await screen.findByRole("heading", { name: "Folder access needed" });
+    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder path" }), {
+      target: { value: "/projects/one-time-check" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Allow once and use folder" }));
+    await waitFor(() => expect(client.requestMutation).toHaveBeenCalledWith(
+      "workspace.access.continue",
+      {
+        chat_id: "chat-title",
+        access_request_id: fixture.readyRequest.access_request_id,
+        expected_revision: fixture.readyRequest.revision,
+      },
+      20_000,
+    ));
+    expect(acknowledged).toHaveBeenCalledWith(unchangedScope);
+    expect(acknowledged).not.toHaveBeenCalledWith(
+      expect.objectContaining({ project_path: "/projects/one-time-check" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Ready to continue" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Task continued" })).not.toBeInTheDocument();
+    });
   });
 
   it.each(["reply-path", "event-path", "unrelated-focus", "runtime", "replacement-task"])(
@@ -5459,7 +5607,21 @@ describe("ThreadShell", () => {
     const releaseOwningReads: Array<() => void> = [];
     let resolveOwningReadsStarted: (() => void) | null = null;
     const owningReadsStarted = new Promise<void>((resolve) => { resolveOwningReadsStarted = resolve; });
+    let releaseContinue!: () => void;
+    const continueGate = new Promise<void>((resolve) => { releaseContinue = resolve; });
     client.requestMutation.mockImplementation(async <T,>(action: string): Promise<T> => {
+      if (action === "workspace.access.continue") {
+        await continueGate;
+        return {
+          workspace_scope: readyScope,
+          workspace_access_request: {
+            ...readyRequest,
+            status: "continued",
+            revision: readyRequest.revision + 1,
+            can_continue: false,
+          },
+        } as T;
+      }
       if (action !== "workspace.access.allow_once") throw new Error(`Unexpected mutation ${action}`);
       latestRequest = readyRequest;
       latestScope = readyScope;
@@ -5559,13 +5721,15 @@ describe("ThreadShell", () => {
 
     await act(async () => { releaseOwningReads[1]?.(); });
     await waitFor(() => expect(consumedOwningReadCount).toBe(2));
-    const readyHeading = await screen.findByRole("heading", { name: "Ready to continue" });
-    const settledSection = readyHeading.closest("section");
-    await waitFor(() => {
-      expect(settledSection).toHaveAttribute("aria-busy", "false");
-      expect(screen.getByRole("button", { name: "Continue task" })).toBeEnabled();
-    });
-    expect(document.activeElement).toBe(readyHeading);
+    await waitFor(() => expect(client.requestMutation).toHaveBeenCalledWith(
+      "workspace.access.continue",
+      {
+        chat_id: "chat-title",
+        access_request_id: readyRequest.access_request_id,
+        expected_revision: readyRequest.revision,
+      },
+      20_000,
+    ));
     expect(screen.getByLabelText("Message input")).toHaveValue("Keep this draft while access refreshes");
 
     act(() => {
@@ -5573,9 +5737,12 @@ describe("ThreadShell", () => {
       emitMatchingEvent();
     });
     expect(owningReadCount).toBe(2);
-    expect(readyHeading.closest("section")).toHaveAttribute("aria-busy", "false");
-    expect(screen.getByRole("button", { name: "Continue task" })).toBeEnabled();
-    expect(client.requestMutation).toHaveBeenCalledTimes(1);
+    await act(async () => { releaseContinue(); });
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Ready to continue" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Task continued" })).not.toBeInTheDocument();
+    });
+    expect(client.requestMutation).toHaveBeenCalledTimes(2);
     expect(client.sendMessage).not.toHaveBeenCalled();
   });
 
@@ -5794,6 +5961,19 @@ describe("ThreadShell", () => {
         }
         return readyResult as T;
       }
+      if (action === "workspace.access.continue") {
+        const continuedRequest: FolderAccessRequest = {
+          ...readyResult.workspace_access_request,
+          status: "continued",
+          revision: readyResult.workspace_access_request.revision + 1,
+          can_continue: false,
+        };
+        latestRequest = continuedRequest;
+        return {
+          workspace_scope: readyResult.workspace_scope,
+          workspace_access_request: continuedRequest,
+        } as T;
+      }
       throw new Error(`Unexpected mutation ${action}`);
     });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -5823,9 +6003,16 @@ describe("ThreadShell", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save access and use folder" }));
 
-    const readyHeading = await screen.findByRole("heading", { name: "Ready to continue" });
+    await waitFor(() => expect(client.requestMutation).toHaveBeenCalledWith(
+      "workspace.access.continue",
+      {
+        chat_id: "chat-title",
+        access_request_id: readyResult.workspace_access_request.access_request_id,
+        expected_revision: readyResult.workspace_access_request.revision,
+      },
+      20_000,
+    ));
     if (!eventBeforeResponse) {
-      latestRequest = readyResult.workspace_access_request;
       act(() => client._emitSessionUpdate(
         "chat-title",
         "metadata",
@@ -5834,11 +6021,11 @@ describe("ThreadShell", () => {
       ));
     }
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Continue task" })).toBeEnabled();
-      expect(readyHeading.closest("section")).toHaveAttribute("aria-busy", "false");
+      expect(screen.queryByRole("heading", { name: "Folder access needed" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Ready to continue" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Task continued" })).not.toBeInTheDocument();
     });
     expect(resolvePayloads).toEqual([expect.objectContaining({ path: "/projects/freelance" })]);
-    expect(screen.getAllByText("Read only · Commands off").length).toBeGreaterThan(0);
     expect(client.sendMessage).not.toHaveBeenCalled();
   });
 
@@ -5877,6 +6064,17 @@ describe("ThreadShell", () => {
         resolvePayloads.push(payload);
         return readyResult as T;
       }
+      if (action === "workspace.access.continue") {
+        return {
+          workspace_scope: readyResult.workspace_scope,
+          workspace_access_request: {
+            ...readyResult.workspace_access_request,
+            status: "continued",
+            revision: readyResult.workspace_access_request.revision + 1,
+            can_continue: false,
+          },
+        } as T;
+      }
       throw new Error(`Unexpected mutation ${action}`);
     });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -5906,7 +6104,19 @@ describe("ThreadShell", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save access and use folder" }));
 
-    await screen.findByRole("heading", { name: "Ready to continue" });
+    await waitFor(() => expect(client.requestMutation).toHaveBeenCalledWith(
+      "workspace.access.continue",
+      {
+        chat_id: "chat-title",
+        access_request_id: readyResult.workspace_access_request.access_request_id,
+        expected_revision: readyResult.workspace_access_request.revision,
+      },
+      20_000,
+    ));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Ready to continue" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Task continued" })).not.toBeInTheDocument();
+    });
     expect(resolvePayloads).toEqual([expect.objectContaining({
       path: "/projects/freelance",
       expected_grants_revision: 1,

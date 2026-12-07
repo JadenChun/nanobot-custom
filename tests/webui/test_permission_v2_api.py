@@ -624,7 +624,8 @@ def test_allow_once_expands_home_input_and_preserves_receipt_spelling(
     assert result["once_receipt"]["canonical_path"] == str(selected.resolve())
     assert result["once_receipt"]["file_access"] == "read_only"
     assert result["once_receipt"]["commands"] is False
-    assert result["workspace_scope"]["project_path"] == str(selected.resolve())
+    assert result["workspace_access_request"]["selected_path"] == str(selected.resolve())
+    assert result["workspace_scope"]["project_path"] == str(home.resolve())
     assert grants.snapshot().grants == ()
 
 

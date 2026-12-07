@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Folder, Loader2 } from "lucide-react";
+import { Folder, Loader2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -124,6 +124,7 @@ function ExistingFolderAccessRequestCard({
   const [notice, setNotice] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const submissionLock = useRef(false);
   const pickerRunRef = useRef(0);
   const reviewTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -149,6 +150,8 @@ function ExistingFolderAccessRequestCard({
   };
   const actionIdentityRef = useRef(currentIdentity);
   actionIdentityRef.current = currentIdentity;
+  const workspacePermissionsRef = useRef(workspacePermissions);
+  workspacePermissionsRef.current = workspacePermissions;
   const actionStillCurrent = (captured: ActionIdentity) => {
     if (!mountedRef.current) return false;
     const current = actionIdentityRef.current;
@@ -157,6 +160,19 @@ function ExistingFolderAccessRequestCard({
       && current.revision === captured.revision
       && current.taskTurnId === captured.taskTurnId
       && current.status === captured.status;
+  };
+  const readyStillCurrent = (captured: ActionIdentity, ready: FolderAccessRequest) => {
+    if (!mountedRef.current) return false;
+    const current = actionIdentityRef.current;
+    if (
+      current.chatId !== captured.chatId
+      || current.requestId !== ready.access_request_id
+      || current.taskTurnId !== ready.task.turn_id
+    ) return false;
+    return (
+      (current.revision === ready.revision && current.status === ready.status)
+      || (current.revision === captured.revision && current.status === captured.status)
+    );
   };
   const reviewing = !!reviewIdentity && actionStillCurrent(reviewIdentity);
   const openReview = (trigger: HTMLButtonElement, clearPath = false) => {
@@ -368,6 +384,77 @@ function ExistingFolderAccessRequestCard({
     }
   };
 
+  const continueResolvedRequest = async (
+    ready: FolderAccessRequest,
+    identity: ActionIdentity,
+    verified?: {
+      latestRequest?: FolderAccessRequest | null;
+      latestPermissions?: WorkspacePermissionProjection | null;
+      expectedRuntimeId?: string;
+      initialPermissions?: WorkspacePermissionProjection | null;
+    },
+  ) => {
+    if (!readyStillCurrent(identity, ready)) return;
+    if (
+      ready.status !== "ready"
+      || !ready.can_continue
+      || !folderOperationCanContinue(ready.operation, ready.selected_access)
+    ) return;
+    if (verified && "latestRequest" in verified) {
+      const latestRequest = verified.latestRequest;
+      if (
+        !latestRequest
+        || latestRequest.access_request_id !== ready.access_request_id
+        || latestRequest.revision !== ready.revision
+        || latestRequest.task.turn_id !== ready.task.turn_id
+        || latestRequest.status !== "ready"
+        || !latestRequest.can_continue
+        || !folderOperationCanContinue(latestRequest.operation, latestRequest.selected_access)
+      ) return;
+    }
+    if (permissionV2Enabled && ready.selected_duration === "once") {
+      const latestPermissions = verified?.latestPermissions ?? null;
+      const currentPermissions = workspacePermissionsRef.current;
+      const permissionsValid = (candidate: WorkspacePermissionProjection | null) => (
+        !!candidate
+        && candidate.state === "active"
+        && (!verified?.expectedRuntimeId || candidate.runtime_id === verified.expectedRuntimeId)
+        && candidate.task_access?.task_turn_id === ready.task.turn_id
+        && candidate.task_access.state === "active"
+      );
+      if (
+        !permissionsValid(latestPermissions)
+        || (
+          currentPermissions !== null
+          && currentPermissions !== verified?.initialPermissions
+          && !permissionsValid(currentPermissions)
+        )
+      ) return;
+    }
+    setBusyAction("continue");
+    try {
+      const continued = await continueWorkspaceAccessRequest(
+        client,
+        chatId,
+        ready.access_request_id,
+        ready.revision,
+      );
+      if (!readyStillCurrent(identity, ready)) return;
+      onUpdateRequest(continued.workspace_access_request);
+      onApplyWorkspaceScope(continued.workspace_scope);
+    } catch (reason) {
+      if (!readyStillCurrent(identity, ready)) return;
+      setError(folderAccessErrorMessage(reason, t));
+      await refreshAfterFailure({
+        chatId: identity.chatId,
+        requestId: ready.access_request_id,
+        revision: ready.revision,
+        taskTurnId: ready.task.turn_id,
+        status: ready.status,
+      });
+    }
+  };
+
   const resolve = async (
     selectedPath: string,
     grantsRevision: number,
@@ -409,6 +496,7 @@ function ExistingFolderAccessRequestCard({
     setReviewIdentity(null);
     setNotice(null);
     await onRefreshWorkspaces();
+    await continueResolvedRequest(result.workspace_access_request, identity);
   };
 
   const resolveAllowedFolder = async (selectedPath: string) => {
@@ -504,11 +592,17 @@ function ExistingFolderAccessRequestCard({
         onUpdateWorkspacePermissions?.(result.workspace_permissions);
         setReviewIdentity(null);
         setNotice(null);
-        await Promise.all([
+        const [latestRequest, latestPermissions] = await Promise.all([
           onRefreshRequest(),
-          onRefreshWorkspacePermissions?.() ?? Promise.resolve(null),
+          onRefreshWorkspacePermissions?.() ?? Promise.resolve(result.workspace_permissions),
           onRefreshWorkspaces(),
         ]);
+        await continueResolvedRequest(result.workspace_access_request, identity, {
+          latestRequest,
+          latestPermissions,
+          expectedRuntimeId: result.workspace_permissions.runtime_id,
+          initialPermissions: workspacePermissions,
+        });
         return;
       }
       let grantsRevision = management.grants_revision;
@@ -740,6 +834,59 @@ function ExistingFolderAccessRequestCard({
             ? t("workspace.recovery.headingCancelled", { defaultValue: "Task cancelled" })
             : t("workspace.recovery.headingInvalidated", { defaultValue: "Task can't continue" });
 
+  const isRetiringOnce = onceTaskSelected
+    && (currentTaskAccess?.state === "retiring" || request.task_access_state === "retiring");
+  const currentDismissKey = `${chatId}:${request.access_request_id}:${request.revision}`;
+  if ((request.status === "continued" || request.status === "cancelled") && !isRetiringOnce) {
+    return null;
+  }
+  if (request.status === "invalidated" && dismissedKey === currentDismissKey && !isRetiringOnce) {
+    return null;
+  }
+
+  const showSelectedFolderScope = request.status !== "pending"
+    && !!request.selected_path
+    && (request.target.kind === "unknown" || !sameWorkspacePath(request.selected_path, request.target.path));
+
+  if (request.status === "continuing" || request.status === "continued" || request.status === "cancelled" || request.status === "invalidated") {
+    const canDismiss = request.status === "invalidated" && !isRetiringOnce;
+    return (
+      <section
+        aria-label={heading}
+        aria-busy={busyAction !== null || requestLoading || request.status === "continuing"}
+        className="mx-auto mb-2 w-full max-w-3xl rounded-panel border border-border/60 bg-card shadow-sm"
+      >
+        <div className="flex items-start gap-2.5 px-3 py-2.5 sm:px-4">
+          {request.status === "continuing" ? (
+            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+          ) : (
+            <Folder className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          )}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <h2 ref={cardHeadingRef} tabIndex={-1} className="text-[12.5px] font-semibold text-foreground focus:outline-none">
+              {heading}
+            </h2>
+            <p role="status" className="text-[12px] text-muted-foreground">
+              {requestLoading
+                ? t("workspace.recovery.refreshing", { defaultValue: "Checking the task status…" })
+                : status}
+            </p>
+          </div>
+          {canDismiss ? (
+            <button
+              type="button"
+              aria-label={t("thread.composer.reattachDismiss", { defaultValue: "Dismiss" })}
+              onClick={() => setDismissedKey(currentDismissKey)}
+              className="grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label={heading}
@@ -781,7 +928,7 @@ function ExistingFolderAccessRequestCard({
                 ) : null}
               </div>
             )}
-            {request.status !== "pending" && request.selected_path ? (
+            {showSelectedFolderScope ? (
               <p className="break-all text-[11px] text-muted-foreground">
                 {t("workspace.recovery.selectedFolderScope", {
                   path: request.selected_path,
@@ -1218,6 +1365,28 @@ function FolderProposalCard(props: FolderAccessCardProps) {
       props.onApplyWorkspaceScope(result.workspace_scope);
       await props.onRefreshWorkspaces();
       await props.onRefreshWorkspacePermissions?.();
+      const ready = result.workspace_access_request;
+      const readyIdentity = `${props.chatId}:${ready.access_request_id}:${ready.revision}:${ready.task.turn_id}:${ready.status}`;
+      const proposalReadyCurrent = mounted.current && (
+        latestIdentity.current === identity || latestIdentity.current === readyIdentity
+      );
+      if (
+        proposalReadyCurrent
+        && ready.status === "ready"
+        && ready.can_continue
+        && folderOperationCanContinue(ready.operation, ready.selected_access)
+      ) {
+        const continued = await continueWorkspaceAccessRequest(
+          client,
+          request.chat_id,
+          ready.access_request_id,
+          ready.revision,
+        );
+        if (mounted.current && (latestIdentity.current === identity || latestIdentity.current === readyIdentity)) {
+          props.onUpdateRequest(continued.workspace_access_request);
+          props.onApplyWorkspaceScope(continued.workspace_scope);
+        }
+      }
     } catch (reason) {
       props.onResolveResult?.(intent, null);
       if (!stillCurrent()) return;

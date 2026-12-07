@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import asyncio
+    from pathlib import Path
 
     from kohaku.security.desktop_permissions import WorkspaceTaskAccessReference
     from kohaku.security.workspace_access import WorkspaceScope
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 class LiveFolderSelection:
     scope: WorkspaceScope
     task_reference: WorkspaceTaskAccessReference | None
+    granted_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -788,6 +788,6 @@ async def test_restore_turn_registers_select_workspace_for_ungranted_once(tmp_pa
     assert not grants.view.is_managed
     assert grants.snapshot().revision == 0
     assert context.tools is not None
-    assert context.tools.has("select_workspace")
+    assert not context.tools.has("select_workspace")
     assert context.tools.has("request_folder_access")
-    assert context.tools.tool_names == ["select_workspace", "request_folder_access"]
+    assert context.tools.tool_names == ["request_folder_access"]
