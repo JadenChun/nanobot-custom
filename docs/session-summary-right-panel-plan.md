@@ -1,0 +1,445 @@
+# Session Summary & Right Panel — UX Improvement Plan
+
+**Status:** Final — ready for implementation (2026-12-07)
+**Branch:** `staging` — work happens directly on `staging`, no feature branches or PRs (section 6)
+**Implementer:** Claude Sonnet sessions in this repository, one work package (WP) at a time
+**Scope:** WebUI (shared Desktop + Mobile UI), WebUI gateway routes, remote (Mobile) contract for two new read routes
+**Reference:** Codex desktop screen recording, 2026-12-07 (summary menu → typed right-panel tabs)
+
+**Goal:** Make the session summary a compact **index**. The right panel becomes a set of
+**purpose-built viewers**, one tab per item:
+
+- a diff review for changes
+- a terminal for processes
+- a Sources-style list for artifacts
+- a media viewer for files
+
+This replaces today's "list → bigger list" flow.
+
+---
+
+## 1. Current state (evidence, as of `88e0c642e`)
+
+| Area | Today | Problem | Code |
+|---|---|---|---|
+| Drill-in | Summary card row → single generic "Session summary" tab → `SessionActivityPanel` segmented buttons + list | Two list levels before any content; panel duplicates the card | `components/thread/SessionInfoPopover.tsx` |
+| Changes | File name + `+/−`; click opens the whole current file | No diff. `UIFileEdit.diff` (unified, ≤500 lines/edit, persisted in the transcript) is dropped by the summary; `FileEditRow` already renders diffs with syntax highlighting | `session-file-changes.ts`, `activity/FileEditRow.tsx`, `kohaku/utils/file_edit_events.py` |
+| Processes | Output in an expandable `<pre class="max-h-60">` inside a list row | Not a terminal: no follow-tail, no full height, no status header | `SessionProcessList.tsx` (`ProcessOutputTail`) |
+| Tabs | `InspectorTabId = "session" \| "subagents" \| "file" \| "assets"` | One tab per *kind*: a second file replaces the first; a diff and a process can't be open together | `ThreadInspector.tsx`, `ThreadShell.tsx` (`openInspectorTabs`) |
+| Summary access | Card offered from 720 px pane width (floating card 720–1040, rail 1040–1328, gutter ≥1328); with a docked side panel it needs ≥1040; never on the mobile runtime; hidden when the inspector is modal | With the side panel open, the card **and** its header toggle usually vanish exactly when the user drills in | `ThreadShell.tsx` (`SESSION_SUMMARY_*`, `sessionSummaryAvailable`) |
+| Artifacts | Three text rows with tiny thumbnails; the file tab has no viewer toolbar; source/provenance not shown | Feels like a raw data list; Codex "Sources" shows *where each item came from* | `SessionArtifactList.tsx`, `FilePreviewPanel.tsx`, `kohaku/webui/session_artifacts.py` |
+| Workspace state | No git awareness; changes only from the loaded transcript window (`historyPartial`) | Can't review what is actually different on this branch | no endpoint |
+| Dead code | `SessionInfoPopover`, `SessionSummaryPanel` only referenced by tests | Two parallel summary UIs | `tests/session-info-popover.test.tsx` |
+
+## 2. Target experience
+
+1. **Summary menu (index).** The header summary button (`ListTodo`) is available whenever a session exists,
+   at every width, including while the side panel is open. It opens a compact menu: a popover on desktop,
+   a bottom sheet on the mobile runtime. Sections, in order:
+   - **Changes:** `N files +a −d`; plus `repo · branch +a −d` for git workspaces.
+   - **Processes:** running first, with a spinner; up to 3, plus "View all".
+   - **Subagents:** status dots.
+   - **Artifacts:** a thumbnail strip, up to 3 rows, and "View all".
+   - **Automations.**
+
+   Every row opens its target tab and closes the menu.
+2. **Item tabs.** Each opened item is its own right-panel tab with a specific label
+   (`apple_status_prefetch.go`, `pnpm test`, `Changes`). Reopening focuses the existing tab.
+3. **Typed viewers:**
+   - **Changes:** diff review with stacked file cards, sticky headers, a toolbar, and scope switching.
+   - **Process:** terminal with live tail, status header, Stop and Copy.
+   - **Artifacts:** Sources-style list with provenance.
+   - **File/media:** preview plus a viewer toolbar.
+   - **Subagent / Generated assets:** unchanged viewers, hosted as item tabs.
+4. **Full view.** The panel takes over the chat area and the composer floats at the bottom. Esc or "Exit full view" restores the layout.
+5. **Mobile.** The inspector stays a full-screen dialog, with a back stack (Summary → item → Back)
+   instead of a tab strip. State survives sleep and reconnect.
+
+## 3. Final decisions
+
+| # | Decision |
+|---|---|
+| D1 | One **Changes** tab per session, not one per file. Clicking a file row opens or focuses Changes, scrolls to that file card, and highlights it briefly. "Open file" on a card opens a `file:` tab. |
+| D2 | Session-edit diffs are shown **per edit** under each file card ("Edit k of n · Jump to turn"). Unified diffs from separate edits are never merged on the client. |
+| D3 | Subagent history stays a **single** tab; opening another child replaces it. The `childHistoryInspection` provenance logic is not refactored. |
+| D4 | Open tabs reset on session switch and are not persisted. *(G5 accepted)* |
+| D5 | At most 8 tabs. Opening a 9th closes the least recently used tab that is not selected. |
+| D6 | The header button opens the **menu** at every width. The **gutter card** (pane ≥ 1328 px, existing preference) stays. When the gutter card can show, the button keeps toggling the card as today. The **rail** (1040–1328) and **floating card** (720–1040) layouts are removed; the menu covers those widths. This supersedes the floating layout from `f1aa0ea7d`. *(G3 accepted)* |
+| D7 | The card and the menu render the **same** section components (`SessionSummarySections`). |
+| D8 | Workspace git integration is **read-only**. No commit, push, branch switch, or PR actions. *(G1 accepted)* |
+| D9 | Process output renders basic SGR colours (16 + bright, bold, dim). Other escape sequences are stripped. |
+| D10 | **No separate Sources tab.** The **Artifacts** tab is our Sources equivalent and adopts its presentation: title, full path/URL line, provenance line, open/reference actions (section 4.4). *(G4 resolved)* |
+| D11 | Default Changes scope is **This chat**. The last choice is remembered per device. Workspace scopes appear only for git workspaces. *(G2 accepted)* |
+
+There are no open gates. If repository reality contradicts this plan, stop and ask (section 6).
+
+## 4. Architecture
+
+### 4.1 Item-keyed inspector tabs (foundation, WP1)
+
+- New `webui/src/components/thread/inspector-tabs.ts`:
+  - ``type InspectorTabKey = "changes" | "processes" | "artifacts" | "subagents" | "subagent" | "assets" | `process:${string}` | `file:${string}` ``
+  - The overview keys are `processes`, `artifacts` and `subagents` ("View all" lists). `subagent` is the single child-history tab (D3).
+  - `useInspectorTabs()` is a reducer exposing:
+    - `open(key, { reveal? })`: dedupe + focus, LRU cap (D5); a new `reveal` payload replaces the old one.
+    - `close(key)`: selects the right neighbour, else the left.
+    - `select(key)`.
+    - `reset()`: called on `historyKey` change.
+  - `reveal` carries per-tab intents such as `{ file: previewPath }` for Changes.
+- `ThreadInspector.tsx`:
+  - Tabs are `{ key, label, closeLabel, icon, content }`.
+  - DOM ids must come from the tab index or a hash, never raw keys (keys contain paths).
+  - The tab strip scrolls horizontally: tabs 7–15 rem wide, the selected tab scrolled into view, edge fades, and an overflow dropdown when tabs don't fit.
+  - Keyboard behaviour, the resize handle, exit animations, the modal dialog variant, and `forceSheet` are unchanged.
+- `ThreadShell.tsx`:
+  - Replace `activityInspectorView`, `activityInspectorProcessId`/`Nonce`, `filePreviewPath`, `assetsInspectorOpen` and `selectedInspector` with the hook.
+  - Route every existing entry point through `open()`: `handleOpenFilePreview`, `handleOpenSessionActivity`, the assets toggle, the side-panel toggle, and child history.
+  - `processSheet` becomes "the selected key is `processes` or `process:*` on the mobile runtime".
+
+### 4.2 Changes tab — session edits (WP2, no backend change)
+
+- `session-file-changes.ts`: each file keeps
+  `edits: Array<{ callId, messageId, turnId?, createdAt, added, deleted, diff?: UIFileDiff, binary, removed }>`.
+  Totals and `records` retention across history refresh behave as today.
+- Extract `FileUnifiedDiff` (and its helpers) from `activity/FileEditRow.tsx` into `activity/FileUnifiedDiff.tsx`.
+  `FileEditRow` imports it and behaves identically.
+- New `components/thread/changes/SessionChangesPanel.tsx` (+ `ChangeFileCard.tsx`):
+  - **Toolbar:** scope control (WP7), totals `+a −d`, file filter, expand/collapse all, refresh, and a "Loaded history only" badge when `historyPartial`.
+  - **File index:** collapsible list (name, folder, `+/−`) to jump to a card.
+  - **Cards:** the sticky header holds name, folder, `+/−`, edit count, "Open file", and collapse. The body holds the per-edit diffs.
+  - **Fallbacks:** labelled placeholders for truncated, binary, and removed edits; "Open file" where the file still exists.
+  - **Performance:** card bodies render lazily with `IntersectionObserver`. When there are more than 30 files, cards start collapsed.
+- **Jump to turn:**
+  - If the edit's message is in the loaded window, scroll to it through the viewport handle. Add `jumpToMessage(messageId)` to `ThreadViewport`'s handle if no equivalent exists.
+  - Otherwise, resolve the turn's `cursor` from `sessionTurns` by `turnId` and call `handleJumpToTurn(cursor)`.
+  - Hide the link when neither is possible.
+
+### 4.3 Process tab — terminal (WP3)
+
+- Extract the polling, revision, and abort logic of `ProcessOutputTail` into `hooks/useProcessOutput.ts`.
+- New `lib/ansi.ts`: a small SGR parser to segments (D9), with unit tests.
+- New `components/thread/process/ProcessTerminalPanel.tsx`:
+  - **Header:** summary/command, cwd, status, duration, exit code; Stop (`terminateSessionProcess`), Copy output, and full view (after WP8).
+  - **Body:** full-height monospace output. It follows the tail while pinned to the bottom; scrolling up shows a "Jump to latest" pill. Truncation shows a notice.
+  - Use the largest tail the server allows. Read the cap in the gateway's process-output handler, and keep the remote bound in `operations-v1.json` unchanged unless it is too small; if so, ask.
+- `SessionProcessList` rows open `process:<id>` tabs. The inline output expander is removed.
+
+### 4.4 Artifacts tab (Sources-style) and media viewer (WP4)
+
+- The **Artifacts tab** (`artifacts` key) is a flat, newest-first list with the existing kind filter chips and "Load more". Each row has:
+  - a leading thumbnail (images) or kind icon;
+  - the **title**;
+  - a **path/URL line**: monospace, middle-truncated, full value in a tooltip, with a copy action;
+  - a **provenance line**: the label for `source`, a relative time, and "Jump to turn" (via `turnId`, same rules as 4.2). Labels by `source`:
+    - `explicit` → "Shared by the assistant"
+    - `media_tool` → "Generated in this chat"
+    - `inferred` → "Created in this chat"
+  - **actions:** click opens a `file:` tab; Reference in chat (existing `onReferenceArtifact`); Open in (desktop only, existing `openLocalFilePreview` actions).
+- **Summary Artifacts section:** a thumbnail strip (up to 4 media items, "+N"), then up to 3 document/plan rows, then "View all".
+- **`FilePreviewPanel.tsx` image branch:**
+  - fit / 100 % / zoom in and out: buttons, ctrl/⌘-wheel, and pinch, anchored to the pointer;
+  - a zoom % readout;
+  - an "Open in" dropdown;
+  - Download;
+  - Reference in chat.
+
+  Video, audio, and PDF keep their players and get the same header actions. Actions not supported on the mobile runtime are hidden.
+
+### 4.5 Summary menu (WP5)
+
+- New `components/thread/summary/SessionSummarySections.tsx` holds the shared sections (D7), extracted from `SessionSummaryCard`.
+- New `components/thread/summary/SessionSummaryMenu.tsx`:
+  - Radix `Popover` (`components/ui/popover.tsx`) on desktop; `components/ui/sheet.tsx` on the mobile runtime.
+  - Rows call `open(key)` and close the menu. Focus returns to the trigger.
+- `ThreadShell.tsx`:
+  - Implement D6.
+  - Remove the rail and floating branches and their constants (`SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH`, `SESSION_SUMMARY_FLOATING_CARD_WIDTH`, `session-summary-rail` CSS).
+  - The width gate applies only to the gutter card.
+- Delete `SessionInfoPopover` and `SessionSummaryPanel` (and `SessionActivityPanel` once WP1–WP4 replaced it). Migrate the useful assertions from their tests.
+
+### 4.6 Workspace changes (WP6 backend, WP7 UI)
+
+**Routes** (session-scoped, read-only, owner scope, `GET`):
+
+- `/api/sessions/{key}/workspace-changes?scope=uncommitted|branch&base=<ref>` returns
+  `{ is_git, project_path, repo_name, branch, upstream, base_ref, merge_base, base_candidates[], files: [{ path, old_path?, status, added, deleted, binary }], totals, truncated }`
+- `/api/sessions/{key}/workspace-changes/diff?scope=&base=&path=` returns `{ path, diff: UIFileDiff }`
+
+**Backend** — new `kohaku/webui/workspace_changes.py`, dispatched from `kohaku/webui/ws_http.py` (session route block next to `/file-preview`):
+
+- The handler follows `_handle_session_processes`: token check, `_decode_api_key`, `is_valid_webui_chat_id`.
+- The workspace comes from `self.workspaces.scope_for_session_key(key).project_path`.
+- Git runs through `asyncio.create_subprocess_exec`: fixed argv, no shell, cwd = project path, 10 s timeout, kill on timeout.
+- Hardening (blocks repo-config code execution):
+  - `-c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotepath=off`, `--no-pager`;
+  - `--no-ext-diff --no-textconv` on every diff;
+  - env `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`.
+- Commands: `rev-parse`, `status --porcelain=v2 -z`, `diff --numstat -z`, `merge-base`, `diff -- <path>`.
+- The base ref is validated with `rev-parse --verify --end-of-options <ref>^{commit}`. The default base is the upstream merge-base, then `origin/HEAD`, then `main`/`master`.
+- `path` must appear in the computed change list **and** pass `resolve_allowed_path`.
+- Untracked text files are diffed against empty, with the file read capped like the file preview.
+- Caps: 500 files (`truncated`); per-file diff of 3000 lines / 1 MB, using the same limiter shape as `build_unified_diff_payload`.
+- A non-git workspace returns `{ is_git: false }` with 200.
+
+**Remote (Mobile):**
+
+- Add both routes to `kohaku/remote/edge.py::_MOBILE_API_ROUTES`, with query allowlists `{scope, base}` and `{scope, base, path}`.
+- Add `sessions.workspace_changes` and `sessions.workspace_change_diff` to `kohaku/remote/contracts/operations-v1.json` (read, owner, replay none, explicit response bounds), plus the inventory rows in `kohaku/remote/operations.py`.
+
+**Frontend (WP7):**
+
+- `lib/api.ts` gets `fetchWorkspaceChanges` and `fetchWorkspaceChangeDiff`.
+- The Changes toolbar scope control offers **This chat** | **Uncommitted** | **Branch vs ‹base›**, with the base dropdown filled from `base_candidates` (D11).
+- Workspace scopes reuse `ChangeFileCard` with one diff per file, fetched lazily when visible.
+- Data refreshes on turn end, on manual refresh, and on window focus (Desktop hide/focus lifecycle).
+- The summary Changes section adds `repo · branch +a −d`, fetched when the menu opens and on turn end.
+
+### 4.7 Full view (WP8)
+
+- The inspector header gets an expand toggle (docked mode only).
+- In full view, the chat pane collapses to width 0 with `inert`.
+- The **same** composer element is moved through a portal target into a floating dock over the inspector, showing the thread title. It is never mounted twice, so the draft, attachments, and focus are kept.
+- Esc, "Exit full view", or closing the last tab restores the layout.
+- Not offered when the inspector is modal or on the mobile runtime.
+
+## 5. Work packages and order
+
+Run the WPs **in numeric order**, one at a time. Each WP is complete only when its validation passes and it is committed.
+
+| WP | Title | Depends on | Commit message(s) |
+|---|---|---|---|
+| WP1 | Item-keyed side-panel tabs | — | `refactor(webui): item-keyed side panel tabs` |
+| WP2 | Changes tab: session-edit diff review | WP1 | `refactor(webui): extract unified diff renderer`, `feat(webui): diff review in the Changes tab` |
+| WP3 | Process terminal tab | WP1 | `feat(webui): terminal view for session processes` |
+| WP4 | Sources-style Artifacts tab + media viewer toolbar | WP1 | `feat(webui): sources-style Artifacts tab`, `feat(webui): image viewer toolbar in file preview` |
+| WP5 | Summary menu, shared sections, layout cleanup | WP1–WP4 | `feat(webui): session summary menu at every width`, `refactor(webui): remove legacy summary popover and rail` |
+| WP6 | Workspace changes endpoint + remote contract | — | `feat(webui): read-only workspace changes endpoint`, `feat(remote): allow workspace changes routes on the mobile edge` |
+| WP7 | Changes scopes UI | WP2, WP5, WP6 | `feat(webui): uncommitted and branch scopes in the Changes tab` |
+| WP8 | Full view | WP1, WP5 | `feat(webui): full view for the side panel` |
+| WP9 | Mobile back stack + docs | WP5 | `feat(webui): back-stack navigation for the mobile side panel`, `docs: session summary and side panel feature map` |
+
+### WP briefs (self-contained for a Sonnet session)
+
+Each brief has the same parts:
+
+- **Files you own:** the only files you may create or substantially edit.
+- **Steps:** red → green → refactor where practical.
+- **Done when:** every item is verified by a test or a recorded manual check.
+
+#### WP1 — Item-keyed side-panel tabs
+- **Files you own:**
+  - `webui/src/components/thread/inspector-tabs.ts` (new)
+  - `webui/src/components/thread/ThreadInspector.tsx`
+  - the inspector-state and tab-building parts of `ThreadShell.tsx`
+  - `webui/src/tests/inspector-tabs.test.ts` (new)
+  - affected assertions in `thread-shell.test.tsx`, `session-artifacts.test.tsx`, `session-processes.test.tsx`
+- **Steps:**
+  1. Write reducer tests: dedupe, LRU cap 8 that skips the selected tab, close picks the right then the left neighbour, reset, reveal replacement.
+  2. Implement the hook.
+  3. Switch `ThreadInspector` to keyed tabs and add overflow handling.
+  4. Migrate `ThreadShell` state.
+  5. Until WP2–WP4 land, overview and Changes keys render the existing `SessionActivityPanel` content for that single view, with the segmented switcher hidden.
+- **Done when:**
+  - Two different files make two tabs; reopening one focuses it.
+  - A 9th tab evicts the least recently used non-selected tab.
+  - Closing a tab moves focus to the neighbour's tab button.
+  - A session switch clears all tabs.
+  - Resize, exit animation, the narrow-pane modal, the mobile process sheet, and keyboard navigation are unchanged.
+  - `bun run test`, `bun run lint`, and `bun run build` pass.
+
+#### WP2 — Changes tab: session-edit diff review
+- **Files you own:**
+  - `session-file-changes.ts`
+  - `activity/FileUnifiedDiff.tsx` (new, extracted)
+  - `activity/FileEditRow.tsx` (import only)
+  - `components/thread/changes/*` (new)
+  - `ThreadViewport.tsx` (only if `jumpToMessage` is needed)
+  - `webui/src/tests/session-changes-panel.test.tsx` (new)
+  - Changes-tab wiring in `ThreadShell.tsx`
+- **Steps:**
+  1. Extraction commit first, with `FileEditRow` tests unchanged and green.
+  2. Extend the summary model, with tests for per-edit records and diff retention.
+  3. Build the panel and cards.
+  4. Wire `open("changes", { reveal: { file } })`.
+- **Done when:**
+  - Every summarized file has a card, and every completed edit with a `diff` renders highlighted hunks.
+  - Truncated, binary, and removed edits show labelled fallbacks.
+  - A summary file click scrolls to and highlights its card.
+  - "Jump to turn" works for loaded and unloaded turns, or is hidden.
+  - A 200-file × 3-edit fixture opens without rendering collapsed bodies (assert in the test).
+
+#### WP3 — Process terminal tab
+- **Files you own:**
+  - `hooks/useProcessOutput.ts` (new)
+  - `lib/ansi.ts` (new)
+  - `components/thread/process/ProcessTerminalPanel.tsx` (new)
+  - `SessionProcessList.tsx`
+  - `webui/src/tests/process-terminal-panel.test.tsx` and `ansi.test.ts` (new)
+  - process-tab wiring in `ThreadShell.tsx`
+- **Done when:**
+  - Running output streams and follows the tail; scrolling up pauses following and shows "Jump to latest".
+  - Stop terminates the process and the status updates.
+  - Exit code and duration are shown.
+  - SGR colours render and unknown sequences are stripped.
+  - Unmounting stops polling (no request after unmount).
+  - Process rows open `process:<id>` tabs.
+
+#### WP4 — Sources-style Artifacts tab + media viewer
+- **Files you own:**
+  - `SessionArtifactList.tsx` (or a new `components/thread/artifacts/*`)
+  - `FilePreviewPanel.tsx`
+  - `webui/src/tests/session-artifacts.test.tsx`
+  - `webui/src/tests/file-preview-viewer.test.tsx` (new)
+  - artifacts-tab wiring in `ThreadShell.tsx`
+- **Done when:**
+  - Rows show title, path/URL (copyable), and a provenance label per `source`, with relative time.
+  - Filters and "Load more" work.
+  - Clicking a row opens a `file:` tab, and Reference in chat works.
+  - Images open fit-to-panel; zoom in, out, and 100 % work, with pointer-anchored wheel and pinch.
+  - Unsupported actions are hidden on the mobile runtime.
+  - The summary compact view shows the thumbnail strip with "+N".
+
+#### WP5 — Summary menu, shared sections, layout cleanup
+- **Files you own:**
+  - `components/thread/summary/*` (new)
+  - `SessionInfoPopover.tsx` (split/delete)
+  - `ThreadHeader.tsx` (trigger only)
+  - summary layout code in `ThreadShell.tsx`
+  - `globals.css` (remove `session-summary-rail`)
+  - `lib/session-summary-preference.ts` (docs/comments only)
+  - `webui/src/tests/session-summary-menu.test.tsx` (new)
+  - migrate `session-info-popover.test.tsx`
+- **Done when:**
+  - The trigger exists at all widths, including with the side panel docked, and on the mobile runtime (sheet).
+  - Rows open their tabs and close the menu, and focus returns to the trigger.
+  - The gutter card and the menu show identical sections.
+  - The rail and floating layouts and the dead components are gone, with their test assertions migrated, not just deleted.
+
+#### WP6 — Workspace changes endpoint + remote contract
+- **Files you own:**
+  - `kohaku/webui/workspace_changes.py` (new)
+  - the route block in `kohaku/webui/ws_http.py`
+  - `kohaku/remote/edge.py`, `kohaku/remote/operations.py`, `kohaku/remote/contracts/operations-v1.json`
+  - `tests/webui/test_workspace_changes.py` (new, real temp git repos)
+  - route tests in `kohaku/channels/websocket/tests/test_websocket_http_routes.py`
+  - `tests/remote/test_operations.py`, `tests/remote/test_edge.py`
+- **Steps:**
+  1. Before editing, capture the BasedPyright baseline (section 7).
+  2. Write the repo-fixture tests first.
+- **Done when:**
+  - Staged, unstaged, untracked, renamed, and deleted files are listed with correct `+/−`.
+  - Branch scope matches `git diff --numstat <merge-base>`.
+  - A non-git folder returns `is_git: false`.
+  - An invalid ref returns 400, and a path outside the change list returns 404.
+  - A repo configured with `core.fsmonitor` pointing at a script and an external diff driver does **not** run them (a sentinel file is not created).
+  - A timeout returns 504 and leaves no child process behind.
+  - The edge rejects non-allowlisted query params, and the contract tests pass.
+  - `ruff` is clean and the type-regression comparison shows zero new signatures.
+
+#### WP7 — Changes scopes UI
+- **Files you own:**
+  - `lib/api.ts` (two functions + types)
+  - `components/thread/changes/*`
+  - `components/thread/summary/*` (Changes row)
+  - refresh wiring in `ThreadShell.tsx`
+- **Done when:**
+  - The scope control appears only for git workspaces and the choice persists per device.
+  - Diffs lazy-load per visible card.
+  - Data refreshes on turn end and window focus.
+  - The summary shows `repo · branch +a −d`.
+  - Errors and timeouts show an inline retry.
+
+#### WP8 — Full view
+- **Files you own:**
+  - `ThreadInspector.tsx` (toggle)
+  - full-view layout in `ThreadShell.tsx`
+  - the `ThreadComposer.tsx` portal target only
+  - `webui/src/tests/side-panel-full-view.test.tsx` (new)
+- **Done when:**
+  - Full view makes the chat inert and shows the floating composer.
+  - The draft and attachments survive entering and exiting.
+  - Esc exits.
+  - It is not offered when the inspector is modal or on the mobile runtime.
+
+#### WP9 — Mobile back stack + docs
+- **Files you own:**
+  - the modal branch of `ThreadInspector.tsx`
+  - `docs/feature-map.md`
+  - the progress tracker in this file
+- **Done when:**
+  - On the mobile runtime, opening an item from the summary pushes onto a back stack, and Back (gesture or button) pops it.
+  - State survives app background and resume.
+  - Docs are updated.
+
+## 6. Execution workflow (direct commits to `staging`)
+
+- Work in `/Users/jaden/Documents/github/nanobot` on `staging`. Do not create branches, worktrees, or PRs.
+- **Shared working tree.** Other work lands on `staging` in this same tree at the same time; on 2026-12-07 computer-use and layout commits touched `ThreadShell.tsx` and every locale file. Rules:
+  - Start each WP with `git status --short` and `git log --oneline -5`, and re-read the files you own.
+  - Never use `git add -A`, `git add .`, `git commit -a`, `git stash`, `git reset`, or `git checkout -- <file>` on files you don't own.
+  - Stage only your own files. In shared files (`ThreadShell.tsx`, `ThreadHeader.tsx`, `lib/api.ts`, `lib/types.ts`, `globals.css`, `i18n/locales/*/common.json`), stage only your own hunks with `git add -p`.
+  - Never revert or reformat someone else's change. If it conflicts with your WP, stop and ask.
+- **Commits.** Make one or more atomic commits per WP, using the messages in section 5 (conventional style, as in `git log`). Every commit must pass that WP's validation. Update the progress tracker (section 10) in the WP's last commit.
+- **Push.** Commit locally only. Push to `origin/staging` only when the user asks.
+- **Deviations.** If the code contradicts this plan (a missing API, a different behaviour, an unexpectedly large change), stop and ask. Record any agreed deviation in the tracker's Notes column.
+- **Scope discipline.** Each WP touches only its listed files. Fold incidental fixes elsewhere into a separate, clearly named commit only after asking.
+
+## 7. Validation
+
+**WebUI** (every WP): run `cd webui && bun run test && bun run lint && bun run build`.
+
+**i18n:** add every new user-visible string to **all 10** locales in `webui/src/i18n/locales/*/common.json` (en, es, fr, id, ja, ko, pt-BR, vi, zh-CN, zh-TW), as recent commits do. `i18n.test.tsx` must pass.
+
+**Python** (WP6):
+
+1. Capture the baseline before editing:
+   `uv run --no-sync basedpyright --outputjson > /tmp/bp-before.json`
+2. Run the tests:
+   `uv run --no-sync pytest tests/webui/test_workspace_changes.py kohaku/channels/websocket/tests/test_websocket_http_routes.py tests/remote/test_operations.py tests/remote/test_edge.py -v`
+3. Run the linter: `ruff check kohaku/`
+4. Capture the after report:
+   `uv run --no-sync basedpyright --outputjson > /tmp/bp-after.json`
+5. Compare:
+   `uv run --no-sync python -m scripts.check_type_regressions /tmp/bp-before.json /tmp/bp-after.json --baseline-root . --current-root .`
+
+Zero newly introduced signatures are required; a lower total alone does not pass (AGENTS.md, `docs/migration/p6-error-attribution.md`). Keep both reports, the source hashes, and the commands in the commit body or the tracker notes.
+
+**Manual QA** (record results in the tracker):
+
+- **Desktop widths:** ≥1328, 1040–1328, 720–1040, and below 720 px panes; with the side panel docked and resized.
+- **Desktop lifecycle:** window hide/focus refresh.
+- **Mobile App** via `kohaku/remote`: narrow touch layout, sleep/reconnect, the two new routes.
+- **Accessibility and theming:** RTL, reduced motion, light/dark, keyboard-only navigation, screen-reader tab announcements.
+
+## 8. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| `ThreadShell.tsx` (≈4.6k lines) is edited by concurrent work | Sequential WPs; hunk-level staging; tab state moves into a hook in WP1 to shrink the file |
+| Large sessions / large diffs | Lazy card bodies, collapsed by default above 30 files, server caps (500 lines/edit already; 3000 lines/file for workspace scopes) |
+| Running git in a chat's workspace | Read-only argv, config hardening, ref validation, path must be in the change list, timeout + kill, sentinel test |
+| Session-edit list limited to the loaded history window | Badge when partial; Uncommitted/Branch scopes give the full picture |
+| Remote contract drift | Contract, edge allowlist, and route change in the same WP with `tests/remote` coverage |
+| Moving the composer for full view loses draft/focus | Portal the same element; explicit draft-preservation test |
+| D6 removes the floating card added in `f1aa0ea7d` | The menu covers those widths; a WP5 manual QA check confirms laptop widths still reach the summary |
+
+## 9. Out of scope
+
+- Git write actions (commit, push, branch switch, create or attach PR, move to worktree) — D8.
+- A separate Sources tab — D10. Listing user-provided inputs (attachments, pasted links) alongside artifacts would need a backend projection change; it is not planned here.
+- Persisting open tabs across sessions or restarts — D4.
+- Inline review comments on diffs.
+
+## 10. Progress tracker
+
+| WP | Status | Commits | QA notes / deviations |
+|---|---|---|---|
+| WP1 | ☐ Not started | | |
+| WP2 | ☐ Not started | | |
+| WP3 | ☐ Not started | | |
+| WP4 | ☐ Not started | | |
+| WP5 | ☐ Not started | | |
+| WP6 | ☐ Not started | | |
+| WP7 | ☐ Not started | | |
+| WP8 | ☐ Not started | | |
+| WP9 | ☐ Not started | | |
