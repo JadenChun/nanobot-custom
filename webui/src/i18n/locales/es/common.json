@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "Navegación de la barra lateral",
+    "resize": "Cambiar el tamaño de la barra lateral",
     "collapse": "Contraer barra lateral",
     "newChat": "Nuevo tema",
     "searchAria": "Buscar",

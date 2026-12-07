@@ -8482,8 +8482,16 @@ describe("ThreadShell", () => {
       });
       expect(screen.queryByTestId("session-summary-gutter")).not.toBeInTheDocument();
 
-      // Narrow viewport: hides automatically so it never collides with chat.
+      // Laptop-width window: an explicitly opened card floats over the chat's
+      // right edge instead of vanishing, and never reflows the message column.
       resize(880);
+      const floating = await screen.findByTestId("session-summary-gutter");
+      expect(floating).toHaveStyle({ width: "312px" });
+      expect(screen.queryByTestId("session-summary-rail")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "true");
+
+      // Very narrow viewport: hides automatically so it never collides with chat.
+      resize(680);
       await waitFor(() => {
         expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       });

@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "사이드바 탐색",
+    "resize": "사이드바 크기 조절",
     "collapse": "사이드바 접기",
     "newChat": "새 주제",
     "searchAria": "검색",

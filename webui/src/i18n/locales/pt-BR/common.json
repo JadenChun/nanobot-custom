@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "Navegação da barra lateral",
+    "resize": "Redimensionar barra lateral",
     "collapse": "Recolher barra lateral",
     "newChat": "Novo tópico",
     "searchAria": "Buscar",

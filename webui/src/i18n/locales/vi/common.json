@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "Điều hướng thanh bên",
+    "resize": "Đổi kích thước thanh bên",
     "collapse": "Thu gọn thanh bên",
     "newChat": "Chủ đề mới",
     "searchAria": "Tìm kiếm",

@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "Sidebar navigation",
+    "resize": "Resize sidebar",
     "collapse": "Collapse sidebar",
     "newChat": "New topic",
     "searchAria": "Search",

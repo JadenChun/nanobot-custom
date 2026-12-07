@@ -81,7 +81,7 @@ export function ThreadHeader({
             onClick={onToggleSidebar}
             className={cn(
               "h-7 w-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent/35 hover:text-foreground",
-              hideSidebarToggleForHostChrome && "lg:hidden",
+              hideSidebarToggleForHostChrome && "min-[900px]:hidden",
             )}
           >
             <Menu className="h-3.5 w-3.5" />

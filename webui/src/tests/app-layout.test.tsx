@@ -343,6 +343,7 @@ describe("App layout", () => {
     Reflect.deleteProperty(window, "nanobotHost");
     setNavigatorPlatform("Linux x86_64");
     localStorage.removeItem("nanobot-webui.sidebar");
+    localStorage.removeItem("nanobot-webui.sidebar-width");
     localStorage.removeItem("nanobot-webui.sidebar.completed-runs.v1");
     localStorage.removeItem("nanobot-webui.sidebar.session-updates.v1");
     localStorage.removeItem("nanobot-webui.restartStartedAt");
@@ -511,7 +512,7 @@ describe("App layout", () => {
     const asideClassNames = Array.from(container.querySelectorAll("aside")).map(
       (el) => el.className,
     );
-    expect(asideClassNames.some((cls) => cls.includes("lg:block"))).toBe(true);
+    expect(asideClassNames.some((cls) => cls.includes("min-[900px]:block"))).toBe(true);
   });
 
   it("uses one main landmark and a page heading in desktop settings", async () => {
@@ -1948,7 +1949,7 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const flowSidebar = screen.getByTestId("host-sidebar-flow");
-    expect(flowSidebar).toHaveStyle({ width: "272px" });
+    expect(flowSidebar).toHaveStyle({ width: "232px" });
     expect(screen.getByTestId("sidebar-brand-row")).toHaveClass("pt-3");
     expect(screen.getByTestId("sidebar-brand-mark")).toHaveClass("mt-5");
     expect(screen.getByRole("button", { name: "Collapse sidebar" })).toHaveClass("mt-1");
@@ -1967,7 +1968,79 @@ describe("App layout", () => {
       within(screen.getByRole("navigation", { name: "Sidebar navigation" }))
         .getByRole("button", { name: "Toggle sidebar" }),
     );
-    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "272px" }));
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "232px" }));
+  });
+
+  it("resizes the docked sidebar, remembers the width, and keeps it within bounds", async () => {
+    mockSessions = [
+      {
+        key: "websocket:chat-a",
+        channel: "websocket",
+        chatId: "chat-a",
+        createdAt: "2026-04-16T10:00:00Z",
+        updatedAt: "2026-04-16T10:00:00Z",
+        preview: "Desktop chat",
+      },
+    ];
+    localStorage.removeItem("nanobot-webui.sidebar-width");
+    vi.mocked(fetchBootstrap).mockResolvedValue({
+      token: "tok",
+      api_token: "api-tok",
+      ws_path: "/",
+      expires_in: 300,
+      runtime_surface: "native",
+    });
+
+    render(<App />);
+
+    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+    const flowSidebar = screen.getByTestId("host-sidebar-flow");
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    expect(flowSidebar).toHaveStyle({ width: "232px" });
+    expect(handle).toHaveAttribute("aria-valuenow", "232");
+
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "248px" }));
+    expect(localStorage.getItem("nanobot-webui.sidebar-width")).toBe("248");
+
+    fireEvent.keyDown(handle, { key: "ArrowLeft", shiftKey: true });
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "200px" }));
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(flowSidebar).toHaveStyle({ width: "200px" });
+
+    fireEvent.keyDown(handle, { key: "End" });
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "360px" }));
+    expect(localStorage.getItem("nanobot-webui.sidebar-width")).toBe("360");
+
+    fireEvent.doubleClick(handle);
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "232px" }));
+    expect(localStorage.getItem("nanobot-webui.sidebar-width")).toBe("232");
+
+    // The collapsed rail keeps its fixed width and offers no resize handle.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    await waitFor(() => expect(flowSidebar).toHaveStyle({ width: "56px" }));
+    expect(screen.queryByRole("separator", { name: "Resize sidebar" })).not.toBeInTheDocument();
+  });
+
+  it("restores a saved sidebar width and clamps out-of-range values", async () => {
+    localStorage.setItem("nanobot-webui.sidebar-width", "300");
+    vi.mocked(fetchBootstrap).mockResolvedValue({
+      token: "tok",
+      api_token: "api-tok",
+      ws_path: "/",
+      expires_in: 300,
+      runtime_surface: "native",
+    });
+
+    const first = render(<App />);
+    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+    expect(screen.getByTestId("host-sidebar-flow")).toHaveStyle({ width: "300px" });
+    first.unmount();
+
+    localStorage.setItem("nanobot-webui.sidebar-width", "9999");
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("host-sidebar-flow")).toHaveStyle({ width: "360px" }));
+    localStorage.removeItem("nanobot-webui.sidebar-width");
   });
 
   it("aligns native settings navigation below the titlebar without extra top padding", async () => {
@@ -2206,7 +2279,7 @@ describe("App layout", () => {
     vi.stubGlobal(
       "matchMedia",
       vi.fn().mockImplementation((query: string) => ({
-        matches: !query.includes("1024px"),
+        matches: !query.includes("900px"),
         media: query,
         onchange: null,
         addListener: vi.fn(),
@@ -3607,7 +3680,7 @@ describe("App layout", () => {
     ];
 
     const matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query.includes("1024px"),
+      matches: query.includes("900px"),
       media: query,
       onchange: null,
       addListener: vi.fn(),
@@ -3623,7 +3696,7 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    const sidebarAside = container.querySelector("aside.lg\\:block") as HTMLElement;
+    const sidebarAside = container.querySelector('aside[data-testid="host-sidebar-flow"]') as HTMLElement;
     await waitFor(() => expect(sidebarAside.style.width).toBe("56px"));
 
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();
@@ -3634,7 +3707,7 @@ describe("App layout", () => {
     expect(within(rail).queryByText("Existing chat")).not.toBeInTheDocument();
 
     fireEvent.click(within(rail).getByRole("button", { name: "Toggle sidebar" }));
-    await waitFor(() => expect(sidebarAside.style.width).toBe("272px"));
+    await waitFor(() => expect(sidebarAside.style.width).toBe("232px"));
 
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));

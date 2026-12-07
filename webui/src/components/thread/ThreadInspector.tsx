@@ -16,8 +16,9 @@ import { Button } from "@/components/ui/button";
 import { releaseFocusWithin } from "@/hooks/useExitPresence";
 import { cn } from "@/lib/utils";
 
-const MIN_INSPECTOR_WIDTH = 360;
-const MIN_CHAT_WIDTH = 420;
+// Laptop-sized windows (about 1000px wide with the sidebar open) should still dock the panel.
+const MIN_INSPECTOR_WIDTH = 340;
+const MIN_CHAT_WIDTH = 380;
 const MAX_INSPECTOR_WIDTH = 960;
 export const MIN_INSPECTOR_DOCK_WIDTH = MIN_CHAT_WIDTH + MIN_INSPECTOR_WIDTH;
 /** Upper bound for the docked exit animation (`thread-inspector-dock-out`). */

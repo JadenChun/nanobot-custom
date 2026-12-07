@@ -27,6 +27,14 @@ import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 import { useSessions } from "@/hooks/useSessions";
 import { useDeferredTitleRefresh } from "@/hooks/useDeferredTitleRefresh";
 import { useSidebarState } from "@/hooks/useSidebarState";
+import { SidebarResizeHandle } from "@/components/SidebarResizeHandle";
+import {
+  SIDEBAR_DOCK_MEDIA_QUERY,
+  SIDEBAR_RAIL_WIDTH,
+  SIDEBAR_SHEET_WIDTH,
+  readSidebarWidth,
+  writeSidebarWidth,
+} from "@/lib/sidebar-layout";
 import { getMobileRuntime, isMobileRuntimeActive, mobileOwnerCapability } from "@/lib/mobile-runtime";
 import { useSkillsCatalog } from "@/hooks/useSkills";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
@@ -104,9 +112,7 @@ const LEGACY_COMPLETED_RUNS_STORAGE_KEY = "nanobot-webui.sidebar.completed-runs.
 const RESTART_STARTED_KEY = "nanobot-webui.restartStartedAt";
 const RESTART_ROUTE_KEY = "nanobot-webui.restartRoute";
 const RESTART_ROUTE_TTL_MS = 5 * 60 * 1000;
-const SIDEBAR_WIDTH = 272;
-const SIDEBAR_RAIL_WIDTH = 56;
-const MOBILE_SIDEBAR_WIDTH = `min(${SIDEBAR_WIDTH}px, calc(100vw - 0.75rem))`;
+const MOBILE_SIDEBAR_WIDTH = `min(${SIDEBAR_SHEET_WIDTH}px, calc(100vw - 0.75rem))`;
 const TOKEN_REFRESH_MARGIN_MS = 30_000;
 const TOKEN_REFRESH_MIN_DELAY_MS = 5_000;
 const PAIRING_POLL_INTERVAL_MS = 5_000;
@@ -1087,6 +1093,8 @@ function Shell({
     useState<SettingsSectionKey>(initialRouteRef.current.settingsSection);
   const [hostSidebarOpen, setHostSidebarOpen] =
     useState<boolean>(readSidebarOpen);
+  const [hostSidebarWidth, setHostSidebarWidth] = useState<number>(readSidebarWidth);
+  const [hostSidebarResizing, setHostSidebarResizing] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   const topicSessions = sessions;
@@ -1546,7 +1554,7 @@ function Shell({
   const toggleSidebar = useCallback(() => {
     const isNativeHost =
       typeof window !== "undefined" &&
-      window.matchMedia("(min-width: 1024px)").matches;
+      window.matchMedia(SIDEBAR_DOCK_MEDIA_QUERY).matches;
     if (isNativeHost) {
       setHostSidebarOpen((v) => !v);
     } else {
@@ -2444,7 +2452,7 @@ function Shell({
     archivedCount: sidebarArchivedKeys.length,
     defaultWorkspacePath: workspaces?.default_scope.project_path ?? null,
   };
-  const hostSidebarFlowWidth = hostSidebarOpen ? SIDEBAR_WIDTH : SIDEBAR_RAIL_WIDTH;
+  const hostSidebarFlowWidth = hostSidebarOpen ? hostSidebarWidth : SIDEBAR_RAIL_WIDTH;
 
   useEffect(() => {
     document.documentElement.classList.toggle("native-host", showHostChrome);
@@ -2497,8 +2505,9 @@ function Shell({
             <aside
               data-testid="host-sidebar-flow"
               className={cn(
-                "relative z-20 hidden shrink-0 overflow-hidden lg:block",
-                "transition-[width] duration-300 ease-out",
+                "relative z-20 hidden shrink-0 overflow-hidden min-[900px]:block",
+                // No easing while dragging, or the edge lags behind the pointer.
+                !hostSidebarResizing && "transition-[width] duration-300 ease-out",
               )}
               style={{
                 width: hostSidebarFlowWidth,
@@ -2519,6 +2528,17 @@ function Shell({
                   onCollapse={closeHostSidebar}
                   onExpand={openHostSidebar}
                 />
+                {hostSidebarOpen ? (
+                  <SidebarResizeHandle
+                    width={hostSidebarWidth}
+                    onResize={setHostSidebarWidth}
+                    onResizeEnd={(width) => {
+                      setHostSidebarWidth(width);
+                      writeSidebarWidth(width);
+                    }}
+                    onDraggingChange={setHostSidebarResizing}
+                  />
+                ) : null}
               </div>
             </aside>
           ) : null}
@@ -2532,7 +2552,7 @@ function Shell({
                 side="left"
                 showCloseButton={false}
                 aria-describedby={undefined}
-                className="p-0 lg:hidden"
+                className="p-0 min-[900px]:hidden"
                 style={{ width: MOBILE_SIDEBAR_WIDTH, maxWidth: MOBILE_SIDEBAR_WIDTH }}
               >
                 <SheetTitle className="sr-only">{t("sidebar.navigation")}</SheetTitle>

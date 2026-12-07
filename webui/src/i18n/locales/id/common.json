@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "Navigasi bilah samping",
+    "resize": "Ubah ukuran bilah samping",
     "collapse": "Ciutkan sidebar",
     "newChat": "Topik baru",
     "searchAria": "Cari",

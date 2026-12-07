@@ -61,6 +61,7 @@
   },
   "sidebar": {
     "navigation": "サイドバーのナビゲーション",
+    "resize": "サイドバーの幅を変更",
     "collapse": "サイドバーを閉じる",
     "newChat": "新しいトピック",
     "searchAria": "検索",

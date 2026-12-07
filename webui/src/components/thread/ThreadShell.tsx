@@ -132,10 +132,17 @@ type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" 
  */
 const PROMPT_RAIL_MIN_WIDTH = 944;
 /**
- * Minimum chat pane width to display the Session Summary card beside the chat
- * history without colliding with messages. Below this width the card hides.
+ * Minimum chat pane width to offer the Session Summary card at all. Below
+ * this width the card (and its header toggle) is hidden.
  */
-const SESSION_SUMMARY_MIN_PANE_WIDTH = 1040;
+const SESSION_SUMMARY_MIN_PANE_WIDTH = 720;
+/**
+ * Chat pane width where the card can take its own side rail without squeezing
+ * the message column. Narrower panes (laptop windows, a docked side panel)
+ * float the card over the chat's right edge instead of hiding it; that layout
+ * is opt-in through the header toggle.
+ */
+const SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH = 1040;
 /**
  * Chat pane width where the empty right gutter next to the centered 49.5rem
  * message column already fits the Session Summary card without shifting chat.
@@ -146,6 +153,7 @@ const SESSION_SUMMARY_GUTTER_MIN_WIDTH = 1328;
 const THREAD_CENTER_COLUMN_WIDTH = 792;
 const SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH = 304; // 19rem
 const SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH = 368; // 23rem
+const SESSION_SUMMARY_FLOATING_CARD_WIDTH = 312; // 19.5rem
 
 interface ChildHistoryInspection {
   parentKey: string;
@@ -4201,11 +4209,19 @@ export function ThreadShell({
       : shellWidth > 0
         ? Math.max(0, shellWidth - (inspectorOpen && inspectorDocked ? 440 : 0))
         : 0;
+  // A docked side panel already narrows the chat, so the card only returns once
+  // the pane is wide enough for its own rail; it never floats over two panels.
+  const sessionSummaryMinPaneWidth = inspectorOpen && inspectorDocked
+    ? SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH
+    : SESSION_SUMMARY_MIN_PANE_WIDTH;
   const sessionSummaryAvailable = Boolean(historyKey)
     && !isMobileRuntimeActive()
-    && effectiveChatPaneWidth >= SESSION_SUMMARY_MIN_PANE_WIDTH
+    && effectiveChatPaneWidth >= sessionSummaryMinPaneWidth
     && !inspectorModal;
   const sessionSummaryInGutter = effectiveChatPaneWidth >= SESSION_SUMMARY_GUTTER_MIN_WIDTH;
+  // Between the minimum and the rail width the card floats over the chat edge.
+  const sessionSummaryFloating = effectiveChatPaneWidth < SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH;
+  const sessionSummaryOverlay = sessionSummaryInGutter || sessionSummaryFloating;
   // With no explicit choice, show the card only where it fits in the empty
   // gutter; narrower panes keep the chat column full width until requested.
   const sessionSummaryVisible = sessionSummaryAvailable && (
@@ -4230,10 +4246,10 @@ export function ThreadShell({
     && sessionSummaryPresence.value === historyKey;
   const sessionSummaryOpen = sessionSummaryPresence.open;
   // A card closing because the pane narrowed should leave from where it was.
-  const sessionSummaryLayoutRef = useRef(sessionSummaryInGutter);
-  if (sessionSummaryOpen) sessionSummaryLayoutRef.current = sessionSummaryInGutter;
+  const sessionSummaryLayoutRef = useRef(sessionSummaryOverlay);
+  if (sessionSummaryOpen) sessionSummaryLayoutRef.current = sessionSummaryOverlay;
   const sessionSummaryInGutterLayout = sessionSummaryOpen
-    ? sessionSummaryInGutter
+    ? sessionSummaryOverlay
     : sessionSummaryLayoutRef.current;
   const sessionSummaryContainerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -4263,19 +4279,22 @@ export function ThreadShell({
     onOpenHistory: handleOpenChildHistory,
   };
   const summaryHistoryPartial = hasMoreBefore || viewingHistoricalWindow;
-  const sessionSummaryGutterWidth = Math.max(
-    SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
-    Math.min(
-      SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
-      Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
-    ),
-  );
+  const sessionSummaryGutterWidth = sessionSummaryFloating
+    ? Math.min(SESSION_SUMMARY_FLOATING_CARD_WIDTH, Math.max(0, effectiveChatPaneWidth - 24))
+    : Math.max(
+      SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
+      Math.min(
+        SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
+        Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
+      ),
+    );
   const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
     <SessionSummaryCard
       sessionKey={historyKey}
       token={token}
       active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
+      className={sessionSummaryFloating ? "bg-card shadow-lg backdrop-blur-sm dark:bg-card" : undefined}
       artifacts={sessionArtifacts}
       subagents={sessionSubagents}
       processes={processControls}
