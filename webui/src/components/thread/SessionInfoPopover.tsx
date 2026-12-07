@@ -311,6 +311,7 @@ export function SessionActivityPanel({
   subagents,
   processes,
   selectedProcessId = null,
+  selectedProcessNonce = 0,
   visible,
   modal,
   onViewChange,
@@ -324,6 +325,7 @@ export function SessionActivityPanel({
   subagents: SessionSubagents;
   processes?: SessionProcessControls;
   selectedProcessId?: string | null;
+  selectedProcessNonce?: number;
   visible: boolean;
   modal: boolean;
   onViewChange: (view: SessionActivityView) => void;
@@ -388,7 +390,11 @@ export function SessionActivityPanel({
         ) : view === "subagents" && hasSubagents ? (
           <SubagentList {...subagents} />
         ) : view === "processes" && processes && visible ? (
-          <SessionProcessList controls={processes} initialExpandedProcessId={selectedProcessId} />
+          <SessionProcessList
+            controls={processes}
+            initialExpandedProcessId={selectedProcessId}
+            initialExpandedProcessNonce={selectedProcessNonce}
+          />
         ) : (
           <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
         )}

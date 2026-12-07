@@ -387,6 +387,13 @@ describe("session processes", () => {
     expect(panel.getByText("$ bun run dev --port 8765")).toBeVisible();
     expect(panel.getByText("/repo/server")).toBeVisible();
 
+    // Collapsing in the inspector and re-clicking the same row in the summary card re-expands it.
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Output", expanded: true }));
+    expect(panel.queryByText("$ bun run dev --port 8765")).not.toBeInTheDocument();
+    fireEvent.click(card.getByRole("button", { name: /Long running server/ }));
+    expect(await panel.findByText(/server listening on :8765/)).toBeVisible();
+    expect(panel.getByText("$ bun run dev --port 8765")).toBeVisible();
+
     // When the process exits while expanded, output refreshes automatically.
     outputText = "server listening on :8765\nshutting down cleanly";
     act(() => {

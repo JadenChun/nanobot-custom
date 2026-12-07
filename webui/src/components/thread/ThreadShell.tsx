@@ -1215,6 +1215,7 @@ export function ThreadShell({
     parentKey: string;
     view: SessionActivityView;
     processId?: string;
+    selectionNonce?: number;
   } | null>(null);
   const activityInspectorView = sessionActivityInspector?.parentKey === activityParentKey
     ? sessionActivityInspector.view
@@ -1222,6 +1223,9 @@ export function ThreadShell({
   const activityInspectorProcessId = sessionActivityInspector?.parentKey === activityParentKey
     ? sessionActivityInspector.processId ?? null
     : null;
+  const activityInspectorProcessNonce = sessionActivityInspector?.parentKey === activityParentKey
+    ? sessionActivityInspector.selectionNonce ?? 0
+    : 0;
   const permissionOwnerChatIdRef = useRef(chatId);
   permissionOwnerChatIdRef.current = chatId;
   const currentScopeFocus = workspaceFocusIdentity(workspaceScope);
@@ -3631,7 +3635,12 @@ export function ThreadShell({
   const handleOpenSessionActivity = useCallback((view: SessionActivityView, processId?: string) => {
     const parentKey = view === "processes" ? processSessionKey : historyKey;
     if (!parentKey || historyAccessDenied) return;
-    setSessionActivityInspector({ parentKey, view, processId });
+    setSessionActivityInspector((current) => ({
+      parentKey,
+      view,
+      processId,
+      selectionNonce: processId ? (current?.selectionNonce ?? 0) + 1 : current?.selectionNonce,
+    }));
     setSelectedInspector("session");
     setInspectorCollapsed(false);
   }, [historyAccessDenied, historyKey, processSessionKey]);
@@ -4353,6 +4362,7 @@ export function ThreadShell({
           subagents={sessionSubagents}
           processes={processControls}
           selectedProcessId={activityInspectorProcessId}
+          selectedProcessNonce={activityInspectorProcessNonce}
           modal={!inspectorDocked}
           visible={inspectorVisible && inspectorTab === "session"}
           onViewChange={handleOpenSessionActivity}

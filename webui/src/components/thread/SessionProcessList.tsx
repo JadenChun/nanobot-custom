@@ -228,12 +228,14 @@ export function SessionProcessList({
   onOpenAll,
   onOpenProcess,
   initialExpandedProcessId = null,
+  initialExpandedProcessNonce = 0,
 }: {
   controls: SessionProcessControls;
   summary?: boolean;
   onOpenAll?: () => void;
   onOpenProcess?: (processId: string) => void;
   initialExpandedProcessId?: string | null;
+  initialExpandedProcessNonce?: number;
 }) {
   const { t } = useTranslation("common");
   const visible = usePageVisibility();
@@ -299,7 +301,11 @@ export function SessionProcessList({
               process={process}
               controls={controls}
               now={now}
-              selected={initialExpandedProcessId === process.process_id}
+              selectionKey={
+                initialExpandedProcessId === process.process_id
+                  ? Math.max(1, initialExpandedProcessNonce)
+                  : 0
+              }
             />
           ))}
         </ul>
@@ -393,20 +399,20 @@ function ProcessRow({
   process,
   controls,
   now,
-  selected = false,
+  selectionKey = 0,
 }: {
   process: SessionProcess;
   controls: SessionProcessControls;
   now: number;
-  selected?: boolean;
+  selectionKey?: number;
 }) {
   const { t } = useTranslation("common");
   const outputId = useId();
-  const [expanded, setExpanded] = useState(selected);
-  const [prevSelected, setPrevSelected] = useState(selected);
-  if (selected !== prevSelected) {
-    setPrevSelected(selected);
-    if (selected) setExpanded(true);
+  const [expanded, setExpanded] = useState(selectionKey > 0);
+  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
+  if (selectionKey !== prevSelectionKey) {
+    setPrevSelectionKey(selectionKey);
+    if (selectionKey > 0) setExpanded(true);
   }
   const running = process.state === "running";
   const active = isProcessActive(process);

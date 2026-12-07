@@ -1330,5 +1330,15 @@ async def test_settled_non_notified_background_process_stays_inspectable_with_ou
 
         assert await session_processes.list("websocket:other") == []
         assert await session_processes.output("websocket:other", sid, 16_000) is None
+
+        # Clearing settled history on session reset drops only that owner's retained records.
+        loop = object.__new__(AgentLoop)
+        loop._file_state_store = SimpleNamespace(discard=Mock())
+        loop._exec_session_manager = manager
+        loop.discard_session_file_state("websocket:other")
+        assert len(await session_processes.list("websocket:c1")) == 1
+        loop.discard_session_file_state("websocket:c1")
+        assert await session_processes.list("websocket:c1") == []
+        assert await session_processes.output("websocket:c1", sid, 16_000) is None
     finally:
         await manager.close_all()

@@ -966,6 +966,10 @@ class ExecSessionManager:
                 return []
             return [entry.snapshot for entry in bucket.values()]
 
+    def clear_settled_history(self, owner_session_key: str) -> None:
+        """Drop retained non-notified background snapshots for a reset or removed session."""
+        self._settled_history.pop(owner_session_key, None)
+
     async def peek_output(
         self, owner_session_key: str, session_id: str, *, max_chars: int = DEFAULT_PROCESS_OUTPUT_CHARS,
     ) -> ProcessOutputSnapshot | None:

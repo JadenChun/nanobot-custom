@@ -3972,8 +3972,9 @@ class AgentLoop:
             self._discarding_sessions.discard(key)
 
     def discard_session_file_state(self, key: str) -> None:
-        """Forget ephemeral file-read state for a reset or removed session."""
+        """Forget ephemeral file-read and settled-process state for a reset or removed session."""
         self._file_state_store.discard(key)
+        self._exec_session_manager.clear_settled_history(key)
 
     def _effective_session_key(self, msg: InboundMessage) -> str:
         """Return the session key used for task routing and mid-turn injections."""
