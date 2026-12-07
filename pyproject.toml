@@ -71,6 +71,7 @@ coding-sdk = [
 ]
 desktop = ["pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'", "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'"]
 crawler-worker = ["crawl4ai>=0.9.0,<1.0.0", "pillow>=10.0.0"]
+computer-use = ["cua-driver==0.68.0"]
 api = [
     "aiohttp>=3.9.0,<4.0.0",
 ]

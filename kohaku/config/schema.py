@@ -121,6 +121,35 @@ class DesktopUseConfig(Base):
     max_output_chars: int = 12000
     humanize_typing: bool = True
 
+class ComputerUseConfig(Base):
+    """General-purpose ``computer_use`` tool configuration (cua-driver based).
+
+    Disabled by default. Needs the ``computer-use`` extra
+    (``pip install 'kohaku[computer-use]'``). Separate from ``desktop_use``.
+    """
+
+    enabled: bool = False
+    lease_idle_minutes: int = Field(default=10, ge=1)
+    live_view_fps: float = Field(default=1.5, gt=0, le=10)
+    snapshot_max_edge: int = Field(default=1280, ge=64)
+    snapshot_max_bytes: int = Field(default=800_000, ge=10_000)
+    # Bundle IDs / app names / process names the tool never acts on or captures.
+    protected_apps: list[str] = Field(default_factory=lambda: [
+        "org.kohaku.desktop",
+        "Kohaku",
+        "com.apple.SecurityAgent",
+        "SecurityAgent",
+        "coreautha",
+        "com.apple.UserNotificationCenter",
+        "UserNotificationCenter",
+        "polkit-kde-authentication-agent-1",
+        "polkit-gnome-authentication-agent-1",
+        "polkit-agent-helper-1",
+    ])
+    audit_log: bool = True
+    # Empty → the binary bundled in the cua-driver wheel. Override for testing only.
+    binary_path: str = ""
+
 class ImageConfig(Base):
     """Image generation configuration."""
     provider: str = "codex_cli"
@@ -803,6 +832,7 @@ class ToolsConfig(Base):
     agent_browser: AgentBrowserConfig = Field(default_factory=AgentBrowserConfig)
     agent_device: AgentDeviceConfig = Field(default_factory=AgentDeviceConfig)
     desktop_use: DesktopUseConfig = Field(default_factory=DesktopUseConfig)
+    computer_use: ComputerUseConfig = Field(default_factory=ComputerUseConfig)
     image: ImageConfig = Field(default_factory=ImageConfig)
 
     web: WebToolsConfig = Field(default_factory=lambda: _lazy_default("kohaku.agent.tools.web", "WebToolsConfig"))
