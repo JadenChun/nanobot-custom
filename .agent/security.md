@@ -32,7 +32,7 @@ HTTP/SSE MCP transports are part of this boundary: validate configured MCP URLs 
 
 **Rule**: If adding a new sandbox backend, implement `_wrap_<name>(command, workspace, cwd) -> str` and register it in `_BACKENDS`.
 
-If local service access is enabled and the Full access grant is active, `exec` permits RFC1918 destinations without a separate network approval. The URL guard blocks IPv4 and IPv6 link-local addresses, including cloud metadata addresses, in all modes. The Web Fetch and MCP tools apply their own URL policy.
+If local service access is enabled and the Full access grant is active, `exec` permits non-link-local, non-unspecified destinations (including RFC1918, CGNAT/Tailscale, ULA, and unresolved hostnames such as `host.docker.internal` or shell-interpolated URLs) without a separate network approval. The URL guard still blocks IPv4 and IPv6 link-local addresses, including cloud metadata addresses, and unspecified addresses in all modes. The Web Fetch and MCP tools apply their own URL policy.
 
 Full access permits the shell to start a nested agent directly under process supervision. The permission profile and explicit rules control whether that launch needs approval. A reduced-protection launch through tmux still requires process ownership that the shell cannot prove.
 

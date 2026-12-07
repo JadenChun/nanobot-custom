@@ -132,7 +132,16 @@ def test_auto_review_checks_the_executable(tmp_path, command, eligible):
     assert (reason is None) is eligible
 
 
-@pytest.mark.parametrize("url", ["http://10.0.0.2/", "http://172.16.0.2/", "http://192.168.1.50/"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://10.0.0.2/",
+        "http://172.16.0.2/",
+        "http://192.168.1.50/",
+        "http://100.64.0.1:8080/",
+        "http://[fd00::1]:8080/",
+    ],
+)
 @pytest.mark.parametrize("local_services", [True, False])
 async def test_full_access_shell_lan_url_respects_local_services(
     full_access, tmp_path, shell_config, url, local_services,
@@ -149,6 +158,37 @@ async def test_full_access_shell_lan_url_respects_local_services(
     assert tool.approval_preflight(**call.arguments) == tmp_path
     assert tool.private_network_approval_requested(call.arguments["command"]) is not local_services
     assert not validate_url_target(url)[0]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker exec svc python3 -c 'urllib.request.urlopen(\"http://host.docker.internal:17850/healthz\")'",
+        "curl http://service:8080/v1/responses",
+        "curl http://$HOST:8080/health",
+    ],
+)
+@pytest.mark.parametrize("local_services", [True, False])
+async def test_full_access_shell_unresolved_url_respects_local_services(
+    full_access, tmp_path, shell_config, monkeypatch, command, local_services,
+):
+    import socket
+
+    def _unresolvable(*_args, **_kwargs):
+        raise socket.gaierror(-2, "Name or service not known")
+
+    monkeypatch.setattr("kohaku.security.network.socket.getaddrinfo", _unresolvable)
+    tool = ExecTool(**shell_config, webui_allow_local_service_access=local_services)
+    registry = ToolRegistry()
+    registry.register(tool)
+    policy = RiskyActionPolicy(
+        workspace=tmp_path, permissions=ToolPermissionsConfig(profile="autonomous"),
+    ).for_tools(registry)
+    call = ToolCallRequest(id="unresolved", name="exec", arguments={"command": command})
+    decision = await policy.evaluate(messages=[], tool_calls=[call])
+    assert decision.stop_reason == (None if local_services else "approval_required")
+    assert tool.approval_preflight(**call.arguments) == tmp_path
+    assert tool.private_network_approval_requested(command) is not local_services
 
 
 @pytest.mark.parametrize("url", ["http://169.254.169.254/", "http://[fe80::1]/"])

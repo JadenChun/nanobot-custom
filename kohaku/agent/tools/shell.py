@@ -536,10 +536,11 @@ class ExecTool(Tool):
         from kohaku.security.network import contains_internal_url
 
         allows_local_services = self._allows_loopback_urls()
+        if allows_local_services and self._full_access_active():
+            return self._contains_non_approvable_internal_url(command)
         return contains_internal_url(
             command,
             allow_loopback=allows_local_services,
-            allow_rfc1918=allows_local_services and self._full_access_active(),
         )
 
     def _contains_non_approvable_internal_url(self, command: str) -> bool:
