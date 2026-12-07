@@ -355,6 +355,7 @@ class SkillsLoader:
         *,
         workspace: Path | None = None,
         compact: bool = False,
+        available_tools: frozenset[str] | None = None,
     ) -> str:
         """
         Build a summary of all skills (name, description, path, availability).
@@ -365,6 +366,9 @@ class SkillsLoader:
         Args:
             exclude: Set of skill names to omit from the summary.
             workspace: Effective project workspace used to choose safe display paths.
+            available_tools: Tool names registered for this run. A skill that declares
+                ``requires.tools`` is listed only when every named tool is present; when
+                the tool set is unknown (``None``) such skills are omitted.
 
         Returns:
             Markdown-formatted skills summary.
@@ -416,6 +420,8 @@ class SkillsLoader:
                 skill_name = entry["name"]
                 raw_meta = self._read_metadata_from_path(entry["path"]) or {}
                 meta = self._parse_nanobot_metadata(raw_meta.get("metadata"))
+                if not self._required_tools_available(meta, available_tools):
+                    continue
                 available = self._check_requirements(meta)
                 description = raw_meta.get("description")
                 desc = description if isinstance(description, str) and description else skill_name
@@ -456,6 +462,30 @@ class SkillsLoader:
         any_bins = [value for value in cast(list[object], any_bins_raw) if isinstance(value, str) and value.strip()] if isinstance(any_bins_raw, list) else []
         env = [value for value in cast(list[object], env_raw) if isinstance(value, str) and value.strip()] if isinstance(env_raw, list) else []
         return bins, any_bins, env
+
+    @staticmethod
+    def _required_tools(skill_meta: dict[str, Any]) -> list[str]:
+        """Return tool names a skill declares under ``requires.tools``."""
+        requires_raw: object = skill_meta.get("requires") or {}
+        if not isinstance(requires_raw, dict):
+            return []
+        tools_raw: object = cast(dict[str, Any], requires_raw).get("tools") or []
+        if not isinstance(tools_raw, list):
+            return []
+        return [
+            value for value in cast(list[object], tools_raw)
+            if isinstance(value, str) and value.strip()
+        ]
+
+    @classmethod
+    def _required_tools_available(
+        cls, skill_meta: dict[str, Any], available_tools: frozenset[str] | None,
+    ) -> bool:
+        """Whether a tool-gated skill's tools are registered for this run."""
+        required = cls._required_tools(skill_meta)
+        if not required:
+            return True
+        return available_tools is not None and all(name in available_tools for name in required)
 
     def _get_missing_requirements(self, skill_meta: dict[str, Any]) -> str:
         """Get a description of missing requirements."""

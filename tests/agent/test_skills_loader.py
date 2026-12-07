@@ -611,3 +611,37 @@ def test_check_requirements_tolerates_null_requires_and_lists(tmp_path: Path) ->
         "missing_any_bins": [],
         "missing_env": [],
     }
+
+def test_tool_gated_skill_listed_only_when_its_tools_are_registered(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    builtin = tmp_path / "builtin"
+    _write_skill(builtin, "plain")
+    _write_skill(builtin, "gated", metadata_json={"requires": {"tools": ["computer_use"]}})
+    loader = SkillsLoader(workspace, builtin_skills_dir=builtin)
+
+    unknown = loader.build_skills_summary()
+    without = loader.build_skills_summary(available_tools=frozenset({"read_file"}))
+    with_tool = loader.build_skills_summary(
+        available_tools=frozenset({"read_file", "computer_use"}),
+    )
+
+    assert "plain" in unknown and "gated" not in unknown
+    assert "plain" in without and "gated" not in without
+    assert "plain" in with_tool and "gated" in with_tool
+    # Tool gating is a listing concern only; the skill stays readable and enabled.
+    assert loader.load_skill("gated") is not None
+    assert loader.get_skill_availability("gated") == (True, "")
+
+
+def test_bundled_computer_use_skill_is_gated_on_its_tool(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    loader = SkillsLoader(workspace)
+
+    assert "computer-use" not in loader.build_skills_summary(
+        available_tools=frozenset({"read_file", "desktop_use"}),
+    )
+    assert "computer-use" in loader.build_skills_summary(
+        available_tools=frozenset({"read_file", "computer_use"}),
+    )

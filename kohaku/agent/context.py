@@ -194,8 +194,10 @@ class ContextBuilder:
         managed = bool(self.resource_policy and self.resource_policy.managed_mode)
         scope = current_workspace_scope() if managed else None
         project = (scope.project_path if scope else workspace or self.workspace).resolve()
-        snapshot = self._prompt_snapshot(project, managed, include_memory, tools, session)
         effective_tools = frozenset(tools.tool_names) if tools is not None else tool_names
+        snapshot = self._prompt_snapshot(
+            project, managed, include_memory, tools, session, tool_names=effective_tools,
+        )
         root = self.workspace if managed else (workspace or self.workspace)
         sections = [
             PromptSection(
@@ -323,6 +325,8 @@ class ContextBuilder:
         include_memory: bool,
         tools: ToolRegistry | None,
         session: Session | None,
+        *,
+        tool_names: frozenset[str] | None = None,
     ) -> SessionPromptSnapshot:
         retain = session is not None and include_memory and session.policy.persist
         if retain and session is not None:
@@ -345,7 +349,9 @@ class ContextBuilder:
                 session.prompt_snapshot = cached
                 return cached
 
-        sections, source_files = self._snapshot_sections(project, managed, include_memory, tools)
+        sections, source_files = self._snapshot_sections(
+            project, managed, include_memory, tools, tool_names=tool_names,
+        )
         snapshot = SessionPromptSnapshot(
             project, session.generation if session else 0,
             session.incarnation if session else "", tuple(sections), tuple(source_files),
@@ -357,6 +363,7 @@ class ContextBuilder:
 
     def _snapshot_sections(
         self, project: Path, managed: bool, include_memory: bool, tools: ToolRegistry | None,
+        *, tool_names: frozenset[str] | None = None,
     ) -> tuple[list[PromptSection], list[PromptSourceFile]]:
         sections: list[PromptSection] = []
         source_files: list[PromptSourceFile] = []
@@ -446,7 +453,9 @@ class ContextBuilder:
                     "always_skills", "static", f"# Active Skills\n\n{active}",
                     max_tokens=2000, priority=90,
                 ))
-        skills = self.skills.build_skills_summary(exclude=set(always), compact=True)
+        skills = self.skills.build_skills_summary(
+            exclude=set(always), compact=True, available_tools=tool_names,
+        )
         if skills:
             sections.append(PromptSection(
                 "skill_index", "static", render_template("agent/skills_section.md", skills_summary=skills),

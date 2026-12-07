@@ -284,3 +284,15 @@ def test_customized_memory_md_is_injected(tmp_path) -> None:
 
     assert "# Memory\n\n## Long-term Memory" in prompt
     assert "User prefers dark mode" in prompt
+
+def test_computer_use_skill_indexed_only_with_computer_use_tool(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = ContextBuilder(workspace)
+
+    without = builder.build_system_prompt(tool_names=frozenset({"read_file"}))
+    with_tool = builder.build_system_prompt(
+        tool_names=frozenset({"read_file", "computer_use"}),
+    )
+
+    assert "computer-use" not in without
+    assert "computer-use" in with_tool

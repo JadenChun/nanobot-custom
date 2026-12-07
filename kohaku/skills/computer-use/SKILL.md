@@ -1,7 +1,7 @@
 ---
 name: computer-use
 description: Operate desktop apps in the background with the computer_use tool. Covers window leases, @eN element refs, reading effect/escalation, and when foreground delivery is allowed.
-metadata: {"nanobot":{"emoji":"🖥️"}}
+metadata: {"nanobot":{"emoji":"🖥️","requires":{"tools":["computer_use"]}}}
 ---
 
 # Computer Use
