@@ -8,6 +8,7 @@ from typing import Callable, cast
 from kohaku.agent.tools.agent_browser import AgentBrowserTool
 from kohaku.agent.tools.agent_device import AgentDeviceTool
 from kohaku.agent.tools.base import Tool
+from kohaku.agent.tools.computer_use import ComputerUseTool
 from kohaku.agent.tools.context import ToolContext
 from kohaku.agent.tools.cron import CronTool
 from kohaku.agent.tools.delegation import (
@@ -102,6 +103,9 @@ def construct_core_tools(ctx: ToolContext) -> list[Tool]:
         screenshot_delay=desktop.screenshot_delay, typing_delay_ms=desktop.typing_delay_ms,
         scaling_enabled=desktop.scaling_enabled, max_output_chars=desktop.max_output_chars,
         working_dir=ctx.workspace, humanize_typing=desktop.humanize_typing)))
+    computer = ctx.config.computer_use
+    entries.append(ToolFactory("computer_use", lambda: computer.enabled,
+                               lambda: ComputerUseTool(computer)))
     for name, cls in (("plan_task", PlanTaskTool), ("delegate_task", DelegateTaskTool),
                       ("review_work", ReviewWorkTool)):
         entries.append(ToolFactory(name, lambda: True,

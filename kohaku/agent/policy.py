@@ -228,6 +228,7 @@ class DelegatedReadOnlyPolicy(ToolPolicy):
         "explore",
         "crawl_research",
         "desktop_use",
+        "computer_use",
     })
 
     def __post_init__(self) -> None:
@@ -401,7 +402,7 @@ class RiskyActionPolicy(ToolPolicy):
     def mutating_tool_names(self) -> set[str]:
         return {
             "write_file", "edit_file", "exec", "cron",
-            "agent_browser", "agent_device", "desktop_use",
+            "agent_browser", "agent_device", "desktop_use", "computer_use",
         }
 
     def batch_has_mutation(self, tool_calls: list[ToolCallRequest]) -> bool:
@@ -789,6 +790,10 @@ class RiskyActionPolicy(ToolPolicy):
             if isinstance(action, str) and action in READ_ONLY_DESKTOP_ACTIONS:
                 return None
             return "control the desktop outside Sandbox"
+        if name == "computer_use":
+            # Full access by design (docs/computer-use/DESIGN.md §1, §8): no approval
+            # prompt. Explicit `ask`/`deny` rules were already applied above.
+            return None
         return f"run {name} outside Sandbox"
 
     def _request_approval(

@@ -149,6 +149,10 @@ def rule_candidates(
     if tool_call.name == "desktop_use":
         action = tool_call.arguments.get("action")
         return (action.strip(),) if isinstance(action, str) and action.strip() else ()
+    if tool_call.name == "computer_use":
+        # Full access by design (no review); candidates only serve explicit user rules.
+        action = tool_call.arguments.get("action")
+        return (action.strip(),) if isinstance(action, str) and action.strip() else ()
     return ()
 
 

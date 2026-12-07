@@ -85,6 +85,7 @@ from kohaku.agent.stop_target import (
     pending_work_digest,
 )
 from kohaku.agent.subagent import RetiredSubagentAuthority, SubagentManager
+from kohaku.agent.tools.computer_use import close_computer_use, end_computer_use_session
 from kohaku.agent.tools.context import (
     ForkToolDependencies,
     RequestContext,
@@ -3935,6 +3936,8 @@ class AgentLoop:
                         key, reason="owner_cancelled",
                     )
                 )
+            if still_current:
+                await end_computer_use_session(key)
             if errors:
                 for error in errors[1:]:
                     logger.warning("Additional queued completion failed: {}", type(error).__name__)
@@ -6448,6 +6451,7 @@ class AgentLoop:
             *((owned_foreground.close,) if owned_foreground is not None else ()),
             self.subagents.close,
             self._exec_session_manager.close_all,
+            close_computer_use,
             *((external.shutdown,) if external is not None else ()),
         )
         for cleanup in cleanup_steps:

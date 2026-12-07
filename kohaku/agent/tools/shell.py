@@ -434,6 +434,7 @@ class ExecTool(Tool):
             session_manager=ctx.exec_session_manager,
             resource_policy=ctx.fork_dependencies.resource_policy if ctx.fork_dependencies else None,
             desktop_use_active=ctx.config.desktop_use.enabled,
+            computer_use_active=ctx.config.computer_use.enabled,
             read_file_tool=ReadFileTool.create(ctx),
         )
 
@@ -455,6 +456,7 @@ class ExecTool(Tool):
         session_manager: ExecSessionManager | None = None,
         resource_policy: ResourceAccessPolicy | None = None,
         desktop_use_active: bool = False,
+        computer_use_active: bool = False,
         read_file_tool: "ReadFileTool | None" = None,
         sandbox_excluded_commands: list[str] | None = None,
         sandbox_allow_local_binding: bool = True,
@@ -464,6 +466,7 @@ class ExecTool(Tool):
     ):
         self.resource_policy = resource_policy
         self.desktop_use_active = desktop_use_active
+        self.computer_use_active = computer_use_active
         self._read_file_tool = read_file_tool
         self.timeout = timeout
         self.background_timeout = background_timeout
@@ -1932,6 +1935,8 @@ class ExecTool(Tool):
                 return ToolResult.error("Error: Command blocked by allowlist filter (not in allowlist)")
         if self.desktop_use_active and self._DESKTOP_MUTATION_COMMAND_RE.search(cmd):
             return ToolResult.error("Error: Shell-based desktop mutation is blocked because desktop_use is enabled")
+        if self.computer_use_active and self._DESKTOP_MUTATION_COMMAND_RE.search(cmd):
+            return ToolResult.error("Error: Shell-based desktop mutation is blocked because computer_use is enabled")
         if (
             self._contains_non_approvable_internal_url(cmd)
             if allow_private_network
