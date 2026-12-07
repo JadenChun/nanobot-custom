@@ -61,7 +61,14 @@ class FakeCuaAdapter:
         self.act_entered = asyncio.Event()
         self.observe_error: str | None = None
         self.launch_pid = 4242
+        self.tile_captures: list[dict[str, object]] = []
+        self.capture_error: str | None = None
+        self.active: tuple[int, int] | None = None  # frontmost window for FocusWatcher
+        self.active_calls = 0
         self._snap = 0
+        # Like cua: a full read replaces *this session's* snapshot of the window and
+        # stales its tokens; other sessions' reads leave them alone.
+        self.latest_snapshot: dict[tuple[str, int, int], str] = {}
 
     # lifecycle
     async def start(self) -> None:
@@ -110,6 +117,7 @@ class FakeCuaAdapter:
         w = self._window(pid, window_id)
         self._snap += 1
         sid = f"s{self._snap:04d}"
+        self.latest_snapshot[(session, pid, window_id)] = sid
         elements: list[Element] = [
             {"token": f"{sid}:{i}", "role": "AXButton", "label": label, "value": None}
             for i, label in enumerate(w.labels)
@@ -122,8 +130,27 @@ class FakeCuaAdapter:
                 "image_mime": "image/jpeg" if image else None,
                 "image_width": w.cua_size[0], "image_height": w.cua_size[1]}
 
+    async def capture_image(
+        self, session: str, pid: int, window_id: int, *, max_edge: int, jpeg_quality: int,
+    ) -> bytes | None:
+        self.tile_captures.append({"session": session, "window": (pid, window_id),
+                                   "max_edge": max_edge})
+        if self.capture_error:
+            raise CuaToolError(self.capture_error, "capture refused")
+        w = self._window(pid, window_id)
+        return fake_jpeg(min(max_edge, w.jpeg_size[0]), min(max_edge, w.jpeg_size[1]))
+
+    async def active_window(self) -> tuple[int, int] | None:
+        self.active_calls += 1
+        return self.active
+
     async def act(self, session: str, request: ActRequest) -> ActionOutcome:
         self.acts.append((session, request))
+        token = request.get("element_token")
+        if token is not None:
+            latest = self.latest_snapshot.get((session, request["pid"], request["window_id"]))
+            if latest is None or not token.startswith(latest + ":"):
+                return outcome("refused", code="stale_element_token", route=None)
         self.act_entered.set()
         if self.act_gate is not None:
             await self.act_gate.wait()

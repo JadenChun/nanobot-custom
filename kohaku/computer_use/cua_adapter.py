@@ -122,6 +122,26 @@ class CuaAdapter(Protocol):
         include_image: bool, max_edge: int, jpeg_quality: int,
     ) -> WindowState: ...
     async def act(self, session: str, request: ActRequest) -> ActionOutcome: ...
+    async def capture_image(
+        self, session: str, pid: int, window_id: int, *, max_edge: int, jpeg_quality: int,
+    ) -> bytes | None: ...
+    async def active_window(self) -> tuple[int, int] | None: ...
+
+
+def frontmost_window(windows: list[tuple[int, int, int | None, int | None, bool]]) -> tuple[int, int] | None:
+    """Pick the frontmost ordinary window from ``(pid, window_id, layer, z_index, on_screen)``.
+
+    cua 0.68.0 has no active/focused-window field. Its documented signal is the maximum
+    integer ``z_index`` among on-screen layer-0 windows; ``None`` z_index means stacking
+    is unknown (e.g. some Linux sessions) and we must not guess from list order.
+    """
+    best: tuple[int, int, int] | None = None
+    for pid, window_id, layer, z_index, on_screen in windows:
+        if not on_screen or z_index is None or (layer is not None and layer != 0):
+            continue
+        if best is None or z_index > best[0]:
+            best = (z_index, pid, window_id)
+    return (best[1], best[2]) if best is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +474,41 @@ class CuaDriverAdapter:
             except (binascii.Error, ValueError):
                 image = None
         return parse_window_state(_parse_json_object(result.structured_json), image, mime)
+
+    async def capture_image(
+        self, session: str, pid: int, window_id: int, *, max_edge: int, jpeg_quality: int,
+    ) -> bytes | None:
+        """Screenshot only, for Live View tiles. ``include_accessibility_tree:false`` keeps
+        the session's tokens valid and ``display_only:true`` leaves its pixel frame alone
+        (both present in 0.68.0); callers still use a dedicated session (SPIKE-S2 §6)."""
+        result = await self._call("get_window_state", {
+            "session": session, "pid": pid, "window_id": window_id,
+            "include_accessibility_tree": False, "include_screenshot": True,
+            "display_only": True, "max_image_dimension": max_edge,
+            "screenshot_format": "jpeg", "screenshot_quality": jpeg_quality,
+        })
+        if result.is_error:
+            raise CuaToolError(result.error_code or "capture_failed", result.text)
+        if not result.images:
+            return None
+        try:
+            return base64.b64decode(result.images[0].data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            return None
+
+    async def active_window(self) -> tuple[int, int] | None:
+        import cua_driver
+
+        try:
+            output = await self._require().list_windows(
+                cua_driver.ListWindowsInput(pid=None, on_screen_only=True)
+            )
+        except cua_driver.DriverError.Tool as exc:
+            raise CuaToolError(exc.error_code, exc.message) from exc
+        return frontmost_window([
+            (w.pid, w.window_id, w.layer, w.z_index, w.is_on_screen)
+            for w in output.windows if w.pid is not None
+        ])
 
     async def act(self, session: str, request: ActRequest) -> ActionOutcome:
         import cua_driver

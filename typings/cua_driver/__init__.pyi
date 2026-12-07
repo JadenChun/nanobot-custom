@@ -116,6 +116,7 @@ class WindowInfo:
     title: str
     is_on_screen: bool
     z_index: int | None
+    layer: int | None
 
 class ListWindowsOutput:
     windows: list[WindowInfo]

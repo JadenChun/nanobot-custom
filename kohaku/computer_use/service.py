@@ -39,6 +39,16 @@ _JPEG_STEPS: tuple[tuple[float, int], ...] = ((1.0, 85), (1.0, 60), (0.75, 50), 
 _WAIT_POLL_S = 0.5
 _WAIT_MAX_S = 30.0
 _AUDIT_ROTATE_BYTES = 5_000_000
+# Live View captures run in their own cua session so tile refreshes never stale an
+# agent session's element tokens or reset its pixel space (SPIKE-S2 §6).
+LIVE_VIEW_SESSION = "kohaku-liveview"
+_LIVE_JPEG_QUALITY = 60
+# After our own foreground action, cua restores the previous app; give the window
+# manager a moment so FocusWatcher doesn't read our raise as the user's focus.
+_FOREGROUND_GRACE_S = 1.0
+
+LeaseChange = Literal["acquired", "released", "stopped", "paused", "resumed",
+                      "foreground", "background", "acted"]
 
 
 class ComputerUseError(Exception):
@@ -98,6 +108,24 @@ class WaitResult(TypedDict):
 class Point(TypedDict):
     x: float
     y: float
+
+
+class LeaseEvent(TypedDict):
+    """A lease change, for Live View / FocusWatcher. Never carries typed text."""
+
+    change: LeaseChange
+    window_id: str
+    session: str
+    app: str
+    title: str
+
+
+class LeaseSnapshot(TypedDict):
+    window_id: str
+    session: str
+    app: str
+    title: str
+    state: Literal["working", "paused", "foreground"]
 
 
 def window_key(pid: int, window_id: int) -> str:
@@ -228,7 +256,11 @@ class ComputerUseService:
         self._in_flight: dict[str, set[asyncio.Task[object]]] = {}
         self._foreground = asyncio.Lock()
         self._foreground_session: str | None = None
+        self._foreground_ended = float("-inf")
         self._snapshot_seq = 0
+        self._live_session = False
+        # Sync callbacks (Live View, FocusWatcher). They must not raise or block.
+        self.observers: list[Callable[[LeaseEvent], None]] = []
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -259,6 +291,7 @@ class ComputerUseService:
         self._leases.clear()
         self._refs.clear()
         self._cua_sessions.clear()
+        self._live_session = False
         if self._started:
             self._started = False
             await self._adapter.close()
@@ -296,10 +329,17 @@ class ComputerUseService:
         lease.last_used = self._clock()
         return lease
 
-    def _release(self, key: str) -> None:
+    def _notify(self, change: LeaseChange, key: str, lease: Lease) -> None:
+        event: LeaseEvent = {"change": change, "window_id": key, "session": lease.session,
+                             "app": lease.app, "title": lease.title}
+        for observer in list(self.observers):
+            observer(event)
+
+    def _release(self, key: str, change: LeaseChange = "released") -> None:
         lease = self._leases.pop(key, None)
         if lease is not None:
             self._refs.pop((lease.session, key), None)
+            self._notify(change, key, lease)
 
     def _window_gone(self, key: str, code: str) -> ComputerUseError:
         self._release(key)
@@ -329,8 +369,57 @@ class ComputerUseService:
     def set_user_active(self, key: str, active: bool) -> None:
         """Pause/resume a lease when the user focuses the window (FocusWatcher, Step 3)."""
         lease = self._leases.get(key)
-        if lease is not None:
+        if lease is not None and lease.paused != active:
             lease.paused = active
+            self._notify("paused" if active else "resumed", key, lease)
+
+    def is_paused(self, key: str) -> bool:
+        lease = self._leases.get(key)
+        return lease is not None and lease.paused
+
+    def leased_keys(self) -> list[str]:
+        return list(self._leases)
+
+    def foreground_running(self) -> bool:
+        """True during one of our foreground actions and for a short grace afterwards."""
+        return self._foreground.locked() or (
+            self._clock() - self._foreground_ended < _FOREGROUND_GRACE_S)
+
+    def sessions(self) -> set[str]:
+        """Kohaku sessions with any computer-use state (leases, cua session, calls)."""
+        return ({lease.session for lease in self._leases.values()}
+                | self._cua_sessions | {s for s, tasks in self._in_flight.items() if tasks})
+
+    def lease_snapshot(self) -> list[LeaseSnapshot]:
+        states = self.lease_states()
+        return [{"window_id": key, "session": lease.session, "app": lease.app,
+                 "title": lease.title, "state": states[key]}
+                for key, lease in self._leases.items()]
+
+    async def capture_tile(self, key: str, max_edge: int) -> tuple[str, bytes] | None:
+        """One Live View frame for a leased window, captured in LIVE_VIEW_SESSION.
+
+        Returns ``(holding session, jpeg)`` or None. Errors propagate to the caller
+        (Live View logs and skips them); a failed capture never touches the lease.
+        """
+        lease = self._leases.get(key)
+        if lease is None or not self._started or self._is_protected(lease.app, lease.pid):
+            return None
+        if not self._live_session:
+            await self._adapter.start_session(LIVE_VIEW_SESSION)
+            self._live_session = True
+        image = await self._adapter.capture_image(
+            LIVE_VIEW_SESSION, lease.pid, lease.window_id,
+            max_edge=max_edge, jpeg_quality=_LIVE_JPEG_QUALITY,
+        )
+        return (lease.session, image) if image is not None else None
+
+    async def active_window(self) -> str | None:
+        """Key of the frontmost window (best-effort, see ``frontmost_window``), or None."""
+        if not self._started:
+            return None
+        found = await self._adapter.active_window()
+        return window_key(*found) if found is not None else None
 
     def lease_states(self) -> dict[str, Literal["working", "paused", "foreground"]]:
         states: dict[str, Literal["working", "paused", "foreground"]] = {}
@@ -398,8 +487,10 @@ class ComputerUseService:
                 raise ComputerUseError("protected_target",
                                        f"{window['app']} is protected; tell the user")
             if current is None:
-                self._leases[key] = Lease(session, window["pid"], window["window_id"],
-                                          window["app"], window["title"], self._clock())
+                lease = Lease(session, window["pid"], window["window_id"],
+                              window["app"], window["title"], self._clock())
+                self._leases[key] = lease
+                self._notify("acquired", key, lease)
             self._audit.write(session=session, window=key, action="acquire")
         finally:
             self._end(session)
@@ -562,12 +653,17 @@ class ComputerUseService:
                                            "another session is using the screen; retry")
                 async with self._foreground:
                     self._foreground_session = session
+                    self._notify("foreground", key, lease)
                     try:
                         outcome = await self._send(session, key, request)
                     finally:
                         self._foreground_session = None
+                        self._foreground_ended = self._clock()
+                        if self._leases.get(key) is lease:
+                            self._notify("background", key, lease)
             else:
                 outcome = await self._send(session, key, request)
+            self._notify("acted", key, lease)
 
             snapshot: Observation | None = None
             if observe_after and outcome["effect"] != "refused":
@@ -635,14 +731,15 @@ class ComputerUseService:
 
     # -- Stop / session end -----------------------------------------------
 
-    async def _drop_session(self, session: str, *, cancel: bool) -> None:
+    async def _drop_session(self, session: str, *, cancel: bool,
+                            change: LeaseChange = "released") -> None:
         if cancel:
             current = asyncio.current_task()
             for task in list(self._in_flight.pop(session, set())):
                 if task is not current:
                     task.cancel()
         for key in [k for k, lease in self._leases.items() if lease.session == session]:
-            self._release(key)
+            self._release(key, change)
         for ref_key in [k for k in self._refs if k[0] == session]:
             self._refs.pop(ref_key, None)
         if session in self._cua_sessions:
@@ -656,12 +753,10 @@ class ComputerUseService:
         """User pressed Stop: cancel, end the cua session, release leases, next call → stopped."""
         self._stopped.add(session)
         self._audit.write(session=session, window=None, action="stop")
-        await self._drop_session(session, cancel=True)
+        await self._drop_session(session, cancel=True, change="stopped")
 
     async def stop_all(self) -> None:
-        sessions = ({lease.session for lease in self._leases.values()}
-                    | self._cua_sessions | set(self._in_flight))
-        for session in sessions:
+        for session in self.sessions() | set(self._in_flight):
             await self.stop(session)
 
     async def end_session(self, session: str) -> None:

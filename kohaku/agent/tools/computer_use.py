@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 from kohaku.agent.tools.base import Tool, ToolResult
 from kohaku.agent.tools.context import current_request_context
 from kohaku.computer_use.cua_adapter import ActKind, CuaDriverAdapter
+from kohaku.computer_use.live_view import FocusWatcher, LiveView
 from kohaku.computer_use.service import (
     ComputerUseError,
     ComputerUseService,
@@ -39,8 +40,11 @@ _INSTALL_HINT = (
 )
 _UNVERIFIABLE_NOTE = "unverifiable: observe and check the result; never repeat the action blindly"
 
-# One service per process (DESIGN §2), shared by every session's tool instance.
+# One service per process (DESIGN §2), shared by every session's tool instance,
+# with its Live View and FocusWatcher.
 _shared: ComputerUseService | None = None
+_live_view: LiveView | None = None
+_focus: FocusWatcher | None = None
 
 
 def _extra_installed() -> bool:
@@ -49,9 +53,27 @@ def _extra_installed() -> bool:
 
 def shared_service(config: ComputerUseConfig) -> ComputerUseService:
     """Return the process-wide service, creating it (not starting cua) on first use."""
-    global _shared
+    global _shared, _live_view, _focus
     if _shared is None:
         _shared = ComputerUseService(config, CuaDriverAdapter(config.binary_path))
+        _live_view = LiveView(_shared, config.live_view_fps)
+        _focus = FocusWatcher(_shared)
+    return _shared
+
+
+def live_view_for(config: ComputerUseConfig) -> LiveView | None:
+    """The shared Live View, or None when computer_use is disabled or not installed.
+
+    Creating it does not start cua; frames only flow once a window is leased.
+    """
+    if not config.enabled or not _extra_installed():
+        return None
+    shared_service(config)
+    return _live_view
+
+
+def shared_computer_use() -> ComputerUseService | None:
+    """The process-wide service if it exists (Stop from the web UI). Never creates it."""
     return _shared
 
 
@@ -63,8 +85,14 @@ async def end_computer_use_session(session: str) -> None:
 
 async def close_computer_use() -> None:
     """Gateway shutdown: drop every lease and stop the cua worker. No-op if unused."""
-    global _shared
+    global _shared, _live_view, _focus
     service, _shared = _shared, None
+    live, _live_view = _live_view, None
+    focus, _focus = _focus, None
+    if live is not None:
+        await live.close()
+    if focus is not None:
+        await focus.close()
     if service is not None:
         await service.close()
 
