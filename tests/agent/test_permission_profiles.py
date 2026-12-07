@@ -108,7 +108,7 @@ async def test_balanced_profile_allows_local_work_and_asks_on_external_mutations
 
     desktop = await policy.evaluate(
         messages=[],
-        tool_calls=[ToolCallRequest(id="d1", name="desktop_use", arguments={"action": "left_click"})],
+        tool_calls=[ToolCallRequest(id="d1", name="human_input", arguments={"action": "left_click"})],
     )
     assert desktop.stop_reason == "approval_required"
 

@@ -43,7 +43,7 @@ remain discoverable and callable in both **Sandbox** and **Full access** modes,
 governed by `RiskyActionPolicy` (`deny` → `allow` → Sandbox host-process
 crossing → profile/`ask` rules) and the generalized 2-stage auto-reviewer
 (`auto_review.py`). Host-process tools (`agent_browser`, `agent_device`,
-`desktop_use`, `run_cli_app`, `trend_vpn_*`) declare
+`human_input`, `run_cli_app`, `trend_vpn_*`) declare
 `Tool.launches_host_process = True`: read-only actions and path-less screenshots
 run without prompting, while state-changing host actions in Sandbox ask for
 approval (unless explicitly allowed) and resolve their working directory via

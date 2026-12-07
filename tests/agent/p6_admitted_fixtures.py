@@ -96,7 +96,7 @@ class AdmittedGraphs:
         infrastructure.gateway.heartbeat.enabled = False
         infrastructure.tools.agent_browser.enabled = False
         infrastructure.tools.agent_device.enabled = False
-        infrastructure.tools.desktop_use.enabled = False
+        infrastructure.tools.human_input.enabled = False
         infrastructure.tools.restrict_to_workspace = True
         infrastructure.tools.mcp_servers = {}
         infrastructure.artifacts.enabled = False

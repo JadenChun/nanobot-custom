@@ -2,7 +2,8 @@
 
 Thin model-facing layer over :class:`kohaku.computer_use.service.ComputerUseService`.
 One service per process, created lazily and shared by every session's tool instance.
-Separate from ``desktop_use`` (cron only); the two share no code or state.
+The standard computer-use tool. Separate from ``human_input`` (foreground input for
+cron routines); the two share no code or state.
 See docs/computer-use/DESIGN.md §4–§8.
 """
 

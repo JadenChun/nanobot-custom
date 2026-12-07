@@ -130,6 +130,9 @@ class _CapturedParameterSchema(Tool):
         raise RuntimeError("A captured parameter schema cannot execute a tool")
 
 
+RENAMED_TOOLS: dict[str, str] = {"desktop_use": "human_input"}
+
+
 class ToolRegistry:
     """
     Registry for agent tools.
@@ -299,6 +302,9 @@ class ToolRegistry:
         if not tool:
             suggestion = self._suggest_name(str(name))
             hint = f" Did you mean '{suggestion}'? Tool names must match exactly." if suggestion else ""
+            renamed = RENAMED_TOOLS.get(str(name))
+            if not suggestion and renamed is not None and renamed in self._tools:
+                hint = f" '{name}' was renamed to '{renamed}'."
             if name in self._withheld_names and dispatch_error is not None:
                 return None, params, ToolPreparationError(
                     dispatch_error,

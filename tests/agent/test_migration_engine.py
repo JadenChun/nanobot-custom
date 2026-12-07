@@ -85,7 +85,7 @@ def engine_config(tmp_path, monkeypatch):
     config.tools.permissions.profile = 'strict'
     config.tools.agent_browser.enabled = False
     config.tools.agent_device.enabled = False
-    config.tools.desktop_use.enabled = False
+    config.tools.human_input.enabled = False
     config.tools.restrict_to_workspace = True
     return config
 

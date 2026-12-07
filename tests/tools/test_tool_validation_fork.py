@@ -423,28 +423,28 @@ async def test_exec_timeout_capped_at_max() -> None:
         'env DISPLAY=:0 xdotool key alt+Tab',
     ],
 )
-def test_exec_blocks_shell_desktop_mutation_when_desktop_use_is_active(
+def test_exec_blocks_shell_desktop_mutation_when_human_input_is_active(
     command: str,
 ) -> None:
-    tool = ExecTool(desktop_use_active=True)
+    tool = ExecTool(human_input_active=True)
 
     error = tool._guard_command(command, "/tmp")
 
     assert error is not None
-    assert "desktop_use is enabled" in error
+    assert "human_input is enabled" in error
     assert is_tool_error_result(error)
 
 
-def test_exec_allows_explicit_desktop_inspection_when_desktop_use_is_active() -> None:
-    tool = ExecTool(desktop_use_active=True)
+def test_exec_allows_explicit_desktop_inspection_when_human_input_is_active() -> None:
+    tool = ExecTool(human_input_active=True)
 
     error = tool._guard_command("lsappinfo info -only name 123", "/tmp")
 
     assert error is None
 
 
-def test_exec_desktop_mutation_guard_is_disabled_when_desktop_use_is_inactive() -> None:
-    tool = ExecTool(desktop_use_active=False)
+def test_exec_desktop_mutation_guard_is_disabled_when_human_input_is_inactive() -> None:
+    tool = ExecTool(human_input_active=False)
 
     error = tool._guard_command('open -a "chatgpt"', "/tmp")
 

@@ -732,7 +732,7 @@ def test_child_resolves_environment_references_before_provider_and_gateway(
 
 
 @pytest.mark.parametrize(
-    ("platform", "desktop_use", "outcome", "activation_attempted", "warns"),
+    ("platform", "human_input", "outcome", "activation_attempted", "warns"),
     [
         ("darwin", True, "accepted", True, False),
         ("darwin", True, "denied", True, True),
@@ -747,7 +747,7 @@ def test_child_sets_macos_background_policy_before_gateway_start(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     platform: str,
-    desktop_use: bool,
+    human_input: bool,
     outcome: str,
     activation_attempted: bool,
     warns: bool,
@@ -757,7 +757,7 @@ def test_child_sets_macos_background_policy_before_gateway_start(
     config_path = tmp_path / "profile" / "config.json"
     _prepared_config(config_path, tmp_path / "workspace")
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    config["tools"] = {"desktopUse": {"enabled": desktop_use}}
+    config["tools"] = {"humanInput": {"enabled": human_input}}
     config_path.write_text(json.dumps(config), encoding="utf-8")
     phases: list[str] = []
     prohibited = 2

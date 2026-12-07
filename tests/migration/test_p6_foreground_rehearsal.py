@@ -140,7 +140,7 @@ def _reference_config(root: Path) -> tuple[Config, Path]:
         "tools": {
             "restrictToWorkspace": True, "mcpServers": {},
             "agentBrowser": {"enabled": False}, "agentDevice": {"enabled": False},
-            "desktopUse": {"enabled": False},
+            "humanInput": {"enabled": False},
         },
         "artifacts": {"enabled": False}, "channels": {},
     }))

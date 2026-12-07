@@ -106,7 +106,7 @@ def engine_config(tmp_path, monkeypatch):
     config.agents.defaults.model_preset = None
     config.tools.agent_browser.enabled = False
     config.tools.agent_device.enabled = False
-    config.tools.desktop_use.enabled = False
+    config.tools.human_input.enabled = False
     return config
 
 

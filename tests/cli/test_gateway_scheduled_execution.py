@@ -34,7 +34,7 @@ def test_normal_gateway_runs_due_and_manual_jobs(tmp_path, monkeypatch, mode):
         "channels": {"websocket": {"enabled": False}, "telegram": {
             "enabled": True, "token": "local-fixture", "allowFrom": ["42"], "allowChats": ["42"]}},
         "tools": {"exec": {"enable": False}, "agentBrowser": {"enabled": False},
-                  "agentDevice": {"enabled": False}, "desktopUse": {"enabled": False}},
+                  "agentDevice": {"enabled": False}, "humanInput": {"enabled": False}},
     })
     path = tmp_path / "instance" / "config.json"
     path.parent.mkdir()

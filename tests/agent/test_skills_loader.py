@@ -640,7 +640,7 @@ def test_bundled_computer_use_skill_is_gated_on_its_tool(tmp_path: Path) -> None
     loader = SkillsLoader(workspace)
 
     assert "computer-use" not in loader.build_skills_summary(
-        available_tools=frozenset({"read_file", "desktop_use"}),
+        available_tools=frozenset({"read_file", "human_input"}),
     )
     assert "computer-use" in loader.build_skills_summary(
         available_tools=frozenset({"read_file", "computer_use"}),

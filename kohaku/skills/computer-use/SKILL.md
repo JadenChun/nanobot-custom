@@ -10,7 +10,9 @@ metadata: {"nanobot":{"emoji":"🖥️","requires":{"tools":["computer_use"]}}}
 Space stay where they are whenever the OS allows it. It works on one window at a time,
 uses element refs, and reports results honestly.
 
-`desktop_use` is a different, older tool used only by cron jobs. Don't mix the two.
+`computer_use` is the standard tool for operating apps. `human_input` is a different tool,
+for scheduled (cron) routines that need real foreground mouse/keyboard input. Don't use it
+for general computer use, and don't mix the two.
 
 ## The loop
 

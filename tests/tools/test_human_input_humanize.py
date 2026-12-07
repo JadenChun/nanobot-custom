@@ -1,4 +1,4 @@
-"""Tests for ``DesktopUseTool._human_delays`` human-like typing model."""
+"""Tests for ``HumanInputTool._human_delays`` human-like typing model."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ import statistics
 
 import pytest
 
-from kohaku.agent.tools.desktop_use import (
+from kohaku.agent.tools.human_input import (
     _FAST_BIGRAMS,
     _HUMAN_MAX_MEAN_MS,
     _HUMAN_MIN_MEAN_MS,
-    DesktopUseTool,
+    HumanInputTool,
 )
 
 
-def _tool(*, typing_delay_ms: int = 12, humanize: bool = True) -> DesktopUseTool:
-    return DesktopUseTool(typing_delay_ms=typing_delay_ms, humanize_typing=humanize)
+def _tool(*, typing_delay_ms: int = 12, humanize: bool = True) -> HumanInputTool:
+    return HumanInputTool(typing_delay_ms=typing_delay_ms, humanize_typing=humanize)
 
 
 def test_human_delays_returns_one_entry_per_char() -> None:

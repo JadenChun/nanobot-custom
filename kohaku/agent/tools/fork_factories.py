@@ -17,10 +17,10 @@ from kohaku.agent.tools.delegation import (
     PlanTaskTool,
     ReviewWorkTool,
 )
-from kohaku.agent.tools.desktop_use import DesktopUseTool
 from kohaku.agent.tools.exec_session import ExecSessionTool, ListExecSessionsTool
 from kohaku.agent.tools.explore import ExploreTool
 from kohaku.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from kohaku.agent.tools.human_input import HumanInputTool
 from kohaku.agent.tools.image_generation import ImageGenerationTool
 from kohaku.agent.tools.long_task import CreateGoalTool, UpdateGoalTool
 from kohaku.agent.tools.message import MessageTool
@@ -98,8 +98,8 @@ def construct_core_tools(ctx: ToolContext) -> list[Tool]:
             resource_policy=deps.resource_policy,
         ),
     ))
-    desktop = ctx.config.desktop_use
-    entries.append(ToolFactory("desktop_use", lambda: desktop.enabled, lambda: DesktopUseTool(
+    desktop = ctx.config.human_input
+    entries.append(ToolFactory("human_input", lambda: desktop.enabled, lambda: HumanInputTool(
         screenshot_delay=desktop.screenshot_delay, typing_delay_ms=desktop.typing_delay_ms,
         scaling_enabled=desktop.scaling_enabled, max_output_chars=desktop.max_output_chars,
         working_dir=ctx.workspace, humanize_typing=desktop.humanize_typing)))

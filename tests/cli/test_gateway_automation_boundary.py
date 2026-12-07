@@ -140,7 +140,7 @@ def _run_foreground_gateway(
         "channels": {"websocket": {"enabled": False}},
         "tools": {
             "exec": {"enable": False}, "agentBrowser": {"enabled": False},
-            "agentDevice": {"enabled": False}, "desktopUse": {"enabled": False},
+            "agentDevice": {"enabled": False}, "humanInput": {"enabled": False},
         },
     })
     config_file = tmp_path / "instance" / "config.json"

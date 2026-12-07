@@ -11,7 +11,7 @@ import pytest
 
 from kohaku.agent.loop import AgentLoop
 from kohaku.agent.policy import RiskyActionPolicy
-from kohaku.agent.tools.desktop_use import DesktopUseTool
+from kohaku.agent.tools.human_input import HumanInputTool
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import (
     ApprovalDecision,
@@ -84,7 +84,7 @@ class CountingDesktopBackend:
         self.calls.append("hold_key")
 
 
-class CountingDesktopUse(DesktopUseTool):
+class CountingHumanInput(HumanInputTool):
     def __init__(self, backend: CountingDesktopBackend) -> None:
         super().__init__(
             screenshot_delay=0,
@@ -100,9 +100,9 @@ class CountingDesktopUse(DesktopUseTool):
         return await super().execute(action, **kwargs)
 
 
-def install_desktop(loop: AgentLoop) -> tuple[CountingDesktopUse, CountingDesktopBackend]:
+def install_desktop(loop: AgentLoop) -> tuple[CountingHumanInput, CountingDesktopBackend]:
     backend = CountingDesktopBackend()
-    tool = CountingDesktopUse(backend)
+    tool = CountingHumanInput(backend)
     try:
         loop.tools.replace(tool)
     except ValueError:
@@ -116,7 +116,7 @@ def desktop_call(action: str, identifier: str = "desktop-action") -> ToolCallReq
         arguments["coordinate"] = [10, 20]
     if action == "wait":
         arguments["duration"] = 0.01
-    return ToolCallRequest(id=identifier, name="desktop_use", arguments=arguments)
+    return ToolCallRequest(id=identifier, name="human_input", arguments=arguments)
 
 
 async def decision(loop: AgentLoop, *, decision_value: str = "approve",
@@ -143,7 +143,7 @@ async def blocked_turn(loop: AgentLoop, content: str = "Perform the risky effect
 
 
 async def test_c1_state_changing_desktop_action_requires_approval(engine_config):
-    engine_config.tools.desktop_use.enabled = True
+    engine_config.tools.human_input.enabled = True
     provider = ScriptedProvider([
         LLMResponse(content=None, tool_calls=[desktop_call(STATE_CHANGING_ACTION)]),
     ])
@@ -164,7 +164,7 @@ async def test_c1_state_changing_desktop_action_requires_approval(engine_config)
 
 
 async def test_c2_later_identical_desktop_action_needs_fresh_approval(engine_config):
-    engine_config.tools.desktop_use.enabled = True
+    engine_config.tools.human_input.enabled = True
     provider = ScriptedProvider([
         LLMResponse(content=None, tool_calls=[desktop_call(STATE_CHANGING_ACTION, "blocked")]),
         LLMResponse(content=None, tool_calls=[desktop_call(STATE_CHANGING_ACTION, "first")]),
@@ -185,7 +185,7 @@ async def test_c2_later_identical_desktop_action_needs_fresh_approval(engine_con
 
 
 async def test_c3_denied_desktop_action_starts_nothing(engine_config):
-    engine_config.tools.desktop_use.enabled = True
+    engine_config.tools.human_input.enabled = True
     provider = ScriptedProvider([
         LLMResponse(content=None, tool_calls=[desktop_call(STATE_CHANGING_ACTION)]),
     ])
@@ -206,7 +206,7 @@ async def test_c3_denied_desktop_action_starts_nothing(engine_config):
 
 @pytest.mark.parametrize("action", READ_ONLY_ACTIONS)
 async def test_c4_read_only_desktop_actions_need_no_approval(engine_config, action):
-    engine_config.tools.desktop_use.enabled = True
+    engine_config.tools.human_input.enabled = True
     provider = ScriptedProvider([
         LLMResponse(content=None, tool_calls=[desktop_call(action)]),
         LLMResponse(content="Done."),
@@ -242,7 +242,7 @@ async def test_desktop_input_actions_are_all_gated(engine_config, action):
 
 async def test_desktop_gate_refuses_non_string_action(engine_config):
     policy = RiskyActionPolicy(workspace=engine_config.workspace_path)
-    call = ToolCallRequest(id="odd", name="desktop_use", arguments={"action": 7})
+    call = ToolCallRequest(id="odd", name="human_input", arguments={"action": 7})
     decision = await policy.evaluate(messages=[], tool_calls=[call])
     assert decision.stop_reason == "approval_required"
 

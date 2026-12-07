@@ -27,7 +27,7 @@ _PACKAGE_MEMBERS = (
     "kohaku/templates/IDENTITY.md",
     "kohaku/templates/TOOLS.md",
     "kohaku/skills/README.md",
-    "kohaku/skills/desktop-use/SKILL.md",
+    "kohaku/skills/human-input/SKILL.md",
     "kohaku/skills/mobile-app-testing/SKILL.md",
     "kohaku/skills/mobile-dogfood/SKILL.md",
     "kohaku/skills/webapp-testing/SKILL.md",

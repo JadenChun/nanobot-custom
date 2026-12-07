@@ -77,7 +77,7 @@ def _set_macos_background_policy() -> None:
             if callable(set_policy) and set_policy(policy) is True:
                 return
     except ImportError:
-        # PyObjC is optional; desktop-use retains its normal missing-dependency error.
+        # PyObjC is optional; human-input retains its normal missing-dependency error.
         return
     except Exception:
         # A presentation failure must not prevent the gateway or scheduler from starting.
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             config_path=config_path,
             workspace=workspace_selector,
         )
-        if sys.platform == "darwin" and config.tools.desktop_use.enabled:
+        if sys.platform == "darwin" and config.tools.human_input.enabled:
             _set_macos_background_policy()
         _run_gateway(
             config,

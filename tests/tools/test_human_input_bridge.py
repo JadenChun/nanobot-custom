@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from kohaku.agent.tools import desktop_use as desktop
+from kohaku.agent.tools import human_input as desktop
 
 
 class Bridge:
@@ -89,7 +89,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> Bridge:
 
 def test_lazy_backend_and_partial_module(bridge: Bridge, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(desktop.platform, "system", lambda: "Darwin")
-    tool = desktop.DesktopUseTool()
+    tool = desktop.HumanInputTool()
     assert tool._backend is None and bridge.trace == []
     backend = tool._get_backend()
     assert isinstance(backend, desktop._MacBackend)
@@ -104,7 +104,7 @@ def test_lazy_backend_and_partial_module(bridge: Bridge, monkeypatch: pytest.Mon
 @pytest.mark.parametrize("system", ["Linux", "Windows", "Plan9"])
 def test_platform_rejection_cached(bridge: Bridge, monkeypatch: pytest.MonkeyPatch, system: str) -> None:
     monkeypatch.setattr(desktop.platform, "system", lambda: system)
-    tool = desktop.DesktopUseTool()
+    tool = desktop.HumanInputTool()
     assert tool._get_backend() is None
     error = tool._backend_error
     monkeypatch.setattr(desktop.platform, "system", lambda: "Darwin")
@@ -116,7 +116,7 @@ def test_import_error_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "AppKit", None)
     monkeypatch.setitem(sys.modules, "Quartz", None)
     monkeypatch.setattr(desktop.platform, "system", lambda: "Darwin")
-    tool = desktop.DesktopUseTool()
+    tool = desktop.HumanInputTool()
     assert tool._get_backend() is None
     assert "requires PyObjC" in str(tool._backend_error)
     assert tool._get_backend() is None
@@ -261,17 +261,17 @@ def test_invalid_chords(bridge: Bridge, chord: str, message: str) -> None:
 @pytest.mark.parametrize("value,pair", [([True, False], (1, 0)), ((1.9, -2.9), (1, -2)),
                                        ([3, 4], (3, 4))])
 def test_coordinates(value: object, pair: tuple[int, int]) -> None:
-    assert desktop.DesktopUseTool._require_coord(value) == pair
+    assert desktop.HumanInputTool._require_coord(value) == pair
 
 
 @pytest.mark.parametrize("value", [None, "12", [1], [1, 2, 3], [1, "2"], (object(), 2)])
 def test_invalid_coordinates(value: object) -> None:
     with pytest.raises(desktop._DesktopError, match="two numbers"):
-        desktop.DesktopUseTool._require_coord(value)
+        desktop.HumanInputTool._require_coord(value)
 
 
 async def test_missing_action_unchanged(bridge: Bridge) -> None:
-    tool = desktop.DesktopUseTool()
+    tool = desktop.HumanInputTool()
     with pytest.raises(TypeError, match="action"):
         await tool.execute()
     assert bridge.trace == []

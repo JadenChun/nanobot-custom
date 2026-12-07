@@ -1,4 +1,4 @@
-"""computer_use is full access (no approval); desktop_use rules stay unchanged."""
+"""computer_use is full access (no approval); human_input rules stay unchanged."""
 
 from __future__ import annotations
 
@@ -68,11 +68,11 @@ def test_delegated_read_only_never_gets_computer_use() -> None:
     assert "state-changing" in (policy._blocked_reason(call) or "")
 
 
-# -- desktop_use behaviour is unchanged ---------------------------------------
+# -- human_input behaviour is unchanged ---------------------------------------
 
-def test_desktop_use_rules_unchanged(tmp_path: Path) -> None:
-    click = ToolCallRequest(id="d", name="desktop_use", arguments={"action": "left_click"})
-    shot = ToolCallRequest(id="s", name="desktop_use", arguments={"action": "screenshot"})
+def test_human_input_rules_unchanged(tmp_path: Path) -> None:
+    click = ToolCallRequest(id="d", name="human_input", arguments={"action": "left_click"})
+    shot = ToolCallRequest(id="s", name="human_input", arguments={"action": "screenshot"})
     balanced = RiskyActionPolicy(workspace=tmp_path,
                                  permissions=ToolPermissionsConfig(profile="balanced"),
                                  sandbox_active=lambda: False)
@@ -82,9 +82,9 @@ def test_desktop_use_rules_unchanged(tmp_path: Path) -> None:
                                   permissions=ToolPermissionsConfig(profile="autonomous"),
                                   sandbox_active=lambda: True)
     assert sandboxed._risky_reason(click) == "control the desktop outside Sandbox"
-    bad = ToolCallRequest(id="b", name="desktop_use", arguments={"action": ""})
+    bad = ToolCallRequest(id="b", name="human_input", arguments={"action": ""})
     assert check_auto_review_eligibility(bad, permissions=None, workspace=tmp_path) == (
-        "empty or malformed desktop_use action requires human approval")
+        "empty or malformed human_input action requires human approval")
 
 
 # -- registration ---------------------------------------------------------------
@@ -101,7 +101,7 @@ def test_factory_registers_only_when_enabled(tmp_path: Path, enabled: bool) -> N
     ctx.config.computer_use.enabled = enabled
     tools = {tool.name: tool for tool in construct_core_tools(ctx)}
     assert ("computer_use" in tools) is enabled
-    assert "desktop_use" not in tools
+    assert "human_input" not in tools
     if enabled:
         assert isinstance(tools["computer_use"], ComputerUseTool)
 
@@ -109,9 +109,9 @@ def test_factory_registers_only_when_enabled(tmp_path: Path, enabled: bool) -> N
 def test_both_tools_can_be_enabled_together(tmp_path: Path) -> None:
     ctx = _context(tmp_path)
     ctx.config.computer_use.enabled = True
-    ctx.config.desktop_use.enabled = True
+    ctx.config.human_input.enabled = True
     names = [tool.name for tool in construct_core_tools(ctx)]
-    assert {"computer_use", "desktop_use"} <= set(names)
+    assert {"computer_use", "human_input"} <= set(names)
 
 
 # -- shell guard ----------------------------------------------------------------
@@ -121,10 +121,10 @@ def test_shell_guard_blocks_desktop_mutation_when_computer_use_active(tmp_path: 
     ctx.config.computer_use.enabled = True
     tool = ExecTool.create(ctx)
     assert isinstance(tool, ExecTool)
-    assert tool.computer_use_active is True and tool.desktop_use_active is False
+    assert tool.computer_use_active is True and tool.human_input_active is False
     error = tool._guard_command("osascript -e 'tell app \"Finder\" to activate'", str(tmp_path))
     assert error is not None and "computer_use is enabled" in error
-    both = ExecTool(desktop_use_active=True, computer_use_active=True)
+    both = ExecTool(human_input_active=True, computer_use_active=True)
     message = both._guard_command("open -a Safari", str(tmp_path))
-    assert message is not None and "desktop_use is enabled" in message
+    assert message is not None and "human_input is enabled" in message
     assert ExecTool()._guard_command("open -a Safari", str(tmp_path)) is None

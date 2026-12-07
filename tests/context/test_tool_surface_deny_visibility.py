@@ -78,7 +78,7 @@ def test_tool_search_reports_explicit_deny_without_activating() -> None:
     registry.register(_StubDeferredTool("read_file", "Read a file", namespace="core"))
     registry.get("read_file").exposure = "direct"  # type: ignore[union-attr]
     registry.register(_StubDeferredTool("agent_browser", "Browse web pages", namespace="browser"))
-    registry.register(_StubDeferredTool("desktop_use", "Control desktop", namespace="desktop"))
+    registry.register(_StubDeferredTool("human_input", "Control desktop", namespace="desktop"))
 
     surface = ToolSurface(
         registry,

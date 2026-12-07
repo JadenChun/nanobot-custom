@@ -1,7 +1,10 @@
-"""Stateless pure-Python desktop-control tool.
+"""Stateless pure-Python human-style desktop input tool.
 
-``desktop_use`` is nanobot's desktop-control tool, modeled after Anthropic's
-``computer-use-demo`` and OpenAI's Operator agent:
+``human_input`` types and clicks on the real, foreground desktop the way a person
+sitting at the machine would. It is the tool for scheduled (cron) routines that must
+look like genuine user activity; general computer use is the separate
+background-window ``computer_use`` tool. (Formerly ``desktop_use``.) It is modeled
+after Anthropic's ``computer-use-demo`` and OpenAI's Operator agent:
 
 * Stateless — every call is a one-shot OS-level operation. No session, no
   daemon, no socket, no AX tree.
@@ -192,7 +195,7 @@ _FAST_BIGRAMS = frozenset({
 })
 
 
-class DesktopUseTool(Tool):
+class HumanInputTool(Tool):
     exposure = "deferred"
     namespace = "ui"
     search_keywords = ("desktop", "screen", "mouse", "keyboard", "gui")
@@ -222,7 +225,7 @@ class DesktopUseTool(Tool):
 
     @property
     def name(self) -> str:
-        return "desktop_use"
+        return "human_input"
 
     @property
     def launches_host_process(self) -> bool:
@@ -231,6 +234,9 @@ class DesktopUseTool(Tool):
     @property
     def description(self) -> str:
         return (
+            "Human-style input on the real, foreground desktop, for scheduled (cron) "
+            "routines that must look like genuine user activity. For general computer "
+            "use prefer `computer_use`, which works on windows in the background. "
             "Drive the local desktop with raw pixel coordinates. Stateless and "
             "daemonless: every call is a one-shot OS event (no session, no AX "
             "tree, no `@eN` refs). Loop: `screenshot` -> reason on the image "
@@ -519,7 +525,7 @@ class DesktopUseTool(Tool):
             time.sleep(self.screenshot_delay)
         out_dir = self.working_dir or tempfile.gettempdir()
         os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, f"desktop_use_{int(time.time() * 1000)}.png")
+        path = os.path.join(out_dir, f"human_input_{int(time.time() * 1000)}.png")
         native_w, native_h = backend.screen_size()
         backend.screenshot(path)
         # Downscale on disk to the model-friendly resolution.

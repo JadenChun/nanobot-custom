@@ -240,7 +240,7 @@ async def test_c7_loop_registered_read_file_reads_instance_artifact(
     config.tools.restrict_to_workspace = True
     config.tools.agent_browser.enabled = False
     config.tools.agent_device.enabled = False
-    config.tools.desktop_use.enabled = False
+    config.tools.human_input.enabled = False
 
     loop = AgentLoop.from_config(config, tool_registry=ToolRegistry())
     try:

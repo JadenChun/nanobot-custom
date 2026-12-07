@@ -9,7 +9,7 @@ from types import ModuleType
 
 import pytest
 
-from kohaku.agent.tools import desktop_use as desktop
+from kohaku.agent.tools import human_input as desktop
 
 _ENV_KEY = "KOHAKU_DESKTOP_USE_MAX_INLINE_BYTES"
 _DEFAULT_LIMIT = 900 * 1024
@@ -130,7 +130,7 @@ def test_inline_payload_uses_published_limit_at_exact_boundary(
 ) -> None:
     monkeypatch.setenv(_ENV_KEY, "4")
     module = _fresh_desktop_module()
-    tool = module.DesktopUseTool()
+    tool = module.HumanInputTool()
     content = b"x" * size
     image = tmp_path / "probe.png"
     image.write_bytes(content)

@@ -342,7 +342,7 @@ async def test_sdk_keeps_the_configured_account_across_interleaved_bots(
         _write_json(path, {
             "agents": {"defaults": {"model": model, "provider": provider_name, "workspace": str(workspace)}},
             "providers": {provider_name: {"extraBody": {"tools": []}}},
-            "tools": {key: {"enabled": False} for key in ("agentBrowser", "agentDevice", "desktopUse")},
+            "tools": {key: {"enabled": False} for key in ("agentBrowser", "agentDevice", "humanInput")},
         })
         driver.sign_in(owner, account)
         if provider == "copilot":

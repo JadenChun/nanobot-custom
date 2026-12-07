@@ -10,7 +10,7 @@ from kohaku.context_repo import ContextRepoManager, ResourceAccessPolicy
 
 @pytest.mark.parametrize('command', ['rm -rf data', 'curl http://127.0.0.1/private', 'osascript -e beep'])
 async def test_full_access_still_checks_fork_guards_before_spawn(tmp_path, command):
-    tool = ExecTool(working_dir=str(tmp_path), restrict_to_workspace=False, desktop_use_active=True)
+    tool = ExecTool(working_dir=str(tmp_path), restrict_to_workspace=False, human_input_active=True)
     tool._spawn = AsyncMock(side_effect=AssertionError('blocked command spawned'))
     result = await tool.execute(command)
     assert result.is_error

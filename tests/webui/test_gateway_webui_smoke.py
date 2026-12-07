@@ -65,7 +65,7 @@ def _write_smoke_config(path: Path, *, workspace: Path, ws_port: int, gateway_po
         "tools": {
             "agentBrowser": {"enabled": False},
             "agentDevice": {"enabled": False},
-            "desktopUse": {"enabled": False},
+            "humanInput": {"enabled": False},
             "mcpServers": {},
         },
         "artifacts": {"enabled": False},

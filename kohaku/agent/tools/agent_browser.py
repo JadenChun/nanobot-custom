@@ -341,7 +341,7 @@ def _outdated_cli_hint(stdout: str, stderr: str) -> str | None:
         f"The installed agent-browser CLI rejected '{match.group(1)}'. If that flag is "
         "listed in ['--help'], the CLI is likely outdated (npx reuses a stale global "
         "install): ask the user to run `npm i -g agent-browser@latest`, or fall back to "
-        "another browser tool (for example desktop_use, if available) instead of giving up."
+        "another browser tool (for example human_input, if available) instead of giving up."
     )
 
 

@@ -443,10 +443,10 @@ def check_auto_review_eligibility(
     if call.name in {"agent_browser", "agent_device"}:
         return _check_browser_or_device_args(call.name, arguments, workspace)
 
-    if call.name == "desktop_use":
+    if call.name == "human_input":
         action = arguments.get("action")
         if not isinstance(action, str) or not action.strip():
-            return "empty or malformed desktop_use action requires human approval"
+            return "empty or malformed human_input action requires human approval"
 
     if call.name == "run_cli_app" and not arguments:
         return "empty run_cli_app arguments require human approval"

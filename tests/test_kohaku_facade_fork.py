@@ -24,14 +24,14 @@ def _write_config(tmp_path: Path, overrides: dict | None = None) -> Path:
         "providers": {"openrouter": {"apiKey": "sk-test-key"}},
         "agents": {"defaults": {"model": "openai/gpt-4.1"}},
         "tools": {"agentBrowser": {"enabled": False}, "agentDevice": {"enabled": False},
-                  "desktopUse": {"enabled": False}},
+                  "humanInput": {"enabled": False}},
     }
     if overrides:
         tool_overrides = overrides.get("tools", {})
         data.update(overrides)
         data["tools"] = {"agentBrowser": {"enabled": False},
                          "agentDevice": {"enabled": False},
-                         "desktopUse": {"enabled": False}, **tool_overrides}
+                         "humanInput": {"enabled": False}, **tool_overrides}
     config_dir = tmp_path.parent / f"{tmp_path.name}-instance"
     config_dir.mkdir(exist_ok=True)
     config_path = config_dir / "config.json"

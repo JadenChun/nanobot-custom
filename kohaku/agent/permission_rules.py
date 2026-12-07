@@ -21,12 +21,14 @@ if TYPE_CHECKING:
 
 # Desktop control actions that only observe the local screen. Every other
 # action emits global input events or is unknown.
-READ_ONLY_DESKTOP_ACTIONS = frozenset({"info", "screenshot", "cursor_position", "wait"})
+READ_ONLY_HUMAN_INPUT_ACTIONS = frozenset({"info", "screenshot", "cursor_position", "wait"})
 
 TOOL_RULE_ALIASES: dict[str, tuple[str, ...]] = {
     "exec": ("exec", "bash", "shell"),
     "edit_file": ("edit_file", "edit"),
     "write_file": ("write_file", "write"),
+    # `desktop_use` was renamed; permission rules written for it keep applying.
+    "human_input": ("human_input", "desktop_use"),
 }
 
 LOCAL_DESTRUCTIVE_EXEC_PATTERNS = (
@@ -146,7 +148,7 @@ def rule_candidates(
         if raw_path and raw_path not in candidates:
             candidates.append(raw_path)
         return tuple(candidates)
-    if tool_call.name == "desktop_use":
+    if tool_call.name == "human_input":
         action = tool_call.arguments.get("action")
         return (action.strip(),) if isinstance(action, str) and action.strip() else ()
     if tool_call.name == "computer_use":

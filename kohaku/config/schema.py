@@ -100,13 +100,17 @@ class AgentDeviceConfig(Base):
     timeout: int = 180
     max_output_chars: int = 12000
 
-class DesktopUseConfig(Base):
-    """Desktop-use tool configuration (pure-Python, stateless).
+class HumanInputConfig(Base):
+    """``human_input`` tool configuration (pure-Python, stateless).
 
-    Stateless desktop driver: no daemon, no AX tree. Each call is a
-    one-shot OS-level event (CGEvent on macOS). The model works from
-    screenshots + pixel coordinates, like Anthropic's ``computer-use-demo``
-    and OpenAI's Operator agent.
+    Human-style foreground input for scheduled (cron) routines: no daemon, no
+    AX tree. Each call is a one-shot OS-level event (CGEvent on macOS) on the
+    real desktop, driven from screenshots + pixel coordinates like Anthropic's
+    ``computer-use-demo`` and OpenAI's Operator agent. General computer use is
+    the separate background-window ``computer_use`` tool.
+
+    Formerly ``desktop_use``; the old ``desktopUse`` / ``desktop_use`` config keys
+    still load into this block.
 
     Disabled by default. macOS requires the PyObjC frameworks
     (``pip install 'kohaku[desktop]'``) plus Accessibility and Screen
@@ -125,7 +129,7 @@ class ComputerUseConfig(Base):
     """General-purpose ``computer_use`` tool configuration (cua-driver based).
 
     Disabled by default. Needs the ``computer-use`` extra
-    (``pip install 'kohaku[computer-use]'``). Separate from ``desktop_use``.
+    (``pip install 'kohaku[computer-use]'``). Separate from ``human_input`` (cron routines).
     """
 
     enabled: bool = False
@@ -787,7 +791,7 @@ class ToolPermissionsConfig(Base):
       SSRF, read-only subagents, unconfined nested ``--yolo`` refusal, and
       explicit ``deny`` rules) remain enforced silently.
     - ``balanced``: Local workspace edits and local shell commands run
-      autonomously; external or OS-level mutations (``desktop_use``,
+      autonomously; external or OS-level mutations (``human_input``,
       ``agent_device``, ``agent_browser`` mutations, external ``git push`` /
       ``publish`` / ``kubectl`` / DB drops, and confined reduced-protection
       nested launches) ask for approval.
@@ -831,7 +835,10 @@ class ToolsConfig(Base):
 
     agent_browser: AgentBrowserConfig = Field(default_factory=AgentBrowserConfig)
     agent_device: AgentDeviceConfig = Field(default_factory=AgentDeviceConfig)
-    desktop_use: DesktopUseConfig = Field(default_factory=DesktopUseConfig)
+    human_input: HumanInputConfig = Field(
+        default_factory=HumanInputConfig,
+        validation_alias=AliasChoices("humanInput", "human_input", "desktopUse", "desktop_use"),
+    )  # desktopUse / desktop_use are the pre-rename keys and still read
     computer_use: ComputerUseConfig = Field(default_factory=ComputerUseConfig)
     image: ImageConfig = Field(default_factory=ImageConfig)
 

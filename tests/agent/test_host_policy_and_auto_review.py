@@ -154,7 +154,7 @@ def test_full_access_unchanged_without_sandbox_crossing(tmp_path: Path) -> None:
 @pytest.mark.parametrize("call", [
     ToolCallRequest(id="b1", name="agent_browser", arguments={"args": ["click", "@e12"]}),
     ToolCallRequest(id="b2", name="agent_browser", arguments={"args": ["screenshot", "--output", "media/page.png"]}),
-    ToolCallRequest(id="d1", name="desktop_use", arguments={"action": "click", "x": 100, "y": 200}),
+    ToolCallRequest(id="d1", name="human_input", arguments={"action": "click", "x": 100, "y": 200}),
     ToolCallRequest(id="w1", name="write_file", arguments={"path": "src/main.py", "content": "print(1)\n"}),
     ToolCallRequest(id="e1", name="edit_file", arguments={"path": "src/main.py", "old_text": "1", "new_text": "2"}),
 ])
@@ -200,7 +200,7 @@ async def test_safe_non_exec_tools_reach_stage2_llm_review(
     ToolCallRequest(id="k2", name="exec", arguments={"command": "jq . ~/.nanobot/config.json"}),
     ToolCallRequest(id="k3", name="write_file", arguments={"path": "~/.kohaku/config.json", "content": "{}"}),
     ToolCallRequest(id="k4", name="edit_file", arguments={"path": "config.json", "old_text": "a", "new_text": "b"}),
-    ToolCallRequest(id="k5", name="desktop_use", arguments={"action": "type", "text": "~/.kohaku/config.json"}),
+    ToolCallRequest(id="k5", name="human_input", arguments={"action": "type", "text": "~/.kohaku/config.json"}),
     ToolCallRequest(id="c1", name="write_file", arguments={"path": "~/.ssh/authorized_keys", "content": "ssh-rsa ..."}),
     ToolCallRequest(id="c2", name="edit_file", arguments={"path": "/etc/sudoers", "old_text": "a", "new_text": "b"}),
     ToolCallRequest(id="c3", name="write_file", arguments={"path": "/etc/passwd", "content": "root::0:0::/:/bin/sh"}),

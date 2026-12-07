@@ -29,7 +29,7 @@ process chain; `test_protected_target_refused` skips when no Kohaku window is li
       about 2 s after leaving it.
 - [ ] With Screen Recording removed, `observe` still returns elements and its `note` names
       Kohaku and the System Settings fix.
-- [ ] The `desktop_use` cron job still runs unchanged with `computer_use` enabled.
+- [ ] The `human_input` cron job still runs unchanged with `computer_use` enabled.
 
 ## Manual, Fedora KDE Plasma 6 (Wayland)
 

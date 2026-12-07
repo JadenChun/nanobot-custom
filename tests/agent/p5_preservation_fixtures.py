@@ -46,7 +46,7 @@ async def _make_full_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         config.agents.defaults.idle_compaction.enabled = False
         config.tools.agent_browser.enabled = False
         config.tools.agent_device.enabled = False
-        config.tools.desktop_use.enabled = False
+        config.tools.human_input.enabled = False
         config.tools.restrict_to_workspace = True
         sessions_root = config.runtime_data_dir / "sessions"
         authority = None

@@ -26,7 +26,7 @@ from kohaku.agent.launch_confinement import (
 from kohaku.agent.permission_rules import (
     EXTERNAL_EXEC_PATTERNS,
     LOCAL_DESTRUCTIVE_EXEC_PATTERNS,
-    READ_ONLY_DESKTOP_ACTIONS,
+    READ_ONLY_HUMAN_INPUT_ACTIONS,
     RISKY_EXEC_PATTERNS,
     WriteTargetGuard,
     changed_line_count,
@@ -70,7 +70,7 @@ _APPROVAL_REQUIRED = "approval_required"
 _POLICY_BLOCKED = "policy_blocked"
 # Fallback when the policy is evaluated without a bound registry. Bound tools
 # declare this themselves through ``Tool.launches_host_process``.
-_HOST_PROCESS_TOOL_NAMES = frozenset({"agent_browser", "agent_device", "desktop_use", "run_cli_app"})
+_HOST_PROCESS_TOOL_NAMES = frozenset({"agent_browser", "agent_device", "human_input", "run_cli_app"})
 
 
 @dataclass(slots=True)
@@ -227,7 +227,7 @@ class DelegatedReadOnlyPolicy(ToolPolicy):
         "review_work",
         "explore",
         "crawl_research",
-        "desktop_use",
+        "human_input",
         "computer_use",
     })
 
@@ -402,7 +402,7 @@ class RiskyActionPolicy(ToolPolicy):
     def mutating_tool_names(self) -> set[str]:
         return {
             "write_file", "edit_file", "exec", "cron",
-            "agent_browser", "agent_device", "desktop_use", "computer_use",
+            "agent_browser", "agent_device", "human_input", "computer_use",
         }
 
     def batch_has_mutation(self, tool_calls: list[ToolCallRequest]) -> bool:
@@ -732,13 +732,13 @@ class RiskyActionPolicy(ToolPolicy):
             if classify_device_action(args) != "read_navigation":
                 return "perform a state-changing device action"
             return None
-        if tool_call.name == "desktop_use":
+        if tool_call.name == "human_input":
             if explicit == "ask":
                 return "perform a desktop input action"
             if profile == "autonomous":
                 return None
             action = tool_call.arguments.get("action")
-            if not isinstance(action, str) or action not in READ_ONLY_DESKTOP_ACTIONS:
+            if not isinstance(action, str) or action not in READ_ONLY_HUMAN_INPUT_ACTIONS:
                 return "perform a state-changing desktop input action"
             return None
         return f"run tool {tool_call.name}" if explicit == "ask" else None
@@ -785,9 +785,9 @@ class RiskyActionPolicy(ToolPolicy):
             if classify_device_action(tool_call.arguments.get("args") or []) == "read_navigation":
                 return None
             return "control a device outside Sandbox (state-changing action)"
-        if name == "desktop_use":
+        if name == "human_input":
             action = tool_call.arguments.get("action")
-            if isinstance(action, str) and action in READ_ONLY_DESKTOP_ACTIONS:
+            if isinstance(action, str) and action in READ_ONLY_HUMAN_INPUT_ACTIONS:
                 return None
             return "control the desktop outside Sandbox"
         if name == "computer_use":

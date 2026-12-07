@@ -27,7 +27,7 @@ def loader_context(tmp_path: Path, admitted_sync: SyncAdmittedFactory, monkeypat
     config.tools.image_generation.enabled = False
     config.tools.agent_browser.enabled = False
     config.tools.agent_device.enabled = False
-    config.tools.desktop_use.enabled = False
+    config.tools.human_input.enabled = False
     monkeypatch.setenv("AGENT_VPN_BROKER_ENABLED", "false")
     captured: list[AgentInputs] = []
 

@@ -28,7 +28,7 @@ async def bot(tmp_path, sdk_bot_factory):
         "providers": {"openrouter": {"apiKey": "sk-test-key"}},
         "agents": {"defaults": {"model": "openai/gpt-4.1"}},
         "tools": {"agentBrowser": {"enabled": False}, "agentDevice": {"enabled": False},
-                  "desktopUse": {"enabled": False}},
+                  "humanInput": {"enabled": False}},
     }))
     return await sdk_bot_factory(config_path, workspace=tmp_path / "workspace")
 

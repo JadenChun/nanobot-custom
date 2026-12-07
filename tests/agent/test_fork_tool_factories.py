@@ -182,14 +182,14 @@ def test_optional_constructor_settings_and_one_image(context, monkeypatch):
 
     context.config.agent_browser.package = 'configured-browser'
     context.config.agent_device.enabled = False
-    context.config.desktop_use.enabled = True
-    context.config.desktop_use.humanize_typing = False
+    context.config.human_input.enabled = True
+    context.config.human_input.humanize_typing = False
     context.config.image_generation.enabled = True
     names, registry = load(context, monkeypatch)
     assert registry.get('agent_browser').package == 'configured-browser'
     assert 'agent_device' not in names
-    assert registry.get('desktop_use')._backend is None
-    assert registry.get('desktop_use').humanize_typing is False
+    assert registry.get('human_input')._backend is None
+    assert registry.get('human_input').humanize_typing is False
     assert names.count('generate_image') == 1
     assert isinstance(registry.get('generate_image'), ImageGenerationTool)
 

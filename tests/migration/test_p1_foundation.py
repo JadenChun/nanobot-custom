@@ -30,7 +30,7 @@ def test_legacy_config_roundtrip_and_no_implicit_activation(tmp_path):
         'providers': {'openai': {'apiKeys': ['synthetic-a', 'synthetic-b'], 'rateLimit': 8, 'timeout': 33}},
         'channels': {'telegram': {'enabled': True, 'allowChats': ['-123'], 'allowFrom': ['456']},
                      'privatePlugin': {'setting': 'retained'}},
-        'tools': {'agentBrowser': {'timeout': 42}, 'desktopUse': {'enabled': False}},
+        'tools': {'agentBrowser': {'timeout': 42}, 'humanInput': {'enabled': False}},
     }
     path = tmp_path / 'config.json'
     path.write_text(json.dumps(source), encoding='utf-8-sig')

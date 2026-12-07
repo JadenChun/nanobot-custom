@@ -40,7 +40,7 @@ Full access permits the shell to start a nested agent directly under process sup
 
 Managed WebUI turns do not use a static tool allowlist; all enabled built-in tools, installed `nanobot.tools` plugins, and configured MCP servers remain discoverable in both Sandbox and Full access modes.
 
-- **Host-process declaration**: Tools that launch or drive host-level processes outside the OS Sandbox (`agent_browser`, `agent_device`, `desktop_use`, `run_cli_app`, `trend_vpn_*`) declare `Tool.launches_host_process = True` and resolve their working directory through `ResourceAccessPolicy.automation_working_dir()`.
+- **Host-process declaration**: Tools that launch or drive host-level processes outside the OS Sandbox (`agent_browser`, `agent_device`, `human_input`, `run_cli_app`, `trend_vpn_*`) declare `Tool.launches_host_process = True` and resolve their working directory through `ResourceAccessPolicy.automation_working_dir()`.
 - **Policy & auto-review**: Every tool call is governed by `RiskyActionPolicy` (`deny` → `allow` → Sandbox host-process crossing → profile/`ask` rules) and the generalized 2-stage `auto_review.py` (which never auto-approves explicit `ask`/`deny` rules, credential/system paths, or Kohaku config/runtime paths such as `~/.kohaku`, `~/.nanobot`, and `config.json`).
 - **Transparent discovery denials**: Explicit `deny` rules block schema activation in `ToolSurface` and are reported transparently by `tool_search` instead of hiding the tool.
 - **Trusted MCP & plugins**: Configured MCP servers and installed `nanobot.tools` plugins are trusted on configuration/install (`launches_host_process = False` by default), while `config.json` and private runtime roots remain protected.
