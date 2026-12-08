@@ -58,6 +58,7 @@ import type {
 } from "@/components/thread/ComposerUsagePopover";
 import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
+import { SessionProcessStrip } from "@/components/thread/SessionProcessList";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
 import { writeChangesScopePreference } from "@/lib/changes-scope-preference";
@@ -4668,8 +4669,6 @@ export function ThreadShell({
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}
-      processes={processControls?.processes}
-      onOpenProcesses={() => handleOpenSessionActivity("processes")}
       generatedAssetsAction={rightPanelActionsInInspector ? undefined : generatedAssetsAction}
       temporaryChatEnabled={temporaryChatEnabled}
       temporaryChatDisabled={booting || turnActive}
@@ -4706,6 +4705,13 @@ export function ThreadShell({
           </div>
         ) : null}
         {headerPortalTarget === undefined ? threadHeader : null}
+        {!hideHeader && processControls?.processes.length ? (
+          <SessionProcessStrip
+            processes={processControls.processes}
+            onOpenAll={() => handleOpenSessionActivity("processes")}
+            onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
+          />
+        ) : null}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}

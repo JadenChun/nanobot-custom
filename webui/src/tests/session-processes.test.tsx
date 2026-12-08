@@ -155,9 +155,10 @@ describe("session processes", () => {
       sockets[0].process(runningProcess());
     });
 
-    const header = within(screen.getByTestId("thread-header"));
-    const titleEl = header.getByText("Build chat");
-    const pillEl = header.getByRole("button", { name: livePill });
+    const titleEl = within(screen.getByTestId("thread-header")).getByText("Build chat");
+    const strip = screen.getByTestId("session-process-strip");
+    const pillEl = within(strip).getByRole("button", { name: livePill });
+    expect(within(strip).getByTestId("session-process-chip")).toHaveTextContent("Build package");
     expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(pillEl);
@@ -172,12 +173,35 @@ describe("session processes", () => {
     expect(dialog.getByText("Exited 0")).toBeVisible();
     expect(dialog.getByText("Resuming…")).toBeVisible();
     expect(dialog.getAllByRole("listitem")).toHaveLength(2);
-    expect(within(screen.getByTestId("thread-header")).getByRole("button", { name: livePill, hidden: true }))
+    expect(within(screen.getByTestId("session-process-strip")).getByRole("button", { name: livePill, hidden: true }))
       .toHaveAttribute("aria-label", "Processes · Resuming…");
 
     act(() => sockets[0].process(exitedProcess({ process_id: "proc-8", summary: "Notify chat" })));
-    expect(within(screen.getByTestId("thread-header")).queryByRole("button", { name: livePill, hidden: true }))
+    expect(within(screen.queryByTestId("session-process-strip") ?? document.body).queryByRole("button", { name: livePill, hidden: true }))
       .not.toBeInTheDocument();
+  });
+
+  it("keeps a failed shell in the strip until it is opened and drops old successes", async () => {
+    gatewayReads(() => []);
+    renderChat(client, 320);
+    await act(async () => sockets[0].attach());
+    const ended = Date.now() - 60_000;
+    act(() => {
+      sockets[0].process(exitedProcess({ process_id: "ok-1", summary: "Lint", ended_at_ms: ended }));
+      sockets[0].process(exitedProcess({
+        process_id: "bad-1", summary: "Tests", state: "exited", exit_code: 2, ended_at_ms: ended,
+      }));
+    });
+
+    const strip = screen.getByTestId("session-process-strip");
+    const chips = within(strip).getAllByTestId("session-process-chip");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent("Tests");
+    expect(chips[0]).toHaveTextContent("Failed (2)");
+    expect(chips[0]).toHaveAttribute("data-state", "failed");
+
+    fireEvent.click(chips[0]);
+    expect(screen.queryByTestId("session-process-strip")).not.toBeInTheDocument();
   });
 
   it("reconciles on attach, reconnect, visibility restore and focus", async () => {
@@ -241,9 +265,10 @@ describe("session processes", () => {
     expect(card.getByText("Resumes on exit")).toBeVisible();
     expect(card.getByText("5s")).toBeVisible();
 
-    const header = within(screen.getByTestId("thread-header"));
-    const titleEl = header.getByText("Build chat");
-    const pillEl = header.getByRole("button", { name: livePill });
+    const titleEl = within(screen.getByTestId("thread-header")).getByText("Build chat");
+    const strip = screen.getByTestId("session-process-strip");
+    const pillEl = within(strip).getByRole("button", { name: livePill });
+    expect(within(strip).getByTestId("session-process-chip")).toHaveTextContent("Build package");
     expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(pillEl);

@@ -7,6 +7,7 @@ import {
   Square,
   Terminal,
 } from "lucide-react";
+import { useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -158,6 +159,116 @@ export function SessionProcessPill({
       <span className="hidden min-w-0 truncate min-[360px]:inline">{label}</span>
       {elapsed ? <span className="hidden shrink-0 tabular-nums min-[400px]:inline">{elapsed}</span> : null}
     </Button>
+  );
+}
+
+const SUCCESS_LINGER_MS = 20_000;
+const FAILURE_LINGER_MS = 10 * 60_000;
+
+/**
+ * A scrollable row of background shells pinned under the title bar, so a
+ * running command is one tap from its terminal (the narrow layout has no room
+ * for a per-process control in the header itself). Live shells always show.
+ * A shell that just finished stays for a moment, and a failed one stays until
+ * it is opened, so a broken build is never silently dropped from view.
+ */
+export function SessionProcessStrip({
+  processes,
+  onOpenAll,
+  onOpenProcess,
+}: {
+  processes: readonly SessionProcess[];
+  onOpenAll: () => void;
+  onOpenProcess: (processId: string) => void;
+}) {
+  const { t } = useTranslation("common");
+  const visible = usePageVisibility();
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
+  const { running, resuming, ordered } = summarizeProcesses(processes);
+  const clock = Date.now();
+  const lingering = (process: SessionProcess) => {
+    if (isProcessActive(process) || seen.has(process.process_id)) return false;
+    const ended = process.ended_at_ms ?? process.started_at_ms;
+    return clock - ended < (isProcessFailed(process) ? FAILURE_LINGER_MS : SUCCESS_LINGER_MS);
+  };
+  const shown = ordered.filter((process) => isProcessActive(process) || lingering(process));
+  // A failure is the thing to notice, so it leads the row instead of hiding off-screen.
+  const chips = [...shown.filter(isProcessFailed), ...shown.filter((process) => !isProcessFailed(process))];
+  const ticking = running > 0 || chips.some((process) => !isProcessActive(process) && !isProcessFailed(process));
+  const now = useWorkingNow(ticking, visible);
+  if (!chips.length) return null;
+
+  const hidden = processes.length - chips.length;
+  const allLabel = running > 0
+    ? `${t("thread.sessionInfo.processes")} · ${t("thread.sessionInfo.process.runningCount", { count: running })}`
+    : resuming > 0
+      ? `${t("thread.sessionInfo.processes")} · ${t("thread.sessionInfo.process.resuming")}`
+      : t("thread.sessionInfo.processesCount", { count: processes.length });
+
+  return (
+    <section
+      data-testid="session-process-strip"
+      aria-label={t("thread.sessionInfo.processes")}
+      className="flex shrink-0 items-center gap-1 border-b border-border/40 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.25rem,env(safe-area-inset-right))]"
+    >
+      <ul className="flex min-w-0 flex-1 snap-x items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {chips.map((process) => {
+          const isRunning = process.state === "running";
+          const active = isProcessActive(process);
+          const failed = isProcessFailed(process);
+          const summary = process.summary?.trim();
+          const title = summary || process.command;
+          const end = isRunning ? now : process.ended_at_ms;
+          const trailing = failed
+            ? processStatusLabel(process, t)
+            : !active && end !== null
+              ? formatWorkDuration(end - process.started_at_ms)
+              : isRunning
+                ? formatWorkDuration(now - process.started_at_ms)
+                : t("thread.sessionInfo.process.resuming");
+          return (
+            <li key={`${process.session_key}/${process.process_id}`} className="min-w-0 shrink-0 snap-start">
+              <button
+                type="button"
+                data-testid="session-process-chip"
+                data-state={failed ? "failed" : active ? "active" : "done"}
+                title={process.command}
+                aria-label={t("thread.sessionInfo.process.openOutput", { name: title })}
+                onClick={() => {
+                  setSeen((current) => new Set(current).add(process.process_id));
+                  onOpenProcess(process.process_id);
+                }}
+                className={cn(
+                  "flex h-7 max-w-[min(70vw,16rem)] items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:px-3",
+                  failed
+                    ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
+                    : "border-border/60 bg-muted/40 text-foreground/90 hover:bg-muted/70",
+                )}
+              >
+                <ProcessStatusIcon process={process} />
+                <span className={cn("min-w-0 truncate", !summary && "font-mono")} dir="auto">{title}</span>
+                <span className={cn("shrink-0 tabular-nums", failed ? "font-medium" : "text-muted-foreground")}>
+                  {trailing}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label={allLabel}
+        title={allLabel}
+        onClick={onOpenAll}
+        className="h-7 shrink-0 gap-1 px-2 text-[11.5px] text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:px-2.5"
+      >
+        <Terminal className="size-3.5" aria-hidden />
+        {hidden > 0 ? <span className="tabular-nums" aria-hidden>+{hidden}</span> : null}
+        <ChevronRight className="size-3 rtl:rotate-180" aria-hidden />
+      </Button>
+    </section>
   );
 }
 

@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowLeft, Check, Copy, Loader2, RefreshCcw } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -115,11 +115,34 @@ export function ProcessTerminalPanel({
 
   return (
     <div data-testid="process-terminal" className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-      {onBack ? <BackBar onBack={onBack} label={t("thread.sessionInfo.process.backToList")} /> : null}
-      <header className="shrink-0 space-y-1.5 border-b border-border/60 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <header className="shrink-0 space-y-1 border-b border-border/60 px-2 py-1.5 sm:px-3 sm:py-2">
+        <div className="flex min-w-0 items-center gap-1">
+          {onBack ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onBack}
+              className="h-8 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-9"
+            >
+              <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden />
+              <span className="sr-only">{t("thread.sessionInfo.process.backToList")}</span>
+            </Button>
+          ) : null}
           <ProcessStatusIcon process={process} />
-          <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium" title={title} dir="auto">{title}</h3>
+          <h3 className="min-w-0 flex-1 truncate px-0.5 font-mono text-[12.5px] font-medium" title={title} dir="auto">{title}</h3>
+          <HeaderAction
+            label={t(copied ? "thread.sessionInfo.process.outputCopied" : "thread.sessionInfo.process.copyOutput")}
+            disabled={!hasOutput}
+            onClick={() => void copyOutput()}
+            icon={copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+          />
+          <HeaderAction
+            label={t("thread.sessionInfo.process.refreshOutput")}
+            disabled={pending}
+            onClick={refresh}
+            icon={<RefreshCcw className={cn("size-3.5", pending && "motion-safe:animate-spin")} aria-hidden />}
+          />
           {running ? (
             <Button
               type="button"
@@ -127,13 +150,13 @@ export function ProcessTerminalPanel({
               size="sm"
               disabled={!controls.canStop || stopStatus === "pending"}
               onClick={() => void controls.stop(process.process_id)}
-              className="h-7 shrink-0 px-2 text-[11.5px] text-destructive hover:text-destructive [@media(pointer:coarse)]:h-9"
+              className="h-7 shrink-0 px-2 text-[11.5px] text-destructive hover:text-destructive [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:px-3"
             >
               {t(stopStatus === "pending" ? "thread.sessionInfo.process.stopping" : "thread.sessionInfo.process.stop")}
             </Button>
           ) : null}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[11.5px] text-muted-foreground">
           <span
             data-testid="process-terminal-status"
             className={cn(
@@ -162,36 +185,13 @@ export function ProcessTerminalPanel({
               <span>{t("thread.sessionInfo.process.resumesOnExit")}</span>
             </>
           ) : null}
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={process.cwd} dir="auto">
+          <span aria-hidden className="hidden text-muted-foreground/45 sm:inline">·</span>
+          <span className="hidden min-w-0 max-w-full flex-1 truncate font-mono text-[11px] sm:inline" title={process.cwd} dir="auto">
             {process.cwd}
           </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!hasOutput}
-            onClick={() => void copyOutput()}
-            className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-8"
-          >
-            {copied ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
-            {t(copied ? "thread.sessionInfo.process.outputCopied" : "thread.sessionInfo.process.copyOutput")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={refresh}
-            className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-8"
-          >
-            <RefreshCcw className={cn("size-3", pending && "motion-safe:animate-spin")} aria-hidden />
-            {t("thread.sessionInfo.process.refreshOutput")}
-          </Button>
         </div>
         {running && stopStatus === "failed" ? (
-          <p role="alert" className="text-xs text-destructive">{t("thread.sessionInfo.process.stopFailed")}</p>
+          <p role="alert" className="px-1 text-xs text-destructive">{t("thread.sessionInfo.process.stopFailed")}</p>
         ) : null}
       </header>
 
@@ -209,13 +209,13 @@ export function ProcessTerminalPanel({
           dir="ltr"
           data-testid="process-terminal-output"
           onScroll={handleScroll}
-          className="min-h-0 flex-1 overflow-auto px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
+          className="min-h-0 flex-1 overflow-auto overscroll-contain px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] [-webkit-overflow-scrolling:touch] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
         >
-          <div className="mb-1 truncate font-mono text-[11.5px] text-neutral-400" title={process.command}>
+          <div className="mb-1.5 whitespace-pre-wrap break-all font-mono text-[12px] leading-snug text-neutral-400" title={process.command}>
             $ {process.command}
           </div>
           {hasOutput ? (
-            <pre className="whitespace-pre-wrap break-all font-mono text-[11.5px] leading-relaxed text-neutral-100">
+            <pre className="whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-neutral-100">
               {segments.map((segment, index) => <AnsiRun key={index} segment={segment} />)}
             </pre>
           ) : pending ? (
@@ -239,7 +239,7 @@ export function ProcessTerminalPanel({
             variant="secondary"
             data-testid="process-terminal-jump"
             onClick={jumpToLatest}
-            className="absolute bottom-3 left-1/2 h-7 -translate-x-1/2 gap-1 rounded-full px-3 text-[11.5px] shadow-md"
+            className="absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 h-8 -translate-x-1/2 gap-1 rounded-full px-3.5 text-[11.5px] shadow-md [@media(pointer:coarse)]:h-10"
           >
             <ArrowDown className="size-3" aria-hidden />
             {t("thread.sessionInfo.process.jumpToLatest")}
@@ -267,3 +267,31 @@ function BackBar({ onBack, label }: { onBack: () => void; label: string }) {
   );
 }
 
+
+/** Icon-only on narrow screens (the label stays for screen readers), icon + label from sm up. */
+function HeaderAction({
+  label,
+  icon,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="h-7 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:min-w-9 [@media(pointer:coarse)]:justify-center"
+    >
+      {icon}
+      <span className="sr-only sm:not-sr-only [@media(pointer:coarse)]:sr-only">{label}</span>
+    </Button>
+  );
+}
