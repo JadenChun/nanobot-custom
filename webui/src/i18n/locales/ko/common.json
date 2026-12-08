@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "경로 복사됨",
       "moreMediaArtifacts_one": "미디어 {{count}}개 더 보기",
       "moreMediaArtifacts_many": "미디어 {{count}}개 더 보기",
-      "moreMediaArtifacts_other": "미디어 {{count}}개 더 보기"
+      "moreMediaArtifacts_other": "미디어 {{count}}개 더 보기",
+      "workspaceChanges": "작업 공간 변경 사항: {{repo}} ({{branch}})",
+      "workspaceClean": "변경 없음"
     },
     "composer": {
       "placeholderThread": "메시지를 입력하세요…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "{{path}}의 변경 내용 검토",
       "editCount_one": "편집 {{count}}건",
       "editCount_many": "편집 {{count}}건",
-      "editCount_other": "편집 {{count}}건"
+      "editCount_other": "편집 {{count}}건",
+      "scope": {
+        "label": "변경 사항 비교",
+        "session": "이 채팅",
+        "uncommitted": "커밋되지 않음",
+        "branch": "브랜치와 기준 비교",
+        "baseLabel": "기준 브랜치"
+      },
+      "refresh": "변경 사항 새로 고침",
+      "workspace": {
+        "loading": "변경 사항을 불러오는 중…",
+        "error": "작업 공간 변경 사항을 불러오지 못했습니다.",
+        "retry": "다시 시도",
+        "diffError": "이 diff를 불러오지 못했습니다.",
+        "noBase": "기준 브랜치를 찾을 수 없습니다. 비교할 브랜치를 선택하세요.",
+        "cleanUncommitted": "커밋되지 않은 변경 사항이 없습니다.",
+        "cleanBranch": "{{base}}와(과) 비교해 변경 사항이 없습니다.",
+        "truncated_one": "파일 {{count}}개만 표시합니다.",
+        "truncated_many": "처음 {{count}}개 파일만 표시합니다.",
+        "truncated_other": "처음 {{count}}개 파일만 표시합니다.",
+        "status": {
+          "added": "추가됨",
+          "modified": "수정됨",
+          "deleted": "삭제됨",
+          "renamed": "이름 변경됨",
+          "untracked": "추적 안 됨",
+          "conflicted": "충돌"
+        }
+      }
     }
   },
   "message": {

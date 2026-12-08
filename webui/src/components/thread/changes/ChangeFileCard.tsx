@@ -57,6 +57,7 @@ function EditSection({
   onOpenFile,
   previewPath,
   jump,
+  showHeader = true,
 }: {
   edit: SessionFileEdit;
   index: number;
@@ -65,6 +66,8 @@ function EditSection({
   onOpenFile: (path: string) => void;
   previewPath: string;
   jump: (() => void) | null;
+  /** Workspace scopes show one diff per file, so the "Edit n of m" strip is dropped. */
+  showHeader?: boolean;
 }) {
   const { t } = useTranslation("common");
   const renderable = hasRenderableFileDiff(edit.diff);
@@ -74,6 +77,7 @@ function EditSection({
       aria-label={t("thread.changes.editOf", { index, total })}
       className="min-w-0"
     >
+      {showHeader ? (
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-1 text-[11px] text-muted-foreground">
         <span className="font-medium">{t("thread.changes.editOf", { index, total })}</span>
         {!edit.binary && (edit.added || edit.deleted) ? (
@@ -90,6 +94,7 @@ function EditSection({
           </button>
         ) : null}
       </div>
+      ) : null}
       <div className="space-y-1.5 px-2 pb-2">
         {edit.removed ? <Notice testId="change-edit-removed">{t("thread.changes.removed")}</Notice> : null}
         {edit.binary ? (
@@ -111,6 +116,17 @@ function EditSection({
   );
 }
 
+/**
+ * Lets the card render a file read from git instead of from this chat's edits: the diff
+ * is fetched lazily once the body is near the viewport (plan 4.6).
+ */
+export interface WorkspaceCardState {
+  statusLabel: string;
+  load: "idle" | "loading" | "ready" | "error";
+  onVisible: () => void;
+  onRetry: () => void;
+}
+
 export function ChangeFileCard({
   file,
   expanded,
@@ -119,6 +135,7 @@ export function ChangeFileCard({
   onToggle,
   onOpenFile,
   resolveJumpToTurn,
+  workspace,
 }: {
   file: SessionFileChange;
   expanded: boolean;
@@ -127,12 +144,17 @@ export function ChangeFileCard({
   onToggle: () => void;
   onOpenFile: (path: string) => void;
   resolveJumpToTurn?: ResolveJumpToTurn;
+  workspace?: WorkspaceCardState;
 }) {
   const { t } = useTranslation("common");
   const { directory, name } = splitFilePath(file.path);
   const cleanDirectory = directory ? directory.replace(/\/$/, "") : "";
   const { ref: bodyRef, near } = useNearViewport(expanded);
   const canOpenFile = !file.removed;
+  const onWorkspaceVisible = workspace?.onVisible;
+  useEffect(() => {
+    if (onWorkspaceVisible && expanded && near) onWorkspaceVisible();
+  }, [expanded, near, onWorkspaceVisible]);
 
   return (
     <section
@@ -183,7 +205,11 @@ export function ChangeFileCard({
           ) : (
             <DiffPair added={file.added} deleted={file.deleted} />
           )}
-          <span className="tabular-nums">{t("thread.changes.editCount", { count: file.edits.length })}</span>
+          {workspace ? (
+            <span data-testid="change-file-status">{workspace.statusLabel}</span>
+          ) : (
+            <span className="tabular-nums">{t("thread.changes.editCount", { count: file.edits.length })}</span>
+          )}
         </span>
         {canOpenFile ? (
           <button
@@ -201,7 +227,39 @@ export function ChangeFileCard({
       </header>
       {expanded ? (
         <div ref={bodyRef} data-testid="change-file-body" className="divide-y divide-border/40 py-1">
-          {near ? (
+          {near && workspace ? (
+            workspace.load === "error" ? (
+              <div className="flex items-center gap-2 px-3 py-2" data-testid="change-file-diff-error">
+                <span className="text-[11px] text-muted-foreground">{t("thread.changes.workspace.diffError")}</span>
+                <button
+                  type="button"
+                  className="rounded px-1.5 py-0.5 text-[11px] font-medium underline-offset-2 hover:bg-muted/65 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  onClick={workspace.onRetry}
+                >
+                  {t("thread.changes.workspace.retry")}
+                </button>
+              </div>
+            ) : file.edits[0]?.diff || file.edits[0]?.binary ? (
+              <EditSection
+                edit={file.edits[0]}
+                index={1}
+                total={1}
+                canOpenFile={canOpenFile}
+                onOpenFile={onOpenFile}
+                previewPath={file.previewPath}
+                jump={null}
+                showHeader={false}
+              />
+            ) : workspace.load === "ready" ? (
+              <div className="px-2 pb-2">
+                <Notice testId="change-edit-no-diff">{t("thread.changes.noDiff")}</Notice>
+              </div>
+            ) : (
+              <p className="px-3 py-2 text-[11px] text-muted-foreground" data-testid="change-file-diff-loading">
+                {t("thread.changes.workspace.loading")}
+              </p>
+            )
+          ) : near ? (
             file.edits.map((edit, index) => (
               <EditSection
                 key={edit.callId + ":" + index}

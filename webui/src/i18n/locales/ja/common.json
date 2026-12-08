@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "パスをコピーしました",
       "moreMediaArtifacts_one": "さらに {{count}} 件のメディアを表示",
       "moreMediaArtifacts_many": "さらに {{count}} 件のメディアを表示",
-      "moreMediaArtifacts_other": "さらに {{count}} 件のメディアを表示"
+      "moreMediaArtifacts_other": "さらに {{count}} 件のメディアを表示",
+      "workspaceChanges": "ワークスペースの変更: {{branch}} の {{repo}}",
+      "workspaceClean": "変更なし"
     },
     "composer": {
       "placeholderThread": "メッセージを入力…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "{{path}} の変更を確認",
       "editCount_one": "{{count}} 件の編集",
       "editCount_many": "{{count}} 件の編集",
-      "editCount_other": "{{count}} 件の編集"
+      "editCount_other": "{{count}} 件の編集",
+      "scope": {
+        "label": "変更を比較",
+        "session": "このチャット",
+        "uncommitted": "未コミット",
+        "branch": "ブランチとベースの差分",
+        "baseLabel": "ベースブランチ"
+      },
+      "refresh": "変更を更新",
+      "workspace": {
+        "loading": "変更を読み込み中…",
+        "error": "ワークスペースの変更を読み込めませんでした。",
+        "retry": "再試行",
+        "diffError": "この差分を読み込めませんでした。",
+        "noBase": "ベースブランチが見つかりません。比較するブランチを選択してください。",
+        "cleanUncommitted": "未コミットの変更はありません。",
+        "cleanBranch": "{{base}} との差分はありません。",
+        "truncated_one": "{{count}} 件のファイルのみ表示しています。",
+        "truncated_many": "最初の {{count}} 件のファイルのみ表示しています。",
+        "truncated_other": "最初の {{count}} 件のファイルのみ表示しています。",
+        "status": {
+          "added": "追加",
+          "modified": "変更",
+          "deleted": "削除",
+          "renamed": "名前変更",
+          "untracked": "未追跡",
+          "conflicted": "競合"
+        }
+      }
     }
   },
   "message": {

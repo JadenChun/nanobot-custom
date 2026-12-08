@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "Đã sao chép đường dẫn",
       "moreMediaArtifacts_one": "Xem thêm {{count}} phương tiện",
       "moreMediaArtifacts_many": "Xem thêm {{count}} phương tiện",
-      "moreMediaArtifacts_other": "Xem thêm {{count}} phương tiện"
+      "moreMediaArtifacts_other": "Xem thêm {{count}} phương tiện",
+      "workspaceChanges": "Thay đổi không gian làm việc: {{repo}} trên {{branch}}",
+      "workspaceClean": "sạch"
     },
     "composer": {
       "placeholderThread": "Nhập tin nhắn…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "Xem lại thay đổi trong {{path}}",
       "editCount_one": "{{count}} lần chỉnh sửa",
       "editCount_many": "{{count}} lần chỉnh sửa",
-      "editCount_other": "{{count}} lần chỉnh sửa"
+      "editCount_other": "{{count}} lần chỉnh sửa",
+      "scope": {
+        "label": "So sánh thay đổi",
+        "session": "Cuộc trò chuyện này",
+        "uncommitted": "Chưa commit",
+        "branch": "Nhánh so với nhánh gốc",
+        "baseLabel": "Nhánh gốc"
+      },
+      "refresh": "Làm mới thay đổi",
+      "workspace": {
+        "loading": "Đang tải thay đổi…",
+        "error": "Không thể tải thay đổi của không gian làm việc.",
+        "retry": "Thử lại",
+        "diffError": "Không thể tải diff này.",
+        "noBase": "Không tìm thấy nhánh gốc. Hãy chọn một nhánh để so sánh.",
+        "cleanUncommitted": "Không có thay đổi chưa commit.",
+        "cleanBranch": "Không có thay đổi so với {{base}}.",
+        "truncated_one": "Chỉ hiển thị {{count}} tệp.",
+        "truncated_many": "Chỉ hiển thị {{count}} tệp đầu tiên.",
+        "truncated_other": "Chỉ hiển thị {{count}} tệp đầu tiên.",
+        "status": {
+          "added": "Đã thêm",
+          "modified": "Đã sửa",
+          "deleted": "Đã xóa",
+          "renamed": "Đã đổi tên",
+          "untracked": "Chưa theo dõi",
+          "conflicted": "Xung đột"
+        }
+      }
     }
   },
   "message": {

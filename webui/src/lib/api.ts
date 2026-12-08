@@ -69,6 +69,7 @@ import type {
   WebuiThreadControlsPayload,
   WebuiThreadPersistedPayload,
   WorkspaceScopePayload,
+  UIFileDiff,
 } from "./types";
 import { fetchWithTimeout } from "./http";
 
@@ -1024,6 +1025,131 @@ export function isSessionProcess(value: unknown): value is SessionProcess {
     && (value.continuation_reason === null || typeof value.continuation_reason === "string")
     && typeof value.has_output === "boolean";
 }
+
+export type WorkspaceChangeScope = "uncommitted" | "branch";
+export type WorkspaceChangeStatus =
+  | "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflicted";
+
+export interface WorkspaceChangeFile {
+  path: string;
+  old_path?: string | null;
+  status: WorkspaceChangeStatus;
+  added: number;
+  deleted: number;
+  binary: boolean;
+}
+
+export interface WorkspaceChangeList {
+  is_git: true;
+  scope: WorkspaceChangeScope;
+  project_path: string;
+  repo_name: string | null;
+  branch: string | null;
+  head: string | null;
+  upstream: string | null;
+  /** Ref the branch scope was compared against; null for the uncommitted scope. */
+  base_ref: string | null;
+  merge_base: string | null;
+  base_candidates: string[];
+  files: WorkspaceChangeFile[];
+  totals: { files: number; added: number; deleted: number };
+  truncated: boolean;
+}
+
+export type WorkspaceChangesResult = WorkspaceChangeList | { is_git: false; project_path: string };
+
+export interface WorkspaceChangeDiff {
+  path: string;
+  status: WorkspaceChangeStatus;
+  binary: boolean;
+  old_path?: string | null;
+  diff: UIFileDiff | null;
+}
+
+const WORKSPACE_CHANGE_STATUSES: readonly string[] = [
+  "added", "modified", "deleted", "renamed", "untracked", "conflicted",
+];
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isWorkspaceChangeFile(value: unknown): value is WorkspaceChangeFile {
+  return isObjectRecord(value)
+    && typeof value.path === "string"
+    && typeof value.status === "string" && WORKSPACE_CHANGE_STATUSES.includes(value.status)
+    && typeof value.added === "number"
+    && typeof value.deleted === "number"
+    && typeof value.binary === "boolean"
+    && (value.old_path === undefined || isNullableString(value.old_path));
+}
+
+function isWorkspaceChangesResult(value: unknown): value is WorkspaceChangesResult {
+  if (!isObjectRecord(value)) return false;
+  if (value.is_git === false) return typeof value.project_path === "string";
+  return value.is_git === true
+    && (value.scope === "uncommitted" || value.scope === "branch")
+    && isNullableString(value.repo_name)
+    && isNullableString(value.branch)
+    && isNullableString(value.base_ref)
+    && Array.isArray(value.base_candidates)
+    && value.base_candidates.every((item) => typeof item === "string")
+    && Array.isArray(value.files) && value.files.every(isWorkspaceChangeFile)
+    && isObjectRecord(value.totals)
+    && typeof value.totals.files === "number"
+    && typeof value.totals.added === "number"
+    && typeof value.totals.deleted === "number"
+    && typeof value.truncated === "boolean";
+}
+
+function workspaceChangesQuery(scope: WorkspaceChangeScope, base?: string | null, path?: string): string {
+  const params = new URLSearchParams({ scope });
+  if (scope === "branch" && base) params.set("base", base);
+  if (path !== undefined) params.set("path", path);
+  return params.toString();
+}
+
+/** Read-only git changes of the session's workspace (plan 4.6). */
+export async function fetchWorkspaceChanges(
+  token: string,
+  key: string,
+  options: { scope: WorkspaceChangeScope; base?: string | null },
+  signal?: AbortSignal,
+): Promise<WorkspaceChangesResult> {
+  const payload = await request<unknown>(
+    `/api/sessions/${encodeURIComponent(key)}/workspace-changes?${workspaceChangesQuery(options.scope, options.base)}`,
+    token,
+    { cache: "no-store", signal },
+    API_READ_TIMEOUT_MS,
+  );
+  if (!isWorkspaceChangesResult(payload)) throw new Error("Invalid workspace changes");
+  return payload;
+}
+
+export async function fetchWorkspaceChangeDiff(
+  token: string,
+  key: string,
+  options: { scope: WorkspaceChangeScope; base?: string | null; path: string },
+  signal?: AbortSignal,
+): Promise<WorkspaceChangeDiff> {
+  const payload = await request<unknown>(
+    `/api/sessions/${encodeURIComponent(key)}/workspace-changes/diff?${workspaceChangesQuery(options.scope, options.base, options.path)}`,
+    token,
+    { cache: "no-store", signal },
+    API_READ_TIMEOUT_MS,
+  );
+  if (
+    !isObjectRecord(payload)
+    || typeof payload.path !== "string"
+    || typeof payload.status !== "string" || !WORKSPACE_CHANGE_STATUSES.includes(payload.status)
+    || typeof payload.binary !== "boolean"
+    || !(payload.diff === null || isObjectRecord(payload.diff))
+  ) {
+    throw new Error("Invalid workspace change diff");
+  }
+  return payload as unknown as WorkspaceChangeDiff;
+}
+
 
 export async function fetchSessionProcesses(
   token: string,

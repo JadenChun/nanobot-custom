@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "Jalur disalin",
       "moreMediaArtifacts_one": "Lihat {{count}} media lainnya",
       "moreMediaArtifacts_many": "Lihat {{count}} media lainnya",
-      "moreMediaArtifacts_other": "Lihat {{count}} media lainnya"
+      "moreMediaArtifacts_other": "Lihat {{count}} media lainnya",
+      "workspaceChanges": "Perubahan ruang kerja: {{repo}} di {{branch}}",
+      "workspaceClean": "bersih"
     },
     "composer": {
       "placeholderThread": "Ketik pesan Anda…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "Tinjau perubahan di {{path}}",
       "editCount_one": "{{count}} pengeditan",
       "editCount_many": "{{count}} pengeditan",
-      "editCount_other": "{{count}} pengeditan"
+      "editCount_other": "{{count}} pengeditan",
+      "scope": {
+        "label": "Bandingkan perubahan",
+        "session": "Obrolan ini",
+        "uncommitted": "Belum di-commit",
+        "branch": "Cabang vs basis",
+        "baseLabel": "Cabang basis"
+      },
+      "refresh": "Muat ulang perubahan",
+      "workspace": {
+        "loading": "Memuat perubahan…",
+        "error": "Tidak dapat memuat perubahan ruang kerja.",
+        "retry": "Coba lagi",
+        "diffError": "Tidak dapat memuat diff ini.",
+        "noBase": "Cabang basis tidak ditemukan. Pilih satu untuk dibandingkan.",
+        "cleanUncommitted": "Tidak ada perubahan yang belum di-commit.",
+        "cleanBranch": "Tidak ada perubahan dibandingkan dengan {{base}}.",
+        "truncated_one": "Hanya menampilkan {{count}} berkas.",
+        "truncated_many": "Hanya menampilkan {{count}} berkas pertama.",
+        "truncated_other": "Hanya menampilkan {{count}} berkas pertama.",
+        "status": {
+          "added": "Ditambahkan",
+          "modified": "Diubah",
+          "deleted": "Dihapus",
+          "renamed": "Diganti nama",
+          "untracked": "Belum dilacak",
+          "conflicted": "Konflik"
+        }
+      }
     }
   },
   "message": {

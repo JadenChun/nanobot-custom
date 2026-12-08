@@ -60,6 +60,7 @@ import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
+import { writeChangesScopePreference } from "@/lib/changes-scope-preference";
 import { ProcessTerminalPanel } from "@/components/thread/process/ProcessTerminalPanel";
 import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab } from "@/components/thread/ThreadInspector";
@@ -1991,6 +1992,14 @@ export function ThreadShell({
   const turnActive = messagesReady
     && !recoveryNeedsDecision
     && (isStreaming || currentRunStartedAt !== null);
+  // Bumps when a turn finishes so the git-backed Changes scopes and the summary row
+  // re-read the workspace the agent just edited.
+  const [turnEndRevision, setTurnEndRevision] = useState(0);
+  const turnWasActive = useRef(false);
+  useEffect(() => {
+    if (turnWasActive.current && !turnActive) setTurnEndRevision((revision) => revision + 1);
+    turnWasActive.current = turnActive;
+  }, [turnActive]);
   useEffect(() => {
     if (!chatId || typeof client.onNextTurnSettings !== "function") return;
     return client.onNextTurnSettings(() => {
@@ -3656,6 +3665,8 @@ export function ThreadShell({
 
   const handleRevealFileChange = useCallback((path: string) => {
     if (!historyKey || historyAccessDenied) return;
+    // The summary row names a file edited in this chat; make sure that scope is showing.
+    writeChangesScopePreference({ scope: "session" });
     openInspectorTab("changes", { reveal: { file: path } });
     setInspectorCollapsed(false);
   }, [historyAccessDenied, historyKey, openInspectorTab]);
@@ -4339,6 +4350,7 @@ export function ThreadShell({
     onOpenActivity: handleOpenSessionActivity,
     onOpenProcess: (processId: string) => handleOpenSessionActivity("processes", processId),
     onRevealFileChange: handleRevealFileChange,
+    workspaceRefreshKey: turnEndRevision,
   };
   const sessionSummaryCard = sessionSummaryRendered && historyKey && sessionSummaryGutterAvailable ? (
     <SessionSummaryCard
@@ -4485,6 +4497,12 @@ export function ThreadShell({
               reveal={entry.reveal?.file ? { file: entry.reveal.file, nonce: entry.revealNonce } : null}
               onOpenFile={handleOpenFilePreview}
               resolveJumpToTurn={resolveJumpToTurn}
+              workspaceSource={{
+                token,
+                sessionKey: processSessionKey,
+                active: inspectorVisible && isSelected,
+                refreshKey: turnEndRevision,
+              }}
             />
           </InspectorTabFrame>
         ),

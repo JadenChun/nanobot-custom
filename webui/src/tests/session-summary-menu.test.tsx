@@ -331,7 +331,9 @@ describe("SessionSummaryMenu and shared sections", () => {
     const pendingRequest = new Promise<Response>((resolve) => {
       resolveRequest = resolve;
     });
-    const fetchMock = vi.fn(() => pendingRequest);
+    const fetchMock = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(() => pendingRequest);
+    // The menu also reads the workspace once on open; this test is about automations.
+    const automationCalls = () => fetchMock.mock.calls.filter(([input]) => String(input).includes("/automations"));
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
 
@@ -340,12 +342,12 @@ describe("SessionSummaryMenu and shared sections", () => {
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(automationCalls()).toHaveLength(1));
 
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("focus"));
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(automationCalls()).toHaveLength(1);
     await act(async () => {
       resolveRequest(automationsResponse([]));
       await pendingRequest;

@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "Path copied",
       "moreMediaArtifacts_one": "View {{count}} more media item",
       "moreMediaArtifacts_many": "View {{count}} more media items",
-      "moreMediaArtifacts_other": "View {{count}} more media items"
+      "moreMediaArtifacts_other": "View {{count}} more media items",
+      "workspaceChanges": "Workspace changes: {{repo}} on {{branch}}",
+      "workspaceClean": "clean"
     },
     "composer": {
       "placeholderThread": "Type your message…",
@@ -1643,7 +1645,35 @@
       "reviewFile": "Review changes in {{path}}",
       "editCount_one": "{{count}} edit",
       "editCount_many": "{{count}} edits",
-      "editCount_other": "{{count}} edits"
+      "editCount_other": "{{count}} edits",
+      "scope": {
+        "label": "Compare changes",
+        "session": "This chat",
+        "uncommitted": "Uncommitted",
+        "branch": "Branch vs base",
+        "baseLabel": "Base branch"
+      },
+      "refresh": "Refresh changes",
+      "workspace": {
+        "loading": "Loading changes…",
+        "error": "Couldn’t load the workspace changes.",
+        "retry": "Retry",
+        "diffError": "Couldn’t load this diff.",
+        "noBase": "No base branch was found. Pick one to compare against.",
+        "cleanUncommitted": "No uncommitted changes.",
+        "cleanBranch": "No changes compared with {{base}}.",
+        "truncated_one": "Showing only {{count}} file.",
+        "truncated_many": "Showing only the first {{count}} files.",
+        "truncated_other": "Showing only the first {{count}} files.",
+        "status": {
+          "added": "Added",
+          "modified": "Modified",
+          "deleted": "Deleted",
+          "renamed": "Renamed",
+          "untracked": "Untracked",
+          "conflicted": "Conflict"
+        }
+      }
     }
   },
   "message": {

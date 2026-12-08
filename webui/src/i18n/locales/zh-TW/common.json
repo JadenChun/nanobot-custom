@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "已複製路徑",
       "moreMediaArtifacts_one": "查看另外 {{count}} 個媒體",
       "moreMediaArtifacts_many": "查看另外 {{count}} 個媒體",
-      "moreMediaArtifacts_other": "查看另外 {{count}} 個媒體"
+      "moreMediaArtifacts_other": "查看另外 {{count}} 個媒體",
+      "workspaceChanges": "工作區變更：{{branch}} 上的 {{repo}}",
+      "workspaceClean": "無變更"
     },
     "composer": {
       "placeholderThread": "輸入訊息…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "檢視 {{path}} 的變更",
       "editCount_one": "{{count}} 次編輯",
       "editCount_many": "{{count}} 次編輯",
-      "editCount_other": "{{count}} 次編輯"
+      "editCount_other": "{{count}} 次編輯",
+      "scope": {
+        "label": "比較變更",
+        "session": "此對話",
+        "uncommitted": "未提交",
+        "branch": "分支與基準",
+        "baseLabel": "基準分支"
+      },
+      "refresh": "重新整理變更",
+      "workspace": {
+        "loading": "正在載入變更…",
+        "error": "無法載入工作區變更。",
+        "retry": "重試",
+        "diffError": "無法載入此差異。",
+        "noBase": "找不到基準分支。請選擇一個進行比較。",
+        "cleanUncommitted": "沒有未提交的變更。",
+        "cleanBranch": "與 {{base}} 相比沒有變更。",
+        "truncated_one": "僅顯示 {{count}} 個檔案。",
+        "truncated_many": "僅顯示前 {{count}} 個檔案。",
+        "truncated_other": "僅顯示前 {{count}} 個檔案。",
+        "status": {
+          "added": "已新增",
+          "modified": "已修改",
+          "deleted": "已刪除",
+          "renamed": "已重新命名",
+          "untracked": "未追蹤",
+          "conflicted": "衝突"
+        }
+      }
     }
   },
   "message": {

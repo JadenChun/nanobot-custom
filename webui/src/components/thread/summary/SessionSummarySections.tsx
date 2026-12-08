@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarClock, ChevronRight, CircleAlert, FilePen } from "lucide-react";
+import { CalendarClock, ChevronRight, CircleAlert, FilePen, GitBranch } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -16,6 +16,8 @@ import {
 } from "@/components/thread/SessionProcessList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { useSessionAutomationJobs } from "@/hooks/useSessionAutomationJobs";
+import { useWorkspaceChanges } from "@/hooks/useWorkspaceChanges";
+import { writeChangesScopePreference } from "@/lib/changes-scope-preference";
 import { currentLocale } from "@/i18n";
 import { fmtDateTime } from "@/lib/format";
 import type { SessionAutomationJob } from "@/lib/types";
@@ -51,6 +53,8 @@ export interface SessionSummarySectionsProps {
   onOpenProcess?: (processId: string) => void;
   /** Open the Changes tab scrolled to this file's card. */
   onRevealFileChange?: (path: string) => void;
+  /** Changes when a turn ends so the repository row re-reads git. */
+  workspaceRefreshKey?: string | number;
 }
 
 /**
@@ -69,16 +73,36 @@ export function SessionSummarySections({
   onOpenActivity,
   onOpenProcess,
   onRevealFileChange,
+  workspaceRefreshKey,
 }: SessionSummarySectionsProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
+  // Only gateway chats own a workspace; the read runs when the surface opens and on turn end.
+  const workspace = useWorkspaceChanges({
+    token,
+    sessionKey,
+    scope: "uncommitted",
+    base: null,
+    enabled: active && sessionKey.startsWith("websocket:"),
+    refreshKey: workspaceRefreshKey,
+  });
+  const repository = workspace.data?.is_git ? workspace.data : null;
+  const openChatChanges = () => {
+    writeChangesScopePreference({ scope: "session" });
+    onOpenActivity("changes");
+  };
+  const openRepositoryChanges = () => {
+    writeChangesScopePreference({ scope: "uncommitted" });
+    onOpenActivity("changes");
+  };
   const hasArtifacts = !!artifacts?.artifacts.length;
   const files = fileChanges?.files ?? [];
   const hasSubagents = !!subagents?.entries.length;
   // Automations only earn space when there is something to show or act on.
   const showAutomations = jobs.length > 0 || loadFailed;
   const hasProcesses = !!processes?.processes.length;
-  const empty = !hasArtifacts && !files.length && !hasSubagents && !hasProcesses && !showAutomations;
+  const empty = !hasArtifacts && !files.length && !hasSubagents && !hasProcesses && !showAutomations
+    && !repository;
 
   return (
     <div className="space-y-2" data-testid="session-summary-sections">
@@ -91,7 +115,7 @@ export function SessionSummarySections({
             type="button"
             aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
             title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
-            onClick={() => onOpenActivity("changes")}
+            onClick={openChatChanges}
             className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -127,6 +151,34 @@ export function SessionSummarySections({
               ))}
             </ul>
           ) : null}
+        </div>
+      ) : null}
+      {repository ? (
+        <div className={cn((hasArtifacts || files.length > 0) && "border-t border-border/45 pt-2")}>
+          <button
+            type="button"
+            data-testid="session-summary-workspace"
+            aria-label={t("thread.sessionInfo.workspaceChanges", {
+              repo: repository.repo_name ?? "",
+              branch: repository.branch ?? "",
+            })}
+            onClick={openRepositoryChanges}
+            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
+              {[repository.repo_name, repository.branch ?? repository.head?.slice(0, 7)]
+                .filter((part): part is string => !!part).join(" · ")}
+            </span>
+            <span className="shrink-0 text-[11px]">
+              {repository.totals.files === 0 ? (
+                <span className="text-muted-foreground">{t("thread.sessionInfo.workspaceClean")}</span>
+              ) : (
+                <DiffPair added={repository.totals.added} deleted={repository.totals.deleted} />
+              )}
+            </span>
+            <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+          </button>
         </div>
       ) : null}
       {hasSubagents && subagents ? (

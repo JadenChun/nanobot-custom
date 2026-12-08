@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "Chemin copié",
       "moreMediaArtifacts_one": "Voir {{count}} média de plus",
       "moreMediaArtifacts_many": "Voir {{count}} médias de plus",
-      "moreMediaArtifacts_other": "Voir {{count}} médias de plus"
+      "moreMediaArtifacts_other": "Voir {{count}} médias de plus",
+      "workspaceChanges": "Modifications de l’espace de travail : {{repo}} sur {{branch}}",
+      "workspaceClean": "propre"
     },
     "composer": {
       "placeholderThread": "Saisissez votre message…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "Examiner les modifications de {{path}}",
       "editCount_one": "{{count}} modification",
       "editCount_many": "{{count}} modifications",
-      "editCount_other": "{{count}} modifications"
+      "editCount_other": "{{count}} modifications",
+      "scope": {
+        "label": "Comparer les modifications",
+        "session": "Cette discussion",
+        "uncommitted": "Non validées",
+        "branch": "Branche par rapport à la base",
+        "baseLabel": "Branche de base"
+      },
+      "refresh": "Actualiser les modifications",
+      "workspace": {
+        "loading": "Chargement des modifications…",
+        "error": "Impossible de charger les modifications de l’espace de travail.",
+        "retry": "Réessayer",
+        "diffError": "Impossible de charger ce diff.",
+        "noBase": "Aucune branche de base trouvée. Choisissez-en une pour comparer.",
+        "cleanUncommitted": "Aucune modification non validée.",
+        "cleanBranch": "Aucune modification par rapport à {{base}}.",
+        "truncated_one": "Seulement {{count}} fichier affiché.",
+        "truncated_many": "Seuls les {{count}} premiers fichiers sont affichés.",
+        "truncated_other": "Seuls les {{count}} premiers fichiers sont affichés.",
+        "status": {
+          "added": "Ajouté",
+          "modified": "Modifié",
+          "deleted": "Supprimé",
+          "renamed": "Renommé",
+          "untracked": "Non suivi",
+          "conflicted": "Conflit"
+        }
+      }
     }
   },
   "message": {

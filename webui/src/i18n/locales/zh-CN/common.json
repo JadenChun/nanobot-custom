@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "路径已复制",
       "moreMediaArtifacts_one": "查看另外 {{count}} 个媒体",
       "moreMediaArtifacts_many": "查看另外 {{count}} 个媒体",
-      "moreMediaArtifacts_other": "查看另外 {{count}} 个媒体"
+      "moreMediaArtifacts_other": "查看另外 {{count}} 个媒体",
+      "workspaceChanges": "工作区更改：{{branch}} 上的 {{repo}}",
+      "workspaceClean": "无更改"
     },
     "composer": {
       "placeholderThread": "输入消息…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "查看 {{path}} 的更改",
       "editCount_one": "{{count}} 次编辑",
       "editCount_many": "{{count}} 次编辑",
-      "editCount_other": "{{count}} 次编辑"
+      "editCount_other": "{{count}} 次编辑",
+      "scope": {
+        "label": "比较更改",
+        "session": "此聊天",
+        "uncommitted": "未提交",
+        "branch": "分支与基准",
+        "baseLabel": "基准分支"
+      },
+      "refresh": "刷新更改",
+      "workspace": {
+        "loading": "正在加载更改…",
+        "error": "无法加载工作区更改。",
+        "retry": "重试",
+        "diffError": "无法加载此差异。",
+        "noBase": "未找到基准分支。请选择一个进行比较。",
+        "cleanUncommitted": "没有未提交的更改。",
+        "cleanBranch": "与 {{base}} 相比没有更改。",
+        "truncated_one": "仅显示 {{count}} 个文件。",
+        "truncated_many": "仅显示前 {{count}} 个文件。",
+        "truncated_other": "仅显示前 {{count}} 个文件。",
+        "status": {
+          "added": "已添加",
+          "modified": "已修改",
+          "deleted": "已删除",
+          "renamed": "已重命名",
+          "untracked": "未跟踪",
+          "conflicted": "冲突"
+        }
+      }
     }
   },
   "message": {

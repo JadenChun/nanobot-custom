@@ -1345,7 +1345,9 @@
       "artifactPathCopied": "Ruta copiada",
       "moreMediaArtifacts_one": "Ver {{count}} elemento multimedia más",
       "moreMediaArtifacts_many": "Ver {{count}} elementos multimedia más",
-      "moreMediaArtifacts_other": "Ver {{count}} elementos multimedia más"
+      "moreMediaArtifacts_other": "Ver {{count}} elementos multimedia más",
+      "workspaceChanges": "Cambios del espacio de trabajo: {{repo}} en {{branch}}",
+      "workspaceClean": "limpio"
     },
     "composer": {
       "placeholderThread": "Escribe tu mensaje…",
@@ -1642,7 +1644,35 @@
       "reviewFile": "Revisar cambios en {{path}}",
       "editCount_one": "{{count}} edición",
       "editCount_many": "{{count}} ediciones",
-      "editCount_other": "{{count}} ediciones"
+      "editCount_other": "{{count}} ediciones",
+      "scope": {
+        "label": "Comparar cambios",
+        "session": "Este chat",
+        "uncommitted": "Sin confirmar",
+        "branch": "Rama frente a base",
+        "baseLabel": "Rama base"
+      },
+      "refresh": "Actualizar cambios",
+      "workspace": {
+        "loading": "Cargando cambios…",
+        "error": "No se pudieron cargar los cambios del espacio de trabajo.",
+        "retry": "Reintentar",
+        "diffError": "No se pudo cargar este diff.",
+        "noBase": "No se encontró ninguna rama base. Elige una para comparar.",
+        "cleanUncommitted": "No hay cambios sin confirmar.",
+        "cleanBranch": "Sin cambios respecto a {{base}}.",
+        "truncated_one": "Mostrando solo {{count}} archivo.",
+        "truncated_many": "Mostrando solo los primeros {{count}} archivos.",
+        "truncated_other": "Mostrando solo los primeros {{count}} archivos.",
+        "status": {
+          "added": "Añadido",
+          "modified": "Modificado",
+          "deleted": "Eliminado",
+          "renamed": "Renombrado",
+          "untracked": "Sin seguimiento",
+          "conflicted": "Conflicto"
+        }
+      }
     }
   },
   "message": {
