@@ -54,6 +54,9 @@ const EMPTY_PROMPT_INDEX: SessionPromptSummary[] = [];
 const INITIAL_HISTORY_PAGE_LIMIT = 40;
 const TURN_INDEX_PAGE_LIMIT = 100;
 const OLDER_HISTORY_PAGE_LIMIT = 120;
+// Upper bound on extra older pages read to reconnect a refreshed latest page
+// to the window already on screen (e.g. after one long, tool-heavy turn).
+const MAX_HISTORY_GAP_PAGES = 4;
 const DELEGATED_CHILD_PAGE_LIMIT = 120;
 const CHAT_CREATE_TIMEOUT_MS = 60_000;
 
@@ -270,6 +273,72 @@ function mergeLatestHistory(
     messages: [...previous.slice(0, retainedPrefixLength), ...latest],
     retainedPrefixLength,
   };
+}
+
+/**
+ * Trim a bridged (gap pages + latest page) list so it starts inside the
+ * previous window, anchored on the previous window's last row. Returns null
+ * when the previous tail cannot be located, so callers fall back to a reset.
+ */
+function alignBridgedHistory(previous: UIMessage[], bridged: UIMessage[]): UIMessage[] | null {
+  if (previous.length === 0 || bridged.length === 0) return null;
+  const last = previous[previous.length - 1];
+  for (let end = bridged.length - 1; end >= 0; end -= 1) {
+    if (!sameSemanticMessage(last, bridged[end])) continue;
+    const span = Math.min(previous.length, end + 1);
+    let matches = true;
+    for (let offset = 1; offset < span; offset += 1) {
+      if (!sameSemanticMessage(previous[previous.length - 1 - offset], bridged[end - offset])) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return bridged.slice(end + 1 - span);
+  }
+  return null;
+}
+
+/**
+ * Read older pages behind a refreshed latest page until it reconnects to the
+ * previously loaded window. Returns the aligned list, or null when the gap is
+ * too large, unreadable, or the previous tail is no longer part of history.
+ * Abort errors propagate so the caller's cancellation path stays in charge.
+ */
+async function bridgeHistoryGap(
+  getToken: () => string,
+  key: string,
+  previous: UIMessage[],
+  latest: UIMessage[],
+  beforeCursor: string,
+  signal: AbortSignal,
+): Promise<UIMessage[] | null> {
+  let bridged = latest;
+  let cursor: string | null = beforeCursor;
+  const seenCursors = new Set<string>();
+  for (let page = 0; page < MAX_HISTORY_GAP_PAGES && cursor && !seenCursors.has(cursor); page += 1) {
+    seenCursors.add(cursor);
+    let body: Awaited<ReturnType<typeof fetchWebuiThread>>;
+    try {
+      body = await fetchWebuiThread(getToken(), key, {
+        limit: OLDER_HISTORY_PAGE_LIMIT,
+        direction: "before",
+        before: cursor,
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) throw error;
+      return null;
+    }
+    if (!body?.messages?.length) return null;
+    const older = persistedMessagesToUi(body.messages)
+      .filter((message) => message.kind !== "delegated_child");
+    bridged = dedupePrependMessages(older, bridged);
+    const aligned = alignBridgedHistory(previous, bridged);
+    if (aligned) return aligned;
+    if (body.page?.has_more_before !== true) return null;
+    cursor = body.page.before_cursor ?? null;
+  }
+  return null;
 }
 
 function hasPendingToolCallsFromThread(
@@ -1227,7 +1296,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
         }
         const persisted = persistedMessagesToUi(body?.messages ?? []);
         const hasChildRows = persisted.some((message) => message.kind === "delegated_child");
-        const ui = persisted.filter((message) => message.kind !== "delegated_child");
+        let ui = persisted.filter((message) => message.kind !== "delegated_child");
         const userMessageOffset = Math.max(0, body?.page?.user_message_offset ?? 0);
         const incomingOrigin = parseSourceOrigin(body?.source);
         const completedTurnIds = completedTurnIdsFromThread(body);
@@ -1246,10 +1315,49 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
           && "run_state" in body
           && threadRunState !== undefined;
         const hasPending = hasPendingToolCallsFromThread(body, ui);
-        const forkBoundary = typeof body?.fork_boundary_message_count === "number"
+        let forkBoundary = typeof body?.fork_boundary_message_count === "number"
           ? Math.max(0, Math.min(body.fork_boundary_message_count, ui.length))
           : null;
         const nextCoverage = typeof body?.page?.coverage === "string" ? body.page.coverage : null;
+
+        // A long turn (many tool rows) can fill the whole latest page, leaving
+        // no overlap with the window already shown. Read the gap behind it
+        // instead of resetting, which would drop every older loaded row.
+        const beforeBridge = stateRef.current;
+        const latestBeforeCursor = body?.page?.before_cursor;
+        if (
+          body !== null
+          && beforeBridge.client === client
+          && beforeBridge.key === key
+          && beforeBridge.lineage !== 0
+          && !beforeBridge.hasMoreAfter
+          && !beforeBridge.historyAccessDenied
+          && beforeBridge.messages.length > 0
+          && ui.length > 0
+          && !sourceOriginReplaced(beforeBridge.sourceOrigin, incomingOrigin)
+          && body.page?.has_more_before === true
+          && typeof latestBeforeCursor === "string"
+          && latestBeforeCursor.length > 0
+          && longestSemanticOverlap(beforeBridge.messages, ui) === 0
+        ) {
+          const bridged = await bridgeHistoryGap(
+            getToken,
+            key,
+            beforeBridge.messages,
+            ui,
+            latestBeforeCursor,
+            controller.signal,
+          );
+          if (cancelled) return;
+          if (bridged) {
+            const gapCount = Math.max(0, bridged.length - ui.length);
+            // The page-relative fork boundary shifts by the gap rows placed
+            // in front of it; a zero boundary falls back to the retained one.
+            forkBoundary = forkBoundary !== null && forkBoundary > 0 ? forkBoundary + gapCount : null;
+            ui = bridged;
+          }
+        }
+
         if (typeof body?.page?.total_turn_count === "number") {
           setTotalTurnCount(body.page.total_turn_count);
         }

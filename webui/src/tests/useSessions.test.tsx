@@ -1211,6 +1211,88 @@ describe("useSessions", () => {
     expect(result.current.hasMoreBefore).toBe(true);
   });
 
+  it("bridges a long completed turn back to the loaded window instead of resetting", async () => {
+    // A single tool-heavy turn can fill the whole latest page, so its first
+    // row is newer than anything already shown. The hook must read the gap
+    // rather than discard the loaded older window.
+    const longTurn = [
+      { id: "u2", role: "user" as const, content: "long task", turnId: "turn-2", createdAt: 10 },
+      ...Array.from({ length: 45 }, (_, index) => ({
+        id: `a2-${index}`,
+        role: "assistant" as const,
+        content: `long task step ${index}`,
+        turnId: "turn-2",
+        createdAt: 11 + index,
+      })),
+    ];
+    vi.mocked(api.fetchWebuiThread)
+      .mockResolvedValueOnce({
+        schemaVersion: 3,
+        messages: [
+          { id: "u0", role: "user", content: "first question", turnId: "turn-0", createdAt: 0 },
+          { id: "a0", role: "assistant", content: "first answer", turnId: "turn-0", createdAt: 1 },
+          { id: "u1", role: "user", content: "second question", turnId: "turn-1", createdAt: 2 },
+          { id: "a1", role: "assistant", content: "second answer", turnId: "turn-1", createdAt: 3 },
+        ],
+        page: {
+          before_cursor: "cursor-loaded",
+          has_more_before: true,
+          user_message_offset: 3,
+        },
+      })
+      .mockResolvedValueOnce({
+        schemaVersion: 3,
+        completed_turn_ids: ["turn-2"],
+        messages: longTurn,
+        page: {
+          before_cursor: "cursor-long-turn",
+          has_more_before: true,
+          user_message_offset: 5,
+        },
+      })
+      .mockResolvedValueOnce({
+        schemaVersion: 3,
+        messages: [
+          { id: "u1", role: "user", content: "second question", turnId: "turn-1", createdAt: 2 },
+          { id: "a1", role: "assistant", content: "second answer", turnId: "turn-1", createdAt: 3 },
+        ],
+        page: {
+          before_cursor: "cursor-gap",
+          has_more_before: true,
+          user_message_offset: 4,
+        },
+      });
+
+    const { result } = renderHook(() => useSessionHistory("websocket:long-turn"), {
+      wrapper: wrap(fakeClient()),
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const loadedLineage = result.current.lineage;
+    const loadedVersion = result.current.version;
+
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current.version).toBeGreaterThan(loadedVersion));
+
+    expect(api.fetchWebuiThread).toHaveBeenLastCalledWith(
+      expect.any(String),
+      "websocket:long-turn",
+      expect.objectContaining({ direction: "before", before: "cursor-long-turn" }),
+    );
+    expect(result.current.messages.map((message) => message.id)).toEqual([
+      "u0",
+      "a0",
+      "u1",
+      "a1",
+      ...longTurn.map((message) => message.id),
+    ]);
+    expect(result.current.continuity).toBe("overlap");
+    expect(result.current.lineage).toBe(loadedLineage);
+    expect(result.current.hasMoreBefore).toBe(true);
+    expect(result.current.userMessageOffset).toBe(3);
+    expect(result.current.completedTurnIds).toEqual(["turn-2"]);
+  });
+
   it("uses the longest consecutive semantic overlap for legacy unstable replay metadata", async () => {
     vi.mocked(api.fetchWebuiThread)
       .mockResolvedValueOnce({
