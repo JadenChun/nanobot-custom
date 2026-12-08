@@ -8754,39 +8754,40 @@ describe("ThreadShell", () => {
       expect(await screen.findByTestId("session-summary-empty")).toBeInTheDocument();
       expect(screen.queryByText("No automations in this session yet.")).not.toBeInTheDocument();
 
-      // Medium viewport: showing it would narrow the chat, so the automatic
-      // default keeps it closed while still offering the toggle.
+      // Medium viewport: the gutter has no room, so the same button opens the
+      // summary menu instead (and the card, rail and floating layouts are gone).
       resize(1_120);
       await waitFor(() => {
         expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       });
       const mediumButton = screen.getByRole("button", { name: "Session details" });
       expect(mediumButton).toHaveAttribute("aria-pressed", "false");
-
-      // Opening it explicitly uses its own non-overlapping side rail.
-      fireEvent.click(mediumButton);
-      await waitFor(() => {
-        expect(screen.getByTestId("session-summary-rail")).toBeInTheDocument();
-      });
-      expect(screen.queryByTestId("session-summary-gutter")).not.toBeInTheDocument();
-
-      // Laptop-width window: an explicitly opened card floats over the chat's
-      // right edge instead of vanishing, and never reflows the message column.
-      resize(880);
-      const floating = await screen.findByTestId("session-summary-gutter");
-      expect(floating).toHaveStyle({ width: "312px" });
       expect(screen.queryByTestId("session-summary-rail")).not.toBeInTheDocument();
+
+      fireEvent.click(mediumButton);
+      const menu = await screen.findByTestId("session-summary-menu");
+      expect(within(menu).getByTestId("session-summary-empty")).toBeInTheDocument();
+      expect(screen.queryByTestId("session-summary-gutter")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "true");
-
-      // Very narrow viewport: hides automatically so it never collides with chat.
-      resize(680);
+      fireEvent.keyDown(menu, { key: "Escape" });
       await waitFor(() => {
-        expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument();
       });
-      expect(screen.queryByRole("button", { name: "Session details" })).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Session details" })).toHaveFocus());
 
-      resize(390);
-      expect(screen.queryByRole("button", { name: "Session details" })).not.toBeInTheDocument();
+      // Laptop-width and very narrow windows keep the button and use the menu too.
+      for (const width of [880, 680, 390]) {
+        resize(width);
+        const narrowButton = screen.getByRole("button", { name: "Session details" });
+        expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("session-summary-gutter")).not.toBeInTheDocument();
+        fireEvent.click(narrowButton);
+        expect(await screen.findByTestId("session-summary-menu")).toBeInTheDocument();
+        fireEvent.click(narrowButton);
+        await waitFor(() => {
+          expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument();
+        });
+      }
 
       // Widening back restores the card automatically.
       resize(1_400);
@@ -8918,13 +8919,25 @@ describe("ThreadShell", () => {
       };
       expectFiles();
       await waitFor(() => expect(screen.queryByRole("region", { name: "Session" })).not.toBeInTheDocument());
-      // Each view is its own tab now; the summary menu that switches between
-      // them (WP5) brings back the Subagents round trip that lived here.
+      // With the panel docked the gutter card is gone; the same header button
+      // opens the summary menu, and each view is its own tab.
+      const menuTrigger = screen.getByRole("button", { name: "Session details" });
+      expect(menuTrigger).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(menuTrigger);
+      const menu = within(await screen.findByTestId("session-summary-menu"));
+      fireEvent.click(menu.getByRole("button", { name: "View all subagents" }));
+      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
+      expect(panel.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
+      expect(panel.getByRole("button", { name: "Open history for " + task })).toBeVisible();
+      fireEvent.click(panel.getByRole("tab", { name: "Changes" }));
+      await waitFor(expectFiles);
 
       fireEvent.click(panel.getByRole("button", { name: "Open src/b.py" }));
       await waitFor(() => expect(panel.getByTestId("file-preview-panel")).toHaveTextContent("second_file = True"));
       fireEvent.click(panel.getByRole("button", { name: "Close file preview" }));
-      expectFiles();
+      // Closing the file tab falls back to the previously selected tab (Subagents).
+      fireEvent.click(panel.getByRole("tab", { name: "Changes" }));
+      await waitFor(expectFiles);
       await act(async () => resolveChildren?.(inventory()));
 
       save = 2;

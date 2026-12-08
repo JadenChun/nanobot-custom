@@ -3,7 +3,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SessionActivityPanel, SessionSummaryCard } from "@/components/thread/SessionInfoPopover";
+import { SessionActivityPanel } from "@/components/thread/SessionActivityPanel";
+import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
 import { ThreadComposer } from "@/components/thread/ThreadComposer";
 import { setAppLanguage } from "@/i18n";
 import { formatArtifactReferencesMessage } from "@/lib/artifact-reference";
@@ -156,13 +157,9 @@ describe("session artifacts", () => {
             onReferenceArtifact,
             ...extra,
           }}
-          historyPartial={false}
           subagents={{ entries: [], statusAvailable: true, onOpenHistory: vi.fn() }}
           visible
           modal={false}
-          showViewSwitcher={false}
-          onViewChange={vi.fn()}
-          onOpenFile={vi.fn()}
           onClose={vi.fn()}
         />,
       );
@@ -255,12 +252,9 @@ describe("session artifacts", () => {
           onOpenArtifact: vi.fn(),
           onReferenceArtifact: vi.fn(),
         }}
-        historyPartial={false}
         subagents={{ entries: [], statusAvailable: true, onOpenHistory: vi.fn() }}
         visible
         modal={false}
-        onViewChange={vi.fn()}
-        onOpenFile={vi.fn()}
         onClose={vi.fn()}
       />,
     );

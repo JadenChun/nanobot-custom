@@ -30,7 +30,10 @@ import { GeneratedAssetsPanel } from "@/components/thread/GeneratedAssetsSheet";
 import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
-import { SessionActivityPanel, SessionSummaryCard, type SessionActivityView } from "@/components/thread/SessionInfoPopover";
+import { SessionActivityPanel, type SessionActivityPanelView } from "@/components/thread/SessionActivityPanel";
+import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
+import { SessionSummaryMenu } from "@/components/thread/summary/SessionSummaryMenu";
+import type { SessionActivityView } from "@/components/thread/summary/SessionSummarySections";
 import { summarizeSessionFileChanges, type SessionFileChangeSummary } from "@/components/thread/session-file-changes";
 import type { SessionSubagents } from "@/components/thread/SubagentList";
 import { cn } from "@/lib/utils";
@@ -141,18 +144,6 @@ type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" 
 const PROMPT_RAIL_MIN_WIDTH = 944;
 const EMPTY_FILE_CHANGES: SessionFileChangeSummary = { files: [], added: 0, deleted: 0 };
 /**
- * Minimum chat pane width to offer the Session Summary card at all. Below
- * this width the card (and its header toggle) is hidden.
- */
-const SESSION_SUMMARY_MIN_PANE_WIDTH = 720;
-/**
- * Chat pane width where the card can take its own side rail without squeezing
- * the message column. Narrower panes (laptop windows, a docked side panel)
- * float the card over the chat's right edge instead of hiding it; that layout
- * is opt-in through the header toggle.
- */
-const SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH = 1040;
-/**
  * Chat pane width where the empty right gutter next to the centered 49.5rem
  * message column already fits the Session Summary card without shifting chat.
  * Until the user chooses otherwise, the card shows by default at this width.
@@ -162,7 +153,6 @@ const SESSION_SUMMARY_GUTTER_MIN_WIDTH = 1328;
 const THREAD_CENTER_COLUMN_WIDTH = 792;
 const SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH = 304; // 19rem
 const SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH = 368; // 23rem
-const SESSION_SUMMARY_FLOATING_CARD_WIDTH = 312; // 19.5rem
 
 interface ChildHistoryInspection {
   parentKey: string;
@@ -1230,6 +1220,7 @@ export function ThreadShell({
     useState<SessionSummaryPreference>(readSessionSummaryPreference);
   // The card and the right panel both use the deferred delegated inventory.
   const [sessionSummaryShown, setSessionSummaryShown] = useState(false);
+  const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   // Every opened item (a file, a process, a summary view) is its own side-panel tab.
   const {
     tabs: openInspectorEntries,
@@ -4227,34 +4218,31 @@ export function ThreadShell({
       : shellWidth > 0
         ? Math.max(0, shellWidth - (inspectorOpen && inspectorDocked ? 440 : 0))
         : 0;
-  // A docked side panel already narrows the chat, so the card only returns once
-  // the pane is wide enough for its own rail; it never floats over two panels.
-  const sessionSummaryMinPaneWidth = inspectorOpen && inspectorDocked
-    ? SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH
-    : SESSION_SUMMARY_MIN_PANE_WIDTH;
-  const sessionSummaryAvailable = Boolean(historyKey)
+  // The header button is available whenever a session exists, at every width (plan D6): it
+  // opens the summary menu. Only a pane wide enough for the empty gutter beside the centered
+  // message column can show the card, and there the button keeps toggling it.
+  const sessionSummaryAvailable = Boolean(historyKey);
+  const sessionSummaryGutterAvailable = sessionSummaryAvailable
     && !isMobileRuntimeActive()
-    && effectiveChatPaneWidth >= sessionSummaryMinPaneWidth
+    && effectiveChatPaneWidth >= SESSION_SUMMARY_GUTTER_MIN_WIDTH
     && !inspectorModal;
-  const sessionSummaryInGutter = effectiveChatPaneWidth >= SESSION_SUMMARY_GUTTER_MIN_WIDTH;
-  // Between the minimum and the rail width the card floats over the chat edge.
-  const sessionSummaryFloating = effectiveChatPaneWidth < SESSION_SUMMARY_RAIL_MIN_PANE_WIDTH;
-  const sessionSummaryOverlay = sessionSummaryInGutter || sessionSummaryFloating;
-  // With no explicit choice, show the card only where it fits in the empty
-  // gutter; narrower panes keep the chat column full width until requested.
-  const sessionSummaryVisible = sessionSummaryAvailable && (
-    sessionSummaryPreference === null
-      ? sessionSummaryInGutter
-      : sessionSummaryPreference === "shown"
+  // With no explicit choice the card shows wherever it fits.
+  const sessionSummaryVisible = sessionSummaryGutterAvailable && (
+    sessionSummaryPreference === null || sessionSummaryPreference === "shown"
   );
+  const sessionSummaryMenuOpen = sessionMenuOpen && sessionSummaryAvailable && !sessionSummaryGutterAvailable;
   const setSessionSummaryChoice = (shown: boolean) => {
     const value = shown ? "shown" : "hidden";
     writeSessionSummaryPreference(value);
     setSessionSummaryPreference(value);
   };
   useLayoutEffect(() => {
-    setSessionSummaryShown(sessionSummaryVisible);
-  }, [sessionSummaryVisible]);
+    setSessionSummaryShown(sessionSummaryVisible || sessionSummaryMenuOpen);
+  }, [sessionSummaryMenuOpen, sessionSummaryVisible]);
+  // A menu left open must not carry over to another chat.
+  useEffect(() => {
+    setSessionMenuOpen(false);
+  }, [historyKey]);
   // Keep the card mounted while it animates closed. A session switch replaces
   // it outright instead, so it never shows one chat's data under another's key.
   const sessionSummaryPresence = useExitPresence(
@@ -4263,12 +4251,6 @@ export function ThreadShell({
   const sessionSummaryRendered = sessionSummaryPresence.value !== null
     && sessionSummaryPresence.value === historyKey;
   const sessionSummaryOpen = sessionSummaryPresence.open;
-  // A card closing because the pane narrowed should leave from where it was.
-  const sessionSummaryLayoutRef = useRef(sessionSummaryOverlay);
-  if (sessionSummaryOpen) sessionSummaryLayoutRef.current = sessionSummaryOverlay;
-  const sessionSummaryInGutterLayout = sessionSummaryOpen
-    ? sessionSummaryOverlay
-    : sessionSummaryLayoutRef.current;
   const sessionSummaryContainerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (sessionSummaryOpen) return;
@@ -4287,15 +4269,13 @@ export function ThreadShell({
     onOpenHistory: handleOpenChildHistory,
   };
   const summaryHistoryPartial = hasMoreBefore || viewingHistoricalWindow;
-  const sessionSummaryGutterWidth = sessionSummaryFloating
-    ? Math.min(SESSION_SUMMARY_FLOATING_CARD_WIDTH, Math.max(0, effectiveChatPaneWidth - 24))
-    : Math.max(
-      SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
-      Math.min(
-        SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
-        Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
-      ),
-    );
+  const sessionSummaryGutterWidth = Math.max(
+    SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
+    Math.min(
+      SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
+      Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
+    ),
+  );
   // "Jump to turn" on an edit: the turn's prompt when it is in the viewport window,
   // else the turn index entry for its ordinal, else no link at all.
   const loadedTurnIds = useMemo(() => {
@@ -4350,42 +4330,37 @@ export function ThreadShell({
     onReferenceArtifact: handleReferenceArtifact,
     resolveJumpToTurn: (artifact: SessionArtifact) => resolveJumpToTurn({ turnId: artifact.turnId }),
   };
-  const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
+  const sessionSummarySectionProps = {
+    artifacts: sessionArtifacts,
+    subagents: sessionSubagents,
+    processes: processControls,
+    fileChanges: summaryData?.files,
+    historyPartial: summaryHistoryPartial,
+    onOpenActivity: handleOpenSessionActivity,
+    onOpenProcess: (processId: string) => handleOpenSessionActivity("processes", processId),
+    onRevealFileChange: handleRevealFileChange,
+  };
+  const sessionSummaryCard = sessionSummaryRendered && historyKey && sessionSummaryGutterAvailable ? (
     <SessionSummaryCard
       sessionKey={historyKey}
       token={token}
       active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
-      className={sessionSummaryFloating ? "bg-card shadow-lg backdrop-blur-sm dark:bg-card" : undefined}
-      artifacts={sessionArtifacts}
-      subagents={sessionSubagents}
-      processes={processControls}
-      fileChanges={summaryData?.files}
-      historyPartial={summaryHistoryPartial}
-      onOpenActivity={handleOpenSessionActivity}
-      onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
-      onRevealFileChange={handleRevealFileChange}
+      {...sessionSummarySectionProps}
     />
   ) : null;
 
-  // Only offer the toggle where the summary can appear beside the transcript.
-  const sessionInfoAction = sessionSummaryAvailable ? (
-    <Button
-      ref={sessionInfoTriggerRef}
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={t("thread.header.sessionInfo")}
-      aria-pressed={sessionSummaryVisible}
-      onClick={() => setSessionSummaryChoice(!sessionSummaryVisible)}
-      className={cn(
-        "host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85",
-        "hover:bg-accent/40 hover:text-foreground",
-        sessionSummaryVisible && "bg-accent/45 text-foreground",
-      )}
-    >
-      <ListTodo className="h-4 w-4 stroke-[1.75]" aria-hidden />
-    </Button>
+  const sessionInfoAction = historyKey ? (
+    <SessionSummaryMenu
+      triggerRef={sessionInfoTriggerRef}
+      mode={sessionSummaryGutterAvailable ? "card" : "menu"}
+      cardVisible={sessionSummaryVisible}
+      onToggleCard={() => setSessionSummaryChoice(!sessionSummaryVisible)}
+      open={sessionSummaryMenuOpen}
+      onOpenChange={setSessionMenuOpen}
+      sheet={isMobileRuntimeActive()}
+      sections={{ sessionKey: historyKey, token, ...sessionSummarySectionProps }}
+    />
   ) : undefined;
   // `shellWidth` starts at 0 before the resize observer measures the shell.
   // Both cases keep the navigator, which matches the hidden left rail.
@@ -4546,15 +4521,13 @@ export function ThreadShell({
         ),
       });
     } else {
-      const view: SessionActivityView = key as SessionActivityView;
-      const viewLabels: Record<SessionActivityView, string> = {
-        changes: t("thread.sessionInfo.changes"),
+      const view = key as SessionActivityPanelView;
+      const viewLabels: Record<SessionActivityPanelView, string> = {
         processes: t("thread.sessionInfo.processes"),
         artifacts: t("thread.sessionInfo.artifacts", { defaultValue: "Artifacts" }),
         subagents: t("thread.sessionInfo.subagents"),
       };
-      const icons: Record<SessionActivityView, typeof ListTodo> = {
-        changes: FilePen,
+      const icons: Record<SessionActivityPanelView, typeof ListTodo> = {
         processes: Terminal,
         artifacts: Layers,
         subagents: Bot,
@@ -4568,16 +4541,11 @@ export function ThreadShell({
           <SessionActivityPanel
             view={view}
             artifacts={sessionArtifacts}
-            fileChanges={summaryData?.files}
-            historyPartial={summaryHistoryPartial}
             subagents={sessionSubagents}
             processes={processControls}
             modal={!inspectorDocked}
-            showViewSwitcher={false}
             visible={inspectorVisible && isSelected}
-            onViewChange={handleOpenSessionActivity}
             onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
-            onOpenFile={handleOpenFilePreview}
             onClose={() => closeInspectorTab(key)}
           />
         ),
@@ -4701,54 +4669,30 @@ export function ThreadShell({
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
-              rightInset={
-                sessionSummaryCard && sessionSummaryOpen
-                  ? (sessionSummaryInGutterLayout ? sessionSummaryGutterWidth : 312)
-                  : 0
-              }
+              rightInset={sessionSummaryCard && sessionSummaryOpen ? sessionSummaryGutterWidth : 0}
             />
           ) : null}
           {sessionSummaryCard ? (
-            sessionSummaryInGutterLayout ? (
+            <div
+              ref={sessionSummaryContainerRef}
+              data-testid="session-summary-gutter"
+              aria-hidden={sessionSummaryOpen ? undefined : true}
+              style={{ width: String(sessionSummaryGutterWidth) + "px" }}
+              className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-start justify-end py-3 pr-4 pl-2"
+            >
               <div
-                ref={sessionSummaryContainerRef}
-                data-testid="session-summary-gutter"
-                aria-hidden={sessionSummaryOpen ? undefined : true}
-                style={{ width: `${sessionSummaryGutterWidth}px` }}
-                className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-start justify-end py-3 pr-4 pl-2"
-              >
-                <div
-                  data-state={sessionSummaryOpen ? "open" : "closed"}
-                  className={cn(
-                    "max-h-full w-full duration-200 ease-out",
-                    "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
-                    "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
-                    "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
-                    "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
-                  )}
-                >
-                  {sessionSummaryCard}
-                </div>
-              </div>
-            ) : (
-              <aside
-                ref={sessionSummaryContainerRef}
-                data-testid="session-summary-rail"
                 data-state={sessionSummaryOpen ? "open" : "closed"}
-                aria-hidden={sessionSummaryOpen ? undefined : true}
-                // Width animates (see .session-summary-rail in globals.css) so
-                // the chat column eases into the space; the content keeps its
-                // width and is clipped rather than reflowed.
                 className={cn(
-                  "session-summary-rail relative w-[19.5rem] shrink-0 overflow-hidden",
-                  !sessionSummaryOpen && "pointer-events-none",
+                  "max-h-full w-full duration-200 ease-out",
+                  "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
+                  "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
+                  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+                  "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
                 )}
               >
-                <div className="absolute inset-y-0 left-0 flex w-[19.5rem] items-start py-3 pr-4 pl-2">
-                  {sessionSummaryCard}
-                </div>
-              </aside>
-            )
+                {sessionSummaryCard}
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

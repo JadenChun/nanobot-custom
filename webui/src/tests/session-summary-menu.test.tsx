@@ -1,8 +1,14 @@
+import { useState } from "react";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SessionActivityPanel, SessionInfoPopover, SessionSummaryCard } from "@/components/thread/SessionInfoPopover";
+import { SessionActivityPanel } from "@/components/thread/SessionActivityPanel";
+import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
+import {
+  SessionSummaryMenu,
+  type SessionSummaryMenuProps,
+} from "@/components/thread/summary/SessionSummaryMenu";
 import { setAppLanguage } from "@/i18n";
 import type { DelegatedChildPayload } from "@/lib/types";
 
@@ -30,7 +36,50 @@ function automationsResponse(jobs: unknown[]) {
   } as Response;
 }
 
-describe("SessionInfoPopover", () => {
+function MenuHarness({
+  mode = "menu",
+  sheet = false,
+  cardVisible = false,
+  onToggleCard = vi.fn(),
+  sections = {},
+}: {
+  mode?: SessionSummaryMenuProps["mode"];
+  sheet?: boolean;
+  cardVisible?: boolean;
+  onToggleCard?: () => void;
+  sections?: Partial<SessionSummaryMenuProps["sections"]>;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <SessionSummaryMenu
+      mode={mode}
+      cardVisible={cardVisible}
+      onToggleCard={onToggleCard}
+      open={open}
+      onOpenChange={setOpen}
+      sheet={sheet}
+      sections={{
+        sessionKey: "websocket:chat-1",
+        token: "tok",
+        onOpenActivity: vi.fn(),
+        ...sections,
+      }}
+    />
+  );
+}
+
+function fileSummary(count: number) {
+  const files = Array.from({ length: count }, (_, index) => {
+    const path = "src/f" + (index + 1) + ".py";
+    return {
+      key: "/repo/" + path, path, previewPath: "/repo/" + path,
+      added: index + 1, deleted: 1, edits: [], removed: false, binary: false,
+    };
+  });
+  return { files, added: 3, deleted: count };
+}
+
+describe("SessionSummaryMenu and shared sections", () => {
   beforeEach(async () => {
     await setAppLanguage("en");
     vi.stubGlobal(
@@ -56,8 +105,8 @@ describe("SessionInfoPopover", () => {
     };
     const onOpenHistory = vi.fn();
     render(
-      <SessionActivityPanel view="subagents" historyPartial={false} visible modal={false}
-        onViewChange={vi.fn()} onOpenFile={vi.fn()} onClose={vi.fn()}
+      <SessionActivityPanel view="subagents" visible modal={false}
+        onClose={vi.fn()}
         subagents={{
           entries: [{ child: older, createdAt: 1000 }, { child: newer, createdAt: 2000 }],
           statusAvailable: true, onOpenHistory,
@@ -162,11 +211,7 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="Release work"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
@@ -191,17 +236,13 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="@hyperframes 使用指南"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "会话详情" }));
 
     expect(await screen.findByText("会话")).toBeInTheDocument();
-    expect(screen.getByText("自动任务")).toBeInTheDocument();
+    expect(await screen.findByText("自动任务")).toBeInTheDocument();
     expect(screen.getByText("Morning check")).toBeInTheDocument();
     expect(screen.getByText(/下次/)).toBeInTheDocument();
     expect(screen.queryByText("Session")).not.toBeInTheDocument();
@@ -218,11 +259,7 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="Release work"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
@@ -255,11 +292,7 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="Release work"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
@@ -278,11 +311,7 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="Release work"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
@@ -294,7 +323,7 @@ describe("SessionInfoPopover", () => {
       },
       { timeout: 4500 },
     );
-    expect(screen.getByText("No automations in this session yet.")).toBeInTheDocument();
+    expect(screen.getByTestId("session-summary-empty")).toBeInTheDocument();
   }, 8000);
 
   it("coalesces focus refreshes while a session automation request is in flight", async () => {
@@ -307,11 +336,7 @@ describe("SessionInfoPopover", () => {
     const user = userEvent.setup();
 
     render(
-      <SessionInfoPopover
-        sessionKey="websocket:chat-1"
-        token="tok"
-        title="Release work"
-      />,
+      <MenuHarness />,
     );
 
     await user.click(screen.getByRole("button", { name: "Session details" }));
@@ -327,17 +352,13 @@ describe("SessionInfoPopover", () => {
     });
   });
 
-  it("stays open on outside click and toggles closed when clicking the trigger again", async () => {
+  it("closes on outside click and toggles with the trigger", async () => {
     const user = userEvent.setup();
 
     render(
       <div>
         <button type="button">Outside target</button>
-        <SessionInfoPopover
-          sessionKey="websocket:chat-1"
-          token="tok"
-          title="Release work"
-        />
+        <MenuHarness />
       </div>,
     );
 
@@ -349,10 +370,90 @@ describe("SessionInfoPopover", () => {
     expect(toggle).toHaveAttribute("aria-pressed", "true");
 
     await user.click(screen.getByRole("button", { name: "Outside target" }));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
+    await user.click(toggle);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
     await user.click(toggle);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toggle).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("opens a row's tab, closes the menu and returns focus to the trigger", async () => {
+    const user = userEvent.setup();
+    const onOpenActivity = vi.fn();
+    const onRevealFileChange = vi.fn();
+    render(
+      <MenuHarness
+        sections={{ fileChanges: fileSummary(2), onOpenActivity, onRevealFileChange }}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "Session details" });
+
+    await user.click(toggle);
+    await user.click(await screen.findByRole("button", { name: "Review changes in src/f1.py" }));
+    expect(onRevealFileChange).toHaveBeenCalledWith("/repo/src/f1.py");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(toggle).toHaveFocus());
+
+    await user.click(toggle);
+    await user.click(await screen.findByRole("button", { name: "Files changed (2)" }));
+    expect(onOpenActivity).toHaveBeenCalledWith("changes");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("renders the same sections in the menu and in the gutter card", async () => {
+    const user = userEvent.setup();
+    const sections = {
+      sessionKey: "websocket:chat-1",
+      token: "tok",
+      fileChanges: fileSummary(4),
+      onOpenActivity: vi.fn(),
+      onRevealFileChange: vi.fn(),
+    };
+    const card = render(<SessionSummaryCard {...sections} active />);
+    expect(await screen.findByText("Morning check")).toBeInTheDocument();
+    const cardText = within(screen.getByTestId("session-summary-card"))
+      .getByTestId("session-summary-sections").textContent;
+    card.unmount();
+
+    render(<MenuHarness sections={sections} />);
+    await user.click(screen.getByRole("button", { name: "Session details" }));
+    expect(await screen.findByText("Morning check")).toBeInTheDocument();
+    const menuText = within(screen.getByTestId("session-summary-menu"))
+      .getByTestId("session-summary-sections").textContent;
+    expect(menuText).toBe(cardText);
+    expect(menuText).toContain("Files changed (4)");
+  });
+
+  it("keeps toggling the gutter card instead of opening the menu when the card can show", async () => {
+    const user = userEvent.setup();
+    const onToggleCard = vi.fn();
+    render(<MenuHarness mode="card" cardVisible onToggleCard={onToggleCard} />);
+
+    const toggle = screen.getByRole("button", { name: "Session details" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await user.click(toggle);
+    expect(onToggleCard).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("opens a bottom sheet on the mobile runtime and closes it after a row action", async () => {
+    const user = userEvent.setup();
+    const onRevealFileChange = vi.fn();
+    render(
+      <MenuHarness sheet sections={{ fileChanges: fileSummary(1), onRevealFileChange }} />,
+    );
+    const toggle = screen.getByRole("button", { name: "Session details" });
+
+    await user.click(toggle);
+    const sheet = await screen.findByRole("dialog", { name: "Session" });
+    expect(sheet).toHaveAttribute("data-testid", "session-summary-menu");
+    expect(await within(sheet).findByText("Morning check")).toBeInTheDocument();
+
+    await user.click(within(sheet).getByRole("button", { name: "Review changes in src/f1.py" }));
+    expect(onRevealFileChange).toHaveBeenCalledWith("/repo/src/f1.py");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

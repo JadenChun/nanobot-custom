@@ -1,9 +1,11 @@
 /**
- * Device-local visibility choice for the Session summary card.
+ * Device-local visibility choice for the Session summary gutter card.
  *
  * `null` means the user has not chosen yet: the card shows automatically when
  * the chat pane has spare room beside the message column. Once the user
- * toggles or closes the card, that explicit choice wins everywhere.
+ * toggles or closes the card, that explicit choice wins wherever the gutter card
+ * can show. Narrower panes ignore it: the header button opens the summary menu
+ * there instead (SessionSummaryMenu).
  */
 export type SessionSummaryPreference = "shown" | "hidden" | null;
 
