@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "모든 탭 보기"
+    },
+    "changes": {
+      "filterPlaceholder": "파일 필터",
+      "filterLabel": "변경된 파일 필터",
+      "fileIndex": "파일 목록",
+      "expandAll": "모두 펼치기",
+      "collapseAll": "모두 접기",
+      "expandFile": "{{path}} 펼치기",
+      "collapseFile": "{{path}} 접기",
+      "openFile": "파일 열기",
+      "editOf": "편집 {{index}}/{{total}}",
+      "jumpToTurn": "턴으로 이동",
+      "removed": "이 편집에서 파일이 삭제되었습니다.",
+      "binary": "바이너리 파일이 변경되었습니다. 텍스트 diff를 사용할 수 없습니다.",
+      "noDiff": "이 편집에 기록된 diff가 없습니다.",
+      "diffTruncated": "diff가 잘렸습니다. 전체 변경 내용은 파일을 열어 확인하세요.",
+      "noMatches": "“{{query}}”와(과) 일치하는 파일이 없습니다.",
+      "reviewFile": "{{path}}의 변경 내용 검토",
+      "editCount_one": "편집 {{count}}건",
+      "editCount_many": "편집 {{count}}건",
+      "editCount_other": "편집 {{count}}건"
     }
   },
   "message": {

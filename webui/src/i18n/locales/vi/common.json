@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "Hiển thị tất cả các tab"
+    },
+    "changes": {
+      "filterPlaceholder": "Lọc tệp",
+      "filterLabel": "Lọc các tệp đã thay đổi",
+      "fileIndex": "Danh mục tệp",
+      "expandAll": "Mở rộng tất cả",
+      "collapseAll": "Thu gọn tất cả",
+      "expandFile": "Mở rộng {{path}}",
+      "collapseFile": "Thu gọn {{path}}",
+      "openFile": "Mở tệp",
+      "editOf": "Chỉnh sửa {{index}}/{{total}}",
+      "jumpToTurn": "Chuyển đến lượt",
+      "removed": "Tệp đã bị xóa trong lần chỉnh sửa này.",
+      "binary": "Tệp nhị phân đã thay đổi. Không có diff văn bản.",
+      "noDiff": "Không có diff nào được ghi lại cho lần chỉnh sửa này.",
+      "diffTruncated": "Diff đã bị cắt bớt. Hãy mở tệp để xem toàn bộ thay đổi.",
+      "noMatches": "Không có tệp nào khớp với “{{query}}”.",
+      "reviewFile": "Xem lại thay đổi trong {{path}}",
+      "editCount_one": "{{count}} lần chỉnh sửa",
+      "editCount_many": "{{count}} lần chỉnh sửa",
+      "editCount_other": "{{count}} lần chỉnh sửa"
     }
   },
   "message": {

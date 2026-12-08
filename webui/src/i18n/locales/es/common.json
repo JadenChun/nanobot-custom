@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "Mostrar todas las pestañas"
+    },
+    "changes": {
+      "filterPlaceholder": "Filtrar archivos",
+      "filterLabel": "Filtrar archivos modificados",
+      "fileIndex": "Índice de archivos",
+      "expandAll": "Expandir todo",
+      "collapseAll": "Contraer todo",
+      "expandFile": "Expandir {{path}}",
+      "collapseFile": "Contraer {{path}}",
+      "openFile": "Abrir archivo",
+      "editOf": "Edición {{index}} de {{total}}",
+      "jumpToTurn": "Ir al turno",
+      "removed": "Archivo eliminado en esta edición.",
+      "binary": "Archivo binario modificado. No hay diff de texto disponible.",
+      "noDiff": "No se registró ningún diff para esta edición.",
+      "diffTruncated": "Diff truncado. Abre el archivo para ver el cambio completo.",
+      "noMatches": "Ningún archivo coincide con «{{query}}».",
+      "reviewFile": "Revisar cambios en {{path}}",
+      "editCount_one": "{{count}} edición",
+      "editCount_many": "{{count}} ediciones",
+      "editCount_other": "{{count}} ediciones"
     }
   },
   "message": {

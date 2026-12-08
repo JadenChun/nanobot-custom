@@ -8930,8 +8930,9 @@ describe("ThreadShell", () => {
       save = 2;
       await act(async () => client._emitSessionUpdate(chatId, "thread"));
       expectFiles();
-      expect(panel.getByRole("region", { name: "Files changed (2)" })).toHaveTextContent("+7");
-      expect(panel.getByRole("region", { name: "Files changed (2)" })).toHaveTextContent("-3");
+      const totals = within(panel.getByTestId("session-changes-panel")).getByText("Files changed (2)").parentElement!;
+      expect(totals).toHaveTextContent("+7");
+      expect(totals).toHaveTextContent("-3");
 
       rerender(open("activity-empty"));
       await screen.findByText(replyText("Other chat"));
@@ -8940,6 +8941,91 @@ describe("ThreadShell", () => {
       expect(newOverview.queryByRole("button", { name: /^Files changed/ })).not.toBeInTheDocument();
       expect(newOverview.queryByRole("button", { name: /^Open history for/ })).not.toBeInTheDocument();
     } finally {
+      resizeObserver.restore();
+    }
+  });
+
+  it("reviews a file diff from the summary card and jumps to the turn that made it", async () => {
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    const chatId = "changes-review";
+    const diff = (name: string) => ({
+      format: "unified",
+      text: "--- a/" + name + "\n+++ b/" + name + "\n@@ -1 +1 @@\n-before " + name + "\n+after " + name + "\n",
+    });
+    const edit = (callId: string, path: string): UIFileEdit => ({
+      call_id: callId, tool: "edit_file", path, added: 1, deleted: 1, status: "done", diff: diff(path),
+    });
+    const trace = (id: string, turnId: string, fileEdit: UIFileEdit, createdAt: number): UIMessage => ({
+      id, turnId, role: "tool", kind: "trace", content: "", createdAt, fileEdits: [fileEdit],
+    });
+    // Diff bodies render lazily; happy-dom's observer never reports visibility.
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        this.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    });
+    const scrolled: Element[] = [];
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoViewSpy(this: Element) {
+      scrolled.push(this);
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("websocket%3A" + chatId + "/webui-thread")) {
+        return httpJson({
+          schemaVersion: 3,
+          active_turn_id: null,
+          has_pending_tool_calls: false,
+          page: { has_more_before: false, before_cursor: null },
+          messages: [
+            // An older turn whose prompt is neither loaded nor indexed: no link.
+            trace("old-trace", "t-old", edit("old-call", "src/old.py"), 900),
+            { id: "u-new", turnId: "t-new", promptId: "evt-new", role: "user", content: "Rework the new file", createdAt: 1000, turnOrdinal: 2 },
+            trace("new-trace", "t-new", edit("new-call", "src/new.py"), 1001),
+            { id: "a-new", turnId: "t-new", role: "assistant", content: "Reworked it", createdAt: 1002 },
+          ],
+        });
+      }
+      if (url.includes("/automations")) return httpJson({ jobs: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    try {
+      const { container } = render(wrap(
+        client,
+        <ThreadShell session={session(chatId)} title={chatId} onToggleSidebar={() => {}} />,
+      ));
+      await screen.findByText(replyText("Reworked it"));
+      const shell = container.querySelector("section") as HTMLElement;
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell))!;
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: 1500 });
+      act(() => observer.callback([], observer as unknown as ResizeObserver));
+
+      const summary = within(await screen.findByRole("region", { name: "Session" }));
+      fireEvent.click(summary.getByRole("button", { name: "Review changes in src/new.py" }));
+
+      const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
+      expect(panel.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+      const card = await panel.findByRole("region", { name: "src/new.py" });
+      await waitFor(() => expect(card).toHaveAttribute("data-highlighted", "true"));
+      expect(scrolled).toContain(card);
+      expect(within(card).getByTestId("file-edit-diff")).toHaveTextContent("after src/new.py");
+
+      // Only the edit whose turn is reachable offers a way back to the chat.
+      const jumps = panel.getAllByTestId("change-edit-jump");
+      expect(jumps).toHaveLength(1);
+      expect(within(card).getByTestId("change-edit-jump")).toBe(jumps[0]);
+      const oldCard = panel.getByRole("region", { name: "src/old.py" });
+      expect(within(oldCard).queryByTestId("change-edit-jump")).not.toBeInTheDocument();
+      fireEvent.click(jumps[0]);
+      expect(screen.getByRole("complementary", { name: "Chat side panel" })).toBeVisible();
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
       resizeObserver.restore();
     }
   });

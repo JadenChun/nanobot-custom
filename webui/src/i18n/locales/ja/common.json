@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "すべてのタブを表示"
+    },
+    "changes": {
+      "filterPlaceholder": "ファイルを絞り込む",
+      "filterLabel": "変更されたファイルを絞り込む",
+      "fileIndex": "ファイル一覧",
+      "expandAll": "すべて展開",
+      "collapseAll": "すべて折りたたむ",
+      "expandFile": "{{path}} を展開",
+      "collapseFile": "{{path}} を折りたたむ",
+      "openFile": "ファイルを開く",
+      "editOf": "編集 {{index}} / {{total}}",
+      "jumpToTurn": "ターンへ移動",
+      "removed": "この編集でファイルが削除されました。",
+      "binary": "バイナリファイルが変更されました。テキストの差分はありません。",
+      "noDiff": "この編集の差分は記録されていません。",
+      "diffTruncated": "差分が省略されました。完全な変更はファイルを開いて確認してください。",
+      "noMatches": "「{{query}}」に一致するファイルはありません。",
+      "reviewFile": "{{path}} の変更を確認",
+      "editCount_one": "{{count}} 件の編集",
+      "editCount_many": "{{count}} 件の編集",
+      "editCount_other": "{{count}} 件の編集"
     }
   },
   "message": {

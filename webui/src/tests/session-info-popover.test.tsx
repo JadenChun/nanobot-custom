@@ -92,7 +92,7 @@ describe("SessionInfoPopover", () => {
       const path = `src/f${index + 1}.py`;
       return {
         key: `/repo/${path}`, path, previewPath: `/repo/${path}`,
-        added: index + 1, deleted: 1, edits: 1, removed: false, binary: false,
+        added: index + 1, deleted: 1, edits: [], removed: false, binary: false,
       };
     });
     const entries = [

@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
 import { SessionActivityPanel, SessionSummaryCard, type SessionActivityView } from "@/components/thread/SessionInfoPopover";
-import { summarizeSessionFileChanges } from "@/components/thread/session-file-changes";
+import { summarizeSessionFileChanges, type SessionFileChangeSummary, type SessionFileEdit } from "@/components/thread/session-file-changes";
 import type { SessionSubagents } from "@/components/thread/SubagentList";
 import { cn } from "@/lib/utils";
 import { resolveRetainedContextUsage } from "@/lib/context-usage-retention";
@@ -56,6 +56,8 @@ import type {
 import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
+import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
+import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab } from "@/components/thread/ThreadInspector";
 import { StreamErrorNotice } from "@/components/thread/StreamErrorNotice";
 import {
@@ -136,6 +138,7 @@ type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" 
  * offer the prompt navigator instead.
  */
 const PROMPT_RAIL_MIN_WIDTH = 944;
+const EMPTY_FILE_CHANGES: SessionFileChangeSummary = { files: [], added: 0, deleted: 0 };
 /**
  * Minimum chat pane width to offer the Session Summary card at all. Below
  * this width the card (and its header toggle) is hidden.
@@ -3659,6 +3662,12 @@ export function ThreadShell({
     setInspectorCollapsed(false);
   }, [historyAccessDenied, historyKey, openInspectorTab, processSessionKey]);
 
+  const handleRevealFileChange = useCallback((path: string) => {
+    if (!historyKey || historyAccessDenied) return;
+    openInspectorTab("changes", { reveal: { file: path } });
+    setInspectorCollapsed(false);
+  }, [historyAccessDenied, historyKey, openInspectorTab]);
+
   // The whole-session rail loads bounded prompt summaries on demand and
   // reveals unloaded prompts by identity without clobbering the current view.
   const handleNeedSessionTurns = useCallback(() => {
@@ -4296,6 +4305,49 @@ export function ThreadShell({
         Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
       ),
     );
+  // "Jump to turn" on an edit: the turn's prompt when it is in the viewport window,
+  // else the turn index entry for its ordinal, else no link at all.
+  const loadedTurnIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of viewportMessages) {
+      if (message.role === "user" && message.turnId) ids.add(message.turnId);
+    }
+    return ids;
+  }, [viewportMessages]);
+  const changesTabOpen = openInspectorEntries.some(({ key }) => key === "changes");
+  const needsTurnIndex = changesTabOpen && !!summaryData?.files.files.some((file) => file.edits.some((edit) => (
+    edit.turnOrdinal !== undefined && !(edit.turnId && loadedTurnIds.has(edit.turnId))
+  )));
+  useEffect(() => {
+    if (needsTurnIndex && sessionTurns.length === 0) handleNeedSessionTurns();
+  }, [handleNeedSessionTurns, needsTurnIndex, sessionTurns.length]);
+  const resolveJumpToTurn = useCallback((edit: SessionFileEdit): (() => void) | null => {
+    if (!historyKey) return null;
+    const leavePanel = () => {
+      // A modal panel covers the transcript; step out of it to show the turn.
+      if (!inspectorDocked) setInspectorCollapsed(true);
+    };
+    if (edit.turnId) {
+      const prompt = viewportMessages.find((message) => message.role === "user" && message.turnId === edit.turnId);
+      if (prompt) {
+        return () => {
+          leavePanel();
+          viewportRef.current?.jumpToUserPrompt(prompt.promptId ?? prompt.id);
+        };
+      }
+    }
+    if (edit.turnOrdinal !== undefined) {
+      const turn = sessionTurns.find((entry) => entry.ordinal === edit.turnOrdinal);
+      if (turn) {
+        return () => {
+          leavePanel();
+          handleJumpToTurn(turn.cursor);
+        };
+      }
+    }
+    return null;
+  }, [handleJumpToTurn, historyKey, inspectorDocked, sessionTurns, viewportMessages]);
+
   const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
     <SessionSummaryCard
       sessionKey={historyKey}
@@ -4310,6 +4362,7 @@ export function ThreadShell({
       historyPartial={summaryHistoryPartial}
       onOpenActivity={handleOpenSessionActivity}
       onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
+      onRevealFileChange={handleRevealFileChange}
     />
   ) : null;
 
@@ -4432,6 +4485,31 @@ export function ThreadShell({
             onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
             onClose={() => closeInspectorTab(key)}
           />
+        ),
+      });
+    } else if (key === "changes") {
+      const changesLabel = t("thread.sessionInfo.changes");
+      inspectorTabs.push({
+        key,
+        icon: FilePen,
+        label: changesLabel,
+        closeLabel: t("thread.sessionInfo.closeActivity"),
+        content: (
+          <InspectorTabFrame
+            title={changesLabel}
+            closeLabel={t("thread.sessionInfo.closeActivity")}
+            modal={!inspectorDocked}
+            visible={inspectorVisible && isSelected}
+            onClose={() => closeInspectorTab(key)}
+          >
+            <SessionChangesPanel
+              summary={summaryData?.files ?? EMPTY_FILE_CHANGES}
+              partial={summaryHistoryPartial}
+              reveal={entry.reveal?.file ? { file: entry.reveal.file, nonce: entry.revealNonce } : null}
+              onOpenFile={handleOpenFilePreview}
+              resolveJumpToTurn={resolveJumpToTurn}
+            />
+          </InspectorTabFrame>
         ),
       });
     } else {

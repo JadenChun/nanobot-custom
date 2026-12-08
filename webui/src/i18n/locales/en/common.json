@@ -1607,6 +1607,27 @@
     },
     "inspector": {
       "moreTabs": "Show all tabs"
+    },
+    "changes": {
+      "filterPlaceholder": "Filter files",
+      "filterLabel": "Filter changed files",
+      "fileIndex": "File index",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "expandFile": "Expand {{path}}",
+      "collapseFile": "Collapse {{path}}",
+      "openFile": "Open file",
+      "editOf": "Edit {{index}} of {{total}}",
+      "jumpToTurn": "Jump to turn",
+      "removed": "File removed in this edit.",
+      "binary": "Binary file changed. No text diff is available.",
+      "noDiff": "No diff was recorded for this edit.",
+      "diffTruncated": "Diff truncated. Open the file for the full change.",
+      "noMatches": "No files match “{{query}}”.",
+      "reviewFile": "Review changes in {{path}}",
+      "editCount_one": "{{count}} edit",
+      "editCount_many": "{{count}} edits",
+      "editCount_other": "{{count}} edits"
     }
   },
   "message": {

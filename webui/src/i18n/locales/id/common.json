@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "Tampilkan semua tab"
+    },
+    "changes": {
+      "filterPlaceholder": "Filter file",
+      "filterLabel": "Filter file yang diubah",
+      "fileIndex": "Indeks file",
+      "expandAll": "Luaskan semua",
+      "collapseAll": "Ciutkan semua",
+      "expandFile": "Luaskan {{path}}",
+      "collapseFile": "Ciutkan {{path}}",
+      "openFile": "Buka file",
+      "editOf": "Pengeditan {{index}} dari {{total}}",
+      "jumpToTurn": "Lompat ke giliran",
+      "removed": "File dihapus pada pengeditan ini.",
+      "binary": "File biner berubah. Diff teks tidak tersedia.",
+      "noDiff": "Tidak ada diff yang dicatat untuk pengeditan ini.",
+      "diffTruncated": "Diff dipotong. Buka file untuk melihat perubahan lengkap.",
+      "noMatches": "Tidak ada file yang cocok dengan “{{query}}”.",
+      "reviewFile": "Tinjau perubahan di {{path}}",
+      "editCount_one": "{{count}} pengeditan",
+      "editCount_many": "{{count}} pengeditan",
+      "editCount_other": "{{count}} pengeditan"
     }
   },
   "message": {

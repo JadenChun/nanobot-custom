@@ -435,7 +435,7 @@ Zero newly introduced signatures are required; a lower total alone does not pass
 | WP | Status | Commits | QA notes / deviations |
 |---|---|---|---|
 | WP1 | ✅ Done | refactor(webui): item-keyed side panel tabs | Tests, lint and build pass. Deviations: (1) the Subagents round trip in the thread-shell test 'keeps Session activity visible' was removed because the in-panel view switcher is hidden until the WP5 menu; (2) two failures predate WP1 and reproduce on a clean HEAD: i18n key parity (thread.composer.reasoningLevelUnknown missing in non-English locales) and app-layout 'opens the settings view from the sidebar footer'. |
-| WP2 | ☐ Not started | | |
+| WP2 | ✅ Done | refactor(webui): extract unified diff renderer; feat(webui): diff review in the Changes tab | Tests, lint, build and tsc -p tsconfig.build.json pass; only the two failures that predate WP1 remain. Notes: (1) no refresh button in the Changes toolbar yet, it arrives with the WP7 workspace scopes; (2) the summary card gained up to 3 recent file rows (aria-label thread.changes.reviewFile) that open the Changes tab on that file, which covers D1's summary-file-click criterion, and WP5 must carry these rows into the shared sections; (3) ThreadViewport.jumpToMessage was not needed, the existing jumpToUserPrompt and turn index are used; (4) the Jump to turn path for a turn that is only in the turn index (unloaded) is covered by the panel unit test with a stub resolver, not by a ThreadShell test; (5) diff bodies render lazily through IntersectionObserver, and tests stub an immediately-intersecting observer because happy-dom's never fires. |
 | WP3 | ☐ Not started | | |
 | WP4 | ☐ Not started | | |
 | WP5 | ☐ Not started | | |

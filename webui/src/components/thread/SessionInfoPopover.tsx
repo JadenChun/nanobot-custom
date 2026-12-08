@@ -153,7 +153,12 @@ export interface SessionSummaryCardProps {
   historyPartial?: boolean;
   onOpenActivity: (view: SessionActivityView) => void;
   onOpenProcess?: (processId: string) => void;
+  /** Open the Changes tab scrolled to this file's card. */
+  onRevealFileChange?: (path: string) => void;
 }
+
+/** Recent files listed under the card's "Files changed" row. */
+const SUMMARY_FILE_ROWS = 3;
 
 export type SessionActivityView = "artifacts" | "changes" | "subagents" | "processes";
 
@@ -170,6 +175,7 @@ export function SessionSummaryCard({
   historyPartial = false,
   onOpenActivity,
   onOpenProcess,
+  onRevealFileChange,
 }: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
@@ -232,6 +238,30 @@ export function SessionSummaryCard({
               </span>
               <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
             </button>
+            {onRevealFileChange ? (
+              <ul className="mt-0.5" data-testid="session-summary-files">
+                {files.slice(0, SUMMARY_FILE_ROWS).map((file) => (
+                  <li key={file.key}>
+                    <button
+                      type="button"
+                      title={file.path}
+                      aria-label={t("thread.changes.reviewFile", { path: file.path })}
+                      onClick={() => onRevealFileChange(file.previewPath)}
+                      className="flex w-full min-w-0 items-center gap-2 rounded-lg py-1 ps-7 pe-1.5 text-start text-[12px] transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
+                      <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", file.removed && "line-through opacity-70")}>
+                        {splitFilePath(file.path).name}
+                      </span>
+                      {file.removed || file.binary ? null : (
+                        <span className="shrink-0 text-[11px]">
+                          <DiffPair added={file.added} deleted={file.deleted} />
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         ) : null}
         {hasSubagents && subagents ? (

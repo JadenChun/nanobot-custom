@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "显示所有标签页"
+    },
+    "changes": {
+      "filterPlaceholder": "筛选文件",
+      "filterLabel": "筛选已更改的文件",
+      "fileIndex": "文件索引",
+      "expandAll": "全部展开",
+      "collapseAll": "全部折叠",
+      "expandFile": "展开 {{path}}",
+      "collapseFile": "折叠 {{path}}",
+      "openFile": "打开文件",
+      "editOf": "第 {{index}} 次编辑，共 {{total}} 次",
+      "jumpToTurn": "跳转到该轮对话",
+      "removed": "此次编辑删除了该文件。",
+      "binary": "二进制文件已更改，无法显示文本差异。",
+      "noDiff": "此次编辑没有记录差异。",
+      "diffTruncated": "差异已截断。打开文件可查看完整更改。",
+      "noMatches": "没有与“{{query}}”匹配的文件。",
+      "reviewFile": "查看 {{path}} 的更改",
+      "editCount_one": "{{count}} 次编辑",
+      "editCount_many": "{{count}} 次编辑",
+      "editCount_other": "{{count}} 次编辑"
     }
   },
   "message": {

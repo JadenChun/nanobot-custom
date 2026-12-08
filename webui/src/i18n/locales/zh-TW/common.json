@@ -1606,6 +1606,27 @@
     },
     "inspector": {
       "moreTabs": "顯示所有分頁"
+    },
+    "changes": {
+      "filterPlaceholder": "篩選檔案",
+      "filterLabel": "篩選已變更的檔案",
+      "fileIndex": "檔案索引",
+      "expandAll": "全部展開",
+      "collapseAll": "全部收合",
+      "expandFile": "展開 {{path}}",
+      "collapseFile": "收合 {{path}}",
+      "openFile": "開啟檔案",
+      "editOf": "第 {{index}} 次編輯，共 {{total}} 次",
+      "jumpToTurn": "跳至該輪對話",
+      "removed": "此次編輯刪除了該檔案。",
+      "binary": "二進位檔案已變更，無法顯示文字差異。",
+      "noDiff": "此次編輯沒有記錄差異。",
+      "diffTruncated": "差異已截斷。開啟檔案可查看完整變更。",
+      "noMatches": "沒有符合「{{query}}」的檔案。",
+      "reviewFile": "檢視 {{path}} 的變更",
+      "editCount_one": "{{count}} 次編輯",
+      "editCount_many": "{{count}} 次編輯",
+      "editCount_other": "{{count}} 次編輯"
     }
   },
   "message": {
