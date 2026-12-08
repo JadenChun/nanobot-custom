@@ -1337,7 +1337,15 @@
       "filterMedia": "Phương tiện",
       "artifactKindPlan": "Kế hoạch",
       "artifactKindDocument": "Tài liệu",
-      "artifactKindMedia": "Phương tiện"
+      "artifactKindMedia": "Phương tiện",
+      "artifactSourceExplicit": "Trợ lý đã chia sẻ",
+      "artifactSourceMediaTool": "Được sinh ra trong cuộc trò chuyện này",
+      "artifactSourceInferred": "Được tạo trong cuộc trò chuyện này",
+      "copyArtifactPath": "Sao chép đường dẫn của {{title}}",
+      "artifactPathCopied": "Đã sao chép đường dẫn",
+      "moreMediaArtifacts_one": "Xem thêm {{count}} phương tiện",
+      "moreMediaArtifacts_many": "Xem thêm {{count}} phương tiện",
+      "moreMediaArtifacts_other": "Xem thêm {{count}} phương tiện"
     },
     "composer": {
       "placeholderThread": "Nhập tin nhắn…",

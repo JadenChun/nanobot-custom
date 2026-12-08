@@ -1337,7 +1337,15 @@
       "filterMedia": "媒体",
       "artifactKindPlan": "计划",
       "artifactKindDocument": "文档",
-      "artifactKindMedia": "媒体"
+      "artifactKindMedia": "媒体",
+      "artifactSourceExplicit": "由助手分享",
+      "artifactSourceMediaTool": "在此对话中生成",
+      "artifactSourceInferred": "在此对话中创建",
+      "copyArtifactPath": "复制 {{title}} 的路径",
+      "artifactPathCopied": "路径已复制",
+      "moreMediaArtifacts_one": "查看另外 {{count}} 个媒体",
+      "moreMediaArtifacts_many": "查看另外 {{count}} 个媒体",
+      "moreMediaArtifacts_other": "查看另外 {{count}} 个媒体"
     },
     "composer": {
       "placeholderThread": "输入消息…",

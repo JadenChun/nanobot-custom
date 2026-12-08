@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
 import { SessionActivityPanel, SessionSummaryCard, type SessionActivityView } from "@/components/thread/SessionInfoPopover";
-import { summarizeSessionFileChanges, type SessionFileChangeSummary, type SessionFileEdit } from "@/components/thread/session-file-changes";
+import { summarizeSessionFileChanges, type SessionFileChangeSummary } from "@/components/thread/session-file-changes";
 import type { SessionSubagents } from "@/components/thread/SubagentList";
 import { cn } from "@/lib/utils";
 import { resolveRetainedContextUsage } from "@/lib/context-usage-retention";
@@ -4281,16 +4281,6 @@ export function ThreadShell({
       sessionInfoTriggerRef.current?.focus({ preventScroll: true });
     }
   }, [sessionSummaryOpen]);
-  const sessionArtifacts = {
-    artifacts: sessionArtifactsState.artifacts,
-    total: sessionArtifactsState.total,
-    counts: sessionArtifactsState.counts,
-    hasMore: Boolean(sessionArtifactsState.next),
-    loadingMore: sessionArtifactsState.loadingMore,
-    onLoadMore: sessionArtifactsState.loadMore,
-    onOpenArtifact: (artifact: SessionArtifact) => handleOpenFilePreview(artifact.previewPath),
-    onReferenceArtifact: handleReferenceArtifact,
-  };
   const sessionSubagents = {
     entries: summaryData?.subagents ?? [],
     statusAvailable: connectionOpen && !delegatedChildrenError,
@@ -4322,7 +4312,7 @@ export function ThreadShell({
   useEffect(() => {
     if (needsTurnIndex && sessionTurns.length === 0) handleNeedSessionTurns();
   }, [handleNeedSessionTurns, needsTurnIndex, sessionTurns.length]);
-  const resolveJumpToTurn = useCallback((edit: SessionFileEdit): (() => void) | null => {
+  const resolveJumpToTurn = useCallback((edit: { turnId?: string; turnOrdinal?: number }): (() => void) | null => {
     if (!historyKey) return null;
     const leavePanel = () => {
       // A modal panel covers the transcript; step out of it to show the turn.
@@ -4349,6 +4339,17 @@ export function ThreadShell({
     return null;
   }, [handleJumpToTurn, historyKey, inspectorDocked, sessionTurns, viewportMessages]);
 
+  const sessionArtifacts = {
+    artifacts: sessionArtifactsState.artifacts,
+    total: sessionArtifactsState.total,
+    counts: sessionArtifactsState.counts,
+    hasMore: Boolean(sessionArtifactsState.next),
+    loadingMore: sessionArtifactsState.loadingMore,
+    onLoadMore: sessionArtifactsState.loadMore,
+    onOpenArtifact: (artifact: SessionArtifact) => handleOpenFilePreview(artifact.previewPath),
+    onReferenceArtifact: handleReferenceArtifact,
+    resolveJumpToTurn: (artifact: SessionArtifact) => resolveJumpToTurn({ turnId: artifact.turnId }),
+  };
   const sessionSummaryCard = sessionSummaryRendered && historyKey ? (
     <SessionSummaryCard
       sessionKey={historyKey}

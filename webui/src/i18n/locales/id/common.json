@@ -1337,7 +1337,15 @@
       "filterMedia": "Media",
       "artifactKindPlan": "Rencana",
       "artifactKindDocument": "Dokumen",
-      "artifactKindMedia": "Media"
+      "artifactKindMedia": "Media",
+      "artifactSourceExplicit": "Dibagikan oleh asisten",
+      "artifactSourceMediaTool": "Dihasilkan di obrolan ini",
+      "artifactSourceInferred": "Dibuat di obrolan ini",
+      "copyArtifactPath": "Salin jalur {{title}}",
+      "artifactPathCopied": "Jalur disalin",
+      "moreMediaArtifacts_one": "Lihat {{count}} media lainnya",
+      "moreMediaArtifacts_many": "Lihat {{count}} media lainnya",
+      "moreMediaArtifacts_other": "Lihat {{count}} media lainnya"
     },
     "composer": {
       "placeholderThread": "Ketik pesan Anda…",

@@ -1337,7 +1337,15 @@
       "filterMedia": "Médias",
       "artifactKindPlan": "Plan",
       "artifactKindDocument": "Document",
-      "artifactKindMedia": "Média"
+      "artifactKindMedia": "Média",
+      "artifactSourceExplicit": "Partagé par l’assistant",
+      "artifactSourceMediaTool": "Généré dans ce chat",
+      "artifactSourceInferred": "Créé dans ce chat",
+      "copyArtifactPath": "Copier le chemin de {{title}}",
+      "artifactPathCopied": "Chemin copié",
+      "moreMediaArtifacts_one": "Voir {{count}} média de plus",
+      "moreMediaArtifacts_many": "Voir {{count}} médias de plus",
+      "moreMediaArtifacts_other": "Voir {{count}} médias de plus"
     },
     "composer": {
       "placeholderThread": "Saisissez votre message…",

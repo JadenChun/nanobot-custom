@@ -1337,7 +1337,15 @@
       "filterMedia": "미디어",
       "artifactKindPlan": "계획",
       "artifactKindDocument": "문서",
-      "artifactKindMedia": "미디어"
+      "artifactKindMedia": "미디어",
+      "artifactSourceExplicit": "어시스턴트가 공유함",
+      "artifactSourceMediaTool": "이 채팅에서 생성됨",
+      "artifactSourceInferred": "이 채팅에서 만들어짐",
+      "copyArtifactPath": "{{title}} 경로 복사",
+      "artifactPathCopied": "경로 복사됨",
+      "moreMediaArtifacts_one": "미디어 {{count}}개 더 보기",
+      "moreMediaArtifacts_many": "미디어 {{count}}개 더 보기",
+      "moreMediaArtifacts_other": "미디어 {{count}}개 더 보기"
     },
     "composer": {
       "placeholderThread": "메시지를 입력하세요…",

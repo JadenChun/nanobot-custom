@@ -1337,7 +1337,15 @@
       "filterMedia": "Media",
       "artifactKindPlan": "Plan",
       "artifactKindDocument": "Document",
-      "artifactKindMedia": "Media"
+      "artifactKindMedia": "Media",
+      "artifactSourceExplicit": "Shared by the assistant",
+      "artifactSourceMediaTool": "Generated in this chat",
+      "artifactSourceInferred": "Created in this chat",
+      "copyArtifactPath": "Copy path of {{title}}",
+      "artifactPathCopied": "Path copied",
+      "moreMediaArtifacts_one": "View {{count}} more media item",
+      "moreMediaArtifacts_many": "View {{count}} more media items",
+      "moreMediaArtifacts_other": "View {{count}} more media items"
     },
     "composer": {
       "placeholderThread": "Type your message…",

@@ -53,7 +53,7 @@ describe("session artifacts", () => {
     expect(formatArtifactReferencesMessage("Plain message", [])).toBe("Plain message");
   });
 
-  it("shows top 3 artifacts in SessionSummaryCard with open, reference, and view-all actions", async () => {
+  it("shows a media thumbnail strip and up to 3 plan or document rows in SessionSummaryCard", async () => {
     const user = userEvent.setup();
     const onOpenActivity = vi.fn();
     const onOpenArtifact = vi.fn();
@@ -82,8 +82,14 @@ describe("session artifacts", () => {
     );
 
     const section = within(screen.getByRole("region", { name: "Artifacts (4)" }));
+    // Media moves to the strip; the three document and plan rows follow.
     expect(section.getAllByRole("listitem")).toHaveLength(3);
-    expect(section.queryByText("Older CSV")).not.toBeInTheDocument();
+    expect(section.getByText("Older CSV")).toBeVisible();
+    expect(within(section.getByTestId("artifact-thumbnail-strip")).getByRole("button", { name: "Open banner.png" }))
+      .toBeVisible();
+    // Everything is on screen, so there is neither a "+N" chip nor a View all.
+    expect(section.queryByRole("button", { name: /more media/ })).not.toBeInTheDocument();
+    expect(section.queryByRole("button", { name: "View all artifacts" })).not.toBeInTheDocument();
 
     await user.click(section.getByRole("button", { name: "Open Auth Plan" }));
     expect(onOpenArtifact).toHaveBeenCalledWith(artifacts[0]);
@@ -91,8 +97,145 @@ describe("session artifacts", () => {
     await user.click(section.getByRole("button", { name: "Reference Q4 Report in chat" }));
     expect(onReferenceArtifact).toHaveBeenCalledWith(artifacts[1]);
 
-    await user.click(section.getByRole("button", { name: "View all artifacts" }));
+    await user.click(within(section.getByTestId("artifact-thumbnail-strip")).getByRole("button", { name: "Open banner.png" }));
+    expect(onOpenArtifact).toHaveBeenLastCalledWith(artifacts[2]);
+  });
+
+  it("caps the strip at four thumbnails, counts the rest as +N, and opens the full list", async () => {
+    const user = userEvent.setup();
+    const onOpenActivity = vi.fn();
+    const media = Array.from({ length: 6 }, (_, index) => makeArtifact({
+      id: "m" + index,
+      kind: "media",
+      title: "shot-" + index + ".png",
+      path: "media/shot-" + index + ".png",
+      mime: "image/png",
+    }));
+    const docs = Array.from({ length: 4 }, (_, index) => makeArtifact({
+      id: "d" + index, title: "Doc " + index, path: "docs/doc-" + index + ".md",
+    }));
+
+    render(
+      <SessionSummaryCard
+        sessionKey="websocket:chat-1"
+        token="tok"
+        active
+        artifacts={{
+          artifacts: [...media, ...docs],
+          total: 10,
+          counts: { plan: 0, document: 4, media: 6 },
+          onOpenArtifact: vi.fn(),
+        }}
+        onOpenActivity={onOpenActivity}
+      />,
+    );
+
+    const section = within(screen.getByRole("region", { name: "Artifacts (10)" }));
+    const strip = within(section.getByTestId("artifact-thumbnail-strip"));
+    expect(strip.getAllByRole("button", { name: /^Open shot-/ })).toHaveLength(4);
+    expect(section.getAllByRole("listitem")).toHaveLength(3);
+    await user.click(strip.getByRole("button", { name: "View 2 more media items" }));
     expect(onOpenActivity).toHaveBeenCalledWith("artifacts");
+  });
+
+  describe("Artifacts tab rows", () => {
+    function renderPanel(
+      artifacts: SessionArtifact[],
+      extra: Partial<React.ComponentProps<typeof SessionActivityPanel>["artifacts"] & object> = {},
+    ) {
+      const onOpenArtifact = vi.fn();
+      const onReferenceArtifact = vi.fn();
+      render(
+        <SessionActivityPanel
+          view="artifacts"
+          artifacts={{
+            artifacts,
+            total: artifacts.length,
+            counts: { plan: 0, document: artifacts.length, media: 0 },
+            onOpenArtifact,
+            onReferenceArtifact,
+            ...extra,
+          }}
+          historyPartial={false}
+          subagents={{ entries: [], statusAvailable: true, onOpenHistory: vi.fn() }}
+          visible
+          modal={false}
+          showViewSwitcher={false}
+          onViewChange={vi.fn()}
+          onOpenFile={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      return { onOpenArtifact, onReferenceArtifact };
+    }
+
+    it("shows the path line, the provenance label for each source, and a relative time", () => {
+      const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+      renderPanel([
+        makeArtifact({ id: "a1", title: "Shared one", path: "docs/shared.md", source: "explicit", updatedAt: minutesAgo(3) }),
+        makeArtifact({ id: "a2", title: "Generated one", path: "media/generated.png", source: "media_tool", updatedAt: minutesAgo(2 * 60) }),
+        makeArtifact({ id: "a3", title: "Inferred one", path: "out/inferred.csv", source: "inferred", updatedAt: minutesAgo(3 * 24 * 60) }),
+      ]);
+
+      const rows = screen.getAllByRole("listitem");
+      expect(rows[0]).toHaveTextContent("docs/shared.md");
+      expect(within(rows[0]).getByTestId("artifact-provenance")).toHaveTextContent("Shared by the assistant");
+      expect(within(rows[0]).getByTestId("artifact-provenance")).toHaveTextContent("3 minutes ago");
+      expect(within(rows[1]).getByTestId("artifact-provenance")).toHaveTextContent("Generated in this chat");
+      expect(within(rows[1]).getByTestId("artifact-provenance")).toHaveTextContent("2 hours ago");
+      expect(within(rows[2]).getByTestId("artifact-provenance")).toHaveTextContent("Created in this chat");
+      expect(within(rows[2]).getByTestId("artifact-provenance")).toHaveTextContent("3 days ago");
+    });
+
+    it("keeps the file name visible when a long path is cut in the middle", () => {
+      const path = "packages/very/deep/nested/directory/structure/final-report-2026.pdf";
+      renderPanel([makeArtifact({ path })]);
+      const row = screen.getByRole("listitem");
+      expect(row).toHaveTextContent(path);
+      expect(within(row).getByText("final-report-2026.pdf", { exact: false })).toBeVisible();
+    });
+
+    it("copies the path, opens the file, and references it in chat", async () => {
+      const user = userEvent.setup();
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      const artifact = makeArtifact({ title: "Budget", path: "docs/budget.md" });
+      const { onOpenArtifact, onReferenceArtifact } = renderPanel([artifact]);
+
+      await user.click(screen.getByRole("button", { name: "Copy path of Budget" }));
+      expect(writeText).toHaveBeenCalledWith("docs/budget.md");
+      expect(await screen.findByRole("button", { name: "Path copied" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Open Budget" }));
+      expect(onOpenArtifact).toHaveBeenCalledWith(artifact);
+      await user.click(screen.getByRole("button", { name: "Reference Budget in chat" }));
+      expect(onReferenceArtifact).toHaveBeenCalledWith(artifact);
+    });
+
+    it("offers Jump to turn only for artifacts whose turn can be reached", async () => {
+      const user = userEvent.setup();
+      const jump = vi.fn();
+      renderPanel(
+        [
+          makeArtifact({ id: "a1", title: "Loaded", turnId: "t-loaded" }),
+          makeArtifact({ id: "a2", title: "Gone", turnId: "t-gone" }),
+        ],
+        { resolveJumpToTurn: (artifact) => (artifact.turnId === "t-loaded" ? jump : null) },
+      );
+
+      const links = screen.getAllByTestId("artifact-jump");
+      expect(links).toHaveLength(1);
+      expect(within(screen.getAllByRole("listitem")[0]).getByTestId("artifact-jump")).toBe(links[0]);
+      await user.click(links[0]);
+      expect(jump).toHaveBeenCalledTimes(1);
+    });
+
+    it("loads more rows from the end of the list", async () => {
+      const user = userEvent.setup();
+      const onLoadMore = vi.fn();
+      renderPanel([makeArtifact()], { hasMore: true, onLoadMore });
+      await user.click(screen.getByRole("button", { name: "Load more" }));
+      expect(onLoadMore).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("filters artifacts by kind in SessionActivityPanel", async () => {

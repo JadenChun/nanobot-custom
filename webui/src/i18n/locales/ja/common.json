@@ -1337,7 +1337,15 @@
       "filterMedia": "メディア",
       "artifactKindPlan": "計画",
       "artifactKindDocument": "ドキュメント",
-      "artifactKindMedia": "メディア"
+      "artifactKindMedia": "メディア",
+      "artifactSourceExplicit": "アシスタントが共有",
+      "artifactSourceMediaTool": "このチャットで生成",
+      "artifactSourceInferred": "このチャットで作成",
+      "copyArtifactPath": "{{title}} のパスをコピー",
+      "artifactPathCopied": "パスをコピーしました",
+      "moreMediaArtifacts_one": "さらに {{count}} 件のメディアを表示",
+      "moreMediaArtifacts_many": "さらに {{count}} 件のメディアを表示",
+      "moreMediaArtifacts_other": "さらに {{count}} 件のメディアを表示"
     },
     "composer": {
       "placeholderThread": "メッセージを入力…",

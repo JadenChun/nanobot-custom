@@ -1337,7 +1337,15 @@
       "filterMedia": "媒體",
       "artifactKindPlan": "計畫",
       "artifactKindDocument": "文件",
-      "artifactKindMedia": "媒體"
+      "artifactKindMedia": "媒體",
+      "artifactSourceExplicit": "由助理分享",
+      "artifactSourceMediaTool": "在此對話中產生",
+      "artifactSourceInferred": "在此對話中建立",
+      "copyArtifactPath": "複製 {{title}} 的路徑",
+      "artifactPathCopied": "已複製路徑",
+      "moreMediaArtifacts_one": "查看另外 {{count}} 個媒體",
+      "moreMediaArtifacts_many": "查看另外 {{count}} 個媒體",
+      "moreMediaArtifacts_other": "查看另外 {{count}} 個媒體"
     },
     "composer": {
       "placeholderThread": "輸入訊息…",
