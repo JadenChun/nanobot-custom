@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "すべてのタブを表示"
+      "moreTabs": "すべてのタブを表示",
+      "enterFullView": "全画面表示にする",
+      "exitFullView": "全画面表示を終了"
     },
     "changes": {
       "filterPlaceholder": "ファイルを絞り込む",

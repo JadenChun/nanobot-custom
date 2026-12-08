@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "顯示所有分頁"
+      "moreTabs": "顯示所有分頁",
+      "enterFullView": "進入全螢幕檢視",
+      "exitFullView": "結束全螢幕檢視"
     },
     "changes": {
       "filterPlaceholder": "篩選檔案",

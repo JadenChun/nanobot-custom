@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "Hiển thị tất cả các tab"
+      "moreTabs": "Hiển thị tất cả các tab",
+      "enterFullView": "Vào chế độ xem toàn màn hình",
+      "exitFullView": "Thoát chế độ xem toàn màn hình"
     },
     "changes": {
       "filterPlaceholder": "Lọc tệp",

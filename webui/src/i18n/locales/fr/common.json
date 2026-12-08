@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "Afficher tous les onglets"
+      "moreTabs": "Afficher tous les onglets",
+      "enterFullView": "Passer en vue complète",
+      "exitFullView": "Quitter la vue complète"
     },
     "changes": {
       "filterPlaceholder": "Filtrer les fichiers",

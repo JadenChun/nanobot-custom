@@ -9,6 +9,7 @@ import { ThreadShell } from "@/components/thread/ThreadShell";
 import i18n from "@/i18n";
 import { FullAccessSetupError } from "@/lib/api";
 import { CLI_APPS_CHANGED_EVENT } from "@/lib/cli-app-events";
+import { installMobileRuntime, resetMobileRuntime, type MobileRuntime } from "@/lib/mobile-runtime";
 import type {
   CanonicalRunSnapshot,
   QueuedAttemptBinding,
@@ -9140,3 +9141,173 @@ describe("ThreadShell", () => {
     expect(screen.getByText(replyText("live tail answer"))).toBeInTheDocument();
   });
 });
+
+
+describe("ThreadShell side panel full view", () => {
+  async function openFileTab(chatId: string, width = 1_200) {
+    await preloadMarkdownText();
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("websocket%3A" + chatId + "/webui-thread")) {
+          return Promise.resolve(httpJson(transcriptFromSimpleMessages([
+            { role: "assistant", content: "Open `files/one.txt`" },
+          ])));
+        }
+        if (url.includes("/file-preview?") && url.includes("probe=1")) {
+          return Promise.resolve(httpJson({ available: true }));
+        }
+        if (url.includes("/file-preview?")) {
+          return Promise.resolve(httpJson({
+            path: "/project/files/one.txt",
+            display_path: "files/one.txt",
+            project_path: "/project",
+            language: "text",
+            content: "one-marker\n",
+            size: 11,
+            truncated: false,
+          }));
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+    const { container } = render(wrap(
+      client,
+      <ThreadShell session={session(chatId)} title="Full view chat" onToggleSidebar={() => {}} />,
+    ));
+    const fileReference = await screen.findByTestId("inline-file-path");
+    await waitFor(() => expect(fileReference).toHaveAttribute("role", "button"));
+    const shell = container.querySelector("section") as HTMLElement;
+    const resize = (next: number) => {
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: next });
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+      act(() => {
+        observer!.callback([], observer as unknown as ResizeObserver);
+      });
+    };
+    resize(width);
+    fireEvent.click(fileReference);
+    expect(await screen.findByTestId("file-preview-panel")).toHaveTextContent("one-marker");
+    return { container, resize, restore: () => resizeObserver.restore() };
+  }
+
+  it("collapses the chat pane, keeps one composer with its draft, and exits on the toggle and on Escape", async () => {
+    const { container, restore } = await openFileTab("full-view-draft");
+    try {
+      const input = screen.getByRole("textbox", { name: "Message input" });
+      fireEvent.change(input, { target: { value: "half-written draft" } });
+      expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+
+      const dock = await screen.findByTestId("full-view-dock");
+      expect(screen.getByTestId("full-view-dock-title")).toHaveTextContent("Full view chat");
+      expect(screen.getByTestId("inspector-full-view-toggle")).toHaveAttribute("aria-pressed", "true");
+      const collapsed = container.querySelector<HTMLElement>('[data-full-view="true"]');
+      expect(collapsed).not.toBeNull();
+      expect(collapsed).toHaveAttribute("inert");
+      expect(collapsed!.className).toContain("w-0");
+      // The same textarea node moved into the dock: never remounted, draft intact.
+      expect(screen.getAllByRole("textbox", { name: "Message input" })).toHaveLength(1);
+      expect(screen.getByRole("textbox", { name: "Message input" })).toBe(input);
+      expect(dock).toContainElement(input);
+      expect(input).toHaveValue("half-written draft");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      await waitFor(() => expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument());
+      // Escape leaves full view only: the file tab the panel was showing stays open.
+      expect(screen.getByTestId("file-preview-panel")).toBeInTheDocument();
+      expect(container.querySelector('[data-full-view="true"]')).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Message input" })).toBe(input);
+      expect(container.querySelector('[data-testid="active-pane-composer"]')).toContainElement(input);
+      expect(input).toHaveValue("half-written draft");
+
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+      await screen.findByTestId("full-view-dock");
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+      await waitFor(() => expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument());
+      expect(input).toHaveValue("half-written draft");
+    } finally {
+      restore();
+    }
+  });
+
+  it("ignores Escape that a popover already consumed", async () => {
+    const { restore } = await openFileTab("full-view-escape");
+    try {
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+      await screen.findByTestId("full-view-dock");
+      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      event.preventDefault();
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      expect(screen.getByTestId("full-view-dock")).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("leaves full view when the last tab closes", async () => {
+    const { container, restore } = await openFileTab("full-view-close");
+    try {
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+      await screen.findByTestId("full-view-dock");
+
+      fireEvent.click(screen.getByRole("button", { name: "Close file preview" }));
+
+      await waitFor(() => expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument());
+      expect(screen.queryByTestId("file-preview-panel")).not.toBeInTheDocument();
+      expect(container.querySelector('[data-full-view="true"]')).toBeNull();
+      expect(container.querySelector('[data-testid="active-pane-composer"]')).toContainElement(
+        screen.getByRole("textbox", { name: "Message input" }),
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("is not offered once the inspector falls back to a modal sheet", async () => {
+    const { resize, restore } = await openFileTab("full-view-narrow");
+    try {
+      expect(screen.getByTestId("inspector-full-view-toggle")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
+      await screen.findByTestId("full-view-dock");
+
+      resize(500);
+
+      await waitFor(() => expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument());
+      expect(screen.queryByTestId("inspector-full-view-toggle")).not.toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it("is not offered on the mobile runtime", async () => {
+    const { resize, restore } = await openFileTab("full-view-mobile");
+    try {
+      expect(screen.getByTestId("inspector-full-view-toggle")).toBeInTheDocument();
+      installMobileRuntime({
+        transport: {} as MobileRuntime["transport"],
+        request: async () => ({ requestId: 1, status: 200, headers: {}, bodyBase64: "" }),
+        handshake: async () => ({}),
+        read: async () => ({}),
+        onEvent: async () => () => undefined,
+        createWebSocket: () => ({}) as WebSocket,
+      } as MobileRuntime);
+      // Any width change re-renders the shell, which re-reads the runtime.
+      resize(1_201);
+      await waitFor(() => {
+        expect(screen.queryByTestId("inspector-full-view-toggle")).not.toBeInTheDocument();
+      });
+    } finally {
+      resetMobileRuntime();
+      restore();
+    }
+  });
+});
+

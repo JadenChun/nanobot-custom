@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "Mostrar todas as abas"
+      "moreTabs": "Mostrar todas as abas",
+      "enterFullView": "Entrar na visualização completa",
+      "exitFullView": "Sair da visualização completa"
     },
     "changes": {
       "filterPlaceholder": "Filtrar arquivos",

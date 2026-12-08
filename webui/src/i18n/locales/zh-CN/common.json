@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "显示所有标签页"
+      "moreTabs": "显示所有标签页",
+      "enterFullView": "进入全屏视图",
+      "exitFullView": "退出全屏视图"
     },
     "changes": {
       "filterPlaceholder": "筛选文件",

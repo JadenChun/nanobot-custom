@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "모든 탭 보기"
+      "moreTabs": "모든 탭 보기",
+      "enterFullView": "전체 보기",
+      "exitFullView": "전체 보기 종료"
     },
     "changes": {
       "filterPlaceholder": "파일 필터",

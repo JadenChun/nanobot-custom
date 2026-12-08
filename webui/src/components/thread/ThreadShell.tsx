@@ -72,6 +72,7 @@ import {
 } from "@/components/thread/ThreadViewport";
 import { useKohakuStream, type SendAttachment, type SendOptions } from "@/hooks/useKohakuStream";
 import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
+import { useMobileBack } from "@/hooks/useMobileBack";
 import { useSessionArtifacts } from "@/hooks/useSessionArtifacts";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
@@ -2040,6 +2041,62 @@ export function ThreadShell({
   const inspectorOpen = inspectorVisible && inspectorTab !== null;
   const inspectorModal = inspectorVisible && inspectorTab !== null && !inspectorDocked;
   const childHistoryModal = inspectorModal && inspectorTab === "subagent";
+  // Full view (plan 4.7): the docked side panel takes the whole shell and the chat pane
+  // collapses. Only the active pane on a docked desktop layout can enter it.
+  const [fullViewRequested, setFullViewRequested] = useState(false);
+  const fullViewAvailable = inspectorOpen && inspectorDocked && composerActive && !isMobileRuntimeActive();
+  const fullView = fullViewRequested && fullViewAvailable;
+  useEffect(() => {
+    if (fullViewRequested && !fullViewAvailable) setFullViewRequested(false);
+  }, [fullViewAvailable, fullViewRequested]);
+  // React renders the composer through one portal into this host for the shell's whole
+  // life; only the host div is moved (chat column <-> full view dock). The composer is
+  // never mounted twice, so its draft, attachments and cursor survive entering and exiting.
+  const composerHost = useMemo(() => {
+    const element = document.createElement("div");
+    element.className = "min-w-0";
+    return element;
+  }, []);
+  const [composerChatSlot, setComposerChatSlot] = useState<HTMLElement | null>(null);
+  const [composerDockSlot, setComposerDockSlot] = useState<HTMLElement | null>(null);
+  const composerFocusRef = useRef<HTMLElement | null>(null);
+  const fullViewDockRef = useRef<HTMLDivElement | null>(null);
+  const [fullViewDockInset, setFullViewDockInset] = useState(0);
+  const changeFullView = useCallback((next: boolean) => {
+    // Moving the host detaches it, which drops focus; remember it to restore afterwards.
+    const active = document.activeElement;
+    composerFocusRef.current = active instanceof HTMLElement && composerHost.contains(active)
+      ? active
+      : null;
+    setFullViewRequested(next);
+  }, [composerHost]);
+  useLayoutEffect(() => {
+    const target = fullView ? composerDockSlot : composerChatSlot;
+    if (!target || composerHost.parentElement === target) return;
+    target.appendChild(composerHost);
+    const focused = composerFocusRef.current;
+    composerFocusRef.current = null;
+    if (focused && composerHost.contains(focused)) focused.focus({ preventScroll: true });
+  }, [composerChatSlot, composerDockSlot, composerHost, fullView]);
+  useLayoutEffect(() => {
+    const dock = fullViewDockRef.current;
+    if (!fullView || !dock) {
+      setFullViewDockInset(0);
+      return;
+    }
+    const measure = () => setFullViewDockInset(Math.ceil(dock.getBoundingClientRect().height));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(dock);
+    return () => observer.disconnect();
+  }, [fullView, composerDockSlot]);
+  // Escape / Back go through the shared back stack: full view registers after the panel
+  // it is showing, so an open lightbox closes first, then full view, then the panel.
+  useMobileBack(() => {
+    changeFullView(false);
+    return true;
+  }, fullView);
   const delegatedStatusAvailable = connectionOpen && !delegatedChildrenLoading && !delegatedChildrenError;
   const inspectedCurrentChild = activeChildHistoryInspection
     ? childHistoryReferences.find((child) => (
@@ -4606,7 +4663,12 @@ export function ThreadShell({
     <section ref={shellRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
         ref={chatPaneRef}
-        className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        data-full-view={fullView ? "true" : undefined}
+        className={cn(
+          "relative flex min-w-0 flex-col overflow-hidden",
+          fullView ? "w-0 flex-none" : "flex-1",
+        )}
+        {...(fullView ? { inert: "" } : {})}
       >
         {hideHeaderTitle && inlineHandle && !temporary && session?.handle ? (
           <div
@@ -4638,11 +4700,12 @@ export function ThreadShell({
               emptyState={emptyState}
               composer={(
                 <div
+                  ref={setComposerChatSlot}
                   hidden={!composerActive}
                   className="min-w-0"
                   data-testid={composerActive ? "active-pane-composer" : undefined}
                 >
-                  {composer}
+                  {createPortal(composer, composerHost)}
                 </div>
               )}
               activeTurnId={viewingHistoricalWindow ? null : viewportTurnId}
@@ -4724,12 +4787,34 @@ export function ThreadShell({
         forceSheet={processSheet}
         visible={inspectorVisible}
         headerActions={rightPanelActionsInInspector ? generatedAssetsAction : undefined}
+        fullView={fullView}
+        onToggleFullView={fullViewAvailable ? () => changeFullView(!fullView) : undefined}
+        bottomInset={fullView ? fullViewDockInset : 0}
         onSelect={selectInspectorTab}
         onClose={(key) => {
           if (key === "subagent") handleCloseChildHistory();
           else closeInspectorTab(key);
         }}
       />
+      {fullView ? (
+        <div
+          ref={fullViewDockRef}
+          data-testid="full-view-dock"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-3"
+        >
+          <div className="pointer-events-auto w-full max-w-[46rem] overflow-hidden rounded-2xl border border-border/70 bg-background shadow-lg">
+            {title ? (
+              <div
+                data-testid="full-view-dock-title"
+                className="truncate px-4 pt-2 text-[11.5px] font-medium text-muted-foreground"
+              >
+                {title}
+              </div>
+            ) : null}
+            <div ref={setComposerDockSlot} />
+          </div>
+        </div>
+      ) : null}
     </section>
     </ComputerUseProvider>
   );

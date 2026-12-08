@@ -1623,7 +1623,9 @@
       "sessionRailAria": "Session turn navigation"
     },
     "inspector": {
-      "moreTabs": "Tampilkan semua tab"
+      "moreTabs": "Tampilkan semua tab",
+      "enterFullView": "Masuk ke tampilan penuh",
+      "exitFullView": "Keluar dari tampilan penuh"
     },
     "changes": {
       "filterPlaceholder": "Filter file",

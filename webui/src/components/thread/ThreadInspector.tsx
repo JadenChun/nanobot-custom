@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ChevronDown, X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, Maximize2, Minimize2, X, type LucideIcon } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -64,6 +64,12 @@ interface ThreadInspectorProps {
   forceSheet?: boolean;
   visible: boolean;
   headerActions?: ReactNode;
+  /** The panel fills the whole shell and the chat pane is collapsed (plan 4.7). */
+  fullView?: boolean;
+  /** Offered in docked mode only; absent means the panel cannot enter full view. */
+  onToggleFullView?: () => void;
+  /** Space kept free at the bottom of the panel for the floating composer dock. */
+  bottomInset?: number;
   onSelect: (key: InspectorTabKey) => void;
   onClose: (key: InspectorTabKey) => void;
 }
@@ -75,6 +81,9 @@ export function ThreadInspector({
   forceSheet = false,
   visible,
   headerActions,
+  fullView = false,
+  onToggleFullView,
+  bottomInset = 0,
   onSelect,
   onClose,
 }: ThreadInspectorProps) {
@@ -104,7 +113,8 @@ export function ThreadInspector({
   const docked = !sheet && containerWidth >= MIN_INSPECTOR_DOCK_WIDTH;
   const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, containerWidth - MIN_CHAT_WIDTH));
   const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_INSPECTOR_WIDTH, Math.round(width)));
-  const width = clampWidth(preferredWidth ?? containerWidth * 0.44);
+  const dockedWidth = clampWidth(preferredWidth ?? containerWidth * 0.44);
+  const width = fullView ? containerWidth : dockedWidth;
 
   useLayoutEffect(() => {
     if (!exiting) return;
@@ -215,6 +225,7 @@ export function ThreadInspector({
       >
         {docked ? (
           <>
+            {fullView ? null : (
             <button
               type="button"
               role="separator"
@@ -253,12 +264,13 @@ export function ThreadInspector({
                 event.preventDefault();
               }}
             />
+            )}
             {/* Fixed-width content clipped by the animating aside, so it slides with
                 the panel edge instead of reflowing on every frame. */}
             <div className="absolute inset-0 overflow-hidden">
               <div
                 className="absolute inset-y-0 start-0 flex min-h-0 flex-col border-s border-border/70"
-                style={{ width }}
+                style={{ width, paddingBottom: bottomInset > 0 ? bottomInset : undefined }}
               >
                 <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2">
                   <div className="relative min-w-0 flex-1">
@@ -373,6 +385,27 @@ export function ThreadInspector({
                     >
                       {headerActions}
                     </div>
+                  ) : null}
+                  {onToggleFullView ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      data-testid="inspector-full-view-toggle"
+                      className="size-8 shrink-0 text-muted-foreground"
+                      aria-pressed={fullView}
+                      aria-label={fullView
+                        ? t("thread.inspector.exitFullView", "Exit full view")
+                        : t("thread.inspector.enterFullView", "Enter full view")}
+                      title={fullView
+                        ? t("thread.inspector.exitFullView", "Exit full view")
+                        : t("thread.inspector.enterFullView", "Enter full view")}
+                      onClick={onToggleFullView}
+                    >
+                      {fullView
+                        ? <Minimize2 className="size-4" aria-hidden />
+                        : <Maximize2 className="size-4" aria-hidden />}
+                    </Button>
                   ) : null}
                 </div>
                 {panels}
