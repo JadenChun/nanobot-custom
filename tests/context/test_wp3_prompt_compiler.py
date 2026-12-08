@@ -15,7 +15,6 @@ from kohaku.agent.tools.filesystem import ReadFileTool
 from kohaku.agent.tools.mcp import MCPToolWrapper
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import DeliveryTarget, TurnRequest, TurnSource
-from kohaku.context.budget import TokenMeter
 from kohaku.context.project_docs import discover_project_instructions
 from kohaku.providers.anthropic_provider import AnthropicProvider
 from kohaku.providers.base import LLMResponse, ToolCallRequest
@@ -216,8 +215,10 @@ async def test_prompt_epoch_retention_and_public_history(engine_config, canonica
         assert "A selected quote fixture." in replay and "@demo" in replay
         assert replay.count("[Used skill: fixture-skill]") == 1
         assert "Complete explicit skill body." not in replay
-        assert "TURN-ONLY CAPABILITY FIXTURE" not in replay and "original-chat" not in replay
-        assert "Current Time:" not in replay
+        assert "TURN-ONLY CAPABILITY FIXTURE" not in replay
+        # Routing context is persist_compact: replayed verbatim, anchored to its own turn.
+        routing = re.search(r"Current Time: [^\n]+\nChannel: cli\nChat ID: original-chat", first_user)
+        assert routing is not None and routing.group(0) in replay
         visible = loop.sessions.get_or_create(key).get_history(include_runtime_context=False)
         assert visible[0]["content"] == "Inspect $fixture-skill"
 

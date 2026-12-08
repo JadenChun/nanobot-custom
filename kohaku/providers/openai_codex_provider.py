@@ -34,19 +34,12 @@ from kohaku.providers.oauth_model_catalog import (
 )
 from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
-    build_responses_compaction_state,
-    build_responses_state,
     capture_reasoning_replay,
     consume_sse_with_reasoning,
     convert_tools,
     input_has_replayed_reasoning,
-    is_compaction_compatibility_error,
-    is_replayable_finish_reason,
     prepare_responses_input,
     replay_target_for,
-    resolve_compact_threshold,
-    responses_state_context_tokens,
-    responses_state_items,
     responses_state_matches,
     supports_all_turns_reasoning_context,
 )
@@ -65,7 +58,6 @@ DEFAULT_OPENAI_CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
 # OpenAI uses the Codex client version to select which models appear in the catalog.
 OPENAI_CODEX_CATALOG_CLIENT_VERSION = "0.174.0"
 DEFAULT_ORIGINATOR = "nanobot"
-_COMPACTION_RETAINED_CHAR_BUDGET = 256_000
 
 
 class OpenAICodexProvider(LLMProvider):
@@ -89,7 +81,6 @@ class OpenAICodexProvider(LLMProvider):
         self.proxy = proxy or None
         self._credential_owner = credential_owner
         self._extra_body = dict(extra_body or {})
-        self._native_compaction_available = True
         self._ssl_contexts: dict[bool, ssl.SSLContext] = {}
 
     def _ssl_context(self, *, verify: bool) -> ssl.SSLContext:
@@ -194,8 +185,6 @@ class OpenAICodexProvider(LLMProvider):
         effective_cache_key = body.get("prompt_cache_key")
 
         stage = "oauth_token"
-        native_compaction_applied = False
-        native_compaction_state: ProviderConversationState | None = None
         try:
             token = await asyncio.to_thread(
                 get_codex_token, proxy=self.proxy, owner=self._credential_owner,
@@ -208,11 +197,7 @@ class OpenAICodexProvider(LLMProvider):
                 ),
             )
 
-            async def _send(
-                request_body: dict[str, Any],
-                *,
-                emit_deltas: bool,
-            ) -> LLMResponse:
+            async def _send(request_body: dict[str, Any]) -> LLMResponse:
                 wire_body = _without_response_item_ids(request_body)
                 self.validate_finalized_request(
                     wire_body, transport="openai_codex_responses",
@@ -225,71 +210,16 @@ class OpenAICodexProvider(LLMProvider):
                     wire_body,
                     verify=self._ssl_context(verify=True),
                     proxy=self.proxy,
-                    on_content_delta=on_content_delta if emit_deltas else None,
-                    on_thinking_delta=on_thinking_delta if emit_deltas else None,
-                    on_tool_call_delta=on_tool_call_delta if emit_deltas else None,
+                    on_content_delta=on_content_delta,
+                    on_thinking_delta=on_thinking_delta,
+                    on_tool_call_delta=on_tool_call_delta,
                 )
-
-            compact_threshold = resolve_compact_threshold(
-                (provider_context.context_window_tokens if provider_context is not None else None),
-                max_tokens,
-            )
-            if (
-                self.supports_native_compaction(model)
-                and replayed
-                and sanitized_state is not None
-                and compact_threshold is not None
-                and responses_state_context_tokens(sanitized_state) >= compact_threshold
-            ):
-                stage = "codex_compaction"
-                history_items = responses_state_items(sanitized_state) or []
-                delta_items = input_items[len(history_items):]
-                compact_body = {
-                    **body,
-                    "input": [*history_items, {"type": "compaction_trigger"}],
-                }
-                try:
-                    compact_result = await _send(compact_body, emit_deltas=False)
-                    compact_items = (
-                        responses_state_items(compact_result.provider_state)
-                        if compact_result.provider_state is not None
-                        else None
-                    )
-                    if not compact_items or compact_items[-1].get("type") not in {
-                        "compaction",
-                        "compaction_summary",
-                        "context_compaction",
-                    }:
-                        raise RuntimeError("Codex compaction returned no compaction item")
-                    body["input"] = [
-                        *_retained_compaction_messages(history_items),
-                        *compact_items,
-                        *delta_items,
-                    ]
-                    native_compaction_state = build_responses_compaction_state(
-                        provider=self._responses_state_provider(),
-                        model=_strip_model_prefix(model),
-                        output_items=compact_items,
-                    )
-                    native_compaction_applied = True
-                except ProviderRequestRejected:
-                    raise
-                except Exception as compact_error:
-                    if is_compaction_compatibility_error(compact_error):
-                        self._native_compaction_available = False
-                    logger.warning(
-                        "Codex native compaction unavailable; continuing without it "
-                        "(type={} status={} disabled={})",
-                        type(compact_error).__name__,
-                        getattr(compact_error, "status_code", None),
-                        not self._native_compaction_available,
-                    )
 
             stage = "codex_request"
             retried: set[str] = set()
             while True:
                 try:
-                    result = await _send(body, emit_deltas=True)
+                    result = await _send(body)
                     break
                 except ProviderRequestRejected:
                     raise
@@ -311,12 +241,6 @@ class OpenAICodexProvider(LLMProvider):
                     )
             if replay_target is None:
                 result.reasoning_replay = None
-            result.provider_compaction_applied = (
-                result.provider_compaction_applied or native_compaction_applied
-            )
-            if native_compaction_state is not None:
-                result.provider_compaction_state = native_compaction_state
-                result.provider_compaction_scope = "prior_context"
             return result
         except ProviderRequestRejected:
             raise
@@ -426,11 +350,6 @@ class OpenAICodexProvider(LLMProvider):
             model=_strip_model_prefix(model or self.default_model),
         )
 
-    def supports_native_compaction(self, model: str | None = None) -> bool:
-        """Use the Codex backend's inline compaction trigger when needed."""
-        _ = model
-        return self._native_compaction_available
-
     @property
     def supports_prefix_summary(self) -> bool:
         return True
@@ -464,30 +383,6 @@ def _without_response_item_ids(
     body = dict(request_body)
     body["input"] = sanitized_input
     return body
-
-
-def _retained_compaction_messages(
-    input_items: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Mirror Codex's bounded retention of user/developer/system messages."""
-    retained_reversed: list[dict[str, Any]] = []
-    remaining = _COMPACTION_RETAINED_CHAR_BUDGET
-    for item in reversed(input_items):
-        if item.get("type") not in {None, "message"} or item.get("role") not in {
-            "user",
-            "developer",
-            "system",
-        }:
-            continue
-        size = len(json.dumps(item, ensure_ascii=False))
-        if size > remaining and retained_reversed:
-            continue
-        retained_reversed.append(item)
-        remaining = max(0, remaining - size)
-        if remaining == 0:
-            break
-    retained_reversed.reverse()
-    return retained_reversed
 
 
 def _build_reasoning_options(
@@ -544,7 +439,6 @@ class _CodexHTTPError(RuntimeError):
         error_type: str | None = None,
         error_code: str | None = None,
         should_retry: bool | None = None,
-        compaction_unsupported: bool = False,
         reasoning_replay_rejected: bool = False,
         reasoning_context_rejected: bool = False,
     ):
@@ -554,7 +448,6 @@ class _CodexHTTPError(RuntimeError):
         self.error_type = error_type
         self.error_code = error_code
         self.should_retry = should_retry
-        self.compaction_unsupported = compaction_unsupported
         self.reasoning_replay_rejected = reasoning_replay_rejected
         self.reasoning_context_rejected = reasoning_context_rejected
 
@@ -581,14 +474,6 @@ async def _request_codex(
                 raw = text.decode("utf-8", "ignore")
                 retry_after = LLMProvider._extract_retry_after_from_headers(response.headers)
                 error_type, error_code = LLMProvider._extract_error_type_code(raw)
-                compaction_unsupported = response.status_code in {400, 404, 422} and any(
-                    marker in raw.lower()
-                    for marker in (
-                        "context_management",
-                        "compact_threshold",
-                        "compaction_trigger",
-                    )
-                )
                 raise _CodexHTTPError(
                     _friendly_error(response.status_code, raw),
                     status_code=response.status_code,
@@ -598,7 +483,6 @@ async def _request_codex(
                     should_retry=_should_retry_status(
                         response.status_code, error_type, error_code, raw
                     ),
-                    compaction_unsupported=compaction_unsupported,
                     reasoning_replay_rejected=replay_rejection_in(response.status_code, raw),
                     reasoning_context_rejected=context_rejection_in(response.status_code, raw),
                 )
@@ -623,14 +507,6 @@ async def _request_codex(
                 usage=usage,
                 reasoning_content=reasoning_content,
             )
-            if capture.completed and is_replayable_finish_reason(finish_reason):
-                result.provider_state = build_responses_state(
-                    provider=f"openai_codex:{url.rstrip('/')}",
-                    model=str(body.get("model") or ""),
-                    input_items=cast(list[dict[str, Any]], body.get("input") or []),
-                    output_items=capture.output_items,
-                    usage=usage,
-                )
             result.reasoning_replay = capture_reasoning_replay(
                 capture.output_items,
                 target=ReplayTarget(

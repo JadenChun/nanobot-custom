@@ -286,7 +286,15 @@ async def test_only_compact_runtime_context_replays_in_next_turn(tmp_path, admit
     second_request = provider.chat_with_retry.await_args_list[1].kwargs["messages"]
     first_wire = LLMProvider._sanitize_empty_content(first_request)
     second_wire = LLMProvider._sanitize_empty_content(second_request)
-    assert second_wire[1]["content"] == "first turn $review\n\n[Used skill: review]"
+    # Routing context is persist_compact: the first user message replays byte-for-byte as
+    # it was sent (text + routing + format hint), followed only by the skill breadcrumb.
+    replayed_first = second_wire[1]["content"]
+    assert replayed_first.endswith("\n\n[Used skill: review]")
+    sent_prefix = replayed_first.removesuffix("\n\n[Used skill: review]")
+    assert sent_prefix.startswith("first turn $review\n\n[Runtime Context")
+    assert "Channel: cli" in sent_prefix and "Chat ID: direct" in sent_prefix
+    assert first_wire[1]["content"].startswith(sent_prefix)
+    assert "stable provider context" not in replayed_first
     assert first_wire[0] == second_wire[0]
     assert "Follow the unique review checklist." not in first_wire[0]["content"]
     assert "Follow the unique review checklist." in first_wire[1]["content"]

@@ -24,7 +24,6 @@ from kohaku.providers.openai_codex_provider import (
 )
 from kohaku.providers.openai_responses import (
     build_responses_state,
-    responses_state_items,
 )
 from kohaku.providers.registry import find_by_name
 
@@ -180,48 +179,6 @@ async def test_codex_request_non_200_populates_http_metadata(monkeypatch) -> Non
     assert error.error_type == "rate_limit_exceeded"
     assert error.error_code == "rate_limit_exceeded"
     assert error.should_retry is True
-
-
-@pytest.mark.asyncio
-async def test_codex_request_marks_rejected_compaction_without_retaining_raw_body(
-    monkeypatch,
-) -> None:
-    original_client = httpx.AsyncClient
-    secret = "PRIVATE PROMPT MUST NOT BE RETAINED"
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            400,
-            json={
-                "error": {
-                    "message": f"Unknown input type compaction_trigger; {secret}",
-                },
-            },
-            request=request,
-        )
-
-    def fake_client(
-        *,
-        timeout: int,
-        verify: bool,
-        **_kwargs: object,
-    ) -> httpx.AsyncClient:
-        return original_client(transport=httpx.MockTransport(handler), timeout=timeout)
-
-    monkeypatch.setattr("kohaku.providers.openai_codex_provider.httpx.AsyncClient", fake_client)
-
-    with pytest.raises(_CodexHTTPError) as caught:
-        await _request_codex(
-            "https://codex.example/responses",
-            {},
-            {"input": [{"type": "compaction_trigger"}]},
-            verify=True,
-        )
-
-    error = caught.value
-    assert error.compaction_unsupported is True
-    assert secret not in str(error)
-    assert not hasattr(error, "body")
 
 
 _TERMINAL_SSE_EVENT = (
@@ -787,191 +744,125 @@ async def test_codex_replayed_tool_turn_omits_server_item_ids(monkeypatch) -> No
 
 
 @pytest.mark.asyncio
-async def test_codex_compacts_state_at_ninety_percent_before_next_request(
-    monkeypatch,
-) -> None:
-    _mock_codex_token(monkeypatch)
+async def test_codex_never_receives_conversation_state_from_the_controller() -> None:
+    """Why native compaction cannot run: no path hands Codex a continuation state."""
+    from kohaku.providers.conversation_state import (
+        ConversationRequestBinding,
+        ProviderConversationStateController,
+    )
+
     provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    state_provider = provider._responses_state_provider()
+    assert provider.supports_bound_conversation_state() is False
+    assert provider.conversation_state_transport_receipt() is None
+    assert provider.supports_native_compaction() is False
+
     state = build_responses_state(
-        provider=state_provider,
-        model="gpt-5.6-sol",
-        input_items=[{"type": "message", "role": "user", "content": "old question"}],
-        output_items=[
-            {"type": "reasoning", "encrypted_content": "old opaque reasoning"},
-            {
-                "type": "message",
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": "old answer"}],
-            },
-        ],
-        usage=provider_base.LLMUsage.reported(input_tokens=90, output_tokens=5),
-    )
-    bodies: list[dict[str, Any]] = []
-
-    async def fake_request(
-        url,
-        headers,
-        body,
-        verify,
-        proxy=None,
-        on_content_delta=None,
-        on_thinking_delta=None,
-        on_tool_call_delta=None,
-    ):
-        _ = (
-            url,
-            headers,
-            verify,
-            proxy,
-            on_content_delta,
-            on_thinking_delta,
-            on_tool_call_delta,
-        )
-        bodies.append(body)
-        if body["input"][-1].get("type") == "compaction_trigger":
-            compact_item = {
-                "type": "compaction",
-                "encrypted_content": "compacted opaque state",
-            }
-            return provider_base.LLMResponse(
-                content=None,
-                provider_state=build_responses_state(
-                    provider=state_provider,
-                    model="gpt-5.6-sol",
-                    input_items=body["input"],
-                    output_items=[compact_item],
-                    usage=provider_base.LLMUsage.reported(
-                        input_tokens=95,
-                        output_tokens=2,
-                    ),
-                ),
-            )
-        return provider_base.LLMResponse(content="done")
-
-    monkeypatch.setattr(
-        "kohaku.providers.openai_codex_provider._request_codex",
-        fake_request,
-    )
-
-    response = await provider.chat_with_retry(
-        [
-            {"role": "system", "content": "system"},
-            {"role": "user", "content": "new question"},
-        ],
-        max_tokens=5,
-        provider_context=provider_base.ProviderCallContext(
-            conversation_state=state.with_pending_messages([
-                {"role": "user", "content": "new question"},
-            ]),
-            context_window_tokens=100,
-        ),
-    )
-
-    assert response.content == "done"
-    assert response.provider_compaction_applied is True
-    assert response.provider_compaction_state is not None
-    assert response.provider_compaction_scope == "prior_context"
-    assert responses_state_items(response.provider_compaction_state) == [{
-        "type": "compaction",
-        "encrypted_content": "compacted opaque state",
-    }]
-    assert len(bodies) == 2
-    assert bodies[0]["input"][-1] == {"type": "compaction_trigger"}
-    assert not any(
-        item.get("role") == "user"
-        and "new question" in str(item.get("content"))
-        for item in bodies[0]["input"]
-    )
-    assert {
-        "type": "compaction",
-        "encrypted_content": "compacted opaque state",
-    } in bodies[1]["input"]
-    assert bodies[1]["input"].index({
-        "type": "compaction",
-        "encrypted_content": "compacted opaque state",
-    }) < next(
-        index
-        for index, item in enumerate(bodies[1]["input"])
-        if item.get("role") == "user"
-        and "new question" in str(item.get("content"))
-    )
-    assert not any(
-        item.get("type") == "reasoning"
-        for item in bodies[1]["input"]
-    )
-    assert any(
-        item.get("role") == "user"
-        and "new question" in str(item.get("content"))
-        for item in bodies[1]["input"]
-    )
-
-
-@pytest.mark.asyncio
-async def test_codex_disables_unsupported_native_compaction_and_continues(
-    monkeypatch,
-) -> None:
-    _mock_codex_token(monkeypatch)
-    provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    state_provider = provider._responses_state_provider()
-    state = build_responses_state(
-        provider=state_provider,
+        provider=provider._responses_state_provider(),
         model="gpt-5.6-sol",
         input_items=[{"type": "message", "role": "user", "content": "old"}],
         output_items=[{"type": "reasoning", "encrypted_content": "opaque"}],
         usage=provider_base.LLMUsage.reported(input_tokens=90, output_tokens=5),
     )
+    binding = ConversationRequestBinding(
+        session_namespace="s",
+        authority_namespace="a",
+        execution_owner="o",
+        session_generation=1,
+        projection_epoch=1,
+        runtime_prefix="r",
+        policy_prefix="p",
+        tools=[],
+        tool_choice="auto",
+        generation_settings={},
+    )
+    assert binding.is_complete
+    controller = ProviderConversationStateController(
+        provider=provider,
+        model="gpt-5.6-sol",
+        messages=[],
+        state=state,
+        session_id="s",
+    )
+    context = controller.prepare_request(
+        [{"role": "user", "content": "new"}],
+        context_window_tokens=100,
+        binding=binding,
+    )
+    assert context is not None
+    assert context.conversation_state is None
+
+    response = provider_base.LLMResponse(content="done", finish_reason="stop", provider_state=state)
+    assert controller.observe_response(response, [{"role": "user", "content": "new"}]) is None
+
+
+@pytest.mark.asyncio
+async def test_codex_state_near_the_window_sends_one_plain_request(monkeypatch) -> None:
+    _mock_codex_token(monkeypatch)
+    provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
+    state = build_responses_state(
+        provider=provider._responses_state_provider(),
+        model="gpt-5.6-sol",
+        input_items=[{"type": "message", "role": "user", "content": "old question"}],
+        output_items=[{"type": "reasoning", "encrypted_content": "old opaque reasoning"}],
+        usage=provider_base.LLMUsage.reported(input_tokens=90, output_tokens=5),
+    )
     bodies: list[dict[str, Any]] = []
 
-    async def fake_request(
-        url,
-        headers,
-        body,
-        verify,
-        proxy=None,
-        on_content_delta=None,
-        on_thinking_delta=None,
-        on_tool_call_delta=None,
-    ):
-        _ = (
-            url,
-            headers,
-            verify,
-            proxy,
-            on_content_delta,
-            on_thinking_delta,
-            on_tool_call_delta,
-        )
+    async def fake_request(url, headers, body, verify, proxy=None, **_kwargs):
         bodies.append(body)
-        if body["input"][-1].get("type") == "compaction_trigger":
-            raise _CodexHTTPError(
-                "HTTP 400: Codex API request failed",
-                status_code=400,
-                compaction_unsupported=True,
-            )
         return provider_base.LLMResponse(content="done")
 
-    monkeypatch.setattr(
-        "kohaku.providers.openai_codex_provider._request_codex",
-        fake_request,
-    )
-
+    monkeypatch.setattr("kohaku.providers.openai_codex_provider._request_codex", fake_request)
     response = await provider.chat(
-        [{"role": "user", "content": "new"}],
+        [{"role": "user", "content": "new question"}],
         max_tokens=5,
         provider_context=provider_base.ProviderCallContext(
-            conversation_state=state.with_pending_messages([
-                {"role": "user", "content": "new"},
-            ]),
+            conversation_state=state.with_pending_messages(
+                [{"role": "user", "content": "new question"}]
+            ),
             context_window_tokens=100,
         ),
     )
 
     assert response.content == "done"
-    assert len(bodies) == 2
-    assert bodies[0]["input"][-1] == {"type": "compaction_trigger"}
-    assert bodies[1]["input"][-1] != {"type": "compaction_trigger"}
-    assert provider.supports_native_compaction() is False
+    assert len(bodies) == 1
+    assert all(item.get("type") != "compaction_trigger" for item in bodies[0]["input"])
+    assert response.provider_compaction_applied is False
+    assert response.provider_compaction_applied is False
+
+
+@pytest.mark.asyncio
+async def test_codex_response_carries_no_conversation_state(monkeypatch) -> None:
+    original_client = httpx.AsyncClient
+    completed = (
+        'data: {"type":"response.output_item.done","output_index":0,"item":'
+        '{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}}'
+        "\n\n"
+        'data: {"type":"response.completed","response":{"status":"completed","output":['
+        '{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}'
+        "]}}\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=completed,
+            request=request,
+        )
+
+    def fake_client(*, timeout: int, verify: bool, **_kwargs: object) -> httpx.AsyncClient:
+        return original_client(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("kohaku.providers.openai_codex_provider.httpx.AsyncClient", fake_client)
+    response = await _request_codex(
+        "https://codex.example/responses",
+        {},
+        {"model": "gpt-5.6-sol", "input": []},
+        verify=True,
+    )
+    assert response.finish_reason == "stop"
+    assert response.provider_state is None
 
 
 @pytest.mark.asyncio

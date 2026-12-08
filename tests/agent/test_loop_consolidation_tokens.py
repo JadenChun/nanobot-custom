@@ -102,7 +102,9 @@ async def test_runner_pressure_commits_summary_and_current_delta(tmp_path, admit
     assert reloaded.messages[reloaded.last_archived]["content"] == (
         SUMMARY_CONTINUATION_TEXT
     )
-    assert [message["content"] for message in reloaded.get_history()] == [
+    assert [
+        message["content"] for message in reloaded.get_history(include_runtime_context=False)
+    ] == [
         SUMMARY_CONTINUATION_TEXT,
         "continue the task",
         "done",

@@ -3216,7 +3216,7 @@ class AgentLoop:
             if hint := render_template(
                 "agent/_snippets/format_hint.md", channel=request.channel
             ).strip():
-                blocks.append(RuntimeContextBlock("channel_format", hint))
+                blocks.append(RuntimeContextBlock("channel_format", hint, "persist_compact"))
         blocks.extend(runtime_context_blocks_from_metadata(request.metadata))
         blocks.extend(await resolve_runtime_context(providers, request))
         envelope = PromptCompiler.build_turn_envelope(

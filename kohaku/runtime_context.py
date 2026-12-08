@@ -58,7 +58,9 @@ def routing_runtime_context(
         lines.append(f"Channel: {runtime_metadata_value(channel)}")
     if chat_id:
         lines.append(f"Chat ID: {runtime_metadata_value(chat_id)}")
-    return RuntimeContextBlock("routing", wrap_runtime_context_lines(lines))
+    return RuntimeContextBlock(
+        "routing", wrap_runtime_context_lines(lines), retention="persist_compact",
+    )
 
 
 def normalize_webui_quote(value: Any) -> str | None:

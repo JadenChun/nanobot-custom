@@ -24,7 +24,6 @@ from kohaku.providers.fallback_provider import FallbackProvider
 from kohaku.providers.github_copilot_provider import GitHubCopilotProvider
 from kohaku.providers.openai_codex_provider import OpenAICodexProvider
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
-from kohaku.providers.openai_responses import build_responses_state
 from kohaku.providers.pooled_provider import PooledProvider
 from kohaku.providers.registry import find_by_name
 from kohaku.providers.request_budget import (
@@ -1737,71 +1736,6 @@ async def test_codex_and_xai_hard_limits_block_final_http_generation(monkeypatch
             provider_context=_limits(total=1), messages=[{"role": "user", "content": "large"}], max_tokens=1,
         )
     xai_send.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_codex_native_compaction_and_generation_each_validate_before_dispatch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "kohaku.providers.openai_codex_provider.get_codex_token",
-        lambda **_kwargs: SimpleNamespace(account_id="account", access="token"),
-    )
-    provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    state_provider = provider._responses_state_provider()
-    state = build_responses_state(
-        provider=state_provider,
-        model="gpt-5.6-sol",
-        input_items=[{"type": "message", "role": "user", "content": "old"}],
-        output_items=[{"type": "reasoning", "encrypted_content": "opaque"}],
-        usage=LLMUsage.reported(input_tokens=90, output_tokens=1),
-    )
-    physical_bodies: list[dict[str, object]] = []
-
-    async def request(
-        _url: str,
-        _headers: dict[str, str],
-        body: dict[str, object],
-        **_kwargs: object,
-    ) -> LLMResponse:
-        physical_bodies.append(body)
-        assert body["input"][-1] == {"type": "compaction_trigger"}
-        return LLMResponse(
-            content=None,
-            provider_state=build_responses_state(
-                provider=state_provider,
-                model="gpt-5.6-sol",
-                input_items=body["input"],
-                output_items=[{"type": "compaction", "encrypted_content": "x" * 16_384}],
-                usage=LLMUsage.reported(input_tokens=95, output_tokens=1),
-            ),
-        )
-
-    monkeypatch.setattr("kohaku.providers.openai_codex_provider._request_codex", request)
-    context = ProviderCallContext(
-        conversation_state=state.with_pending_messages([{"role": "user", "content": "new"}]),
-        context_window_tokens=100,
-        request_limits=ProviderRequestLimits(total_tokens=1_000, safety_buffer_tokens=0),
-    )
-    validations: list[list[object]] = []
-    original = provider.validate_finalized_request
-
-    def validate(body: dict[str, object], **kwargs: object) -> object:
-        validations.append(list(body["input"]))
-        return original(body, **kwargs)
-
-    provider.validate_finalized_request = validate  # type: ignore[method-assign]
-    with pytest.raises(FinalizedRequestBudgetExceeded):
-        await provider.chat_with_context(
-            provider_context=context,
-            messages=[{"role": "user", "content": "new"}],
-            max_tokens=1,
-        )
-
-    assert len(validations) == 2
-    assert validations[0][-1] == {"type": "compaction_trigger"}
-    assert any(item.get("type") == "compaction" for item in validations[1])
-    assert len(physical_bodies) == 1
 
 
 @pytest.mark.asyncio

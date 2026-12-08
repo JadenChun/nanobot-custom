@@ -15,7 +15,6 @@ from kohaku.agent.context_governance import ContextGovernor, SourceCompactionUna
 from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.providers.base import LLMResponse
 from kohaku.session.execution_owner import acquire_execution
-from kohaku.session.source import SourceValidationError
 from kohaku.session.source_projection import RuntimeNode, source_nodes
 from kohaku.session.source_request import SourceRequestLedger, SourceTranscript
 from kohaku.session.turn_writer import SourceTurnWriter
@@ -215,4 +214,6 @@ async def test_foreground_loop_compacts_before_main_call_without_background_arch
     saved = loop.sessions.get_or_create("cli:test")
     assert saved.messages[:len(before.messages)] == before.messages
     assert saved.metadata["_last_summary"]["text"] == "Retained objective and evidence."
-    assert [row["content"] for row in saved.get_history()][-2:] == ["new correction", "done"]
+    assert [
+        row["content"] for row in saved.get_history(include_runtime_context=False)
+    ][-2:] == ["new correction", "done"]
