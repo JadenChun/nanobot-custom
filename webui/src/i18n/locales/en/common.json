@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} shells running",
         "summaryRunning": "{{count}} running",
         "summaryFailed": "{{count}} failed",
-        "summaryCompleted": "{{count}} completed"
+        "summaryCompleted": "{{count}} completed",
+        "backToList": "All processes",
+        "notFound": "This process is no longer available.",
+        "terminalFallback": "Process",
+        "exitCode": "Exit code {{code}}",
+        "copyOutput": "Copy output",
+        "outputCopied": "Copied",
+        "jumpToLatest": "Jump to latest",
+        "openOutput": "Open output for {{name}}"
       },
       "subagents": "Subagents",
       "subagentsCount": "Subagents ({{count}})",

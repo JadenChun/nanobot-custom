@@ -1047,9 +1047,10 @@ export async function fetchSessionProcessOutput(
   key: string,
   processId: string,
   signal?: AbortSignal,
+  maxChars = 16_000,
 ): Promise<SessionProcessOutput> {
   const payload = await request<unknown>(
-    `/api/sessions/${encodeURIComponent(key)}/processes/${encodeURIComponent(processId)}/output?max_chars=16000`,
+    `/api/sessions/${encodeURIComponent(key)}/processes/${encodeURIComponent(processId)}/output?max_chars=${Math.max(1, Math.floor(maxChars))}`,
     token,
     { cache: "no-store", signal },
     API_READ_TIMEOUT_MS,

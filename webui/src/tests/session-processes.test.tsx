@@ -9,7 +9,7 @@ import { ClientProvider } from "@/providers/ClientProvider";
 const chatId = "chat/42";
 const sessionKey = `websocket:${chatId}`;
 const processPath = "/api/sessions/websocket%3Achat%2F42/processes";
-const outputPath = processPath + "/proc%2F7/output?max_chars=16000";
+const outputPath = processPath + "/proc%2F7/output?max_chars=50000";
 const livePill = /^Processes · (1 shell running|Resuming…)/;
 const now = 1_796_548_000_000;
 const visibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
@@ -272,16 +272,20 @@ describe("session processes", () => {
     expect(dialog.getByRole("button", { name: "Stop" })).toBeEnabled();
     expect(fetch.mock.calls.some(([url]) => url === outputPath)).toBe(false);
 
-    fireEvent.click(dialog.getByRole("button", { name: "Output", expanded: false }));
-    expect(await dialog.findByText(/artifact ready/)).toBeVisible();
+    // A row opens that process's own terminal view; the sheet gets a way back to the list.
+    fireEvent.click(dialog.getByRole("button", { name: "Open output for " + summary }));
+    const terminalSheet = screen.getByRole("dialog", { name: summary });
+    const terminal = within(terminalSheet);
+    expect(await terminal.findByText(/artifact ready/)).toBeVisible();
+    expect(terminal.getByRole("button", { name: "All processes" })).toBeVisible();
     expectAuthenticatedRead(fetch, outputPath);
     output = "refreshed output";
-    fireEvent.click(dialog.getByRole("button", { name: "Refresh output" }));
-    expect(await dialog.findByText(output)).toBeVisible();
+    fireEvent.click(terminal.getByRole("button", { name: "Refresh output" }));
+    expect(await terminal.findByText(output)).toBeVisible();
     expect(fetch.mock.calls.filter(([url]) => url === outputPath)).toHaveLength(2);
 
-    fireEvent.click(dialog.getByRole("button", { name: "Stop" }));
-    expect(dialog.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    fireEvent.click(terminal.getByRole("button", { name: "Stop" }));
+    expect(terminal.getByRole("button", { name: "Stopping…" })).toBeDisabled();
     const request = sockets[0].sent.find(({ action }) => action === "process.terminate");
     expect(request).toEqual({
       type: "webui_request",
@@ -295,8 +299,11 @@ describe("session processes", () => {
       ok: true,
       result: { process: exitedProcess({ summary, state: "terminated", continuation_state: "cancelled" }) },
     }));
-    expect(dialog.getByText("Stopped")).toBeVisible();
-    await waitFor(() => expect(dialog.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+    expect(terminal.getByText("Stopped")).toBeVisible();
+    await waitFor(() => expect(terminal.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
+
+    fireEvent.click(terminal.getByRole("button", { name: "All processes" }));
+    expect(within(await screen.findByRole("dialog", { name: "Session" })).getByText(summary)).toBeVisible();
   });
 
   it("collapses completed processes to a single compact summary row and keeps full history in the inspector", async () => {
@@ -340,11 +347,14 @@ describe("session processes", () => {
     expect(panel.queryByText("Resumes on exit")).not.toBeInTheDocument();
     expect(panel.queryByText("/home/user/very-long-workspace-path")).not.toBeInTheDocument();
 
-    const [, secondRow] = panel.getAllByRole("listitem");
-    fireEvent.click(within(secondRow).getByRole("button", { name: "Output", expanded: false }));
-    expect(await panel.findByText(/benchmark complete/)).toBeVisible();
-    expect(panel.getByText("/home/user/very-long-workspace-path")).toBeVisible();
-    expect(panel.getByText("$ npm run build")).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
+    fireEvent.click(panel.getByRole("button", { name: "Open output for Monitor benchmark" }));
+    const terminal = within(screen.getByRole("tabpanel", { name: "Monitor benchmark" }));
+    expect(await terminal.findByText(/benchmark complete/)).toBeVisible();
+    expect(terminal.getByText("/home/user/very-long-workspace-path")).toBeVisible();
+    expect(terminal.getByText("$ npm run build")).toBeVisible();
+    expect(terminal.getByTestId("process-terminal-exit-code")).toHaveTextContent("Exit code 0");
+    expect(terminal.getByTestId("process-terminal-duration")).toHaveTextContent("2m");
   });
 
   it("shows only active processes in the summary card, prioritizes them first, and auto-expands output when clicked", async () => {
@@ -378,22 +388,22 @@ describe("session processes", () => {
 
     fireEvent.click(card.getByRole("button", { name: /Long running server/ }));
     const panel = within(screen.getByRole("tabpanel", { name: "Long running server" }));
-    const rows = panel.getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("Long running server");
-    expect(rows[1]).toHaveTextContent("Older finished job");
     expect(await panel.findByText(/server listening on :8765/)).toBeVisible();
     expect(panel.getByText("$ bun run dev --port 8765")).toBeVisible();
     expect(panel.getByText("/repo/server")).toBeVisible();
 
-    // Collapsing in the inspector and re-clicking the same row in the summary card re-expands it.
-    fireEvent.click(within(rows[0]).getByRole("button", { name: "Output", expanded: true }));
-    expect(panel.queryByText("$ bun run dev --port 8765")).not.toBeInTheDocument();
-    fireEvent.click(card.getByRole("button", { name: /Long running server/ }));
-    expect(await panel.findByText(/server listening on :8765/)).toBeVisible();
-    expect(panel.getByText("$ bun run dev --port 8765")).toBeVisible();
+    // The Processes tab lists the running job first and its rows open the same tab.
+    fireEvent.click(screen.getByRole("button", { name: /Processes \(2\)/ }));
+    const list = within(screen.getByRole("tabpanel", { name: "Processes" }));
+    const rows = list.getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Long running server");
+    expect(rows[1]).toHaveTextContent("Older finished job");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "Open output for Long running server" }));
+    expect(screen.getByRole("tabpanel", { name: "Long running server" })).toBeVisible();
+    expect(screen.getAllByRole("tab", { name: "Long running server" })).toHaveLength(1);
 
-    // When the process exits while expanded, output refreshes automatically.
+    // When the process exits while its terminal is open, the output refreshes automatically.
     outputText = "server listening on :8765\nshutting down cleanly";
     act(() => {
       sockets[0].process(exitedProcess({
@@ -407,5 +417,6 @@ describe("session processes", () => {
       }));
     });
     expect(await panel.findByText(/shutting down cleanly/)).toBeVisible();
+    expect(panel.getByTestId("process-terminal-status")).toHaveTextContent("Exited 0");
   });
 });

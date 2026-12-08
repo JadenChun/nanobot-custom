@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} shell đang chạy",
         "summaryRunning": "{{count}} đang chạy",
         "summaryFailed": "{{count}} thất bại",
-        "summaryCompleted": "{{count}} đã hoàn tất"
+        "summaryCompleted": "{{count}} đã hoàn tất",
+        "backToList": "Tất cả tiến trình",
+        "notFound": "Tiến trình này không còn khả dụng.",
+        "terminalFallback": "Tiến trình",
+        "exitCode": "Mã thoát {{code}}",
+        "copyOutput": "Sao chép đầu ra",
+        "outputCopied": "Đã sao chép",
+        "jumpToLatest": "Đến mới nhất",
+        "openOutput": "Mở đầu ra của {{name}}"
       },
       "subagents": "Tác nhân phụ",
       "subagentsCount": "Tác nhân phụ ({{count}})",

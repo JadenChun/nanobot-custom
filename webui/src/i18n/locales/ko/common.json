@@ -1262,7 +1262,15 @@
         "runningCount_other": "셸 {{count}}개 실행 중",
         "summaryRunning": "{{count}}개 실행 중",
         "summaryFailed": "{{count}}개 실패",
-        "summaryCompleted": "{{count}}개 완료"
+        "summaryCompleted": "{{count}}개 완료",
+        "backToList": "모든 프로세스",
+        "notFound": "이 프로세스는 더 이상 사용할 수 없습니다.",
+        "terminalFallback": "프로세스",
+        "exitCode": "종료 코드 {{code}}",
+        "copyOutput": "출력 복사",
+        "outputCopied": "복사됨",
+        "jumpToLatest": "최신으로 이동",
+        "openOutput": "{{name}} 출력 열기"
       },
       "subagents": "하위 에이전트",
       "subagentsCount": "하위 에이전트 ({{count}})",

@@ -1,15 +1,12 @@
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleDot,
   Loader2,
-  RefreshCcw,
   Square,
   Terminal,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -17,11 +14,10 @@ import { formatWorkDuration, useWorkingNow } from "@/components/thread/working-s
 import { Button } from "@/components/ui/button";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
 import type { useSessionProcesses } from "@/hooks/useSessionProcesses";
-import type { SessionProcess, SessionProcessOutput } from "@/lib/types";
+import type { SessionProcess } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SUMMARY_ACTIVE_LIMIT = 3;
-const LIVE_OUTPUT_POLL_MS = 2_500;
 
 export type SessionProcessControls = Pick<
   ReturnType<typeof useSessionProcesses>,
@@ -32,11 +28,11 @@ export function isProcessResuming(process: SessionProcess): boolean {
   return process.continuation_state === "ready" || process.continuation_state === "dispatching";
 }
 
-function isProcessActive(process: SessionProcess): boolean {
+export function isProcessActive(process: SessionProcess): boolean {
   return process.state === "running" || isProcessResuming(process);
 }
 
-function isProcessFailed(process: SessionProcess): boolean {
+export function isProcessFailed(process: SessionProcess): boolean {
   return !isProcessActive(process)
     && ((process.state === "exited" && process.exit_code !== 0) || process.state === "timed_out");
 }
@@ -81,7 +77,7 @@ function summarizeProcesses(processes: readonly SessionProcess[]) {
   };
 }
 
-function processStatusLabel(process: SessionProcess, t: TFunction): string {
+export function processStatusLabel(process: SessionProcess, t: TFunction): string {
   if (isProcessResuming(process)) return t("thread.sessionInfo.process.resuming");
   return {
     running: t("thread.sessionInfo.process.running"),
@@ -96,7 +92,7 @@ function processStatusLabel(process: SessionProcess, t: TFunction): string {
   }[process.state];
 }
 
-function ProcessStatusIcon({ process }: { process: SessionProcess }) {
+export function ProcessStatusIcon({ process }: { process: SessionProcess }) {
   if (isProcessActive(process)) {
     return <Loader2 className="size-3.5 shrink-0 motion-safe:animate-spin text-foreground/75" aria-hidden />;
   }
@@ -227,15 +223,12 @@ export function SessionProcessList({
   summary = false,
   onOpenAll,
   onOpenProcess,
-  initialExpandedProcessId = null,
-  initialExpandedProcessNonce = 0,
 }: {
   controls: SessionProcessControls;
   summary?: boolean;
   onOpenAll?: () => void;
+  /** Opens the process's own terminal tab. */
   onOpenProcess?: (processId: string) => void;
-  initialExpandedProcessId?: string | null;
-  initialExpandedProcessNonce?: number;
 }) {
   const { t } = useTranslation("common");
   const visible = usePageVisibility();
@@ -301,11 +294,7 @@ export function SessionProcessList({
               process={process}
               controls={controls}
               now={now}
-              selectionKey={
-                initialExpandedProcessId === process.process_id
-                  ? Math.max(1, initialExpandedProcessNonce)
-                  : 0
-              }
+              onOpen={onOpenProcess ? () => onOpenProcess(process.process_id) : undefined}
             />
           ))}
         </ul>
@@ -399,21 +388,14 @@ function ProcessRow({
   process,
   controls,
   now,
-  selectionKey = 0,
+  onOpen,
 }: {
   process: SessionProcess;
   controls: SessionProcessControls;
   now: number;
-  selectionKey?: number;
+  onOpen?: () => void;
 }) {
   const { t } = useTranslation("common");
-  const outputId = useId();
-  const [expanded, setExpanded] = useState(selectionKey > 0);
-  const [prevSelectionKey, setPrevSelectionKey] = useState(selectionKey);
-  if (selectionKey !== prevSelectionKey) {
-    setPrevSelectionKey(selectionKey);
-    if (selectionKey > 0) setExpanded(true);
-  }
   const running = process.state === "running";
   const active = isProcessActive(process);
   const failed = isProcessFailed(process);
@@ -421,177 +403,81 @@ function ProcessRow({
   const stopStatus = controls.stopStatus?.get(process.process_id);
   const status = processStatusLabel(process, t);
   const elapsed = end !== null ? formatWorkDuration(end - process.started_at_ms) : null;
-  const showOutput = running || process.has_output || expanded;
+  const title = process.summary?.trim() || process.command;
 
-  return (
-    <li className="min-w-0 py-2 first:pt-0.5 last:pb-0.5">
+  const content = (
+    <>
       <div className="flex min-w-0 items-center gap-1.5">
         <ProcessStatusIcon process={process} />
-        <div
+        <span
           className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-snug text-foreground"
           title={process.command}
           dir="auto"
         >
-          {process.summary?.trim() || process.command}
-        </div>
+          {title}
+        </span>
+        {onOpen ? <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden /> : null}
       </div>
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pl-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-muted-foreground">
-          <span
-            className={cn(
-              failed
-                ? "font-medium text-destructive/90"
-                : active
-                  ? "font-medium text-foreground/85"
-                  : undefined,
-            )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-5 text-[11.5px] text-muted-foreground">
+        <span
+          className={cn(
+            failed
+              ? "font-medium text-destructive/90"
+              : active
+                ? "font-medium text-foreground/85"
+                : undefined,
+          )}
+        >
+          {status}
+        </span>
+        {elapsed ? (
+          <>
+            <span aria-hidden className="text-muted-foreground/45">·</span>
+            <span className="tabular-nums">{elapsed}</span>
+          </>
+        ) : null}
+        {running && process.notify_on_exit ? (
+          <>
+            <span aria-hidden className="text-muted-foreground/45">·</span>
+            <span>{t("thread.sessionInfo.process.resumesOnExit")}</span>
+          </>
+        ) : null}
+      </div>
+    </>
+  );
+
+  return (
+    <li className="min-w-0 py-0.5">
+      <div className="flex min-w-0 items-start gap-1 rounded-lg transition-colors hover:bg-muted/50">
+        {onOpen ? (
+          <button
+            type="button"
+            aria-label={t("thread.sessionInfo.process.openOutput", { name: title })}
+            onClick={onOpen}
+            className="flex min-w-0 flex-1 flex-col gap-1 rounded-lg px-1.5 py-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
-            {status}
-          </span>
-          {elapsed ? (
-            <>
-              <span aria-hidden className="text-muted-foreground/45">·</span>
-              <span className="tabular-nums">{elapsed}</span>
-            </>
-          ) : null}
-          {running && process.notify_on_exit ? (
-            <>
-              <span aria-hidden className="text-muted-foreground/45">·</span>
-              <span>{t("thread.sessionInfo.process.resumesOnExit")}</span>
-            </>
-          ) : null}
-        </div>
-        {showOutput || running ? (
-          <div className="flex shrink-0 items-center gap-1">
-            {showOutput ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-expanded={expanded}
-                aria-controls={expanded ? outputId : undefined}
-                onClick={() => setExpanded(!expanded)}
-                className="h-6 gap-1 px-1.5 text-[11.5px] text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:px-2"
-              >
-                <ChevronDown className={cn("size-3 transition-transform", expanded && "rotate-180")} aria-hidden />
-                {t("thread.sessionInfo.process.output")}
-              </Button>
-            ) : null}
-            {running ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={!controls.canStop || stopStatus === "pending"}
-                onClick={() => void controls.stop(process.process_id)}
-                className="h-6 px-1.5 text-[11.5px] text-destructive hover:text-destructive [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:px-2"
-              >
-                {t(stopStatus === "pending" ? "thread.sessionInfo.process.stopping" : "thread.sessionInfo.process.stop")}
-              </Button>
-            ) : null}
-          </div>
+            {content}
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-col gap-1 px-1.5 py-1.5">{content}</div>
+        )}
+        {running ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!controls.canStop || stopStatus === "pending"}
+            onClick={() => void controls.stop(process.process_id)}
+            className="mr-0.5 mt-0.5 h-6 shrink-0 px-1.5 text-[11.5px] text-destructive hover:text-destructive [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:px-2"
+          >
+            {t(stopStatus === "pending" ? "thread.sessionInfo.process.stopping" : "thread.sessionInfo.process.stop")}
+          </Button>
         ) : null}
       </div>
       {running && stopStatus === "failed" ? (
-        <p role="alert" className="mt-1 pl-5 text-xs text-destructive">{t("thread.sessionInfo.process.stopFailed")}</p>
-      ) : null}
-      {expanded ? (
-        <ProcessOutputTail
-          id={outputId}
-          processId={process.process_id}
-          command={process.command}
-          cwd={process.cwd}
-          state={process.state}
-          readOutput={controls.readOutput}
-        />
+        <p role="alert" className="px-1.5 pb-1 pl-6 text-xs text-destructive">{t("thread.sessionInfo.process.stopFailed")}</p>
       ) : null}
     </li>
   );
 }
 
-function ProcessOutputTail({
-  id,
-  processId,
-  command,
-  cwd,
-  state,
-  readOutput,
-}: {
-  id: string;
-  processId: string;
-  command: string;
-  cwd: string;
-  state: SessionProcess["state"];
-  readOutput: SessionProcessControls["readOutput"];
-}) {
-  const { t } = useTranslation("common");
-  const visible = usePageVisibility();
-  const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState<{ revision: number; output: SessionProcessOutput | null }>();
-  const pending = result?.revision !== revision;
-  const hasLoadedOutput = result?.output !== undefined && result.output !== null;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void readOutput(processId, controller.signal).then(
-      (output) => {
-        if (!controller.signal.aborted) setResult({ revision, output });
-      },
-      () => {
-        if (!controller.signal.aborted) {
-          setResult((current) => ({ revision, output: current?.output ?? null }));
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [processId, readOutput, revision, state]);
-
-  useEffect(() => {
-    if (state !== "running" || !visible) return;
-    const timer = window.setInterval(() => {
-      setRevision((current) => current + 1);
-    }, LIVE_OUTPUT_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [state, visible]);
-
-  return (
-    <div id={id} className="mt-2 min-w-0 space-y-1.5 rounded-lg border border-border/45 bg-muted/40 p-2">
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={cwd} dir="auto">
-          {cwd}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-          disabled={pending}
-          onClick={() => setRevision((current) => current + 1)}
-        >
-          <RefreshCcw className={cn("size-3", pending && "motion-safe:animate-spin")} aria-hidden />
-          {t("thread.sessionInfo.process.refreshOutput")}
-        </Button>
-      </div>
-      <div
-        dir="ltr"
-        title={command}
-        className="truncate rounded bg-background/55 px-1.5 py-1 font-mono text-[11px] text-muted-foreground"
-      >
-        $ {command}
-      </div>
-      {pending && !hasLoadedOutput ? (
-        <p role="status" className="text-xs text-muted-foreground">{t("thread.sessionInfo.process.loadingOutput")}</p>
-      ) : !pending && !hasLoadedOutput ? (
-        <p role="status" className="text-xs text-destructive">{t("thread.sessionInfo.process.outputFailed")}</p>
-      ) : null}
-      {result?.output?.truncated ? (
-        <p className="text-[11px] text-muted-foreground">{t("thread.sessionInfo.process.outputTruncated")}</p>
-      ) : null}
-      {result?.output ? (
-        <pre dir="ltr" className="max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px] leading-relaxed">
-          {result.output.output || t("thread.sessionInfo.process.outputEmpty")}
-        </pre>
-      ) : null}
-    </div>
-  );
-}

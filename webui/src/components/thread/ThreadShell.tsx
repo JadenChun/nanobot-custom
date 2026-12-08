@@ -57,6 +57,7 @@ import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
+import { ProcessTerminalPanel } from "@/components/thread/process/ProcessTerminalPanel";
 import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab } from "@/components/thread/ThreadInspector";
 import { StreamErrorNotice } from "@/components/thread/StreamErrorNotice";
@@ -4512,12 +4513,39 @@ export function ThreadShell({
           </InspectorTabFrame>
         ),
       });
+    } else if (key.startsWith("process:")) {
+      const processId = key.slice("process:".length);
+      const process = processControls?.processes.find((item) => item.process_id === processId);
+      const processLabel = process
+        ? (process.summary?.trim() || process.command)
+        : t("thread.sessionInfo.process.terminalFallback");
+      inspectorTabs.push({
+        key,
+        icon: Terminal,
+        label: processLabel,
+        closeLabel: t("thread.sessionInfo.closeActivity"),
+        content: (
+          <InspectorTabFrame
+            title={processLabel}
+            closeLabel={t("thread.sessionInfo.closeActivity")}
+            modal={!inspectorDocked}
+            visible={inspectorVisible && isSelected}
+            onClose={() => closeInspectorTab(key)}
+          >
+            {processControls ? (
+              <ProcessTerminalPanel
+                processId={processId}
+                process={process}
+                controls={processControls}
+                active={inspectorVisible && isSelected}
+                onBack={inspectorDocked ? undefined : () => handleOpenSessionActivity("processes")}
+              />
+            ) : null}
+          </InspectorTabFrame>
+        ),
+      });
     } else {
-      const processId = key.startsWith("process:") ? key.slice("process:".length) : null;
-      const view: SessionActivityView = processId !== null ? "processes" : key as SessionActivityView;
-      const process = processId !== null
-        ? processControls?.processes.find((item) => item.process_id === processId)
-        : undefined;
+      const view: SessionActivityView = key as SessionActivityView;
       const viewLabels: Record<SessionActivityView, string> = {
         changes: t("thread.sessionInfo.changes"),
         processes: t("thread.sessionInfo.processes"),
@@ -4532,10 +4560,8 @@ export function ThreadShell({
       };
       inspectorTabs.push({
         key,
-        icon: processId !== null ? Terminal : icons[view] ?? ListTodo,
-        label: process
-          ? (process.summary?.trim() || process.command)
-          : viewLabels[view],
+        icon: icons[view] ?? ListTodo,
+        label: viewLabels[view],
         closeLabel: t("thread.sessionInfo.closeActivity"),
         content: (
           <SessionActivityPanel
@@ -4545,12 +4571,11 @@ export function ThreadShell({
             historyPartial={summaryHistoryPartial}
             subagents={sessionSubagents}
             processes={processControls}
-            selectedProcessId={processId}
-            selectedProcessNonce={entry.openNonce}
             modal={!inspectorDocked}
             showViewSwitcher={false}
             visible={inspectorVisible && isSelected}
             onViewChange={handleOpenSessionActivity}
+            onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
             onOpenFile={handleOpenFilePreview}
             onClose={() => closeInspectorTab(key)}
           />

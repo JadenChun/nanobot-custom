@@ -125,6 +125,9 @@ function applySgrParams(state: AnsiState, params: number[]): void {
   for (let index = 0; index < params.length; index += 1) {
     const code = params[index];
     if (code === 0) {
+      // Object.assign cannot remove keys, so clear the colours explicitly.
+      delete state.color;
+      delete state.backgroundColor;
       Object.assign(state, initialState());
     } else if (code === 1) {
       state.bold = true;
@@ -208,3 +211,42 @@ export function parseAnsiSegments(value: string): AnsiSegment[] {
 
   return segments.filter((segment) => segment.text.length > 0);
 }
+
+const SGR_PATTERN = new RegExp(ESC + "\\[[0-9;:]*m", "g");
+
+// OSC (window titles, hyperlinks), charset selection and other two-byte escapes.
+// CSI (ESC [) is left for `parseAnsiSegments`, which already strips non-colour sequences.
+const NON_CSI_ESCAPES = new RegExp(
+  [
+    ESC + "\\][^\\u0007" + ESC + "]*(?:\\u0007|" + ESC + "\\\\)?",
+    ESC + "[()*+][0-9A-Za-z]",
+    ESC + "[@-Z\\\\^_]",
+  ].join("|"),
+  "g",
+);
+
+/**
+ * Prepare raw process output for `parseAnsiSegments`: a bare carriage return rewinds
+ * to the start of its line (so a redrawn progress bar keeps its last frame, and
+ * CRLF is a plain newline), and escape sequences that are not colours or CSI
+ * controls are removed so they never show up as stray characters.
+ */
+export function normalizeTerminalOutput(value: string): string {
+  let text = value;
+  if (text.includes("\r")) {
+    text = text
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((line) => {
+        const last = line.lastIndexOf("\r");
+        if (last === -1) return line;
+        // The overwritten text goes, but its colour changes still apply to what follows.
+        const carried = (line.slice(0, last).match(SGR_PATTERN) ?? []).join("");
+        return carried + line.slice(last + 1);
+      })
+      .join("\n");
+  }
+  if (!text.includes(ESC)) return text;
+  return text.replace(NON_CSI_ESCAPES, "").replace(new RegExp(ESC + "(?!\\[)", "g"), "");
+}
+

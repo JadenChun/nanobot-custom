@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} shells en cours",
         "summaryRunning": "{{count}} en cours",
         "summaryFailed": "{{count}} en échec",
-        "summaryCompleted": "{{count}} terminés"
+        "summaryCompleted": "{{count}} terminés",
+        "backToList": "Tous les processus",
+        "notFound": "Ce processus n’est plus disponible.",
+        "terminalFallback": "Processus",
+        "exitCode": "Code de sortie {{code}}",
+        "copyOutput": "Copier la sortie",
+        "outputCopied": "Copié",
+        "jumpToLatest": "Aller à la fin",
+        "openOutput": "Ouvrir la sortie de {{name}}"
       },
       "subagents": "Sous-agents",
       "subagentsCount": "Sous-agents ({{count}})",

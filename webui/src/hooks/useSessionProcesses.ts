@@ -88,9 +88,9 @@ export function useSessionProcesses(chatId: string | null, sessionKey: string | 
     return () => window.removeEventListener("focus", onFocus);
   }, [chatId, reconcile, sessionKey, visible]);
 
-  const readOutput = useCallback((id: string, signal: AbortSignal) => {
+  const readOutput = useCallback((id: string, signal: AbortSignal, maxChars?: number) => {
     if (!sessionKey) return Promise.reject(new Error("Missing process session"));
-    return fetchSessionProcessOutput(getToken(), sessionKey, id, signal);
+    return fetchSessionProcessOutput(getToken(), sessionKey, id, signal, maxChars);
   }, [getToken, sessionKey]);
 
   const stop = useCallback(async (id: string) => {

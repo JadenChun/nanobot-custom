@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} shell berjalan",
         "summaryRunning": "{{count}} berjalan",
         "summaryFailed": "{{count}} gagal",
-        "summaryCompleted": "{{count}} selesai"
+        "summaryCompleted": "{{count}} selesai",
+        "backToList": "Semua proses",
+        "notFound": "Proses ini tidak lagi tersedia.",
+        "terminalFallback": "Proses",
+        "exitCode": "Kode keluar {{code}}",
+        "copyOutput": "Salin keluaran",
+        "outputCopied": "Tersalin",
+        "jumpToLatest": "Ke terbaru",
+        "openOutput": "Buka keluaran {{name}}"
       },
       "subagents": "Subagen",
       "subagentsCount": "Subagen ({{count}})",

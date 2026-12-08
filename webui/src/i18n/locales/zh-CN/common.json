@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} 个 Shell 正在运行",
         "summaryRunning": "{{count}} 个运行中",
         "summaryFailed": "{{count}} 个失败",
-        "summaryCompleted": "{{count}} 个已完成"
+        "summaryCompleted": "{{count}} 个已完成",
+        "backToList": "所有进程",
+        "notFound": "此进程已不可用。",
+        "terminalFallback": "进程",
+        "exitCode": "退出码 {{code}}",
+        "copyOutput": "复制输出",
+        "outputCopied": "已复制",
+        "jumpToLatest": "跳到最新",
+        "openOutput": "打开 {{name}} 的输出"
       },
       "subagents": "子代理",
       "subagentsCount": "子代理（{{count}}）",

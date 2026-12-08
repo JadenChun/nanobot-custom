@@ -340,12 +340,11 @@ export function SessionActivityPanel({
   historyPartial,
   subagents,
   processes,
-  selectedProcessId = null,
-  selectedProcessNonce = 0,
   visible,
   modal,
   showViewSwitcher = true,
   onViewChange,
+  onOpenProcess,
   onOpenFile,
   onClose,
 }: {
@@ -355,13 +354,13 @@ export function SessionActivityPanel({
   historyPartial: boolean;
   subagents: SessionSubagents;
   processes?: SessionProcessControls;
-  selectedProcessId?: string | null;
-  selectedProcessNonce?: number;
   visible: boolean;
   modal: boolean;
   /** Hidden when the side panel gives each view its own tab. */
   showViewSwitcher?: boolean;
   onViewChange: (view: SessionActivityView) => void;
+  /** Opens one process's terminal tab. */
+  onOpenProcess?: (processId: string) => void;
   onOpenFile: (path: string) => void;
   onClose: () => void;
 }) {
@@ -425,11 +424,7 @@ export function SessionActivityPanel({
         ) : view === "subagents" && hasSubagents ? (
           <SubagentList {...subagents} />
         ) : view === "processes" && processes && visible ? (
-          <SessionProcessList
-            controls={processes}
-            initialExpandedProcessId={selectedProcessId}
-            initialExpandedProcessNonce={selectedProcessNonce}
-          />
+          <SessionProcessList controls={processes} onOpenProcess={onOpenProcess} />
         ) : (
           <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
         )}

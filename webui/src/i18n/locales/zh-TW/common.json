@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} 個 Shell 正在執行",
         "summaryRunning": "{{count}} 個執行中",
         "summaryFailed": "{{count}} 個失敗",
-        "summaryCompleted": "{{count}} 個已完成"
+        "summaryCompleted": "{{count}} 個已完成",
+        "backToList": "所有程序",
+        "notFound": "此程序已無法使用。",
+        "terminalFallback": "程序",
+        "exitCode": "結束碼 {{code}}",
+        "copyOutput": "複製輸出",
+        "outputCopied": "已複製",
+        "jumpToLatest": "跳到最新",
+        "openOutput": "開啟 {{name}} 的輸出"
       },
       "subagents": "子代理",
       "subagentsCount": "子代理（{{count}}）",

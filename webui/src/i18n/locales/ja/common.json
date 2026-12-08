@@ -1262,7 +1262,15 @@
         "runningCount_other": "{{count}} 件のシェルが実行中",
         "summaryRunning": "実行中 {{count}} 件",
         "summaryFailed": "失敗 {{count}} 件",
-        "summaryCompleted": "完了 {{count}} 件"
+        "summaryCompleted": "完了 {{count}} 件",
+        "backToList": "すべてのプロセス",
+        "notFound": "このプロセスは利用できなくなりました。",
+        "terminalFallback": "プロセス",
+        "exitCode": "終了コード {{code}}",
+        "copyOutput": "出力をコピー",
+        "outputCopied": "コピーしました",
+        "jumpToLatest": "最新へ移動",
+        "openOutput": "{{name}} の出力を開く"
       },
       "subagents": "サブエージェント",
       "subagentsCount": "サブエージェント（{{count}}）",
