@@ -1750,7 +1750,13 @@
     "failed": "無法預覽這個檔案。",
     "routeMissing": "檔案預覽需要最新版本的閘道。請重新啟動 Kohaku 閘道後再試一次。",
     "resize": "調整檔案預覽寬度",
-    "truncated": "檔案較大，因此預覽內容已截斷。"
+    "truncated": "檔案較大，因此預覽內容已截斷。",
+    "zoomToolbar": "圖片縮放",
+    "zoomIn": "放大",
+    "zoomOut": "縮小",
+    "zoomFit": "符合視窗",
+    "zoomActual": "實際大小 (100%)",
+    "zoomLevel": "縮放比例 {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "程式碼",

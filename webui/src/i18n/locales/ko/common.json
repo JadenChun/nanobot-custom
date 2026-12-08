@@ -1750,7 +1750,13 @@
     "failed": "이 파일을 미리 볼 수 없습니다.",
     "routeMissing": "파일 미리보기에는 최신 gateway가 필요합니다. Kohaku gateway를 다시 시작한 뒤 다시 시도하세요.",
     "resize": "파일 미리보기 크기 조절",
-    "truncated": "파일이 커서 미리보기가 잘렸습니다."
+    "truncated": "파일이 커서 미리보기가 잘렸습니다.",
+    "zoomToolbar": "이미지 확대/축소",
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "zoomFit": "화면에 맞추기",
+    "zoomActual": "실제 크기 (100%)",
+    "zoomLevel": "확대 비율 {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "코드",

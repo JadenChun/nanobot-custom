@@ -1750,7 +1750,13 @@
     "failed": "Tidak dapat mempratinjau file ini.",
     "routeMissing": "Pratinjau file memerlukan gateway terbaru. Mulai ulang kohaku gateway lalu coba lagi.",
     "resize": "Ubah ukuran pratinjau file",
-    "truncated": "Pratinjau dipotong karena file ini besar."
+    "truncated": "Pratinjau dipotong karena file ini besar.",
+    "zoomToolbar": "Zoom gambar",
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "zoomFit": "Sesuaikan dengan tampilan",
+    "zoomActual": "Ukuran asli (100%)",
+    "zoomLevel": "Tingkat zoom {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "kode",

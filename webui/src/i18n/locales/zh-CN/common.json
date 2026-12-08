@@ -1750,7 +1750,13 @@
     "failed": "无法预览这个文件。",
     "routeMissing": "文件预览需要最新的网关。请重启 kohaku gateway 后再试。",
     "resize": "调整文件预览宽度",
-    "truncated": "文件较大，当前只显示前半部分预览。"
+    "truncated": "文件较大，当前只显示前半部分预览。",
+    "zoomToolbar": "图片缩放",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomFit": "适应窗口",
+    "zoomActual": "实际大小 (100%)",
+    "zoomLevel": "缩放比例 {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "代码",

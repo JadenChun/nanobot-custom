@@ -1750,7 +1750,13 @@
     "failed": "Không thể xem trước tệp này.",
     "routeMissing": "Xem trước tệp cần gateway mới nhất. Hãy khởi động lại kohaku gateway rồi thử lại.",
     "resize": "Đổi kích thước bản xem trước tệp",
-    "truncated": "Bản xem trước bị cắt vì tệp này lớn."
+    "truncated": "Bản xem trước bị cắt vì tệp này lớn.",
+    "zoomToolbar": "Thu phóng ảnh",
+    "zoomIn": "Phóng to",
+    "zoomOut": "Thu nhỏ",
+    "zoomFit": "Vừa khung nhìn",
+    "zoomActual": "Kích thước thực (100%)",
+    "zoomLevel": "Mức thu phóng {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "mã",

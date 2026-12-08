@@ -1751,7 +1751,13 @@
     "failed": "Could not preview this file.",
     "routeMissing": "File preview needs the latest gateway. Restart kohaku gateway and try again.",
     "resize": "Resize file preview",
-    "truncated": "Preview is truncated because this file is large."
+    "truncated": "Preview is truncated because this file is large.",
+    "zoomToolbar": "Image zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomFit": "Fit to view",
+    "zoomActual": "Actual size (100%)",
+    "zoomLevel": "Zoom level {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "code",

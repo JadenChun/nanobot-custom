@@ -204,6 +204,7 @@ describe("FilePreviewPanel", () => {
 
     const img = await screen.findByRole("img", { name: "chart.png" });
     expect(img).toHaveAttribute("src", "/api/media/sig/chart");
+    expect(screen.getByTestId("image-viewer-toolbar")).toBeInTheDocument();
     const download = screen.getByTestId("file-preview-download");
     expect(download).toHaveAttribute("href", "/api/media/sig/chart");
     expect(download).toHaveAttribute("download", "chart.png");

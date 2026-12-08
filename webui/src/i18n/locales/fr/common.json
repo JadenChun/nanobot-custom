@@ -1750,7 +1750,13 @@
     "failed": "Impossible de prévisualiser ce fichier.",
     "routeMissing": "L’aperçu du fichier nécessite le dernier gateway. Redémarrez kohaku gateway puis réessayez.",
     "resize": "Redimensionner l’aperçu du fichier",
-    "truncated": "L’aperçu est tronqué car le fichier est volumineux."
+    "truncated": "L’aperçu est tronqué car le fichier est volumineux.",
+    "zoomToolbar": "Zoom de l'image",
+    "zoomIn": "Zoom avant",
+    "zoomOut": "Zoom arrière",
+    "zoomFit": "Ajuster à la vue",
+    "zoomActual": "Taille réelle (100%)",
+    "zoomLevel": "Niveau de zoom {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "code",

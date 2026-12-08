@@ -1750,7 +1750,13 @@
     "failed": "このファイルをプレビューできませんでした。",
     "routeMissing": "ファイルプレビューには最新の gateway が必要です。kohaku gateway を再起動してから再試行してください。",
     "resize": "ファイルプレビューの幅を変更",
-    "truncated": "ファイルが大きいため、プレビューは途中まで表示されています。"
+    "truncated": "ファイルが大きいため、プレビューは途中まで表示されています。",
+    "zoomToolbar": "画像のズーム",
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "zoomFit": "表示に合わせる",
+    "zoomActual": "実寸 (100%)",
+    "zoomLevel": "ズーム率 {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "コード",

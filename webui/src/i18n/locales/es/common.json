@@ -1750,7 +1750,13 @@
     "failed": "No se pudo previsualizar este archivo.",
     "routeMissing": "La vista previa necesita el gateway más reciente. Reinicia kohaku gateway e inténtalo de nuevo.",
     "resize": "Cambiar el tamaño de la vista previa",
-    "truncated": "La vista previa está truncada porque el archivo es grande."
+    "truncated": "La vista previa está truncada porque el archivo es grande.",
+    "zoomToolbar": "Zoom de imagen",
+    "zoomIn": "Acercar",
+    "zoomOut": "Alejar",
+    "zoomFit": "Ajustar a la vista",
+    "zoomActual": "Tamaño real (100%)",
+    "zoomLevel": "Nivel de zoom {{percent}}%"
   },
   "code": {
     "fallbackLanguage": "código",

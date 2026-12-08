@@ -20,6 +20,7 @@ import { MarkdownText } from "@/components/MarkdownText";
 import { splitFilePath } from "@/components/FileReferenceChip";
 import { MobileVideoPlayer } from "@/components/MobileVideoPlayer";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
+import { ZoomableImage } from "@/components/ZoomableImage";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -480,7 +481,8 @@ export function FilePreviewPanel({
       <div
         className={cn(
           "min-h-0 flex-1",
-          state.status === "ready" && state.payload.kind === "pdf"
+          state.status === "ready" &&
+            (state.payload.kind === "pdf" || state.payload.kind === "image")
             ? "overflow-hidden"
             : "overflow-auto",
         )}
@@ -501,16 +503,7 @@ export function FilePreviewPanel({
             </div>
           </div>
         ) : state.payload.kind === "image" && resolvedMediaUrl ? (
-          <div className="flex h-full items-center justify-center bg-muted/20 p-3">
-            <img
-              src={resolvedMediaUrl}
-              alt={fileName}
-              className="max-h-full max-w-full rounded-control object-contain"
-              loading="eager"
-              decoding="async"
-              draggable={false}
-            />
-          </div>
+          <ZoomableImage key={resolvedMediaUrl} src={resolvedMediaUrl} alt={fileName} />
         ) : state.payload.kind === "video" && resolvedMediaUrl ? (
           <div
             className="flex h-full items-center justify-center bg-muted/20 p-3"
