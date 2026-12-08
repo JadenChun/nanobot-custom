@@ -8394,6 +8394,84 @@ describe("ThreadShell", () => {
     }
   });
 
+  it("opens every previewed file as its own tab, refocuses a reopened file, and clears the tabs on a session switch", async () => {
+    await preloadMarkdownText();
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("websocket%3Afile-tabs/webui-thread")) {
+          return Promise.resolve(httpJson(transcriptFromSimpleMessages([
+            { role: "assistant", content: "Open `files/one.txt` or `files/two.txt`" },
+          ])));
+        }
+        if (url.includes("websocket%3Afile-tabs-other/webui-thread")) {
+          return Promise.resolve(httpJson(transcriptFromSimpleMessages([
+            { role: "assistant", content: "Other chat" },
+          ])));
+        }
+        if (url.includes("/file-preview?") && url.includes("probe=1")) {
+          return Promise.resolve(httpJson({ available: true }));
+        }
+        if (url.includes("/file-preview?")) {
+          const name = url.includes("two.txt") ? "two" : "one";
+          return Promise.resolve(httpJson({
+            path: "/project/files/" + name + ".txt",
+            display_path: "files/" + name + ".txt",
+            project_path: "/project",
+            language: "text",
+            content: name + "-marker\n",
+            size: 12,
+            truncated: false,
+          }));
+        }
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+
+    try {
+      const open = (id: string) => wrap(client, (
+        <ThreadShell session={session(id)} title={id} onToggleSidebar={() => {}} />
+      ));
+      const { container, rerender } = render(open("file-tabs"));
+      await waitFor(() => expect(screen.getAllByTestId("inline-file-path")).toHaveLength(2));
+      const [first, second] = screen.getAllByTestId("inline-file-path");
+      await waitFor(() => expect(first).toHaveAttribute("role", "button"));
+      const shell = container.querySelector("section") as HTMLElement;
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: 1_400 });
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+      act(() => {
+        observer!.callback([], observer as unknown as ResizeObserver);
+      });
+
+      fireEvent.click(first);
+      await waitFor(() => expect(screen.getByTestId("file-preview-panel")).toHaveTextContent("one-marker"));
+      fireEvent.click(second);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "two.txt" })).toHaveAttribute("aria-selected", "true"));
+      expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["one.txt", "two.txt"]);
+
+      // Reopening a file that is already open focuses its tab instead of adding one.
+      fireEvent.click(first);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "one.txt" })).toHaveAttribute("aria-selected", "true"));
+      expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+      // Closing the selected tab hands focus to its neighbour.
+      const oneTab = screen.getByRole("tab", { name: "one.txt" });
+      fireEvent.click(within(oneTab.parentElement as HTMLElement).getByRole("button", { name: "Close file preview" }));
+      await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+      expect(screen.getByRole("tab", { name: "two.txt" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: "two.txt" })).toHaveFocus();
+
+      rerender(open("file-tabs-other"));
+      await screen.findByText(replyText("Other chat"));
+      expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
   it("shows the prompt navigator only where the prompt rail is hidden", async () => {
     const resizeObserver = stubThreadResizeObserver();
     const client = makeClient();
@@ -8610,7 +8688,7 @@ describe("ThreadShell", () => {
       const card = await screen.findByTestId("session-summary-card");
       fireEvent.click(within(card).getByRole("button", { name: "View all subagents" }));
       const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
-      expect(panel.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+      expect(panel.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
       if (inline) {
         expect(panel.getByRole("button", { name: "Open history for Check the earlier release" })).toBeVisible();
       }
@@ -8832,7 +8910,7 @@ describe("ThreadShell", () => {
       fireEvent.click(overview.getByRole("button", { name: "Files changed (2)" }));
 
       const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
-      expect(panel.getByRole("tab", { name: "Session" })).toHaveAttribute("aria-selected", "true");
+      expect(panel.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
       const expectFiles = () => {
         expect(panel.getByText("From loaded history only")).toBeVisible();
         expect(panel.getAllByRole("button", { name: /^Open src\// }).map((row) => row.getAttribute("aria-label")))
@@ -8840,10 +8918,8 @@ describe("ThreadShell", () => {
       };
       expectFiles();
       await waitFor(() => expect(screen.queryByRole("region", { name: "Session" })).not.toBeInTheDocument());
-      fireEvent.click(panel.getByRole("button", { name: "Subagents" }));
-      expect(panel.getByRole("button", { name: `Open history for ${task}` })).toBeVisible();
-      fireEvent.click(panel.getByRole("button", { name: "Changes" }));
-      expectFiles();
+      // Each view is its own tab now; the summary menu that switches between
+      // them (WP5) brings back the Subagents round trip that lived here.
 
       fireEvent.click(panel.getByRole("button", { name: "Open src/b.py" }));
       await waitFor(() => expect(panel.getByTestId("file-preview-panel")).toHaveTextContent("second_file = True"));

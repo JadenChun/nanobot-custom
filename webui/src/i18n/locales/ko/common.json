@@ -1603,6 +1603,9 @@
       "jumpTo": "프롬프트로 이동: {{label}}",
       "railAria": "사용자 프롬프트 탐색",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "모든 탭 보기"
     }
   },
   "message": {

@@ -1603,6 +1603,9 @@
       "jumpTo": "プロンプトへ移動: {{label}}",
       "railAria": "ユーザープロンプトのナビゲーション",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "すべてのタブを表示"
     }
   },
   "message": {

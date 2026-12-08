@@ -247,10 +247,9 @@ describe("session processes", () => {
     expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(pillEl);
-    const tab = screen.getByRole("tab", { name: "Session" });
+    const tab = screen.getByRole("tab", { name: "Processes" });
     expect(tab).toHaveAttribute("aria-selected", "true");
-    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
-    expect(panel.getByRole("button", { name: "Processes", pressed: true })).toBeVisible();
+    const panel = within(screen.getByRole("tabpanel", { name: "Processes" }));
     expect(panel.getByText("Build package")).toBeVisible();
     expect(panel.queryByText("npm run build")).not.toBeInTheDocument();
     vi.setSystemTime(now + 3_000);
@@ -333,7 +332,7 @@ describe("session processes", () => {
     expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
 
     fireEvent.click(header);
-    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
+    const panel = within(screen.getByRole("tabpanel", { name: "Processes" }));
     expect(panel.getByText("1 failed · 1 completed")).toBeVisible();
     expect(panel.getByText("Monitor benchmark")).toBeVisible();
     expect(panel.getByText("Apply template")).toBeVisible();
@@ -378,7 +377,7 @@ describe("session processes", () => {
     expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
 
     fireEvent.click(card.getByRole("button", { name: /Long running server/ }));
-    const panel = within(screen.getByRole("tabpanel", { name: "Session" }));
+    const panel = within(screen.getByRole("tabpanel", { name: "Long running server" }));
     const rows = panel.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Long running server");

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FileText, Images, ListTodo, PanelRight, X } from "lucide-react";
+import { Bot, FilePen, FileText, Images, Layers, ListTodo, PanelRight, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -55,7 +55,8 @@ import type {
 } from "@/components/thread/ComposerUsagePopover";
 import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
-import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab, type InspectorTabId } from "@/components/thread/ThreadInspector";
+import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
+import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab } from "@/components/thread/ThreadInspector";
 import { StreamErrorNotice } from "@/components/thread/StreamErrorNotice";
 import {
   ThreadViewport,
@@ -1225,21 +1226,17 @@ export function ThreadShell({
     useState<SessionSummaryPreference>(readSessionSummaryPreference);
   // The card and the right panel both use the deferred delegated inventory.
   const [sessionSummaryShown, setSessionSummaryShown] = useState(false);
-  const [sessionActivityInspector, setSessionActivityInspector] = useState<{
-    parentKey: string;
-    view: SessionActivityView;
-    processId?: string;
-    selectionNonce?: number;
-  } | null>(null);
-  const activityInspectorView = sessionActivityInspector?.parentKey === activityParentKey
-    ? sessionActivityInspector.view
-    : null;
-  const activityInspectorProcessId = sessionActivityInspector?.parentKey === activityParentKey
-    ? sessionActivityInspector.processId ?? null
-    : null;
-  const activityInspectorProcessNonce = sessionActivityInspector?.parentKey === activityParentKey
-    ? sessionActivityInspector.selectionNonce ?? 0
-    : 0;
+  // Every opened item (a file, a process, a summary view) is its own side-panel tab.
+  const {
+    tabs: openInspectorEntries,
+    selected: selectedInspectorKey,
+    open: openInspectorTab,
+    close: closeInspectorTab,
+    select: selectInspectorTab,
+  } = useInspectorTabs(activityParentKey);
+  const activityTabOpen = openInspectorEntries.some((entry) => isActivityTabKey(entry.key));
+  const openInspectorEntriesRef = useRef(openInspectorEntries);
+  openInspectorEntriesRef.current = openInspectorEntries;
   const permissionOwnerChatIdRef = useRef(chatId);
   permissionOwnerChatIdRef.current = chatId;
   const currentScopeFocus = workspaceFocusIdentity(workspaceScope);
@@ -1319,7 +1316,7 @@ export function ThreadShell({
     clearPendingReveal,
     goToLatest,
     loadTurnAt,
-  } = useSessionHistory(historyKey, (sessionSummaryShown || activityInspectorView !== null) && composerActive);
+  } = useSessionHistory(historyKey, (sessionSummaryShown || activityTabOpen) && composerActive);
   const viewingHistoricalWindow = historyKey !== null && hasMoreAfter;
   const effectivePromptTotal = Math.max(sessionPromptTotal, sessionTurnTotal);
   const refreshStopState = separateControls ? refreshLiveControls : refreshHistory;
@@ -1571,13 +1568,10 @@ export function ThreadShell({
   const [shellWidth, setShellWidth] = useState(0);
   const [chatPaneWidth, setChatPaneWidth] = useState(0);
   const sessionInfoTriggerRef = useRef<HTMLButtonElement>(null);
-  const [selectedInspector, setSelectedInspector] = useState<InspectorTabId>("subagents");
-  const [filePreview, setFilePreview] = useState<{ parentKey: string; path: string } | null>(null);
-  const filePreviewPath = filePreview?.parentKey === historyKey ? filePreview.path : null;
-  const [filePreviewRefreshKey, setFilePreviewRefreshKey] = useState(0);
-  const [assetsInspectorOpen, setAssetsInspectorOpen] = useState(false);
+  // Each open file reloads independently when the agent edits it.
+  const [filePreviewRefreshKeys, setFilePreviewRefreshKeys] = useState<Record<string, number>>({});
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
-  const filePreviewEditKeysRef = useRef<Set<string>>(new Set());
+  const filePreviewEditKeysRef = useRef<Map<string, Set<string>>>(new Map());
   // Token renewal keeps the same client and draft owner.
   const [draftOwner, setDraftOwner] = useState(() => ({
     client,
@@ -1779,17 +1773,18 @@ export function ThreadShell({
     // Revoked read access invalidates device-local drafts for this session.
     if (historyAccessDenied && historyKey) {
       clearComposerDraftsForSession(draftNamespace, historyKey);
-      setSessionActivityInspector(null);
+      for (const { key } of openInspectorEntriesRef.current) {
+        if (isActivityTabKey(key)) closeInspectorTab(key);
+      }
     }
-  }, [draftNamespace, historyAccessDenied, historyKey]);
+  }, [closeInspectorTab, draftNamespace, historyAccessDenied, historyKey]);
 
   useEffect(() => {
     if (chatId && historyKey) sessionKeyByChatIdRef.current.set(chatId, historyKey);
   }, [chatId, historyKey]);
 
   useEffect(() => {
-    setFilePreview(null);
-    setSessionActivityInspector(null);
+    // The side-panel tabs reset with their owner key.
     // The composer owns quote save/restore per chat; it resets or restores it.
     setSubmittedViewportTurnId(null);
   }, [historyKey]);
@@ -2024,21 +2019,23 @@ export function ThreadShell({
   const activeChildHistoryInspection = childHistoryInspection?.parentKey === historyKey
     ? childHistoryInspection
     : null;
-  const assetsInspectorAvailable = Boolean(historyKey) && !temporary && assetsInspectorOpen;
-  const openInspectorTabs: InspectorTabId[] = [];
-  if (activityInspectorView && !historyAccessDenied) openInspectorTabs.push("session");
-  if (filePreviewPath) openInspectorTabs.push("file");
-  if (assetsInspectorAvailable) openInspectorTabs.push("assets");
-  if (activeChildHistoryInspection) openInspectorTabs.push("subagents");
-  const inspectorTab = openInspectorTabs.includes(selectedInspector)
-    ? selectedInspector
-    : openInspectorTabs[0] ?? null;
-  const processSheet = inspectorTab === "session" && activityInspectorView === "processes" && isMobileRuntimeActive();
+  const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
+    if (key === "assets") return Boolean(historyKey) && !temporary;
+    if (key === "subagent") return activeChildHistoryInspection !== null;
+    if (key.startsWith("file:")) return Boolean(historyKey);
+    return !historyAccessDenied;
+  });
+  const inspectorTab: InspectorTabKey | null =
+    availableInspectorEntries.find(({ key }) => key === selectedInspectorKey)?.key
+    ?? availableInspectorEntries[0]?.key
+    ?? null;
+  const processSheet = (inspectorTab === "processes" || inspectorTab?.startsWith("process:") === true)
+    && isMobileRuntimeActive();
   const inspectorDocked = !processSheet && shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
   const inspectorVisible = !inspectorCollapsed && (inspectorDocked || composerActive);
   const inspectorOpen = inspectorVisible && inspectorTab !== null;
   const inspectorModal = inspectorVisible && inspectorTab !== null && !inspectorDocked;
-  const childHistoryModal = inspectorModal && inspectorTab === "subagents";
+  const childHistoryModal = inspectorModal && inspectorTab === "subagent";
   const delegatedStatusAvailable = connectionOpen && !delegatedChildrenLoading && !delegatedChildrenError;
   const inspectedCurrentChild = activeChildHistoryInspection
     ? childHistoryReferences.find((child) => (
@@ -2121,7 +2118,7 @@ export function ThreadShell({
     }
     const viewportState = viewportRef.current?.captureViewState() ?? null;
     inspectionReturnRef.current = { parentKey: historyKey, viewportState, trigger, wasModal: !inspectorDocked };
-    setSelectedInspector("subagents");
+    openInspectorTab("subagent");
     setInspectorCollapsed(false);
     setChildHistoryError(null);
     setChildHistoryInspection({
@@ -2137,13 +2134,23 @@ export function ThreadShell({
     historyKey,
     historyStopTarget?.source,
     inspectorDocked,
+    openInspectorTab,
     stopTarget?.source,
     temporary,
   ]);
   const handleCloseChildHistory = useCallback(() => {
     setChildHistoryInspection(null);
     setChildHistoryError(null);
-  }, []);
+    closeInspectorTab("subagent");
+  }, [closeInspectorTab]);
+  // The tab can also leave without this component's say-so (LRU eviction, session switch).
+  const hasSubagentTab = openInspectorEntries.some(({ key }) => key === "subagent");
+  useEffect(() => {
+    if (childHistoryInspection && !hasSubagentTab) {
+      setChildHistoryInspection(null);
+      setChildHistoryError(null);
+    }
+  }, [childHistoryInspection, hasSubagentTab]);
   useEffect(() => {
     if (childHistoryInspection && childHistoryInspection.parentKey !== historyKey) {
       setChildHistoryInspection(null);
@@ -2395,7 +2402,7 @@ export function ThreadShell({
     const replaced = sameSession && last.incarnation !== null
       && sessionIncarnation !== null && last.incarnation !== sessionIncarnation;
     const previous = sameSession && !replaced ? last : null;
-    if (!sessionSummaryShown && !activityInspectorView) return previous;
+    if (!sessionSummaryShown && !activityTabOpen) return previous;
     const resetPending = historyContinuity === "reset" && historyVersion !== appliedHistoryVersion;
     const canReadLive = messagesReady && chatId && !replaced && !resetPending;
     const source = canReadLive && !viewingHistoricalWindow ? displayWithOlderHistory : projectedHistorical;
@@ -2423,7 +2430,7 @@ export function ThreadShell({
       subagents: [...childrenById.values()],
     };
   }, [
-    activityInspectorView, appliedHistoryVersion, chatId, childHistoryReferences, client, delegatedChildren,
+    activityTabOpen, appliedHistoryVersion, chatId, childHistoryReferences, client, delegatedChildren,
     delegatedChildrenLoading, displayMessages, displayWithOlderHistory, hasMoreBefore,
     historyAccessDenied, historyContinuity, historyKey, historyVersion, loading, messagesReady, projectedHistorical,
     sessionIncarnation, sessionSummaryShown, viewingHistoricalWindow,
@@ -3641,23 +3648,16 @@ export function ThreadShell({
 
   const handleOpenFilePreview = useCallback((path: string) => {
     if (!historyKey) return;
-    setSelectedInspector("file");
+    openInspectorTab(`file:${path}`);
     setInspectorCollapsed(false);
-    setFilePreview({ parentKey: historyKey, path });
-  }, [historyKey]);
+  }, [historyKey, openInspectorTab]);
 
   const handleOpenSessionActivity = useCallback((view: SessionActivityView, processId?: string) => {
     const parentKey = view === "processes" ? processSessionKey : historyKey;
     if (!parentKey || historyAccessDenied) return;
-    setSessionActivityInspector((current) => ({
-      parentKey,
-      view,
-      processId,
-      selectionNonce: processId ? (current?.selectionNonce ?? 0) + 1 : current?.selectionNonce,
-    }));
-    setSelectedInspector("session");
+    openInspectorTab(view === "processes" && processId ? `process:${processId}` : view);
     setInspectorCollapsed(false);
-  }, [historyAccessDenied, historyKey, processSessionKey]);
+  }, [historyAccessDenied, historyKey, openInspectorTab, processSessionKey]);
 
   // The whole-session rail loads bounded prompt summaries on demand and
   // reveals unloaded prompts by identity without clobbering the current view.
@@ -3699,63 +3699,65 @@ export function ThreadShell({
     void loadTurnAt(cursor);
   }, [historyKey, loadTurnAt]);
 
+  // The assets tab only exists inside a saved session. Drop it when the shell
+  // moves to a new or temporary chat so it cannot reappear later.
   useEffect(() => {
-    filePreviewEditKeysRef.current = new Set();
-  }, [filePreviewPath]);
+    if (!historyKey || temporary) closeInspectorTab("assets");
+  }, [closeInspectorTab, historyKey, temporary]);
 
-  // The assets tab only exists inside a saved session. Drop the open flag when
-  // the shell moves to a new or temporary chat so it cannot reappear later.
+  const openFilePaths = useMemo(
+    () => openInspectorEntries
+      .filter(({ key }) => key.startsWith("file:"))
+      .map(({ key }) => key.slice("file:".length)),
+    [openInspectorEntries],
+  );
   useEffect(() => {
-    if (!historyKey || temporary) setAssetsInspectorOpen(false);
-  }, [historyKey, temporary]);
-
-  useEffect(() => {
-    if (!filePreviewPath) return;
+    const seen = filePreviewEditKeysRef.current;
+    const open = new Set(openFilePaths);
+    for (const path of [...seen.keys()]) {
+      if (!open.has(path)) seen.delete(path);
+    }
     const normalize = (value: string) => value.replace(/\\/g, "/");
-    const target = normalize(filePreviewPath);
-    let refreshed = false;
-    for (const message of messages) {
-      for (const edit of message.fileEdits ?? []) {
-        if (edit.status !== "done" || edit.pending) continue;
-        const candidate = normalize(edit.absolute_path || edit.path);
-        const samePath = candidate === target
-          || candidate.endsWith(`/${target}`)
-          || target.endsWith(`/${candidate}`);
-        const editKey = `${edit.call_id}|${candidate}|${edit.status}`;
-        if (!samePath || filePreviewEditKeysRef.current.has(editKey)) continue;
-        filePreviewEditKeysRef.current.add(editKey);
-        refreshed = true;
+    const bumped = new Set<string>();
+    for (const path of openFilePaths) {
+      const target = normalize(path);
+      let editKeys = seen.get(path);
+      if (!editKeys) {
+        editKeys = new Set();
+        seen.set(path, editKeys);
+      }
+      for (const message of messages) {
+        for (const edit of message.fileEdits ?? []) {
+          if (edit.status !== "done" || edit.pending) continue;
+          const candidate = normalize(edit.absolute_path || edit.path);
+          const samePath = candidate === target
+            || candidate.endsWith(`/${target}`)
+            || target.endsWith(`/${candidate}`);
+          const editKey = `${edit.call_id}|${candidate}|${edit.status}`;
+          if (!samePath || editKeys.has(editKey)) continue;
+          editKeys.add(editKey);
+          bumped.add(path);
+        }
       }
     }
-    if (refreshed) setFilePreviewRefreshKey((value) => value + 1);
-  }, [filePreviewPath, messages]);
-
-  const handleCloseFilePreview = useCallback(() => {
-    setFilePreview(null);
-  }, []);
-  const handleCloseAssets = useCallback(() => {
-    setAssetsInspectorOpen(false);
-  }, []);
-  const handleCloseSessionActivity = useCallback(() => {
-    setSessionActivityInspector(null);
-  }, []);
-  const handleCloseInspectorDialog = useCallback(() => {
-    handleCloseChildHistory();
-    handleCloseFilePreview();
-    handleCloseAssets();
-    handleCloseSessionActivity();
-  }, [handleCloseAssets, handleCloseChildHistory, handleCloseFilePreview, handleCloseSessionActivity]);
+    setFilePreviewRefreshKeys((current) => {
+      const next: Record<string, number> = {};
+      for (const path of openFilePaths) next[path] = (current[path] ?? 0) + (bumped.has(path) ? 1 : 0);
+      const same = Object.keys(next).length === Object.keys(current).length
+        && Object.entries(next).every(([path, value]) => current[path] === value);
+      return same ? current : next;
+    });
+  }, [messages, openFilePaths]);
 
   const handleToggleAssetsInspector = useCallback(() => {
     if (!historyKey || temporary) return;
-    if (assetsInspectorOpen && inspectorTab === "assets" && !inspectorCollapsed) {
-      setAssetsInspectorOpen(false);
+    if (inspectorTab === "assets" && !inspectorCollapsed) {
+      closeInspectorTab("assets");
       return;
     }
-    setSelectedInspector("assets");
-    setAssetsInspectorOpen(true);
+    openInspectorTab("assets");
     setInspectorCollapsed(false);
-  }, [assetsInspectorOpen, historyKey, inspectorCollapsed, inspectorTab, temporary]);
+  }, [closeInspectorTab, historyKey, inspectorCollapsed, inspectorTab, openInspectorTab, temporary]);
 
   const hasSessionProcesses = !!processControls?.processes.length;
   const handleToggleInspectorPanel = useCallback(() => {
@@ -3772,10 +3774,9 @@ export function ThreadShell({
       return;
     }
     if (!historyKey || temporary) return;
-    setSelectedInspector("assets");
-    setAssetsInspectorOpen(true);
+    openInspectorTab("assets");
     setInspectorCollapsed(false);
-  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, temporary]);
+  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, openInspectorTab, temporary]);
 
   const handleForkFromMessage = useCallback(
     async (beforeUserIndex: number) => {
@@ -4190,7 +4191,7 @@ export function ThreadShell({
           variant="ghost"
           size="icon"
           aria-label={t("thread.generatedAssets.open")}
-          aria-pressed={assetsInspectorAvailable && inspectorOpen && inspectorTab === "assets"}
+          aria-pressed={inspectorOpen && inspectorTab === "assets"}
           onClick={handleToggleAssetsInspector}
           className="host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85 hover:bg-accent/40 hover:text-foreground"
         >
@@ -4363,10 +4364,10 @@ export function ThreadShell({
         currentChild={childHistoryProvenanceComplete ? inspectedCurrentChild : null}
         statusAvailable={delegatedStatusAvailable}
         modal={!inspectorDocked}
-        visible={inspectorVisible && inspectorTab === "subagents"}
-        active={composerActive && inspectorTab === "subagents"}
+        visible={inspectorVisible && inspectorTab === "subagent"}
+        active={composerActive && inspectorTab === "subagent"}
         token={token}
-        onClose={inspectorDocked || activityInspectorView ? handleCloseChildHistory : handleCloseInspectorDialog}
+        onClose={handleCloseChildHistory}
         onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
         onQuoteSelection={session ? handleQuoteSelection : undefined}
         subscribeLiveOutput={subscribeDelegatedChildOutput}
@@ -4374,85 +4375,110 @@ export function ThreadShell({
     </FilePreviewAvailabilityProvider>
   ) : null;
   const inspectorTabs: InspectorTab[] = [];
-  if (activityInspectorView && !historyAccessDenied) {
-    inspectorTabs.push({
-      id: "session",
-      icon: ListTodo,
-      label: t("thread.sessionInfo.title"),
-      closeLabel: t("thread.sessionInfo.closeActivity"),
-      content: (
-        <SessionActivityPanel
-          view={activityInspectorView}
-          artifacts={sessionArtifacts}
-          fileChanges={summaryData?.files}
-          historyPartial={summaryHistoryPartial}
-          subagents={sessionSubagents}
-          processes={processControls}
-          selectedProcessId={activityInspectorProcessId}
-          selectedProcessNonce={activityInspectorProcessNonce}
-          modal={!inspectorDocked}
-          visible={inspectorVisible && inspectorTab === "session"}
-          onViewChange={handleOpenSessionActivity}
-          onOpenFile={handleOpenFilePreview}
-          onClose={handleCloseInspectorDialog}
-        />
-      ),
-    });
-  }
-  if (childHistoryOverlay) {
-    inspectorTabs.push({
-      id: "subagents",
-      icon: Bot,
-      label: t("thread.inspector.subagents", "Subagents"),
-      closeLabel: t("thread.delegatedChild.closeActivity", "Close subagent activity"),
-      content: childHistoryOverlay,
-    });
-  }
-  if (filePreviewPath && historyKey) {
-    const previewedArtifact = sessionArtifactsState.artifacts.find(
-      (item) => item.previewPath === filePreviewPath || item.path === filePreviewPath,
-    ) ?? null;
-    inspectorTabs.push({
-      id: "file",
-      icon: FileText,
-      label: splitFilePath(filePreviewPath).name || filePreviewPath,
-      closeLabel: t("filePreview.close", { defaultValue: "Close file preview" }),
-      content: (
-        <FilePreviewPanel
-          key={historyKey}
-          sessionKey={historyKey}
-          path={filePreviewPath}
-          token={token}
-          transport={client}
-          refreshKey={filePreviewRefreshKey}
-          modal={!inspectorDocked}
-          visible={inspectorVisible && inspectorTab === "file"}
-          active={composerActive && inspectorTab === "file"}
-          onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
-          onClose={inspectorDocked || activityInspectorView ? handleCloseFilePreview : handleCloseInspectorDialog}
-        />
-      ),
-    });
-  }
-  if (assetsInspectorAvailable && historyKey) {
-    inspectorTabs.push({
-      id: "assets",
-      icon: Images,
-      label: t("thread.generatedAssets.title"),
-      closeLabel: t("thread.generatedAssets.close", { defaultValue: "Close generated assets" }),
-      content: (
-        <GeneratedAssetsPanel
-          key={historyKey}
-          sessionKey={historyKey}
-          token={token}
-          refreshKey={turnActive ? "running" : "idle"}
-          modal={!inspectorDocked}
-          visible={inspectorVisible && inspectorTab === "assets"}
-          active={composerActive && inspectorTab === "assets"}
-          onClose={inspectorDocked ? handleCloseAssets : handleCloseInspectorDialog}
-        />
-      ),
-    });
+  for (const entry of availableInspectorEntries) {
+    const { key } = entry;
+    const isSelected = inspectorTab === key;
+    if (key === "subagent") {
+      if (!childHistoryOverlay) continue;
+      inspectorTabs.push({
+        key,
+        icon: Bot,
+        label: t("thread.inspector.subagents", "Subagents"),
+        closeLabel: t("thread.delegatedChild.closeActivity", "Close subagent activity"),
+        content: childHistoryOverlay,
+      });
+    } else if (key === "assets") {
+      if (!historyKey) continue;
+      inspectorTabs.push({
+        key,
+        icon: Images,
+        label: t("thread.generatedAssets.title"),
+        closeLabel: t("thread.generatedAssets.close", { defaultValue: "Close generated assets" }),
+        content: (
+          <GeneratedAssetsPanel
+            key={historyKey}
+            sessionKey={historyKey}
+            token={token}
+            refreshKey={turnActive ? "running" : "idle"}
+            modal={!inspectorDocked}
+            visible={inspectorVisible && isSelected}
+            active={composerActive && isSelected}
+            onClose={() => closeInspectorTab(key)}
+          />
+        ),
+      });
+    } else if (key.startsWith("file:")) {
+      if (!historyKey) continue;
+      const filePath = key.slice("file:".length);
+      const previewedArtifact = sessionArtifactsState.artifacts.find(
+        (item) => item.previewPath === filePath || item.path === filePath,
+      ) ?? null;
+      inspectorTabs.push({
+        key,
+        icon: FileText,
+        label: splitFilePath(filePath).name || filePath,
+        closeLabel: t("filePreview.close", { defaultValue: "Close file preview" }),
+        content: (
+          <FilePreviewPanel
+            key={`${historyKey}:${filePath}`}
+            sessionKey={historyKey}
+            path={filePath}
+            token={token}
+            transport={client}
+            refreshKey={filePreviewRefreshKeys[filePath] ?? 0}
+            modal={!inspectorDocked}
+            visible={inspectorVisible && isSelected}
+            active={composerActive && isSelected}
+            onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
+            onClose={() => closeInspectorTab(key)}
+          />
+        ),
+      });
+    } else {
+      const processId = key.startsWith("process:") ? key.slice("process:".length) : null;
+      const view: SessionActivityView = processId !== null ? "processes" : key as SessionActivityView;
+      const process = processId !== null
+        ? processControls?.processes.find((item) => item.process_id === processId)
+        : undefined;
+      const viewLabels: Record<SessionActivityView, string> = {
+        changes: t("thread.sessionInfo.changes"),
+        processes: t("thread.sessionInfo.processes"),
+        artifacts: t("thread.sessionInfo.artifacts", { defaultValue: "Artifacts" }),
+        subagents: t("thread.sessionInfo.subagents"),
+      };
+      const icons: Record<SessionActivityView, typeof ListTodo> = {
+        changes: FilePen,
+        processes: Terminal,
+        artifacts: Layers,
+        subagents: Bot,
+      };
+      inspectorTabs.push({
+        key,
+        icon: processId !== null ? Terminal : icons[view] ?? ListTodo,
+        label: process
+          ? (process.summary?.trim() || process.command)
+          : viewLabels[view],
+        closeLabel: t("thread.sessionInfo.closeActivity"),
+        content: (
+          <SessionActivityPanel
+            view={view}
+            artifacts={sessionArtifacts}
+            fileChanges={summaryData?.files}
+            historyPartial={summaryHistoryPartial}
+            subagents={sessionSubagents}
+            processes={processControls}
+            selectedProcessId={processId}
+            selectedProcessNonce={entry.openNonce}
+            modal={!inspectorDocked}
+            showViewSwitcher={false}
+            visible={inspectorVisible && isSelected}
+            onViewChange={handleOpenSessionActivity}
+            onOpenFile={handleOpenFilePreview}
+            onClose={() => closeInspectorTab(key)}
+          />
+        ),
+      });
+    }
   }
 
   const rightPanelActionsInInspector =
@@ -4632,12 +4658,10 @@ export function ThreadShell({
         forceSheet={processSheet}
         visible={inspectorVisible}
         headerActions={rightPanelActionsInInspector ? generatedAssetsAction : undefined}
-        onSelect={setSelectedInspector}
-        onClose={(id) => {
-          if (id === "session") handleCloseSessionActivity();
-          else if (id === "file") handleCloseFilePreview();
-          else if (id === "assets") handleCloseAssets();
-          else handleCloseChildHistory();
+        onSelect={selectInspectorTab}
+        onClose={(key) => {
+          if (key === "subagent") handleCloseChildHistory();
+          else closeInspectorTab(key);
         }}
       />
     </section>

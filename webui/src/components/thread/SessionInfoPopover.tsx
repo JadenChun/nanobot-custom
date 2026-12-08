@@ -314,6 +314,7 @@ export function SessionActivityPanel({
   selectedProcessNonce = 0,
   visible,
   modal,
+  showViewSwitcher = true,
   onViewChange,
   onOpenFile,
   onClose,
@@ -328,6 +329,8 @@ export function SessionActivityPanel({
   selectedProcessNonce?: number;
   visible: boolean;
   modal: boolean;
+  /** Hidden when the side panel gives each view its own tab. */
+  showViewSwitcher?: boolean;
   onViewChange: (view: SessionActivityView) => void;
   onOpenFile: (path: string) => void;
   onClose: () => void;
@@ -367,21 +370,23 @@ export function SessionActivityPanel({
           </Button>
         </div>
       ) : null}
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-2">
-        {viewOptions.filter(({ id, available }) => id === view || available).map(({ id, label }) => (
-          <Button
-            key={id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-pressed={view === id}
-            className={cn("h-7 rounded-md px-2.5 text-xs text-muted-foreground", id === "processes" && modal && "h-9", view === id && "bg-accent text-foreground")}
-            onClick={() => onViewChange(id)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      {showViewSwitcher ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-2">
+          {viewOptions.filter(({ id, available }) => id === view || available).map(({ id, label }) => (
+            <Button
+              key={id}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-pressed={view === id}
+              className={cn("h-7 rounded-md px-2.5 text-xs text-muted-foreground", id === "processes" && modal && "h-9", view === id && "bg-accent text-foreground")}
+              onClick={() => onViewChange(id)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto overscroll-contain px-4 py-3">
         {view === "artifacts" && hasArtifacts && artifacts ? (
           <SessionArtifactList {...artifacts} />

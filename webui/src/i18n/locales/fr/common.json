@@ -1603,6 +1603,9 @@
       "jumpTo": "Aller à l’instruction : {{label}}",
       "railAria": "Navigation dans les instructions utilisateur",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "Afficher tous les onglets"
     }
   },
   "message": {

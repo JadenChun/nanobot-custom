@@ -1603,6 +1603,9 @@
       "jumpTo": "Nhảy tới lời nhắc: {{label}}",
       "railAria": "Điều hướng lời nhắc của người dùng",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "Hiển thị tất cả các tab"
     }
   },
   "message": {

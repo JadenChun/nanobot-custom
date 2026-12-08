@@ -1603,6 +1603,9 @@
       "jumpTo": "Ir para a instrução: {{label}}",
       "railAria": "Navegação pelas instruções do usuário",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "Mostrar todas as abas"
     }
   },
   "message": {

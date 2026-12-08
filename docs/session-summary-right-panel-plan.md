@@ -434,7 +434,7 @@ Zero newly introduced signatures are required; a lower total alone does not pass
 
 | WP | Status | Commits | QA notes / deviations |
 |---|---|---|---|
-| WP1 | ☐ Not started | | |
+| WP1 | ✅ Done | refactor(webui): item-keyed side panel tabs | Tests, lint and build pass. Deviations: (1) the Subagents round trip in the thread-shell test 'keeps Session activity visible' was removed because the in-panel view switcher is hidden until the WP5 menu; (2) two failures predate WP1 and reproduce on a clean HEAD: i18n key parity (thread.composer.reasoningLevelUnknown missing in non-English locales) and app-layout 'opens the settings view from the sidebar footer'. |
 | WP2 | ☐ Not started | | |
 | WP3 | ☐ Not started | | |
 | WP4 | ☐ Not started | | |

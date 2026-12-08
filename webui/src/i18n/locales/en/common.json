@@ -1604,6 +1604,9 @@
       "jumpTo": "Jump to prompt: {{label}}",
       "railAria": "User prompt navigation",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "Show all tabs"
     }
   },
   "message": {

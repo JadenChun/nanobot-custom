@@ -1603,6 +1603,9 @@
       "jumpTo": "跳到提示詞：{{label}}",
       "railAria": "使用者提示詞導覽",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "顯示所有分頁"
     }
   },
   "message": {

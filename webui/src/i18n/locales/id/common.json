@@ -1603,6 +1603,9 @@
       "jumpTo": "Lompat ke instruksi: {{label}}",
       "railAria": "Navigasi instruksi pengguna",
       "sessionRailAria": "Session turn navigation"
+    },
+    "inspector": {
+      "moreTabs": "Tampilkan semua tab"
     }
   },
   "message": {

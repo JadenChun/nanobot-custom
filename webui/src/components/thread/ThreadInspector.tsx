@@ -1,7 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { X, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, X, type LucideIcon } from "lucide-react";
 import {
   createContext,
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -12,7 +13,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { releaseFocusWithin } from "@/hooks/useExitPresence";
 import { cn } from "@/lib/utils";
 
@@ -41,10 +49,8 @@ const InspectorPresenceContext = createContext(true);
 
 type InspectorPhase = "open" | "exiting" | "closed";
 
-export type InspectorTabId = "session" | "subagents" | "file" | "assets";
-
 export interface InspectorTab {
-  id: InspectorTabId;
+  key: InspectorTabKey;
   label: string;
   closeLabel: string;
   icon: LucideIcon;
@@ -53,13 +59,13 @@ export interface InspectorTab {
 
 interface ThreadInspectorProps {
   tabs: InspectorTab[];
-  selected: InspectorTabId | null;
+  selected: InspectorTabKey | null;
   containerWidth: number;
   forceSheet?: boolean;
   visible: boolean;
   headerActions?: ReactNode;
-  onSelect: (id: InspectorTabId) => void;
-  onClose: (id: InspectorTabId) => void;
+  onSelect: (key: InspectorTabKey) => void;
+  onClose: (key: InspectorTabKey) => void;
 }
 
 export function ThreadInspector({
@@ -75,7 +81,9 @@ export function ThreadInspector({
   const { t } = useTranslation();
   const id = useId();
   const [preferredWidth, setPreferredWidth] = useState<number | null>(null);
-  const tabRefs = useRef<Partial<Record<InspectorTabId, HTMLButtonElement | null>>>({});
+  const tabRefs = useRef<Partial<Record<InspectorTabKey, HTMLButtonElement | null>>>({});
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripOverflow, setStripOverflow] = useState({ start: false, end: false });
   const dragRef = useRef<{ pointer: number; startX: number; width: number; direction: number } | null>(null);
 
   // Keep the panel mounted while it animates closed. The docked panel animates
@@ -90,7 +98,7 @@ export function ThreadInspector({
   }
   const exiting = phase === "exiting";
   const asideRef = useRef<HTMLElement>(null);
-  const lastShownRef = useRef<{ tabs: InspectorTab[]; selected: InspectorTabId; forceSheet: boolean } | null>(null);
+  const lastShownRef = useRef<{ tabs: InspectorTab[]; selected: InspectorTabKey; forceSheet: boolean } | null>(null);
   if (selected !== null) lastShownRef.current = { tabs, selected, forceSheet };
   const sheet = selected === null && exiting ? lastShownRef.current?.forceSheet : forceSheet;
   const docked = !sheet && containerWidth >= MIN_INSPECTOR_DOCK_WIDTH;
@@ -120,29 +128,63 @@ export function ThreadInspector({
     return () => window.clearTimeout(timer);
   }, [docked, exiting]);
 
+  const measureStrip = useCallback(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    // scrollLeft is negative in RTL, so compare magnitudes.
+    const offset = Math.abs(strip.scrollLeft);
+    const next = {
+      start: offset > 1,
+      end: offset + strip.clientWidth < strip.scrollWidth - 1,
+    };
+    setStripOverflow((previous) => (
+      previous.start === next.start && previous.end === next.end ? previous : next
+    ));
+  }, []);
+  const tabCount = (selected !== null ? tabs : lastShownRef.current?.tabs)?.length ?? 0;
+  const shownSelected = selected ?? lastShownRef.current?.selected ?? null;
+  useLayoutEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const tab = shownSelected ? tabRefs.current[shownSelected]?.parentElement : null;
+    if (tab) {
+      const stripBox = strip.getBoundingClientRect();
+      const tabBox = tab.getBoundingClientRect();
+      if (tabBox.left < stripBox.left) strip.scrollLeft -= stripBox.left - tabBox.left;
+      else if (tabBox.right > stripBox.right) strip.scrollLeft += tabBox.right - stripBox.right;
+    }
+    measureStrip();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureStrip);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [docked, measureStrip, shownSelected, tabCount, width]);
+
   const view = selected !== null
     ? { tabs, selected }
     : exiting ? lastShownRef.current : null;
   if (!view) return null;
   const shown = visible || exiting;
-  const closeTab = (id: InspectorTabId) => {
-    const remaining = tabs.find((tab) => tab.id !== id);
-    onClose(id);
-    if (remaining) tabRefs.current[remaining.id]?.focus({ preventScroll: true });
+  const closeTab = (key: InspectorTabKey) => {
+    // Mirrors the reducer: the right neighbour takes over, else the left one.
+    const index = tabs.findIndex((tab) => tab.key === key);
+    const neighbour = tabs[index + 1] ?? tabs[index - 1];
+    onClose(key);
+    if (neighbour) tabRefs.current[neighbour.key]?.focus({ preventScroll: true });
   };
 
   const panels = (
     <>
-      {view.tabs.map((tab) => (
+      {view.tabs.map((tab, index) => (
         <div
-          key={tab.id}
-          id={docked ? `${id}-${tab.id}-panel` : undefined}
+          key={tab.key}
+          id={docked ? `${id}-${index}-panel` : undefined}
           role={docked ? "tabpanel" : undefined}
-          aria-labelledby={docked ? `${id}-${tab.id}` : undefined}
-          tabIndex={docked && tab.id === view.selected ? 0 : undefined}
-          hidden={tab.id !== view.selected}
+          aria-labelledby={docked ? `${id}-${index}` : undefined}
+          tabIndex={docked && tab.key === view.selected ? 0 : undefined}
+          hidden={tab.key !== view.selected}
           // Revealing a hidden panel restarts the fade, so switching tabs cross-fades.
-          className={tab.id !== view.selected
+          className={tab.key !== view.selected
             ? "hidden"
             : docked
               ? "flex min-h-0 flex-1 animate-in fade-in-0 duration-150 ease-out"
@@ -218,58 +260,112 @@ export function ThreadInspector({
                 className="absolute inset-y-0 start-0 flex min-h-0 flex-col border-s border-border/70"
                 style={{ width }}
               >
-                <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-2">
-                  <div role="tablist" aria-label={t("thread.inspector.tabs", "Open previews")} className="flex min-w-0 flex-1 items-center gap-1">
-                    {view.tabs.map((tab, index) => (
-                      <div key={tab.id} role="presentation" className={cn(
-                  "group/tab flex h-8 min-w-0 max-w-60 flex-1 items-center rounded-md border border-transparent text-sm transition-colors duration-150",
-                        tab.id === view.selected ? "border-border/70 bg-muted/60 text-foreground" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-                      )}>
-                        <button
-                          ref={(element) => { tabRefs.current[tab.id] = element; }}
-                          type="button"
-                          role="tab"
-                          id={`${id}-${tab.id}`}
-                          aria-selected={tab.id === view.selected}
-                          aria-controls={`${id}-${tab.id}-panel`}
-                          tabIndex={tab.id === view.selected ? 0 : -1}
-                          title={tab.label}
-                          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                          onClick={() => onSelect(tab.id)}
-                          onKeyDown={(event) => {
-                            const direction = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
-                            let nextIndex: number;
-                            switch (event.key) {
-                              case "ArrowLeft": nextIndex = (index - direction + view.tabs.length) % view.tabs.length; break;
-                              case "ArrowRight": nextIndex = (index + direction + view.tabs.length) % view.tabs.length; break;
-                              case "Home": nextIndex = 0; break;
-                              case "End": nextIndex = view.tabs.length - 1; break;
-                              case "Delete": event.preventDefault(); closeTab(tab.id); return;
-                              default: return;
-                            }
-                            event.preventDefault();
-                            const next = view.tabs[nextIndex].id;
-                            onSelect(next);
-                            tabRefs.current[next]?.focus();
-                          }}
-                        >
-                          <tab.icon className="size-4 shrink-0" aria-hidden />
-                          <span className="truncate">{tab.label}</span>
-                        </button>
+                <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2">
+                  <div className="relative min-w-0 flex-1">
+                    <div
+                      ref={stripRef}
+                      role="tablist"
+                      aria-label={t("thread.inspector.tabs", "Open previews")}
+                      className="scrollbar-none flex min-w-0 items-center gap-1 overflow-x-auto"
+                      onScroll={measureStrip}
+                    >
+                      {view.tabs.map((tab, index) => (
+                        <div key={tab.key} role="presentation" className={cn(
+                          "group/tab flex h-8 min-w-28 max-w-60 flex-1 shrink-0 items-center rounded-md border border-transparent text-sm transition-colors duration-150",
+                          tab.key === view.selected ? "border-border/70 bg-muted/60 text-foreground" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                        )}>
+                          <button
+                            ref={(element) => { tabRefs.current[tab.key] = element; }}
+                            type="button"
+                            role="tab"
+                            id={`${id}-${index}`}
+                            aria-selected={tab.key === view.selected}
+                            aria-controls={`${id}-${index}-panel`}
+                            tabIndex={tab.key === view.selected ? 0 : -1}
+                            title={tab.label}
+                            className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            onClick={() => onSelect(tab.key)}
+                            onKeyDown={(event) => {
+                              const direction = getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+                              let nextIndex: number;
+                              switch (event.key) {
+                                case "ArrowLeft": nextIndex = (index - direction + view.tabs.length) % view.tabs.length; break;
+                                case "ArrowRight": nextIndex = (index + direction + view.tabs.length) % view.tabs.length; break;
+                                case "Home": nextIndex = 0; break;
+                                case "End": nextIndex = view.tabs.length - 1; break;
+                                case "Delete": event.preventDefault(); closeTab(tab.key); return;
+                                default: return;
+                              }
+                              event.preventDefault();
+                              const next = view.tabs[nextIndex].key;
+                              onSelect(next);
+                              tabRefs.current[next]?.focus();
+                            }}
+                          >
+                            <tab.icon className="size-4 shrink-0" aria-hidden />
+                            <span className="truncate">{tab.label}</span>
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className={cn("me-0.5 size-7 shrink-0 text-muted-foreground", tab.key !== view.selected && "invisible group-hover/tab:visible group-focus-within/tab:visible")}
+                            aria-label={tab.closeLabel}
+                            title={tab.closeLabel}
+                            onClick={() => closeTab(tab.key)}
+                          >
+                            <X className="size-3.5" aria-hidden />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                    {stripOverflow.start ? (
+                      <span
+                        aria-hidden
+                        data-testid="inspector-tabs-fade-start"
+                        className="pointer-events-none absolute inset-y-0 start-0 w-6 bg-gradient-to-r from-background to-transparent rtl:bg-gradient-to-l"
+                      />
+                    ) : null}
+                    {stripOverflow.end ? (
+                      <span
+                        aria-hidden
+                        data-testid="inspector-tabs-fade-end"
+                        className="pointer-events-none absolute inset-y-0 end-0 w-6 bg-gradient-to-l from-background to-transparent rtl:bg-gradient-to-r"
+                      />
+                    ) : null}
+                  </div>
+                  {stripOverflow.start || stripOverflow.end ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
-                          className={cn("me-0.5 size-7 shrink-0 text-muted-foreground", tab.id !== view.selected && "invisible group-hover/tab:visible group-focus-within/tab:visible")}
-                          aria-label={tab.closeLabel}
-                          title={tab.closeLabel}
-                          onClick={() => closeTab(tab.id)}
+                          className="size-8 shrink-0 text-muted-foreground"
+                          aria-label={t("thread.inspector.moreTabs", "Show all tabs")}
+                          title={t("thread.inspector.moreTabs", "Show all tabs")}
                         >
-                          <X className="size-3.5" aria-hidden />
+                          <ChevronDown className="size-4" aria-hidden />
                         </Button>
-                      </div>
-                    ))}
-                  </div>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="max-w-80">
+                        {view.tabs.map((tab) => (
+                          <DropdownMenuItem
+                            key={tab.key}
+                            className="gap-2"
+                            onSelect={() => {
+                              onSelect(tab.key);
+                              window.requestAnimationFrame(() => tabRefs.current[tab.key]?.focus({ preventScroll: true }));
+                            }}
+                          >
+                            <tab.icon className="size-4 shrink-0" aria-hidden />
+                            <span className="min-w-0 flex-1 truncate">{tab.label}</span>
+                            {tab.key === view.selected ? <Check className="size-3.5 shrink-0" aria-hidden /> : null}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : null}
                   {headerActions ? (
                     <div
                       data-testid="inspector-header-actions"
