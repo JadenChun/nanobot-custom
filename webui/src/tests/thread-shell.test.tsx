@@ -9200,6 +9200,12 @@ describe("ThreadShell side panel full view", () => {
     try {
       const input = screen.getByRole("textbox", { name: "Message input" });
       fireEvent.change(input, { target: { value: "half-written draft" } });
+      const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(fileInput).toBeTruthy();
+      fireEvent.change(fileInput!, {
+        target: { files: [new File(["image"], "kept-attachment.png", { type: "image/png" })] },
+      });
+      await screen.findByText("kept-attachment.png");
       expect(screen.queryByTestId("full-view-dock")).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
@@ -9216,6 +9222,7 @@ describe("ThreadShell side panel full view", () => {
       expect(screen.getByRole("textbox", { name: "Message input" })).toBe(input);
       expect(dock).toContainElement(input);
       expect(input).toHaveValue("half-written draft");
+      expect(dock).toContainElement(screen.getByText("kept-attachment.png"));
 
       fireEvent.keyDown(window, { key: "Escape" });
 
@@ -9226,6 +9233,7 @@ describe("ThreadShell side panel full view", () => {
       expect(screen.getByRole("textbox", { name: "Message input" })).toBe(input);
       expect(container.querySelector('[data-testid="active-pane-composer"]')).toContainElement(input);
       expect(input).toHaveValue("half-written draft");
+      expect(screen.getAllByText("kept-attachment.png")).toHaveLength(1);
 
       fireEvent.click(screen.getByTestId("inspector-full-view-toggle"));
       await screen.findByTestId("full-view-dock");
@@ -9416,6 +9424,34 @@ describe("ThreadShell mobile side panel back stack", () => {
         expect(handleAppBack()).toBe(true);
       });
       await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
+    } finally {
+      resetMobileRuntime();
+      restore();
+    }
+  });
+
+  it("also returns to the summary when the item's close button is used", async () => {
+    const chatId = "back-stack-close";
+    const { client, resize, restore } = await renderShell(chatId);
+    try {
+      act(() => {
+        client._emitChat(chatId, { event: "goal_status", chat_id: chatId, status: "running", started_at: 2, turn_id: "t1" });
+        client._emitChat(chatId, {
+          event: "file_edit",
+          chat_id: chatId,
+          turn_id: "t1",
+          edits: [{ call_id: "edit-a", tool: "edit_file", path: "src/a.py", added: 3, deleted: 1, status: "done" }],
+        });
+      });
+      installMobileRuntime(fakeMobileRuntime);
+      resize(500);
+      fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+      fireEvent.click(within(await screen.findByTestId("session-summary-menu")).getByRole("button", { name: "Files changed (1)" }));
+      const dialog = await screen.findByRole("dialog", { name: "Changes" });
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close Session details" }));
+
+      expect(await screen.findByTestId("session-summary-menu")).toBeInTheDocument();
     } finally {
       resetMobileRuntime();
       restore();
