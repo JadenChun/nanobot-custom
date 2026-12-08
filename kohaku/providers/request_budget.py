@@ -900,6 +900,47 @@ def _finish_image_batch(
     return canonical, units + image_units, kinds | image_kinds
 
 
+_RESPONSES_REASONING_TRANSPORTS = frozenset({
+    "openai_responses",
+    "azure_openai_responses",
+    "openai_codex_responses",
+    "xai_grok_responses",
+})
+_ENCRYPTED_REASONING_KIND = "responses_encrypted_reasoning"
+
+
+def _encrypted_reasoning_units(
+    identity: TransportIdentity,
+    path: tuple[str, ...],
+    mapping: Mapping[str, object],
+    key: str,
+    item: object,
+) -> int | None:
+    """Token units for a replayed Responses reasoning blob, or None if not one.
+
+    The blob is opaque base64 whose server-side cost follows its decoded size,
+    not its text tokenization. It uses the same estimator as message accounting
+    (kohaku.providers.openai_responses.reasoning_replay) so pre-flight and
+    compaction agree.
+    """
+    if (
+        key != "encrypted_content"
+        or not isinstance(item, str)
+        or identity.transport not in _RESPONSES_REASONING_TRANSPORTS
+        or len(path) != 2
+        or path[0] != "input"
+        or not _is_index(path[1])
+        or mapping.get("type") != "reasoning"
+    ):
+        return None
+    # Imported lazily: the openai_responses package imports this module's callers.
+    from kohaku.providers.openai_responses.reasoning_replay import (
+        estimate_reasoning_replay_tokens,
+    )
+
+    return estimate_reasoning_replay_tokens({"items": [{"encrypted_content": item}]})
+
+
 def _canonicalize_finalized_value(
     value: object,
     identity: TransportIdentity,
@@ -1009,6 +1050,12 @@ def _canonicalize_finalized_value(
             if measured_image is not None:
                 images.append(measured_image)
                 canonical[key] = {"__nanobot_inline_media__": "image"}
+                continue
+            reasoning_units = _encrypted_reasoning_units(identity, path, mapping, key, item)
+            if reasoning_units is not None:
+                canonical[key] = {"__nanobot_reasoning_replay_chars__": len(cast(str, item))}
+                supplemental_units += reasoning_units
+                measurement_kinds.add(_ENCRYPTED_REASONING_KIND)
                 continue
 
             child_context, child_detail = _child_media_context(

@@ -762,8 +762,15 @@ def build_assistant_message(
     tool_calls: list[dict[str, Any]] | None = None,
     reasoning_content: str | None = None,
     thinking_blocks: list[dict[str, Any]] | None = None,
+    reasoning_replay: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a provider-safe assistant message with optional reasoning fields."""
+    """Build a provider-safe assistant message with optional reasoning fields.
+
+    ``reasoning_replay`` is the provider-tagged, encrypted Responses reasoning
+    payload (see ``kohaku.providers.openai_responses.reasoning_replay``). It rides
+    on the in-memory message for the rest of the turn only; every persistence and
+    exposure boundary strips it. Malformed payloads are ignored.
+    """
     msg: dict[str, Any] = {"role": "assistant", "content": content or ""}
     if tool_calls:
         msg["tool_calls"] = tool_calls
@@ -775,7 +782,53 @@ def build_assistant_message(
         )
     if thinking_blocks:
         msg["thinking_blocks"] = thinking_blocks
+    if reasoning_replay:
+        replay_module = _reasoning_replay_module()
+        candidate = {replay_module.REASONING_REPLAY_KEY: reasoning_replay}
+        if replay_module.reasoning_replay_of(candidate) is not None:
+            msg[replay_module.REASONING_REPLAY_KEY] = reasoning_replay
     return msg
+
+
+def _reasoning_replay_module() -> Any:
+    """Import the replay contract lazily; providers import this module at load time."""
+    from kohaku.providers.openai_responses import reasoning_replay
+
+    return reasoning_replay
+
+
+def _message_reasoning_replay_tokens(message: dict[str, Any]) -> int:
+    """Tokens the in-memory replay payload adds to the next request, 0 when absent."""
+    replay_module = _reasoning_replay_module()
+    if replay_module.REASONING_REPLAY_KEY not in message:
+        return 0
+    payload = replay_module.reasoning_replay_of(message)
+    return replay_module.estimate_reasoning_replay_tokens(payload) if payload is not None else 0
+
+
+def strip_checkpoint_reasoning_replay(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a runtime-checkpoint payload without replay data on its messages.
+
+    Checkpoints carry the in-flight ``assistant_message`` and, for resumed
+    tool batches, lists of messages; the payload must never be persisted.
+    The input is not mutated.
+    """
+    replay_module = _reasoning_replay_module()
+    key = replay_module.REASONING_REPLAY_KEY
+    cleaned = dict(payload)
+    for field_name, value in payload.items():
+        if isinstance(value, dict) and key in cast(dict[str, Any], value):
+            cleaned[field_name] = {k: v for k, v in cast(dict[str, Any], value).items() if k != key}
+        elif isinstance(value, list):
+            items = cast(list[object], value)
+            if any(isinstance(item, dict) and key in cast(dict[str, Any], item) for item in items):
+                cleaned[field_name] = [
+                    {k: v for k, v in cast(dict[str, Any], item).items() if k != key}
+                    if isinstance(item, dict) and key in cast(dict[str, Any], item)
+                    else item
+                    for item in items
+                ]
+    return cleaned
 
 
 def _thinking_text(value: object) -> list[str]:
@@ -806,7 +859,9 @@ def _estimate_prompt_tokens_with_source(
     """
     parts: list[str] = []
     media_tokens = 0
+    replay_tokens = 0
     for msg in messages:
+        replay_tokens += _message_reasoning_replay_tokens(msg)
         content = msg.get("content")
         if isinstance(content, str):
             parts.append(content)
@@ -838,7 +893,7 @@ def _estimate_prompt_tokens_with_source(
                 parts.append(value)
 
     message_payload = "\n".join(parts)
-    per_message_overhead = len(messages) * 4
+    per_message_overhead = len(messages) * 4 + replay_tokens
     counter_source = "tiktoken"
     try:
         if model is None:
@@ -889,6 +944,7 @@ def estimate_prompt_tokens(
 def estimate_message_tokens(message: dict[str, Any]) -> int:
     """Estimate prompt tokens contributed by one persisted message."""
     content = message.get("content")
+    replay_tokens = _message_reasoning_replay_tokens(message)
     parts: list[str] = []
     media_tokens = 0
     if isinstance(content, str):
@@ -931,6 +987,7 @@ def estimate_message_tokens(message: dict[str, Any]) -> int:
 
     parts.extend(_thinking_text(message.get("thinking_blocks")))
     payload = "\n".join(parts)
+    media_tokens += replay_tokens
     if not payload:
         return max(4, media_tokens + 4)
     try:

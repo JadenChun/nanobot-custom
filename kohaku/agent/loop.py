@@ -184,6 +184,7 @@ from kohaku.providers.conversation_state import (
     ProviderStateSettlement,
 )
 from kohaku.providers.factory import ProviderSnapshot
+from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
 from kohaku.providers.registry import reasoning_effort_values_for
 from kohaku.runtime_context import (
     RUNTIME_CONTEXT_HISTORY_META,
@@ -292,7 +293,7 @@ from kohaku.triggers.local_session_turns import local_trigger
 from kohaku.triggers.local_turns import LocalTriggerTurnCoordinator
 from kohaku.utils.cancellation import task_is_cancelling
 from kohaku.utils.document import reference_non_image_attachments
-from kohaku.utils.helpers import image_placeholder_text
+from kohaku.utils.helpers import image_placeholder_text, strip_checkpoint_reasoning_replay
 from kohaku.utils.llm_runtime import LLMRuntime
 from kohaku.utils.progress_events import output_events
 from kohaku.utils.prompt_templates import render_template
@@ -8995,6 +8996,8 @@ class AgentLoop:
                 session.commit_summary_checkpoint(summary_checkpoint.summary)
 
             entry = dict(message)
+            # Provider reasoning is in-memory, turn-scoped state and never persists.
+            entry.pop(REASONING_REPLAY_KEY, None)
             followup_id_value = cast(object, entry.pop(PENDING_FOLLOWUP_ID_KEY, None))
             followup_ids = (
                 [followup_id_value]
@@ -9133,7 +9136,7 @@ class AgentLoop:
 
     def _set_runtime_checkpoint(self, session: Session, payload: dict[str, Any]) -> None:
         """Persist the latest in-flight turn state into session metadata."""
-        session.metadata[self._RUNTIME_CHECKPOINT_KEY] = payload
+        session.metadata[self._RUNTIME_CHECKPOINT_KEY] = strip_checkpoint_reasoning_replay(payload)
         self.sessions.save_runtime_checkpoint(session)
 
     def _mark_pending_user_turn(self, session: Session) -> None:

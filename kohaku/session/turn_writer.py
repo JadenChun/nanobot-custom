@@ -16,6 +16,7 @@ from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.agent.tools.filesystem_effect import FilesystemEffectFact
 from kohaku.agent.turn import ToolOutcome
 from kohaku.providers.image_history import PERSISTED_IMAGE_PLACEHOLDER, is_inline_image_block
+from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
 from kohaku.runtime_context import RUNTIME_CONTEXT_HISTORY_META
 from kohaku.session.execution_owner import ExecutionOwner
 from kohaku.session.input_attempt import (
@@ -171,7 +172,7 @@ class SourceTurnWriter:
         try:
             self.owner.validate_dispatch()
             clean = deepcopy(payload)
-            for key in ('reasoning_content', 'thinking_blocks', '_meta', '_stream_id', '_parent_stream_id', '_source_origin', '_artifact_read', '_busy_input_id', '_pending_followup_id', '_child_followup', '_background_result', '_filesystem_effects'):
+            for key in ('reasoning_content', 'thinking_blocks', REASONING_REPLAY_KEY, '_meta', '_stream_id', '_parent_stream_id', '_source_origin', '_artifact_read', '_busy_input_id', '_pending_followup_id', '_child_followup', '_background_result', '_filesystem_effects'):
                 clean.pop(key, None)
             if 'content' in clean:
                 clean['content'] = _persisted_content(clean['content'])

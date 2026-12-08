@@ -36,15 +36,27 @@ from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
     build_responses_compaction_state,
     build_responses_state,
+    capture_reasoning_replay,
     consume_sse_with_reasoning,
     convert_tools,
+    input_has_replayed_reasoning,
     is_compaction_compatibility_error,
     is_replayable_finish_reason,
     prepare_responses_input,
+    replay_target_for,
     resolve_compact_threshold,
     responses_state_context_tokens,
     responses_state_items,
     responses_state_matches,
+    supports_all_turns_reasoning_context,
+)
+from kohaku.providers.openai_responses.replay_route import (
+    ALL_TURNS_REASONING_CONTEXT,
+    FALLBACK_REASONING_CONTEXT,
+    ReplayTarget,
+    apply_replay_fallback,
+    context_rejection_in,
+    replay_rejection_in,
 )
 from kohaku.providers.registry import ProviderModelSpec, find_by_name
 
@@ -58,6 +70,10 @@ _COMPACTION_RETAINED_CHAR_BUDGET = 256_000
 
 class OpenAICodexProvider(LLMProvider):
     """Use Codex OAuth to call the Responses API."""
+
+    # Sticky per-instance switches, cleared when the backend rejects the feature.
+    _reasoning_replay_available = True
+    _reasoning_context_available = True
 
     def __init__(
         self,
@@ -87,6 +103,19 @@ class OpenAICodexProvider(LLMProvider):
             self._ssl_contexts[verify] = context
         return context
 
+    def _reasoning_replay_target(
+        self,
+        wire_model: str,
+        provider_context: ProviderCallContext | None,
+    ) -> ReplayTarget | None:
+        """Route tag for reasoning replay: (Codex state provider identity, wire model)."""
+        return replay_target_for(
+            self._responses_state_provider(),
+            wire_model,
+            provider_context,
+            enabled=self._reasoning_replay_available,
+        )
+
     async def _call_codex(
         self,
         messages: list[dict[str, Any]],
@@ -110,11 +139,16 @@ class OpenAICodexProvider(LLMProvider):
             sanitized_state = sanitized_state.with_pending_messages(
                 self._sanitize_empty_content(sanitized_state.pending_messages)
             )
+        request_model = _strip_model_prefix(model)
+        override = self._extra_body.get("model")
+        wire_model = override if isinstance(override, str) and override else request_model
+        replay_target = self._reasoning_replay_target(wire_model, provider_context)
         system_prompt, input_items, replayed = prepare_responses_input(
             sanitized_messages,
             state=sanitized_state,
             provider=self._responses_state_provider(),
-            model=_strip_model_prefix(model),
+            model=wire_model,
+            replay_reasoning=replay_target is not None,
         )
         session_id = provider_context.session_id if provider_context is not None else None
         session_routing_key = _prompt_cache_key(session_id) if session_id else None
@@ -133,9 +167,13 @@ class OpenAICodexProvider(LLMProvider):
             body["prompt_cache_key"] = session_routing_key
         body["include"] = ["reasoning.encrypted_content"]
         reasoning_options = _build_reasoning_options(reasoning_effort, model=model)
-        if replayed and "gpt-5.6" in _strip_model_prefix(model).lower():
+        if (
+            (replayed or input_has_replayed_reasoning(input_items))
+            and self._reasoning_context_available
+            and supports_all_turns_reasoning_context(model)
+        ):
             reasoning_options = dict(reasoning_options or {})
-            reasoning_options["context"] = "all_turns"
+            reasoning_options["context"] = ALL_TURNS_REASONING_CONTEXT
         if reasoning_options:
             body["reasoning"] = reasoning_options
         if tools:
@@ -238,7 +276,31 @@ class OpenAICodexProvider(LLMProvider):
                     )
 
             stage = "codex_request"
-            result = await _send(body, emit_deltas=True)
+            retried: set[str] = set()
+            while True:
+                try:
+                    result = await _send(body, emit_deltas=True)
+                    break
+                except ProviderRequestRejected:
+                    raise
+                except Exception as send_error:
+                    if provider_context is not None and provider_context.single_attempt:
+                        raise
+                    feature = apply_replay_fallback(body, send_error, retried)
+                    if feature is None:
+                        raise
+                    retried.add(feature)
+                    if feature == FALLBACK_REASONING_CONTEXT:
+                        self._reasoning_context_available = False
+                    else:
+                        self._reasoning_replay_available = False
+                    logger.warning(
+                        "Codex rejected {}; disabled for this provider instance (status={})",
+                        feature,
+                        getattr(send_error, "status_code", None),
+                    )
+            if replay_target is None:
+                result.reasoning_replay = None
             result.provider_compaction_applied = (
                 result.provider_compaction_applied or native_compaction_applied
             )
@@ -473,6 +535,8 @@ class _CodexHTTPError(RuntimeError):
         error_code: str | None = None,
         should_retry: bool | None = None,
         compaction_unsupported: bool = False,
+        reasoning_replay_rejected: bool = False,
+        reasoning_context_rejected: bool = False,
     ):
         super().__init__(message)
         self.status_code = status_code
@@ -481,6 +545,8 @@ class _CodexHTTPError(RuntimeError):
         self.error_code = error_code
         self.should_retry = should_retry
         self.compaction_unsupported = compaction_unsupported
+        self.reasoning_replay_rejected = reasoning_replay_rejected
+        self.reasoning_context_rejected = reasoning_context_rejected
 
 
 async def _request_codex(
@@ -523,6 +589,8 @@ async def _request_codex(
                         response.status_code, error_type, error_code, raw
                     ),
                     compaction_unsupported=compaction_unsupported,
+                    reasoning_replay_rejected=replay_rejection_in(response.status_code, raw),
+                    reasoning_context_rejected=context_rejection_in(response.status_code, raw),
                 )
             capture = ResponsesStreamCapture()
             (
@@ -553,6 +621,15 @@ async def _request_codex(
                     output_items=capture.output_items,
                     usage=usage,
                 )
+            result.reasoning_replay = capture_reasoning_replay(
+                capture.output_items,
+                target=ReplayTarget(
+                    provider=f"openai_codex:{url.rstrip('/')}",
+                    model=str(body.get("model") or ""),
+                ),
+                finish_reason=finish_reason,
+                completed=capture.succeeded,
+            ) if capture.completed else None
             return result
 
 

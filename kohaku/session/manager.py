@@ -38,6 +38,7 @@ from kohaku.attachments.context import media_paths_for_message
 from kohaku.config.paths import get_default_sessions_root, get_legacy_sessions_dir
 from kohaku.context.types import SessionPromptSnapshot
 from kohaku.providers.base import ProviderConversationState
+from kohaku.providers.openai_responses.reasoning_replay import strip_reasoning_replay
 from kohaku.runtime_context import (
     model_history_message,
     public_history_message,
@@ -2566,7 +2567,8 @@ class JsonlSessionStore:
                     "state": session.provider_state.to_private_record(),
                 }
             )
-        rows.extend(session.messages)
+        # In-memory provider reasoning must never reach the legacy file.
+        rows.extend(strip_reasoning_replay(session.messages))
         try:
             return b"".join(
                 (json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")

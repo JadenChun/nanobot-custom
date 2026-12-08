@@ -17,6 +17,8 @@ from kohaku.providers.base import (
     ToolCallRequest,
     parse_tool_arguments,
 )
+from kohaku.providers.openai_responses.reasoning_replay import extract_reasoning_replay
+from kohaku.providers.openai_responses.replay_route import ReplayTarget
 from kohaku.providers.openai_responses.state import (
     build_responses_compaction_state,
     build_responses_state,
@@ -189,6 +191,28 @@ def map_finish_reason(status: str | None) -> str:
 def is_replayable_finish_reason(finish_reason: str) -> bool:
     """Return whether a response can safely advance opaque conversation state."""
     return finish_reason in REPLAYABLE_FINISH_REASONS
+
+
+def capture_reasoning_replay(
+    output_items: object,
+    *,
+    target: ReplayTarget | None,
+    finish_reason: str,
+    completed: bool = True,
+) -> dict[str, Any] | None:
+    """Tag the encrypted reasoning items of a finished response for in-turn replay.
+
+    Returns None when replay is off for this request (no target, e.g. summary
+    requests), the response did not finish cleanly (partial reasoning is not
+    replayable), or it carried no encrypted reasoning.
+    """
+    if target is None or not completed or not is_replayable_finish_reason(finish_reason):
+        return None
+    return extract_reasoning_replay(
+        _response_object_list(output_items),
+        provider=target.provider,
+        model=target.model,
+    )
 
 
 def _response_finish_reason(
@@ -619,6 +643,7 @@ def parse_response_output(
     state_model: str | None = None,
     state_input_items: list[dict[str, Any]] | None = None,
     transport_receipt: ProviderConversationTransportReceipt | None = None,
+    replay_target: ReplayTarget | None = None,
 ) -> LLMResponse:
     """Parse an SDK ``Response`` object into an ``LLMResponse``."""
     response_object = _response_object(response) or {}
@@ -670,6 +695,12 @@ def parse_response_output(
         usage=usage,
         reasoning_content=reasoning_content if isinstance(reasoning_content, str) else None,
     )
+    if status is None or status == "completed":
+        result.reasoning_replay = capture_reasoning_replay(
+            output,
+            target=replay_target,
+            finish_reason=finish_reason,
+        )
     if (
         state_provider is not None
         and state_model is not None

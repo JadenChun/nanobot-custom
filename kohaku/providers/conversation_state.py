@@ -17,6 +17,7 @@ from kohaku.providers.base import (
     ProviderConversationState,
     ProviderConversationTransportReceipt,
 )
+from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
 from kohaku.providers.request_budget import derive_provider_request_limits
 from kohaku.utils.helpers import estimate_prompt_tokens_chain
 
@@ -748,7 +749,13 @@ class ProviderConversationStateController:
 
     @staticmethod
     def _portable_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Detach model-visible messages and omit controller-only markers."""
+        """Detach model-visible messages and omit controller-only markers.
+
+        Provider-tagged reasoning replay payloads are in-memory only and are
+        stripped at every persistence boundary, so they are not part of the
+        portable identity: the prefix digest and prefix comparison must agree
+        between a live transcript and one restored from disk.
+        """
         portable: list[dict[str, Any]] = []
         for message in messages:
             internal_meta = cast(object, message.get("_meta"))
@@ -759,6 +766,7 @@ class ProviderConversationStateController:
                 continue
             detached = deepcopy(message)
             detached.pop("_meta", None)
+            detached.pop(REASONING_REPLAY_KEY, None)
             portable.append(detached)
         return portable
 

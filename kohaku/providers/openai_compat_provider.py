@@ -53,17 +53,29 @@ from kohaku.providers.image_history import (
 )
 from kohaku.providers.openai_responses import (
     MISSING_TERMINAL_EVENT_MESSAGE,
+    ReplayTarget,
     ResponsesStreamCapture,
     build_responses_compaction_state,
     build_responses_state,
+    capture_reasoning_replay,
     consume_sdk_stream,
     convert_tools,
+    input_has_replayed_reasoning,
     is_compaction_compatibility_error,
     is_replayable_finish_reason,
     parse_response_output,
     prepare_responses_input,
+    replay_target_for,
     resolve_compact_threshold,
     responses_state_matches,
+    supports_all_turns_reasoning_context,
+)
+from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
+from kohaku.providers.openai_responses.replay_route import (
+    ALL_TURNS_REASONING_CONTEXT,
+    ENCRYPTED_REASONING_INCLUDE,
+    FALLBACK_REASONING_CONTEXT,
+    apply_replay_fallback,
 )
 from kohaku.providers.output_budget import CHAT_COMPLETIONS_AUTO_OUTPUT_CAP
 from kohaku.providers.provider_policy import (
@@ -129,6 +141,10 @@ _ALLOWED_MSG_KEYS = frozenset({
     "role", "content", "tool_calls", "tool_call_id", "name",
     "reasoning_content", "extra_content",
 })
+# The Responses conversion additionally keeps the in-memory reasoning replay
+# payload. It is never in _ALLOWED_MSG_KEYS, so no Chat Completions wire can
+# carry it.
+_RESPONSES_ALLOWED_MSG_KEYS = _ALLOWED_MSG_KEYS | {REASONING_REPLAY_KEY}
 _ALNUM = string.ascii_letters + string.digits
 
 _STANDARD_TC_KEYS = frozenset({"id", "type", "index", "function"})
@@ -600,6 +616,9 @@ class OpenAICompatProvider(LLMProvider):
     """
 
     _native_compaction_available = True
+    # Sticky per-instance switches, cleared when the route rejects the feature.
+    _reasoning_replay_available = True
+    _reasoning_context_available = True
     # A tool batch that returns images (for example a video tool's sampled
     # review frames) is bounded by count and bytes so one call cannot flood the
     # local vision context. The token budget still allows far more than this at
@@ -932,9 +951,18 @@ class OpenAICompatProvider(LLMProvider):
         model: str | None = None,
         *,
         preserve_role_alternation: bool = False,
+        keep_reasoning_replay: bool = False,
     ) -> list[dict[str, Any]]:
-        """Strip non-standard keys, normalize tool_call IDs."""
-        sanitized = LLMProvider._sanitize_request_messages(messages, _ALLOWED_MSG_KEYS)
+        """Strip non-standard keys, normalize tool_call IDs.
+
+        The reasoning replay payload survives only for the Responses
+        conversion (``keep_reasoning_replay=True``); Chat Completions requests
+        always drop it.
+        """
+        sanitized = LLMProvider._sanitize_request_messages(
+            messages,
+            _RESPONSES_ALLOWED_MSG_KEYS if keep_reasoning_replay else _ALLOWED_MSG_KEYS,
+        )
         id_map: dict[str, str] = {}
         pending_tool_ids: dict[str, deque[str]] = {}
         is_deepseek = bool(self._spec and self._spec.name == "deepseek")
@@ -2281,6 +2309,35 @@ class OpenAICompatProvider(LLMProvider):
     def _responses_state_model(self, model: str | None) -> str:
         return self._request_model_name(model or self.default_model)
 
+    def _preserves_responses_reasoning(self) -> bool:
+        """True for routes that replay plain-text reasoning (DeepSeek), not encrypted items."""
+        return bool(self._spec and self._spec.name == "deepseek")
+
+    def _reasoning_replay_target(
+        self,
+        wire_model: str,
+        provider_context: ProviderCallContext | None,
+        *,
+        preserve_reasoning: bool = False,
+    ) -> ReplayTarget | None:
+        """Route tag for reasoning replay: (state provider identity, wire model).
+
+        The same pair is computed when capturing a response and when building
+        the next request, so a payload replays only on the route and model that
+        produced it. Plain-text reasoning routes (DeepSeek) never use it.
+        """
+        return replay_target_for(
+            self._responses_state_provider(),
+            wire_model,
+            provider_context,
+            enabled=self._reasoning_replay_available and not preserve_reasoning,
+        )
+
+    def _responses_wire_model(self, model_name: str) -> str:
+        """The model name the Responses body carries, after configured overrides."""
+        override = getattr(self, "_extra_body", {}).get("model")
+        return override if isinstance(override, str) and override else model_name
+
     def can_resume_conversation_state(
         self,
         state: ProviderConversationState,
@@ -2417,6 +2474,7 @@ class OpenAICompatProvider(LLMProvider):
         sanitized_messages = self._sanitize_messages(
             self._sanitize_empty_content(messages),
             model_name,
+            keep_reasoning_replay=True,
         )
         sanitized_state = (
             provider_context.conversation_state
@@ -2428,10 +2486,16 @@ class OpenAICompatProvider(LLMProvider):
                 self._sanitize_messages(
                     self._sanitize_empty_content(sanitized_state.pending_messages),
                     model_name,
+                    keep_reasoning_replay=True,
                 )
             )
         is_deepseek = bool(self._spec and self._spec.name == "deepseek")
         preserve_reasoning = is_deepseek
+        replay_target = self._reasoning_replay_target(
+            self._responses_wire_model(model_name),
+            provider_context,
+            preserve_reasoning=preserve_reasoning,
+        )
         canonical_summary = (
             provider_context is not None
             and provider_context.source_summary_mode == "canonical"
@@ -2442,6 +2506,8 @@ class OpenAICompatProvider(LLMProvider):
             provider=self._responses_state_provider(),
             model=model_name,
             preserve_reasoning=preserve_reasoning,
+            replay_reasoning=replay_target is not None,
+            replay_model=replay_target.model if replay_target is not None else None,
         )
 
         body: dict[str, Any] = {
@@ -2471,12 +2537,23 @@ class OpenAICompatProvider(LLMProvider):
         if self._supports_temperature(model_name, reasoning_effort):
             body["temperature"] = temperature
 
-        if not self._supports_temperature(model_name, reasoning_effort) and not preserve_reasoning:
-            body["include"] = ["reasoning.encrypted_content"]
+        # The capability follows the model the server sees, so an alias routed
+        # through an extra_body model override is judged by its wire name too.
+        replay_capable = supports_all_turns_reasoning_context(
+            model_name
+        ) or supports_all_turns_reasoning_context(self._responses_wire_model(model_name))
+        if not preserve_reasoning and (
+            not self._supports_temperature(model_name, reasoning_effort) or replay_capable
+        ):
+            body["include"] = [ENCRYPTED_REASONING_INCLUDE]
         if reasoning_effort and (reasoning_effort.lower() != "none" or is_deepseek):
             body["reasoning"] = {"effort": reasoning_effort}
-        if replayed and "gpt-5.6" in model_name.lower():
-            body.setdefault("reasoning", {})["context"] = "all_turns"
+        if (
+            (replayed or input_has_replayed_reasoning(input_items))
+            and self._reasoning_context_available
+            and replay_capable
+        ):
+            body.setdefault("reasoning", {})["context"] = ALL_TURNS_REASONING_CONTEXT
 
         if tools:
             body["tools"] = convert_tools(tools)
@@ -2556,37 +2633,55 @@ class OpenAICompatProvider(LLMProvider):
         *,
         completion_reserve_tokens: int | None = None,
     ) -> Any:
-        """Retry Responses once without server compaction on compatibility errors."""
-        try:
-            self.validate_finalized_request(
-                body, transport="openai_responses", model=str(body.get("model") or ""),
-                provider_context=provider_context,
-                completion_reserve_tokens=completion_reserve_tokens,
-            )
-            self._record_transport_attempt(provider_context)
-            return await client.responses.create(**body)
-        except Exception as exc:
-            if (
-                (provider_context is not None and provider_context.single_attempt)
-                or
-                "context_management" not in body
-                or not is_compaction_compatibility_error(exc)
-            ):
-                raise
-            self._native_compaction_available = False
-            body.pop("context_management", None)
-            logger.warning(
-                "Responses server compaction unsupported; disabled for this provider instance "
-                "(status={})",
-                getattr(exc, "status_code", None),
-            )
-            self.validate_finalized_request(
-                body, transport="openai_responses", model=str(body.get("model") or ""),
-                provider_context=provider_context,
-                completion_reserve_tokens=completion_reserve_tokens,
-            )
-            self._record_transport_attempt(provider_context)
-            return await client.responses.create(**body)
+        """Retry Responses once per unsupported optional feature.
+
+        Tolerated compatibility errors: server compaction, the
+        ``reasoning.context`` field, and replayed encrypted reasoning that the
+        route cannot decrypt (pooled keys/orgs, proxies). Each is dropped from
+        the body and disabled for this provider instance, then the request is
+        resent without it.
+        """
+        retried: set[str] = set()
+        while True:
+            try:
+                self.validate_finalized_request(
+                    body, transport="openai_responses", model=str(body.get("model") or ""),
+                    provider_context=provider_context,
+                    completion_reserve_tokens=completion_reserve_tokens,
+                )
+                self._record_transport_attempt(provider_context)
+                return await client.responses.create(**body)
+            except Exception as exc:
+                if provider_context is not None and provider_context.single_attempt:
+                    raise
+                if (
+                    "compaction" not in retried
+                    and "context_management" in body
+                    and is_compaction_compatibility_error(exc)
+                ):
+                    retried.add("compaction")
+                    self._native_compaction_available = False
+                    body.pop("context_management", None)
+                    logger.warning(
+                        "Responses server compaction unsupported; disabled for this "
+                        "provider instance (status={})",
+                        getattr(exc, "status_code", None),
+                    )
+                    continue
+                feature = apply_replay_fallback(body, exc, retried)
+                if feature is None:
+                    raise
+                retried.add(feature)
+                if feature == FALLBACK_REASONING_CONTEXT:
+                    self._reasoning_context_available = False
+                else:
+                    self._reasoning_replay_available = False
+                logger.warning(
+                    "Responses route rejected {}; disabled for this provider instance "
+                    "(status={})",
+                    feature,
+                    getattr(exc, "status_code", None),
+                )
 
     # ------------------------------------------------------------------
     # Response parsing
@@ -3187,6 +3282,11 @@ class OpenAICompatProvider(LLMProvider):
                         transport_receipt=self.conversation_state_transport_receipt(
                             str(body["model"])
                         ),
+                        replay_target=self._reasoning_replay_target(
+                            str(body["model"]),
+                            provider_context,
+                            preserve_reasoning=self._preserves_responses_reasoning(),
+                        ),
                     )
                     self._record_responses_success(model, reasoning_effort)
                     return result
@@ -3384,6 +3484,17 @@ class OpenAICompatProvider(LLMProvider):
                 reasoning_content=reasoning_content,
                 error_kind="summary_incomplete_stream" if incomplete_auxiliary else None,
             )
+            if capture.completed:
+                result.reasoning_replay = capture_reasoning_replay(
+                    capture.output_items,
+                    target=self._reasoning_replay_target(
+                        str(body["model"]),
+                        provider_context,
+                        preserve_reasoning=self._preserves_responses_reasoning(),
+                    ),
+                    finish_reason=finish_reason,
+                    completed=capture.succeeded,
+                )
             if capture.completed and is_replayable_finish_reason(finish_reason):
                 transport_receipt = self.conversation_state_transport_receipt(
                     str(body["model"])

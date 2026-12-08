@@ -13,6 +13,7 @@ from kohaku.providers.base import (
     ProviderConversationTransportReceipt,
 )
 from kohaku.providers.openai_responses.converters import convert_messages
+from kohaku.providers.openai_responses.replay_route import ReplayTarget
 
 RESPONSES_STATE_KIND = "openai_responses"
 RESPONSES_STATE_VERSION = 1
@@ -48,16 +49,33 @@ def prepare_responses_input(
     provider: str,
     model: str,
     preserve_reasoning: bool = False,
+    replay_reasoning: bool = False,
+    replay_model: str | None = None,
 ) -> tuple[str, list[dict[str, Any]], bool]:
     """Build a request from exact prior items plus only newly appended messages.
 
     The full Chat transcript remains the source for the current instructions.
     When no compatible state exists, it is converted normally as a safe
     fallback.
+
+    With *replay_reasoning*, assistant messages carrying provider-tagged
+    reasoning for this exact (provider, model) route replay it. The route tag
+    is the same pair used to match bound state, so capture and send agree. When
+    bound state is replayed it already contains the reasoning of the responses
+    it covers; the pending delta never repeats an item the state holds.
+
+    *replay_model* is the route tag's model when it differs from *model* (a
+    configured wire-model override); it defaults to *model*.
     """
+    replay_target = (
+        ReplayTarget(provider=provider, model=replay_model or model)
+        if replay_reasoning
+        else None
+    )
     instructions, fallback_items = convert_messages(
         messages,
         preserve_reasoning=preserve_reasoning,
+        replay_target=replay_target,
     )
     if state is None or not responses_state_matches(
         state,
@@ -74,13 +92,37 @@ def prepare_responses_input(
         state.pending_messages,
         preserve_reasoning=preserve_reasoning,
         normalize_ids=False,
+        replay_target=replay_target,
     )
+    delta_items = _without_reasoning_already_in(prior_items, delta_items)
     logger.debug(
         "Replaying Responses state: prior_items={} pending_messages={}",
         len(prior_items),
         len(state.pending_messages),
     )
     return instructions, [*deepcopy(prior_items), *delta_items], True
+
+
+def _encrypted_reasoning(item: dict[str, Any]) -> str | None:
+    encrypted = item.get("encrypted_content")
+    if item.get("type") == "reasoning" and isinstance(encrypted, str) and encrypted:
+        return encrypted
+    return None
+
+
+def _without_reasoning_already_in(
+    prior_items: list[dict[str, Any]],
+    delta_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop delta reasoning items whose encrypted blob bound state already holds."""
+    held = {blob for item in prior_items if (blob := _encrypted_reasoning(item)) is not None}
+    if not held:
+        return delta_items
+    return [
+        item
+        for item in delta_items
+        if (blob := _encrypted_reasoning(item)) is None or blob not in held
+    ]
 
 
 def build_responses_state(

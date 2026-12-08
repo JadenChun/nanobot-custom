@@ -7,6 +7,12 @@ import json
 from typing import Any, cast
 
 from kohaku.providers.base import tool_arguments_json_for_replay
+from kohaku.providers.openai_responses.reasoning_replay import (
+    reasoning_input_items,
+    reasoning_replay_matches,
+    reasoning_replay_of,
+)
+from kohaku.providers.openai_responses.replay_route import ReplayTarget
 
 
 def _as_json_object(value: object) -> dict[str, Any] | None:
@@ -18,6 +24,7 @@ def convert_messages(
     *,
     preserve_reasoning: bool = False,
     normalize_ids: bool = True,
+    replay_target: ReplayTarget | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Convert Chat Completions messages to Responses API input items.
 
@@ -25,6 +32,13 @@ def convert_messages(
     from any ``system`` role message and *input_items* is the Responses API
     ``input`` array. Portable reconstruction normalizes IDs; exact native
     pending deltas must explicitly pass ``normalize_ids=False``.
+
+    When *replay_target* is given, an assistant message that carries a
+    provider-tagged reasoning payload for exactly that route gets its encrypted
+    reasoning items (without server ids) emitted before its text and function
+    calls. Payloads for any other route are dropped silently. A payload is only
+    emitted when the message produces a following item, because a trailing
+    reasoning item with nothing after it is not a valid replay.
     """
     system_prompt = ""
     input_items: list[dict[str, Any]] = []
@@ -63,6 +77,7 @@ def convert_messages(
             continue
 
         if role == "assistant":
+            assistant_items: list[dict[str, Any]] = []
             if preserve_reasoning:
                 reasoning = msg.get("reasoning_content")
                 if isinstance(reasoning, str) and reasoning:
@@ -72,7 +87,7 @@ def convert_messages(
                     })
             if isinstance(content, str) and content:
                 message_id = _unique_item_id(f"msg_{idx}", used_item_ids)
-                input_items.append({
+                assistant_items.append({
                     "type": "message", "role": "assistant",
                     "content": [{"type": "output_text", "text": content}],
                     "status": "completed", "id": message_id,
@@ -88,13 +103,22 @@ def convert_messages(
                     response_item_id = _unique_item_id(
                         normalize_portable_id(response_item_id, "fc_"), used_item_ids,
                     )
-                input_items.append({
+                assistant_items.append({
                     "type": "function_call",
                     "id": response_item_id,
                     "call_id": call_ids.get(call_id, call_id) if normalize_ids else call_id,
                     "name": fn.get("name"),
                     "arguments": tool_arguments_json_for_replay(fn.get("arguments")),
                 })
+            if replay_target is not None and assistant_items:
+                payload = reasoning_replay_of(msg)
+                if payload is not None and reasoning_replay_matches(
+                    payload,
+                    provider=replay_target.provider,
+                    model=replay_target.model,
+                ):
+                    input_items.extend(reasoning_input_items(payload))
+            input_items.extend(assistant_items)
             continue
 
         if role == "tool":

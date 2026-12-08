@@ -69,6 +69,7 @@ from kohaku.providers.image_history import (
     MAX_TOOL_IMAGES_PER_BATCH,
     recent_image_messages,
 )
+from kohaku.providers.openai_responses.reasoning_replay import strip_reasoning_replay
 from kohaku.providers.request_budget import (
     BackendContextOverflow,
     FinalizedRequestBudgetExceeded,
@@ -87,6 +88,7 @@ from kohaku.utils.helpers import (
     build_assistant_message,
     estimate_message_tokens,
     extract_reasoning,
+    strip_checkpoint_reasoning_replay,
     strip_reasoning_tags,
 )
 from kohaku.utils.llm_runtime import LLMRuntime
@@ -853,7 +855,7 @@ class AgentRunner:
                 spec = replace(spec, source_transcript=spec.source_transcript_builder(spec.tools))
             hook = spec.hook or AgentHook()
             messages, compaction = self._initial_transcript_and_compaction(spec)
-            context = AgentRunHookContext(messages=deepcopy(messages))
+            context = AgentRunHookContext(messages=deepcopy(strip_reasoning_replay(messages)))
             llm_usage_source_token = bind_llm_usage_source(
                 spec.llm_usage_source or source_from_session_key(spec.session_key)
             )
@@ -870,7 +872,7 @@ class AgentRunner:
                 self.context_governor.admit_source_checkpoint(request_state, request_state.source.transcript,
                     tool_definitions=self._surface_definitions(spec, spec.tools))
                 if request_state.source.projection_epoch != before_epoch:
-                    context.messages = deepcopy(messages)
+                    context.messages = deepcopy(strip_reasoning_replay(messages))
             before_mcp = frozenset(name for name in spec.tools.tool_names if name.startswith("mcp_"))
             await hook.before_run(context)
             after_mcp = frozenset(name for name in spec.tools.tool_names if name.startswith("mcp_"))
@@ -887,7 +889,7 @@ class AgentRunner:
                     request_state.source.replace_projection(updated)
                     messages[:] = updated.messages()
                     request_state.conversation.replace_transcript(messages)
-                    context.messages = deepcopy(messages)
+                    context.messages = deepcopy(strip_reasoning_replay(messages))
             if spec.tool_surface is not None:
                 spec.tool_surface.activate_requested_namespaces()
             result = await self._run_core(spec, hook, messages, request_state)
@@ -910,7 +912,7 @@ class AgentRunner:
                         type(settlement_error).__name__,
                     )
                 spec.source_writer.fail()
-            context.messages = deepcopy(messages)
+            context.messages = deepcopy(strip_reasoning_replay(messages))
             context.stop_reason = "cancelled"
             context.error = None
             context.exception = exc
@@ -931,14 +933,14 @@ class AgentRunner:
                         type(settlement_error).__name__,
                     )
                 spec.source_writer.fail()
-            context.messages = deepcopy(messages)
+            context.messages = deepcopy(strip_reasoning_replay(messages))
             context.stop_reason = "error"
             context.error = f"Error: {type(exc).__name__}: {exc}"
             context.exception = exc
             await hook.on_error(context)
             raise
         else:
-            context.messages = deepcopy(result.messages)
+            context.messages = deepcopy(strip_reasoning_replay(result.messages))
             context.final_content = result.final_content
             context.tools_used = list(result.tools_used)
             context.usage = result.usage
@@ -958,7 +960,7 @@ class AgentRunner:
             return result
         finally:
             try:
-                context.messages = deepcopy(messages)
+                context.messages = deepcopy(strip_reasoning_replay(messages))
                 context.context_usage = request_state.context_usage if request_state is not None else None
                 if context.exception is None:
                     await hook.on_finally(context)
@@ -1202,6 +1204,7 @@ class AgentRunner:
                     tool_calls=[tc.to_openai_tool_call() for tc in response.tool_calls],
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
+                    reasoning_replay=response.reasoning_replay,
                 )
                 assistant_message = conversation_state.project_response_message(
                     assistant_message,
@@ -1626,6 +1629,7 @@ class AgentRunner:
                                     finalized_content,
                                     reasoning_content=finalized_response.reasoning_content,
                                     thinking_blocks=finalized_response.thinking_blocks,
+                                    reasoning_replay=finalized_response.reasoning_replay,
                                 ),
                                 finalized_response,
                             )
@@ -1773,6 +1777,7 @@ class AgentRunner:
                             clean,
                             reasoning_content=response.reasoning_content,
                             thinking_blocks=response.thinking_blocks,
+                            reasoning_replay=response.reasoning_replay,
                         ),
                         response,
                     ), request_state.source, recorded_response.source_event_id)
@@ -1803,6 +1808,7 @@ class AgentRunner:
                     clean,
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
+                    reasoning_replay=response.reasoning_replay,
                 )
                 assistant_message = conversation_state.project_response_message(
                     assistant_message,
@@ -1906,6 +1912,7 @@ class AgentRunner:
                         clean,
                         reasoning_content=response.reasoning_content,
                         thinking_blocks=response.thinking_blocks,
+                        reasoning_replay=response.reasoning_replay,
                     ),
                     response,
                 ), request_state.source, recorded_response.source_event_id,
@@ -2001,7 +2008,9 @@ class AgentRunner:
             policy_metadata = {**policy_metadata, "budget_continuations": budget.rounds}
         return AgentRunResult(
             final_content=final_content,
-            messages=messages,
+            # Reasoning replay is request-only provider state; the result is the
+            # persistence/exposure boundary for everything downstream of the run.
+            messages=strip_reasoning_replay(messages),
             tools_used=tools_used,
             usage=usage,
             round_usages=round_usages,
@@ -3321,6 +3330,7 @@ class AgentRunner:
             tool_calls=[tc.to_openai_tool_call() for tc in response.tool_calls],
             reasoning_content=response.reasoning_content,
             thinking_blocks=response.thinking_blocks,
+            reasoning_replay=response.reasoning_replay,
         )
         completion_tokens = estimate_message_tokens(assistant_message)
         return LLMUsage.estimated(
@@ -3346,7 +3356,7 @@ class AgentRunner:
     ) -> None:
         callback = spec.checkpoint_callback
         if callback is not None:
-            await callback(payload)
+            await callback(strip_checkpoint_reasoning_replay(payload))
 
     @staticmethod
     def _append_final_message(messages: list[dict[str, Any]], content: str | None) -> None:

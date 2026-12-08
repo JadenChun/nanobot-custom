@@ -295,14 +295,23 @@ class ProviderConversationState:
         )
 
     def to_private_record(self) -> dict[str, Any]:
-        """Serialize for the private session sidecar, never for public history."""
+        """Serialize for the private session sidecar, never for public history.
+
+        In-memory pending messages may carry provider-tagged reasoning replay
+        payloads (see openai_responses/reasoning_replay.py). Those stay in
+        memory only, so they are stripped here, at the persistence boundary;
+        ``with_pending_messages`` keeps them so bound routes can still replay.
+        """
+        # Imported lazily: the openai_responses package imports this module.
+        from kohaku.providers.openai_responses.reasoning_replay import strip_reasoning_replay
+
         record: dict[str, Any] = {
             "kind": self.kind,
             "provider": self.provider,
             "model": self.model,
             "version": self.version,
             "payload": deepcopy(self.payload),
-            "pending_messages": deepcopy(self.pending_messages),
+            "pending_messages": deepcopy(strip_reasoning_replay(self.pending_messages)),
         }
         if (
             self.continuation_metadata_present
@@ -770,6 +779,9 @@ class LLMResponse:
     retry_after: float | None = None  # Provider supplied retry wait in seconds.
     reasoning_content: str | None = None  # Kimi, DeepSeek-R1, MiMo etc.
     thinking_blocks: list[dict[str, Any]] | None = None  # Anthropic extended thinking
+    # Provider-tagged encrypted Responses reasoning items for in-turn replay.
+    # Shape and privacy rules: kohaku/providers/openai_responses/reasoning_replay.py.
+    reasoning_replay: dict[str, Any] | None = field(default=None, repr=False)
     provider_state: ProviderConversationState | None = field(default=None, repr=False)
     # True only when this response installed a new provider-native compaction
     # boundary. Replaying an older compaction item does not set this flag.
@@ -1027,6 +1039,7 @@ class LLMProvider(ABC):
                     tool_calls=[call.to_openai_tool_call() for call in response.tool_calls],
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
+                    reasoning_replay=response.reasoning_replay,
                 )
                 usage = LLMUsage.estimated(
                     input_tokens=max(0, input_tokens),
@@ -1470,7 +1483,23 @@ class LLMProvider(ABC):
         Some providers (OpenAI-compat, Azure, vLLM, Ollama, etc.) reject requests
         where the last message is 'assistant' (prefill not supported) or two
         consecutive non-system messages share the same role.
+
+        Reasoning replay payloads (``provider_reasoning``) travel with the assistant
+        message that survives. When two plain-text assistant messages are merged
+        into one, their payloads are kept only if both carry one and the tags
+        (provider, model) are identical; the items are then concatenated in
+        order. In every other case the merged message carries no payload,
+        because reasoning cannot be attributed to the merged text. Replaced or
+        discarded messages take their payload with them, and a trailing
+        assistant recovered as a user message loses its payload. Dropping
+        reasoning is always safe; replaying it against the wrong text is not.
         """
+        # Imported lazily: the openai_responses package imports this module.
+        from kohaku.providers.openai_responses.reasoning_replay import (
+            REASONING_REPLAY_KEY,
+            reasoning_replay_of,
+        )
+
         if not messages:
             return messages
 
@@ -1518,6 +1547,22 @@ class LLMProvider(ABC):
                 curr_content = msg.get("content") or ""
                 if isinstance(prev_content, str) and isinstance(curr_content, str):
                     prev["content"] = (prev_content + "\n\n" + curr_content).strip()
+                    if role == "assistant":
+                        prev_payload = reasoning_replay_of(prev)
+                        curr_payload = reasoning_replay_of(msg)
+                        if (
+                            prev_payload is not None
+                            and curr_payload is not None
+                            and prev_payload["provider"] == curr_payload["provider"]
+                            and prev_payload["model"] == curr_payload["model"]
+                        ):
+                            prev[REASONING_REPLAY_KEY] = {
+                                "provider": prev_payload["provider"],
+                                "model": prev_payload["model"],
+                                "items": [*prev_payload["items"], *curr_payload["items"]],
+                            }
+                        else:
+                            prev.pop(REASONING_REPLAY_KEY, None)
                 elif role == "user":
                     combined = dict(msg)
                     combined["content"] = [
@@ -1545,6 +1590,7 @@ class LLMProvider(ABC):
         ):
             recovered = dict(last_popped)
             recovered["role"] = "user"
+            recovered.pop(REASONING_REPLAY_KEY, None)
             merged.append(recovered)
 
         # Safety net: ensure the first non-system message is not a bare

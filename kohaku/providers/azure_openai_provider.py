@@ -41,14 +41,25 @@ from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
     build_responses_compaction_state,
     build_responses_state,
+    capture_reasoning_replay,
     consume_sdk_stream,
     convert_tools,
+    input_has_replayed_reasoning,
     is_compaction_compatibility_error,
     is_replayable_finish_reason,
     parse_response_output,
     prepare_responses_input,
+    replay_target_for,
     resolve_compact_threshold,
     responses_state_matches,
+    supports_all_turns_reasoning_context,
+)
+from kohaku.providers.openai_responses.replay_route import (
+    ALL_TURNS_REASONING_CONTEXT,
+    ENCRYPTED_REASONING_INCLUDE,
+    FALLBACK_REASONING_CONTEXT,
+    ReplayTarget,
+    apply_replay_fallback,
 )
 
 _AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
@@ -173,6 +184,9 @@ class AzureOpenAIProvider(LLMProvider):
         )
 
     supports_prompt_cache_key = True
+    # Sticky per-instance switches, cleared when the route rejects the feature.
+    _reasoning_replay_available = True
+    _reasoning_context_available = True
 
     # ------------------------------------------------------------------
     # Helpers
@@ -191,6 +205,19 @@ class AzureOpenAIProvider(LLMProvider):
 
     def _responses_state_provider(self) -> str:
         return f"azure_openai:{str(self.api_base).rstrip('/')}"
+
+    def _reasoning_replay_target(
+        self,
+        deployment: str,
+        provider_context: ProviderCallContext | None,
+    ) -> ReplayTarget | None:
+        """Route tag for reasoning replay: (state provider identity, deployment name)."""
+        return replay_target_for(
+            self._responses_state_provider(),
+            deployment,
+            provider_context,
+            enabled=self._reasoning_replay_available,
+        )
 
     def can_resume_conversation_state(
         self,
@@ -268,6 +295,8 @@ class AzureOpenAIProvider(LLMProvider):
             state=sanitized_state,
             provider=self._responses_state_provider(),
             model=deployment,
+            replay_reasoning=self._reasoning_replay_target(deployment, provider_context)
+            is not None,
         )
 
         body: dict[str, Any] = {
@@ -297,12 +326,18 @@ class AzureOpenAIProvider(LLMProvider):
         if self._supports_temperature(deployment, reasoning_effort):
             body["temperature"] = temperature
 
-        if not self._supports_temperature(deployment, reasoning_effort):
-            body["include"] = ["reasoning.encrypted_content"]
+        if not self._supports_temperature(
+            deployment, reasoning_effort
+        ) or supports_all_turns_reasoning_context(deployment):
+            body["include"] = [ENCRYPTED_REASONING_INCLUDE]
         if reasoning_effort and reasoning_effort.lower() != "none":
             body["reasoning"] = {"effort": reasoning_effort}
-        if replayed and "gpt-5.6" in deployment.lower():
-            body.setdefault("reasoning", {})["context"] = "all_turns"
+        if (
+            (replayed or input_has_replayed_reasoning(input_items))
+            and self._reasoning_context_available
+            and supports_all_turns_reasoning_context(deployment)
+        ):
+            body.setdefault("reasoning", {})["context"] = ALL_TURNS_REASONING_CONTEXT
 
         if tools:
             body["tools"] = convert_tools(tools)
@@ -318,33 +353,51 @@ class AzureOpenAIProvider(LLMProvider):
         body: dict[str, Any],
         provider_context: ProviderCallContext | None = None,
     ) -> Any:
-        """Retry once without server compaction when Azure rejects the option."""
-        try:
-            self.validate_finalized_request(
-                body, transport="azure_openai_responses", model=str(body.get("model") or ""),
-                provider_context=provider_context,
-            )
-            record_transport_attempt(provider_context)
-            return cast(Any, await self._client.responses.create(**body))
-        except Exception as exc:
-            if (
-                "context_management" not in body
-                or not is_compaction_compatibility_error(exc)
-            ):
-                raise
-            self._native_compaction_available = False
-            body.pop("context_management", None)
-            logger.warning(
-                "Azure Responses server compaction unsupported; disabled for this provider "
-                "instance (status={})",
-                getattr(exc, "status_code", None),
-            )
-            self.validate_finalized_request(
-                body, transport="azure_openai_responses", model=str(body.get("model") or ""),
-                provider_context=provider_context,
-            )
-            record_transport_attempt(provider_context)
-            return cast(Any, await self._client.responses.create(**body))
+        """Retry once per optional feature Azure rejects.
+
+        Tolerated compatibility errors: server compaction, the
+        ``reasoning.context`` field, and replayed encrypted reasoning the
+        deployment cannot decrypt. Each is dropped from the body and disabled
+        for this provider instance before the request is resent.
+        """
+        retried: set[str] = set()
+        while True:
+            try:
+                self.validate_finalized_request(
+                    body, transport="azure_openai_responses", model=str(body.get("model") or ""),
+                    provider_context=provider_context,
+                )
+                record_transport_attempt(provider_context)
+                return cast(Any, await self._client.responses.create(**body))
+            except Exception as exc:
+                if (
+                    "compaction" not in retried
+                    and "context_management" in body
+                    and is_compaction_compatibility_error(exc)
+                ):
+                    retried.add("compaction")
+                    self._native_compaction_available = False
+                    body.pop("context_management", None)
+                    logger.warning(
+                        "Azure Responses server compaction unsupported; disabled for this "
+                        "provider instance (status={})",
+                        getattr(exc, "status_code", None),
+                    )
+                    continue
+                feature = apply_replay_fallback(body, exc, retried)
+                if feature is None:
+                    raise
+                retried.add(feature)
+                if feature == FALLBACK_REASONING_CONTEXT:
+                    self._reasoning_context_available = False
+                else:
+                    self._reasoning_replay_available = False
+                logger.warning(
+                    "Azure Responses rejected {}; disabled for this provider instance "
+                    "(status={})",
+                    feature,
+                    getattr(exc, "status_code", None),
+                )
 
     @staticmethod
     def _handle_error(e: Exception) -> LLMResponse:
@@ -441,6 +494,7 @@ class AzureOpenAIProvider(LLMProvider):
                 transport_receipt=self.conversation_state_transport_receipt(
                     str(body["model"])
                 ),
+                replay_target=self._reasoning_replay_target(str(body["model"]), provider_context),
             )
         except ProviderRequestRejected:
             raise
@@ -487,6 +541,13 @@ class AzureOpenAIProvider(LLMProvider):
                 usage=usage,
                 reasoning_content=reasoning_content,
             )
+            if capture.completed:
+                result.reasoning_replay = capture_reasoning_replay(
+                    capture.output_items,
+                    target=self._reasoning_replay_target(str(body["model"]), provider_context),
+                    finish_reason=finish_reason,
+                    completed=capture.succeeded,
+                )
             if capture.completed and is_replayable_finish_reason(finish_reason):
                 transport_receipt = self.conversation_state_transport_receipt(
                     str(body["model"])
