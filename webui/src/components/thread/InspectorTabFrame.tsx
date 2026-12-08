@@ -4,6 +4,7 @@ import { useRef, type ReactNode } from "react";
 
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
+import { useMobileBack } from "@/hooks/useMobileBack";
 
 /**
  * Shared chrome for a side-panel tab. Docked, it is just the content column.
@@ -28,6 +29,12 @@ export function InspectorTabFrame({
   children: ReactNode;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  // Android Back pops the full-screen tab, like its close button; with several tabs open
+  // the reducer then selects the neighbour, so Back unwinds in opening order.
+  useMobileBack(() => {
+    onClose();
+    return true;
+  }, modal && visible);
   const content = (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
       {modal ? (

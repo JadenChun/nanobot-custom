@@ -9,6 +9,7 @@ import { ThreadShell } from "@/components/thread/ThreadShell";
 import i18n from "@/i18n";
 import { FullAccessSetupError } from "@/lib/api";
 import { CLI_APPS_CHANGED_EVENT } from "@/lib/cli-app-events";
+import { handleAppBack } from "@/lib/back-stack";
 import { installMobileRuntime, resetMobileRuntime, type MobileRuntime } from "@/lib/mobile-runtime";
 import type {
   CanonicalRunSnapshot,
@@ -9304,6 +9305,137 @@ describe("ThreadShell side panel full view", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("inspector-full-view-toggle")).not.toBeInTheDocument();
       });
+    } finally {
+      resetMobileRuntime();
+      restore();
+    }
+  });
+});
+
+
+describe("ThreadShell mobile side panel back stack", () => {
+  const fakeMobileRuntime = {
+    transport: {} as MobileRuntime["transport"],
+    request: async () => ({ requestId: 1, status: 200, headers: {}, bodyBase64: "" }),
+    handshake: async () => ({}),
+    read: async () => ({}),
+    onEvent: async () => () => undefined,
+    createWebSocket: () => ({}) as WebSocket,
+  } as MobileRuntime;
+
+  async function renderShell(chatId: string) {
+    await preloadMarkdownText();
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("websocket%3A" + chatId + "/webui-thread")) {
+          return Promise.resolve(httpJson(transcriptFromSimpleMessages([
+            { role: "assistant", content: "Open `files/one.txt`" },
+          ])));
+        }
+        if (url.includes("/file-preview?") && url.includes("probe=1")) {
+          return Promise.resolve(httpJson({ available: true }));
+        }
+        if (url.includes("/file-preview?")) {
+          return Promise.resolve(httpJson({
+            path: "/project/files/one.txt",
+            display_path: "files/one.txt",
+            project_path: "/project",
+            language: "text",
+            content: "one-marker\n",
+            size: 11,
+            truncated: false,
+          }));
+        }
+        if (url.includes("/automations")) return Promise.resolve(httpJson({ jobs: [] }));
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
+    const { container } = render(wrap(
+      client,
+      <ThreadShell session={session(chatId)} title="Back stack chat" onToggleSidebar={() => {}} />,
+    ));
+    const fileReference = await screen.findByTestId("inline-file-path");
+    await waitFor(() => expect(fileReference).toHaveAttribute("role", "button"));
+    const shell = container.querySelector("section") as HTMLElement;
+    const resize = (next: number) => {
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: next });
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+      act(() => {
+        observer!.callback([], observer as unknown as ResizeObserver);
+      });
+    };
+    resize(1_200);
+    return { client, fileReference, resize, restore: () => resizeObserver.restore() };
+  }
+
+  it("returns to the summary when an item opened from it is dismissed, also after the app resumes", async () => {
+    const chatId = "back-stack-summary";
+    const { client, resize, restore } = await renderShell(chatId);
+    try {
+      act(() => {
+        client._emitChat(chatId, { event: "goal_status", chat_id: chatId, status: "running", started_at: 2, turn_id: "t1" });
+        client._emitChat(chatId, {
+          event: "file_edit",
+          chat_id: chatId,
+          turn_id: "t1",
+          edits: [{ call_id: "edit-a", tool: "edit_file", path: "src/a.py", added: 3, deleted: 1, status: "done" }],
+        });
+      });
+      installMobileRuntime(fakeMobileRuntime);
+      resize(500);
+
+      fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+      const menu = within(await screen.findByTestId("session-summary-menu"));
+      fireEvent.click(menu.getByRole("button", { name: "Files changed (1)" }));
+
+      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
+      expect(await screen.findByRole("dialog")).toHaveTextContent("Changes");
+
+      // The app goes to the background and comes back: the stack is still there.
+      const setVisibility = (state: "hidden" | "visible") => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+        document.dispatchEvent(new Event("visibilitychange"));
+      };
+      setVisibility("hidden");
+      setVisibility("visible");
+      delete (document as unknown as { visibilityState?: string }).visibilityState;
+
+      act(() => {
+        expect(handleAppBack()).toBe(true);
+      });
+
+      expect(await screen.findByTestId("session-summary-menu")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).not.toBeInTheDocument());
+
+      // Back from the summary itself just closes it; nothing is left to return to.
+      act(() => {
+        expect(handleAppBack()).toBe(true);
+      });
+      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
+    } finally {
+      resetMobileRuntime();
+      restore();
+    }
+  });
+
+  it("does not bring the summary back for an item opened from the chat", async () => {
+    const { fileReference, resize, restore } = await renderShell("back-stack-chat");
+    try {
+      fireEvent.click(fileReference);
+      expect(await screen.findByTestId("file-preview-panel")).toHaveTextContent("one-marker");
+      installMobileRuntime(fakeMobileRuntime);
+      resize(500);
+
+      act(() => {
+        expect(handleAppBack()).toBe(true);
+      });
+
+      await waitFor(() => expect(screen.queryByTestId("file-preview-panel")).not.toBeInTheDocument());
+      expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument();
     } finally {
       resetMobileRuntime();
       restore();

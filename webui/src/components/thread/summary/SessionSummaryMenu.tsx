@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { useMobileBack } from "@/hooks/useMobileBack";
 import { cn } from "@/lib/utils";
 
 export interface SessionSummaryMenuProps {
@@ -24,6 +25,11 @@ export interface SessionSummaryMenuProps {
   onOpenChange: (open: boolean) => void;
   /** Use a bottom sheet instead of a popover. */
   sheet: boolean;
+  /**
+   * Called just before a row opens an item in the side panel (not for jumps or inserted
+   * references), so the shell can bring the menu back when that item is dismissed.
+   */
+  onOpenItem?: () => void;
   sections: Omit<SessionSummarySectionsProps, "active">;
 }
 
@@ -36,9 +42,11 @@ const TRIGGER_CLASS = cn(
 function closeAfter<A extends unknown[]>(
   action: ((...args: A) => void) | undefined,
   close: () => void,
+  beforeAction?: () => void,
 ): ((...args: A) => void) | undefined {
   if (!action) return undefined;
   return (...args: A) => {
+    beforeAction?.();
     action(...args);
     close();
   };
@@ -52,21 +60,28 @@ export function SessionSummaryMenu({
   open,
   onOpenChange,
   sheet,
+  onOpenItem,
   sections,
 }: SessionSummaryMenuProps) {
   const { t } = useTranslation("common");
   const menuOpen = mode === "menu" && open;
   const pressed = mode === "card" ? cardVisible : menuOpen;
   const close = () => onOpenChange(false);
+  // Android Back dismisses the bottom sheet first; an item opened from it goes back to it.
+  useMobileBack(() => {
+    close();
+    return true;
+  }, sheet && menuOpen);
 
   const wrapped: Omit<SessionSummarySectionsProps, "active"> = {
     ...sections,
-    onOpenActivity: closeAfter(sections.onOpenActivity, close) ?? sections.onOpenActivity,
-    onOpenProcess: closeAfter(sections.onOpenProcess, close),
-    onRevealFileChange: closeAfter(sections.onRevealFileChange, close),
+    onOpenActivity: closeAfter(sections.onOpenActivity, close, onOpenItem) ?? sections.onOpenActivity,
+    onOpenProcess: closeAfter(sections.onOpenProcess, close, onOpenItem),
+    onRevealFileChange: closeAfter(sections.onRevealFileChange, close, onOpenItem),
     artifacts: sections.artifacts && {
       ...sections.artifacts,
-      onOpenArtifact: closeAfter(sections.artifacts.onOpenArtifact, close) ?? sections.artifacts.onOpenArtifact,
+      onOpenArtifact: closeAfter(sections.artifacts.onOpenArtifact, close, onOpenItem)
+        ?? sections.artifacts.onOpenArtifact,
       onReferenceArtifact: closeAfter(sections.artifacts.onReferenceArtifact, close),
       resolveJumpToTurn: sections.artifacts.resolveJumpToTurn
         ? (artifact) => {
@@ -77,7 +92,8 @@ export function SessionSummaryMenu({
     },
     subagents: sections.subagents && {
       ...sections.subagents,
-      onOpenHistory: closeAfter(sections.subagents.onOpenHistory, close) ?? sections.subagents.onOpenHistory,
+      onOpenHistory: closeAfter(sections.subagents.onOpenHistory, close, onOpenItem)
+        ?? sections.subagents.onOpenHistory,
     },
   };
 

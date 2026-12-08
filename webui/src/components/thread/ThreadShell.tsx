@@ -1223,6 +1223,7 @@ export function ThreadShell({
   // The card and the right panel both use the deferred delegated inventory.
   const [sessionSummaryShown, setSessionSummaryShown] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
+  const summaryReturnRef = useRef<"idle" | "armed" | "showing">("idle");
   // Every opened item (a file, a process, a summary view) is its own side-panel tab.
   const {
     tabs: openInspectorEntries,
@@ -4310,7 +4311,26 @@ export function ThreadShell({
   // A menu left open must not carry over to another chat.
   useEffect(() => {
     setSessionMenuOpen(false);
+    summaryReturnRef.current = "idle";
   }, [historyKey]);
+  // Mobile back stack (plan 4.1): summary -> item -> Back. Opening an item from the summary
+  // arms the return; when the full-screen panel is dismissed, the summary comes back.
+  // Items opened elsewhere (a chat file reference) never arm it. The state lives in this
+  // ref, so it is untouched by the app going to the background and resuming.
+  const armSummaryReturn = useCallback(() => {
+    summaryReturnRef.current = "armed";
+  }, []);
+  useEffect(() => {
+    const state = summaryReturnRef.current;
+    if (state === "armed") {
+      // The first render after the tap already shows the item; if it did not open (access
+      // denied, no history), drop the return instead of leaving it for a later item.
+      summaryReturnRef.current = inspectorOpen ? "showing" : "idle";
+    } else if (state === "showing" && !inspectorOpen) {
+      summaryReturnRef.current = "idle";
+      setSessionMenuOpen(true);
+    }
+  });
   // Keep the card mounted while it animates closed. A session switch replaces
   // it outright instead, so it never shows one chat's data under another's key.
   const sessionSummaryPresence = useExitPresence(
@@ -4428,6 +4448,7 @@ export function ThreadShell({
       open={sessionSummaryMenuOpen}
       onOpenChange={setSessionMenuOpen}
       sheet={isMobileRuntimeActive()}
+      onOpenItem={isMobileRuntimeActive() ? armSummaryReturn : undefined}
       sections={{ sessionKey: historyKey, token, ...sessionSummarySectionProps }}
     />
   ) : undefined;

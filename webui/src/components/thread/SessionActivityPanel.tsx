@@ -15,6 +15,7 @@ import { SubagentList, type SessionSubagents } from "@/components/thread/Subagen
 import type { SessionActivityView } from "@/components/thread/summary/SessionSummarySections";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { Button } from "@/components/ui/button";
+import { useMobileBack } from "@/hooks/useMobileBack";
 
 /** List views hosted by this panel; the Changes view has its own tab (SessionChangesPanel). */
 export type SessionActivityPanelView = Exclude<SessionActivityView, "changes">;
@@ -42,6 +43,11 @@ export function SessionActivityPanel({
 }) {
   const { t } = useTranslation("common");
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  // Android Back closes the full-screen list, like its close button.
+  useMobileBack(() => {
+    onClose();
+    return true;
+  }, modal && visible);
   const hasArtifacts = !!artifacts?.artifacts.length;
   const hasSubagents = !!subagents.entries.length;
   const hasProcesses = !!processes?.processes.length;
