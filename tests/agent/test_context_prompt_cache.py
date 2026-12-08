@@ -264,7 +264,7 @@ def test_template_memory_md_is_skipped(tmp_path) -> None:
     prompt = builder.build_system_prompt()
 
     # This block is produced only when populated long-term memory is injected.
-    assert "# Memory\n\n## Long-term Memory" not in prompt
+    assert "\n## Long-term Memory\n" not in prompt
     assert "This file is automatically updated by nanobot" not in prompt
 
 
@@ -282,7 +282,7 @@ def test_customized_memory_md_is_injected(tmp_path) -> None:
 
     prompt = builder.build_system_prompt()
 
-    assert "# Memory\n\n## Long-term Memory" in prompt
+    assert "\n## Long-term Memory\n" in prompt
     assert "User prefers dark mode" in prompt
 
 def test_computer_use_skill_indexed_only_with_computer_use_tool(tmp_path) -> None:

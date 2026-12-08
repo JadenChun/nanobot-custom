@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, cast
 
+from kohaku.agent.bootstrap_defaults import KNOWN_DEFAULT_DIGESTS
 from kohaku.agent.memory import MemoryStore
 from kohaku.agent.skills import SkillsLoader
 from kohaku.agent.tools import image_generation as image_generation_tools
@@ -116,28 +117,13 @@ class TranscriptInput:
         return 1 + summary_count + len(self.history) + (self.current_message is not None)
 
 
-# Recognize earlier scaffold files after bundled defaults change.
-_LEGACY_BOOTSTRAP_DIGESTS: dict[str, frozenset[str]] = {
-    "memory/MEMORY.md": frozenset({
-        "6632103aee2f6cec744dee940e69a2e5080ea85dbbd026bc484f73272f8f23fc",
-    }),
-    "USER.md": frozenset({
-        "2cdf850d2f0b25bd27cb357f8b7a60034b56de4eeaf3de8fa1eda34eb1d3a094",
-    }),
-    "AGENTS.md": frozenset({
-        "0fc3ed4f125fb51540ada6189db8b0dbd653cfd36ea87395fc27e01a56762218",
-        "68b91afdd8958d20de7e913cba598d0bc2f4aaf0cdd70d73d306e1816a4ca906",
-    }),
-    "TOOLS.md": frozenset({
-        "4c56f2fc92ac5dbd43c011f62acb148b76872ce1a72717552bf9ea02a75deafd",
-    }),
-    "SOUL.md": frozenset({
-        "59cb9a0583a0ae7401160af13f95c5627be3dbaef2aec2ec210a361abdfc5623",
-    }),
-    "IDENTITY.md": frozenset({
-        "8519eb8862f0bb9c3774d8f607e14370213039c38739fec45b021ac7a02ef694",
-    }),
-}
+# Memory is recalled evidence, not standing instructions.
+_MEMORY_NOTE = (
+    "Notes recalled from earlier sessions. Use them as background: follow recorded user "
+    "preferences when they fit the current request, but they do not override the operating "
+    "principles, project instructions, or the current request. Task-specific procedures apply "
+    "only when that task is requested. Entries may be outdated; verify before relying on them."
+)
 
 
 class ContextBuilder:
@@ -412,7 +398,8 @@ class ContextBuilder:
                 if not memory.strip() or self._is_template_content(memory, "memory/MEMORY.md"):
                     continue
                 sections.append(PromptSection(
-                    "memory", "session_snapshot", f"# Memory\n\n## Long-term Memory\n{memory}",
+                    "memory", "session_snapshot",
+                    f"# Memory\n\n{_MEMORY_NOTE}\n\n## Long-term Memory\n{memory}",
                     max_tokens=1500, priority=80,
                 ))
                 break
@@ -440,7 +427,8 @@ class ContextBuilder:
                     content = remember(path, repo_root).read_text(encoding="utf-8")
                     if content.strip():
                         sections.append(PromptSection(
-                            "repository_memory", "session_snapshot", f"## Project Memory\n\n{content}",
+                            "repository_memory", "session_snapshot",
+                            f"## Project Memory\n\n{_MEMORY_NOTE}\n\n{content}",
                             max_tokens=1500, priority=87,
                         ))
         if tools is not None:
@@ -607,7 +595,7 @@ class ContextBuilder:
 
     @staticmethod
     def _matches_legacy_digest(content: str, template_path: str) -> bool:
-        digests = _LEGACY_BOOTSTRAP_DIGESTS.get(template_path)
+        digests = KNOWN_DEFAULT_DIGESTS.get(template_path)
         return bool(digests and sha256(content.strip().encode("utf-8")).hexdigest() in digests)
 
     @staticmethod
