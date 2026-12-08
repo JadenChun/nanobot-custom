@@ -93,6 +93,17 @@ describe("SessionSummaryMenu and shared sections", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps an opaque background on the popover so the chat never shows through", async () => {
+    const user = userEvent.setup();
+    render(<MenuHarness />);
+    await user.click(screen.getByRole("button", { name: "Session details" }));
+    const menu = await screen.findByTestId("session-summary-menu");
+    // Tailwind only generates opacity steps of 5, so a step like /98 would emit no
+    // CSS and, because it replaces the base surface fill, leave the popover see-through.
+    expect(menu.className).toMatch(/(^|\s)bg-popover(\s|$)/);
+    expect(menu.className).not.toMatch(/bg-popover\/(?!(?:\d*[05])(?:\s|$))/);
+  });
+
   it("lists session subagents newest first and opens each subagent directly on click", async () => {
     const user = userEvent.setup();
     const older: DelegatedChildPayload = {
