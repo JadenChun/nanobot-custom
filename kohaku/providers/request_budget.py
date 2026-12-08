@@ -303,6 +303,8 @@ class LocalUsageAnchor:
     receipt: LocalRequestUsageReceipt = field(repr=False)
     prompt_tokens: int
     projection_epoch: int | None = None
+    output_tokens: int = 0
+    reasoning_tokens: int | None = None
 
 
 class ProviderRequestRejected(Exception):  # noqa: N818 - stable contract name

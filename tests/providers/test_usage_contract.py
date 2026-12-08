@@ -127,3 +127,23 @@ def test_empty_request_counts_without_replacing_last_context() -> None:
     assert usage.total_tokens == 15
     assert usage.context_tokens == 12
     assert usage.request_count == 2
+
+
+def test_reasoning_tokens_is_an_unserialized_single_call_hint() -> None:
+    usage = LLMUsage.reported(input_tokens=12, output_tokens=8, reasoning_tokens=5)
+
+    assert usage.reasoning_tokens == 5
+    assert usage.with_timing(generation_ms=10, ttft_ms=2).reasoning_tokens == 5
+    # The persisted contract is unchanged, so the hint neither serializes nor
+    # distinguishes otherwise equal usage values.
+    assert "reasoning_tokens" not in usage.to_dict()
+    assert LLMUsage.from_dict(usage.to_dict()).reasoning_tokens is None
+    assert LLMUsage.from_dict(usage.to_dict()) == usage
+    assert usage == LLMUsage.reported(input_tokens=12, output_tokens=8)
+    assert (usage + usage).reasoning_tokens is None
+
+
+@pytest.mark.parametrize("bad", [-1, True, 1.5, "3"])
+def test_reasoning_tokens_must_be_none_or_a_non_negative_integer(bad: object) -> None:
+    with pytest.raises(ValueError, match="reasoning_tokens"):
+        LLMUsage.reported(input_tokens=1, output_tokens=1, reasoning_tokens=bad)  # type: ignore[arg-type]

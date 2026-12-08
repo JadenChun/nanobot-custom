@@ -806,6 +806,28 @@ def _message_reasoning_replay_tokens(message: dict[str, Any]) -> int:
     return replay_module.estimate_reasoning_replay_tokens(payload) if payload is not None else 0
 
 
+def anchored_response_input_tokens(
+    message: dict[str, Any],
+    *,
+    output_tokens: int,
+    reasoning_tokens: int | None = None,
+) -> int:
+    """Tokens of an anchored request's own reply that the next request sends back.
+
+    Reported output_tokens include hidden reasoning. Reasoning only becomes input
+    again when the in-memory replay payload rides on the reply, and that payload is
+    already sized by _message_reasoning_replay_tokens. So the reasoning share is
+    removed and the payload is added back once, which also avoids a double count.
+    reasoning_tokens=None means the provider does not separate reasoning from
+    output; the reported output is then kept unchanged and no payload is added.
+    """
+    output = max(0, output_tokens)
+    if reasoning_tokens is None:
+        return output
+    removed = min(max(0, reasoning_tokens), output)
+    return output - removed + _message_reasoning_replay_tokens(message)
+
+
 def strip_checkpoint_reasoning_replay(payload: dict[str, Any]) -> dict[str, Any]:
     """Return a runtime-checkpoint payload without replay data on its messages.
 

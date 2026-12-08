@@ -11,6 +11,7 @@ from typing import Any
 from kohaku.providers.base import LLMProvider
 from kohaku.providers.request_budget import DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER
 from kohaku.utils.helpers import (
+    anchored_response_input_tokens,
     count_text_tokens,
     estimate_message_tokens,
     estimate_prompt_tokens_chain,
@@ -29,6 +30,7 @@ class PromptUsageAnchor:
     anchored_prefix_digest: str
     prompt_tokens: int
     output_tokens: int
+    reasoning_tokens: int | None = None
 
 
 def prompt_prefix_digest(
@@ -75,7 +77,13 @@ class TokenMeter:
             tuple[int, str],
         ] | None = None,
     ) -> tuple[int, str]:
-        """Measure prompt tokens using a valid provider usage anchor plus delta."""
+        """Measure prompt tokens using a valid provider usage anchor plus delta.
+
+        The estimate is ``prompt_tokens`` of the anchored request, plus its reported
+        ``output_tokens`` when the message right after the anchored prefix is the
+        assistant response, plus a local estimate for every later message. Without a
+        valid anchor the whole request is estimated locally.
+        """
         fallback_fn = fallback or estimate_prompt_tokens_chain
         if callable(getattr(provider, "estimate_prompt_tokens", None)):
             return fallback_fn(provider, model, messages, tools)
@@ -97,10 +105,31 @@ class TokenMeter:
                 ) == anchor.anchored_prefix_digest
             ):
                 delta_messages = messages[anchor.anchored_message_count:]
+                # The anchored request's own response becomes input to the next request.
+                # Its reported output already covers that assistant message, so the
+                # message is not estimated again. Only the part that is sent back
+                # counts: reasoning is dropped unless a replay payload carries it, in
+                # which case the payload is added once. Every later message gets a
+                # local estimate.
+                output_tokens = 0
+                if (
+                    delta_messages
+                    and anchor.output_tokens > 0
+                    and delta_messages[0].get("role") == "assistant"
+                ):
+                    output_tokens = anchored_response_input_tokens(
+                        delta_messages[0],
+                        output_tokens=anchor.output_tokens,
+                        reasoning_tokens=anchor.reasoning_tokens,
+                    )
+                    delta_messages = delta_messages[1:]
                 delta_tokens = sum(
                     estimate_message_tokens(msg) for msg in delta_messages
                 )
-                return max(1, anchor.prompt_tokens + delta_tokens), "provider_usage_anchor_plus_delta"
+                return (
+                    max(1, anchor.prompt_tokens + output_tokens + delta_tokens),
+                    "provider_usage_anchor_plus_delta",
+                )
         return fallback_fn(provider, model, messages, tools)
 
     @staticmethod

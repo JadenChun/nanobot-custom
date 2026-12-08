@@ -742,14 +742,15 @@ class TestParseResponseOutput:
         )
 
         assert compacted.provider_compaction_applied is True
-        assert compacted.provider_compaction_state is not None
-        assert compacted.provider_compaction_scope == "current_request"
-        assert responses_state_items(compacted.provider_compaction_state) == [
+        assert compacted.native_compaction is not None
+        assert compacted.native_compaction.scope == "current_request"
+        assert compacted.native_compaction.provider == "openai:test"
+        assert compacted.native_compaction.model == "gpt-5.6"
+        assert compacted.native_compaction.input_items() == [
             {"type": "compaction", "encrypted_content": "opaque"},
         ]
         assert replayed.provider_compaction_applied is False
-        assert replayed.provider_compaction_state is None
-        assert replayed.provider_compaction_scope is None
+        assert replayed.native_compaction is None
 
 
 class TestResponsesConversationState:

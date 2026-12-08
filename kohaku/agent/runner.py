@@ -3299,6 +3299,7 @@ class AgentRunner:
                     ),
                     prompt_tokens=reported.input_tokens,
                     output_tokens=reported.output_tokens,
+                    reasoning_tokens=reported.reasoning_tokens,
                 )
         if (
             anchor_common_ok
@@ -3312,6 +3313,8 @@ class AgentRunner:
                 projection_epoch=(
                     state.source.projection_epoch if state.source is not None else None
                 ),
+                output_tokens=reported.output_tokens,
+                reasoning_tokens=reported.reasoning_tokens,
             )
         return state.usage
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,16 +20,20 @@ from kohaku.agent.hook import AgentHook
 from kohaku.agent.runner import AgentRunner, AgentRunSpec
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.config.schema import AgentDefaults
+from kohaku.context.budget import PromptUsageAnchor, prompt_prefix_digest
 from kohaku.events import ContextCompactionEvent, EventSink
 from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     LLMUsage,
+    ProviderCallContext,
     ProviderConversationState,
     ToolCallRequest,
 )
 from kohaku.providers.conversation_state import ProviderConversationStateController
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
+from kohaku.utils.helpers import estimate_message_tokens
 from tests.agent.runner_helpers import make_run_spec
 
 _MAX_TOOL_RESULT_CHARS = AgentDefaults().max_tool_result_chars
@@ -415,20 +421,17 @@ async def test_native_compaction_uses_provider_request_boundary(
 ):
     provider = MagicMock(spec=LLMProvider)
     provider.can_resume_conversation_state.return_value = False
-    compacted_state = ProviderConversationState(
-        kind="openai_responses",
+    compacted_state = NativeCompaction(
         provider="openai:test",
         model="test-model",
-        version=1,
-        payload={"items": [{"type": "compaction", "encrypted_content": "opaque"}]},
+        items=({"type": "compaction", "encrypted_content": "opaque"},),
+        scope=scope,
     )
     provider.chat_with_retry = AsyncMock(side_effect=[
         LLMResponse(
             content=None,
             tool_calls=[ToolCallRequest(id="call-1", name="inspect", arguments={})],
-            provider_compaction_applied=True,
-            provider_compaction_state=compacted_state,
-            provider_compaction_scope=scope,
+            native_compaction=compacted_state,
         ),
         LLMResponse(content="done"),
     ])
@@ -1095,13 +1098,14 @@ async def test_source_governance_uses_stateless_context_with_hard_limits():
     assert provider_context.request_limits.completion_reserve_tokens == 100
 
 
-def test_resumed_provider_context_avoids_full_transcript_estimate(monkeypatch):
-    provider = MagicMock(spec=LLMProvider)
+def _anchored_pressure_case(monkeypatch, *, bound_context_tokens=None):
+    provider = SimpleNamespace(provider_name="test-provider")
     tools = MagicMock()
     tools.get_definitions.return_value = []
+    prefix = [{"role": "user", "content": "anchored prompt"}]
     spec = make_run_spec(
         provider,
-        initial_messages=[{"role": "user", "content": "pending delta"}],
+        initial_messages=prefix,
         tools=tools,
         model="local-model",
         context_window_tokens=1_624,
@@ -1112,20 +1116,91 @@ def test_resumed_provider_context_avoids_full_transcript_estimate(monkeypatch):
     monkeypatch.setattr(
         "kohaku.agent.context_governance.estimate_prompt_tokens_chain",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("resumed provider context must be authoritative")
+            AssertionError("a valid usage anchor must be authoritative")
         ),
     )
+    anchor = PromptUsageAnchor(
+        provider_name="test-provider",
+        model="local-model",
+        projection_epoch=None,
+        anchored_message_count=len(prefix),
+        anchored_prefix_digest=prompt_prefix_digest(prefix, []),
+        prompt_tokens=300,
+        output_tokens=40,
+    )
+    return provider, tools, spec, prefix, anchor
 
-    pressure = ContextGovernor().request_pressure(
-        _governance_config(provider, tools, spec),
-        spec.initial_messages,
-        LLMUsage.reported(input_tokens=900, output_tokens=10),
-        usage_matches_messages=False,
-        tool_definitions=tools.get_definitions(),
-        request_context_tokens=100,
+
+def test_request_pressure_uses_usage_anchor_plus_local_delta(monkeypatch):
+    provider, tools, spec, prefix, anchor = _anchored_pressure_case(monkeypatch)
+    delta = {"role": "tool", "tool_call_id": "c1", "name": "exec", "content": "ok"}
+    messages = [
+        *prefix,
+        {"role": "assistant", "content": "calling"},
+        delta,
+    ]
+    governor = ContextGovernor()
+    config = _governance_config(provider, tools, spec)
+    context = ProviderCallContext(prompt_usage_anchor=anchor)
+
+    # 300 prompt + 40 output + the new tool result is below the 500 budget.
+    assert governor.request_pressure(
+        config, messages, None, usage_matches_messages=False,
+        tool_definitions=[], provider_context=context,
+    ) is None
+
+    # Output tokens count toward the next request: 300 + 40 + 200 crosses the budget.
+    anchor_near_limit = replace(anchor, prompt_tokens=460)
+    pressure = governor.request_pressure(
+        config, messages, None, usage_matches_messages=False,
+        tool_definitions=[],
+        provider_context=ProviderCallContext(prompt_usage_anchor=anchor_near_limit),
+    )
+    assert pressure == (
+        460 + 40 + estimate_message_tokens(delta), "provider_usage_anchor_plus_delta",
     )
 
-    assert pressure is None
+
+def test_request_pressure_ignores_bound_conversation_state_context_tokens(monkeypatch):
+    provider, tools, spec, prefix, anchor = _anchored_pressure_case(monkeypatch)
+    messages = [*prefix, {"role": "assistant", "content": "done"}]
+    bound = ProviderConversationState(
+        kind="openai_responses", provider="openai:test", model="local-model", version=1,
+        payload={"items": [], "context_tokens": 10_000_000},
+        pending_messages=[],
+    )
+    bound_provider = MagicMock(spec=LLMProvider)
+    bound_provider.can_resume_conversation_state.return_value = True
+    ProviderConversationStateController(
+        provider=bound_provider, model="local-model", messages=prefix, state=bound,
+    )  # a live bound state must not feed the estimate
+    assert ContextGovernor().request_pressure(
+        _governance_config(provider, tools, spec), messages, None,
+        usage_matches_messages=False, tool_definitions=[],
+        provider_context=ProviderCallContext(prompt_usage_anchor=anchor),
+    ) is None
+
+
+def test_request_pressure_without_anchor_uses_local_estimate(monkeypatch):
+    provider = MagicMock(spec=LLMProvider)
+    tools = MagicMock()
+    tools.get_definitions.return_value = []
+    messages = [{"role": "user", "content": "no anchor"}]
+    spec = make_run_spec(
+        provider, initial_messages=messages, tools=tools, model="local-model",
+        context_window_tokens=1_624, max_tokens=100, max_iterations=1,
+        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
+    )
+    monkeypatch.setattr(
+        "kohaku.agent.context_governance.estimate_prompt_tokens_chain",
+        lambda *_args, **_kwargs: (900, "test-counter"),
+    )
+    pressure = ContextGovernor().request_pressure(
+        _governance_config(provider, tools, spec), messages,
+        LLMUsage.reported(input_tokens=10, output_tokens=1),
+        usage_matches_messages=False, tool_definitions=[],
+    )
+    assert pressure == (900, "test-counter")
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,8 @@ from kohaku.events import NO_EVENTS, EventSink, RetryStatusEvent, RetryWaitEvent
 from kohaku.providers.capabilities import ModelCapabilities
 from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.image_history import recent_image_messages
+from kohaku.providers.native_compaction import NativeCompaction
+from kohaku.providers.native_compaction import ProviderCompactionScope as ProviderCompactionScope
 from kohaku.providers.request_budget import BackendContextOverflow as BackendContextOverflow
 from kohaku.providers.request_budget import (
     FinalizedRequestBudgetExceeded as FinalizedRequestBudgetExceeded,
@@ -58,7 +60,6 @@ RETRY_AFTER_BUFFER = 1
 
 RetryEventCallback = Callable[[str], Awaitable[None]]
 LLMCallObserver = Callable[["LLMCallRecord"], None]
-ProviderCompactionScope = Literal["prior_context", "current_request"]
 RetryStatusCallback = Callable[[RetryStatusEvent], Awaitable[None]]
 
 
@@ -451,6 +452,9 @@ class ProviderCallContext:
     """
 
     conversation_state: ProviderConversationState | None = field(default=None, repr=False)
+    # Transient compaction item for an archive call. The target leaf sends it only
+    # when its own route tag matches and rejects the request otherwise.
+    native_compaction: NativeCompaction | None = field(default=None, repr=False)
     # Hard final-transport limits are independent of this provider-native
     # compaction hint.  They are opt-in until the runtime wires them in.
     request_limits: ProviderRequestLimits | None = field(default=None, repr=False)
@@ -506,6 +510,10 @@ class LLMUsage:
     timed_requests: int = 0
     context_tokens: int | None = None
     request_count: int = 0
+    # The part of output_tokens the provider billed as reasoning, None when the wire
+    # protocol does not separate it. A single-call, in-memory hint used to meter what
+    # the next request replays: it is not aggregated, serialized or compared.
+    reasoning_tokens: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         token_fields = {
@@ -532,6 +540,7 @@ class LLMUsage:
             ("cache_read_tokens", self.cache_read_tokens),
             ("cache_write_tokens", self.cache_write_tokens),
             ("context_tokens", self.context_tokens),
+            ("reasoning_tokens", self.reasoning_tokens),
         ):
             runtime_value = cast(object, value)
             if runtime_value is not None and (
@@ -559,6 +568,7 @@ class LLMUsage:
         total_tokens: int | None = None,
         cache_read_tokens: int | None = None,
         cache_write_tokens: int | None = None,
+        reasoning_tokens: int | None = None,
     ) -> LLMUsage:
         """Build usage normalized from a provider response."""
         visible_total = input_tokens + output_tokens
@@ -574,6 +584,7 @@ class LLMUsage:
             reported_tokens=normalized_total,
             context_tokens=input_tokens,
             request_count=1,
+            reasoning_tokens=reasoning_tokens,
         )
 
     @classmethod
@@ -627,6 +638,7 @@ class LLMUsage:
             timed_requests=1 if ttft_ms is not None else 0,
             context_tokens=self.context_tokens,
             request_count=self.request_count,
+            reasoning_tokens=self.reasoning_tokens,
         )
 
     def __add__(self, other: LLMUsage) -> LLMUsage:
@@ -784,22 +796,10 @@ class LLMResponse:
     # Shape and privacy rules: kohaku/providers/openai_responses/reasoning_replay.py.
     reasoning_replay: dict[str, Any] | None = field(default=None, repr=False)
     provider_state: ProviderConversationState | None = field(default=None, repr=False)
-    # True only when this response installed a new provider-native compaction
-    # boundary. Replaying an older compaction item does not set this flag.
-    provider_compaction_applied: bool = field(default=False, repr=False)
-    # State immediately after native compaction, before the normal response
-    # continues. An archive prompt can resume this state without replaying H.
-    provider_compaction_state: ProviderConversationState | None = field(
-        default=None,
-        repr=False,
-    )
-    # Which model input the native compaction state replaces. Providers that
-    # compact before attaching the current request delta report
-    # ``prior_context``; in-request compaction reports ``current_request``.
-    provider_compaction_scope: ProviderCompactionScope | None = field(
-        default=None,
-        repr=False,
-    )
+    # The compaction item this response installed, tagged with its provider route.
+    # It is transient: an archive call may send it back to the same route to
+    # summarize the compacted context, and nothing persists or replays it.
+    native_compaction: NativeCompaction | None = field(default=None, repr=False)
     # Routing wrappers may preserve or discard an incoming provider-owned
     # continuation independently of the final fallback error's retry policy.
     preserve_provider_state_on_error: bool | None = field(default=None, repr=False)
@@ -816,6 +816,11 @@ class LLMResponse:
     context_window_tokens: int | None = field(default=None, repr=False)
     response_provider: str | None = field(default=None, repr=False)
     response_model: str | None = field(default=None, repr=False)
+
+    @property
+    def provider_compaction_applied(self) -> bool:
+        """True only when this response installed a new native compaction item."""
+        return self.native_compaction is not None
 
     @property
     def has_tool_calls(self) -> bool:
@@ -1124,6 +1129,19 @@ class LLMProvider(ABC):
 
     def supports_native_compaction(self, model: str | None = None) -> bool:
         """Whether requests may include provider-native context compaction."""
+        return False
+
+    def accepts_native_compaction(
+        self,
+        compaction: NativeCompaction,
+        model: str | None = None,
+    ) -> bool:
+        """Whether this route can consume *compaction* in an archive request.
+
+        True only for the route and model that produced the item. Routing
+        wrappers answer for the leaf that would receive the request.
+        """
+        _ = (compaction, model)
         return False
 
     def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:

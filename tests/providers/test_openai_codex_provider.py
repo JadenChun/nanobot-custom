@@ -828,7 +828,7 @@ async def test_codex_state_near_the_window_sends_one_plain_request(monkeypatch) 
     assert len(bodies) == 1
     assert all(item.get("type") != "compaction_trigger" for item in bodies[0]["input"])
     assert response.provider_compaction_applied is False
-    assert response.provider_compaction_applied is False
+    assert response.native_compaction is None
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ import weakref
 from collections.abc import Sequence
 from contextlib import contextmanager, suppress
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Generator, Iterator, Literal, cast
@@ -31,9 +31,9 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
 )
 from kohaku.providers.error_classification import classify_provider_error
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.request_budget import (
     DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER,
     BackendContextOverflow,
@@ -1047,7 +1047,7 @@ class MemoryArchiver:
         previous_summary: str | None = None,
         input_token_budget: int | None = None,
         fallback_max_tokens: int | None = None,
-        provider_state: ProviderConversationState | None = None,
+        native_compaction: NativeCompaction | None = None,
     ) -> str | None:
         """Append the archive prompt to H and persist its summary."""
         if not source_messages:
@@ -1080,73 +1080,36 @@ class MemoryArchiver:
             session_id=session_key,
         )
         call_tools = request_tools
-        if provider_state is not None:
-            if not runtime.provider.can_resume_conversation_state(
-                provider_state,
-                runtime.model,
-            ):
-                return raw_fallback()
-            context_tokens = provider_state.payload.get("context_tokens")
-            if (
-                isinstance(context_tokens, bool)
-                or not isinstance(context_tokens, int)
-                or context_tokens < 0
-            ):
-                # An opaque continuation without a bounded server-held context
-                # must be rebuilt as a portable request before dispatch.
-                provider_state = None
-            else:
-                pending_messages = [
-                    *provider_state.pending_messages,
-                    *[
-                        dict(message)
-                        for message in history
-                        if message.get("role") in {"system", "developer"}
-                    ],
-                    prompt_message,
-                ]
-                pending_tokens, _ = estimate_prompt_tokens_chain(
-                    runtime.provider,
-                    runtime.model,
-                    pending_messages,
-                    [],
-                )
-                limits = provider_context.request_limits
-                input_limit = (
-                    limits.effective_total_tokens
-                    - max(limits.completion_reserve_tokens or 0, runtime.generation.max_tokens)
-                    - limits.safety_buffer_tokens
-                    if limits is not None
-                    else None
-                )
-                if input_limit is None or context_tokens + pending_tokens > input_limit:
-                    logger.warning(
-                        "Memory archive continuation does not fit its local context budget"
-                    )
-                    return None
-        if provider_state is not None:
+        if native_compaction is not None and not runtime.provider.accepts_native_compaction(
+            native_compaction,
+            runtime.model,
+        ):
+            # The item is opaque to every route but the one that produced it. Fall
+            # back to the portable request, which input_token_budget still bounds.
+            logger.debug(
+                "Memory archive compaction item does not match the active route; "
+                "using the portable request"
+            )
+            native_compaction = None
+        if native_compaction is not None:
+            # The item stands in for the compacted history. Only the instructions
+            # and the archive prompt follow it, so no raw transcript is replayed.
+            # Fit is enforced by the finalized request budget, which measures the
+            # item as part of the body.
             instruction_messages: list[dict[str, Any]] = []
             for message in history:
                 if message.get("role") not in {"system", "developer"}:
                     break
                 instruction_messages.append(dict(message))
             request_messages = [*instruction_messages, prompt_message]
-            provider_context = ProviderCallContext(
-                conversation_state=provider_state.with_pending_messages([
-                    *provider_state.pending_messages,
-                    prompt_message,
-                ]),
-                request_limits=provider_context.request_limits,
-                context_window_tokens=runtime.context_window_tokens,
-                session_id=session_key,
-            )
+            provider_context = replace(provider_context, native_compaction=native_compaction)
             call_tools = []
         else:
             request_messages = [
                 *[dict(message) for message in history],
                 prompt_message,
             ]
-        if input_token_budget is not None and provider_state is None:
+        if input_token_budget is not None and native_compaction is None:
             estimated, source = estimate_prompt_tokens_chain(
                 runtime.provider,
                 runtime.model,
@@ -1154,14 +1117,17 @@ class MemoryArchiver:
                 call_tools,
             )
             if input_token_budget <= 0 or estimated > input_token_budget:
-                logger.debug(
-                    "Memory archive input does not fit for {}: {}/{} via {}; skipping archive",
+                # Returning None would leave the range un-archived and retried on
+                # every trigger, so a request that can never fit would grow the
+                # context without bound. Persist the raw chunk and checkpoint it.
+                logger.warning(
+                    "Memory archive input does not fit for {}: {}/{} via {}; raw-dumping",
                     session_key,
                     estimated,
                     input_token_budget,
                     source,
                 )
-                return None
+                return raw_fallback()
 
         try:
             with llm_usage_source("dream"):
@@ -1175,8 +1141,10 @@ class MemoryArchiver:
                     provider_context=provider_context,
                 )
         except FinalizedRequestBudgetExceeded:
-            logger.warning("Memory archive finalized request exceeded its local budget")
-            return None
+            logger.warning(
+                "Memory archive finalized request exceeded its local budget, raw-dumping"
+            )
+            return raw_fallback()
         except Exception:
             logger.warning("Memory archive provider call failed, raw-dumping to history")
             return raw_fallback()
@@ -1722,7 +1690,7 @@ class Consolidator:
         runtime: LLMRuntime,
         session_key: str,
         tools: list[dict[str, Any]],
-        provider_state: ProviderConversationState | None = None,
+        native_compaction: NativeCompaction | None = None,
     ) -> str | None:
         """Summarize the exact transcript prefix already accepted by the model."""
         source_messages = [
@@ -1749,7 +1717,7 @@ class Consolidator:
             previous_summary=previous_summary,
             input_token_budget=input_token_budget,
             fallback_max_tokens=max(1, checkpoint_tokens),
-            provider_state=provider_state,
+            native_compaction=native_compaction,
         )
         if summary is None:
             return None
@@ -1757,7 +1725,7 @@ class Consolidator:
 
     async def summarize_provider_compaction(
         self,
-        state: ProviderConversationState,
+        compaction: NativeCompaction,
         fallback_messages: list[dict[str, Any]],
         previous_summary: str | None,
         *,
@@ -1765,14 +1733,14 @@ class Consolidator:
         session_key: str,
         tools: list[dict[str, Any]],
     ) -> str | None:
-        """Prompt a native compacted state without replaying its raw history."""
+        """Prompt a native compaction item without replaying its raw history."""
         return await self.summarize_transcript(
             fallback_messages,
             previous_summary,
             runtime=runtime,
             session_key=session_key,
             tools=tools,
-            provider_state=state,
+            native_compaction=compaction,
         )
 
     @staticmethod

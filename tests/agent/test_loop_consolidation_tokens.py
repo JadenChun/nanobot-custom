@@ -8,6 +8,7 @@ from kohaku.providers.base import (
     LLMResponse,
     ProviderConversationState,
 )
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
 from tests.agent import p6_admitted_fixtures
 
@@ -129,13 +130,16 @@ async def test_native_provider_compaction_commits_portable_terminal_checkpoint(
         version=1,
         payload={"items": [{"type": "compaction", "encrypted_content": "opaque"}]},
     )
+    native = NativeCompaction(
+        provider="openai:test",
+        model="test-model",
+        items=({"type": "compaction", "encrypted_content": "opaque"},),
+    )
     loop.provider.can_resume_conversation_state.return_value = True
     loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
         content="done",
         provider_state=compacted_state,
-        provider_compaction_applied=True,
-        provider_compaction_state=compacted_state,
-        provider_compaction_scope="current_request",
+        native_compaction=native,
     ))
     loop.consolidator.summarize_provider_compaction = AsyncMock(
         return_value="portable terminal checkpoint",
@@ -146,7 +150,7 @@ async def test_native_provider_compaction_commits_portable_terminal_checkpoint(
     assert result.content == "done"
     summarize = loop.consolidator.summarize_provider_compaction
     summarize.assert_awaited_once()
-    assert summarize.await_args.args[0] == compacted_state
+    assert summarize.await_args.args[0] == native
     accepted = summarize.await_args.args[1]
     accepted_contents = [message.get("content") for message in accepted]
     assert "accepted history" in accepted_contents

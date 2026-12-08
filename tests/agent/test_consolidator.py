@@ -18,6 +18,7 @@ from kohaku.providers.base import (
     ProviderConversationState,
     ToolCallRequest,
 )
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.runtime_context import (
     RUNTIME_CONTEXT_HISTORY_META,
     RuntimeContextBlock,
@@ -141,6 +142,14 @@ def _provider_state() -> ProviderConversationState:
     )
 
 
+def _native_compaction() -> NativeCompaction:
+    return NativeCompaction(
+        provider="openai:test",
+        model="test-model",
+        items=({"type": "compaction", "encrypted_content": "opaque"},),
+    )
+
+
 def _build_test_messages(**kwargs):
     system = "system prompt"
     session_summary = kwargs.get("session_summary")
@@ -219,15 +228,15 @@ class TestTurnTranscriptSummary:
             {"role": "system", "content": "stable system"},
             {"role": "user", "content": "raw history must not be replayed"},
         ]
-        state = replace(_provider_state(), payload={"items": [], "context_tokens": 0})
+        item = _native_compaction()
         runtime = replace(runtime, context_window_tokens=4_096)
-        mock_provider.can_resume_conversation_state.return_value = True
+        mock_provider.accepts_native_compaction.return_value = True
         mock_provider.chat_with_retry.return_value = LLMResponse(
             content="replacement checkpoint",
         )
 
         result = await consolidator.summarize_provider_compaction(
-            state,
+            item,
             accepted,
             "previous checkpoint",
             runtime=runtime,
@@ -242,11 +251,93 @@ class TestTurnTranscriptSummary:
         assert accepted[1] not in call["messages"]
         assert call["tools"] == []
         provider_context = call["provider_context"]
-        assert provider_context.conversation_state is not None
-        assert provider_context.conversation_state.payload == state.payload
-        assert provider_context.conversation_state.pending_messages == [
-            call["messages"][-1],
+        assert provider_context.native_compaction == item
+        assert provider_context.conversation_state is None
+        mock_provider.accepts_native_compaction.assert_called_once_with(item, "test-model")
+
+    async def test_native_compaction_does_not_read_bound_context_size(
+        self,
+        consolidator,
+        mock_provider,
+        runtime,
+    ):
+        accepted = [
+            {"role": "system", "content": "stable system"},
+            {"role": "user", "content": "raw history must not be replayed"},
         ]
+        runtime = replace(runtime, context_window_tokens=4_096)
+        mock_provider.accepts_native_compaction.return_value = True
+        mock_provider.chat_with_retry.return_value = LLMResponse(content="checkpoint")
+        # A bound-state payload size is no longer an input: only the item matters.
+        result = await consolidator.summarize_provider_compaction(
+            _native_compaction(),
+            accepted,
+            None,
+            runtime=runtime,
+            session_key="test:turn",
+            tools=[],
+        )
+        assert result == "checkpoint"
+        mock_provider.chat_with_retry.assert_awaited_once()
+
+    async def test_rejected_native_compaction_uses_the_portable_request(
+        self,
+        consolidator,
+        mock_provider,
+        runtime,
+    ):
+        accepted = [
+            {"role": "system", "content": "stable system"},
+            {"role": "user", "content": "history sent because the item is rejected"},
+        ]
+        tools = [{"type": "function", "function": {"name": "inspect"}}]
+        runtime = replace(runtime, context_window_tokens=4_096)
+        mock_provider.accepts_native_compaction.return_value = False
+        mock_provider.chat_with_retry.return_value = LLMResponse(content="portable checkpoint")
+
+        result = await consolidator.summarize_provider_compaction(
+            _native_compaction(),
+            accepted,
+            None,
+            runtime=runtime,
+            session_key="test:turn",
+            tools=tools,
+        )
+
+        assert result == "portable checkpoint"
+        call = mock_provider.chat_with_retry.await_args.kwargs
+        assert call["messages"][:-1] == accepted
+        assert call["tools"] == tools
+        assert call["provider_context"].native_compaction is None
+
+    async def test_rejected_native_compaction_over_budget_is_raw_archived(
+        self,
+        consolidator,
+        mock_provider,
+        runtime,
+    ):
+        accepted = [
+            {"role": "system", "content": "stable system"},
+            {"role": "user", "content": "x " * 6_000},
+        ]
+        runtime = replace(runtime, context_window_tokens=1_000)
+        mock_provider.accepts_native_compaction.return_value = False
+
+        result = await consolidator.summarize_provider_compaction(
+            _native_compaction(),
+            accepted,
+            None,
+            runtime=runtime,
+            session_key="test:turn",
+            tools=[],
+        )
+
+        # The portable request is never sent, but the range still gets a checkpoint
+        # (bounded by the tiny window here) and the raw chunk is persisted.
+        assert result
+        mock_provider.chat_with_retry.assert_not_awaited()
+        entries = consolidator.store.read_unprocessed_history(since_cursor=0)
+        assert "[RAW]" in entries[0]["content"]
 
 
 class TestConsolidatorSummarize:

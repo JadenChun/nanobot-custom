@@ -97,11 +97,8 @@ async def test_unmeasured_preserves_own_window_but_cannot_resurrect_after_invali
 @pytest.mark.parametrize("later_request", [False, True])
 async def test_native_success_cannot_authorize_its_own_old_dispatch_but_later_request_can(monkeypatch, later_request) -> None:
     from kohaku.agent.context import TranscriptInput
-    from kohaku.providers.base import (
-        ContextUsageSnapshot,
-        ProviderConversationState,
-        ToolCallRequest,
-    )
+    from kohaku.providers.base import ContextUsageSnapshot, ToolCallRequest
+    from kohaku.providers.native_compaction import NativeCompaction
     from tests.agent.test_runner_governance import _build_transcript
 
     provider = MagicMock()
@@ -111,9 +108,11 @@ async def test_native_success_cannot_authorize_its_own_old_dispatch_but_later_re
         tool_calls=[ToolCallRequest("tool-1", "inspect", {})] if later_request else [],
         finish_reason="tool_calls" if later_request else "stop",
         usage=LLMUsage.reported(input_tokens=9000, output_tokens=10),
-        provider_compaction_applied=True,
-        provider_compaction_state=ProviderConversationState("native", "fixture", "test-model", 1),
-        provider_compaction_scope="current_request",
+        native_compaction=NativeCompaction(
+            provider="fixture",
+            model="test-model",
+            items=({"type": "compaction", "encrypted_content": "opaque"},),
+        ),
     )
     provider.chat_with_retry = AsyncMock(side_effect=[native, LLMResponse(
         content="after native", usage=LLMUsage.reported(input_tokens=2000, output_tokens=10),

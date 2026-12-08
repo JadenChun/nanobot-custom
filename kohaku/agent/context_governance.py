@@ -30,7 +30,6 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
 )
 from kohaku.providers.conversation_state import (
     ConversationRequestBinding,
@@ -38,6 +37,7 @@ from kohaku.providers.conversation_state import (
     allows_conversation_message_merge,
 )
 from kohaku.providers.image_history import recent_image_messages
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.provider_policy import RequestAccountingPolicy
 from kohaku.providers.request_budget import (
     DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER,
@@ -85,7 +85,7 @@ HistoryConsolidator = Callable[
     Awaitable[str | None],
 ]
 ProviderCompactionConsolidator = Callable[
-    [ProviderConversationState, list[dict[str, Any]], str | None],
+    [NativeCompaction, list[dict[str, Any]], str | None],
     Awaitable[str | None],
 ]
 
@@ -1465,7 +1465,6 @@ class ContextGovernor:
         *,
         usage_matches_messages: bool,
         tool_definitions: list[dict[str, Any]] | None,
-        request_context_tokens: int | None = None,
         stream: bool = False,
         tool_choice: str | dict[str, Any] | None = None,
         provider_context: ProviderCallContext | None = None,
@@ -1489,10 +1488,7 @@ class ContextGovernor:
         else:
             budget = self.input_budget(config)
             anchor = provider_context.prompt_usage_anchor if provider_context is not None else None
-            if request_context_tokens is not None:
-                measured = request_context_tokens
-                source = "resumed provider state plus pending messages"
-            elif (
+            if (
                 usage_matches_messages
                 and usage is not None
                 and usage.context_tokens is not None
@@ -1542,19 +1538,19 @@ class ContextGovernor:
     ) -> None:
         """Materialize the exact input replaced by provider-native compaction."""
         compaction = state.compaction
+        native_compaction = response.native_compaction
         if (
-            not response.provider_compaction_applied
-            or response.provider_compaction_state is None
+            native_compaction is None
             or compaction is None
             or compaction.consolidate_provider_compaction is None
         ):
             return
 
-        if response.provider_compaction_scope == "prior_context":
+        if native_compaction.scope == "prior_context":
             accepted_messages = compaction.accepted_messages
             transcript_boundary = compaction.raw_accepted_boundary
         elif (
-            response.provider_compaction_scope == "current_request"
+            native_compaction.scope == "current_request"
             and state.messages is not None
             and current_request_boundary is not None
         ):
@@ -1573,7 +1569,7 @@ class ContextGovernor:
         )
         try:
             summary = await compaction.consolidate_provider_compaction(
-                response.provider_compaction_state,
+                native_compaction,
                 deepcopy(accepted_messages),
                 compaction.active_summary,
             )
@@ -1851,18 +1847,9 @@ class ContextGovernor:
             )
         model_messages: list[dict[str, Any]] | None = prepared
         supplemental_messages: list[dict[str, Any]] | None = None
-        request_context_tokens = None
-        if transcript is not None:
-            if tool_definitions is None and not image_view_changed:
-                model_messages = None
-                supplemental_messages = [prepared[-1]]
-            request_context_tokens = state.conversation.estimate_request_context_tokens(
-                transcript,
-                model_messages=model_messages,
-                supplemental_messages=supplemental_messages,
-                tool_definitions=tool_definitions,
-                binding=binding,
-            )
+        if transcript is not None and tool_definitions is None and not image_view_changed:
+            model_messages = None
+            supplemental_messages = [prepared[-1]]
         usage_matches_messages = (
             state.messages is not None
             and prepared == state.messages
@@ -1877,7 +1864,6 @@ class ContextGovernor:
                 state.usage,
                 usage_matches_messages=usage_matches_messages,
                 tool_definitions=tool_definitions,
-                request_context_tokens=request_context_tokens,
                 stream=stream,
                 tool_choice=tool_choice,
                 provider_context=request_context,
@@ -1913,7 +1899,6 @@ class ContextGovernor:
                 state.usage,
                 usage_matches_messages=usage_matches_messages,
                 tool_definitions=tool_definitions,
-                request_context_tokens=request_context_tokens,
                 stream=stream,
                 tool_choice=tool_choice,
                 provider_context=request_context,

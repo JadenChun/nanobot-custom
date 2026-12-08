@@ -9,6 +9,7 @@ from kohaku.providers.base import (
     ProviderCallContext,
     ProviderConversationState,
 )
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.pooled_provider import PooledProvider
 
 
@@ -27,6 +28,9 @@ class Leaf(LLMProvider):
 
     def can_resume_conversation_state(self, state, model=None):
         return state.provider == 'fixture' and state.model == (model or self.get_default_model())
+
+    def accepts_native_compaction(self, compaction, model=None):
+        return compaction.matches(provider='fixture', model=model or self.get_default_model())
 
     async def chat(self, **kwargs):
         self.calls.append(kwargs)
@@ -166,19 +170,46 @@ async def test_exhaustion_notifies_once():
     assert status.call_args.args[0].state == 'exhausted'
 
 
-async def test_compaction_state_is_owned_and_detached():
-    state = ProviderConversationState(kind='fixture', provider='fixture', model='fixture-model', version=1,
-                                      payload={'nested': {'value': 1}})
-    leaf = Leaf('a', [LLMResponse(content=None, provider_compaction_state=state), LLMResponse(content='ok')])
-    pool = PooledProvider([leaf], ['a'])
+def _compaction():
+    return NativeCompaction(provider='fixture', model='fixture-model',
+                            items=({'type': 'compaction', 'encrypted_content': 'opaque'},))
+
+
+async def test_native_compaction_is_owned_by_its_slot_and_detached():
+    leaves = [Leaf('a', [LLMResponse(content=None, native_compaction=_compaction()),
+                         LLMResponse(content='ok')]),
+              Leaf('b', [LLMResponse(content='other')])]
+    pool = PooledProvider(leaves, ['a', 'b'])
     result = await pool.chat(messages=[])
-    assert pool.can_resume_conversation_state(result.provider_compaction_state)
+    owned = result.native_compaction
+    assert owned is not None and owned.owner is not None
+    assert pool.accepts_native_compaction(owned)
+    assert not pool.accepts_native_compaction(_compaction())
+    assert not pool.accepts_native_compaction(owned, 'another-model')
     await pool.chat_with_context(messages=[], provider_context=ProviderCallContext(
-        conversation_state=result.provider_compaction_state))
-    received = leaf.calls[-1]['provider_context'].conversation_state
-    received.payload['nested']['value'] = 2
-    assert state.payload['nested']['value'] == 1
-    assert result.provider_compaction_state.payload['nested']['value'] == 1
+        native_compaction=owned))
+    received = leaves[0].calls[-1]['provider_context'].native_compaction
+    # Only the owning slot is used, and the leaf sees an unowned, intact item.
+    assert received.owner is None and received.items == _compaction().items
+    assert len(leaves[1].calls) == 0
+    received.input_items()[0]['encrypted_content'] = 'changed'
+    assert owned.items[0]['encrypted_content'] == 'opaque'
+
+
+@pytest.mark.parametrize('method', ['chat_with_context', 'chat_once', 'chat_stream_once'])
+async def test_foreign_native_compaction_reaches_leaf_as_rejectable_marker(method):
+    leaf = Leaf('a', [LLMResponse(content='ok')])
+    leaf.chat_once = leaf.chat
+    leaf.chat_stream_once = leaf.chat
+    pool = PooledProvider([leaf], ['a'])
+    foreign = _compaction().with_owner('someone-else')
+    assert not pool.accepts_native_compaction(foreign)
+    await getattr(pool, method)(messages=[], provider_context=ProviderCallContext(
+        native_compaction=foreign))
+    received = leaf.calls[-1]['provider_context'].native_compaction
+    # Never silently dropped: the empty marker makes the leaf reject the request.
+    assert received is not None and received.items == ()
+    assert not received.matches(provider='fixture', model='fixture-model')
 
 
 @pytest.mark.parametrize('response,seconds', [

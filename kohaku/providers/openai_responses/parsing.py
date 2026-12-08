@@ -17,10 +17,10 @@ from kohaku.providers.base import (
     ToolCallRequest,
     parse_tool_arguments,
 )
+from kohaku.providers.native_compaction import extract_native_compaction
 from kohaku.providers.openai_responses.reasoning_replay import extract_reasoning_replay
 from kohaku.providers.openai_responses.replay_route import ReplayTarget
 from kohaku.providers.openai_responses.state import (
-    build_responses_compaction_state,
     build_responses_state,
 )
 
@@ -258,12 +258,14 @@ def _usage_from_response_obj(response: object) -> LLMUsage | None:
     input_tokens = _usage_int(usage, "input_tokens") or 0
     output_tokens = _usage_int(usage, "output_tokens") or 0
     input_details = _response_object(usage.get("input_tokens_details"))
+    output_details = _response_object(usage.get("output_tokens_details"))
     return LLMUsage.reported(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=_usage_int(usage, "total_tokens"),
         cache_read_tokens=_usage_int(input_details, "cached_tokens"),
         cache_write_tokens=_usage_int(input_details, "cache_write_tokens"),
+        reasoning_tokens=_usage_int(output_details, "reasoning_tokens"),
     )
 
 
@@ -716,15 +718,17 @@ def parse_response_output(
             usage=usage,
             transport_receipt=transport_receipt,
         )
-        result.provider_compaction_state = build_responses_compaction_state(
+    if (
+        state_provider is not None
+        and state_model is not None
+        and (status is None or status == "completed")
+        and is_replayable_finish_reason(finish_reason)
+    ):
+        result.native_compaction = extract_native_compaction(
+            output,
             provider=state_provider,
             model=state_model,
-            output_items=output,
-            transport_receipt=transport_receipt,
         )
-        result.provider_compaction_applied = result.provider_compaction_state is not None
-        if result.provider_compaction_applied:
-            result.provider_compaction_scope = "current_request"
     return result
 
 

@@ -51,11 +51,11 @@ from kohaku.providers.image_history import (
     MAX_TOOL_IMAGES_PER_BATCH,
     recent_image_messages,
 )
+from kohaku.providers.native_compaction import NativeCompaction, extract_native_compaction
 from kohaku.providers.openai_responses import (
     MISSING_TERMINAL_EVENT_MESSAGE,
     ReplayTarget,
     ResponsesStreamCapture,
-    build_responses_compaction_state,
     build_responses_state,
     capture_reasoning_replay,
     consume_sdk_stream,
@@ -98,6 +98,7 @@ from kohaku.providers.request_budget import (
     is_soft_admissible_measurement,
     measure_finalized_request,
 )
+from kohaku.utils.helpers import anchored_response_input_tokens
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI as AsyncOpenAIType
@@ -1450,6 +1451,10 @@ class OpenAICompatProvider(LLMProvider):
         timeout: float | None = None,
     ) -> tuple[dict[str, Any], dict[str, object]]:
         """Return detached SDK arguments and the JSON body the SDK actually sends."""
+        if provider_context is not None and provider_context.native_compaction is not None:
+            # A compaction item is Responses-only; Chat Completions would drop it
+            # together with the history it replaces.
+            raise ProviderRequestRejected(reason="native_compaction_route_mismatch")
         kwargs = self._build_kwargs(
             messages,
             tools,
@@ -1723,18 +1728,38 @@ class OpenAICompatProvider(LLMProvider):
         appended: list[dict[str, object]] = message_rows[len(receipt.messages):]
         if not appended:
             return measurement
-        try:
-            delta = measure_finalized_request(
-                identity,
-                {"model": identity.model, "messages": deepcopy(appended)},
-                ProviderRequestLimits(total_tokens=2_147_483_647, safety_buffer_tokens=0),
-                completion_reserve_tokens=0,
-                policy=self._request_budget_policy,
-                max_request_bytes=self.policy.max_request_bytes,
+        # The assistant message right after the anchored prefix is the reply the
+        # anchor's output_tokens already measured: add the part of it that becomes
+        # input once and estimate only what follows, so the reply is never counted
+        # twice. Chat Completions bodies never replay reasoning, so reported
+        # reasoning tokens are dropped from that reply.
+        first_is_response = (
+            type(anchor.output_tokens) is int
+            and anchor.output_tokens > 0
+            and appended[0].get("role") == "assistant"
+        )
+        delta_messages = appended[1:] if first_is_response else appended
+        delta_tokens = 0
+        if delta_messages:
+            try:
+                delta = measure_finalized_request(
+                    identity,
+                    {"model": identity.model, "messages": deepcopy(delta_messages)},
+                    ProviderRequestLimits(total_tokens=2_147_483_647, safety_buffer_tokens=0),
+                    completion_reserve_tokens=0,
+                    policy=self._request_budget_policy,
+                    max_request_bytes=self.policy.max_request_bytes,
+                )
+            except (TypeError, ValueError, UnicodeError):
+                return measurement
+            delta_tokens = delta.input_tokens
+        floor = anchor.prompt_tokens + delta_tokens
+        if first_is_response:
+            floor += anchored_response_input_tokens(
+                appended[0],
+                output_tokens=anchor.output_tokens,
+                reasoning_tokens=anchor.reasoning_tokens,
             )
-        except (TypeError, ValueError, UnicodeError):
-            return measurement
-        floor = anchor.prompt_tokens + delta.input_tokens
         if floor <= measurement.input_tokens:
             return measurement
         return replace(
@@ -2366,6 +2391,17 @@ class OpenAICompatProvider(LLMProvider):
             )
         )
 
+    def accepts_native_compaction(
+        self,
+        compaction: NativeCompaction,
+        model: str | None = None,
+    ) -> bool:
+        """True only for the Responses route and model that produced the item."""
+        return compaction.matches(
+            provider=self._responses_state_provider(),
+            model=self._responses_wire_model(self._responses_state_model(model)),
+        )
+
     def supports_bound_conversation_state(self) -> bool:
         """Return whether a fixed direct OpenAI Responses transport is in use."""
         return (
@@ -2521,6 +2557,19 @@ class OpenAICompatProvider(LLMProvider):
             replay_reasoning=replay_target is not None,
             replay_model=replay_target.model if replay_target is not None else None,
         )
+        native_compaction = (
+            provider_context.native_compaction if provider_context is not None else None
+        )
+        if native_compaction is not None:
+            # The item stands in for the history, so a request that cannot send it
+            # must fail rather than go out with the history missing.
+            if not native_compaction.matches(
+                provider=self._responses_state_provider(),
+                model=self._responses_wire_model(model_name),
+            ):
+                raise ProviderRequestRejected(reason="native_compaction_route_mismatch")
+            input_items = [*native_compaction.input_items(), *input_items]
+            replayed = True
 
         body: dict[str, Any] = {
             "model": model_name,
@@ -2811,6 +2860,10 @@ class OpenAICompatProvider(LLMProvider):
             usage_obj,
             ("prompt_tokens_details", "cache_write_tokens"),
         )
+        reasoning = cls._get_nested_int(
+            usage_obj,
+            ("completion_tokens_details", "reasoning_tokens"),
+        )
 
         return LLMUsage.reported(
             input_tokens=input_tokens,
@@ -2818,6 +2871,7 @@ class OpenAICompatProvider(LLMProvider):
             total_tokens=wire_total,
             cache_read_tokens=cache_read,
             cache_write_tokens=cache_write,
+            reasoning_tokens=reasoning,
         )
 
     @staticmethod
@@ -3519,17 +3573,11 @@ class OpenAICompatProvider(LLMProvider):
                     usage=usage,
                     transport_receipt=transport_receipt,
                 )
-                result.provider_compaction_state = build_responses_compaction_state(
+                result.native_compaction = extract_native_compaction(
+                    capture.output_items,
                     provider=self._responses_state_provider(),
                     model=str(body["model"]),
-                    output_items=capture.output_items,
-                    transport_receipt=transport_receipt,
                 )
-                result.provider_compaction_applied = (
-                    result.provider_compaction_state is not None
-                )
-                if result.provider_compaction_applied:
-                    result.provider_compaction_scope = "current_request"
             return result
         except asyncio.CancelledError:
             preserve_cleanup_outcome = True

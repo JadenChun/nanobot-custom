@@ -21,6 +21,7 @@ from kohaku.providers.base import (
 )
 from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.fallback_provider import FallbackModelObserver, FallbackProvider
+from kohaku.providers.native_compaction import NativeCompaction
 
 _OWNER = '_nanobot_legacy_candidate'
 
@@ -99,6 +100,22 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
         return any(candidate.supports_native_compaction(self._model(slot, model))
                    for slot, candidate in enumerate(self._candidates))
 
+    def _native_compaction_slot(self, compaction: NativeCompaction | None) -> int | None:
+        if compaction is None or compaction.owner is None:
+            return None
+        for slot, owner in enumerate(self._owners):
+            if compaction.owner == owner:
+                return slot
+        return None
+
+    def accepts_native_compaction(
+        self, compaction: NativeCompaction, model: str | None = None,
+    ) -> bool:
+        slot = self._native_compaction_slot(compaction)
+        return slot is not None and self._candidates[slot].accepts_native_compaction(
+            compaction.with_owner(None), self._model(slot, model),
+        )
+
     def _primary_call_context(
         self, provider_context: ProviderCallContext, model: str | None,
     ) -> ProviderCallContext:
@@ -144,16 +161,27 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
             request_limits = context.request_limits
             if request_limits is not None and capacity is not None:
                 request_limits = request_limits.for_model_window(capacity)
+            native_compaction = context.native_compaction
+            if native_compaction is not None:
+                # Only the producing slot may consume the item; any other slot gets
+                # an empty marker so it rejects rather than send the request
+                # without the history the item stands in for.
+                native_compaction = (
+                    native_compaction.with_owner(None)
+                    if self._native_compaction_slot(native_compaction) == slot
+                    else replace(native_compaction, items=())
+                )
             local['provider_context'] = replace(
                 context, conversation_state=self._state(slot, context.conversation_state, local['model']),
+                native_compaction=native_compaction,
                 request_limits=request_limits,
                 context_window_tokens=capacity if self._candidates[slot].supports_native_compaction(local['model']) else None,
                 local_usage_anchor=None)
         return local
 
     def _tag(self, slot: int, response: LLMResponse) -> LLMResponse:
-        states: dict[str, ProviderConversationState] = {}
-        for field in ('provider_state', 'provider_compaction_state'):
+        states: dict[str, Any] = {}
+        for field in ('provider_state',):
             state: ProviderConversationState | None = getattr(response, field)
             if state is not None:
                 states[field] = replace(
@@ -164,6 +192,10 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
                     transport_receipt=None,
                     continuation_metadata_present=False,
                 )
+        if response.native_compaction is not None:
+            states['native_compaction'] = response.native_compaction.with_owner(
+                self._owners[slot]
+            )
         if slot > 0 and response.finish_reason != 'error':
             updates: dict[str, Any] = {'local_usage_receipt': None}
             if not response.response_provider:

@@ -32,6 +32,7 @@ from kohaku.providers.base import (
     track_stream_delivery,
 )
 from kohaku.providers.error_classification import classify_provider_error
+from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.output_budget import resolve_output_token_budget
 from kohaku.providers.request_budget import PreparedRequestRoute
 
@@ -214,6 +215,14 @@ class FallbackProvider(LLMProvider):
     def supports_native_compaction(self, model: str | None = None) -> bool:
         return self._primary.supports_native_compaction(model)
 
+    def accepts_native_compaction(
+        self,
+        compaction: NativeCompaction,
+        model: str | None = None,
+    ) -> bool:
+        """An archive request stays on the captured primary leaf."""
+        return self._primary.accepts_native_compaction(compaction, model)
+
     @property
     def supports_source_summary(self) -> bool:
         """Auxiliary summaries stay on the captured primary leaf."""
@@ -247,7 +256,7 @@ class FallbackProvider(LLMProvider):
     def _strip_bound_continuation(response: LLMResponse) -> LLMResponse:
         """Prevent a routing wrapper from exposing a leaf-bound receipt."""
         states = {}
-        for field in ("provider_state", "provider_compaction_state"):
+        for field in ("provider_state",):
             state = getattr(response, field)
             if state is not None and (
                 state.conversation_binding is not None
@@ -311,6 +320,14 @@ class FallbackProvider(LLMProvider):
             fallback_model,
         ):
             state = None
+        native_compaction = provider_context.native_compaction
+        if native_compaction is not None and not fallback_provider.accepts_native_compaction(
+            native_compaction,
+            fallback_model,
+        ):
+            # Never drop the item the request depends on: an empty item makes the
+            # leaf reject the request instead of sending it without its history.
+            native_compaction = replace(native_compaction, items=())
         context_window_tokens = (
             fallback.context_window_tokens
             if fallback_provider.supports_native_compaction(fallback_model)
@@ -332,6 +349,7 @@ class FallbackProvider(LLMProvider):
         return replace(
             provider_context,
             conversation_state=state,
+            native_compaction=native_compaction,
             request_limits=request_limits,
             context_window_tokens=context_window_tokens,
         )

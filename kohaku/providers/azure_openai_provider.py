@@ -37,9 +37,9 @@ from kohaku.providers.base import (
     ProviderRequestRejected,
     record_transport_attempt,
 )
+from kohaku.providers.native_compaction import NativeCompaction, extract_native_compaction
 from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
-    build_responses_compaction_state,
     build_responses_state,
     capture_reasoning_replay,
     consume_sdk_stream,
@@ -239,6 +239,17 @@ class AzureOpenAIProvider(LLMProvider):
             )
         )
 
+    def accepts_native_compaction(
+        self,
+        compaction: NativeCompaction,
+        model: str | None = None,
+    ) -> bool:
+        """True only for the Azure route and deployment that produced the item."""
+        return compaction.matches(
+            provider=self._responses_state_provider(),
+            model=model or self.default_model,
+        )
+
     def supports_bound_conversation_state(self) -> bool:
         """Return whether this instance has an immutable static-key transport."""
         return (
@@ -302,6 +313,19 @@ class AzureOpenAIProvider(LLMProvider):
             replay_reasoning=self._reasoning_replay_target(deployment, provider_context)
             is not None,
         )
+        native_compaction = (
+            provider_context.native_compaction if provider_context is not None else None
+        )
+        if native_compaction is not None:
+            # The item stands in for the history, so a request that cannot send it
+            # must fail rather than go out with the history missing.
+            if not native_compaction.matches(
+                provider=self._responses_state_provider(),
+                model=deployment,
+            ):
+                raise ProviderRequestRejected(reason="native_compaction_route_mismatch")
+            input_items = [*native_compaction.input_items(), *input_items]
+            replayed = True
 
         body: dict[str, Any] = {
             "model": deployment,
@@ -564,17 +588,11 @@ class AzureOpenAIProvider(LLMProvider):
                     usage=usage,
                     transport_receipt=transport_receipt,
                 )
-                result.provider_compaction_state = build_responses_compaction_state(
+                result.native_compaction = extract_native_compaction(
+                    capture.output_items,
                     provider=self._responses_state_provider(),
                     model=str(body["model"]),
-                    output_items=capture.output_items,
-                    transport_receipt=transport_receipt,
                 )
-                result.provider_compaction_applied = (
-                    result.provider_compaction_state is not None
-                )
-                if result.provider_compaction_applied:
-                    result.provider_compaction_scope = "current_request"
             return result
         except ProviderRequestRejected:
             raise
