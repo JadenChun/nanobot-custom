@@ -344,7 +344,7 @@ def test_selected_preset_generation_does_not_fall_back_to_provider_defaults() ->
     refreshed = resolver.admit()
 
     assert refreshed is selected
-    assert refreshed.generation == GenerationSettings(0.7, 4096, None)
+    assert refreshed.generation == GenerationSettings(0.7, 4096, None, max_tokens_explicit=True)
 
 
 def test_resolver_mutates_only_its_default_selection() -> None:

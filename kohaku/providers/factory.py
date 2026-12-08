@@ -440,7 +440,7 @@ def build_unconfigured_provider_snapshot(config: Config, setup_error: str) -> Pr
         capabilities=provider.model_capabilities(
             preset.model,
             context_window_tokens=preset.context_window_tokens,
-            max_output_tokens=preset.max_tokens,
+            max_output_tokens=preset.output_token_budget,
         ),
         policy=ProviderPolicy(),
     )
@@ -544,7 +544,7 @@ def build_provider_snapshot(
         capabilities=provider.model_capabilities(
             resolved.model,
             context_window_tokens=resolved.context_window_tokens,
-            max_output_tokens=resolved.max_tokens,
+            max_output_tokens=resolved.output_token_budget,
         ),
         policy=_provider_policy(spec, p),
     )

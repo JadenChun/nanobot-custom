@@ -63,7 +63,7 @@ def build_static_preset_snapshot(
         capabilities=provider.model_capabilities(
             preset.model,
             context_window_tokens=preset.context_window_tokens,
-            max_output_tokens=preset.max_tokens,
+            max_output_tokens=preset.output_token_budget,
         ),
         policy=getattr(provider, "policy", None),
     )

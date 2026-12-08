@@ -37,7 +37,8 @@ export interface AgentSettingsDraft {
   model: string;
   provider: string;
   modelPreset: string;
-  maxTokens: number;
+  /** Null selects the automatic output budget. */
+  maxTokens: number | null;
   contextWindowTokens: number;
   temperature: number;
   reasoningEffort: string;
@@ -57,7 +58,7 @@ export const DEFAULT_AGENT_SETTINGS_DRAFT: AgentSettingsDraft = {
   model: "",
   provider: "",
   modelPreset: "",
-  maxTokens: 8192,
+  maxTokens: null,
   contextWindowTokens: 200_000,
   temperature: 0.1,
   reasoningEffort: "",
@@ -78,7 +79,7 @@ export function agentDraftFromPayload(
     model: activePreset?.model ?? payload.agent.model,
     provider: activePreset?.provider ?? payload.agent.provider ?? payload.agent.resolved_provider ?? "",
     modelPreset: activePresetName,
-    maxTokens: activePreset?.max_tokens ?? payload.agent.max_tokens,
+    maxTokens: activePreset ? activePreset.max_tokens : payload.agent.max_tokens,
     contextWindowTokens: normalizeContextWindowTokens(
       activePreset?.context_window_tokens ?? payload.agent.context_window_tokens,
     ),
@@ -190,7 +191,7 @@ export function ModelsSettings({
     !form.model.trim() ||
     !form.provider.trim() ||
     !form.modelPreset.trim() ||
-    form.maxTokens <= 0 ||
+    (form.maxTokens !== null && form.maxTokens <= 0) ||
     form.temperature < 0 ||
     form.temperature > 2;
   const callOrderBusy = orderSaving || saving;
@@ -338,14 +339,20 @@ export function ModelsSettings({
               {tx("settings.models.advancedOptions", "Advanced options")}
             </span>
             <span className="mt-0.5 block text-[12px] text-muted-foreground">
-              {tx(
-                "settings.models.advancedSummaryCompact",
-                "Max {{max}} tokens · Temp {{temperature}}",
-                {
-                  max: formatContextWindow(form.maxTokens),
-                  temperature: form.temperature,
-                },
-              )}
+              {form.maxTokens === null
+                ? tx(
+                    "settings.models.advancedSummaryCompactAuto",
+                    "Auto max tokens · Temp {{temperature}}",
+                    { temperature: form.temperature },
+                  )
+                : tx(
+                    "settings.models.advancedSummaryCompact",
+                    "Max {{max}} tokens · Temp {{temperature}}",
+                    {
+                      max: formatContextWindow(form.maxTokens),
+                      temperature: form.temperature,
+                    },
+                  )}
             </span>
           </span>
           <ChevronDown
@@ -747,7 +754,7 @@ function ModelAdvancedFields({
   presetName: string;
   presetNameError: string | null;
   presetNameInputRef: React.RefObject<HTMLInputElement>;
-  maxTokens: number;
+  maxTokens: number | null;
   temperature: number;
   onPresetNameChange: (value: string) => void;
   onChange: (
@@ -802,9 +809,15 @@ function ModelAdvancedFields({
             type="number"
             min={1}
             step={1}
-            value={maxTokens}
+            value={maxTokens ?? ""}
+            placeholder={tx("settings.models.maxTokensAuto", "Auto")}
             onChange={(event) => {
-              const value = Number(event.target.value);
+              const raw = event.target.value.trim();
+              if (!raw) {
+                onChange({ maxTokens: null });
+                return;
+              }
+              const value = Number(raw);
               if (Number.isFinite(value)) onChange({ maxTokens: value });
             }}
             className="h-9 text-[13px]"

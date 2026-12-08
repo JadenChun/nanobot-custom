@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from kohaku.providers.base import ProviderCallContext
+from kohaku.providers.base import GenerationSettings, ProviderCallContext
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.registry import find_by_name
 
@@ -24,6 +24,7 @@ def _make_copilot_provider() -> OpenAICompatProvider:
     p._api_type = "auto"
     p._responses_failures = {}
     p._responses_tripped_at = {}
+    p.generation = GenerationSettings()
     return p
 
 

@@ -820,14 +820,25 @@ class LLMResponse:
 
 @dataclass(frozen=True)
 class GenerationSettings:
-    """Default generation settings."""
+    """Default generation settings.
+
+    ``max_tokens`` is always a concrete output budget for local admission and
+    compaction. ``max_tokens_explicit`` records whether the user configured it;
+    when False, providers whose API makes the cap optional do not send it.
+    """
 
     temperature: float = 0.7
     max_tokens: int = 4096
     reasoning_effort: str | None = None
+    max_tokens_explicit: bool = False
 
 
 _SYNTHETIC_USER_CONTENT = "(conversation continued)"
+
+
+def is_auxiliary_request(provider_context: ProviderCallContext | None) -> bool:
+    """Return True for source-summary requests, whose output cap is part of their envelope."""
+    return provider_context is not None and provider_context.source_summary_mode is not None
 
 
 def record_transport_attempt(provider_context: ProviderCallContext | None) -> None:
@@ -965,6 +976,22 @@ class LLMProvider(ABC):
     def set_llm_call_observer(self, observer: LLMCallObserver | None) -> None:
         """Attach a fail-open observer for each physical retry-managed call."""
         self._llm_call_observer = observer
+
+    def _optional_output_cap(
+        self,
+        max_tokens: int,
+        provider_context: ProviderCallContext | None = None,
+    ) -> int | None:
+        """Return the cap for APIs where it is optional, or None to omit it.
+
+        On reasoning models the cap also bounds hidden reasoning, so a local
+        budget sent as a hard limit truncates work. Main requests send only a
+        user-configured ``max_tokens``; otherwise the provider default applies.
+        Auxiliary source-summary requests always carry their bounded cap.
+        """
+        if is_auxiliary_request(provider_context) or self.generation.max_tokens_explicit:
+            return max(1, max_tokens)
+        return None
 
     def _usage_for_call(
         self,

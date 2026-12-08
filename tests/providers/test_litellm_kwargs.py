@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from kohaku.providers.base import ProviderCallContext
+from kohaku.providers.base import GenerationSettings, ProviderCallContext
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.registry import find_by_name
 
@@ -785,7 +785,7 @@ async def test_direct_openai_gpt5_uses_responses_api() -> None:
     mock_chat.assert_not_awaited()
     call_kwargs = mock_responses.call_args.kwargs
     assert call_kwargs["model"] == "gpt-5-chat"
-    assert call_kwargs["max_output_tokens"] == 4096
+    assert "max_output_tokens" not in call_kwargs  # automatic budget stays local
     assert "input" in call_kwargs
     assert "messages" not in call_kwargs
     assert call_kwargs["include"] == ["reasoning.encrypted_content"]
@@ -1056,6 +1056,7 @@ def test_openai_compat_build_kwargs_uses_gpt5_safe_parameters() -> None:
             default_model="gpt-5-chat",
             spec=spec,
         )
+    provider.generation = GenerationSettings(max_tokens_explicit=True)
 
     kwargs = provider._build_kwargs(
         messages=[{"role": "user", "content": "hello"}],
@@ -1096,6 +1097,7 @@ def test_openai_compat_build_kwargs_max_completion_tokens_by_model_name(
             default_model=model_name,
             spec=spec,
         )
+    provider.generation = GenerationSettings(max_tokens_explicit=True)
 
     kwargs = provider._build_kwargs(
         messages=[{"role": "user", "content": "hello"}],

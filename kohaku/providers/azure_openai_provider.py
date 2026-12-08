@@ -274,10 +274,12 @@ class AzureOpenAIProvider(LLMProvider):
             "model": deployment,
             "instructions": instructions or None,
             "input": input_items,
-            "max_output_tokens": max(1, max_tokens),
             "store": False,
             "stream": False,
         }
+        output_cap = self._optional_output_cap(max_tokens, provider_context)
+        if output_cap is not None:
+            body["max_output_tokens"] = output_cap
         compact_threshold = resolve_compact_threshold(
             (
                 provider_context.context_window_tokens

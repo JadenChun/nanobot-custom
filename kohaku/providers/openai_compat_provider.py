@@ -38,6 +38,7 @@ from kohaku.providers.base import (
     ProviderConversationState,
     ProviderConversationTransportReceipt,
     ToolCallRequest,
+    is_auxiliary_request,
     parse_tool_arguments,
     record_transport_attempt,
     resolve_stream_idle_timeout_s,
@@ -64,6 +65,7 @@ from kohaku.providers.openai_responses import (
     resolve_compact_threshold,
     responses_state_matches,
 )
+from kohaku.providers.output_budget import CHAT_COMPLETIONS_AUTO_OUTPUT_CAP
 from kohaku.providers.provider_policy import (
     DEFAULT_ESTIMATED_COMPAT_MAX_REQUEST_BYTES,
     ProviderPolicy,
@@ -211,12 +213,20 @@ def _provider_prefix_key(name: str) -> str:
     return to_snake(name.replace("-", "_")).lower()
 
 
-def _requires_max_completion_tokens(model_name: str) -> bool:
-    """Return True for models that require ``max_completion_tokens``."""
+_OPENAI_REASONING_GPT_RE = re.compile(r"gpt-(?:[5-9]|\d{2,})(?:$|[.-])")
+
+
+def _is_openai_reasoning_model(model_name: str) -> bool:
+    """Return True for OpenAI reasoning model slugs (GPT-5 onward and o-series)."""
     slug = _model_slug(model_name)
-    return slug == _KIMI_K3_MODEL or "gpt-5" in slug or any(
+    return _OPENAI_REASONING_GPT_RE.search(slug) is not None or any(
         slug == p or slug.startswith((p + "-", p + ".")) for p in ("o1", "o3", "o4")
     )
+
+
+def _requires_max_completion_tokens(model_name: str) -> bool:
+    """Return True for models that require ``max_completion_tokens``."""
+    return _model_slug(model_name) == _KIMI_K3_MODEL or _is_openai_reasoning_model(model_name)
 
 
 def _model_thinking_style(model_name: str) -> str:
@@ -1137,6 +1147,26 @@ class OpenAICompatProvider(LLMProvider):
             return routed_model
         return model_name
 
+    def _chat_completions_output_cap(
+        self,
+        model_name: str,
+        max_tokens: int,
+        *,
+        auxiliary: bool = False,
+    ) -> int | None:
+        """Return the Chat Completions output cap, or None to use the provider default.
+
+        OpenAI reasoning models get no automatic cap, as in Codex and OpenCode.
+        Other models keep a bounded automatic cap because their output limits are
+        unknown here and strict providers reject a cap above the model maximum.
+        Auxiliary source-summary requests always carry their bounded cap.
+        """
+        if auxiliary or self.generation.max_tokens_explicit:
+            return max(1, max_tokens)
+        if _is_openai_reasoning_model(model_name):
+            return None
+        return max(1, min(max_tokens, CHAT_COMPLETIONS_AUTO_OUTPUT_CAP))
+
     @staticmethod
     def _supports_temperature(
         model_name: str,
@@ -1167,6 +1197,7 @@ class OpenAICompatProvider(LLMProvider):
         *,
         preserve_message_roles: bool = False,
         direct_tool_count: int | None = None,
+        auxiliary: bool = False,
     ) -> dict[str, Any]:
         model_name = model or self.default_model
         spec = self._spec
@@ -1211,12 +1242,14 @@ class OpenAICompatProvider(LLMProvider):
         if self._supports_temperature(model_name, reasoning_effort):
             kwargs["temperature"] = temperature
 
-        if (
-            spec and getattr(spec, "supports_max_completion_tokens", False)
-        ) or _requires_max_completion_tokens(model_name):
-            kwargs["max_completion_tokens"] = max(1, max_tokens)
-        else:
-            kwargs["max_tokens"] = max(1, max_tokens)
+        output_cap = self._chat_completions_output_cap(model_name, max_tokens, auxiliary=auxiliary)
+        if output_cap is not None:
+            uses_completion_field = (
+                spec and getattr(spec, "supports_max_completion_tokens", False)
+            ) or _requires_max_completion_tokens(model_name)
+            kwargs["max_completion_tokens" if uses_completion_field else "max_tokens"] = (
+                output_cap
+            )
 
         if spec:
             model_lower = model_name.lower()
@@ -1402,6 +1435,7 @@ class OpenAICompatProvider(LLMProvider):
                 and provider_context.source_summary_mode == "prefix"
             ),
             direct_tool_count=provider_context.direct_tool_count if provider_context else None,
+            auxiliary=is_auxiliary_request(provider_context),
         )
         session_id = provider_context.session_id if provider_context is not None else None
         if self.supports_prompt_cache_key and session_id:
@@ -2414,10 +2448,12 @@ class OpenAICompatProvider(LLMProvider):
             "model": model_name,
             "instructions": instructions or None,
             "input": input_items,
-            "max_output_tokens": max(1, max_tokens),
             "store": False,
             "stream": False,
         }
+        output_cap = self._optional_output_cap(max_tokens, provider_context)
+        if output_cap is not None:
+            body["max_output_tokens"] = output_cap
         compact_threshold = resolve_compact_threshold(
             (
                 provider_context.context_window_tokens

@@ -1195,7 +1195,8 @@ export interface SettingsPayload {
     has_api_key: boolean;
     model_preset: string | null;
     auto_fallback?: boolean;
-    max_tokens: number;
+    /** Null selects the automatic output budget. */
+    max_tokens: number | null;
     context_window_tokens: number;
     temperature: number;
     reasoning_effort: string | null;
@@ -1211,7 +1212,8 @@ export interface SettingsPayload {
     model: string;
     provider: string;
     resolved_provider?: string | null;
-    max_tokens: number;
+    /** Null selects the automatic output budget. */
+    max_tokens: number | null;
     context_window_tokens: number;
     temperature: number;
     reasoning_effort: string | null;
@@ -1840,7 +1842,8 @@ export interface ModelConfigurationCreate {
   name: string;
   provider: string;
   model: string;
-  maxTokens?: number;
+  /** Null resets to the automatic output budget. */
+  maxTokens?: number | null;
   contextWindowTokens?: number;
   temperature?: number;
   reasoningEffort?: string | null;
@@ -1851,7 +1854,8 @@ export interface ModelConfigurationUpdate {
   newName?: string;
   provider?: string;
   model?: string;
-  maxTokens?: number;
+  /** Null resets to the automatic output budget. */
+  maxTokens?: number | null;
   contextWindowTokens?: number;
   temperature?: number;
   reasoningEffort?: string | null;

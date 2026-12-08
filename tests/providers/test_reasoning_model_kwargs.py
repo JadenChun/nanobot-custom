@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from kohaku.providers.base import GenerationSettings
 from kohaku.providers.openai_compat_provider import (
     OpenAICompatProvider,
     _requires_max_completion_tokens,
@@ -54,6 +55,7 @@ def test_build_kwargs_uses_max_completion_tokens_for_reasoning_model() -> None:
     assert spec is not None
     assert spec.supports_max_completion_tokens is False
     provider = OpenAICompatProvider(api_key="x", default_model="gpt-5.4", spec=spec)
+    provider.generation = GenerationSettings(max_tokens_explicit=True)
     kwargs = provider._build_kwargs(
         messages=[{"role": "user", "content": "hi"}],
         tools=None,

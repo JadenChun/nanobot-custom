@@ -2072,7 +2072,7 @@ function modelGenerationSettingsPayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   if (configuration.maxTokens !== undefined) {
-    payload.max_tokens = configuration.maxTokens;
+    payload.max_tokens = configuration.maxTokens ?? "auto";
   }
   if (configuration.contextWindowTokens !== undefined) {
     payload.context_window_tokens = configuration.contextWindowTokens;

@@ -264,17 +264,26 @@ class ModelPresetConfig(Base):
 
     model: str
     provider: str = "auto"
-    max_tokens: int = 8192
+    # None selects the automatic output budget; see kohaku/providers/output_budget.py.
+    max_tokens: int | None = None
     context_window_tokens: int = 200_000
     temperature: float = 0.1
     reasoning_effort: str | None = None
+
+    @property
+    def output_token_budget(self) -> int:
+        """Return the configured output cap, or the automatic budget when unset."""
+        from kohaku.providers.output_budget import resolve_output_token_budget
+
+        return resolve_output_token_budget(self.max_tokens, self.context_window_tokens)
 
     def to_generation_settings(self) -> Any:
         from kohaku.providers.base import GenerationSettings
         return GenerationSettings(
             temperature=self.temperature,
-            max_tokens=self.max_tokens,
+            max_tokens=self.output_token_budget,
             reasoning_effort=self.reasoning_effort,
+            max_tokens_explicit=self.max_tokens is not None,
         )
 
 
@@ -391,7 +400,7 @@ class AgentDefaults(Base):
             total = token_fields.get("input", fallback if fallback is not None else 120000)
             data.pop("maxTokens", None)
             data.pop("max_tokens", None)
-            data["max_tokens"] = token_fields.get("output", 4096)
+            data["max_tokens"] = token_fields.get("output")
             data["context_window_tokens"] = total
             data.pop("contextWindowTokens", None)
         elif legacy_input is not None:
@@ -418,7 +427,8 @@ class AgentDefaults(Base):
     provider: str = (
         "auto"  # Provider name (e.g. "anthropic", "openrouter") or "auto" for auto-detection
     )
-    max_tokens: int = 4096
+    # None selects the automatic output budget; see kohaku/providers/output_budget.py.
+    max_tokens: int | None = None
     context_window_tokens: int = 120_000
     temperature: float = 0.1
     fallback_models: list[FallbackCandidate] = Field(default_factory=list)

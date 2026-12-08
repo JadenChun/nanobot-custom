@@ -2884,3 +2884,22 @@ def test_auto_fallback_defaults_false_and_toggles_without_restart(tmp_path) -> N
     assert disabled["agent"]["auto_fallback"] is False
     assert disabled["requires_restart"] is False
     assert load_config(config_path).agents.defaults.auto_fallback is False
+
+def test_update_model_configuration_auto_max_tokens_clears_explicit_cap(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.model_presets["sol"] = ModelPresetConfig(model="openai/gpt-6.2", max_tokens=8192)
+    save_config(config, config_path)
+    monkeypatch.setattr("kohaku.config.loader._current_config_path", config_path)
+
+    payload = update_model_configuration({"name": ["sol"], "max_tokens": ["auto"]})
+
+    rows = {row["name"]: row for row in payload["model_presets"]}
+    assert rows["sol"]["max_tokens"] is None
+    assert load_config(config_path).model_presets["sol"].max_tokens is None
+
+    update_model_configuration({"name": ["sol"], "max_tokens": ["16000"]})
+    assert load_config(config_path).model_presets["sol"].max_tokens == 16000

@@ -60,6 +60,11 @@ class LLMRuntime:
                     "reasoning_effort",
                     defaults.reasoning_effort,
                 ),
+                max_tokens_explicit=getattr(
+                    generation,
+                    "max_tokens_explicit",
+                    defaults.max_tokens_explicit,
+                ),
             ),
             context_window_tokens=context_window_tokens,
             model_preset=model_preset,
@@ -142,6 +147,9 @@ class LLMRuntime:
                     generation.reasoning_effort
                     if reasoning_effort is None
                     else reasoning_effort
+                ),
+                max_tokens_explicit=(
+                    generation.max_tokens_explicit if max_tokens is None else True
                 ),
             ),
         )

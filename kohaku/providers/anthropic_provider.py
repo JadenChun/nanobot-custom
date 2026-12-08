@@ -25,6 +25,7 @@ from kohaku.providers.base import (
     resolve_stream_idle_timeout_s,
     tool_arguments_object_for_replay,
 )
+from kohaku.providers.output_budget import messages_api_auto_output_cap
 
 _ALNUM = string.ascii_letters + string.digits
 
@@ -616,7 +617,11 @@ class AnthropicProvider(LLMProvider):
                 direct_tool_count=direct_tool_count,
             )
 
-        max_tokens = max(1, max_tokens)
+        max_tokens = (
+            max(1, max_tokens)
+            if self.generation.max_tokens_explicit
+            else messages_api_auto_output_cap(model_name, max_tokens)
+        )
         reasoning_effort_lower = reasoning_effort.lower() if reasoning_effort else None
         thinking_enabled = reasoning_effort_lower not in (None, "", "none")
         adaptive_only = _model_version_at_least(model_name, _ADAPTIVE_ONLY_MIN_VERSIONS)

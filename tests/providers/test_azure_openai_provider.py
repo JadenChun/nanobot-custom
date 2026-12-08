@@ -11,7 +11,7 @@ from kohaku.providers.azure_openai_provider import (
     AzureOpenAIProvider,
     _AzureTokenProvider,
 )
-from kohaku.providers.base import LLMResponse, ProviderCallContext
+from kohaku.providers.base import GenerationSettings, LLMResponse, ProviderCallContext
 
 # ---------------------------------------------------------------------------
 # Init & validation
@@ -231,7 +231,8 @@ def test_build_body_basic():
     assert body["model"] == "gpt-4o"
     assert body["instructions"] == "You are helpful."
     assert body["temperature"] == 0.7
-    assert body["max_output_tokens"] == 4096
+    # The automatic budget is local headroom; Azure Responses takes the model default.
+    assert "max_output_tokens" not in body
     assert body["store"] is False
     assert "reasoning" not in body
     assert "include" not in body
@@ -267,8 +268,9 @@ def test_build_body_enables_server_compaction():
 
 
 def test_build_body_max_tokens_minimum():
-    """max_output_tokens should never be less than 1."""
+    """A configured max_output_tokens should never be less than 1."""
     provider = AzureOpenAIProvider(api_key="k", api_base="https://r.com", default_model="gpt-4o")
+    provider.generation = GenerationSettings(max_tokens_explicit=True)
     body = provider._build_body([{"role": "user", "content": "x"}], None, None, 0, 0.7, None, None)
     assert body["max_output_tokens"] == 1
 

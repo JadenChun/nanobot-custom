@@ -616,6 +616,18 @@ def _parse_positive_int(value: str | None, field: str) -> int | None:
     return parsed
 
 
+_AUTO_MAX_TOKENS = "auto"
+
+
+def _parse_max_tokens(value: str | None) -> tuple[bool, int | None]:
+    """Parse an optional output cap; "auto" or an empty value selects the automatic budget."""
+    if value is None:
+        return False, None
+    if value.strip().lower() in ("", _AUTO_MAX_TOKENS):
+        return True, None
+    return True, _parse_positive_int(value, "max_tokens")
+
+
 def _parse_temperature(value: str | None) -> float | None:
     if value is None:
         return None
@@ -1123,9 +1135,8 @@ def create_model_configuration(
     )
 
     base = config.resolve_preset()
-    max_tokens = _parse_positive_int(
+    max_tokens_given, max_tokens = _parse_max_tokens(
         query_first_alias(query, "max_tokens", "maxTokens"),
-        "max_tokens",
     )
     context_window_tokens = _parse_positive_int(
         query_first_alias(query, "context_window_tokens", "contextWindowTokens"),
@@ -1140,7 +1151,7 @@ def create_model_configuration(
     config.model_presets[name] = ModelPresetConfig(
         model=model,
         provider=provider,
-        max_tokens=max_tokens if max_tokens is not None else base.max_tokens,
+        max_tokens=max_tokens if max_tokens_given else base.max_tokens,
         context_window_tokens=(
             context_window_tokens
             if context_window_tokens is not None
@@ -1207,11 +1218,10 @@ def update_model_configuration(
         preset.context_window_tokens = context_window_tokens
         changed = True
 
-    max_tokens = _parse_positive_int(
+    max_tokens_given, max_tokens = _parse_max_tokens(
         query_first_alias(query, "max_tokens", "maxTokens"),
-        "max_tokens",
     )
-    if max_tokens is not None and preset.max_tokens != max_tokens:
+    if max_tokens_given and preset.max_tokens != max_tokens:
         preset.max_tokens = max_tokens
         changed = True
 

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from kohaku.providers.base import ProviderCallContext
+from kohaku.providers.base import GenerationSettings, ProviderCallContext
 from kohaku.providers.openai_compat_provider import (
     _RESPONSES_FAILURE_THRESHOLD,
     _RESPONSES_PROBE_INTERVAL_S,
@@ -24,6 +24,7 @@ def provider():
     p._api_type = "auto"
     p._responses_failures = {}
     p._responses_tripped_at = {}
+    p.generation = GenerationSettings()
     return p
 
 

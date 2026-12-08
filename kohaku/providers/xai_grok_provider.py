@@ -159,10 +159,12 @@ class XAIGrokProvider(LLMProvider):
                 "tool_choice": tool_choice or "auto",
                 "parallel_tool_calls": True,
                 "stream_tool_calls": True,
-                "max_output_tokens": max_tokens,
                 "temperature": temperature,
                 "reasoning": _build_reasoning_options(reasoning_effort),
             }
+            output_cap = self._optional_output_cap(max_tokens, provider_context)
+            if output_cap is not None:
+                body["max_output_tokens"] = output_cap
             if hosted_search_enabled:
                 # xAI's global default is intentionally unspecified. Five turns is
                 # their documented balanced setting and prevents a search from

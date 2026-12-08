@@ -814,7 +814,12 @@ async def cmd_model(ctx: CommandContext) -> OutboundMessage:
             metadata=metadata,
         )
 
-    max_tokens = runtime.generation.max_tokens
+    generation = runtime.generation
+    max_tokens = (
+        str(generation.max_tokens)
+        if generation.max_tokens_explicit
+        else f"auto ({generation.max_tokens} reserved)"
+    )
     lines = [
         f"Switched model preset to `{runtime.model_preset}`.",
         "- Scope: current session",

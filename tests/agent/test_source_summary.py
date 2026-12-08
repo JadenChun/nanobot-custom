@@ -267,6 +267,7 @@ async def test_auxiliary_disables_anthropic_output_budget_expansion():
     anthropic = object.__new__(AnthropicProvider)
     anthropic.default_model = captured.model
     anthropic.extra_headers = {}
+    anthropic.generation = GenerationSettings()
     built = anthropic._build_kwargs(messages, None, captured.model, kwargs['max_tokens'],
         kwargs['temperature'], kwargs['reasoning_effort'], None)
     assert built['max_tokens'] == 256

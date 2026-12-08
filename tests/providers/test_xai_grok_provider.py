@@ -143,7 +143,8 @@ async def test_provider_injects_hosted_x_search_and_required_proxy_headers(monke
         },
         {"type": "x_search"},
     ]
-    assert body["max_output_tokens"] == 1234
+    # No max_tokens is configured, so the per-call budget stays local.
+    assert "max_output_tokens" not in body
     assert body["temperature"] == 0.2
     assert body["stream_tool_calls"] is True
     assert body["reasoning"] == {"summary": "concise", "effort": "high"}

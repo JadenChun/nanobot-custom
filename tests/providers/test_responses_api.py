@@ -244,7 +244,7 @@ def test_build_responses_kwargs_includes_reasoning_effort_and_strips_prefix():
         tool_choice="auto",
     )
     assert kwargs["model"] == "gpt-5.4"  # strip_model_prefix=True
-    assert kwargs["max_output_tokens"] == 2048
+    assert "max_output_tokens" not in kwargs  # automatic budget stays local
     assert kwargs["reasoning"] == {"effort": "high"}
     assert kwargs["instructions"] == "sys"
     assert kwargs["tool_choice"] == "auto"

@@ -198,7 +198,7 @@ export function useModelSettingsActions({
         !name ||
         !provider ||
         !model ||
-        form.maxTokens <= 0 ||
+        (form.maxTokens !== null && form.maxTokens <= 0) ||
         form.contextWindowTokens <= 0 ||
         form.temperature < 0 ||
         form.temperature > 2
@@ -315,7 +315,7 @@ export function useModelSettingsActions({
       modelPreset: "",
       provider,
       model: "",
-      maxTokens: primaryPreset?.max_tokens ?? settings.agent.max_tokens,
+      maxTokens: primaryPreset ? primaryPreset.max_tokens : settings.agent.max_tokens,
       contextWindowTokens: normalizeContextWindowTokens(
         primaryPreset?.context_window_tokens ?? settings.agent.context_window_tokens,
       ),

@@ -4408,7 +4408,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
     save_config(config, config_path)
     monkeypatch.setattr("kohaku.config.loader._current_config_path", config_path)
     monkeypatch.setattr("kohaku.webui.workspaces.get_webui_dir", lambda: tmp_path / "webui")
-    assert load_config(config_path).agents.defaults.max_tokens == 4096
+    assert load_config(config_path).agents.defaults.max_tokens is None
     monkeypatch.setattr(
         "kohaku.webui.settings_api._oauth_provider_status",
         lambda _spec: {
@@ -4462,7 +4462,7 @@ async def test_settings_api_returns_safe_subset_and_updates_whitelist(
         assert body["agent"]["model"] == "openai/gpt-4o"
         assert body["agent"]["provider"] == "openai"
         assert body["agent"]["model_preset"] == "default"
-        assert body["agent"]["max_tokens"] == 4096
+        assert body["agent"]["max_tokens"] is None
         assert body["agent"]["timezone"] == expected_timezone
         assert "bot_name" not in body["agent"]
         assert "bot_icon" not in body["agent"]

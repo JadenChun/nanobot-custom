@@ -23,6 +23,7 @@ from kohaku.providers.base import (
     resolve_stream_idle_timeout_s,
     tool_arguments_object_for_replay,
 )
+from kohaku.providers.output_budget import messages_api_auto_output_cap
 
 _IMAGE_DATA_URL = re.compile(r"^data:image/([a-zA-Z0-9.+-]+);base64,(.*)$", re.DOTALL)
 _TEXT_BLOCK_TYPES = {"text", "input_text", "output_text"}
@@ -446,8 +447,15 @@ class BedrockProvider(LLMProvider):
         kwargs: dict[str, Any] = {
             "modelId": model_id,
             "messages": bedrock_messages,
-            "inferenceConfig": {"maxTokens": max(1, max_tokens)},
+            "inferenceConfig": {},
         }
+        output_cap = self._optional_output_cap(max_tokens)
+        if output_cap is None and "anthropic.claude-" in model_id.lower():
+            # Claude needs room for thinking and long tool calls; an omitted
+            # maxTokens may fall back to a small Bedrock default.
+            output_cap = messages_api_auto_output_cap(model_id, max_tokens)
+        if output_cap is not None:
+            kwargs["inferenceConfig"]["maxTokens"] = output_cap
         cache_points = self._supports_cache_points(model_id)
         cache_point = {"cachePoint": {"type": "default"}}
         remaining = 4
@@ -487,6 +495,8 @@ class BedrockProvider(LLMProvider):
             additional = _deep_merge(additional, self._extra_body)
         if additional:
             kwargs["additionalModelRequestFields"] = additional
+        if not kwargs["inferenceConfig"]:
+            del kwargs["inferenceConfig"]
 
         tool_config: dict[str, Any] | None = None
         if bedrock_tools:

@@ -31,6 +31,7 @@ from kohaku.providers.base import (
     track_stream_delivery,
 )
 from kohaku.providers.error_classification import classify_provider_error
+from kohaku.providers.output_budget import resolve_output_token_budget
 from kohaku.providers.request_budget import PreparedRequestRoute
 
 # Circuit breaker tuned to match OpenAICompatProvider's Responses API breaker.
@@ -106,6 +107,17 @@ _FALLBACK_ERROR_TOKENS = (
 
 
 FallbackModelObserver = Callable[[str], Awaitable[None]]
+
+
+def _fallback_output_budget(fallback: Any) -> tuple[int, bool]:
+    """Return a fallback preset's output budget and whether it was configured."""
+    configured = getattr(fallback, "max_tokens", None)
+    if not isinstance(configured, int) or isinstance(configured, bool):
+        configured = None
+    window = getattr(fallback, "context_window_tokens", None)
+    if not isinstance(window, int) or isinstance(window, bool):
+        window = None
+    return resolve_output_token_budget(configured, window), configured is not None
 
 
 class FallbackProvider(LLMProvider):
@@ -302,7 +314,7 @@ class FallbackProvider(LLMProvider):
         request_limits = provider_context.request_limits
         if request_limits is not None:
             limit_updates: dict[str, Any] = {
-                "completion_reserve_tokens": fallback.max_tokens,
+                "completion_reserve_tokens": _fallback_output_budget(fallback)[0],
             }
             if fallback.context_window_tokens is not None:
                 # The primary's budget must not cap a fallback with a larger
@@ -358,9 +370,11 @@ class FallbackProvider(LLMProvider):
             except Exception:
                 continue
             fallback_model = str(fallback.model)
+            fallback_budget, fallback_budget_explicit = _fallback_output_budget(fallback)
             fallback_generation = replace(
                 generation,
-                max_tokens=fallback.max_tokens,
+                max_tokens=fallback_budget,
+                max_tokens_explicit=fallback_budget_explicit,
                 temperature=fallback.temperature,
             )
             if fallback.reasoning_effort is None:
@@ -406,9 +420,11 @@ class FallbackProvider(LLMProvider):
             and fallback.context_window_tokens > 0
             else runtime.context_window_tokens
         )
+        fallback_budget, fallback_budget_explicit = _fallback_output_budget(fallback)
         fallback_generation = replace(
             runtime.generation,
-            max_tokens=fallback.max_tokens,
+            max_tokens=fallback_budget,
+            max_tokens_explicit=fallback_budget_explicit,
             temperature=fallback.temperature,
             reasoning_effort=fallback.reasoning_effort,
         )
@@ -890,7 +906,7 @@ class FallbackProvider(LLMProvider):
             fallback_kwargs = {
                 **kwargs,
                 "model": fallback_model,
-                "max_tokens": fallback.max_tokens,
+                "max_tokens": _fallback_output_budget(fallback)[0],
                 "temperature": fallback.temperature,
             }
             provider_context = fallback_kwargs.get("provider_context")

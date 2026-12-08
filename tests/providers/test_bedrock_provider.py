@@ -104,7 +104,8 @@ def test_generic_bedrock_model_keeps_temperature_and_skips_anthropic_thinking() 
     )
 
     assert kwargs["modelId"] == "amazon.nova-lite-v1:0"
-    assert kwargs["inferenceConfig"] == {"maxTokens": 1024, "temperature": 0.3}
+    # Non-Claude Bedrock models use their own default unless max_tokens is configured.
+    assert kwargs["inferenceConfig"] == {"temperature": 0.3}
     assert "additionalModelRequestFields" not in kwargs
     assert "toolConfig" not in kwargs
 
