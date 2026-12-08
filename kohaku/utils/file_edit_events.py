@@ -493,3 +493,15 @@ def _event_payload(
     if operation:
         payload["operation"] = operation
     return payload
+
+def limit_unified_diff_lines(
+    diff_lines: list[str],
+    *,
+    max_lines: int = _MAX_DIFF_LINES,
+    max_line_chars: int = _MAX_DIFF_LINE_CHARS,
+) -> tuple[list[str], bool]:
+    """Public limiter for externally produced unified diffs; returns `(lines, truncated)`."""
+    limited, truncated, _ = _limit_unified_diff_lines(
+        diff_lines, max_lines=max_lines, max_line_chars=max_line_chars,
+    )
+    return limited, truncated

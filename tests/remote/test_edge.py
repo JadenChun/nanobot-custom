@@ -181,7 +181,7 @@ async def _api(identity: AccessIdentity, path: str) -> tuple[int, dict[str, Any]
 
 
 async def _feature(identity: AccessIdentity, path: str) -> tuple[int, dict[str, Any]]:
-    if path == "/api/settings":
+    if path == "/api/settings" or "/workspace-changes" in path:
         return 200, {"owner": True, "viewer": identity.installation_id}
     return 404, {"error": "feature_not_found"}
 
@@ -444,6 +444,35 @@ async def test_edge_forwards_process_reads_only_with_chat_read(edge_setup) -> No
     )
     response = await edge.handle(None, request(invalid, reader.access_token))
     assert response is not None and response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_workspace_changes_are_owner_feature_reads_never_chat_api(edge_setup) -> None:
+    owner, edge, pair = edge_setup
+    owner_device = owner.tokens.issue_device(
+        "changes-owner", ("chat.read", "chat.write", "owner"),
+        device_fingerprint="d" * 64, device_generation=1, origin=ORIGIN,
+    )
+    key = "/api/sessions/websocket%3Achat-1"
+    served = (
+        f"{key}/workspace-changes",
+        f"{key}/workspace-changes?scope=branch&base=main",
+        f"{key}/workspace-changes/diff?scope=branch&base=main&path=a.txt",
+    )
+    for raw_path in served:
+        feature = "/mobile/v1/feature?path=" + quote(raw_path, safe="")
+        response = await edge.handle(None, request(feature, owner_device.access_token))
+        assert response is not None and response.status_code == 200
+        assert body(response)["owner"] is True
+        # A legacy chat-only device never reaches the project's files.
+        legacy = await edge.handle(None, request(feature, pair.access_token))
+        assert legacy is not None and legacy.status_code == 403
+        assert body(legacy)["error"] == "owner_required"
+        # The chat.read API allowlist must not serve them, even to an owner device.
+        chat_api = "/mobile/v1/api?path=" + quote(raw_path, safe="")
+        denied = await edge.handle(None, request(chat_api, owner_device.access_token))
+        assert denied is not None and denied.status_code == 400
+        assert body(denied)["error"] == "path_not_allowed"
 
 
 @pytest.mark.asyncio

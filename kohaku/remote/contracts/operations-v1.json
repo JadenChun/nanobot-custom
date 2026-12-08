@@ -1204,6 +1204,46 @@
       }
     },
     {
+      "id": "sessions.workspace_change_diff",
+      "inventory_row": "chat.workspace_changes.diff",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/workspace-changes/diff",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 2097152,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "sessions.workspace_changes",
+      "inventory_row": "chat.workspace_changes.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/sessions/{key}/workspace-changes",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 4194304,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "settings.api_service.start",
       "inventory_row": "settings.api_service.start",
       "category": "settings",

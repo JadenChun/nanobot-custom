@@ -327,6 +327,78 @@ def test_in_process_ports_are_unique_without_socket_probe(
     assert len(set(ports)) == 5
     assert all(30_000 <= port <= 65_535 for port in ports)
 
+@pytest.mark.asyncio
+async def test_session_workspace_changes_routes(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def run_git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    run_git("init", "-q", "-b", "main")
+    run_git("config", "user.email", "t@example.com")
+    run_git("config", "user.name", "Tester")
+    (repo / "a.txt").write_text("a\nb\n")
+    run_git("add", ".")
+    run_git("commit", "-qm", "init")
+    (repo / "a.txt").write_text("a\nc\nd\n")
+    (repo / "fresh.txt").write_text("hello\n")
+
+    key = "websocket:changes-chat"
+    sessions = _seed_session(tmp_path / "sessions-root", key)
+    gateway = build_gateway_services(
+        config=WebSocketConfig(), bus=MessageBus(), session_manager=sessions,
+        workspace_path=repo, default_restrict_to_workspace=False,
+        runtime_model_name=None, runtime_surface="browser", runtime_capabilities_overrides=None,
+    )
+    token = gateway.tokens.issue_api_token(300)
+    root = f"/api/sessions/{quote(key, safe='')}/workspace-changes"
+
+    async def get(path, *, authorized=True):
+        headers = Headers([("Authorization", f"Bearer {token}")] if authorized else [])
+        return await gateway.http.dispatch(None, WsRequest(path, headers))
+
+    assert (await get(root, authorized=False)).status_code == 401
+    assert (await get(f"{root}/diff?path=a.txt", authorized=False)).status_code == 401
+
+    listed = await get(root)
+    assert listed.status_code == 200
+    assert listed.headers["Cache-Control"] == "no-store"
+    payload = json.loads(listed.body)
+    assert payload["is_git"] is True and payload["scope"] == "uncommitted"
+    files = {entry["path"]: entry for entry in payload["files"]}
+    assert (files["a.txt"]["status"], files["a.txt"]["added"], files["a.txt"]["deleted"]) == ("modified", 2, 1)
+    assert files["fresh.txt"]["status"] == "untracked"
+
+    branch = await get(f"{root}?scope=branch")
+    assert branch.status_code == 200
+    assert json.loads(branch.body)["scope"] == "branch"
+
+    # Query validation: unknown, duplicated and invalid values are all rejected.
+    assert (await get(f"{root}?bogus=1")).status_code == 400
+    assert (await get(f"{root}?path=a.txt")).status_code == 400
+    assert (await get(f"{root}?scope=uncommitted&scope=branch")).status_code == 400
+    assert (await get(f"{root}?scope=everything")).status_code == 400
+    assert (await get(f"{root}?scope=branch&base=missing-ref")).status_code == 400
+
+    diff = await get(f"{root}/diff?scope=uncommitted&path=a.txt")
+    assert diff.status_code == 200
+    body = json.loads(diff.body)
+    assert body["path"] == "a.txt" and body["status"] == "modified"
+    assert "+c" in body["diff"]["text"].splitlines()
+    fresh = json.loads((await get(f"{root}/diff?path=fresh.txt")).body)
+    assert "+hello" in fresh["diff"]["text"].splitlines()
+
+    assert (await get(f"{root}/diff")).status_code == 400
+    assert (await get(f"{root}/diff?path=not-changed.txt")).status_code == 404
+    assert (await get(f"{root}/diff?path=../outside")).status_code == 404
+    assert (await get(f"{root}/diff?path=a.txt&extra=1")).status_code == 400
+    bad_key = "/api/sessions/not-a-websocket-key/workspace-changes"
+    assert (await get(bad_key)).status_code == 404
+
+
 
 @pytest.mark.asyncio
 async def test_in_process_routes_keep_separate_owners_and_cleanup(

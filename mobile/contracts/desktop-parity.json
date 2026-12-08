@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 29,
+      "row_count": 31,
       "rows": [
         {
           "id": "chat.sessions.list",
@@ -395,6 +395,137 @@
             "mobile_implementation": "present",
             "evidence": [
               "Gateway process control plane"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.workspace_changes.read",
+          "category": "chat",
+          "feature": "Workspace changes",
+          "action": "List workspace changes",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_workspace_changes",
+              "kohaku/webui/workspace_changes.py"
+            ],
+            "tests": [
+              "tests/webui/test_workspace_changes.py",
+              "kohaku/channels/websocket/tests/test_websocket_http_routes.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/sessions/{key}/workspace-changes",
+            "query": [
+              "scope",
+              "base"
+            ]
+          },
+          "ui": {
+            "entry": "Session side panel, Changes tab"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "sessions.workspace_changes",
+            "scope": "owner",
+            "bounds": {
+              "max_response_bytes": 4194304,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The read returns a bounded change list or diff for the chosen scope."
+            ],
+            "negative": [
+              "The read rejects unknown query parameters and paths outside the change list."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Gateway workspace changes endpoints"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.workspace_changes.diff",
+          "category": "chat",
+          "feature": "Workspace changes",
+          "action": "Read one workspace file diff",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_workspace_changes",
+              "kohaku/webui/workspace_changes.py"
+            ],
+            "tests": [
+              "tests/webui/test_workspace_changes.py",
+              "kohaku/channels/websocket/tests/test_websocket_http_routes.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/sessions/{key}/workspace-changes/diff",
+            "query": [
+              "scope",
+              "base",
+              "path"
+            ]
+          },
+          "ui": {
+            "entry": "Session side panel, Changes tab"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "sessions.workspace_change_diff",
+            "scope": "owner",
+            "bounds": {
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The read returns a bounded change list or diff for the chosen scope."
+            ],
+            "negative": [
+              "The read rejects unknown query parameters and paths outside the change list."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Gateway workspace changes endpoints"
             ]
           },
           "exception": null,

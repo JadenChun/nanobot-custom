@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 118
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 118
+    assert len(registry.operations) == 120
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 120
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -53,6 +53,21 @@ def test_process_reads_and_websocket_control_have_distinct_mobile_scopes() -> No
     assert mobile_frame_allowed(("owner", "chat.write"), frame)
     for scopes in (("chat.read", "chat.write"), ("owner", "chat.read"), ("chat.read",)):
         assert not mobile_frame_allowed(scopes, frame)
+
+
+def test_workspace_changes_reads_are_owner_scoped_bounded_operations() -> None:
+    registry = load_registry()
+    expected = {
+        "/api/sessions/websocket%3Aa/workspace-changes?scope=branch": "sessions.workspace_changes",
+        "/api/sessions/websocket%3Aa/workspace-changes/diff?scope=branch&path=a.txt": (
+            "sessions.workspace_change_diff"
+        ),
+    }
+    for path, operation in expected.items():
+        spec = registry.match_read(path)
+        assert spec is not None and spec.id == operation
+        assert spec.method == "GET" and spec.scope == "owner" and spec.replay == "none"
+        assert spec.max_response_bytes and spec.timeout_s == 30
 
 
 def test_enabled_mutations_match_websocket_source_routes() -> None:

@@ -195,6 +195,12 @@ from kohaku.webui.transcript import (
     replay_transcript_to_ui_messages,
     webui_transcript_signature,
 )
+from kohaku.webui.workspace_changes import (
+    WorkspaceChangesError,
+    workspace_change_diff,
+    workspace_changes,
+)
+from kohaku.webui.workspace_changes import parse_scope as parse_workspace_changes_scope
 from kohaku.webui.workspaces import (
     RepositoryInUseError,
     WebUIWorkspaceController,
@@ -1585,6 +1591,14 @@ class GatewayHTTPHandler:
                 self._handle_file_preview, connection, request, m.group(1),
             )
 
+        m = re.match(r"^/api/sessions/([^/]+)/workspace-changes$", got)
+        if m:
+            return await self._handle_workspace_changes(request, m.group(1))
+
+        m = re.match(r"^/api/sessions/([^/]+)/workspace-changes/diff$", got)
+        if m:
+            return await self._handle_workspace_changes(request, m.group(1), diff=True)
+
         m = re.match(r"^/api/sessions/([^/]+)/generated-assets$", got)
         if m:
             return await self._handle_generated_assets(request, m.group(1))
@@ -1604,6 +1618,40 @@ class GatewayHTTPHandler:
             )
 
         return None
+
+    async def _handle_workspace_changes(
+        self, request: WsRequest, key: str, *, diff: bool = False,
+    ) -> Response:
+        """Read-only git changes of the session's workspace (list, or one file's diff)."""
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        decoded_key = _decode_api_key(key)
+        if decoded_key is None or not _is_websocket_channel_session_key(decoded_key):
+            return _http_error(404, "session not found")
+        query = _parse_query(request.path)
+        allowed = {"scope", "base", "path"} if diff else {"scope", "base"}
+        if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+            return _http_error(400, "unsupported workspace changes query")
+        try:
+            project_path = self.workspaces.scope_for_session_key(decoded_key).project_path
+        except Exception:
+            self._log.exception("workspace changes scope projection failed")
+            return _http_error(503, "permission_state_unavailable")
+        try:
+            change_scope = parse_workspace_changes_scope(_query_first(query, "scope"))
+            base = _query_first(query, "base") or None
+            if not diff:
+                payload = await workspace_changes(project_path, scope=change_scope, base=base)
+            else:
+                file_path = _query_first(query, "path")
+                if not file_path:
+                    return _http_error(400, "path is required")
+                payload = await workspace_change_diff(
+                    project_path, scope=change_scope, base=base, path=file_path,
+                )
+        except WorkspaceChangesError as exc:
+            return _http_error(exc.status, exc.message)
+        return _http_json_response(payload, extra_headers=_NO_STORE_HEADERS)
 
     async def _handle_session_processes(
         self, request: WsRequest, key: str, process_id: str | None = None,
