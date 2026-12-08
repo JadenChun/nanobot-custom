@@ -144,6 +144,41 @@ When Kohaku compacts context, the timeline shows its progress and outcome.
 The compacted summary keeps earlier work available while recent messages remain
 in context. See [Memory](./memory.md) for compaction and Dream consolidation.
 
+### Session summary and side panel
+
+The **Session details** button in the topic header opens a summary of the chat:
+artifacts, processes, subagents, and changed files, plus the repository, branch,
+and line totals when the folder is a git repository. A window wide enough to
+show the summary card beside the chat keeps showing it; at every other width,
+including a phone, the button opens the same content as a menu or bottom sheet.
+
+Each item opens as its own tab in the side panel:
+
+- **Changes** lists the files the agent edited in this chat. Where the folder
+  is a git repository, the scope control also offers **Uncommitted** (the
+  working tree against `HEAD`) and **Branch** (against a base you pick, by
+  default the upstream merge base). The list refreshes when a turn ends, when
+  you press refresh, and when the window regains focus. Diffs load per file.
+- **Processes** opens a terminal tab for one managed process, with its output,
+  status, and **Stop**.
+- **Artifacts** lists generated and edited files in a sources-style view.
+  Select one to preview it. Image previews have zoom and fit controls.
+
+On a wide window, the **Enter full view** button in the tab header expands the
+panel over the chat. The composer floats at the bottom and keeps its draft.
+Press Esc or select **Exit full view** to restore the layout. Full view is not
+offered in a narrow window or on a phone.
+
+On a phone, the panel is a full-screen view. Items you open from the summary
+return to it: press Back (or close the item) and the summary reappears.
+Items you open from the chat, such as a file reference, return to the chat.
+
+The changes API is read-only and reads git through a hardened command line
+(no hooks, external diff, or text conversion filters). On a paired phone it
+needs owner access. The routes are `/api/sessions/{key}/workspace-changes` and
+`/api/sessions/{key}/workspace-changes/diff`
+([source](../kohaku/webui/workspace_changes.py)).
+
 ### Managed background processes
 
 The Managed Process Control Plane tracks long-running commands that the agent
@@ -151,8 +186,9 @@ starts with `exec`. A process indicator appears in the topic header when a
 shell is running or the gateway is resuming the session after exit.
 
 Select the indicator to open **Processes** in the session inspector. The list
-shows the command or its summary, its status, and the elapsed time. Expand a
-process to read its recent output. Select **Stop** to terminate that process.
+shows the command or its summary, its status, and the elapsed time. Select a
+process to open its terminal tab and read the output. Select **Stop** to
+terminate that process.
 
 Desktop and Mobile receive `process_state` events over WebSocket. The apps refresh
 the process list through HTTP when you attach to a topic, reconnect, or return
