@@ -2338,6 +2338,18 @@ class OpenAICompatProvider(LLMProvider):
         override = getattr(self, "_extra_body", {}).get("model")
         return override if isinstance(override, str) and override else model_name
 
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """The tag capture and send use for ``model``, including an extra_body model override.
+
+        This is the route tag only; it does not say whether the request will
+        take the Responses transport.
+        """
+        return self._reasoning_replay_target(
+            self._responses_wire_model(self._request_model_name(model or self.default_model)),
+            None,
+            preserve_reasoning=self._preserves_responses_reasoning(),
+        )
+
     def can_resume_conversation_state(
         self,
         state: ProviderConversationState,

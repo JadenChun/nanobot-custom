@@ -116,6 +116,16 @@ class OpenAICodexProvider(LLMProvider):
             enabled=self._reasoning_replay_available,
         )
 
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """The tag capture and send use, including an extra_body model override."""
+        override = self._extra_body.get("model")
+        wire_model = (
+            override
+            if isinstance(override, str) and override
+            else _strip_model_prefix(model or self.default_model)
+        )
+        return self._reasoning_replay_target(wire_model, None)
+
     async def _call_codex(
         self,
         messages: list[dict[str, Any]],

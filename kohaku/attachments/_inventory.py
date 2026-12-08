@@ -1282,6 +1282,12 @@ def inventory(custody: MediaCustody, registry: dict[str, object]) -> MediaRefere
                         continue
                     if relative.parts[0] in {".session-prefs", ".event-index"} and path.suffix in {".json", ".tmp"}:
                         continue  # Content-free next-turn choices; no media references.
+                    if (
+                        len(relative.parts) == 2
+                        and relative.parts[0] == ".provider-records"
+                        and path.suffix in {".jsonl", ".tmp"}
+                    ):
+                        continue  # Private provider reasoning cache; never media references.
                     if len(relative.parts) == 1 and path.suffix == ".jsonl":
                         expected_key = JsonlSessionStore.session_key_from_path(path)
                         if expected_key is None:

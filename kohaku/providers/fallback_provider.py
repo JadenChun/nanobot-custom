@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 if TYPE_CHECKING:
+    from kohaku.providers.openai_responses.replay_route import ReplayTarget
     from kohaku.utils.llm_runtime import LLMRuntime
 
 from kohaku.events import RetryStatusEvent
@@ -174,6 +175,10 @@ class FallbackProvider(LLMProvider):
 
     def get_default_model(self) -> str:
         return self._primary.get_default_model()
+
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """Delegate to the primary leaf, which serves the next request."""
+        return self._primary.reasoning_replay_target(model)
 
     def context_usage_window_for_route(self, route: PreparedRequestRoute | None) -> int | None:
         """Attribute capacity only to the captured leaf, never its inherited budget."""

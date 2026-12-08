@@ -56,6 +56,11 @@ from kohaku.session.persistence_metadata import (
     SOURCE_PENDING_FOLLOWUPS_METADATA_KEY,
     accepted_metadata_updates,
 )
+from kohaku.session.provider_records import (
+    append_record,
+    read_replay_payloads,
+    remove_records_quietly,
+)
 from kohaku.session.source import (
     SourceValidationError,
     canonical_events,
@@ -1262,6 +1267,7 @@ class SourceSessionStore:
             raise SourceValidationError("Invalid reset plan")
         result = self._write(target_header, target_events)
         remove_preferences(self._backend, key)
+        remove_records_quietly(self._backend, key)
         if owner is not None:
             from kohaku.session.execution_owner import ExecutionOwner
 
@@ -1739,6 +1745,41 @@ class SourceSessionStore:
         with self._backend.locked_session_files():
             return consume_preferences(self._backend, key, consumed)
 
+    def put_provider_reasoning(
+        self, key: str, state: SourceState, event_id: str, payload: dict[str, Any],
+    ) -> bool:
+        """Best-effort sidecar write bound to the writer's origin; never raises."""
+        return append_record(
+            self._backend, key, event_id, payload,
+            origin=(state.incarnation, state.generation),
+        )
+
+    @staticmethod
+    def covered_event_ids(snapshot: SourceSnapshot) -> frozenset[str]:
+        """Events a context checkpoint or consolidation already summarizes."""
+        boundary = snapshot.header.get("last_consolidated", 0)
+        boundary = boundary if type(boundary) is int else 0
+        if snapshot.checkpoint is not None:
+            checkpoint_boundary = snapshot.checkpoint.get("boundary", 0)
+            if type(checkpoint_boundary) is int:
+                boundary = max(boundary, checkpoint_boundary)
+        return frozenset(
+            event["_event_id"] for event in snapshot.events[:max(boundary, 0)]
+            if isinstance(event.get("_event_id"), str)
+        )
+
+    def read_provider_reasoning(
+        self, snapshot: SourceSnapshot, *, provider: str, model: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Replayable payloads for this origin and route tag, excluding covered events."""
+        state = snapshot.state
+        return read_replay_payloads(
+            self._backend, state.session_key,
+            origin=(state.incarnation, state.generation),
+            provider=provider, model=model,
+            exclude_event_ids=self.covered_event_ids(snapshot),
+        )
+
     def advance_consolidated(self, key: str, expected: SourceState, end_offset: int, *, owner: ExecutionOwner | None = None) -> SourceSnapshot:
         from kohaku.session.execution_owner import execution_transaction
 
@@ -1773,3 +1814,4 @@ class SourceSessionStore:
         JsonlSessionStore.settle_source_deletion(owner, lambda: self._backend)
         pref.unlink(missing_ok=True)
         delete_event_index(self._backend, key)
+        remove_records_quietly(self._backend, key)

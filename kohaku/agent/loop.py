@@ -263,6 +263,7 @@ from kohaku.session.pending_followups import (
     record_pending_followup as source_pending_followup_record,
 )
 from kohaku.session.persistence_metadata import SOURCE_PENDING_FOLLOWUPS_METADATA_KEY
+from kohaku.session.provider_records import attach_payloads
 from kohaku.session.recovery import (
     PENDING_FOLLOWUP_ID_KEY,
     RECOVERY_INBOUND_METADATA_KEY,
@@ -8366,6 +8367,46 @@ class AgentLoop:
                                        metadata=metadata)
         return True
 
+    def _legacy_reasoning_payloads(
+        self, session: Session, runtime: LLMRuntime,
+    ) -> dict[str, dict[str, Any]]:
+        """Route-matched stored reasoning for a legacy session; empty when replay is off."""
+        try:
+            target = runtime.provider.reasoning_replay_target(runtime.model)
+            if target is None:
+                return {}
+            return self.sessions.read_provider_reasoning(
+                session, provider=target.provider, model=target.model,
+            )
+        except Exception as exc:
+            logger.debug("Provider reasoning rejoin skipped: {}", type(exc).__name__)
+            return {}
+
+    @staticmethod
+    def _rejoin_provider_reasoning(
+        writer: SourceTurnWriter,
+        snapshot: SourceSnapshot,
+        runtime: LLMRuntime,
+        nodes: tuple[SourceNode | RuntimeNode, ...],
+    ) -> None:
+        """Re-attach stored encrypted reasoning for the route this turn will use.
+
+        Records tagged for another provider or model, covered by a checkpoint, or
+        belonging to another session origin are never attached. A target of None
+        (replay off, unsupported route) attaches nothing. Best effort only.
+        """
+        try:
+            target = runtime.provider.reasoning_replay_target(runtime.model)
+            if target is None:
+                return
+            payloads = writer.store.read_provider_reasoning(
+                snapshot, provider=target.provider, model=target.model,
+            )
+            if payloads:
+                attach_payloads([n for n in nodes if isinstance(n, SourceNode)], payloads)
+        except Exception as exc:
+            logger.debug("Provider reasoning rejoin skipped: {}", type(exc).__name__)
+
     async def _build_source_turn(self, ctx: TurnContext) -> None:
         assert ctx.run_context is not None and ctx.run_context.source_writer is not None
         writer = ctx.run_context.source_writer
@@ -8414,10 +8455,13 @@ class AgentLoop:
             ctx.run_context.source_history = SourceTranscript(())
             ctx.history = []
         else:
-            ctx.run_context.source_history = SourceTranscript(tuple(
-                node for node in source_nodes(writer.owner.read_snapshot().events)
+            snapshot = writer.owner.read_snapshot()
+            history_nodes = tuple(
+                node for node in source_nodes(snapshot.events)
                 if node.event_id != ctx.run_context.source_input_event_id
-            ))
+            )
+            self._rejoin_provider_reasoning(writer, snapshot, runtime, history_nodes)
+            ctx.run_context.source_history = SourceTranscript(history_nodes)
             ctx.history = ctx.run_context.source_history.messages()
         ctx.transcript_input = self._build_transcript_input(ctx)
 
@@ -8448,6 +8492,9 @@ class AgentLoop:
 
         ctx.history = [] if ctx.fresh_history else session.get_model_history(
             extend_to_user=is_subagent,
+            provider_reasoning=None if ctx.ephemeral else self._legacy_reasoning_payloads(
+                session, runtime,
+            ),
         )
         if ctx.fresh_history:
             ctx.pending_summary = None
@@ -8996,8 +9043,9 @@ class AgentLoop:
                 session.commit_summary_checkpoint(summary_checkpoint.summary)
 
             entry = dict(message)
-            # Provider reasoning is in-memory, turn-scoped state and never persists.
-            entry.pop(REASONING_REPLAY_KEY, None)
+            # Provider reasoning never persists in the session file; it is handed to
+            # the provider-record sidecar once the row has its committed event id.
+            reasoning_payload = entry.pop(REASONING_REPLAY_KEY, None)
             followup_id_value = cast(object, entry.pop(PENDING_FOLLOWUP_ID_KEY, None))
             followup_ids = (
                 [followup_id_value]
@@ -9080,6 +9128,10 @@ class AgentLoop:
             if role == "user":
                 saved_followup_ids.update(followup_id for followup_id in followup_ids if followup_id)
             if role == "assistant":
+                if isinstance(reasoning_payload, dict):
+                    session.stash_provider_reasoning(
+                        entry, cast(dict[str, Any], reasoning_payload),
+                    )
                 last_assistant_idx = len(session.messages) - 1
                 declared_tool_call_ids.update(
                     str(tc["id"])

@@ -1071,7 +1071,7 @@ class SessionModeResolver:
         names = self.storage.list_namespace()
         allowed = {
             ".workspace", ".session-files.lock", ".execution-locks", ".session-mode",
-            ".session-prefs", ".event-index",
+            ".session-prefs", ".event-index", ".provider-records",
         }
         pairs: dict[str, dict[str, str]] = {}
         for name in names:

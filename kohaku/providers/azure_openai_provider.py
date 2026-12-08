@@ -219,6 +219,10 @@ class AzureOpenAIProvider(LLMProvider):
             enabled=self._reasoning_replay_available,
         )
 
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """The tag capture and send use: the deployment name ``model`` resolves to."""
+        return self._reasoning_replay_target(model or self.default_model, None)
+
     def can_resume_conversation_state(
         self,
         state: ProviderConversationState,

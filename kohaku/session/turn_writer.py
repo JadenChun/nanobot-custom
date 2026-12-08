@@ -208,6 +208,22 @@ class SourceTurnWriter:
         self._writes.pending = None
         return deepcopy(event)
 
+    def record_provider_reasoning(self, event_id: str, payload: Mapping[str, Any]) -> bool:
+        """Store provider-private reasoning beside, never in, the committed event.
+
+        Best-effort cache write: it cannot fail the turn or revoke this writer,
+        and a write that does not happen only costs one turn of continuity.
+        """
+        try:
+            if self._writes.failed or self.parent_stream_id is not None:
+                return False  # hidden child streams are never projected, so never replayed
+            return self.store.put_provider_reasoning(
+                self.owner.key, self._writes.snapshot.state, event_id, dict(payload),
+            )
+        except Exception as exc:
+            logger.debug("Provider reasoning record skipped: {}", type(exc).__name__)
+            return False
+
     def append_message(self, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get('role') not in {'user', 'assistant'} or 'tool_calls' in payload:
             self._writes.failed = True

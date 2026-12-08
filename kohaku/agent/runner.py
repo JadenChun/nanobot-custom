@@ -2042,14 +2042,18 @@ class AgentRunner:
         if writer is None or response.finish_reason == "error":
             return
         _, content = extract_reasoning(response.reasoning_content, response.thinking_blocks, response.content)
+        # Reasoning that no output or tool call followed creates no event, so it is
+        # never stored: a dangling reasoning item cannot be replayed on its own.
         if response.should_execute_tools:
             event = writer.begin_tool_batch(build_assistant_message(content or "",
                 tool_calls=[call.to_openai_tool_call() for call in response.tool_calls]))
-            return event["_event_id"]
         elif not is_blank_text(content):
             event = writer.append_message(build_assistant_message(content))
-            return event["_event_id"]
-        return None
+        else:
+            return None
+        if response.reasoning_replay:
+            writer.record_provider_reasoning(event["_event_id"], response.reasoning_replay)
+        return event["_event_id"]
 
     def _build_request_kwargs(
         self,

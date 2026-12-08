@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import replace
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from kohaku.events import RetryStatusEvent
 from kohaku.providers.base import (
@@ -21,6 +21,9 @@ from kohaku.providers.base import (
 )
 from kohaku.providers.error_classification import rotation_cooldown_s
 from kohaku.providers.key_pool import KeyPoolCoordinator
+
+if TYPE_CHECKING:
+    from kohaku.providers.openai_responses.replay_route import ReplayTarget
 
 _OWNER = '_nanobot_credential_owner'
 
@@ -89,6 +92,10 @@ class PooledProvider(LLMProvider):
 
     def get_default_model(self) -> str:
         return self._leaves[0].get_default_model()
+
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """Delegate to the anchor leaf; every slot shares one route identity."""
+        return self._leaves[0].reasoning_replay_target(model)
 
     def set_llm_call_observer(self, observer: LLMCallObserver | None) -> None:
         super().set_llm_call_observer(observer)

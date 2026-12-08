@@ -245,6 +245,17 @@ def test_get_history_allowlist_cannot_leak_payload():
 # -- canonical persistence ---------------------------------------------------
 
 
+def _files_by_location(store, tmp_path):
+    """Every file under the workspace and the sessions root, split by sidecar or not."""
+    from pathlib import Path
+
+    files = {p for root in (tmp_path, store.sessions_dir) for p in Path(root).rglob("*") if p.is_file()}
+    assert any(p.suffix == ".jsonl" for p in files)  # the scan really covers the sessions root
+    sidecar = [p for p in files if ".provider-records" in p.parts]
+    other = [p for p in files if ".provider-records" not in p.parts]
+    return sidecar, other
+
+
 @pytest.fixture
 def store(tmp_path):
     backend = JsonlSessionStore(tmp_path)
@@ -274,10 +285,12 @@ async def test_turn_writer_never_persists_payload(store, tmp_path):
         events = owner.read_snapshot().events
     assert REASONING_REPLAY_KEY not in final and REASONING_REPLAY_KEY not in batch
     assert all(REASONING_REPLAY_KEY not in event for event in events)
-    on_disk = "".join(p.read_text(errors="replace") for p in tmp_path.rglob("*") if p.is_file())
+    sidecar, other = _files_by_location(store, tmp_path)
+    on_disk = "".join(p.read_text(errors="replace") for p in other)
     assert "ENCRYPTED-REASONING-BLOB" not in on_disk
     assert "BATCH-SECRET" not in on_disk
     assert REASONING_REPLAY_KEY not in on_disk
+    assert sidecar == []  # append_message / begin_tool_batch alone never store reasoning
 
 
 # -- other exposure / summary boundaries --------------------------------------
@@ -385,5 +398,11 @@ async def test_source_mode_second_call_has_payload_but_canonical_events_do_not(s
     assert [e["role"] for e in events] == ["user", "assistant", "tool", "assistant"]
     assert all(REASONING_REPLAY_KEY not in e for e in events)
     assert REASONING_REPLAY_KEY not in json.dumps(result.messages, default=str)
-    on_disk = "".join(p.read_text(errors="replace") for p in tmp_path.rglob("*") if p.is_file())
+    sidecar, other = _files_by_location(store, tmp_path)
+    on_disk = "".join(p.read_text(errors="replace") for p in other)
     assert "ENCRYPTED-REASONING-BLOB" not in on_disk and "SECOND-SECRET" not in on_disk
+    assert REASONING_REPLAY_KEY not in on_disk
+    # The one place the blob may live is the private sidecar, and it does live there.
+    assert [p.parent.name for p in sidecar] == [".provider-records"]
+    sidecar_text = sidecar[0].read_text()
+    assert "ENCRYPTED-REASONING-BLOB" in sidecar_text and "SECOND-SECRET" in sidecar_text

@@ -49,6 +49,7 @@ from kohaku.utils.helpers import sanitize_surrogates_deep
 if TYPE_CHECKING:
     from kohaku.context.budget import PromptUsageAnchor
     from kohaku.llm_usage.models import LLMCallRecord
+    from kohaku.providers.openai_responses.replay_route import ReplayTarget
 
 STREAM_IDLE_TIMEOUT_ENV = "KOHAKU_STREAM_IDLE_TIMEOUT_S"
 DEFAULT_STREAM_IDLE_TIMEOUT_S = 90.0
@@ -1124,6 +1125,18 @@ class LLMProvider(ABC):
     def supports_native_compaction(self, model: str | None = None) -> bool:
         """Whether requests may include provider-native context compaction."""
         return False
+
+    def reasoning_replay_target(self, model: str | None = None) -> ReplayTarget | None:
+        """Route tag (provider identity, wire model) that reasoning replay uses.
+
+        Public, pure and side-effect free: no network and no state change. Leaf
+        providers that capture and replay reasoning return the same tag they stamp
+        on a captured payload and compare when building the next request, for the
+        wire model that ``model`` (or the default model) resolves to. The base
+        class makes no claim.
+        """
+        _ = model
+        return None
 
     @property
     def supports_source_summary(self) -> bool:

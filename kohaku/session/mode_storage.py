@@ -667,7 +667,7 @@ class LifetimeWriterLease:
                 return bool(names)
             allowed = {
                 ".workspace", ".session-files.lock", ".execution-locks",
-                ".session-prefs", ".event-index",
+                ".session-prefs", ".event-index", ".provider-records",
             }
             return any(name not in allowed for name in names)
         except OSError:

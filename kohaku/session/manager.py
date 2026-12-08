@@ -25,6 +25,7 @@ from typing import (
     Collection,
     Generator,
     Literal,
+    Mapping,
     Protocol,
     TypedDict,
     cast,
@@ -38,7 +39,10 @@ from kohaku.attachments.context import media_paths_for_message
 from kohaku.config.paths import get_default_sessions_root, get_legacy_sessions_dir
 from kohaku.context.types import SessionPromptSnapshot
 from kohaku.providers.base import ProviderConversationState
-from kohaku.providers.openai_responses.reasoning_replay import strip_reasoning_replay
+from kohaku.providers.openai_responses.reasoning_replay import (
+    REASONING_REPLAY_KEY,
+    strip_reasoning_replay,
+)
 from kohaku.runtime_context import (
     model_history_message,
     public_history_message,
@@ -55,6 +59,12 @@ from kohaku.session.persistence_metadata import (
     DURABLE_METADATA_KEYS,
     accepted_metadata_updates,
     is_busy_recovery_key,
+)
+from kohaku.session.provider_records import (
+    append_records,
+    prune_records,
+    read_replay_payloads,
+    remove_records_quietly,
 )
 from kohaku.session.session_handles import (
     SESSION_HANDLE_METADATA_KEY,
@@ -364,6 +374,13 @@ class Session:
     _replacement_pending: bool = field(default=False, repr=False, compare=False)
     _projection_edit_pending: bool = field(default=False, repr=False, compare=False)
     _append_ids: dict[tuple[int, int], tuple[dict[str, Any], str]] = field(default_factory=dict, repr=False, compare=False)
+    # Provider reasoning for just-appended rows, awaiting their committed event ids.
+    _reasoning_stash: dict[int, tuple[dict[str, Any], dict[str, Any]]] = field(
+        default_factory=dict, repr=False, compare=False,
+    )
+    _committed_reasoning: dict[str, dict[str, Any]] = field(
+        default_factory=dict, repr=False, compare=False,
+    )
 
     def _remember_committed_base(self) -> None:
         self._base_messages = deepcopy(self.messages)
@@ -375,9 +392,28 @@ class Session:
         self._replacement_pending = False
         self._projection_edit_pending = False
         self._append_ids.clear()
+        self._reasoning_stash.clear()
+
+    def stash_provider_reasoning(self, row: dict[str, Any], payload: dict[str, Any]) -> None:
+        """Remember private reasoning for an appended row until its event id is minted.
+
+        The payload never enters the row or the file; the commit writes it to the
+        provider-record sidecar under the committed id.
+        """
+        self._reasoning_stash[id(row)] = (row, payload)
 
     def record_committed_base(self) -> None:
         self._remember_committed_base()
+
+    @property
+    def replacement_pending(self) -> bool:
+        """Whether the next save replaces the transcript instead of appending to it."""
+        return self._replacement_pending
+
+    @property
+    def committed_reasoning(self) -> dict[str, dict[str, Any]]:
+        """Private reasoning payloads keyed by the event ids a prepared commit minted."""
+        return self._committed_reasoning
 
     def prepare_legacy_commit(self, disk: "Session | None") -> "Session":
         base = self._base_messages
@@ -394,7 +430,12 @@ class Session:
             disk is not None and disk.metadata.get("source_schema_version") is not None
         ):
             raise SessionWriteConflict()
-        candidate = deepcopy(self)
+        committed_reasoning: dict[str, dict[str, Any]] = {}
+        stash, self._reasoning_stash = self._reasoning_stash, {}
+        try:
+            candidate = deepcopy(self)
+        finally:
+            self._reasoning_stash = stash
         if self._replacement_pending or self._projection_edit_pending:
             if self._replacement_pending and disk is not None:
                 from kohaku.session.legacy_h1 import require_legacy_h1_disposition
@@ -403,6 +444,17 @@ class Session:
             if disk is not None and disk.revision != self._base_revision:
                 raise SessionWriteConflict()
             candidate.generation = (disk.generation if disk else 0) + int(self._replacement_pending)
+            # This branch keeps the rows as they are, so only rows carrying private
+            # reasoning get an identity: the sidecar needs a committed key to hang on.
+            for row, copied in zip(self.messages, candidate.messages):
+                stashed = self._reasoning_stash.get(id(row))
+                if stashed is None or stashed[0] is not row:
+                    continue
+                identity = copied.get("_event_id")
+                if not isinstance(identity, str) or not identity:
+                    identity = uuid.uuid4().hex
+                    copied["_event_id"] = identity
+                committed_reasoning[identity] = stashed[1]
         else:
             base = base or []
             if self.messages[:len(base)] != base or len(self.messages) < len(base):
@@ -420,6 +472,9 @@ class Session:
                     pending = (row, uuid.uuid4().hex)
                     self._append_ids[append_key] = pending
                 identity = pending[1]
+                stashed = self._reasoning_stash.get(id(row))
+                if stashed is not None and stashed[0] is row:
+                    committed_reasoning[identity] = stashed[1]
                 addition = deepcopy(row)
                 addition["_event_id"] = identity
                 if identity in by_id:
@@ -479,6 +534,7 @@ class Session:
                 candidate.metadata.pop(key, None)
             candidate.provider_state = None
         candidate.revision = (disk.revision if disk else 0) + 1
+        candidate._committed_reasoning = committed_reasoning
         return candidate
 
     def publish_legacy_commit(self, candidate: "Session") -> None:
@@ -571,6 +627,7 @@ class Session:
     def replace_messages(self, messages: list[dict[str, Any]]) -> None:
         """Request a revision-checked transcript replacement on the next save."""
         self.messages = deepcopy(messages)
+        self._reasoning_stash.clear()
         self._replacement_pending = True
         self.last_consolidated = 0
         self.provider_state = None
@@ -715,9 +772,18 @@ class Session:
 
     def get_model_history(
         self, max_messages: int = 0, *, extend_to_user: bool = False,
+        provider_reasoning: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Project scheduled references into model context, not visible messages."""
-        history = self.get_history(max_messages, extend_to_user=extend_to_user)
+        # Forward the rejoin map only when there is something to attach, so the plain
+        # call surface of get_history is unchanged for sessions without stored reasoning.
+        if provider_reasoning:
+            history = self.get_history(
+                max_messages, extend_to_user=extend_to_user,
+                provider_reasoning=provider_reasoning,
+            )
+        else:
+            history = self.get_history(max_messages, extend_to_user=extend_to_user)
         # Pre-migration chat files may contain full scheduled wrapper pairs.
         # Retain those on disk for trace readers, but avoid teaching the model
         # the same job twice alongside its bounded metadata reference.
@@ -785,6 +851,7 @@ class Session:
         max_tokens: int = 0,
         extend_to_user: bool = False,
         include_runtime_context: bool = True,
+        provider_reasoning: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Return recent replayable messages for LLM input.
 
@@ -822,6 +889,7 @@ class Session:
         for message in sliced:
             if message.get("_command"):
                 continue
+            event_id = message.get("_event_id")
             message = (
                 model_history_message(message) if include_runtime_context
                 else public_history_message(message)
@@ -848,7 +916,16 @@ class Session:
             for key in ("tool_calls", "tool_call_id", "name", "reasoning_content", "thinking_blocks"):
                 if key in message:
                     entry[key] = message[key]
-            out.append(self._strip_internal_metadata(entry))
+            built = self._strip_internal_metadata(entry)
+            # Only the caller's route-matched payloads rejoin, onto assistant rows only.
+            if (
+                provider_reasoning
+                and role == "assistant"
+                and isinstance(event_id, str)
+                and event_id in provider_reasoning
+            ):
+                built[REASONING_REPLAY_KEY] = deepcopy(dict(provider_reasoning[event_id]))
+            out.append(built)
 
         if max_tokens > 0 and out:
             kept: list[dict[str, Any]] = []
@@ -2382,9 +2459,37 @@ class JsonlSessionStore:
         candidate = Session.prepare_legacy_commit(session, disk)
         if disk is None:
             self.assign_initial_webui_handle(candidate)
+        replaced = session.replacement_pending
         self._save_unlocked(candidate, fsync=fsync)
         # Publish only after the complete write (including requested fsync) succeeds.
         Session.publish_legacy_commit(session, candidate)
+        self._settle_provider_records(
+            candidate, replaced=replaced,
+            previous_archive=disk.last_archived if disk is not None else 0,
+        )
+
+    def _settle_provider_records(
+        self, committed: Session, *, replaced: bool, previous_archive: int,
+    ) -> None:
+        """Best-effort sidecar upkeep after a legacy commit; never fails the save."""
+        try:
+            key = committed.key
+            origin = (committed.incarnation, committed.generation)
+            if replaced:
+                # A replaced transcript orphans every stored record.
+                remove_records_quietly(self, key)
+            elif committed.last_archived > previous_archive:
+                covered = {
+                    row["_event_id"] for row in committed.messages[:committed.last_archived]
+                    if isinstance(row.get("_event_id"), str)
+                }
+                prune_records(self, key, origin=origin, drop_event_ids=covered)
+            if committed.committed_reasoning:
+                append_records(
+                    self, key, committed.committed_reasoning.items(), origin=origin,
+                )
+        except Exception as exc:
+            logger.debug("Provider reasoning record upkeep skipped: {}", type(exc).__name__)
 
     def save_runtime_checkpoint(self, session: Session) -> None:
         """Atomically persist only the volatile in-flight turn state.
@@ -2659,6 +2764,7 @@ class JsonlSessionStore:
                 deleted = True
             except OSError as e:
                 logger.warning("Failed to delete session file {}: {}", path, e)
+        remove_records_quietly(self, key)
         return deleted
 
     def read(self, key: str) -> SessionPayload | None:
@@ -3569,6 +3675,30 @@ class SessionManager:
             expected_source=expected_source,
         )
 
+    def read_provider_reasoning(
+        self, session: Session, *, provider: str, model: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Route-matched reasoning payloads for a legacy session's replayable rows.
+
+        Rows before the consolidation boundary and records of another origin are
+        excluded. Canonical sessions use their source store instead.
+        """
+        if (
+            self._store is not self._jsonl_store
+            or not session.policy.persist
+            or session.metadata.get("source_schema_version") is not None
+        ):
+            return {}
+        covered = {
+            row["_event_id"] for row in session.messages[:session.last_archived]
+            if isinstance(row.get("_event_id"), str)
+        }
+        return read_replay_payloads(
+            self._jsonl_store, session.key,
+            origin=(session.incarnation, session.generation),
+            provider=provider, model=model, exclude_event_ids=covered,
+        )
+
     def read_next_turn_preferences(self, key: str) -> "NextTurnPreferences | None":
         """Bounded read of persisted next-turn choices (no history, no body)."""
         if self._store is not self._jsonl_store:
@@ -3838,6 +3968,7 @@ class SessionManager:
                 with self._jsonl_store.locked_session_files():
                     remove_preferences(self._jsonl_store, key)
                     delete_event_index(self._jsonl_store, key)
+                    remove_records_quietly(self._jsonl_store, key)
             if self._delete_observer is not None:
                 self._delete_observer(key)
             return deleted
