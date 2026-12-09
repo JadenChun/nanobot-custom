@@ -24,6 +24,7 @@ from kohaku.agent.tools.human_input import HumanInputTool
 from kohaku.agent.tools.image_generation import ImageGenerationTool
 from kohaku.agent.tools.long_task import CreateGoalTool, UpdateGoalTool
 from kohaku.agent.tools.message import MessageTool
+from kohaku.agent.tools.plan import UpdatePlanTool
 from kohaku.agent.tools.publish_artifact import PublishArtifactTool
 from kohaku.agent.tools.repositories import RepositoryCatalogTool, SaveKnowledgeTool
 from kohaku.agent.tools.search import FindFilesTool, GrepTool
@@ -65,6 +66,7 @@ def construct_core_tools(ctx: ToolContext) -> list[Tool]:
                       ("list_sessions", ListSessionsTool), ("read_session", ReadSessionTool),
                       ("cron", CronTool), ("generate_image", ImageGenerationTool),
                       ("create_goal", CreateGoalTool), ("update_goal", UpdateGoalTool),
+                      ("update_plan", UpdatePlanTool),
                       ("my", MyTool),
                       ("repository_catalog", RepositoryCatalogTool), ("save_knowledge", SaveKnowledgeTool)):
         upstream(name, cls)

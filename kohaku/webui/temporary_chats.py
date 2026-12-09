@@ -36,6 +36,7 @@ from kohaku.webui.workspaces import WebUIWorkspaceController, webui_workspace_st
 _TEMPORARY_CHAT_DISABLED_TOOLS = frozenset({
     "create_goal",
     "update_goal",
+    "update_plan",
     "spawn",
     "cron",
     "select_workspace",

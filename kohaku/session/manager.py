@@ -133,6 +133,7 @@ _FORK_VOLATILE_METADATA_KEYS = {
     BUSY_INBOX_METADATA_KEY,
     "workspace_access_request",
     "goal_state",
+    "plan_state",
     "pending_user_turn",
     "pending_user_followups",
     "runtime_checkpoint",

@@ -3583,8 +3583,8 @@ class SessionModeResolver:
         metadata = deepcopy(source_metadata)
         for name in {
             "goal_state", "pending_user_turn", "pending_user_followups", "runtime_checkpoint",
-            "session_handle", "webui_recovery", "thread_goal", "title", "title_user_edited",
-            "artifact_manifest", "context_checkpoint",
+            "session_handle", "webui_recovery", "thread_goal", "plan_state", "title",
+            "title_user_edited", "artifact_manifest", "context_checkpoint",
         }:
             metadata.pop(name, None)
         source_archive = (

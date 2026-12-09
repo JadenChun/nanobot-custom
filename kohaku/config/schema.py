@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from kohaku.agent.tools.cli_apps import CliAppsToolConfig
     from kohaku.agent.tools.filesystem import FileToolsConfig
     from kohaku.agent.tools.image_generation import ImageGenerationToolConfig
+    from kohaku.agent.tools.plan import PlanToolConfig
     from kohaku.agent.tools.self import MyToolConfig
     from kohaku.agent.tools.shell import ExecToolConfig
     from kohaku.agent.tools.web import WebToolsConfig
@@ -857,6 +858,7 @@ class ToolsConfig(Base):
     file: FileToolsConfig = Field(default_factory=lambda: _lazy_default("kohaku.agent.tools.filesystem", "FileToolsConfig"))
     cli_apps: CliAppsToolConfig = Field(default_factory=lambda: _lazy_default("kohaku.agent.tools.cli_apps", "CliAppsToolConfig"))
     my: MyToolConfig = Field(default_factory=lambda: _lazy_default("kohaku.agent.tools.self", "MyToolConfig"))
+    plan: PlanToolConfig = Field(default_factory=lambda: _lazy_default("kohaku.agent.tools.plan", "PlanToolConfig"))
     image_generation: ImageGenerationToolConfig = Field(
         default_factory=lambda: _lazy_default("kohaku.agent.tools.image_generation", "ImageGenerationToolConfig"),
     )
@@ -1205,6 +1207,7 @@ _TOOL_CONFIG_MODULES = {
     "FileToolsConfig": "kohaku.agent.tools.filesystem",
     "ImageGenerationToolConfig": "kohaku.agent.tools.image_generation",
     "MyToolConfig": "kohaku.agent.tools.self",
+    "PlanToolConfig": "kohaku.agent.tools.plan",
     "ExecToolConfig": "kohaku.agent.tools.shell",
     "WebFetchConfig": "kohaku.agent.tools.web",
     "WebSearchConfig": "kohaku.agent.tools.web",

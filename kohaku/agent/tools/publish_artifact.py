@@ -44,8 +44,9 @@ class PublishArtifactTool(Tool):
         def parameters(self) -> dict[str, Any]:
             ...
 
-    def __init__(self, reader: ReadFileTool):
+    def __init__(self, reader: ReadFileTool, *, live_plan_hint: bool = False):
         self._reader = reader
+        self._live_plan_hint = live_plan_hint
 
     @classmethod
     def enabled(cls, ctx: ToolContext) -> bool:
@@ -53,7 +54,7 @@ class PublishArtifactTool(Tool):
 
     @classmethod
     def create(cls, ctx: ToolContext) -> PublishArtifactTool:
-        return cls(ReadFileTool.create(ctx))
+        return cls(ReadFileTool.create(ctx), live_plan_hint=ctx.config.plan.mode == "on")
 
     @property
     def name(self) -> str:
@@ -61,11 +62,18 @@ class PublishArtifactTool(Tool):
 
     @property
     def description(self) -> str:
-        return (
+        text = (
             "Make a plan, document, or media file available in this chat. "
             "Use content to save a plan or document outside the workspace. "
             "Use path to share an existing file. Reuse its artifact ID to update saved text."
         )
+        if self._live_plan_hint:
+            # Names update_plan, so only when it is exposed on every turn (mode=on).
+            text += (
+                " For a live progress checklist during execution, "
+                "use update_plan when available."
+            )
+        return text
 
     async def execute(
         self,

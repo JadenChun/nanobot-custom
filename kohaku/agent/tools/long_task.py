@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from copy import deepcopy
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -21,11 +22,15 @@ from kohaku.runtime_context import RuntimeContextBlock, wrap_runtime_context_lin
 from kohaku.session.goal_state import (
     GOAL_STATE_KEY,
     MAX_GOAL_OBJECTIVE_CHARS,
+    PLAN_STATE_KEY,
     active_goal_runtime_lines,
+    active_plan_runtime_lines,
     discard_legacy_goal_state_key,
     explicit_goal_requested,
     goal_state_raw,
     parse_goal_state,
+    plan_progress,
+    plan_state_items,
     sustained_goal_active,
 )
 from kohaku.session.manager import SessionWriteConflict
@@ -47,11 +52,11 @@ _REPLACE_UNAVAILABLE_ERROR = (
 )
 
 
-def _iso_now() -> str:
+def iso_now() -> str:
     return datetime.now().isoformat()
 
 
-class _GoalToolsMixin:
+class GoalToolsMixin:
     """Shared routing context and session lookup."""
 
     def __init__(
@@ -80,16 +85,37 @@ class _GoalToolsMixin:
         blob: dict[str, Any],
         *,
         reset_continuation: bool = False,
+        drop_plan: bool = False,
     ) -> None:
+        """Commit ``blob``; ``drop_plan`` removes plan_state in the same commit."""
+        self._save_metadata(
+            sess,
+            {GOAL_STATE_KEY: blob},
+            drop=(PLAN_STATE_KEY,) if drop_plan else (),
+            reset_continuation=reset_continuation,
+        )
+
+    def _save_metadata(
+        self,
+        sess: Session,
+        updates: dict[str, Any],
+        *,
+        drop: Collection[str] = (),
+        reset_continuation: bool = False,
+    ) -> None:
+        """Apply goal/plan metadata in one commit, restoring the session if it fails."""
         previous_metadata = deepcopy(sess.metadata)
-        sess.metadata[GOAL_STATE_KEY] = blob
-        discard_legacy_goal_state_key(sess.metadata)
+        sess.metadata.update(updates)
+        for name in drop:
+            sess.metadata.pop(name, None)
+        if GOAL_STATE_KEY in updates:
+            discard_legacy_goal_state_key(sess.metadata)
         if reset_continuation:
             reset_goal_continuation_rounds(sess.metadata)
         try:
             request = current_request_context()
             if request is not None and request.source_state is not None:
-                self._save_source_goal(sess, previous_metadata, request)
+                self._save_source_metadata(sess, previous_metadata, request, tuple(updates))
             else:
                 self._sessions.save(sess)
         except BaseException:
@@ -97,10 +123,14 @@ class _GoalToolsMixin:
             sess.metadata.update(previous_metadata)
             raise
 
-    def _save_source_goal(
-        self, session: Session, previous_metadata: dict[str, Any], request: RequestContext,
+    def _save_source_metadata(
+        self,
+        session: Session,
+        previous_metadata: dict[str, Any],
+        request: RequestContext,
+        keys: Collection[str],
     ) -> None:
-        """Commit only goal metadata under the current canonical turn owner."""
+        """Commit only the named goal/plan metadata under the current canonical turn owner."""
         from kohaku.agent.delegation import current_turn_context
 
         turn = current_turn_context()
@@ -113,7 +143,7 @@ class _GoalToolsMixin:
             raise SessionWriteConflict()
         removals = previous_metadata.keys() - session.metadata.keys()
         if not self._sessions.upsert_session_metadata(
-            session.key, {GOAL_STATE_KEY: session.metadata[GOAL_STATE_KEY]},
+            session.key, {name: session.metadata[name] for name in keys},
             removals=removals, fsync=True,
         ):
             raise SessionWriteConflict()
@@ -156,7 +186,7 @@ class _GoalToolsMixin:
         required=["objective"],
     )
 )
-class CreateGoalTool(Tool, _GoalToolsMixin):
+class CreateGoalTool(Tool, GoalToolsMixin):
     exposure = "deferred"
     namespace = "goals"
     search_keywords = ("goal", "sustained task", "long-running objective")
@@ -167,7 +197,7 @@ class CreateGoalTool(Tool, _GoalToolsMixin):
         sessions: SessionManager,
         bus: MessageBus | None = None,
     ) -> None:
-        _GoalToolsMixin.__init__(self, sessions, bus)
+        GoalToolsMixin.__init__(self, sessions, bus)
 
     @classmethod
     def create(cls, ctx: ToolContext) -> Tool:
@@ -217,7 +247,10 @@ class CreateGoalTool(Tool, _GoalToolsMixin):
             goal_start_requested=goal_start_requested,
             goal_active=goal_active,
         ) if goal_start_requested else ""
-        state = wrap_runtime_context_lines(active_goal_runtime_lines(session.metadata))
+        state_lines = active_goal_runtime_lines(session.metadata)
+        if goal_active:
+            state_lines = [*state_lines, *active_plan_runtime_lines(session.metadata)]
+        state = wrap_runtime_context_lines(state_lines)
         content = "\n\n".join(part for part in (guidance, state) if part)
         return RuntimeContextBlock(
             source="goal", content=content,
@@ -256,9 +289,9 @@ class CreateGoalTool(Tool, _GoalToolsMixin):
             "status": "active",
             "objective": objective_text,
             "ui_summary": summary,
-            "started_at": _iso_now(),
+            "started_at": iso_now(),
         }
-        self._save_goal_state(sess, blob, reset_continuation=True)
+        self._save_goal_state(sess, blob, reset_continuation=True, drop_plan=True)
         await self._publish_goal_state_changed(sess.metadata)
         extra = f"\nSummary line: {summary}" if summary else ""
         return (
@@ -293,7 +326,7 @@ class CreateGoalTool(Tool, _GoalToolsMixin):
         required=["action"],
     )
 )
-class UpdateGoalTool(Tool, _GoalToolsMixin):
+class UpdateGoalTool(Tool, GoalToolsMixin):
     exposure = "deferred"
     namespace = "goals"
     search_keywords = ("goal", "complete objective", "progress")
@@ -304,7 +337,7 @@ class UpdateGoalTool(Tool, _GoalToolsMixin):
         sessions: SessionManager,
         bus: MessageBus | None = None,
     ) -> None:
-        _GoalToolsMixin.__init__(self, sessions, bus)
+        GoalToolsMixin.__init__(self, sessions, bus)
 
     @classmethod
     def create(cls, ctx: ToolContext) -> Tool:
@@ -371,17 +404,17 @@ class UpdateGoalTool(Tool, _GoalToolsMixin):
                 "status": "active",
                 "objective": objective_text,
                 "ui_summary": summary,
-                "started_at": _iso_now(),
-                "replaced_at": _iso_now(),
+                "started_at": iso_now(),
+                "replaced_at": iso_now(),
                 "previous_objective": str(prior.get("objective") or ""),
                 "recap": (recap or "").strip(),
             }
-            self._save_goal_state(sess, blob, reset_continuation=True)
+            self._save_goal_state(sess, blob, reset_continuation=True, drop_plan=True)
             await self._publish_goal_state_changed(sess.metadata)
             extra = f"\nSummary line: {summary}" if summary else ""
             return "Goal replaced. Continue toward the new objective using ordinary tools." + extra
 
-        ended = _iso_now()
+        ended = iso_now()
         status = {
             "complete": "completed",
             "cancel": "cancelled",
@@ -395,7 +428,9 @@ class UpdateGoalTool(Tool, _GoalToolsMixin):
         }
         if normalized == "complete":
             blob["completed_at"] = ended
-        self._save_goal_state(sess, blob)
+        steps = plan_state_items(sess.metadata)
+        # A blocked goal keeps its checklist for when work resumes; the others end it.
+        self._save_goal_state(sess, blob, drop_plan=normalized != "block")
         revoke_goal_mutation_permission()
         await self._publish_goal_state_changed(sess.metadata)
 
@@ -405,6 +440,10 @@ class UpdateGoalTool(Tool, _GoalToolsMixin):
             "cancel": "cancelled",
             "block": "blocked",
         }[normalized]
+        progress = ""
+        if steps:
+            done, total = plan_progress(steps)
+            progress = f" Plan: {done}/{total} steps completed."
         if tail:
-            return f"Goal marked {label} ({ended}). Recap:\n{tail}"
-        return f"Goal marked {label} ({ended})."
+            return f"Goal marked {label} ({ended}).{progress} Recap:\n{tail}"
+        return f"Goal marked {label} ({ended}).{progress}"

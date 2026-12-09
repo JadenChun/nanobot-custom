@@ -14,6 +14,7 @@ from loguru import logger
 
 from kohaku.session.goal_state import (
     active_goal_runtime_lines,
+    active_plan_runtime_lines,
     sustained_goal_active,
     sustained_goal_turn,
 )
@@ -240,7 +241,7 @@ def _internal_continuation_metadata(
 def _goal_continuation_prompt(metadata: Mapping[str, Any] | None) -> str:
     lines = active_goal_runtime_lines(metadata)
     if lines:
-        goal = "\n".join(lines)
+        goal = "\n".join([*lines, *active_plan_runtime_lines(metadata)])
         return (
             "Continue the active sustained goal after the previous turn reached "
             "its tool-call budget.\n\n"
