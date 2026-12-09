@@ -561,6 +561,55 @@ class TestConsolidatorArchiveErrorHandling:
         consolidator.store.raw_archive.assert_not_called()
 
 
+    async def test_archive_session_without_input_budget_raw_archives(
+        self, consolidator, mock_provider, store, runtime
+    ):
+        # 1000 - 100 - safety buffer leaves no input budget for a summary request.
+        assert consolidator._input_token_budget(runtime) <= 0
+        session = Session(key="test:no-budget")
+        session.add_message("user", "keep this evidence")
+        session.add_message("assistant", "noted")
+
+        result = await consolidator.archive_session(
+            session,
+            archive_end=len(session.messages),
+            runtime=runtime,
+        )
+
+        assert result is not None and result.startswith("[RAW]")
+        assert "keep this evidence" in result
+        mock_provider.chat_with_retry.assert_not_awaited()
+        entries = store.read_unprocessed_history(since_cursor=0)
+        assert len(entries) == 1
+        assert entries[0]["content"].startswith("[RAW] ")
+        assert "keep this evidence" in entries[0]["content"]
+
+    async def test_archive_session_chunk_over_budget_raw_archives(
+        self, consolidator, mock_provider, store, runtime
+    ):
+        runtime = replace(runtime, context_window_tokens=4_096)
+        assert consolidator._input_token_budget(runtime) > 0
+        session = Session(key="test:over-budget")
+        # Budget-bounded history drops the oldest turns, so the full range cannot replay.
+        session.add_message("user", "first words")
+        session.add_message("assistant", "ok")
+        for i in range(20):
+            session.add_message("user", f"turn {i} " + "x " * 200)
+            session.add_message("assistant", f"reply {i} " + "y " * 200)
+
+        result = await consolidator.archive_session(
+            session,
+            archive_end=len(session.messages),
+            runtime=runtime,
+        )
+
+        assert result is not None and result.startswith("[RAW]")
+        mock_provider.chat_with_retry.assert_not_awaited()
+        entries = store.read_unprocessed_history(since_cursor=0)
+        assert len(entries) == 1
+        assert "first words" in entries[0]["content"]
+
+
 class TestConsolidatorPromptEstimate:
     async def test_estimate_uses_full_unarchived_tail(self, consolidator, runtime):
         """Consolidation pressure must account for the full unarchived tail."""
@@ -1351,36 +1400,39 @@ class TestCompactIdleSession:
         assert sessions.get_or_create("cli:empty-summary").last_archived == 2
 
     @pytest.mark.asyncio
-    async def test_oversized_prefix_fails_without_archive_or_session_progress(
+    async def test_oversized_prefix_is_raw_archived_and_checkpointed(
         self,
         real_consolidator,
         mock_provider,
         store,
         runtime,
     ):
+        """A range the model cannot summarize still archives, so compaction cannot loop."""
         runtime = replace(runtime, context_window_tokens=1_000)
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("sdk:oversized")
         session.add_message("user", "x" * 100_000)
         sessions.save(session)
-        original_messages = list(session.messages)
-        original_metadata = dict(session.metadata)
-        original_revision = session.revision
 
         result = await real_consolidator.compact_idle_session(
             "sdk:oversized",
             runtime=runtime,
         )
 
-        assert result is None
+        assert result is not None and result.startswith("[RAW]")
         mock_provider.chat_with_retry.assert_not_awaited()
-        assert not store.history_file.exists()
+        entries = store.read_unprocessed_history(since_cursor=0)
+        assert len(entries) == 1
+        assert entries[0]["content"].startswith("[RAW] ")
         reloaded = sessions.get_or_create("sdk:oversized")
-        assert reloaded.last_archived == 0
-        assert reloaded.messages == original_messages
-        assert reloaded.metadata == original_metadata
-        assert reloaded.revision == original_revision
-        assert not any(is_summary_checkpoint(message) for message in reloaded.messages)
+        assert reloaded.last_archived == 1
+        assert any(is_summary_checkpoint(message) for message in reloaded.messages)
+
+        # The range is archived, so a second trigger has nothing left to do.
+        assert await real_consolidator.compact_idle_session(
+            "sdk:oversized", runtime=runtime,
+        ) == ""
+        assert len(store.read_unprocessed_history(since_cursor=0)) == 1
 
     @pytest.mark.asyncio
     async def test_archive_context_contains_only_model_visible_messages(

@@ -1190,12 +1190,22 @@ class MemoryArchiver:
         )
         previous_summary = session_summary["text"] if session_summary else None
 
+        def raw_fallback() -> str:
+            # Skipping would leave the range unarchived and make every caller
+            # retry forever (or drop it on /new); persist it raw instead.
+            return self._raw_checkpoint(
+                messages,
+                session_key=session.key,
+                previous_summary=previous_summary,
+                max_tokens=runtime.generation.max_tokens,
+            )
+
         if input_token_budget <= 0:
-            logger.debug(
-                "Memory archive has no safe input budget for {}; skipping archive",
+            logger.warning(
+                "Memory archive has no safe input budget for {}; raw-dumping",
                 session.key,
             )
-            return None
+            return raw_fallback()
         prefix = Session(
             key=session.key,
             messages=list(session.messages[:archive_end]),
@@ -1207,11 +1217,11 @@ class MemoryArchiver:
             messages=messages,
         ).get_history()
         if not archive_history or history[-len(archive_history):] != archive_history:
-            logger.debug(
-                "Memory archive cannot replay the full chunk for {}; skipping archive",
+            logger.warning(
+                "Memory archive cannot replay the full chunk for {}; raw-dumping",
                 session.key,
             )
-            return None
+            return raw_fallback()
         channel = session.key.split(":", 1)[0] if ":" in session.key else None
         workspace: Path | None = None
         if self._resolve_prompt_context is not None:
