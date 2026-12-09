@@ -221,6 +221,7 @@ from kohaku.session.automation_turns import automation_history_overrides
 from kohaku.session.execution_owner import ExecutionOwner, acquire_execution
 from kohaku.session.goal_state import (
     active_goal_runtime_lines,
+    active_plan_runtime_lines,
     explicit_goal_requested,
     runner_wall_llm_timeout_s,
     sustained_goal_turn,
@@ -3141,7 +3142,7 @@ class AgentLoop:
         surface = ctx.tool_surface
         if surface is not None and normal_input:
             if explicit_goal_requested(ctx.msg.metadata):
-                surface.activate(["create_goal", "update_goal"])
+                surface.activate(["create_goal", "update_goal", "update_plan"])
             self._activate_request_tools(surface, ctx.request_context, blocks)
         task_reference = (
             ctx.run_context.workspace_task_reference
@@ -4226,8 +4227,10 @@ class AgentLoop:
             ToolSurfaceState.from_metadata(saved) if not ctx.fresh_history else ToolSurfaceState(),
             deny_checker=deny_checker,
         )
+        if self.tools_config.plan.mode == "on" and session.policy.persist and not ctx.ephemeral:
+            surface.activate(["update_plan"])
         if sustained_goal_turn(session.metadata, message_metadata=ctx.msg.metadata):
-            surface.activate(["create_goal", "update_goal"])
+            surface.activate(["create_goal", "update_goal", "update_plan"])
         search = ToolSearchTool(surface)
         registered.register(search)
         return registered, surface
@@ -4888,6 +4891,8 @@ class AgentLoop:
             _goal_lines = active_goal_runtime_lines(metadata)
             if not _goal_lines:
                 return None
+            # A plan alone never starts a continuation; it rides along with a live goal.
+            _goal_lines = [*_goal_lines, *active_plan_runtime_lines(metadata)]
             return (
                 "You have an active sustained goal:\n\n"
                 + "\n".join(_goal_lines)
