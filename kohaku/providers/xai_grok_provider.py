@@ -33,6 +33,7 @@ from kohaku.providers.openai_responses import (
     convert_tools,
 )
 from kohaku.providers.registry import ProviderModelSpec, find_by_name
+from kohaku.providers.stream_guard import StreamContentTypeError, ensure_event_stream
 from kohaku.providers.xai_oauth import (
     XAI_CLIENT_VERSION,
     get_xai_oauth_login_status,
@@ -484,6 +485,7 @@ async def _request_xai(
                 content = await response.aread()
                 raw = content.decode("utf-8", "ignore")
                 raise _build_xai_http_error(response.status_code, response.headers, raw)
+            await ensure_event_stream(response, provider_label="xAI")
             result = await consume_sse_with_reasoning(
                 response,
                 on_content_delta=(_forward_content_delta if on_content_delta is not None else None),
@@ -675,6 +677,8 @@ def _xai_error_response(exc: Exception) -> LLMResponse:
         error_kind = "http"
     elif isinstance(exc, _XAIIncompleteHostedToolError):
         error_kind = "provider"
+    elif isinstance(exc, StreamContentTypeError):
+        error_kind = exc.error_kind
     if status_code is not None and should_retry is None:
         should_retry = _should_retry_status(
             int(status_code),

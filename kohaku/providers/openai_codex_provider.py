@@ -50,6 +50,7 @@ from kohaku.providers.openai_responses.replay_route import (
     replay_rejection_in,
 )
 from kohaku.providers.registry import ProviderModelSpec, find_by_name
+from kohaku.providers.stream_guard import StreamContentTypeError, ensure_event_stream
 
 DEFAULT_CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 DEFAULT_OPENAI_CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
@@ -463,6 +464,7 @@ async def _request_codex(
                     reasoning_replay_rejected=replay_rejection_in(response.status_code, raw),
                     reasoning_context_rejected=context_rejection_in(response.status_code, raw),
                 )
+            await ensure_event_stream(response, provider_label="Codex")
             capture = ResponsesStreamCapture()
             (
                 content,
@@ -567,6 +569,8 @@ def _codex_error_response(exc: Exception) -> LLMResponse:
     elif isinstance(exc, _CodexHTTPError):
         error_kind = "http"
         default_detail = "HTTP request failed"
+    elif isinstance(exc, StreamContentTypeError):
+        error_kind = exc.error_kind
 
     if status_code is not None and should_retry is None:
         retry_content = (

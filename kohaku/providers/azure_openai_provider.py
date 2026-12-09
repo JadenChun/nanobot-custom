@@ -56,6 +56,7 @@ from kohaku.providers.openai_responses.replay_route import (
     ReplayTarget,
     apply_replay_fallback,
 )
+from kohaku.providers.stream_guard import StreamContentTypeError, ensure_event_stream
 
 _AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
 
@@ -375,6 +376,10 @@ class AzureOpenAIProvider(LLMProvider):
             if "connection" in error_name
             else None
         )
+        if isinstance(e, StreamContentTypeError):
+            error_kind = e.error_kind
+            should_retry = e.should_retry
+            error_type, error_code = e.error_type, e.error_code
         return LLMResponse(
             content=msg,
             finish_reason="error",
@@ -466,6 +471,9 @@ class AzureOpenAIProvider(LLMProvider):
 
         try:
             stream = await self._create_response_with_compaction_fallback(body, provider_context)
+            await ensure_event_stream(
+                getattr(stream, "response", None), provider_label="Azure OpenAI",
+            )
             capture = ResponsesStreamCapture()
             content, tool_calls, finish_reason, usage, reasoning_content = (
                 await consume_sdk_stream(

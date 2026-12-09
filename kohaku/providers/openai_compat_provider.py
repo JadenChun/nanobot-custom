@@ -96,6 +96,7 @@ from kohaku.providers.request_budget import (
     is_soft_admissible_measurement,
     measure_finalized_request,
 )
+from kohaku.providers.stream_guard import StreamContentTypeError, ensure_event_stream
 from kohaku.utils.helpers import anchored_response_input_tokens
 
 if TYPE_CHECKING:
@@ -3183,7 +3184,11 @@ class OpenAICompatProvider(LLMProvider):
 
         error_kind: str | None = None
         error_name = e.__class__.__name__.lower()
-        if "timeout" in error_name:
+        if isinstance(e, StreamContentTypeError):
+            error_kind = e.error_kind
+            should_retry = e.should_retry
+            error_type, error_code = e.error_type, e.error_code
+        elif "timeout" in error_name:
             error_kind = "timeout"
         elif "connection" in error_name:
             error_kind = "connection"
@@ -3423,6 +3428,7 @@ class OpenAICompatProvider(LLMProvider):
                     completion_reserve_tokens=max_tokens,
                 )
 
+            await ensure_event_stream(getattr(responses_stream, "response", None))
             iterator_factory = getattr(responses_stream, "__aiter__", None)
             if not callable(iterator_factory):
                 raise TypeError("SDK Responses stream is not asynchronously iterable")
@@ -3662,6 +3668,7 @@ class OpenAICompatProvider(LLMProvider):
                 chat_stream = await asyncio.wait_for(create_call, timeout=request_timeout)
             else:
                 chat_stream = await create_call
+            await ensure_event_stream(getattr(chat_stream, "response", None))
             chunks: list[Any] = []
             observed_terminal_chunk = False
             # Withhold only a leading protocol envelope (including split tags).
