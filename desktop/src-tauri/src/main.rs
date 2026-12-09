@@ -10,6 +10,8 @@ use kohaku_desktop::{
     native::{self, HostStart},
     preferences::{self, Preferences},
 };
+#[cfg(target_os = "linux")]
+use kohaku_desktop::rendering;
 use serde_json::Value;
 use tauri::{webview::PageLoadEvent, AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::DialogExt;
@@ -130,6 +132,8 @@ fn run() {
             if let Some(window) = app.get_webview_window("chat") {
                 microphone::request_on_first_chat(&window);
             }
+            #[cfg(target_os = "linux")]
+            rendering::show_fps_overlay_if_requested(view);
         }
     });
     #[cfg(target_os = "macos")]
@@ -185,6 +189,8 @@ fn run() {
                 native::install_hide_on_close(&app_handle, shared.clone(), &window);
                 #[cfg(target_os = "linux")]
                 let _ = microphone::install(&window);
+                #[cfg(target_os = "linux")]
+                let _ = rendering::install(&window);
             }
             Ok(())
         })

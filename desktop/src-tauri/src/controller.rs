@@ -1033,6 +1033,7 @@ impl Controller {
                         return;
                     }
                     let _ = crate::microphone::install(&chat);
+                    let _ = crate::rendering::install(&chat);
                     native::install_hide_on_close(&app_for_create, shared_for_event, &chat);
                     shared_for_flag.set_window_open(window_was_open);
                     let _ = sender.send(Ok(()));

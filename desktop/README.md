@@ -38,6 +38,19 @@ cargo tauri build --bundles rpm -- --locked
 The UI build checks that every local script and stylesheet referenced by the
 emitted HTML exists in `dist` before Tauri packages it.
 
+### Linux rendering rate
+
+WebKit renders pages at about 60 fps by default, even on high-refresh monitors.
+On WebKitGTK 2.42 or newer the desktop shell turns that preference
+(`PreferPageRenderingUpdatesNear60FPS`) off for the chat webview, so it can
+follow the display rate. Older WebKitGTK keeps the default. Drivers and
+compositors can still hold the rate at 60.
+
+- `KOHAKU_DESKTOP_WEBKIT_60FPS=1` keeps the 60 fps preference, for comparison
+  or as a fallback.
+- `KOHAKU_DESKTOP_FPS_OVERLAY=1` shows a frame-rate readout on the chat page
+  and prints to stderr whether the preference was lifted.
+
 The compatibility manifest pins version 0.3.0, which passed the outside-checkout
 pipe/lifecycle smoke test, and the accepted v1 protocol. A
 version or capability mismatch leaves the setup controls visible and does not
