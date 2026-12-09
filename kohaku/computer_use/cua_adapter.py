@@ -12,7 +12,10 @@ import binascii
 import json
 import os
 import sys
+from io import BytesIO
 from typing import TYPE_CHECKING, Literal, NotRequired, Protocol, TypedDict, cast
+
+from PIL import Image
 
 if TYPE_CHECKING:
     from cua_driver import ActionResult, CuaDriver, ToolResult
@@ -374,6 +377,30 @@ def worker_environment() -> dict[str, str]:
 # Real implementation
 # ---------------------------------------------------------------------------
 
+def _screenshot_options(max_edge: int, jpeg_quality: int) -> dict[str, object]:
+    options: dict[str, object] = {"max_image_dimension": max_edge}
+    if not sys.platform.startswith("linux"):
+        options.update(screenshot_format="jpeg", screenshot_quality=jpeg_quality)
+    return options
+
+
+def _decode_screenshot(result: ToolResult, jpeg_quality: int) -> tuple[bytes | None, str | None]:
+    if not result.images:
+        return None, None
+    shot = result.images[0]
+    try:
+        image = base64.b64decode(shot.data_base64, validate=True)
+        if sys.platform.startswith("linux"):
+            # The Linux worker returns PNG and does not accept JPEG parameters.
+            output = BytesIO()
+            with Image.open(BytesIO(image)) as source:
+                source.convert("RGB").save(output, format="JPEG", quality=jpeg_quality)
+            return output.getvalue(), "image/jpeg"
+        return image, shot.mime_type
+    except (binascii.Error, OSError, ValueError):
+        return None, None
+
+
 class CuaDriverAdapter:
     """Runs one supervised cua private worker for the whole gateway."""
 
@@ -481,8 +508,10 @@ class CuaDriverAdapter:
             raise CuaToolError("invalid_arguments", exc.reason) from exc
 
     async def launch_app(self, session: str, app: str, args: list[str]) -> LaunchResult:
-        call_args: dict[str, object] = {"session": session}
-        call_args["bundle_id" if "." in app and "/" not in app and " " not in app else "name"] = app
+        key = "name"
+        if not sys.platform.startswith("linux") and "." in app and "/" not in app and " " not in app:
+            key = "bundle_id"
+        call_args: dict[str, object] = {"session": session, key: app}
         if args:
             call_args["additional_arguments"] = args
         result = await self._call("launch_app", call_args)
@@ -507,19 +536,11 @@ class CuaDriverAdapter:
             "tree_format": "elements",
         }
         if include_image:
-            args.update({"max_image_dimension": max_edge, "screenshot_format": "jpeg",
-                         "screenshot_quality": jpeg_quality})
+            args.update(_screenshot_options(max_edge, jpeg_quality))
         result = await self._call("get_window_state", args)
         if result.is_error:
             raise CuaToolError(result.error_code or "observe_failed", result.text)
-        image: bytes | None = None
-        mime: str | None = None
-        if include_image and result.images:
-            try:
-                image = base64.b64decode(result.images[0].data_base64, validate=True)
-                mime = result.images[0].mime_type
-            except (binascii.Error, ValueError):
-                image = None
+        image, mime = _decode_screenshot(result, jpeg_quality) if include_image else (None, None)
         return parse_window_state(_parse_json_object(result.structured_json), image, mime)
 
     async def capture_image(
@@ -531,17 +552,13 @@ class CuaDriverAdapter:
         result = await self._call("get_window_state", {
             "session": session, "pid": pid, "window_id": window_id,
             "include_accessibility_tree": False, "include_screenshot": True,
-            "display_only": True, "max_image_dimension": max_edge,
-            "screenshot_format": "jpeg", "screenshot_quality": jpeg_quality,
+            "display_only": True,
+            **_screenshot_options(max_edge, jpeg_quality),
         })
         if result.is_error:
             raise CuaToolError(result.error_code or "capture_failed", result.text)
-        if not result.images:
-            return None
-        try:
-            return base64.b64decode(result.images[0].data_base64, validate=True)
-        except (binascii.Error, ValueError):
-            return None
+        image, _ = _decode_screenshot(result, jpeg_quality)
+        return image
 
     async def active_window(self) -> tuple[int, int] | None:
         import cua_driver

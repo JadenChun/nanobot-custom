@@ -109,7 +109,7 @@ def _session_from(context: object) -> str:
             return request.session_key
         if request.channel and request.chat_id:
             return f"{request.channel}:{request.chat_id}"
-    return "default"
+    return "kohaku-default"
 
 
 def _dumps(payload: object) -> str:
