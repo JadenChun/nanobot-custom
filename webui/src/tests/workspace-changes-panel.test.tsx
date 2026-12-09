@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
@@ -118,6 +118,12 @@ describe("workspace changes in the Changes tab", () => {
     await setAppLanguage("en");
   });
   afterEach(() => {
+    // Unmount before restoring mocks. A test can end with a list read already resolved
+    // but its render not yet committed; vitest 2's restoreAllMocks turns the hoisted
+    // API mocks into undefined-returning fns, so that late commit would call `.then`
+    // on undefined inside React's commit and wedge React for the rest of the file.
+    // Unmounting first aborts the in-flight reads and drops their results.
+    cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -341,6 +347,8 @@ describe("workspace row in the session summary", () => {
     await setAppLanguage("en");
   });
   afterEach(() => {
+    // Unmount before un-stubbing fetch so a late commit cannot reach the real one.
+    cleanup();
     vi.unstubAllGlobals();
   });
 
