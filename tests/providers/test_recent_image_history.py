@@ -14,7 +14,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
     ToolCallRequest,
 )
 from kohaku.providers.fallback_provider import FallbackProvider
@@ -209,10 +208,8 @@ class CapturingProvider(LLMProvider):
         return await self.chat_stream_with_context(messages, **kwargs)
 
 
-def native_context():
+def image_context():
     return ProviderCallContext(
-        conversation_state=ProviderConversationState("fixture", "image-fixture", "fixture", 1,
-            payload={"opaque": "old native image"}, pending_messages=history()),
         request_limits=ProviderRequestLimits(8192, 256), context_window_tokens=8192,
         session_id="test:images", events=EventSink(AsyncMock()),
     )
@@ -220,10 +217,10 @@ def native_context():
 
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("pooled", [False, True])
-async def test_entry_points_filter_before_final_transport_and_drop_stale_native_state(stream, pooled):
+async def test_entry_points_filter_before_final_transport(stream, pooled):
     leaf = CapturingProvider()
     provider = PooledProvider([leaf], ["fixture"]) if pooled else leaf
-    messages, context = history(), native_context()
+    messages, context = history(), image_context()
     before = deepcopy(messages)
     request = provider.chat_stream_with_retry if stream else provider.chat_with_retry
     result = await request(messages=messages, provider_context=context)
@@ -231,25 +228,23 @@ async def test_entry_points_filter_before_final_transport_and_drop_stale_native_
     sent, received, body, measurement = leaf.calls[0]
     assert images(sent) == [image("new-a"), image("new-b")]
     assert "old-a" not in str(body) and "old-b" not in str(body)
-    assert received.conversation_state is None
     assert received.request_limits == context.request_limits
     assert received.session_id == context.session_id
     assert received.events is context.events
     assert received.context_window_tokens == 8192
     assert measurement is not None and measurement.fits
-    assert messages == before and context.conversation_state is not None
+    assert messages == before
 
 
 @pytest.mark.parametrize("stream", [False, True])
 async def test_cancelled_request_preserves_history_and_context(stream):
     provider = CapturingProvider([asyncio.CancelledError()])
-    messages, context = history(), native_context()
+    messages, context = history(), image_context()
     before = deepcopy(messages)
     request = provider.chat_stream_with_retry if stream else provider.chat_with_retry
     with pytest.raises(asyncio.CancelledError):
         await request(messages=messages, provider_context=context)
     assert len(provider.calls) == 1 and messages == before
-    assert context.conversation_state is not None
 
 
 async def test_stream_failure_after_delivery_does_not_replay_images():

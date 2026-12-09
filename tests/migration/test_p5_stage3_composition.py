@@ -159,7 +159,6 @@ async def test_real_agent_runner_provider_once_in_shared_managed_graph(tmp_path,
     assert handle.cron_runtime.agent is handle.agent and handle.cron_runtime.sessions is handle.sessions
     detail = handle.sessions.get_or_create("cron:job")
     assert [message["content"] for message in detail.get_run_messages(result.turn.run_id)] == ["private compute", "exact report"]
-    assert detail.provider_state is None
     assert len(handle.sessions.get_or_create("telegram:A").recent_scheduled_runs()) == 1
     handle.bus.publish_outbound.assert_not_awaited()
     handle.bus.publish_event.assert_not_awaited()

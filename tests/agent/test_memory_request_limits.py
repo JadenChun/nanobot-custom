@@ -79,7 +79,6 @@ async def test_native_memory_archive_carries_hard_limits(tmp_path) -> None:
     assert summary == "archived evidence"
     context = provider.contexts[0]
     assert context.native_compaction == item
-    assert context.conversation_state is None
     assert context.request_limits is not None
     assert context.request_limits.total_tokens == 4_096
     assert context.request_limits.completion_reserve_tokens == 64
@@ -136,7 +135,6 @@ async def test_memory_archive_rebuilds_a_mismatched_item_as_a_portable_request(
     assert summary == "archived evidence"
     assert len(provider.contexts) == 1
     assert provider.contexts[0].native_compaction is None
-    assert provider.contexts[0].conversation_state is None
 
 
 @pytest.mark.asyncio

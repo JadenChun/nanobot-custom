@@ -16,7 +16,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
 )
 from kohaku.providers.openai_responses import (
     ReplayTarget,
@@ -38,10 +37,6 @@ from kohaku.providers.openai_responses.replay_route import (
     apply_replay_fallback,
     context_rejection_in,
     replay_rejection_in,
-)
-from kohaku.providers.openai_responses.state import (
-    build_responses_state,
-    prepare_responses_input,
 )
 
 BLOB = "ZW5jcnlwdGVkLWJsb2I="
@@ -348,72 +343,14 @@ def test_convert_does_not_mutate_input() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Bound-state delta
+# Transcript replay switch
 # ---------------------------------------------------------------------------
 
 
-def _bound_state(provider: str = "p", model: str = "gpt-6.2-sol") -> ProviderConversationState:
-    return build_responses_state(
-        provider=provider,
-        model=model,
-        input_items=[{"role": "user", "content": [{"type": "input_text", "text": "go"}]}],
-        output_items=[
-            {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": BLOB},
-            {
-                "type": "message",
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": "a"}],
-            },
-        ],
-    )
-
-
-def test_bound_state_delta_never_repeats_reasoning_the_state_holds() -> None:
-    state = _bound_state().with_pending_messages(
-        [
-            _assistant("a", **{REASONING_REPLAY_KEY: _payload(BLOB)}),
-            {"role": "user", "content": "next"},
-        ]
-    )
-    _, items, replayed = prepare_responses_input(
-        [{"role": "user", "content": "go"}],
-        state=state,
-        provider="p",
-        model="gpt-6.2-sol",
-        replay_reasoning=True,
-    )
-    assert replayed is True
-    blobs = [i["encrypted_content"] for i in _reasoning_items(items)]
-    assert blobs == [BLOB]
-
-
-def test_bound_state_delta_keeps_new_reasoning() -> None:
-    state = _bound_state().with_pending_messages(
-        [
-            {"role": "user", "content": "next"},
-            _assistant("b", **{REASONING_REPLAY_KEY: _payload(BLOB_2)}),
-        ]
-    )
-    _, items, replayed = prepare_responses_input(
-        [{"role": "user", "content": "go"}],
-        state=state,
-        provider="p",
-        model="gpt-6.2-sol",
-        replay_reasoning=True,
-    )
-    assert replayed is True
-    assert [i["encrypted_content"] for i in _reasoning_items(items)] == [BLOB, BLOB_2]
-
-
-def test_unbound_transcript_replays_reasoning_only_when_enabled() -> None:
+def test_transcript_replays_reasoning_only_when_a_target_is_given() -> None:
     msgs = [{"role": "user", "content": "go"}, _assistant("a", **{REASONING_REPLAY_KEY: _payload()})]
-    _, off, replayed_off = prepare_responses_input(
-        msgs, state=None, provider="p", model="gpt-6.2-sol"
-    )
-    _, on, replayed_on = prepare_responses_input(
-        msgs, state=None, provider="p", model="gpt-6.2-sol", replay_reasoning=True
-    )
-    assert replayed_off is replayed_on is False
+    _, off = convert_messages(msgs)
+    _, on = convert_messages(msgs, replay_target=TARGET)
     assert _reasoning_items(off) == []
     assert [i["encrypted_content"] for i in _reasoning_items(on)] == [BLOB]
 
@@ -421,16 +358,6 @@ def test_unbound_transcript_replays_reasoning_only_when_enabled() -> None:
 # ---------------------------------------------------------------------------
 # Persistence boundary and role alternation
 # ---------------------------------------------------------------------------
-
-
-def test_to_private_record_strips_payload_but_memory_keeps_it() -> None:
-    state = _bound_state().with_pending_messages(
-        [_assistant("a", **{REASONING_REPLAY_KEY: _payload()}), {"role": "user", "content": "n"}]
-    )
-    record = state.to_private_record()
-    assert all(REASONING_REPLAY_KEY not in m for m in record["pending_messages"])
-    assert [m["role"] for m in record["pending_messages"]] == ["assistant", "user"]
-    assert REASONING_REPLAY_KEY in state.pending_messages[0]
 
 
 def test_alternation_merges_same_tag_payloads_in_order() -> None:

@@ -24,7 +24,6 @@ from kohaku.providers.base import (
     LLMResponse,
     PreparedRequestBudgetPreview,
     ProviderCallContext,
-    ProviderConversationState,
     ProviderRequestRejected,
     ProviderRouteChanged,
     RetryEventCallback,
@@ -205,13 +204,6 @@ class FallbackProvider(LLMProvider):
         super().set_llm_call_observer(observer)
         self._primary.set_llm_call_observer(observer)
 
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        return self._primary.can_resume_conversation_state(state, model)
-
     def supports_native_compaction(self, model: str | None = None) -> bool:
         return self._primary.supports_native_compaction(model)
 
@@ -253,27 +245,13 @@ class FallbackProvider(LLMProvider):
         return response
 
     @staticmethod
-    def _strip_bound_continuation(response: LLMResponse) -> LLMResponse:
-        """Prevent a routing wrapper from exposing a leaf-bound receipt."""
-        states = {}
-        for field in ("provider_state",):
-            state = getattr(response, field)
-            if state is not None and (
-                state.conversation_binding is not None
-                or state.transport_receipt is not None
-                or state.continuation_metadata_present
-            ):
-                states[field] = replace(
-                    state,
-                    conversation_binding=None,
-                    transport_receipt=None,
-                    continuation_metadata_present=False,
-                )
+    def _drop_unsettled_usage_receipt(response: LLMResponse) -> LLMResponse:
+        """Prevent a routing wrapper from exposing a receipt for an unmetered leaf call."""
         if response.local_usage_receipt is not None and (
             response.usage is None or response.finish_reason == "error"
         ):
             response = replace(response, local_usage_receipt=None)
-        return replace(response, **states) if states else response
+        return response
 
     def _primary_call_context(
         self,
@@ -292,7 +270,6 @@ class FallbackProvider(LLMProvider):
             request_limits = request_limits.for_model_window(self._primary_context_window_tokens)
         return replace(
             provider_context,
-            conversation_state=provider_context.conversation_state,
             request_limits=request_limits,
             context_window_tokens=context_window_tokens,
         )
@@ -314,12 +291,6 @@ class FallbackProvider(LLMProvider):
         fallback_model: str,
     ) -> ProviderCallContext:
         """Reprice one fallback leaf exactly as its dispatch will be prepared."""
-        state = provider_context.conversation_state
-        if state is not None and not fallback_provider.can_resume_conversation_state(
-            state,
-            fallback_model,
-        ):
-            state = None
         native_compaction = provider_context.native_compaction
         if native_compaction is not None and not fallback_provider.accepts_native_compaction(
             native_compaction,
@@ -348,7 +319,6 @@ class FallbackProvider(LLMProvider):
             request_limits = replace(request_limits, **limit_updates)
         return replace(
             provider_context,
-            conversation_state=state,
             native_compaction=native_compaction,
             request_limits=request_limits,
             context_window_tokens=context_window_tokens,
@@ -502,7 +472,7 @@ class FallbackProvider(LLMProvider):
                 provider_context,
                 kwargs.get("model"),
             )
-        return self._strip_bound_continuation(await self._primary.chat_once(**kwargs))
+        return self._drop_unsettled_usage_receipt(await self._primary.chat_once(**kwargs))
 
     async def chat_stream_once(self, **kwargs: Any) -> LLMResponse:
         """Stream one auxiliary request through the captured primary only."""
@@ -518,7 +488,7 @@ class FallbackProvider(LLMProvider):
                 provider_context,
                 kwargs.get("model"),
             )
-        return self._strip_bound_continuation(
+        return self._drop_unsettled_usage_receipt(
             await self._primary.chat_stream_once(**kwargs)
         )
 
@@ -580,8 +550,8 @@ class FallbackProvider(LLMProvider):
     async def chat(self, messages: list[dict[str, Any]], **kwargs: Any) -> LLMResponse:
         kwargs["messages"] = messages
         if not self._has_fallbacks:
-            return self._strip_bound_continuation(await self._primary.chat(**kwargs))
-        return self._strip_bound_continuation(await self._try_with_fallback(
+            return self._drop_unsettled_usage_receipt(await self._primary.chat(**kwargs))
+        return self._drop_unsettled_usage_receipt(await self._try_with_fallback(
             lambda p, kw: p.chat(**kw), kwargs, has_streamed=None
         ))
 
@@ -614,10 +584,10 @@ class FallbackProvider(LLMProvider):
                 "on_retry_status": on_retry_status,
             })
             if stream:
-                return self._strip_bound_continuation(
+                return self._drop_unsettled_usage_receipt(
                     await self._primary.chat_stream_with_retry(**call_kwargs)
                 )
-            return self._strip_bound_continuation(await self._primary.chat_with_retry(**call_kwargs))
+            return self._drop_unsettled_usage_receipt(await self._primary.chat_with_retry(**call_kwargs))
 
         has_streamed: list[bool] | None = None
         recover_stream = on_stream_recover
@@ -634,7 +604,7 @@ class FallbackProvider(LLMProvider):
                 return await provider.chat_stream_with_retry(**provider_kwargs)
             return await provider.chat_with_retry(**provider_kwargs)
 
-        return self._strip_bound_continuation(await self._retry_with_fallback(
+        return self._drop_unsettled_usage_receipt(await self._retry_with_fallback(
             _call_provider,
             call_kwargs,
             original_messages,
@@ -659,10 +629,10 @@ class FallbackProvider(LLMProvider):
             kwargs.get("model"),
         )
         if not self._has_fallbacks:
-            return self._strip_bound_continuation(
+            return self._drop_unsettled_usage_receipt(
                 await self._primary.chat_with_context(**call_kwargs)
             )
-        return self._strip_bound_continuation(await self._try_with_fallback(
+        return self._drop_unsettled_usage_receipt(await self._try_with_fallback(
             lambda p, kw: p.chat_with_context(**kw),
             call_kwargs,
             has_streamed=None,
@@ -672,11 +642,11 @@ class FallbackProvider(LLMProvider):
         kwargs["messages"] = messages
         on_stream_recover = kwargs.pop("on_stream_recover", None)
         if not self._has_fallbacks:
-            return self._strip_bound_continuation(await self._primary.chat_stream(**kwargs))
+            return self._drop_unsettled_usage_receipt(await self._primary.chat_stream(**kwargs))
 
         has_streamed: list[bool] = [False]
         track_stream_delivery(kwargs, has_streamed)
-        return self._strip_bound_continuation(await self._try_with_fallback(
+        return self._drop_unsettled_usage_receipt(await self._try_with_fallback(
             lambda p, kw: p.chat_stream(**kw),
             kwargs,
             has_streamed=has_streamed,
@@ -754,8 +724,8 @@ class FallbackProvider(LLMProvider):
             return response
 
         if retry_mode != "persistent":
-            return self._strip_bound_continuation(await _call_chain(**kwargs))
-        return self._strip_bound_continuation(await self._run_with_retry(
+            return self._drop_unsettled_usage_receipt(await _call_chain(**kwargs))
+        return self._drop_unsettled_usage_receipt(await self._run_with_retry(
             _call_chain,
             dict(kwargs),
             original_messages,
@@ -785,13 +755,13 @@ class FallbackProvider(LLMProvider):
             kwargs.get("model"),
         )
         if not self._has_fallbacks:
-            return self._strip_bound_continuation(
+            return self._drop_unsettled_usage_receipt(
                 await self._primary.chat_stream_with_context(**call_kwargs)
             )
 
         has_streamed: list[bool] = [False]
         track_stream_delivery(call_kwargs, has_streamed)
-        return self._strip_bound_continuation(await self._try_with_fallback(
+        return self._drop_unsettled_usage_receipt(await self._try_with_fallback(
             lambda p, kw: p.chat_stream_with_context(**kw),
             call_kwargs,
             has_streamed=has_streamed,
@@ -818,9 +788,6 @@ class FallbackProvider(LLMProvider):
         primary_was_attempted = False
         primary_response: LLMResponse | None = None
         primary_error = "unknown error"
-        # A primary error eligible for failover did not return a replacement
-        # continuation, so the incoming primary state remains reusable.
-        preserve_primary_state = True
 
         if start_index <= 0 and self._primary_available():
             primary_was_attempted = True
@@ -997,10 +964,7 @@ class FallbackProvider(LLMProvider):
         )
         # Return the last error response we saw (primary or last fallback).
         if last_response is not None:
-            return replace(
-                last_response,
-                preserve_provider_state_on_error=preserve_primary_state,
-            )
+            return last_response
         # Primary was skipped and no fallback returned a response. Keep the result
         # transient until the primary circuit is eligible for another probe.
         retry_after_s = (
@@ -1014,7 +978,6 @@ class FallbackProvider(LLMProvider):
         return LLMResponse(
             content=f"Primary model '{primary_model}' circuit open and no fallbacks available",
             finish_reason="error",
-            preserve_provider_state_on_error=preserve_primary_state,
             error_retry_after_s=retry_after_s,
             error_should_retry=True,
         )

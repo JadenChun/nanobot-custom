@@ -12,7 +12,7 @@ from kohaku.bus.outbound_events import ContextCompactionEvent, StopTargetEvent
 from kohaku.bus.runtime_events import TurnCompleted
 from kohaku.command.builtin import cmd_stop
 from kohaku.command.router import CommandContext
-from kohaku.providers.base import GenerationSettings, LLMResponse, ProviderConversationState
+from kohaku.providers.base import GenerationSettings, LLMResponse
 from kohaku.session.history_visibility import is_hidden_history_message
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
 from kohaku.utils.llm_runtime import LLMRuntime
@@ -40,7 +40,6 @@ async def loop(tmp_path, admitted_async):
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.generation = GenerationSettings(max_tokens=100)
-    provider.can_resume_conversation_state.return_value = True
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
         content="Portable checkpoint.",
         finish_reason="stop",
@@ -68,13 +67,6 @@ async def test_compact_emits_one_lifecycle_and_keeps_the_session(loop, command) 
     session = loop.sessions.get_or_create("cli:test")
     session.add_message("user", "important question")
     session.add_message("assistant", "important answer")
-    session.provider_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": []},
-    )
     loop.sessions.save(session)
 
     msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content=command)
@@ -92,7 +84,6 @@ async def test_compact_emits_one_lifecycle_and_keeps_the_session(loop, command) 
 
     loop.sessions.invalidate("cli:test")
     reloaded = loop.sessions.get_or_create("cli:test")
-    assert reloaded.provider_state is None
     assert reloaded.messages[:-1] == session.messages
     assert is_hidden_history_message(reloaded.messages[-1])
     assert reloaded.last_archived == 2

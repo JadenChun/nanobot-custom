@@ -1,5 +1,9 @@
 """Shared helpers for provider backends that implement the OpenAI Responses protocol."""
 
+from kohaku.providers.openai_responses.compaction import (
+    is_compaction_compatibility_error,
+    resolve_compact_threshold,
+)
 from kohaku.providers.openai_responses.converters import (
     convert_messages,
     convert_tools,
@@ -23,23 +27,15 @@ from kohaku.providers.openai_responses.replay_route import (
     ALL_TURNS_REASONING_CONTEXT,
     ENCRYPTED_REASONING_INCLUDE,
     ReplayTarget,
+    drop_prompt_cache_key_from_body,
     drop_reasoning_context_from_body,
     drop_replayed_reasoning_from_body,
     input_has_replayed_reasoning,
+    is_prompt_cache_key_rejection,
     is_reasoning_context_rejection,
     is_reasoning_replay_rejection,
     replay_target_for,
     supports_all_turns_reasoning_context,
-)
-from kohaku.providers.openai_responses.state import (
-    build_responses_compaction_state,
-    build_responses_state,
-    is_compaction_compatibility_error,
-    prepare_responses_input,
-    resolve_compact_threshold,
-    responses_state_context_tokens,
-    responses_state_items,
-    responses_state_matches,
 )
 
 __all__ = [
@@ -56,9 +52,11 @@ __all__ = [
     "ALL_TURNS_REASONING_CONTEXT",
     "ENCRYPTED_REASONING_INCLUDE",
     "capture_reasoning_replay",
+    "drop_prompt_cache_key_from_body",
     "drop_reasoning_context_from_body",
     "drop_replayed_reasoning_from_body",
     "input_has_replayed_reasoning",
+    "is_prompt_cache_key_rejection",
     "is_reasoning_context_rejection",
     "is_reasoning_replay_rejection",
     "replay_target_for",
@@ -66,14 +64,8 @@ __all__ = [
     "is_replayable_finish_reason",
     "map_finish_reason",
     "parse_response_output",
-    "build_responses_compaction_state",
-    "build_responses_state",
     "is_compaction_compatibility_error",
-    "prepare_responses_input",
     "resolve_compact_threshold",
-    "responses_state_context_tokens",
-    "responses_state_items",
-    "responses_state_matches",
     "FINISH_REASON_MAP",
     "MISSING_TERMINAL_EVENT_MESSAGE",
 ]

@@ -3,11 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from kohaku.agent.loop import AgentLoop
-from kohaku.providers.base import (
-    GenerationSettings,
-    LLMResponse,
-    ProviderConversationState,
-)
+from kohaku.providers.base import GenerationSettings, LLMResponse
 from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
 from tests.agent import p6_admitted_fixtures
@@ -52,7 +48,6 @@ async def test_runner_pressure_commits_summary_and_current_delta(tmp_path, admit
     loop = await _make_loop(
         tmp_path, admitted_async, estimated_tokens=100, context_window_tokens=1_624, max_tokens=100,
     )
-    loop.provider.can_resume_conversation_state.return_value = False
     loop.schedule_background = lambda coro: coro.close()  # type: ignore[method-assign]
 
     session = loop.sessions.get_or_create("cli:test")
@@ -123,22 +118,13 @@ async def test_native_provider_compaction_commits_portable_terminal_checkpoint(
         {"role": "assistant", "content": "accepted answer"},
     ]
     loop.sessions.save(session)
-    compacted_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": [{"type": "compaction", "encrypted_content": "opaque"}]},
-    )
     native = NativeCompaction(
         provider="openai:test",
         model="test-model",
         items=({"type": "compaction", "encrypted_content": "opaque"},),
     )
-    loop.provider.can_resume_conversation_state.return_value = True
     loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
         content="done",
-        provider_state=compacted_state,
         native_compaction=native,
     ))
     loop.consolidator.summarize_provider_compaction = AsyncMock(
@@ -158,7 +144,6 @@ async def test_native_provider_compaction_commits_portable_terminal_checkpoint(
     assert any(str(content).partition("\n\n")[0] == "continue" for content in accepted_contents)
     assert "done" not in accepted_contents
     reloaded = loop.sessions.get_or_create("cli:native")
-    assert reloaded.provider_state is None
     assert reloaded.metadata["_last_summary"]["text"] == (
         "portable terminal checkpoint"
     )

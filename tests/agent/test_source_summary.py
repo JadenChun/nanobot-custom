@@ -73,7 +73,6 @@ async def test_summary_is_observed_once_and_has_no_store_dependency():
     assert len(provider.calls) == 1
     messages, kwargs = provider.calls[0]
     assert kwargs['tools'] is None
-    assert provider.contexts[0].conversation_state is None
     assert provider.contexts[0].request_limits.total_tokens == 8192
     assert provider.contexts[0].request_limits.completion_reserve_tokens == 2048
     assert provider.contexts[0].stream_idle_timeout_seconds is None
@@ -183,7 +182,6 @@ async def test_foreground_summary_uses_once_stream_and_absolute_deadline():
     assert context.request_deadline_monotonic == deadline
     assert context.stream_idle_timeout_seconds == 300.0
     assert context.source_summary_mode == "canonical"
-    assert context.conversation_state is None
     assert "on_content_delta" not in provider.calls[0][1]
 
 

@@ -1,14 +1,16 @@
 """Tests for the shared openai_responses converters and parsers."""
 
 import json
-from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from loguru import logger
 
 from kohaku.providers.base import LLMUsage
+from kohaku.providers.openai_responses.compaction import (
+    is_compaction_compatibility_error,
+    resolve_compact_threshold,
+)
 from kohaku.providers.openai_responses.converters import (
     convert_messages,
     convert_tools,
@@ -23,14 +25,6 @@ from kohaku.providers.openai_responses.parsing import (
     is_replayable_finish_reason,
     map_finish_reason,
     parse_response_output,
-)
-from kohaku.providers.openai_responses.state import (
-    build_responses_state,
-    is_compaction_compatibility_error,
-    prepare_responses_input,
-    resolve_compact_threshold,
-    responses_state_context_tokens,
-    responses_state_items,
 )
 
 # ======================================================================
@@ -488,7 +482,7 @@ class TestParseResponseOutput:
         assert result.usage == LLMUsage.reported(input_tokens=10, output_tokens=5)
         assert result.tool_calls == []
 
-    def test_refusal_response_surfaces_text_without_advancing_state(self):
+    def test_refusal_response_surfaces_text_without_compaction(self):
         refusal = "I can’t help with that request."
         resp = {
             "output": [{
@@ -504,12 +498,11 @@ class TestParseResponseOutput:
             resp,
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[{"role": "user", "content": "request"}],
         )
 
         assert result.content == refusal
         assert result.finish_reason == "refusal"
-        assert result.provider_state is None
+        assert result.native_compaction is None
 
     def test_tool_call_response(self):
         resp = {
@@ -526,14 +519,12 @@ class TestParseResponseOutput:
             resp,
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[{"role": "user", "content": "weather?"}],
         )
         assert result.content is None
         assert len(result.tool_calls) == 1
         assert result.tool_calls[0].name == "get_weather"
         assert result.tool_calls[0].arguments == {"city": "SF"}
         assert result.tool_calls[0].id == "call_1|fc_1"
-        assert result.provider_state is not None
 
     def test_malformed_tool_arguments_logged(self):
         """Malformed JSON arguments should log a warning and remain non-object."""
@@ -626,21 +617,19 @@ class TestParseResponseOutput:
             resp,
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[{"role": "user", "content": "prompt"}],
         )
         assert result.finish_reason == expected_finish_reason
-        assert result.provider_state is None
+        assert result.native_compaction is None
 
-    def test_unknown_status_does_not_advance_provider_state(self):
+    def test_unknown_status_installs_no_compaction(self):
         result = parse_response_output(
             {"output": [], "status": "future_terminal_status", "usage": {}},
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[{"role": "user", "content": "prompt"}],
         )
 
         assert result.finish_reason == "stop"
-        assert result.provider_state is None
+        assert result.native_compaction is None
 
     def test_sdk_model_object(self):
         """parse_response_output should handle SDK objects with model_dump()."""
@@ -679,39 +668,6 @@ class TestParseResponseOutput:
             total_tokens=999,
         )
 
-    def test_preserves_every_output_item_as_opaque_state(self):
-        input_items = [{"role": "user", "content": "inspect the repo"}]
-        output = [
-            {
-                "id": "rs_1",
-                "type": "reasoning",
-                "encrypted_content": "opaque-secret",
-                "summary": [],
-            },
-            {
-                "id": "future_1",
-                "type": "future_item_type",
-                "provider_field": {"nested": True},
-            },
-            {
-                "id": "msg_1",
-                "type": "message",
-                "role": "assistant",
-                "status": "completed",
-                "content": [{"type": "output_text", "text": "done"}],
-            },
-        ]
-
-        result = parse_response_output(
-            {"output": output, "status": "completed", "usage": {}},
-            state_provider="openai:test",
-            state_model="gpt-5.6",
-            state_input_items=input_items,
-        )
-
-        assert result.provider_state is not None
-        assert responses_state_items(result.provider_state) == [*input_items, *output]
-
     def test_marks_only_a_new_response_compaction(self):
         compacted = parse_response_output(
             {
@@ -724,7 +680,6 @@ class TestParseResponseOutput:
             },
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[{"role": "user", "content": "old"}],
         )
         replayed = parse_response_output(
             {
@@ -736,9 +691,6 @@ class TestParseResponseOutput:
             },
             state_provider="openai:test",
             state_model="gpt-5.6",
-            state_input_items=[
-                {"type": "compaction", "encrypted_content": "opaque"},
-            ],
         )
 
         assert compacted.provider_compaction_applied is True
@@ -753,48 +705,7 @@ class TestParseResponseOutput:
         assert replayed.native_compaction is None
 
 
-class TestResponsesConversationState:
-    def test_server_compaction_prunes_superseded_prefix(self):
-        state = build_responses_state(
-            provider="openai:test",
-            model="gpt-5.6",
-            input_items=[
-                {"type": "message", "role": "user", "content": "old"},
-                {"type": "reasoning", "encrypted_content": "old-reasoning"},
-            ],
-            output_items=[
-                {"type": "compaction", "encrypted_content": "compact"},
-                {"type": "message", "role": "assistant", "content": "new"},
-            ],
-            usage=LLMUsage.reported(
-                input_tokens=90,
-                output_tokens=10,
-                total_tokens=175,
-            ),
-        )
-
-        assert responses_state_items(state) == [
-            {"type": "compaction", "encrypted_content": "compact"},
-            {"type": "message", "role": "assistant", "content": "new"},
-        ]
-        assert responses_state_context_tokens(state) == 175
-
-    def test_existing_compaction_keeps_canonical_retained_prefix(self):
-        canonical_input = [
-            {"type": "message", "role": "user", "content": "retained"},
-            {"type": "compaction", "encrypted_content": "compact"},
-        ]
-        output = [{"type": "message", "role": "assistant", "content": "new"}]
-
-        state = build_responses_state(
-            provider="openai:test",
-            model="gpt-5.6",
-            input_items=canonical_input,
-            output_items=output,
-        )
-
-        assert responses_state_items(state) == [*canonical_input, *output]
-
+class TestServerCompactionHelpers:
     @pytest.mark.parametrize(
         ("context_window", "max_output", "expected"),
         [
@@ -815,150 +726,6 @@ class TestResponsesConversationState:
         error = TypeError("create() got an unexpected keyword argument 'context_management'")
         assert is_compaction_compatibility_error(error) is True
         assert is_compaction_compatibility_error(TypeError("unrelated argument")) is False
-
-    def test_state_observability_logs_counts_without_opaque_content(self):
-        secret = "opaque-secret-that-must-not-be-logged"
-        state = build_responses_state(
-            provider=f"openai:https://example.test/?key={secret}",
-            model=f"secret-model-{secret}",
-            input_items=[{"role": "user", "content": secret}],
-            output_items=[{"type": "reasoning", "encrypted_content": secret}],
-        ).with_pending_messages([{"role": "user", "content": secret}])
-        sink = StringIO()
-        sink_id = logger.add(sink, level="DEBUG", format="{message}")
-        try:
-            prepare_responses_input(
-                [{"role": "user", "content": secret}],
-                state=state,
-                provider=state.provider,
-                model=state.model,
-            )
-            build_responses_state(
-                provider=state.provider,
-                model=state.model,
-                input_items=[
-                    {"role": "user", "content": secret},
-                    {"type": "reasoning", "encrypted_content": secret},
-                ],
-                output_items=[
-                    {"type": "compaction", "encrypted_content": secret},
-                ],
-            )
-        finally:
-            logger.remove(sink_id)
-
-        log_text = sink.getvalue()
-        assert "prior_items=2" in log_text
-        assert "pending_messages=1" in log_text
-        assert "dropped_items=2" in log_text
-        assert secret not in log_text
-
-    def test_replays_exact_items_then_only_pending_and_new_messages(self):
-        prior_items = [
-            {"role": "user", "content": "first"},
-            {
-                "type": "reasoning",
-                "id": "rs_1",
-                "encrypted_content": "opaque-secret",
-            },
-            {
-                "type": "function_call",
-                "id": "fc_1",
-                "call_id": "call_1",
-                "name": "read_file",
-                "arguments": '{"path":"a.py"}',
-            },
-        ]
-        state = build_responses_state(
-            provider="openai:test",
-            model="gpt-5.6",
-            input_items=prior_items[:1],
-            output_items=prior_items[1:],
-        ).with_pending_messages([
-            {
-                "role": "tool",
-                "tool_call_id": "call_1|fc_1",
-                "content": "file contents",
-            },
-            {"role": "user", "content": "continue"},
-        ])
-
-        instructions, items, replayed = prepare_responses_input(
-            [
-                {"role": "system", "content": "current instructions"},
-                {"role": "user", "content": "a lossy public transcript"},
-            ],
-            state=state,
-            provider="openai:test",
-            model="gpt-5.6",
-        )
-
-        assert instructions == "current instructions"
-        assert replayed is True
-        assert items[:3] == prior_items
-        assert items[3] == {
-            "type": "function_call_output",
-            "call_id": "call_1",
-            "output": "file contents",
-        }
-        assert items[4] == {
-            "role": "user",
-            "content": [{"type": "input_text", "text": "continue"}],
-        }
-        assert "lossy public transcript" not in str(items)
-
-    def test_replayed_and_delta_reasoning_items_keep_array_content(self):
-        # Regression for PR #5214: token consolidation clears
-        # ``provider_state``, so the next turn converts the full history
-        # (including assistant reasoning) instead of replaying server items.
-        # Both paths must keep reasoning ``content`` as a list - DeepSeek's
-        # Responses gateway rejects the string form with a serde error.
-        prior_items = [
-            {
-                "type": "reasoning",
-                "id": "rs_1",
-                "content": [{"type": "output_text", "text": "prior reasoning"}],
-            },
-            {
-                "type": "message",
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": "prior answer"}],
-                "status": "completed",
-                "id": "msg_0",
-            },
-        ]
-        state = build_responses_state(
-            provider="openai:test",
-            model="deepseek-v4-flash",
-            input_items=prior_items,
-            output_items=[],
-        ).with_pending_messages([
-            {
-                "role": "assistant",
-                "reasoning_content": "think before acting",
-                "content": "answer",
-            },
-            {"role": "user", "content": "audit the tools"},
-        ])
-
-        instructions, items, replayed = prepare_responses_input(
-            [
-                {"role": "system", "content": "You are KITT."},
-                {"role": "user", "content": "audit the tools"},
-            ],
-            state=state,
-            provider="openai:test",
-            model="deepseek-v4-flash",
-            preserve_reasoning=True,
-        )
-
-        assert instructions == "You are KITT."
-        assert replayed is True
-        reasoning_items = [item for item in items if item.get("type") == "reasoning"]
-        assert len(reasoning_items) == 2  # one replayed, one converted delta
-        for item in reasoning_items:
-            assert isinstance(item["content"], list)
-            assert item["content"][0]["type"] == "output_text"
 
 
 # ======================================================================

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Awaitable, Callable
-from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -15,7 +14,6 @@ from kohaku.providers.base import (
     LLMResponse,
     PreparedRequestBudgetPreview,
     ProviderCallContext,
-    ProviderConversationState,
     RetryEventCallback,
     RetryStatusCallback,
 )
@@ -25,8 +23,6 @@ from kohaku.providers.native_compaction import NativeCompaction
 
 if TYPE_CHECKING:
     from kohaku.providers.openai_responses.replay_route import ReplayTarget
-
-_OWNER = '_nanobot_credential_owner'
 
 _QUOTA_EXHAUSTION_TEXT_MARKERS = (
     "insufficient_quota",
@@ -119,17 +115,6 @@ class PooledProvider(LLMProvider):
         """Mode 1 historical-prefix summaries require every pool leaf to agree."""
         return all(leaf.supports_prefix_summary for leaf in self._leaves)
 
-    def _leaf_state(self, slot: int, state: ProviderConversationState | None,
-                    model: str | None) -> ProviderConversationState | None:
-        if state is None or state.payload.get(_OWNER) != self._owners[slot]:
-            return None
-        clean = replace(state, payload=deepcopy({key: value for key, value in state.payload.items() if key != _OWNER}),
-                        pending_messages=deepcopy(state.pending_messages))
-        return clean if self._leaves[slot].can_resume_conversation_state(clean, model) else None
-
-    def can_resume_conversation_state(self, state: ProviderConversationState, model: str | None = None) -> bool:
-        return any(self._leaf_state(slot, state, model) is not None for slot in range(len(self._leaves)))
-
     def _native_compaction_slot(self, compaction: NativeCompaction | None) -> int | None:
         """The credential slot that produced *compaction*, when this pool owns it."""
         if compaction is None or compaction.owner is None:
@@ -171,19 +156,8 @@ class PooledProvider(LLMProvider):
         )
 
     def _tag_response(self, slot: int, response: LLMResponse) -> LLMResponse:
-        """Keep pool ownership while removing leaf-bound continuation metadata."""
+        """Bind a compaction item to the credential slot that produced it."""
         states: dict[str, Any] = {}
-        for field in ('provider_state',):
-            state = getattr(response, field)
-            if state is not None:
-                states[field] = replace(
-                    state,
-                    payload={**deepcopy(state.payload), _OWNER: self._owners[slot]},
-                    pending_messages=deepcopy(state.pending_messages),
-                    conversation_binding=None,
-                    transport_receipt=None,
-                    continuation_metadata_present=False,
-                )
         if response.native_compaction is not None:
             states['native_compaction'] = response.native_compaction.with_owner(
                 self._owners[slot]
@@ -223,7 +197,7 @@ class PooledProvider(LLMProvider):
             context = local.get('provider_context')
             if isinstance(context, ProviderCallContext):
                 local['provider_context'] = replace(
-                    context, conversation_state=self._leaf_state(slot, context.conversation_state, local.get('model')),
+                    context,
                     native_compaction=self._leaf_native_compaction(slot, context.native_compaction),
                     context_window_tokens=context.context_window_tokens if leaf.supports_native_compaction(local.get('model')) else None,
                 )
@@ -262,11 +236,6 @@ class PooledProvider(LLMProvider):
         if isinstance(context, ProviderCallContext):
             local["provider_context"] = replace(
                 context,
-                conversation_state=self._leaf_state(
-                    slot,
-                    context.conversation_state,
-                    local.get("model"),
-                ),
                 native_compaction=self._leaf_native_compaction(slot, context.native_compaction),
             )
         await self._pool.admit()
@@ -287,11 +256,6 @@ class PooledProvider(LLMProvider):
         if isinstance(context, ProviderCallContext):
             local["provider_context"] = replace(
                 context,
-                conversation_state=self._leaf_state(
-                    slot,
-                    context.conversation_state,
-                    local.get("model"),
-                ),
                 native_compaction=self._leaf_native_compaction(slot, context.native_compaction),
                 context_window_tokens=(
                     context.context_window_tokens

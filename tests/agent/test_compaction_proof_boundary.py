@@ -35,7 +35,6 @@ async def test_reference_publication_dispatches_the_exact_proof(
             projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
             state.source.replace_projection(projected)
             state.source_compaction.raw_messages[:] = projected.messages()
-            state.conversation.replace_transcript(state.source_compaction.raw_messages)
         before = writer.owner.read_snapshot()
         captured, dispatched = [], []
         publishing = False

@@ -14,7 +14,6 @@ from kohaku.agent.context_governance import (
 )
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.providers.base import LLMResponse, LLMUsage
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.session.execution_owner import acquire_execution
 from kohaku.session.manager import JsonlSessionStore, Session, SessionWriteConflict
 from kohaku.session.source import SourceValidationError
@@ -47,8 +46,6 @@ def state_for(writer, *, local=False):
     state = ModelRequestState(
         ContextGovernanceConfig(provider, 'fixture', ToolRegistry(), None, 'test:compact', 16000,
                                 context_window_tokens=8192, max_tokens=256, preserve_source=True),
-        ProviderConversationStateController(provider=provider, model='fixture', messages=raw,
-                                            session_id='test:compact'),
         source=ledger, source_compaction=SourceCompactionState(writer, captured_runtime, raw, stream))
     return state
 

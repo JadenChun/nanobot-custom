@@ -1467,7 +1467,6 @@ class Consolidator:
             request_deadline_monotonic=request_deadline_monotonic,
             single_attempt=request_deadline_monotonic is not None,
             source_summary_mode=source_summary_mode,
-            conversation_state=None,
             on_transport_attempt=record_transport_attempt,
         )
 
@@ -1847,8 +1846,6 @@ class Consolidator:
                     session.commit_summary_checkpoint(
                         summary, insert_at=archive_end, last_active=last_active,
                     )
-                    # Resume from the summary and retained transcript, not the old provider history.
-                    session.provider_state = None
                     self.sessions.save(session)
             except (Exception, asyncio.CancelledError) as exc:
                 await events.emit(

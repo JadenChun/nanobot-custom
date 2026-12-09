@@ -10,7 +10,6 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -242,204 +241,6 @@ def tool_arguments_json_for_replay(arguments: Any) -> str:
     return json.dumps(tool_arguments_object_for_replay(arguments), ensure_ascii=False)
 
 
-@dataclass
-class ProviderConversationState:
-    """Opaque provider-owned continuation state.
-
-    ``payload`` may contain encrypted reasoning or other provider-private
-    protocol items. Keep it out of normal logs and public chat history.
-    ``pending_messages`` are Chat-style messages produced after the most
-    recent provider response and are materialized by the owning provider on
-    the next request.
-    """
-
-    kind: str
-    provider: str
-    model: str
-    version: int
-    payload: dict[str, Any] = field(default_factory=dict, repr=False)
-    pending_messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
-    # These fields are private session-sidecar data.  They are intentionally
-    # not part of ``payload`` because providers own that opaque protocol data.
-    conversation_binding: dict[str, Any] | None = field(
-        default=None,
-        repr=False,
-        compare=False,
-    )
-    transport_receipt: ProviderConversationTransportReceipt | None = field(
-        default=None,
-        repr=False,
-        compare=False,
-    )
-    # Preserves an explicitly empty metadata shape so it cannot be rewritten
-    # as an older sidecar representation on a later save.
-    continuation_metadata_present: bool = field(
-        default=False,
-        repr=False,
-        compare=False,
-    )
-
-    def with_pending_messages(
-        self,
-        messages: list[dict[str, Any]],
-    ) -> ProviderConversationState:
-        """Return a state copy with an isolated pending-message list."""
-        return ProviderConversationState(
-            kind=self.kind,
-            provider=self.provider,
-            model=self.model,
-            version=self.version,
-            payload=self.payload,
-            pending_messages=deepcopy(messages),
-            conversation_binding=deepcopy(self.conversation_binding),
-            transport_receipt=self.transport_receipt,
-            continuation_metadata_present=self.continuation_metadata_present,
-        )
-
-    def to_private_record(self) -> dict[str, Any]:
-        """Serialize for the private session sidecar, never for public history.
-
-        In-memory pending messages may carry provider-tagged reasoning replay
-        payloads (see openai_responses/reasoning_replay.py). Those stay in
-        memory only, so they are stripped here, at the persistence boundary;
-        ``with_pending_messages`` keeps them so bound routes can still replay.
-        """
-        # Imported lazily: the openai_responses package imports this module.
-        from kohaku.providers.openai_responses.reasoning_replay import strip_reasoning_replay
-
-        record: dict[str, Any] = {
-            "kind": self.kind,
-            "provider": self.provider,
-            "model": self.model,
-            "version": self.version,
-            "payload": deepcopy(self.payload),
-            "pending_messages": deepcopy(strip_reasoning_replay(self.pending_messages)),
-        }
-        if (
-            self.continuation_metadata_present
-            or self.conversation_binding is not None
-            or self.transport_receipt is not None
-        ):
-            record["conversation_binding"] = deepcopy(self.conversation_binding)
-            record["transport_receipt"] = (
-                self.transport_receipt.to_private_record()
-                if self.transport_receipt is not None
-                else None
-            )
-        return record
-
-    @classmethod
-    def from_private_record(
-        cls,
-        value: object,
-    ) -> ProviderConversationState | None:
-        """Validate and deserialize a private session-sidecar value."""
-        if not isinstance(value, dict):
-            return None
-        data = cast(dict[str, Any], value)
-        kind = data.get("kind")
-        provider = data.get("provider")
-        model = data.get("model")
-        version = data.get("version")
-        payload = data.get("payload")
-        pending = data.get("pending_messages", [])
-        metadata_present = "conversation_binding" in data or "transport_receipt" in data
-        binding = data.get("conversation_binding")
-        receipt = ProviderConversationTransportReceipt.from_private_record(
-            data.get("transport_receipt"),
-        )
-        if (
-            not isinstance(kind, str)
-            or not kind
-            or not isinstance(provider, str)
-            or not provider
-            or not isinstance(model, str)
-            or not model
-            or isinstance(version, bool)
-            or not isinstance(version, int)
-            or not isinstance(payload, dict)
-            or not isinstance(pending, list)
-            or any(
-                not isinstance(message, dict)
-                for message in cast(list[object], pending)
-            )
-            or (binding is not None and not isinstance(binding, dict))
-            or (data.get("transport_receipt") is not None and receipt is None)
-        ):
-            return None
-        return cls(
-            kind=kind,
-            provider=provider,
-            model=model,
-            version=version,
-            payload=deepcopy(cast(dict[str, Any], payload)),
-            pending_messages=deepcopy(cast(list[dict[str, Any]], pending)),
-            conversation_binding=deepcopy(cast(dict[str, Any] | None, binding)),
-            transport_receipt=receipt,
-            continuation_metadata_present=metadata_present,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class ProviderConversationTransportReceipt:
-    """Private identity of the concrete transport that accepted a state.
-
-    Values are safe to place in a private session sidecar.  ``account`` is a
-    digest, never an API key or account name.
-    """
-
-    provider: str
-    account: str
-    endpoint: str
-    protocol: str
-    model: str
-
-    def __post_init__(self) -> None:
-        # Keep defensive constructor validation at the runtime object boundary.
-        candidates = tuple[tuple[str, object], ...]((
-            ("provider", self.provider),
-            ("account", self.account),
-            ("endpoint", self.endpoint),
-            ("protocol", self.protocol),
-            ("model", self.model),
-        ))
-        for name, value in candidates:
-            if not isinstance(value, str) or not value:
-                raise ValueError(f"{name} must be a non-empty string")
-
-    def to_private_record(self) -> dict[str, str]:
-        """Serialize this receipt only in the provider-state sidecar."""
-        return {
-            "provider": self.provider,
-            "account": self.account,
-            "endpoint": self.endpoint,
-            "protocol": self.protocol,
-            "model": self.model,
-        }
-
-    @classmethod
-    def from_private_record(
-        cls,
-        value: object,
-    ) -> ProviderConversationTransportReceipt | None:
-        """Validate an untrusted private-sidecar receipt."""
-        if not isinstance(value, dict):
-            return None
-        data = cast(dict[object, object], value)
-        if set(data) != {"provider", "account", "endpoint", "protocol", "model"}:
-            return None
-        try:
-            return cls(
-                provider=cast(str, data["provider"]),
-                account=cast(str, data["account"]),
-                endpoint=cast(str, data["endpoint"]),
-                protocol=cast(str, data["protocol"]),
-                model=cast(str, data["model"]),
-            )
-        except (KeyError, ValueError):
-            return None
-
-
 @dataclass(frozen=True)
 class ProviderCallContext:
     """Optional provider-owned continuation data for one model request.
@@ -451,7 +252,6 @@ class ProviderCallContext:
     without exposing that identity in the public message transcript.
     """
 
-    conversation_state: ProviderConversationState | None = field(default=None, repr=False)
     # Transient compaction item for an archive call. The target leaf sends it only
     # when its own route tag matches and rejects the request otherwise.
     native_compaction: NativeCompaction | None = field(default=None, repr=False)
@@ -795,14 +595,10 @@ class LLMResponse:
     # Provider-tagged encrypted Responses reasoning items for in-turn replay.
     # Shape and privacy rules: kohaku/providers/openai_responses/reasoning_replay.py.
     reasoning_replay: dict[str, Any] | None = field(default=None, repr=False)
-    provider_state: ProviderConversationState | None = field(default=None, repr=False)
     # The compaction item this response installed, tagged with its provider route.
     # It is transient: an archive call may send it back to the same route to
     # summarize the compacted context, and nothing persists or replays it.
     native_compaction: NativeCompaction | None = field(default=None, repr=False)
-    # Routing wrappers may preserve or discard an incoming provider-owned
-    # continuation independently of the final fallback error's retry policy.
-    preserve_provider_state_on_error: bool | None = field(default=None, repr=False)
     # Structured error metadata used by retry policy when finish_reason == "error".
     error_status_code: int | None = None
     error_kind: str | None = None  # e.g. "timeout", "connection"
@@ -1095,37 +891,6 @@ class LLMProvider(ABC):
         except Exception:
             logger.exception("LLM call observer failed for {}", self.provider_name)
         return response
-
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        """Whether this provider can safely consume an opaque saved state."""
-        return False
-
-    def supports_bound_conversation_state(self) -> bool:
-        """Whether this provider has proved concrete continuation ownership.
-
-        Generic providers and routing wrappers remain stateless until they can
-        bind a returned state to their selected account and transport.
-        """
-        return False
-
-    def conversation_state_transport_receipt(
-        self,
-        model: str | None = None,
-    ) -> ProviderConversationTransportReceipt | None:
-        """Return the expected concrete-transport receipt when one is proven.
-
-        This base class deliberately makes no claim.  A provider may expose a
-        receipt only when it can bind an opaque continuation to an immutable
-        credential, stable endpoint, concrete protocol, and selected wire
-        model.  In particular, callers must never synthesize an equivalent
-        receipt from a generic provider object after the transport returned.
-        """
-        _ = model
-        return None
 
     def supports_native_compaction(self, model: str | None = None) -> bool:
         """Whether requests may include provider-native context compaction."""
@@ -1983,13 +1748,8 @@ class LLMProvider(ABC):
             return messages, context
         prepared = recent_image_messages(messages)
         if prepared != messages and context is not None:
-            # A native prefix may still contain the superseded images.
-            # Rebuild portable input while retaining limits and routing.
-            context = replace(
-                context,
-                conversation_state=None,
-                local_usage_anchor=None,
-            )
+            # A usage anchor may still count the superseded images.
+            context = replace(context, local_usage_anchor=None)
         return prepared, context
 
     async def chat_stream_with_retry(
@@ -2348,16 +2108,6 @@ class LLMProvider(ABC):
                     classification.context_overflow and not payload_too_large
                 )
                 has_images = allow_image_strip and self._contains_image_content(kw["messages"])
-                provider_context = kw.get("provider_context")
-                state_has_images = (
-                    allow_image_strip
-                    and isinstance(provider_context, ProviderCallContext)
-                    and provider_context.conversation_state is not None
-                    and (
-                        self._contains_image_content(provider_context.conversation_state.pending_messages)
-                        or self._contains_image_content(provider_context.conversation_state.payload)
-                    )
-                )
                 # Only attempt image stripping when images actually exist; text-only
                 # 413/overflow errors must fall through to BackendContextOverflow.
                 stripped = (
@@ -2367,34 +2117,12 @@ class LLMProvider(ABC):
                     if has_images
                     else None
                 )
-                stripped_context: ProviderCallContext | None = None
-                if (has_images or state_has_images) and isinstance(provider_context, ProviderCallContext):
-                    state = provider_context.conversation_state
-                    if state is not None and (
-                        stripped is not None
-                        or self._strip_image_content(state.pending_messages) is not None
-                        or self._contains_image_content(state.payload)
-                    ):
-                        # Provider-owned payloads may retain earlier input_image items.
-                        # Rebuild from the stripped public transcript for this retry.
-                        stripped_context = ProviderCallContext(
-                            request_limits=provider_context.request_limits,
-                            context_window_tokens=(
-                                provider_context.context_window_tokens
-                            ),
-                            session_id=provider_context.session_id,
-                            preserve_image_history=provider_context.preserve_image_history,
-                            events=provider_context.events,
-                        )
-                if stripped is not None or stripped_context is not None:
+                if stripped is not None:
                     logger.warning(
                         "Non-transient LLM error with image content, retrying without images"
                     )
                     retry_kw = dict(kw)
-                    if stripped is not None:
-                        retry_kw["messages"] = stripped
-                    if stripped_context is not None:
-                        retry_kw["provider_context"] = stripped_context
+                    retry_kw["messages"] = stripped
                     result = await call(**retry_kw)
                     # Omission belongs to this transport attempt, not the source
                     # history shared with later requests or other providers.

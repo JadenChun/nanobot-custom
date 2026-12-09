@@ -1,8 +1,6 @@
 """Existing turn guards and trace/output views retain their runtime behavior."""
 
 from copy import deepcopy
-from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,14 +8,10 @@ import pytest
 
 from kohaku.agent.loop import AgentLoop
 from kohaku.agent.runner import AgentRunResult
-from kohaku.agent.tools.registry import ToolRegistry
-from kohaku.agent.turn import RunPolicyContext, TraceMode, TurnRequest
+from kohaku.agent.turn import TraceMode, TurnRequest
 from kohaku.agent.turn import TurnContext as RunContext
 from kohaku.bus.events import InboundMessage
 from kohaku.events import NO_EVENTS
-from kohaku.session.manager import Session
-from kohaku.utils.llm_runtime import LLMRuntime
-from tests.agent.test_migration_engine import ScriptedProvider
 from tests.agent.test_migration_fresh_turn import stage
 
 
@@ -41,91 +35,6 @@ async def test_missing_foreground_dependencies_are_refused_before_routing() -> N
     loop._request_route = lambda *_: pytest.fail("missing dependencies reached routing")
     with pytest.raises(ValueError, match="foreground dependencies"):
         await loop.execute_turn(TurnRequest(content="task"))
-
-
-def _binding_inputs(tmp_path: Path, *, definitions=(), fault=None):
-    calls = []
-
-    class Roots:
-        def read_roots(self):
-            calls.append("read_roots")
-            if fault == "read_roots":
-                raise RuntimeError("read root failure")
-            return [str(tmp_path)]
-
-        def write_roots(self):
-            calls.append("write_roots")
-            if fault == "write_roots":
-                raise RuntimeError("write root failure")
-            return [str(tmp_path)]
-
-    class Definitions(ToolRegistry):
-        def get_definitions(self):
-            calls.append("definitions")
-            if fault == "definitions":
-                raise RuntimeError("definition failure")
-            return [] if definitions == () else definitions
-
-    context = RunContext(
-        request=TurnRequest(content="task"),
-        policy=RunPolicyContext(workspace=tmp_path, context_manager=Roots()),
-        lock_owner="main:fixture",
-    )
-    provider = ScriptedProvider([])
-    runtime = LLMRuntime.capture(provider, "fixture", context_window_tokens=8192)
-    return {
-        "session": Session("cli:fixture"), "runtime": runtime, "run_context": context,
-        "workspace": tmp_path, "tools": Definitions(), "ephemeral": False,
-    }, calls
-
-
-@pytest.mark.parametrize("model", [None, False, 3, [], {}, object()])
-def test_invalid_model_retains_early_binding_refusal(tmp_path, model) -> None:
-    values, calls = _binding_inputs(tmp_path)
-    values["runtime"] = replace(values["runtime"], model=model)
-    assert AgentLoop._conversation_state_binding(**values) is None
-    assert calls == []
-
-
-@pytest.mark.parametrize("definitions", [None, False, 3, "schema", {}, object()])
-def test_nonlist_definitions_are_refused_after_the_original_reads(tmp_path, definitions) -> None:
-    values, calls = _binding_inputs(tmp_path, definitions=definitions)
-    assert AgentLoop._conversation_state_binding(**values) is None
-    assert calls == ["read_roots", "write_roots", "definitions"]
-
-
-@pytest.mark.parametrize("fault,reads", [
-    ("read_roots", ["read_roots"]),
-    ("write_roots", ["read_roots", "write_roots"]),
-    ("definitions", ["read_roots", "write_roots", "definitions"]),
-])
-def test_binding_keeps_the_original_catch_and_short_circuit(tmp_path, fault, reads) -> None:
-    values, calls = _binding_inputs(tmp_path, fault=fault)
-    assert AgentLoop._conversation_state_binding(**values) is None
-    assert calls == reads
-
-
-def test_definition_copy_failure_is_still_a_binding_refusal(tmp_path) -> None:
-    calls = []
-
-    class BrokenCopy(list):
-        def __deepcopy__(self, memo):
-            calls.append("deepcopy")
-            raise RuntimeError("copy failure")
-
-    values, reads = _binding_inputs(tmp_path, definitions=BrokenCopy([{"opaque": "value"}]))
-    assert AgentLoop._conversation_state_binding(**values) is None
-    assert reads == ["read_roots", "write_roots", "definitions"] and calls == ["deepcopy"]
-
-
-def test_valid_binding_retains_model_and_order_without_mutating_definitions(tmp_path) -> None:
-    definitions = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
-    values, calls = _binding_inputs(tmp_path, definitions=definitions)
-    before = deepcopy(definitions)
-    binding = AgentLoop._conversation_state_binding(**values)
-    assert binding is not None and binding.runtime_prefix["model"] == "fixture"
-    assert binding.tools == definitions and binding.tools is not definitions
-    assert definitions == before and calls == ["read_roots", "write_roots", "definitions"]
 
 
 class _Message:

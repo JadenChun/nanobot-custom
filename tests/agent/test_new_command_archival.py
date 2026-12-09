@@ -28,8 +28,6 @@ class TestNewCommandArchival:
         provider.get_default_model.return_value = "test-model"
         provider.estimate_prompt_tokens.return_value = (10_000, "test")
         provider.generation = GenerationSettings(max_tokens=100)
-        provider.supports_bound_conversation_state.return_value = False
-        provider.can_resume_conversation_state.return_value = False
 
         def build(inputs):
             return AgentLoop(

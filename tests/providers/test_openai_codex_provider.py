@@ -22,10 +22,9 @@ from kohaku.providers.openai_codex_provider import (
     _request_codex,
     _should_retry_status,
 )
-from kohaku.providers.openai_responses import (
-    build_responses_state,
-)
+from kohaku.providers.openai_responses import capture_reasoning_replay
 from kohaku.providers.registry import find_by_name
+from kohaku.utils.helpers import build_assistant_message
 
 
 def _mock_codex_token(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -671,16 +670,8 @@ def test_codex_reasoning_options_request_summary_without_forcing_effort() -> Non
 async def test_codex_replayed_tool_turn_omits_server_item_ids(monkeypatch) -> None:
     _mock_codex_token(monkeypatch)
     provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    state = build_responses_state(
-        provider=provider._responses_state_provider(),
-        model="gpt-5.6-sol",
-        input_items=[{
-            "id": "msg_user",
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": "Check the weather"}],
-        }],
-        output_items=[
+    replay = capture_reasoning_replay(
+        [
             {
                 "id": "rs_reasoning",
                 "type": "reasoning",
@@ -696,7 +687,10 @@ async def test_codex_replayed_tool_turn_omits_server_item_ids(monkeypatch) -> No
                 "status": "completed",
             },
         ],
+        target=provider.reasoning_replay_target(),
+        finish_reason="tool_calls",
     )
+    assert replay is not None
     bodies: list[dict[str, Any]] = []
 
     async def fake_request(
@@ -717,22 +711,32 @@ async def test_codex_replayed_tool_turn_omits_server_item_ids(monkeypatch) -> No
         fake_request,
     )
 
-    response = await provider.chat(
-        [{"role": "user", "content": "Check the weather"}],
-        provider_context=provider_base.ProviderCallContext(
-            conversation_state=state.with_pending_messages([{
-                "role": "tool",
-                "tool_call_id": "call_read|fc_read",
-                "content": "weather skill contents",
-            }]),
+    response = await provider.chat([
+        {"role": "user", "content": "Check the weather"},
+        build_assistant_message(
+            None,
+            tool_calls=[{
+                "id": "call_read|fc_read",
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "arguments": '{"path":"weather/SKILL.md"}',
+                },
+            }],
+            reasoning_replay=replay,
         ),
-    )
+        {
+            "role": "tool",
+            "tool_call_id": "call_read|fc_read",
+            "content": "weather skill contents",
+        },
+    ])
 
     assert response.content == "done"
     assert len(bodies) == 1
     input_items = bodies[0]["input"]
-    assert [item.get("type") for item in input_items] == [
-        "message",
+    assert input_items[0]["role"] == "user"
+    assert [item.get("type") for item in input_items[1:]] == [
         "reasoning",
         "function_call",
         "function_call_output",
@@ -744,68 +748,11 @@ async def test_codex_replayed_tool_turn_omits_server_item_ids(monkeypatch) -> No
 
 
 @pytest.mark.asyncio
-async def test_codex_never_receives_conversation_state_from_the_controller() -> None:
-    """Why native compaction cannot run: no path hands Codex a continuation state."""
-    from kohaku.providers.conversation_state import (
-        ConversationRequestBinding,
-        ProviderConversationStateController,
-    )
-
-    provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    assert provider.supports_bound_conversation_state() is False
-    assert provider.conversation_state_transport_receipt() is None
-    assert provider.supports_native_compaction() is False
-
-    state = build_responses_state(
-        provider=provider._responses_state_provider(),
-        model="gpt-5.6-sol",
-        input_items=[{"type": "message", "role": "user", "content": "old"}],
-        output_items=[{"type": "reasoning", "encrypted_content": "opaque"}],
-        usage=provider_base.LLMUsage.reported(input_tokens=90, output_tokens=5),
-    )
-    binding = ConversationRequestBinding(
-        session_namespace="s",
-        authority_namespace="a",
-        execution_owner="o",
-        session_generation=1,
-        projection_epoch=1,
-        runtime_prefix="r",
-        policy_prefix="p",
-        tools=[],
-        tool_choice="auto",
-        generation_settings={},
-    )
-    assert binding.is_complete
-    controller = ProviderConversationStateController(
-        provider=provider,
-        model="gpt-5.6-sol",
-        messages=[],
-        state=state,
-        session_id="s",
-    )
-    context = controller.prepare_request(
-        [{"role": "user", "content": "new"}],
-        context_window_tokens=100,
-        binding=binding,
-    )
-    assert context is not None
-    assert context.conversation_state is None
-
-    response = provider_base.LLMResponse(content="done", finish_reason="stop", provider_state=state)
-    assert controller.observe_response(response, [{"role": "user", "content": "new"}]) is None
-
-
-@pytest.mark.asyncio
-async def test_codex_state_near_the_window_sends_one_plain_request(monkeypatch) -> None:
+async def test_codex_near_the_window_sends_one_plain_request(monkeypatch) -> None:
+    """Codex never uses server compaction: a near-full window sends the request unchanged."""
     _mock_codex_token(monkeypatch)
     provider = OpenAICodexProvider(default_model="openai-codex/gpt-5.6-sol")
-    state = build_responses_state(
-        provider=provider._responses_state_provider(),
-        model="gpt-5.6-sol",
-        input_items=[{"type": "message", "role": "user", "content": "old question"}],
-        output_items=[{"type": "reasoning", "encrypted_content": "old opaque reasoning"}],
-        usage=provider_base.LLMUsage.reported(input_tokens=90, output_tokens=5),
-    )
+    assert provider.supports_native_compaction() is False
     bodies: list[dict[str, Any]] = []
 
     async def fake_request(url, headers, body, verify, proxy=None, **_kwargs):
@@ -816,23 +763,19 @@ async def test_codex_state_near_the_window_sends_one_plain_request(monkeypatch) 
     response = await provider.chat(
         [{"role": "user", "content": "new question"}],
         max_tokens=5,
-        provider_context=provider_base.ProviderCallContext(
-            conversation_state=state.with_pending_messages(
-                [{"role": "user", "content": "new question"}]
-            ),
-            context_window_tokens=100,
-        ),
+        provider_context=provider_base.ProviderCallContext(context_window_tokens=100),
     )
 
     assert response.content == "done"
     assert len(bodies) == 1
     assert all(item.get("type") != "compaction_trigger" for item in bodies[0]["input"])
+    assert "context_management" not in bodies[0]
     assert response.provider_compaction_applied is False
     assert response.native_compaction is None
 
 
 @pytest.mark.asyncio
-async def test_codex_response_carries_no_conversation_state(monkeypatch) -> None:
+async def test_codex_request_parses_a_completed_stream(monkeypatch) -> None:
     original_client = httpx.AsyncClient
     completed = (
         'data: {"type":"response.output_item.done","output_index":0,"item":'
@@ -862,7 +805,6 @@ async def test_codex_response_carries_no_conversation_state(monkeypatch) -> None
         verify=True,
     )
     assert response.finish_reason == "stop"
-    assert response.provider_state is None
 
 
 @pytest.mark.asyncio

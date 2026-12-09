@@ -7,7 +7,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
 )
 from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.pooled_provider import PooledProvider
@@ -25,9 +24,6 @@ class Leaf(LLMProvider):
 
     def supports_native_compaction(self, model=None):
         return True
-
-    def can_resume_conversation_state(self, state, model=None):
-        return state.provider == 'fixture' and state.model == (model or self.get_default_model())
 
     def accepts_native_compaction(self, compaction, model=None):
         return compaction.matches(provider='fixture', model=model or self.get_default_model())
@@ -123,23 +119,17 @@ async def test_delivered_delta_prevents_timeout_replay_and_rotation(delta):
     callback.assert_awaited_once()
 
 
-async def test_state_is_bound_to_actual_credential_and_context_identity_is_preserved():
-    state = ProviderConversationState(kind='fixture', provider='fixture', model='fixture-model', version=1,
-                                      payload={'opaque': 'private'})
-    first, second = Leaf('a', [LLMResponse(content='first', provider_state=state), error()]), Leaf('b', [LLMResponse(content='second')])
+async def test_context_identity_is_preserved_across_slots():
+    first, second = Leaf('a', [LLMResponse(content='first'), error()]), Leaf('b', [LLMResponse(content='second')])
     pool = PooledProvider([first, second], ['a', 'b'])
-    initial = await pool.chat(messages=[])
-    context = ProviderCallContext(conversation_state=initial.provider_state, session_id='session', context_window_tokens=12345)
+    await pool.chat(messages=[])
+    context = ProviderCallContext(session_id='session', context_window_tokens=12345)
     await pool.chat_with_context(messages=[], provider_context=context)
     own = first.calls[-1]['provider_context']
     foreign = second.calls[-1]['provider_context']
-    assert own.conversation_state.payload == {'opaque': 'private'}
-    assert foreign.conversation_state is None
     assert own.session_id == foreign.session_id == 'session'
     assert foreign.events is context.events
     assert foreign.context_window_tokens == 12345
-    assert state.payload == {'opaque': 'private'}
-    assert pool.can_resume_conversation_state(initial.provider_state)
 
 
 async def test_cancelled_leaf_does_not_attempt_another_key():
@@ -238,21 +228,6 @@ async def test_exhaustion_after_ordinary_retry_notifies_once():
     assert len(records) == 3
 
     assert status.call_args.args[0].attempt == 3
-
-
-async def test_reconstructed_pool_rebuilds_from_portable_history():
-    state = ProviderConversationState(kind='fixture', provider='fixture', model='fixture-model', version=1,
-                                      payload={'opaque': 'old-handle'})
-    old = PooledProvider([Leaf('a', [LLMResponse(content='old', provider_state=state)])], ['a'])
-    response = await old.chat(messages=[])
-    leaf = Leaf('a', [LLMResponse(content='new')])
-    new = PooledProvider([leaf], ['a'])
-    messages = [{'role': 'user', 'content': 'portable history'}]
-    assert not new.can_resume_conversation_state(response.provider_state)
-    await new.chat_with_context(messages=messages, provider_context=ProviderCallContext(
-        conversation_state=response.provider_state))
-    assert leaf.calls[0]['provider_context'].conversation_state is None
-    assert leaf.calls[0]['messages'] == messages
 
 
 @pytest.mark.parametrize('delta', ['on_content_delta', 'on_thinking_delta', 'on_tool_call_delta'])
@@ -418,10 +393,9 @@ async def test_pool_tracks_variadic_callbacks_before_await_and_captures_each(rai
 
 
 async def test_pool_exhaustion_keeps_last_slot_tagging_and_stop_cell():
-    state = ProviderConversationState(kind='fixture', provider='fixture', model='fixture-model',
-                                      version=1, payload={'opaque': 'last'})
+    compaction = _compaction()
     terminal = error()
-    terminal.provider_state = state
+    terminal.native_compaction = compaction
     first, last = Leaf('a', [error()]), Leaf('b', [terminal])
     pool = PooledProvider([first, last], ['a', 'b'])
     stopped, attempts = [False], [0]
@@ -430,7 +404,7 @@ async def test_pool_exhaustion_keeps_last_slot_tagging_and_stop_cell():
     assert stopped == ['exhausted']
     assert attempts == [2]
     assert result.content == terminal.content
-    assert result.provider_state is not state
-    assert state.payload == {'opaque': 'last'}
-    assert pool._leaf_state(0, result.provider_state, 'fixture-model') is None
-    assert pool._leaf_state(1, result.provider_state, 'fixture-model').payload == state.payload
+    assert result.native_compaction is not compaction
+    assert compaction.owner is None
+    assert result.native_compaction.owner == pool._owners[1]
+    assert pool._native_compaction_slot(result.native_compaction) == 1

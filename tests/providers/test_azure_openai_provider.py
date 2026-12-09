@@ -411,7 +411,6 @@ async def test_chat_retries_without_unsupported_server_compaction():
 
     create = provider._client.responses.create
     assert result.content == "compaction fallback"
-    assert result.provider_state is not None
     assert create.await_count == 2
     assert "context_management" in create.call_args_list[0].kwargs
     assert "context_management" not in create.call_args_list[1].kwargs
@@ -471,7 +470,6 @@ async def test_chat_with_tool_calls():
     assert len(result.tool_calls) == 1
     assert result.tool_calls[0].name == "get_weather"
     assert result.tool_calls[0].arguments == {"location": "SF"}
-    assert result.provider_state is not None
 
 
 @pytest.mark.asyncio
@@ -589,7 +587,6 @@ async def test_chat_stream_with_tool_calls():
     assert len(result.tool_calls) == 1
     assert result.tool_calls[0].name == "get_weather"
     assert result.tool_calls[0].arguments == {"location": "SF"}
-    assert result.provider_state is not None
 
 
 @pytest.mark.asyncio

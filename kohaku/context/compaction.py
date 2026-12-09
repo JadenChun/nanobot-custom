@@ -30,7 +30,6 @@ from kohaku.context.budget import PromptUsageAnchor, TokenMeter
 from kohaku.context.compaction_flatten import SHRINK_STEPS, FlattenLevel
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
 from kohaku.providers.base import ProviderCallContext
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.request_budget import (
     FinalizedRequestBudgetExceeded,
     PreparedRequestBudgetPreview,
@@ -837,9 +836,6 @@ class CompactionEngine(ContextGovernor):
                 max_tokens=runtime.generation.max_tokens, generation=runtime.generation,
                 preserve_source=True,
             ),
-            conversation=ProviderConversationStateController(
-                provider=runtime.provider, model=runtime.model, messages=rows, state=None,
-            ),
             source=SourceRequestLedger(
                 view, initial_eligible_ids=frozenset(n.event_id for n in eligible_nodes),
             ),
@@ -1467,10 +1463,6 @@ class CompactionEngine(ContextGovernor):
                     *delta_messages,
                 ],
             )
-            # Responses-style state is append-only. Replacing H with a
-            # checkpoint requires a fresh request; a successful response may
-            # establish a new provider-owned state at the rewritten boundary.
-            state.conversation.replace_transcript(compaction.raw_messages)
             state.usage = None
             state.local_usage_anchor = None
             state.prompt_usage_anchor = None

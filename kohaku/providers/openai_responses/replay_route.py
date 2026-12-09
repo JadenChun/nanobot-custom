@@ -5,12 +5,12 @@ contract). This module owns the provider-side policy:
 
 * Route tag: a payload is replayed only when its (provider, model) tag equals
   the target route. Every Responses provider computes the tag from the same two
-  values it already uses for conversation state: its _responses_state_provider()
-  identity and the model name exactly as sent on the wire. Capture and send
-  therefore cannot diverge.
+  values: its _responses_state_provider() identity and the model name exactly
+  as sent on the wire. Capture and send therefore cannot diverge.
 * Capability: which models understand reasoning.context = "all_turns".
 * Rejection matchers: narrow recognizers for the two 400s that mean a
-  proxy/organization cannot take replayed reasoning or the context option.
+  proxy/organization cannot take replayed reasoning or the context option, and
+  the 400 that means a route does not accept the prompt_cache_key field.
 """
 
 from __future__ import annotations
@@ -158,6 +158,7 @@ _CONTEXT_REJECTION_MARKERS = (
     "invalid",
 )
 _REASONING_CONTEXT_RE = re.compile(r"reasoning\W{1,8}context\b")
+_PROMPT_CACHE_KEY_RE = re.compile(r"prompt[\s_-]?cache[\s_-]?key")
 
 
 def _error_status(exc: BaseException) -> int | None:
@@ -228,6 +229,33 @@ FALLBACK_REASONING_CONTEXT = "reasoning_context"
 FALLBACK_REASONING_REPLAY = "reasoning_replay"
 
 
+def prompt_cache_key_rejection_in(status: int | None, text: str) -> bool:
+    """Pure matcher: does this status and error text reject prompt_cache_key?"""
+    if status not in _REJECTION_STATUSES:
+        return False
+    text = text.lower()
+    if _PROMPT_CACHE_KEY_RE.search(text) is None:
+        return False
+    return any(marker in text for marker in _CONTEXT_REJECTION_MARKERS)
+
+
+def is_prompt_cache_key_rejection(exc: BaseException) -> bool:
+    """True when a 400 says the prompt_cache_key request field is not accepted.
+
+    Gateways that front an OpenAI Responses route but validate the body
+    strictly reject the field by name. Transports that do not retain the raw
+    error body set prompt_cache_key_rejected on the exception.
+    """
+    if getattr(exc, "prompt_cache_key_rejected", False) is True:
+        return True
+    return prompt_cache_key_rejection_in(_error_status(exc), _error_text(exc))
+
+
+def drop_prompt_cache_key_from_body(body: dict[str, Any]) -> bool:
+    """Remove prompt_cache_key from body in place; True if it was present."""
+    return body.pop("prompt_cache_key", None) is not None
+
+
 def apply_replay_fallback(
     body: dict[str, Any],
     exc: BaseException,
@@ -262,11 +290,14 @@ __all__ = [
     "ReplayTarget",
     "apply_replay_fallback",
     "context_rejection_in",
+    "drop_prompt_cache_key_from_body",
     "drop_reasoning_context_from_body",
     "drop_replayed_reasoning_from_body",
     "input_has_replayed_reasoning",
+    "is_prompt_cache_key_rejection",
     "is_reasoning_context_rejection",
     "is_reasoning_replay_rejection",
+    "prompt_cache_key_rejection_in",
     "replay_rejection_in",
     "replay_target_for",
     "supports_all_turns_reasoning_context",

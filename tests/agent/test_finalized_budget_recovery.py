@@ -37,7 +37,6 @@ from kohaku.providers.base import (
     ProviderCallContext,
     ToolCallRequest,
 )
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.fallback_provider import FallbackProvider
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.pooled_provider import PooledProvider
@@ -927,8 +926,6 @@ async def test_unusable_summary_is_terminal_without_checkpoint_publication(store
 
 
 async def test_incomplete_real_sdk_summary_cannot_publish_source_checkpoint(store):
-    from kohaku.providers.conversation_state import ProviderConversationStateController
-
     async with acquire_execution(store, "test:compact", run_id="incomplete-sdk-summary") as owner:
         writer = SourceTurnWriter(store.source, owner, run_id="incomplete-sdk-summary")
         state = pressure_state(writer, chunks=3, local=True)
@@ -953,12 +950,6 @@ async def test_incomplete_real_sdk_summary_cannot_publish_source_checkpoint(stor
             model=model,
             generation=generation,
             context_window_tokens=12_000,
-        )
-        state.conversation = ProviderConversationStateController(
-            provider=provider,
-            model=model,
-            messages=state.source_compaction.raw_messages,
-            session_id=owner.key,
         )
 
         payload = (
@@ -1111,12 +1102,6 @@ async def test_prefix_gate_uses_configured_effective_tool_envelope(
                 max_tokens=generation.max_tokens,
                 generation=generation,
                 preserve_source=True,
-            ),
-            ProviderConversationStateController(
-                provider=provider,
-                model=model,
-                messages=raw_messages,
-                session_id=owner.key,
             ),
             source=ledger,
             source_compaction=SourceCompactionState(
@@ -1536,7 +1521,6 @@ async def test_auxiliary_actual_preflight_overflow_aborts_recovery(store):
         state.config.context_window_tokens = 16_384
         state.config.model = _MODEL
         state.config.provider.estimate_prompt_tokens = lambda *args: (2_000, "fixture-low-pressure")
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         governor = ContextGovernor()
         prepared, _ = await governor.prepare_request(
             state,
@@ -1942,12 +1926,6 @@ async def test_source_failure_diagnostics_keep_safe_budget_and_usage_only(store)
                 generation=generation,
                 preserve_source=True,
             ),
-            ProviderConversationStateController(
-                provider=provider,
-                model=model,
-                messages=raw_messages,
-                session_id=owner.key,
-            ),
             source=source_ledger,
             source_compaction=SourceCompactionState(
                 writer,
@@ -2196,12 +2174,6 @@ async def test_source_projection_epoch_invalidates_local_usage_anchor() -> None:
     )
     state = ModelRequestState(
         config,
-        ProviderConversationStateController(
-            provider=provider,
-            model=_MODEL,
-            messages=messages,
-            session_id="test:projection-anchor",
-        ),
         source=ledger,
         local_usage_anchor=anchor,
     )

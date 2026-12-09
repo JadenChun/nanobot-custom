@@ -17,7 +17,6 @@ from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import TurnContext
 from kohaku.providers.base import LLMResponse, LLMUsage
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.session.artifact import ArtifactValidationError
 from kohaku.session.artifact_projection import ArtifactProjector
 from kohaku.session.artifact_reader import ArtifactReader
@@ -70,7 +69,6 @@ def _state(writer, reader, *, local=False):
     state = ModelRequestState(
         ContextGovernanceConfig(provider, 'fixture', registry, None, writer.owner.key, 16000,
                                 context_window_tokens=12000, max_tokens=256, preserve_source=True),
-        ProviderConversationStateController(provider=provider, model='fixture', messages=active.messages()),
         source=SourceRequestLedger(active, initial_eligible_ids=frozenset(
             node.event_id for node in nodes[:-1]
         )),
@@ -208,7 +206,6 @@ async def test_projected_source_summary_requires_retrieval_schema_without_compac
         projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
         state.source.replace_projection(projected)
         state.source_compaction.raw_messages[:] = projected.messages()
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         before = writer.owner.read_snapshot()
 
         retained = await ContextGovernor().compact_source_request(
@@ -229,7 +226,6 @@ async def test_projected_dependency_loss_restores_inline_without_auxiliary_compa
         projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
         state.source.replace_projection(projected)
         state.source_compaction.raw_messages[:] = projected.messages()
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         before = writer.owner.read_snapshot()
         definitions = None
         if failure == 'corrupt':
@@ -256,7 +252,6 @@ async def test_projected_source_summary_publishes_v2_without_artifact_publicatio
         projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
         state.source.replace_projection(projected)
         state.source_compaction.raw_messages[:] = projected.messages()
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         publish_descriptor = Mock(side_effect=AssertionError('auxiliary compaction must not publish artifacts'))
         monkeypatch.setattr(SourceSessionStore, 'commit_artifact_descriptor', publish_descriptor)
         observed_contexts = []
@@ -311,7 +306,6 @@ async def test_projected_dependency_cas_change_after_summary_never_publishes_pro
         projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
         state.source.replace_projection(projected)
         state.source_compaction.raw_messages[:] = projected.messages()
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         def mutate_after_transport(response):
             writer.store.update_metadata(writer.owner.key, {'title': 'concurrent title'})
             return response
@@ -334,7 +328,6 @@ async def test_isolated_projected_summary_keeps_root_checkpoint_and_stream_scope
         projected = ArtifactProjector(reader).prepare(state.source.transcript, enabled=True)
         state.source.replace_projection(projected)
         state.source_compaction.raw_messages[:] = projected.messages()
-        state.conversation.replace_transcript(state.source_compaction.raw_messages)
         before = writer.owner.read_snapshot()
 
         await _prepare(state, state.config.tools.get_definitions())
@@ -475,7 +468,6 @@ async def test_dependency_change_after_first_fold_blocks_second_transport_and_pu
         state = ModelRequestState(
             ContextGovernanceConfig(provider, 'fixture', registry, None, writer.owner.key, 16000,
                                     context_window_tokens=12000, max_tokens=256, preserve_source=True),
-            ProviderConversationStateController(provider=provider, model='fixture', messages=active.messages()),
             source=SourceRequestLedger(active, initial_eligible_ids=frozenset(
                 node.event_id for node in suffix[:-1]
             )),

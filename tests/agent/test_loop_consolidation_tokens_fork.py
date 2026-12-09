@@ -175,7 +175,6 @@ async def test_foreground_loop_compacts_before_main_call_without_background_arch
 ):
     loop = await _make_loop(tmp_path, admitted_async, estimated_tokens=100,
                             context_window_tokens=1624, max_tokens=100)
-    loop.provider.can_resume_conversation_state.return_value = False
     session = loop.sessions.get_or_create("cli:test")
     original = [{"role": role, "content": f"old-{role}-{turn}"}
                 for turn in range(3) for role in ("user", "assistant")]

@@ -62,8 +62,6 @@ def _make_agent_loop(
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.generation = GenerationSettings(max_tokens=1024)
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
     provider.chat_with_retry = AsyncMock(
         return_value=LLMResponse(content="done", tool_calls=[], usage=None)
     )

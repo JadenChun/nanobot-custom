@@ -70,7 +70,6 @@ async def _checked(tmp_path, responses, summaries, *, messages=None, previous=No
         assert kwargs["max_tokens"] == cap
         assert "tool_choice" not in kwargs
         context = provider.contexts[index]
-        assert context.conversation_state is None
         assert context.request_limits.total_tokens == 8192
         assert context.request_limits.completion_reserve_tokens == cap
         assert "[RAW]" not in str(result)
@@ -226,7 +225,6 @@ async def test_source_summary_uses_captured_runtime_and_bounded_request(tmp_path
     assert kwargs["max_tokens"] == 256
     assert kwargs["reasoning_effort"] == "none"
     assert kwargs["tools"] is None
-    assert provider.contexts[0].conversation_state is None
     assert provider.contexts[0].request_limits.total_tokens == 8192
     assert provider.contexts[0].request_limits.completion_reserve_tokens == 256
     assert file_snapshot(tmp_path) == before

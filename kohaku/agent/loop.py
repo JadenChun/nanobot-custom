@@ -178,11 +178,7 @@ from kohaku.harness.claude_sdk import ClaudeSDKBackend
 from kohaku.harness.direct import run_direct_turn, start_bridge
 from kohaku.harness.runner import CLAUDE_TOOL_NAMES, ExternalHarnessRunner
 from kohaku.llm_usage.context import source_from_request
-from kohaku.providers.base import LLMProvider, LLMUsage, ProviderConversationState, ToolCallRequest
-from kohaku.providers.conversation_state import (
-    ConversationRequestBinding,
-    ProviderStateSettlement,
-)
+from kohaku.providers.base import LLMProvider, LLMUsage, ToolCallRequest
 from kohaku.providers.factory import ProviderSnapshot
 from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
 from kohaku.providers.registry import reasoning_effort_values_for
@@ -338,7 +334,6 @@ if TYPE_CHECKING:
     from kohaku.triggers.local_store import LocalTriggerStore
 
 _T = TypeVar("_T")
-_SUBAGENT_PROVIDER_TASK_META = "subagent_provider_task_id"
 _SUBAGENT_TERMINAL_WAIT_SECONDS = 300.0
 _BUS_CLEANUP_TIMEOUT_SECONDS = 5.0
 @dataclass
@@ -354,8 +349,6 @@ class TurnContext:
 
     history: list[dict[str, Any]] = field(default_factory=list)
     transcript_input: TranscriptInput | None = None
-    provider_state: ProviderConversationState | None = field(default=None, repr=False)
-    provider_state_settlement: ProviderStateSettlement | None = field(default=None, repr=False)
     request_context: RequestContext | None = None
     runtime_context_blocks: list[RuntimeContextBlock] = field(default_factory=list)
     attributes: dict[str, Any] = field(default_factory=dict)
@@ -385,7 +378,6 @@ class TurnContext:
     pending_queue: asyncio.Queue[InboundMessage] | None = None
     pending_summary: SessionSummary | None = None
     summary_checkpoint: SessionSummaryCheckpoint | None = None
-    provider_compaction_applied: bool = False
 
     ephemeral: bool = False
     run_extra_hooks_for_ephemeral: bool = False
@@ -787,8 +779,6 @@ class AgentLoop:
 
     _RUNTIME_CHECKPOINT_KEY = "runtime_checkpoint"
     _PENDING_USER_TURN_KEY = "pending_user_turn"
-    _PROVIDER_STATE_CHECKPOINT_VERSION_KEY = "provider_state_checkpoint_version"
-    _PROVIDER_STATE_CHECKPOINT_VERSION = "v1"
 
     def __init__(
         self,
@@ -4265,113 +4255,6 @@ class AgentLoop:
         if self._unified_session and session.key == UNIFIED_SESSION_KEY:
             remember_last_channel(session.metadata, msg.channel, msg.chat_id)
 
-    @staticmethod
-    def _conversation_state_binding(
-        *,
-        session: Session | None,
-        runtime: LLMRuntime,
-        run_context: RunTurnContext,
-        workspace: Path | None,
-        tools: ToolRegistry,
-        ephemeral: bool,
-    ) -> ConversationRequestBinding | None:
-        """Build the durable continuation scope from admitted, trusted inputs.
-
-        Opaque provider state is valid only for a persisted ordinary session.
-        This deliberately excludes fresh, source, and ephemeral runs, as well
-        as any admission where the resource-policy or lock fence is incomplete.
-        """
-        if (
-            session is None
-            or ephemeral
-            or run_context.request is None
-            or run_context.request.history_mode is HistoryMode.FRESH
-            or run_context.source_writer is not None
-            or run_context.execution_owner is not None
-            or not session.policy.persist
-            or not isinstance(workspace, Path)
-            or not isinstance(run_context.policy.workspace, Path)
-            or run_context.policy.context_manager is None
-            or not session.key
-            or not session.incarnation
-            or not run_context.lock_owner
-            or type(session.generation) is not int
-            or type(session.last_archived) is not int
-            or not isinstance(cast(object, runtime.model), str)
-            or type(runtime.context_window_tokens) is not int
-        ):
-            return None
-        context_manager = run_context.policy.context_manager
-        try:
-            read_roots = sorted(
-                str(Path(path).expanduser().resolve(strict=False))
-                for path in context_manager.read_roots()
-            )
-            write_roots = sorted(
-                str(Path(path).expanduser().resolve(strict=False))
-                for path in context_manager.write_roots()
-            )
-            tool_definitions = deepcopy(tools.get_definitions())
-        except Exception:
-            # A complete binding is safer than a best-effort one.  The
-            # controller will use portable replay when a trusted input cannot
-            # be read at admission.
-            return None
-        if not isinstance(cast(object, tool_definitions), list):
-            return None
-        generation = runtime.generation
-        workspace_path = str(workspace.expanduser().resolve(strict=False))
-        policy_workspace = str(run_context.policy.workspace.expanduser().resolve(strict=False))
-        grant = run_context.policy.approval_grant
-        authority = {
-            "workspace": policy_workspace,
-            "read_roots": read_roots,
-            "write_roots": write_roots,
-            "approval_granted": bool(run_context.policy.approval_granted),
-            "approval_grant": {
-                "granted": bool(grant.granted) if grant is not None else False,
-                "grant_id": grant.grant_id if grant is not None else None,
-                "source": grant.source if grant is not None else None,
-                "scope": grant.scope if grant is not None else None,
-                "expires_at": grant.expires_at if grant is not None else None,
-            },
-            "allow_side_effects": bool(run_context.policy.allow_side_effects),
-            "allow_external": bool(run_context.policy.allow_external),
-            "disabled_tools": sorted(session.policy.disabled_tools),
-            "policy_type": f"{type(run_context.policy).__module__}.{type(run_context.policy).__qualname__}",
-        }
-        runtime_prefix = {
-            "provider": f"{type(runtime.provider).__module__}.{type(runtime.provider).__qualname__}",
-            "model": runtime.model,
-            "model_preset": runtime.model_preset,
-            "context_window_tokens": runtime.context_window_tokens,
-        }
-        return ConversationRequestBinding(
-            session_namespace="\x1f".join((workspace_path, session.key, session.incarnation)),
-            authority_namespace=(
-                f"{type(context_manager).__module__}.{type(context_manager).__qualname__}"
-            ),
-            execution_owner=run_context.lock_owner,
-            session_generation=session.generation,
-            # ``last_archived`` advances only when the replay projection is
-            # replaced.  Ordinary append saves must retain the same scope so
-            # the candidate can cover their next user delta.
-            projection_epoch=session.last_archived,
-            runtime_prefix=runtime_prefix,
-            policy_prefix=authority,
-            tools=tool_definitions,
-            tool_choice={"type": "auto"},
-            generation_settings={
-                "model": runtime.model,
-                "model_preset": runtime.model_preset,
-                "provider": runtime_prefix["provider"],
-                "temperature": generation.temperature,
-                "max_tokens": generation.max_tokens,
-                "reasoning_effort": generation.reasoning_effort,
-                "context_window_tokens": runtime.context_window_tokens,
-            },
-        )
-
     def _build_live_pending_approval(
         self,
         context: RunTurnContext,
@@ -4559,7 +4442,6 @@ class AgentLoop:
         tools: ToolRegistry | None = None,
         tool_surface: ToolSurface | None = None,
         request_context: RequestContext | None = None,
-        provider_state: ProviderConversationState | None = None,
         run_context: RunTurnContext | None = None,
         allow_pre_dispatch_recovery: bool = False,
         context_usage_hook: AgentHook | None = None,
@@ -4583,8 +4465,6 @@ class AgentLoop:
         source_writer = run_context.source_writer
         if fresh_history:
             pending_queue = None
-        if fresh_history or source_writer is not None:
-            provider_state = None
         risky_policy = RiskyActionPolicy(
             workspace=run_context.policy.workspace,
             approval_granted=bool(run_context.policy.approval_granted),
@@ -4650,21 +4530,7 @@ class AgentLoop:
         async def _checkpoint(payload: dict[str, Any]) -> None:
             if session is None or fresh_history or source_writer is not None:
                 return
-            public_payload = dict(payload)
-            private_state = public_payload.pop("provider_state", None)
-            public_payload.pop(self._PROVIDER_STATE_CHECKPOINT_VERSION_KEY, None)
-            if "provider_state" in payload and (
-                private_state is None
-                or isinstance(private_state, ProviderConversationState)
-            ):
-                # Checkpoints may retain only a state committed before this
-                # run.  A response candidate has no durable authority until
-                # _persist_turn writes its transcript in the same fsync save.
-                if session.provider_state is not None:
-                    public_payload[self._PROVIDER_STATE_CHECKPOINT_VERSION_KEY] = (
-                        self._PROVIDER_STATE_CHECKPOINT_VERSION
-                    )
-            self._set_runtime_checkpoint(session, public_payload)
+            self._set_runtime_checkpoint(session, dict(payload))
 
         async def _drain_pending(
             *,
@@ -5195,14 +5061,6 @@ class AgentLoop:
                 )
                 and session is not None and 'read_artifact' not in session.policy.disabled_tools
                 and 'read_file' in effective_tools.tool_names)
-            conversation_binding = self._conversation_state_binding(
-                session=session,
-                runtime=runtime,
-                run_context=run_context,
-                workspace=effective_scope.project_path,
-                tools=effective_tools,
-                ephemeral=ephemeral,
-            )
             result = await self.runner.run(AgentRunSpec(
                 artifact_read_allowed=run_context.artifact_read_allowed,
                 canonical_child_artifact_input=run_context.canonical_child_artifact_input,
@@ -5308,8 +5166,6 @@ class AgentLoop:
                     session_metadata=session_metadata,
                     message_metadata=request_metadata,
                 ),
-                provider_state=provider_state,
-                conversation_binding=conversation_binding,
                 llm_usage_source=source_from_request(
                     active_session_key,
                     channel=request_ctx.channel,
@@ -5325,10 +5181,6 @@ class AgentLoop:
                 reset_workspace_scope(workspace_token)
                 reset_request_context(request_token)
                 reset_file_states(file_state_token)
-        if session is not None and not ephemeral and (fresh_history or source_writer is not None):
-            # Fresh and source executions never own a resumable provider
-            # continuation, including one left over from an earlier mode.
-            session.provider_state = None
         if result.stop_reason in {"max_iterations", "repeated_no_progress"}:
             if result.stop_reason == "max_iterations":
                 logger.warning("Max iterations ({}) reached", self.max_iterations)
@@ -8427,7 +8279,6 @@ class AgentLoop:
         if ctx.on_runtime_admitted is not None:
             await ctx.on_runtime_admitted(runtime)
         ctx.pending_summary = None
-        ctx.provider_state = None
         await ctx.delivery.runtime_admitted(runtime)
         ctx.request_context = self._request_context_for_turn(ctx)
         ctx.runtime_context_blocks = await self._resolve_runtime_context_for_turn(ctx)
@@ -8498,11 +8349,6 @@ class AgentLoop:
         )
         if ctx.fresh_history:
             ctx.pending_summary = None
-            ctx.provider_state = None
-            # The append changes the portable transcript: an old handle cannot survive it.
-            session.provider_state = None
-        stored_state = None if ctx.fresh_history else session.provider_state
-        subagent_followup_persisted = False
         if is_subagent:
             # Keep the durable internal delivery as an assistant record, but
             # present this completion to the model as fresh follow-up input.
@@ -8517,10 +8363,8 @@ class AgentLoop:
             )
             if subagent_followup_persisted:
                 logger.debug("Subagent result persisted for session {}", ctx.session_key)
-                # Establish a durable, replay-safe baseline before any fallible
-                # provider compatibility or prompt assembly work. A compatible
-                # staged state replaces this in a second atomic save below.
-                session.provider_state = None
+                # Establish a durable baseline before any fallible prompt
+                # assembly work.
                 self.sessions.save(session)
             ctx.input_persisted_early = True
         await ctx.delivery.runtime_admitted(runtime)
@@ -8528,54 +8372,6 @@ class AgentLoop:
         ctx.request_context = self._request_context_for_turn(ctx)
         if ctx.kind is TurnKind.USER:
             ctx.runtime_context_blocks = await self._resolve_runtime_context_for_turn(ctx)
-        staged_provider_state = False
-        if stored_state is not None and runtime.provider.can_resume_conversation_state(
-            stored_state,
-            runtime.model,
-        ):
-            current_provider_message = self.context.build_current_message(
-                ctx.msg.content,
-                media=ctx.msg.media if ctx.kind is TurnKind.USER and ctx.msg.media else None,
-                runtime_context_blocks=ctx.runtime_context_blocks,
-                include_skill_context=False,
-            )
-            task_id = ctx.msg.metadata.get("subagent_task_id") if is_subagent else None
-            already_staged = False
-            if isinstance(task_id, str) and task_id:
-                internal_meta = current_provider_message.get("_meta")
-                current_provider_message["_meta"] = {
-                    **(
-                        cast(dict[str, Any], internal_meta)
-                        if isinstance(internal_meta, dict)
-                        else {}
-                    ),
-                    _SUBAGENT_PROVIDER_TASK_META: task_id,
-                }
-                already_staged = any(
-                    isinstance(message.get("_meta"), dict)
-                    and cast(dict[str, Any], message["_meta"]).get(
-                        _SUBAGENT_PROVIDER_TASK_META
-                    )
-                    == task_id
-                    for message in stored_state.pending_messages
-                )
-            ctx.provider_state = (
-                stored_state
-                if already_staged
-                else stored_state.with_pending_messages([
-                    *stored_state.pending_messages,
-                    current_provider_message,
-                ])
-            )
-            if (
-                not ctx.ephemeral
-                and (ctx.kind is TurnKind.USER or subagent_followup_persisted)
-            ):
-                session.provider_state = None if ctx.runtime_context_blocks else ctx.provider_state
-                staged_provider_state = True
-        elif stored_state is not None:
-            session.provider_state = None
-        if ctx.kind is TurnKind.USER:
             ctx.input_persisted_early = self._persist_user_message_early(
                 ctx.msg,
                 session,
@@ -8585,12 +8381,6 @@ class AgentLoop:
             )
             if ctx.input_persisted_early:
                 await ctx.delivery.input_committed()
-            if staged_provider_state and not ctx.input_persisted_early:
-                session.provider_state = stored_state
-        elif subagent_followup_persisted and staged_provider_state:
-            # Upgrade the replay-safe baseline to the resumable state before
-            # prompt assembly and the first model checkpoint.
-            self.sessions.save(session)
         ctx.transcript_input = self._build_transcript_input(ctx)
 
 
@@ -8694,7 +8484,6 @@ class AgentLoop:
                 turn_scopes=ctx.turn_scopes,
                 tools=ctx.tools,
                 request_context=ctx.request_context,
-                provider_state=ctx.provider_state,
                 run_context=ctx.run_context,
                 events=ctx.events,
                 context_usage_hook=ctx.delivery.context_usage_hook(),
@@ -8710,11 +8499,9 @@ class AgentLoop:
                 ),
             )
         ctx.run_result = result
-        ctx.provider_state_settlement = result.provider_state_settlement
         ctx.final_content = result.final_content
         ctx.all_messages = result.messages
         ctx.summary_checkpoint = None if ctx.fresh_history else result.summary_checkpoint
-        ctx.provider_compaction_applied = result.provider_compaction_applied
         ctx.stop_reason = result.stop_reason
         ctx.failure_error_kind = result.failure_error_kind
         sent_to_primary = (ctx.kind is TurnKind.USER and
@@ -8736,13 +8523,7 @@ class AgentLoop:
         ctx.delivery.record_usage(result.round_usages)
         if (ctx.kind is TurnKind.USER and not ctx.fresh_history
                 and (ctx.run_context is None or ctx.run_context.source_writer is None)):
-            try:
-                await turn_continuation.maybe_continue_turn(ctx)
-            except BaseException:
-                if ctx.provider_state_settlement is not None:
-                    ctx.provider_state_settlement.discard()
-                    ctx.provider_state_settlement = None
-                raise
+            await turn_continuation.maybe_continue_turn(ctx)
 
     async def _persist_turn(self, ctx: TurnContext) -> None:
         if ctx.tool_surface is not None and not ctx.fresh_history:
@@ -8750,9 +8531,6 @@ class AgentLoop:
             if activated:
                 ctx.require_session().metadata[ACTIVATED_TOOLS_METADATA] = list(activated)
         if ctx.run_context is not None and ctx.run_context.source_writer is not None:
-            if ctx.provider_state_settlement is not None:
-                ctx.provider_state_settlement.discard()
-                ctx.provider_state_settlement = None
             writer = ctx.run_context.source_writer
             updates = {key: value for key, value in ctx.require_session().metadata.items()
                        if key not in ctx.source_metadata_base or value != ctx.source_metadata_base[key]}
@@ -8802,7 +8580,6 @@ class AgentLoop:
                     ctx.msg, ctx.session_key, turn_id=ctx.turn_id, attributes=ctx.attributes)
             return
         session = ctx.require_session()
-        settlement = ctx.provider_state_settlement
         turn_continuation.prepare_save_boundary(ctx)
 
         if (
@@ -8824,12 +8601,8 @@ class AgentLoop:
         ctx.turn_latency_ms = max(0, int((time.time() - latency_started_at) * 1000))
         if ctx.usage is not None and not ctx.ephemeral:
             session.metadata["_last_usage"] = ctx.usage.to_dict()
-        # A state from the prior request may not cross the transcript mutation
-        # below.  Only the settlement candidate, obtained after that mutation,
-        # can be written for this completed turn.
-        session.provider_state = None
         try:
-            transcript_rewritten = self._save_turn(
+            self._save_turn(
                 session, ctx.all_messages, ctx.save_skip,
                 turn_latency_ms=ctx.turn_latency_ms,
                 summary_checkpoint=ctx.summary_checkpoint,
@@ -8838,55 +8611,16 @@ class AgentLoop:
                 trace_owner=ctx,
             )
         except BaseException:
-            if settlement is not None:
-                settlement.discard()
-            ctx.provider_state_settlement = None
             self.sessions.invalidate(session.key)
             raise
-        candidate = None
-        if (
-            settlement is not None
-            and not ctx.ephemeral
-            and not ctx.runtime_context_blocks
-            and not transcript_rewritten
-            and not ctx.provider_compaction_applied
-            and ctx.summary_checkpoint is None
-        ):
-            candidate = settlement.candidate_for_persistence()
-        if candidate is None and settlement is not None:
-            settlement.discard()
-        if candidate is not None:
-            session.provider_state = candidate
         ctx.delivery.record_latency(ctx.turn_latency_ms)
         self._clear_pending_user_turn(session)
         self._clear_runtime_checkpoint(session)
         try:
-            self.sessions.save(session, fsync=candidate is not None)
+            self.sessions.save(session)
         except BaseException:
-            if settlement is not None:
-                settlement.discard()
-            ctx.provider_state_settlement = None
-            session.provider_state = None
             self.sessions.invalidate(session.key)
             raise
-        if candidate is not None:
-            # Only the settlement above can supply a persistence candidate.
-            assert settlement is not None
-            persisted = session.provider_state
-            persisted_matches = (
-                isinstance(persisted, ProviderConversationState)
-                and persisted.to_private_record() == candidate.to_private_record()
-            )
-            if not persisted_matches or not settlement.commit_persisted(candidate):
-                # A storage adapter that clears or substitutes the candidate
-                # leaves the in-memory view uncertain.  Do not retry a CAS or
-                # resurrect this handle after a completed atomic save.
-                settlement.discard()
-                session.provider_state = None
-                self.sessions.invalidate(session.key)
-            else:
-                ctx.provider_state = candidate
-        ctx.provider_state_settlement = None
         if not ctx.ephemeral:
             await self.runtime_event_publisher.session_turn_persisted(
                 ctx.msg,

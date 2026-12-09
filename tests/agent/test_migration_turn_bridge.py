@@ -59,7 +59,6 @@ async def test_loop_forwards_same_context_and_mandatory_policy(tmp_path, monkeyp
     from kohaku.session.manager import Session
     active_session = Session(key='cron:fixture') if fresh else None
     if fresh:
-        active_session.provider_state = object()
         loop._set_runtime_checkpoint = lambda *args: pytest.fail('shared checkpoint written')
     context = TurnContext(policy=RunPolicyContext(workspace=tmp_path, context_manager=ContextRepoManager(),
                                                   approval_granted=failure is None))
@@ -72,7 +71,7 @@ async def test_loop_forwards_same_context_and_mandatory_policy(tmp_path, monkeyp
             raise asyncio.CancelledError()
         if failure == "runner":
             raise RuntimeError("runner")
-        return AgentRunResult(final_content='done', messages=[], provider_state=object())
+        return AgentRunResult(final_content='done', messages=[])
     loop.runner.run.side_effect = run
     class Scope:
         def __enter__(self):
@@ -119,10 +118,7 @@ async def test_loop_forwards_same_context_and_mandatory_policy(tmp_path, monkeyp
     assert spec.fail_on_tool_error is True
     if fresh:
         assert spec.continuation_callback is None
-        assert spec.provider_state is None
         assert spec.consolidate_history is None
         assert spec.consolidate_provider_compaction is None
-        await spec.checkpoint_callback({"provider_state": object()})
-        if failure is None:
-            assert active_session.provider_state is None
+        await spec.checkpoint_callback({"phase": "final_response"})
         assert await spec.injection_callback() == []

@@ -685,7 +685,6 @@ async def cmd_new(ctx: CommandContext) -> OutboundMessage:
             session,
             messages=snapshot,
             metadata=dict(session.metadata),
-            provider_state=None,
         )
     if not session.policy.persist:
         session.clear()
@@ -732,7 +731,6 @@ async def cmd_compact(ctx: CommandContext) -> None:
 
     if summary:
         refreshed = loop.sessions.get_or_create(ctx.key)
-        refreshed.provider_state = None
         loop.sessions.save(refreshed)
         _refresh_prompt_snapshot(loop, ctx.key)
 

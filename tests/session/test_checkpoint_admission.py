@@ -151,7 +151,6 @@ async def test_governor_recovery_updates_raw_payload_and_retains_retry_once(tmp_
     from kohaku.agent.tools.artifact import ReadArtifactTool
     from kohaku.agent.tools.registry import ToolRegistry
     from kohaku.providers.base import LLMResponse, LLMUsage
-    from kohaku.providers.conversation_state import ProviderConversationStateController
     from tests.agent.test_source_summary import SummaryProvider, runtime
 
     async with setup_read(tmp_path, 'evidence') as (writer, tool, store, descriptor, _):
@@ -169,7 +168,6 @@ async def test_governor_recovery_updates_raw_payload_and_retains_retry_once(tmp_
         state = ModelRequestState(
             ContextGovernanceConfig(provider, 'fixture', registry, None, writer.owner.key, 16000,
                 context_window_tokens=8192, max_tokens=256, preserve_source=True),
-            ProviderConversationStateController(provider=provider, model='fixture', messages=raw),
             source=source, source_compaction=SourceCompactionState(writer, runtime(provider), raw, None,
                                                                  admission=admission))
         state.usage = LLMUsage.empty_request()

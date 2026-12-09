@@ -15,7 +15,6 @@ from websockets.http11 import Request
 
 import kohaku.webui.session_list_index as session_list_index
 from kohaku.cron.session_turns import CRON_HISTORY_META
-from kohaku.providers.base import ProviderConversationState
 from kohaku.security.workspace_access import WORKSPACE_SCOPE_METADATA_KEY
 from kohaku.session.automation_turns import AUTOMATION_HISTORY_META
 from kohaku.session.history_visibility import HIDDEN_HISTORY_META
@@ -420,17 +419,18 @@ def test_webui_session_list_skips_provider_state_before_preview_budget(
 ) -> None:
     manager = SessionManager(tmp_path)
     session = manager.get_or_create("websocket:private-state")
-    session.provider_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": [{"encrypted_content": "x" * 200}]},
-    )
     session.add_message("user", "visible preview")
     manager.save(session)
+    # Older versions wrote the retired bound-state record between header and messages.
+    path = manager._get_session_path(session.key)
+    header, *rows = path.read_bytes().splitlines(keepends=True)
+    record = {
+        "_type": "provider_state",
+        "state": {"kind": "openai_responses", "payload": {"items": [{"encrypted_content": "x" * 200}]}},
+    }
+    path.write_bytes(b"".join([header, json.dumps(record).encode() + b"\n", *rows]))
 
-    lines = manager._get_session_path(session.key).read_bytes().splitlines(keepends=True)
+    lines = path.read_bytes().splitlines(keepends=True)
     assert len(lines) == 3
     assert json.loads(lines[1])["_type"] == "provider_state"
     assert json.loads(lines[2])["content"] == "visible preview"

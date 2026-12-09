@@ -846,7 +846,6 @@ async def test_direct_openai_retries_without_unsupported_server_compaction() -> 
         )
 
     assert result.content == "compaction fallback"
-    assert result.provider_state is not None
     assert mock_responses.await_count == 2
     assert "context_management" in mock_responses.call_args_list[0].kwargs
     assert "context_management" not in mock_responses.call_args_list[1].kwargs

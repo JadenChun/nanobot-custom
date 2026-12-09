@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from kohaku.providers.base import ProviderConversationState
 from kohaku.session import manager as module
 from kohaku.session.manager import JsonlSessionStore, Session, SessionManager, SessionWriteConflict
 
@@ -114,12 +113,7 @@ def test_duplicate_append_identity_equality_is_content_free(store, equal):
         assert len(store.load(session.key).messages) == 2
 
 
-def provider():
-    return ProviderConversationState(kind="openai_responses", provider="test", model="test", version=1,
-                                     payload={"response_id": "private-handle"})
-
-
-@pytest.mark.parametrize("conflict", ["base", "checkpoint", "provider"])
+@pytest.mark.parametrize("conflict", ["base", "checkpoint"])
 def test_checkpoint_validation_phase_precedes_tempfile(store, monkeypatch, conflict):
     session = seed(store)
     session.metadata["runtime_checkpoint"] = {"phase": "local"}
@@ -128,10 +122,7 @@ def test_checkpoint_validation_phase_precedes_tempfile(store, monkeypatch, confl
         session._base_revision -= 1
     else:
         def overlay_conflict(disk, path):
-            if conflict == "checkpoint":
-                disk.metadata["runtime_checkpoint"] = {"phase": "secret-disk"}
-            else:
-                disk.provider_state = provider()
+            disk.metadata["runtime_checkpoint"] = {"phase": "secret-disk"}
         overlay.side_effect = overlay_conflict
     monkeypatch.setattr(store, "_overlay_checkpoint_unlocked", overlay)
     before = store.get_session_path(session.key).read_bytes()
@@ -148,7 +139,6 @@ def test_checkpoint_validation_phase_precedes_tempfile(store, monkeypatch, confl
 def test_checkpoint_failure_does_not_publish_baselines(store, monkeypatch, fault):
     session = seed(store)
     session.metadata["runtime_checkpoint"] = {"phase": "local"}
-    session.provider_state = provider()
     before = state(session)
     with monkeypatch.context() as patch:
         patch.setattr(module.json if fault == "serialize" else module.os,
@@ -160,26 +150,23 @@ def test_checkpoint_failure_does_not_publish_baselines(store, monkeypatch, fault
     assert not list(store.sessions_dir.glob(".*.tmp"))
 
 
-def test_checkpoint_success_publishes_only_checkpoint_and_provider_baselines(store):
+def test_checkpoint_success_publishes_only_checkpoint_baseline(store):
     session = seed(store)
     session.add_message("assistant", "pending")
     row = session.messages[-1]
     session._append_ids[(1, id(row))] = (row, "pending-id")
     session._replacement_pending = session._projection_edit_pending = True
     session.metadata["runtime_checkpoint"] = {"phase": ["local"]}
-    session.provider_state = provider()
     before = state(session)
     append_ids = session._append_ids.copy()
     main = store.get_session_path(session.key).read_bytes()
     store.save_runtime_checkpoint(session)
     expected = deepcopy(before)
     expected["_base_metadata"]["runtime_checkpoint"] = deepcopy(session.metadata["runtime_checkpoint"])
-    expected["_base_provider_state"] = deepcopy(session.provider_state)
     assert state(session) == expected
     assert session._append_ids == append_ids
     assert session._append_ids[(1, id(row))][0] is row
     assert session._base_metadata["runtime_checkpoint"] is not session.metadata["runtime_checkpoint"]
-    assert session._base_provider_state is not session.provider_state
     assert store.get_session_path(session.key).read_bytes() == main
 
 
@@ -190,7 +177,6 @@ def test_fresh_cached_upsert_preserves_intent_and_failed_creation_retry(tmp_path
     session = manager.get_or_create("test:fresh-intent")
     session.add_message("user", "unsaved")
     session.metadata["local"] = ["draft"]
-    session.provider_state = provider()
     session._replacement_pending = intent == "replacement"
     session._projection_edit_pending = intent == "projection"
     row = session.messages[0]
@@ -206,7 +192,6 @@ def test_fresh_cached_upsert_preserves_intent_and_failed_creation_retry(tmp_path
         assert manager.read_session_snapshot(session.key).messages == []
     assert manager.upsert_session_metadata(session.key, {"title": "accepted"}, create_if_absent=True)
     assert session.messages == before["messages"]
-    assert session.provider_state == before["provider_state"]
     assert session.metadata["local"] == ["draft"]
     assert session.metadata["title"] == "accepted"
     assert session._replacement_pending == before["_replacement_pending"]
@@ -307,17 +292,3 @@ def test_source_schema_refusal_never_writes_or_overlays_checkpoint(store, monkey
     assert overlay.call_count == (0 if checkpoint else 1)
     assert store.get_session_path(session.key).read_bytes() == before
     assert not store.get_runtime_checkpoint_path(session.key).exists()
-
-
-def test_provider_handle_stays_private_after_commit_and_checkpoint(tmp_path):
-    manager = SessionManager(tmp_path / "workspace", sessions_root=tmp_path / "private")
-    session = manager.get_or_create("test:privacy")
-    session.add_message("user", "public")
-    session.provider_state = provider()
-    manager.save(session)
-    session.metadata["runtime_checkpoint"] = {"phase": "awaiting_tools"}
-    manager.save_runtime_checkpoint(session)
-    assert "private-handle" not in repr(session)
-    assert "private-handle" not in str(manager.read_session_file(session.key))
-    assert "private-handle" not in str(manager.read_session_metadata(session.key))
-    assert "private-handle" not in str(manager.list_sessions())

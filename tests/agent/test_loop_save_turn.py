@@ -1,6 +1,4 @@
 import asyncio
-import json
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -35,13 +33,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     LLMUsage,
-    ProviderConversationState,
-    ProviderConversationTransportReceipt,
-)
-from kohaku.providers.conversation_state import (
-    ConversationRequestBinding,
-    ProviderConversationStateController,
-    ProviderStateSettlement,
 )
 from kohaku.providers.factory import ProviderSnapshot
 from kohaku.providers.request_budget import FinalizedRequestBudgetExceeded
@@ -63,8 +54,6 @@ from kohaku.session.manager import Session, SessionManager
 from kohaku.session.recovery import (
     PENDING_FOLLOWUP_ID_KEY,
     PENDING_FOLLOWUPS_KEY,
-    PROVIDER_STATE_CHECKPOINT_VERSION,
-    PROVIDER_STATE_CHECKPOINT_VERSION_KEY,
     RUNTIME_CHECKPOINT_KEY,
     restore_runtime_checkpoint,
 )
@@ -144,68 +133,6 @@ def _mk_loop() -> AgentLoop:
 
     loop.max_tool_result_chars = AgentDefaults().max_tool_result_chars
     return loop
-
-
-def _provider_state() -> ProviderConversationState:
-    return ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": []},
-    )
-
-
-def _provider_state_settlement() -> tuple[ProviderStateSettlement, ProviderConversationState]:
-    provider = MagicMock(spec=LLMProvider)
-    receipt = ProviderConversationTransportReceipt(
-        provider="fixture",
-        account="account-digest",
-        endpoint="https://example.test/v1",
-        protocol="fixture.responses",
-        model="test-model",
-    )
-    provider.supports_bound_conversation_state.return_value = True
-    provider.can_resume_conversation_state.return_value = True
-    provider.conversation_state_transport_receipt.return_value = receipt
-    messages = [{"role": "user", "content": "persisted request"}]
-    binding = ConversationRequestBinding(
-        session_namespace="cli:private-state",
-        authority_namespace="foreground",
-        execution_owner="main:cli:private-state",
-        session_generation=1,
-        projection_epoch=0,
-        runtime_prefix={"model": "test-model"},
-        policy_prefix={"workspace": "/workspace"},
-        tools=[],
-        tool_choice={"type": "auto"},
-        generation_settings={"max_tokens": 4096},
-    )
-    controller = ProviderConversationStateController(
-        provider=provider,
-        model="test-model",
-        messages=messages,
-    )
-    controller.prepare_request(messages, context_window_tokens=200_000, binding=binding)
-    settlement = controller.observe_response(
-        LLMResponse(
-            content="done",
-            provider_state=ProviderConversationState(
-                kind="openai_responses",
-                provider="openai:test",
-                model="test-model",
-                version=1,
-                payload={"items": [], "context_tokens": 42},
-                transport_receipt=receipt,
-                continuation_metadata_present=True,
-            ),
-        ),
-        messages,
-    )
-    assert settlement is not None
-    candidate = settlement.candidate_for_persistence()
-    assert candidate is not None
-    return settlement, candidate
 
 
 def _runtime_message(content, blocks: list[RuntimeContextBlock]) -> dict:
@@ -498,7 +425,6 @@ async def test_generate_webui_title_carries_runtime_hard_limits_to_provider_leaf
     assert generated is True
     assert len(provider.contexts) == 1
     context = provider.contexts[0]
-    assert context.conversation_state is None
     assert context.request_limits is not None
     assert context.request_limits.total_tokens == 8_192
     assert context.request_limits.completion_reserve_tokens == TITLE_GENERATION_MAX_TOKENS
@@ -985,7 +911,6 @@ def test_save_turn_stamps_latency_on_last_assistant() -> None:
 def test_restore_runtime_checkpoint_rehydrates_completed_and_pending_tools() -> None:
     session = Session(
         key="test:checkpoint",
-        provider_state=_provider_state(),
         metadata={
             RUNTIME_CHECKPOINT_KEY: {
                 "assistant_message": {
@@ -1031,18 +956,14 @@ def test_restore_runtime_checkpoint_rehydrates_completed_and_pending_tools() -> 
     assert session.messages[1]["tool_call_id"] == "call_done"
     assert session.messages[2]["tool_call_id"] == "call_pending"
     assert "interrupted before this tool finished" in session.messages[2]["content"].lower()
-    assert session.provider_state is None
 
 
-def test_restore_final_response_checkpoint_preserves_matching_provider_state() -> None:
-    state = _provider_state()
+def test_restore_final_response_checkpoint_commits_the_final_assistant_message() -> None:
     session = Session(
         key="test:final-checkpoint",
-        provider_state=state,
         metadata={
             RUNTIME_CHECKPOINT_KEY: {
                 "phase": "final_response",
-                PROVIDER_STATE_CHECKPOINT_VERSION_KEY: PROVIDER_STATE_CHECKPOINT_VERSION,
                 "assistant_message": {
                     "role": "assistant",
                     "content": "finished",
@@ -1057,49 +978,21 @@ def test_restore_final_response_checkpoint_preserves_matching_provider_state() -
 
     assert restored is True
     assert session.messages[-1]["content"] == "finished"
-    assert session.provider_state is state
     assert session.metadata.get(RUNTIME_CHECKPOINT_KEY) is None
 
 
-def test_restore_legacy_final_checkpoint_discards_unproven_provider_state() -> None:
-    session = Session(
-        key="test:legacy-final-checkpoint",
-        provider_state=_provider_state(),
-        metadata={
-            RUNTIME_CHECKPOINT_KEY: {
-                "phase": "final_response",
-                "assistant_message": {
-                    "role": "assistant",
-                    "content": "finished",
-                },
-                "completed_tool_results": [],
-                "pending_tool_calls": [],
-            }
-        },
-    )
-
-    restored = restore_runtime_checkpoint(session)
-
-    assert restored is True
-    assert session.messages[-1]["content"] == "finished"
-    assert session.provider_state is None
-
-
-def test_restore_completed_tools_checkpoint_preserves_matching_provider_state() -> None:
+def test_restore_completed_tools_checkpoint_commits_the_tool_result() -> None:
     tool_result = {
         "role": "tool",
         "tool_call_id": "call_done",
         "name": "read_file",
         "content": "compacted result",
     }
-    state = _provider_state().with_pending_messages([tool_result])
     session = Session(
         key="test:completed-tools-checkpoint",
-        provider_state=state,
         metadata={
             RUNTIME_CHECKPOINT_KEY: {
                 "phase": "tools_completed",
-                PROVIDER_STATE_CHECKPOINT_VERSION_KEY: PROVIDER_STATE_CHECKPOINT_VERSION,
                 "assistant_message": {
                     "role": "assistant",
                     "content": None,
@@ -1121,7 +1014,6 @@ def test_restore_completed_tools_checkpoint_preserves_matching_provider_state() 
 
     assert restored is True
     assert session.messages[-1]["content"] == "compacted result"
-    assert session.provider_state is state
 
 
 def test_restore_runtime_checkpoint_dedupes_overlapping_tail() -> None:
@@ -1198,44 +1090,11 @@ def test_restore_runtime_checkpoint_dedupes_overlapping_tail() -> None:
     assert session.messages[2]["tool_call_id"] == "call_pending"
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "substitute",
-    [
-        lambda candidate: replace(candidate, conversation_binding={"version": 2}),
-        lambda candidate: replace(candidate, transport_receipt=None),
-        lambda candidate: replace(
-            candidate,
-            conversation_binding=None,
-            transport_receipt=None,
-            continuation_metadata_present=False,
-        ),
-    ],
-    ids=["binding", "receipt", "continuation-metadata"],
-)
-async def test_persist_turn_discards_settlement_when_save_substitutes_private_state(_make_full_loop,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    substitute,
-) -> None:
-    monkeypatch.setattr("kohaku.migration_guard.require_runtime_ready", lambda: None)
-    loop = await _make_full_loop(tmp_path, keys=('cli:private-state',))
-    settlement, candidate = _provider_state_settlement()
-    session = loop.sessions.get_or_create("cli:private-state")
-    replacement = substitute(candidate)
-    assert replacement == candidate
-    assert replacement.to_private_record() != candidate.to_private_record()
-
-    def save_with_substituted_state(saved_session: Session, *, fsync: bool = False) -> None:
-        assert fsync is True
-        saved_session.provider_state = replacement
-
-    loop.sessions.save = MagicMock(side_effect=save_with_substituted_state)  # type: ignore[method-assign]
-    loop.sessions.invalidate = MagicMock(wraps=loop.sessions.invalidate)  # type: ignore[method-assign]
-    ctx = TurnContext(
-        msg=InboundMessage(channel="cli", sender_id="user", chat_id="private-state", content="request"),
+def _persist_ctx(loop: AgentLoop, session: Session, chat_id: str) -> TurnContext:
+    return TurnContext(
+        msg=InboundMessage(channel="cli", sender_id="user", chat_id=chat_id, content="request"),
         session_key=session.key,
-        turn_id="run-private-state",
+        turn_id=f"run-{chat_id}",
         runtime=None,
         kind=TurnKind.USER,
         delivery=MagicMock(),
@@ -1246,43 +1105,56 @@ async def test_persist_turn_discards_settlement_when_save_substitutes_private_st
             {"role": "user", "content": "persisted request"},
             {"role": "assistant", "content": "done"},
         ],
-        provider_state_settlement=settlement,
     )
 
-    await loop._persist_turn(ctx)
 
-    assert settlement.candidate_for_persistence() is None
-    assert ctx.provider_state_settlement is None
-    assert ctx.provider_state is None
-    assert session.provider_state is None
+@pytest.mark.asyncio
+async def test_persist_turn_saves_once_and_clears_pending_state(_make_full_loop,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("kohaku.migration_guard.require_runtime_ready", lambda: None)
+    loop = await _make_full_loop(tmp_path, keys=('cli:persist-ok',))
+    session = loop.sessions.get_or_create("cli:persist-ok")
+    session.metadata[AgentLoop._PENDING_USER_TURN_KEY] = True
+    session.metadata[AgentLoop._RUNTIME_CHECKPOINT_KEY] = {"phase": "final_response"}
+    loop.sessions.save = MagicMock(wraps=loop.sessions.save)  # type: ignore[method-assign]
+    loop.sessions.invalidate = MagicMock(wraps=loop.sessions.invalidate)  # type: ignore[method-assign]
+
+    await loop._persist_turn(_persist_ctx(loop, session, "persist-ok"))
+
+    loop.sessions.save.assert_called_once_with(session)
+    loop.sessions.invalidate.assert_not_called()
+    assert AgentLoop._PENDING_USER_TURN_KEY not in session.metadata
+    assert AgentLoop._RUNTIME_CHECKPOINT_KEY not in session.metadata
+    assert session.messages[-1]["content"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_persist_turn_invalidates_the_session_when_save_fails(_make_full_loop,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("kohaku.migration_guard.require_runtime_ready", lambda: None)
+    loop = await _make_full_loop(tmp_path, keys=('cli:persist-fail',))
+    session = loop.sessions.get_or_create("cli:persist-fail")
+    loop.sessions.save = MagicMock(side_effect=OSError("disk full"))  # type: ignore[method-assign]
+    loop.sessions.invalidate = MagicMock(wraps=loop.sessions.invalidate)  # type: ignore[method-assign]
+
+    with pytest.raises(OSError, match="disk full"):
+        await loop._persist_turn(_persist_ctx(loop, session, "persist-fail"))
+
     loop.sessions.invalidate.assert_called_once_with(session.key)
 
 
 @pytest.mark.asyncio
-async def test_runtime_checkpoint_keeps_provider_state_out_of_public_metadata(_make_full_loop,
+async def test_runtime_checkpoint_carries_no_provider_state(_make_full_loop,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("kohaku.migration_guard.require_runtime_ready", lambda: None)
     loop = await _make_full_loop(tmp_path, keys=('cli:private-checkpoint',))
-    state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={
-            "items": [
-                {
-                    "type": "reasoning",
-                    "encrypted_content": "private-checkpoint-blob",
-                }
-            ]
-        },
-    )
-    loop.provider.can_resume_conversation_state.return_value = True
-    loop.provider.chat_with_retry = AsyncMock(
-        return_value=LLMResponse(content="done", provider_state=state)
-    )
+    loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done"))
     session = loop.sessions.get_or_create("cli:private-checkpoint")
 
     await loop._run_agent_loop(
@@ -1312,19 +1184,9 @@ async def test_runtime_checkpoint_keeps_provider_state_out_of_public_metadata(_m
         ),
     )
 
-    # Runtime checkpoints retain only an already committed state.  This
-    # response candidate is provisional until _persist_turn's fsync save.
-    assert session.provider_state is None
     checkpoint = session.metadata[AgentLoop._RUNTIME_CHECKPOINT_KEY]
     assert "provider_state" not in checkpoint
-    assert AgentLoop._PROVIDER_STATE_CHECKPOINT_VERSION_KEY not in checkpoint
-    assert "private-checkpoint-blob" not in json.dumps(session.metadata)
-
-    public_payload = loop.sessions.read_session_file(session.key)
-    assert public_payload is not None
-    assert "private-checkpoint-blob" not in json.dumps(public_payload)
-    raw = loop.sessions._get_session_path(session.key).read_text(encoding="utf-8")
-    assert "private-checkpoint-blob" not in raw
+    assert "provider_state_checkpoint_version" not in checkpoint
 
 
 @pytest.mark.asyncio
@@ -1345,14 +1207,12 @@ async def test_process_message_persists_user_message_before_turn_completes(_make
 
 
 @pytest.mark.asyncio
-async def test_subagent_followup_stages_provider_state_before_turn_runs(_make_full_loop,
+async def test_subagent_followup_is_durable_before_turn_runs(_make_full_loop,
     tmp_path: Path,
 ) -> None:
     loop = await _make_full_loop(tmp_path, keys=('cli:subagent-crash',))
     loop._run_agent_loop = AsyncMock(side_effect=RuntimeError("boom"))  # type: ignore[method-assign]
-    loop.provider.can_resume_conversation_state.return_value = True
     session = loop.sessions.get_or_create("cli:subagent-crash")
-    session.provider_state = _provider_state()
     loop.sessions.save(session)
 
     msg = InboundMessage(
@@ -1368,22 +1228,17 @@ async def test_subagent_followup_stages_provider_state_before_turn_runs(_make_fu
     loop.sessions.invalidate("cli:subagent-crash")
     persisted = loop.sessions.get_or_create("cli:subagent-crash")
     assert persisted.messages[-1]["content"] == "subagent result"
-    assert persisted.provider_state is not None
-    assert persisted.provider_state.pending_messages[-1]["role"] == "user"
-    assert persisted.provider_state.pending_messages[-1]["content"] == "subagent result"
 
 
 @pytest.mark.asyncio
-async def test_subagent_followup_state_is_durable_before_prompt_assembly(_make_full_loop,
+async def test_subagent_followup_is_durable_before_prompt_assembly(_make_full_loop,
     tmp_path: Path,
 ) -> None:
     loop = await _make_full_loop(tmp_path, keys=('cli:subagent-prompt-crash',))
-    loop.provider.can_resume_conversation_state.return_value = True
     loop.context.compile_system_prompt = MagicMock(  # type: ignore[method-assign]
         side_effect=RuntimeError("prompt boom"),
     )
     session = loop.sessions.get_or_create("cli:subagent-prompt-crash")
-    session.provider_state = _provider_state()
     loop.sessions.save(session)
 
     msg = InboundMessage(
@@ -1399,24 +1254,18 @@ async def test_subagent_followup_state_is_durable_before_prompt_assembly(_make_f
     loop.sessions.invalidate("cli:subagent-prompt-crash")
     persisted = loop.sessions.get_or_create("cli:subagent-prompt-crash")
     assert persisted.messages[-1]["content"] == "subagent result"
-    assert persisted.provider_state is not None
-    assert persisted.provider_state.pending_messages[-1]["content"] == (
-        "subagent result"
-    )
 
 
 @pytest.mark.asyncio
-async def test_subagent_redelivery_does_not_duplicate_staged_provider_input(_make_full_loop,
+async def test_subagent_redelivery_does_not_duplicate_the_persisted_followup(_make_full_loop,
     tmp_path: Path,
 ) -> None:
     loop = await _make_full_loop(tmp_path, keys=('cli:subagent-redelivery',))
-    loop.provider.can_resume_conversation_state.return_value = True
     compile_system_prompt = loop.context.compile_system_prompt
     loop.context.compile_system_prompt = MagicMock(  # type: ignore[method-assign]
         side_effect=RuntimeError("prompt boom"),
     )
     session = loop.sessions.get_or_create("cli:subagent-redelivery")
-    session.provider_state = _provider_state()
     loop.sessions.save(session)
     msg = InboundMessage(
         channel="system",
@@ -1431,11 +1280,9 @@ async def test_subagent_redelivery_does_not_duplicate_staged_provider_input(_mak
 
     loop.sessions.invalidate("cli:subagent-redelivery")
     persisted = loop.sessions.get_or_create("cli:subagent-redelivery")
-    assert persisted.provider_state is not None
-    assert [
-        message.get("content")
-        for message in persisted.provider_state.pending_messages
-    ].count("subagent result") == 1
+    assert [message.get("content") for message in persisted.messages].count(
+        "subagent result"
+    ) == 1
     loop.context.compile_system_prompt = compile_system_prompt  # type: ignore[method-assign]
     loop._run_agent_loop = AsyncMock(  # type: ignore[method-assign]
         side_effect=RuntimeError("provider boom"),
@@ -1443,45 +1290,11 @@ async def test_subagent_redelivery_does_not_duplicate_staged_provider_input(_mak
     with pytest.raises(RuntimeError, match="provider boom"):
         await _execute_inbound(loop, msg)
 
-    provider_state = loop._run_agent_loop.await_args.kwargs["provider_state"]
-    assert provider_state is not None
-    pending_results = [
-        message
-        for message in provider_state.pending_messages
-        if message.get("content") == "subagent result"
-    ]
-    assert len(pending_results) == 1
-    assert LLMProvider._sanitize_empty_content(pending_results) == [
-        {"role": "user", "content": "subagent result"},
-    ]
-
-
-@pytest.mark.asyncio
-async def test_subagent_followup_clears_state_before_compatibility_failure(_make_full_loop,
-    tmp_path: Path,
-) -> None:
-    loop = await _make_full_loop(tmp_path, keys=('cli:subagent-compat-crash',))
-    loop.provider.can_resume_conversation_state.side_effect = RuntimeError(
-        "compatibility boom"
-    )
-    session = loop.sessions.get_or_create("cli:subagent-compat-crash")
-    session.provider_state = _provider_state()
-    loop.sessions.save(session)
-
-    msg = InboundMessage(
-        channel="system",
-        sender_id="subagent",
-        chat_id="cli:subagent-compat-crash",
-        content="subagent result",
-        metadata={"subagent_task_id": "sub-1"},
-    )
-    with pytest.raises(RuntimeError, match="compatibility boom"):
-        await _execute_inbound(loop, msg)
-
-    loop.sessions.invalidate("cli:subagent-compat-crash")
-    persisted = loop.sessions.get_or_create("cli:subagent-compat-crash")
-    assert persisted.messages[-1]["content"] == "subagent result"
-    assert persisted.provider_state is None
+    loop.sessions.invalidate("cli:subagent-redelivery")
+    redelivered = loop.sessions.get_or_create("cli:subagent-redelivery")
+    assert [message.get("content") for message in redelivered.messages].count(
+        "subagent result"
+    ) == 1
 
 
 @pytest.mark.asyncio
@@ -2092,9 +1905,6 @@ async def test_next_turn_after_crash_closes_pending_user_turn_before_new_input(_
     session = loop.sessions.get_or_create("feishu:c3")
     session.add_message("user", "old question")
     session.metadata[AgentLoop._PENDING_USER_TURN_KEY] = True
-    session.provider_state = _provider_state().with_pending_messages([
-        {"role": "user", "content": "old question"},
-    ])
     loop.sessions.save(session)
 
     loop._run_agent_loop = AsyncMock(return_value=_agent_run_result(
@@ -2126,7 +1936,6 @@ async def test_next_turn_after_crash_closes_pending_user_turn_before_new_input(_
         {"role": "assistant", "content": "new answer"},
     ]
     assert AgentLoop._PENDING_USER_TURN_KEY not in session.metadata
-    assert session.provider_state is None
 
 
 @pytest.mark.asyncio

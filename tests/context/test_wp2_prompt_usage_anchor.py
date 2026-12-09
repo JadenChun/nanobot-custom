@@ -20,9 +20,7 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
 )
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.openai_codex_provider import OpenAICodexProvider
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.registry import find_by_name
@@ -76,12 +74,6 @@ def test_universal_prompt_usage_anchor_capture_delta_and_invalidation(
     )
     state = ModelRequestState(
         config,
-        ProviderConversationStateController(
-            provider=provider,
-            model=model,
-            messages=initial_messages,
-            session_id="test:universal-anchor",
-        ),
         source=ledger,
         messages=list(initial_messages),
         tool_definitions=list(tools),
@@ -205,12 +197,6 @@ async def test_governor_prepare_request_clears_stale_epoch_prompt_anchor() -> No
     ledger.replace_projection(transcript)
     state = ModelRequestState(
         config,
-        ProviderConversationStateController(
-            provider=provider,
-            model="gpt-5.6-sol",
-            messages=transcript.messages(),
-            session_id="test:epoch-clear",
-        ),
         source=ledger,
         prompt_usage_anchor=anchor,
     )
@@ -357,7 +343,7 @@ def test_stale_anchor_prefix_falls_back_to_the_local_estimate() -> None:
     assert _estimate(messages, _prefix_anchor(), lambda *_a: (555, "local")) == (555, "local")
 
 
-def _legacy_direct_openai() -> OpenAICompatProvider:
+def _direct_openai() -> OpenAICompatProvider:
     spec = find_by_name("openai")
     assert spec is not None
     return OpenAICompatProvider(
@@ -368,9 +354,8 @@ def _legacy_direct_openai() -> OpenAICompatProvider:
     )
 
 
-def test_legacy_direct_openai_estimates_from_the_anchor_not_bound_context_tokens() -> None:
-    provider = _legacy_direct_openai()
-    assert provider.supports_bound_conversation_state()
+def test_direct_openai_responses_estimates_from_the_anchor() -> None:
+    provider = _direct_openai()
     model = "gpt-6.1"
     messages = [dict(m) for m in _ANCHOR_PREFIX]
     config = ContextGovernanceConfig(
@@ -386,24 +371,13 @@ def test_legacy_direct_openai_estimates_from_the_anchor_not_bound_context_tokens
     )
     state = ModelRequestState(
         config,
-        ProviderConversationStateController(
-            provider=provider, model=model, messages=messages, session_id="test:legacy-openai",
-        ),
         messages=list(messages),
         tool_definitions=list(_ANCHOR_TOOLS),
     )
-    # A bound-state response carries its own server context figure; it must be ignored.
     response = LLMResponse(
         content="Calling",
         finish_reason="stop",
         usage=LLMUsage.reported(input_tokens=40_000, output_tokens=500),
-        provider_state=ProviderConversationState(
-            kind="openai_responses",
-            provider="openai",
-            model=model,
-            version=1,
-            payload={"items": [], "context_tokens": 9_999_999},
-        ),
     )
     spec = type("Spec", (), {"runtime": LLMRuntime(provider, model, config.generation, 500_000)})()
     recorded = RecordedResponse(response=response, source_event_id=None, local_usage_anchor_eligible=True)
@@ -421,7 +395,7 @@ def test_legacy_direct_openai_estimates_from_the_anchor_not_bound_context_tokens
         tool_definitions=list(_ANCHOR_TOOLS),
         provider_context=ProviderCallContext(prompt_usage_anchor=anchor),
     )
-    assert pressure is None  # 40_500 + delta is far below the window, not 9_999_999
+    assert pressure is None  # 40_500 + delta is far below the window
 
     estimated, source = TokenMeter.estimate_anchored_tokens(
         provider, model, [*messages, assistant, tool], _ANCHOR_TOOLS, anchor=anchor,

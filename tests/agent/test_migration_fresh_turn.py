@@ -16,7 +16,6 @@ def stage():
     session = Session(key='cron:job')
     session.add_message('user', 'prior secret')
     session.add_message('assistant', 'prior answer')
-    session.provider_state = object()
     request = TurnRequest(content='/new', history_mode=HistoryMode.FRESH, source=TurnSource.CRON)
     ctx = StageContext(msg=InboundMessage(channel='telegram', chat_id='42', sender_id='cron', content='/new'),
                        session_key=session.key, turn_id='run', kind=TurnKind.USER,
@@ -50,7 +49,6 @@ async def test_fresh_build_excludes_prior_state_but_appends_detail_history():
     assert ctx.history == [] and ctx.transcript_input.history == []
     assert ctx.transcript_input.session_summary is None
     assert ctx.transcript_input.current_message == '/new'
-    assert ctx.provider_state is None and session.provider_state is None
     assert [m['content'] for m in session.messages] == ['prior secret', 'prior answer', '/new']
     # The save boundary uses the fresh projected input, not retained detail length.
     from kohaku.session.turn_continuation import prepare_save_boundary

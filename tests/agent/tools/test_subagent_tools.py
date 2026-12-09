@@ -35,8 +35,6 @@ async def _make_loop(tmp_path, admitted_async, *, keys=(), max_iterations=None):
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.generation = GenerationSettings()
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
 
     def build(inputs):
         return AgentLoop(
@@ -607,7 +605,6 @@ async def test_drain_pending_no_block_when_no_subagents(tmp_path, admitted_async
             usage=None,
             had_injections=False,
             tools_used=[],
-            provider_state=None,
         )
 
     loop.runner.run = AsyncMock(side_effect=fake_runner_run)
@@ -651,7 +648,6 @@ async def test_terminal_drain_timeout(tmp_path, admitted_async):
             usage=None,
             had_injections=False,
             tools_used=[],
-            provider_state=None,
         )
 
     loop.runner.run = AsyncMock(side_effect=fake_runner_run)
@@ -727,7 +723,6 @@ async def test_terminal_drain_reuses_one_timeout_budget(tmp_path, admitted_async
             usage=None,
             had_injections=False,
             tools_used=[],
-            provider_state=None,
         )
 
     loop.runner.run = AsyncMock(side_effect=fake_runner_run)

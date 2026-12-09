@@ -117,30 +117,36 @@ async def test_generation_assignment_reaches_all_cached_leaves():
     assert first.generation.max_tokens == second.generation.max_tokens == 71
 
 
-async def test_fallback_owned_state_resumes_only_its_candidate():
-    from kohaku.providers.base import ProviderCallContext, ProviderConversationState
+async def test_fallback_owned_compaction_reaches_only_its_candidate():
+    from kohaku.providers.base import ProviderCallContext
+    from kohaku.providers.native_compaction import NativeCompaction
 
-    class StatefulLeaf(Leaf):
+    item = {'type': 'compaction', 'encrypted_content': 'opaque'}
+
+    class CompactingLeaf(Leaf):
         def supports_native_compaction(self, model=None):
             return True
 
-        def can_resume_conversation_state(self, state, model=None):
-            return state.model == model
+        def accepts_native_compaction(self, compaction, model=None):
+            return compaction.matches(provider='fixture', model=model or self.get_default_model())
 
-    state = ProviderConversationState(kind='fixture', provider='fixture', model='fallback-1', version=1,
-                                      payload={'opaque': 'handle'})
-    first = StatefulLeaf([quota(), LLMResponse(content='primary')])
-    second = StatefulLeaf([LLMResponse(content='ok', provider_state=state), quota()])
+    compaction = NativeCompaction(provider='fixture', model='fallback-1', items=(item,))
+    first = CompactingLeaf([quota(), LLMResponse(content='primary')])
+    second = CompactingLeaf([LLMResponse(content='ok', native_compaction=compaction), quota()])
     provider = wrapper(first, second)
     result = await provider.chat_with_retry(messages=[])
-    assert provider.can_resume_conversation_state(result.provider_state, 'primary')
-    context = ProviderCallContext(conversation_state=result.provider_state, session_id='session')
+    owned = result.native_compaction
+    assert owned is not None and owned.owner is not None
+    assert provider.accepts_native_compaction(owned, 'fallback-1')
+    context = ProviderCallContext(native_compaction=owned, session_id='session')
     await provider.chat_with_retry(messages=[], provider_context=context)
     own = second.calls[-1]['provider_context']
     foreign = first.calls[-1]['provider_context']
-    assert own.conversation_state.payload == {'opaque': 'handle'}
+    assert own.native_compaction.owner is None and own.native_compaction.items == (item,)
     assert own.context_window_tokens == 1000
-    assert foreign.conversation_state is None
+    # A non-owning candidate gets an empty marker, so it rejects rather than
+    # sending the request without the history the item stands in for.
+    assert foreign.native_compaction.items == ()
     assert own.session_id == foreign.session_id == 'session'
     assert own.events is foreign.events is context.events
 

@@ -21,7 +21,6 @@ from kohaku.agent.context_governance import (
 )
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.providers.base import GenerationSettings, LLMProvider, LLMResponse, ProviderCallContext
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.request_budget import ProviderRequestLimits
 from kohaku.session.execution_owner import acquire_execution
@@ -99,8 +98,6 @@ def source_state(writer, provider, *, window=12000, eligible_count=None):
     return ModelRequestState(
         ContextGovernanceConfig(provider, "test-model", ToolRegistry(), None, "test:compact", 16000,
                                 context_window_tokens=window, max_tokens=256, preserve_source=True),
-        ProviderConversationStateController(provider=provider, model="test-model", messages=raw,
-                                            session_id="test:compact"),
         source=ledger,
         source_compaction=SourceCompactionState(writer, summary_runtime(provider, window=window), raw, None),
     )
@@ -165,7 +162,6 @@ async def fitting_prefix(root, rows, boundary):
         assert any(message.get("content") == rows[next(i for i in range(len(rows) - 1, -1, -1)
                    if rows[i]["role"] == "user")]["content"] for message in messages)
         assert provider.kwargs[0]["tools"] is None
-        assert provider.contexts[0].conversation_state is None
         assert count(provider.prompts[0], None, "test-model")[0] + 2048 + 1024 == state.source_compaction.runtime.context_window_tokens
         larger = Consolidator.source_summary_messages(
             [node.message for node in source_nodes(before.events[:boundary + 1])], None,

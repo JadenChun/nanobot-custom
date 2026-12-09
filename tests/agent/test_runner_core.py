@@ -17,11 +17,8 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
-    ProviderConversationTransportReceipt,
     ToolCallRequest,
 )
-from kohaku.providers.conversation_state import ConversationRequestBinding
 from tests.agent.runner_helpers import make_run_spec
 
 _MAX_TOOL_RESULT_CHARS = AgentDefaults().max_tool_result_chars
@@ -278,11 +275,10 @@ async def test_runner_preserves_reasoning_fields_and_tool_results():
 
 
 @pytest.mark.asyncio
-async def test_direct_runner_replays_tools_without_publishing_provider_state():
+async def test_runner_replays_tool_calls_and_results_in_the_transcript():
     from kohaku.agent.runner import AgentRunner
 
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
     provider.supports_native_compaction.return_value = False
     captured_second_kwargs: dict = {}
     checkpoints: list[dict] = []
@@ -291,20 +287,6 @@ async def test_direct_runner_replays_tools_without_publishing_provider_state():
     async def checkpoint(payload: dict) -> None:
         checkpoints.append(payload)
 
-    first_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-    )
-    second_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "message", "role": "assistant"}]},
-    )
 
     async def chat_with_retry(**kwargs):
         nonlocal calls
@@ -312,7 +294,6 @@ async def test_direct_runner_replays_tools_without_publishing_provider_state():
         if calls == 1:
             provider_context = kwargs["provider_context"]
             assert isinstance(provider_context, ProviderCallContext)
-            assert provider_context.conversation_state is None
             return LLMResponse(
                 content=None,
                 tool_calls=[
@@ -322,10 +303,9 @@ async def test_direct_runner_replays_tools_without_publishing_provider_state():
                         arguments={"path": "."},
                     ),
                 ],
-                provider_state=first_state,
             )
         captured_second_kwargs.update(kwargs)
-        return LLMResponse(content="done", provider_state=second_state)
+        return LLMResponse(content="done")
 
     provider.chat_with_retry = chat_with_retry
     tools = MagicMock()
@@ -347,7 +327,6 @@ async def test_direct_runner_replays_tools_without_publishing_provider_state():
 
     provider_context = captured_second_kwargs["provider_context"]
     assert isinstance(provider_context, ProviderCallContext)
-    assert provider_context.conversation_state is None
     assert any(
         message.get("role") == "assistant" and message.get("tool_calls")
         for message in captured_second_kwargs["messages"]
@@ -356,81 +335,18 @@ async def test_direct_runner_replays_tools_without_publishing_provider_state():
         message.get("role") == "tool" and message.get("content") == "tool result"
         for message in captured_second_kwargs["messages"]
     )
-    # A direct runner has no durable session boundary.  It must not publish a
-    # candidate state or a settlement without a complete admitted binding.
-    assert result.provider_state is None
-    assert result.provider_state_settlement is None
-    assert checkpoints[0]["phase"] == "awaiting_tools"
-    assert "provider_state" not in checkpoints[0]
-    assert checkpoints[1]["phase"] == "tools_completed"
-    assert checkpoints[1]["provider_state"] is None
+    assert result.final_content == "done"
+    assert [checkpoint["phase"] for checkpoint in checkpoints] == [
+        "awaiting_tools", "tools_completed", "final_response",
+    ]
+    # Checkpoints carry the portable transcript only, never provider-owned state.
+    assert all("provider_state" not in checkpoint for checkpoint in checkpoints)
     assert checkpoints[1]["completed_tool_results"] == [{
         "role": "tool",
         "tool_call_id": "call_1|fc_1",
         "name": "list_dir",
         "content": "tool result",
     }]
-    assert checkpoints[2]["phase"] == "final_response"
-    assert checkpoints[2]["provider_state"] is None
-
-
-@pytest.mark.asyncio
-async def test_direct_runner_returns_an_unsettled_bound_response_handle():
-    from kohaku.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    receipt = ProviderConversationTransportReceipt(
-        provider="fixture",
-        account="account",
-        endpoint="https://example.test/v1",
-        protocol="fixture.responses",
-        model="gpt-5.6",
-    )
-    provider.can_resume_conversation_state.return_value = True
-    provider.supports_bound_conversation_state.return_value = True
-    provider.conversation_state_transport_receipt.return_value = receipt
-    provider.supports_native_compaction.return_value = False
-    candidate = ProviderConversationState(
-        kind="fixture",
-        provider="fixture",
-        model="gpt-5.6",
-        version=1,
-        payload={"context_tokens": 12},
-        transport_receipt=receipt,
-        continuation_metadata_present=True,
-    )
-    provider.chat_with_retry = AsyncMock(
-        return_value=LLMResponse(content="done", provider_state=candidate)
-    )
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    binding = ConversationRequestBinding(
-        session_namespace="test:session",
-        authority_namespace="test:authority",
-        execution_owner="test:owner",
-        session_generation=1,
-        projection_epoch=0,
-        runtime_prefix={"runtime": "test"},
-        policy_prefix={"policy": "test"},
-        tools=[],
-        tool_choice={"type": "auto"},
-        generation_settings={"model": "gpt-5.6", "max_tokens": 4096},
-    )
-
-    result = await AgentRunner().run(make_run_spec(
-        provider,
-        initial_messages=[{"role": "user", "content": "hello"}],
-        tools=tools,
-        model="gpt-5.6",
-        max_iterations=1,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        conversation_binding=binding,
-    ))
-
-    assert result.provider_state is None
-    settlement = result.provider_state_settlement
-    assert settlement is not None
-    assert settlement.candidate_for_persistence() is not None
 
 
 @pytest.mark.asyncio
@@ -438,16 +354,8 @@ async def test_runner_preserves_tool_result_before_rejecting_unfit_followup():
     from kohaku.agent.runner import AgentRunner
 
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
     calls = 0
     checkpoints: list[dict] = []
-    state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-    )
 
     async def chat_with_retry(**kwargs):
         nonlocal calls
@@ -462,7 +370,6 @@ async def test_runner_preserves_tool_result_before_rejecting_unfit_followup():
                         arguments={"path": "large.txt"},
                     ),
                 ],
-                provider_state=state,
             )
         return LLMResponse(content="done")
 
@@ -496,7 +403,7 @@ async def test_runner_preserves_tool_result_before_rejecting_unfit_followup():
         for checkpoint in checkpoints
         if checkpoint["phase"] == "tools_completed"
     )
-    assert completed_checkpoint["provider_state"] is None
+    assert "provider_state" not in completed_checkpoint
     assert completed_checkpoint["completed_tool_results"] == [{
         "role": "tool",
         "tool_call_id": "call_1",
@@ -506,29 +413,14 @@ async def test_runner_preserves_tool_result_before_rejecting_unfit_followup():
 
 
 @pytest.mark.asyncio
-async def test_injected_final_response_checkpoint_excludes_provisional_provider_state():
+async def test_injected_final_response_is_checkpointed_before_the_follow_up():
     from kohaku.agent.runner import AgentRunner
 
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
     provider.supports_native_compaction.return_value = False
-    first_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "message", "content": "first answer"}]},
-    )
-    second_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "message", "content": "second answer"}]},
-    )
     provider.chat_with_retry = AsyncMock(side_effect=[
-        LLMResponse(content="first answer", provider_state=first_state),
-        LLMResponse(content="second answer", provider_state=second_state),
+        LLMResponse(content="first answer"),
+        LLMResponse(content="second answer"),
     ])
     tools = MagicMock()
     tools.get_definitions.return_value = []
@@ -553,83 +445,8 @@ async def test_injected_final_response_checkpoint_excludes_provisional_provider_
     ))
 
     assert checkpoints[0]["phase"] == "final_response"
-    assert checkpoints[0]["provider_state"] is None
-
-
-@pytest.mark.asyncio
-async def test_direct_runner_does_not_publish_prior_provider_state_on_model_error():
-    from kohaku.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
-        content="temporary upstream failure",
-        finish_reason="error",
-        error_kind="timeout",
-    ))
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-    )
-    unsaved_input = {"role": "user", "content": "ephemeral follow-up"}
-
-    result = await AgentRunner().run(make_run_spec(
-        provider,
-        initial_messages=[
-            {"role": "system", "content": "system"},
-            unsaved_input,
-        ],
-        tools=tools,
-        model="gpt-5.6",
-        max_iterations=1,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        provider_state=state.with_pending_messages([unsaved_input]),
-    ))
-
-    assert result.stop_reason == "error"
-    assert result.provider_state is None
-    assert result.provider_state_settlement is None
-
-
-@pytest.mark.asyncio
-async def test_runner_discards_provider_state_on_non_retryable_model_error():
-    from kohaku.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
-        content="context length exceeded",
-        finish_reason="error",
-        error_status_code=400,
-        error_should_retry=False,
-    ))
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-    )
-
-    result = await AgentRunner().run(make_run_spec(
-        provider,
-        initial_messages=[{"role": "user", "content": "continue"}],
-        tools=tools,
-        model="gpt-5.6",
-        max_iterations=1,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        provider_state=state,
-    ))
-
-    assert result.stop_reason == "error"
-    assert result.provider_state is None
+    assert checkpoints[0]["assistant_message"]["content"] == "first answer"
+    assert all("provider_state" not in checkpoint for checkpoint in checkpoints)
 
 
 @pytest.mark.asyncio
@@ -1078,25 +895,10 @@ async def test_runner_uses_specific_message_after_empty_finalization_retry():
 
 
 @pytest.mark.asyncio
-async def test_empty_finalization_retry_discards_candidate_provider_state():
+async def test_empty_finalization_retry_ignores_tool_calls_in_the_finalized_response():
     from kohaku.agent.runner import AgentRunner
 
-    candidate = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={
-            "items": [{
-                "type": "function_call",
-                "call_id": "call_1",
-                "name": "exec",
-                "arguments": "{}",
-            }],
-        },
-    )
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
     provider.chat_with_retry = AsyncMock(side_effect=[
         LLMResponse(content=None, tool_calls=[], usage=None),
         LLMResponse(content=None, tool_calls=[], usage=None),
@@ -1104,7 +906,6 @@ async def test_empty_finalization_retry_discards_candidate_provider_state():
             content="finalized without tools",
             tool_calls=[ToolCallRequest(id="call_1", name="exec", arguments={})],
             finish_reason="stop",
-            provider_state=candidate,
             usage=None,
         ),
     ])
@@ -1124,7 +925,6 @@ async def test_empty_finalization_retry_discards_candidate_provider_state():
 
     tools.execute.assert_not_awaited()
     assert result.final_content == "finalized without tools"
-    assert result.provider_state is None
 
 
 @pytest.mark.asyncio

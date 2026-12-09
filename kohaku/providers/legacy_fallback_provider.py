@@ -4,7 +4,6 @@ from __future__ import annotations
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from copy import deepcopy
 from dataclasses import replace
 from typing import Any, Generic, Protocol, TypedDict, TypeVar, Unpack
 
@@ -15,15 +14,12 @@ from kohaku.providers.base import (
     LLMResponse,
     PreparedRequestBudgetPreview,
     ProviderCallContext,
-    ProviderConversationState,
     RetryEventCallback,
     RetryStatusCallback,
 )
 from kohaku.providers.error_classification import classify_provider_error
 from kohaku.providers.fallback_provider import FallbackModelObserver, FallbackProvider
 from kohaku.providers.native_compaction import NativeCompaction
-
-_OWNER = '_nanobot_legacy_candidate'
 
 
 class _FallbackPreset(Protocol):
@@ -80,21 +76,6 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
 
     def _model(self, slot: int, override: str | None = None) -> str:
         return (override or self._primary.get_default_model()) if slot == 0 else self._fallback_presets[slot - 1].model
-
-    def _state(
-        self, slot: int, state: ProviderConversationState | None, model: str,
-    ) -> ProviderConversationState | None:
-        if state is None or state.payload.get(_OWNER) != self._owners[slot]:
-            return None
-        clean = replace(state, payload=deepcopy({k: v for k, v in state.payload.items() if k != _OWNER}),
-                        pending_messages=deepcopy(state.pending_messages))
-        return clean if self._candidates[slot].can_resume_conversation_state(clean, model) else None
-
-    def can_resume_conversation_state(
-        self, state: ProviderConversationState, model: str | None = None,
-    ) -> bool:
-        return any(self._state(slot, state, self._model(slot, model)) is not None
-                   for slot in range(len(self._candidates)))
 
     def supports_native_compaction(self, model: str | None = None) -> bool:
         return any(candidate.supports_native_compaction(self._model(slot, model))
@@ -172,7 +153,7 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
                     else replace(native_compaction, items=())
                 )
             local['provider_context'] = replace(
-                context, conversation_state=self._state(slot, context.conversation_state, local['model']),
+                context,
                 native_compaction=native_compaction,
                 request_limits=request_limits,
                 context_window_tokens=capacity if self._candidates[slot].supports_native_compaction(local['model']) else None,
@@ -181,17 +162,6 @@ class LegacyFallbackProvider(FallbackProvider, Generic[_Preset]):
 
     def _tag(self, slot: int, response: LLMResponse) -> LLMResponse:
         states: dict[str, Any] = {}
-        for field in ('provider_state',):
-            state: ProviderConversationState | None = getattr(response, field)
-            if state is not None:
-                states[field] = replace(
-                    state,
-                    payload={**deepcopy(state.payload), _OWNER: self._owners[slot]},
-                    pending_messages=deepcopy(state.pending_messages),
-                    conversation_binding=None,
-                    transport_receipt=None,
-                    continuation_metadata_present=False,
-                )
         if response.native_compaction is not None:
             states['native_compaction'] = response.native_compaction.with_owner(
                 self._owners[slot]

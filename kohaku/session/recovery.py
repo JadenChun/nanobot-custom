@@ -44,8 +44,6 @@ RECOVERY_METADATA_KEY = "webui_recovery"
 RECOVERY_INBOUND_METADATA_KEY = "_webui_recovery_id"
 PENDING_FOLLOWUPS_KEY = "pending_user_followups"
 PENDING_FOLLOWUP_ID_KEY = "_recovery_followup_id"
-PROVIDER_STATE_CHECKPOINT_VERSION_KEY = "provider_state_checkpoint_version"
-PROVIDER_STATE_CHECKPOINT_VERSION = "v1"
 
 _RECOVERY_STATUSES = frozenset({"resuming", "awaiting_user", "recovered", "failed"})
 _UNCERTAIN_TOOL_PHASES = frozenset({"awaiting_tools"})
@@ -285,8 +283,7 @@ def restore_runtime_checkpoint(session: Session) -> bool:
     """Materialize the durable checkpoint exactly once and clear it.
 
     Pending tool calls become explicit interrupted tool results.  They are
-    never executed here.  Provider-native state is retained only for the two
-    checkpoint shapes known to be synchronized with persisted history.
+    never executed here.
     """
     checkpoint = cast(object, session.metadata.get(RUNTIME_CHECKPOINT_KEY))
     if not isinstance(checkpoint, dict):
@@ -351,28 +348,6 @@ def restore_runtime_checkpoint(session: Session) -> bool:
             break
     session.messages.extend(restored[overlap:])
 
-    assistant_data = cast(dict[str, Any], assistant) if isinstance(assistant, dict) else None
-    synchronized = (
-        data.get(PROVIDER_STATE_CHECKPOINT_VERSION_KEY)
-        == PROVIDER_STATE_CHECKPOINT_VERSION
-    )
-    phase = data.get("phase")
-    exact_final = (
-        phase == "final_response"
-        and assistant_data is not None
-        and assistant_data.get("role") == "assistant"
-        and not data.get("completed_tool_results")
-        and not data.get("pending_tool_calls")
-    )
-    exact_tools = (
-        phase == "tools_completed"
-        and assistant_data is not None
-        and assistant_data.get("role") == "assistant"
-        and not data.get("pending_tool_calls")
-    )
-    if not (synchronized and (exact_final or exact_tools)):
-        session.provider_state = None
-
     session.metadata.pop(PENDING_USER_TURN_KEY, None)
     session.metadata.pop(RUNTIME_CHECKPOINT_KEY, None)
     session.updated_at = datetime.now()
@@ -384,7 +359,6 @@ def _discard_runtime_checkpoint(session: Session) -> bool:
     if RUNTIME_CHECKPOINT_KEY not in session.metadata:
         return False
     session.metadata.pop(RUNTIME_CHECKPOINT_KEY, None)
-    session.provider_state = None
     session.updated_at = datetime.now()
     return True
 
@@ -407,7 +381,6 @@ def restore_pending_interruption(session: Session, *, superseded: bool = False) 
                 "_recovery_interrupted": True,
             }
         )
-        session.provider_state = None
         session.updated_at = datetime.now()
     session.metadata.pop(PENDING_USER_TURN_KEY, None)
     return True
@@ -429,7 +402,6 @@ def append_recovery_interruption(session: Session, *, superseded: bool = False) 
             "_recovery_interrupted": True,
         }
     )
-    session.provider_state = None
     session.updated_at = datetime.now()
 
 

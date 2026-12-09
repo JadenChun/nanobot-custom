@@ -107,7 +107,6 @@ async def test_persistent_turn_creates_canonical_before_provider_and_uses_real_t
         resolved = lease.manager.resolve_session_mode("cli:item")
         assert resolved.mode == "canonical"
         snapshot = lease.manager._jsonl_store.source.load_source_snapshot("cli:item")
-        assert snapshot.to_session().provider_state is None
         assert [event["role"] for event in snapshot.events] == [
             "user",
             "assistant",

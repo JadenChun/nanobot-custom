@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -593,14 +594,13 @@ def test_canonical_fork_preserves_exact_event_prefix_and_drops_identity_metadata
         assert forked.header["metadata"]["portable"] == {"keep": True}
         assert "artifact_manifest" not in forked.header["metadata"]
         assert "context_checkpoint" not in forked.header["metadata"]
-        assert target.provider_state is None
         assert lease.close is not None
         await lease.close()
 
     asyncio.run(exercise())
 
 
-def test_legacy_provider_state_survives_manager_read_while_canonical_has_none(
+def test_legacy_provider_state_record_is_ignored_by_managed_read(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "workspace"
@@ -608,24 +608,21 @@ def test_legacy_provider_state_survives_manager_read_while_canonical_has_none(
     root = tmp_path / "sessions"
     unmanaged = SessionManager(workspace, sessions_root=root)
     legacy = Session("cli:legacy", messages=[{"role": "user", "content": "one"}])
-    from kohaku.providers.base import ProviderConversationState
-
-    legacy.provider_state = ProviderConversationState(
-        kind="fixture",
-        provider="fixture",
-        model="fixture-model",
-        version=1,
-        payload={"id": "x"},
-    )
     unmanaged.save(legacy, fsync=True)
+    # Older versions wrote the retired bound-state record right after the header.
+    path = unmanaged._get_session_path(legacy.key)
+    header, *rows = path.read_text(encoding="utf-8").splitlines()
+    record = {"_type": "provider_state", "state": {"kind": "fixture", "payload": {"id": "x"}}}
+    path.write_text("\n".join([header, json.dumps(record), *rows]) + "\n", encoding="utf-8")
 
     async def exercise() -> None:
         lease = await OfflineSessionOperator(workspace, copied_sessions_root=root).acquire()
         lease.manager.bootstrap_existing_sessions(offline_copy=True)
         loaded = lease.manager.get_or_create("cli:legacy")
-        assert loaded.provider_state == legacy.provider_state
+        assert [row["content"] for row in loaded.messages] == ["one"]
+        assert not hasattr(loaded, "provider_state")
         lease.manager.admit_persistent_write("cli:canonical")
-        assert lease.manager.get_or_create("cli:canonical").provider_state is None
+        assert not hasattr(lease.manager.get_or_create("cli:canonical"), "provider_state")
         assert lease.close is not None
         await lease.close()
 

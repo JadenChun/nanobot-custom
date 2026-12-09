@@ -1,7 +1,8 @@
 import json
 from unittest.mock import MagicMock
 
-from kohaku.providers.base import ProviderConversationState
+import pytest
+
 from kohaku.session import Session, SessionManager
 from kohaku.session.manager import SessionStore
 from kohaku.session.model_selection import SESSION_MODEL_PRESET_METADATA_KEY
@@ -137,13 +138,6 @@ def test_runtime_checkpoint_does_not_rewrite_long_session(tmp_path) -> None:
         "completed_tool_results": [],
         "pending_tool_calls": [],
     }
-    session.provider_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"response_id": "private-response"},
-    )
 
     manager.save_runtime_checkpoint(session)
 
@@ -155,8 +149,6 @@ def test_runtime_checkpoint_does_not_rewrite_long_session(tmp_path) -> None:
 
     restored = SessionManager(tmp_path).get_or_create(session.key)
     assert restored.metadata["runtime_checkpoint"]["phase"] == "tools_completed"
-    assert restored.provider_state is not None
-    assert restored.provider_state.payload == {"response_id": "private-response"}
 
 
 def test_load_migrates_legacy_write_stdin_history(tmp_path) -> None:
@@ -193,13 +185,6 @@ def test_load_migrates_legacy_write_stdin_history(tmp_path) -> None:
             "content": "ready",
         },
     ]
-    session.provider_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"response_id": "legacy-response"},
-    )
     manager.save(session)
 
     restored = SessionManager(tmp_path).get_or_create(session.key)
@@ -214,7 +199,6 @@ def test_load_migrates_legacy_write_stdin_history(tmp_path) -> None:
         "timeout_ms": 5000,
     }
     assert restored.messages[1]["name"] == "exec_session"
-    assert restored.provider_state is None
 
 
 def test_load_migrates_legacy_write_stdin_runtime_checkpoint(tmp_path) -> None:
@@ -240,13 +224,6 @@ def test_load_migrates_legacy_write_stdin_runtime_checkpoint(tmp_path) -> None:
         "completed_tool_results": [],
         "pending_tool_calls": [legacy_call],
     }
-    session.provider_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"response_id": "legacy-response"},
-    )
     manager.save_runtime_checkpoint(session)
 
     restored = SessionManager(tmp_path).get_or_create(session.key)
@@ -258,7 +235,6 @@ def test_load_migrates_legacy_write_stdin_runtime_checkpoint(tmp_path) -> None:
         "arguments": {"session_id": "abc", "input": "", "timeout_ms": 1000},
     }
     assert checkpoint["assistant_message"]["tool_calls"][0]["function"] == pending_function
-    assert restored.provider_state is None
 
 
 def test_completed_session_supersedes_stale_checkpoint(tmp_path) -> None:
@@ -311,3 +287,154 @@ def test_invalid_runtime_checkpoint_is_discarded(tmp_path) -> None:
 
     assert "runtime_checkpoint" not in restored.metadata
     assert not checkpoint_path.exists()
+
+
+def _inject_provider_state_record(path, record) -> None:
+    """Write the retired bound-state record the way older versions placed it."""
+    header, *rows = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join([header, json.dumps(record), *rows]) + "\n", encoding="utf-8")
+
+
+_LEGACY_PROVIDER_STATE_RECORDS = [
+    pytest.param(
+        {
+            "_type": "provider_state",
+            "state": {
+                "kind": "openai_responses",
+                "provider": "openai:test",
+                "model": "test-model",
+                "version": 1,
+                "payload": {"response_id": "private-response"},
+                "pending_messages": [],
+            },
+        },
+        id="well-formed",
+    ),
+    pytest.param({"_type": "provider_state", "state": {"unrecognised": True}}, id="unrecognised"),
+    pytest.param({"_type": "provider_state"}, id="empty"),
+]
+
+
+@pytest.mark.parametrize("record", _LEGACY_PROVIDER_STATE_RECORDS)
+def test_legacy_provider_state_record_is_ignored_and_never_rewritten(tmp_path, record) -> None:
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:legacy-state")
+    session.add_message("user", "question")
+    session.add_message("assistant", "answer")
+    manager.save(session)
+    path = manager._get_session_path(session.key)
+    _inject_provider_state_record(path, record)
+    assert "provider_state" in path.read_text(encoding="utf-8")
+
+    restored = SessionManager(tmp_path).get_or_create(session.key)
+    assert [row["content"] for row in restored.messages] == ["question", "answer"]
+    assert not hasattr(restored, "provider_state")
+    payload = manager.read_session_file(session.key)
+    assert payload is not None
+    assert [row["content"] for row in payload["messages"]] == ["question", "answer"]
+
+    restored.add_message("user", "follow-up")
+    SessionManager(tmp_path).save(restored)
+    rewritten = path.read_text(encoding="utf-8")
+    assert "provider_state" not in rewritten
+    assert "private-response" not in rewritten
+    reloaded = SessionManager(tmp_path).get_or_create(session.key)
+    assert [row["content"] for row in reloaded.messages] == ["question", "answer", "follow-up"]
+
+
+def test_legacy_provider_state_record_is_skipped_by_repair(tmp_path) -> None:
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:legacy-repair")
+    session.add_message("user", "question")
+    manager.save(session)
+    path = manager._get_session_path(session.key)
+    _inject_provider_state_record(path, _LEGACY_PROVIDER_STATE_RECORDS[0].values[0])
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("{not json\n")
+
+    repaired = manager._jsonl_store.repair(session.key)
+
+    assert repaired is not None
+    assert [row["content"] for row in repaired.messages] == ["question"]
+    assert not hasattr(repaired, "provider_state")
+
+
+def test_new_runtime_checkpoint_is_v2_with_null_provider_state(tmp_path) -> None:
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:checkpoint-write")
+    session.add_message("user", "question")
+    manager.save(session)
+    session.metadata["runtime_checkpoint"] = {"phase": "awaiting_tools"}
+
+    manager.save_runtime_checkpoint(session)
+
+    raw = json.loads(manager._get_runtime_checkpoint_path(session.key).read_text(encoding="utf-8"))
+    # An older binary still requires every key, so the retired field stays as null.
+    assert raw["version"] == 2
+    assert "provider_state" in raw
+    assert raw["provider_state"] is None
+    assert raw["checkpoint"] == {"phase": "awaiting_tools"}
+    restored = SessionManager(tmp_path).get_or_create(session.key)
+    assert restored.metadata["runtime_checkpoint"] == {"phase": "awaiting_tools"}
+    assert not hasattr(restored, "provider_state")
+
+
+def test_v2_checkpoint_with_non_null_provider_state_is_ignored(tmp_path) -> None:
+    from kohaku.session.recovery import restore_runtime_checkpoint
+
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:checkpoint-read")
+    session.add_message("user", "question")
+    manager.save(session)
+    checkpoint = {
+        "phase": "final_response",
+        "assistant_message": {"role": "assistant", "content": "answer"},
+        "completed_tool_results": [],
+        "pending_tool_calls": [],
+        # Retired marker written by older versions; it must not change recovery.
+        "provider_state_checkpoint_version": "v1",
+    }
+    session.metadata["runtime_checkpoint"] = checkpoint
+    manager.save_runtime_checkpoint(session)
+    sidecar = manager._get_runtime_checkpoint_path(session.key)
+    raw = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert raw["version"] == 2
+    raw["provider_state"] = {
+        "kind": "openai_responses",
+        "provider": "openai:test",
+        "model": "test-model",
+        "version": 1,
+        "payload": {"response_id": "private-response"},
+        "pending_messages": [],
+    }
+    sidecar.write_text(json.dumps(raw), encoding="utf-8")
+
+    restored = SessionManager(tmp_path).get_or_create(session.key)
+
+    assert restored.metadata["runtime_checkpoint"] == checkpoint
+    assert not hasattr(restored, "provider_state")
+    assert restore_runtime_checkpoint(restored) is True
+    assert restored.messages[-1]["content"] == "answer"
+    assert "runtime_checkpoint" not in restored.metadata
+    assert not hasattr(restored, "provider_state")
+    # An unrelated save drops the sidecar without carrying the old value anywhere.
+    SessionManager(tmp_path).save(restored)
+    assert "private-response" not in manager._get_session_path(session.key).read_text(encoding="utf-8")
+
+
+def test_v2_checkpoint_with_malformed_provider_state_is_ignored(tmp_path) -> None:
+    manager = SessionManager(tmp_path)
+    session = manager.get_or_create("websocket:checkpoint-malformed")
+    session.add_message("user", "question")
+    manager.save(session)
+    session.metadata["runtime_checkpoint"] = {"phase": "awaiting_tools"}
+    manager.save_runtime_checkpoint(session)
+    sidecar = manager._get_runtime_checkpoint_path(session.key)
+    raw = json.loads(sidecar.read_text(encoding="utf-8"))
+    raw["provider_state"] = {"not": "a state record"}
+    sidecar.write_text(json.dumps(raw), encoding="utf-8")
+
+    restored = SessionManager(tmp_path).get_or_create(session.key)
+
+    assert restored.metadata["runtime_checkpoint"] == {"phase": "awaiting_tools"}
+    assert not hasattr(restored, "provider_state")

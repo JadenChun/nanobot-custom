@@ -179,7 +179,6 @@ async def test_evaluator_carries_runtime_hard_limits_to_provider_leaf() -> None:
     assert result is False
     assert len(provider.contexts) == 1
     context = provider.contexts[0]
-    assert context.conversation_state is None
     assert context.request_limits is not None
     assert context.request_limits.total_tokens == 8_192
     assert context.request_limits.completion_reserve_tokens == 4_096

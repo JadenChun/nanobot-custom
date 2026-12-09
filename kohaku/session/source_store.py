@@ -204,7 +204,6 @@ class SourceSnapshot:
             created_at=datetime.fromisoformat(self.header["created_at"]),
             updated_at=datetime.fromisoformat(self.header["updated_at"]),
             last_consolidated=self.header.get("last_archived", self.header.get("last_consolidated", 0)),
-            provider_state=None,
         )
         session.record_committed_base()
         return session

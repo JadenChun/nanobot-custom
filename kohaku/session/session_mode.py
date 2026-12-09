@@ -3356,7 +3356,6 @@ class SessionModeResolver:
             session.metadata.pop("context_checkpoint", None)
             session.metadata.pop("runtime_checkpoint", None)
             session.metadata.pop("_last_summary", None)
-            session.provider_state = None
             session.revision += 1
             session.generation += 1
             session.updated_at = datetime.now(timezone.utc)

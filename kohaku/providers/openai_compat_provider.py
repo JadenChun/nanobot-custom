@@ -35,8 +35,6 @@ from kohaku.providers.base import (
     PreparedRequestBudgetPreview,
     PreparedRequestRoute,
     ProviderCallContext,
-    ProviderConversationState,
-    ProviderConversationTransportReceipt,
     ToolCallRequest,
     is_auxiliary_request,
     parse_tool_arguments,
@@ -56,18 +54,16 @@ from kohaku.providers.openai_responses import (
     MISSING_TERMINAL_EVENT_MESSAGE,
     ReplayTarget,
     ResponsesStreamCapture,
-    build_responses_state,
     capture_reasoning_replay,
     consume_sdk_stream,
+    convert_messages,
     convert_tools,
     input_has_replayed_reasoning,
     is_compaction_compatibility_error,
     is_replayable_finish_reason,
     parse_response_output,
-    prepare_responses_input,
     replay_target_for,
     resolve_compact_threshold,
-    responses_state_matches,
     supports_all_turns_reasoning_context,
 )
 from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
@@ -76,6 +72,8 @@ from kohaku.providers.openai_responses.replay_route import (
     ENCRYPTED_REASONING_INCLUDE,
     FALLBACK_REASONING_CONTEXT,
     apply_replay_fallback,
+    drop_prompt_cache_key_from_body,
+    is_prompt_cache_key_rejection,
 )
 from kohaku.providers.output_budget import CHAT_COMPLETIONS_AUTO_OUTPUT_CAP
 from kohaku.providers.provider_policy import (
@@ -620,6 +618,10 @@ class OpenAICompatProvider(LLMProvider):
     # Sticky per-instance switches, cleared when the route rejects the feature.
     _reasoning_replay_available = True
     _reasoning_context_available = True
+    # Cleared when a route rejects the prompt_cache_key field by name.
+    _prompt_cache_key_available = True
+    # Chat Completions requests send prompt_cache_key on the direct endpoint only.
+    _prompt_cache_key_chat_eligible = False
     # A tool batch that returns images (for example a video tool's sampled
     # review frames) is bounded by count and bytes so one call cannot flood the
     # local vision context. The token budget still allows far more than this at
@@ -678,29 +680,22 @@ class OpenAICompatProvider(LLMProvider):
         if self.extra_headers:
             self._default_headers.update(self.extra_headers)
         self._api_key_for_client = api_key or "no-key"
-        self._bound_state_credential = api_key if isinstance(api_key, str) and api_key.strip() else None
-        self._bound_state_endpoint = _normalized_direct_openai_responses_endpoint(
+        self._direct_openai_endpoint = _normalized_direct_openai_responses_endpoint(
             effective_base
         )
         self.supports_native_tool_search = (
-            supports_native_tool_search and self._bound_state_endpoint is not None
+            supports_native_tool_search and self._direct_openai_endpoint is not None
             and self._api_type == "responses"
         )
-        self.supports_prompt_cache_key = (
-            self._bound_state_endpoint is not None
-            and (spec.name if spec is not None else provider_name) == "openai"
+        # prompt_cache_key follows the OpenAI spec: sent on every Responses route
+        # (including CLIProxy-style custom bases) and on direct api.openai.com.
+        # Chat Completions requests send it on the direct endpoint only.
+        is_openai_spec = (spec.name if spec is not None else provider_name) == "openai"
+        self._prompt_cache_key_chat_eligible = (
+            is_openai_spec and self._direct_openai_endpoint is not None
         )
-        self._bound_state_wire_headers = dict(self._default_headers)
-        self._bound_state_wire_query = dict(self._extra_query)
-        self._bound_state_construction_eligible = (
-            spec is not None
-            and spec.name == "openai"
-            and api_type == "responses"
-            and self._bound_state_credential is not None
-            and self._bound_state_endpoint is not None
-            and extra_headers is None
-            and extra_query is None
-            and not self._extra_body
+        self.supports_prompt_cache_key = is_openai_spec and (
+            self._api_type == "responses" or self._direct_openai_endpoint is not None
         )
         self._is_local = _is_local_endpoint(spec, effective_base)
 
@@ -733,12 +728,8 @@ class OpenAICompatProvider(LLMProvider):
             max_tool_image_bytes=byte_limit,
         )
         if prepared != messages and provider_context is not None:
-            # A native prefix or usage anchor may still include the omitted images.
-            provider_context = replace(
-                provider_context,
-                conversation_state=None,
-                local_usage_anchor=None,
-            )
+            # A usage anchor may still include the omitted images.
+            provider_context = replace(provider_context, local_usage_anchor=None)
         return prepared, provider_context
 
     def model_capabilities(
@@ -1471,7 +1462,11 @@ class OpenAICompatProvider(LLMProvider):
             auxiliary=is_auxiliary_request(provider_context),
         )
         session_id = provider_context.session_id if provider_context is not None else None
-        if self.supports_prompt_cache_key and session_id:
+        if (
+            self._prompt_cache_key_chat_eligible
+            and self._prompt_cache_key_available
+            and session_id
+        ):
             kwargs["prompt_cache_key"] = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         canonical_summary = (
             provider_context is not None
@@ -2375,22 +2370,6 @@ class OpenAICompatProvider(LLMProvider):
             preserve_reasoning=self._preserves_responses_reasoning(),
         )
 
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        receipt = self.conversation_state_transport_receipt(model)
-        return (
-            receipt is not None
-            and state.transport_receipt == receipt
-            and responses_state_matches(
-            state,
-            provider=self._responses_state_provider(),
-            model=self._responses_state_model(model),
-            )
-        )
-
     def accepts_native_compaction(
         self,
         compaction: NativeCompaction,
@@ -2400,37 +2379,6 @@ class OpenAICompatProvider(LLMProvider):
         return compaction.matches(
             provider=self._responses_state_provider(),
             model=self._responses_wire_model(self._responses_state_model(model)),
-        )
-
-    def supports_bound_conversation_state(self) -> bool:
-        """Return whether a fixed direct OpenAI Responses transport is in use."""
-        return (
-            self._bound_state_construction_eligible
-            and self._spec is not None
-            and self._spec.name == "openai"
-            and self._api_type == "responses"
-            and _normalized_direct_openai_responses_endpoint(self._effective_base)
-            == self._bound_state_endpoint
-            and self._default_headers == self._bound_state_wire_headers
-            and self._extra_query == self._bound_state_wire_query
-            and not getattr(self, "_extra_body", {})
-        )
-
-    def conversation_state_transport_receipt(
-        self,
-        model: str | None = None,
-    ) -> ProviderConversationTransportReceipt | None:
-        """Return the immutable direct Responses transport receipt, when eligible."""
-        if not self.supports_bound_conversation_state():
-            return None
-        assert self._bound_state_credential is not None
-        assert self._bound_state_endpoint is not None
-        return ProviderConversationTransportReceipt(
-            provider="openai",
-            account=hashlib.sha256(self._bound_state_credential.encode("utf-8")).hexdigest(),
-            endpoint=self._bound_state_endpoint,
-            protocol="openai.responses.v1",
-            model=self._responses_state_model(model),
         )
 
     def supports_native_compaction(self, model: str | None = None) -> bool:
@@ -2524,19 +2472,6 @@ class OpenAICompatProvider(LLMProvider):
             model_name,
             keep_reasoning_replay=True,
         )
-        sanitized_state = (
-            provider_context.conversation_state
-            if provider_context is not None
-            else None
-        )
-        if sanitized_state is not None:
-            sanitized_state = sanitized_state.with_pending_messages(
-                self._sanitize_messages(
-                    self._sanitize_empty_content(sanitized_state.pending_messages),
-                    model_name,
-                    keep_reasoning_replay=True,
-                )
-            )
         is_deepseek = bool(self._spec and self._spec.name == "deepseek")
         preserve_reasoning = is_deepseek
         replay_target = self._reasoning_replay_target(
@@ -2548,15 +2483,13 @@ class OpenAICompatProvider(LLMProvider):
             provider_context is not None
             and provider_context.source_summary_mode == "canonical"
         )
-        instructions, input_items, replayed = prepare_responses_input(
+        instructions, input_items = convert_messages(
             sanitized_messages,
-            state=sanitized_state,
-            provider=self._responses_state_provider(),
-            model=model_name,
             preserve_reasoning=preserve_reasoning,
-            replay_reasoning=replay_target is not None,
-            replay_model=replay_target.model if replay_target is not None else None,
+            replay_target=replay_target,
         )
+        # A compaction item replaces earlier history, so reasoning.context applies.
+        replayed = False
         native_compaction = (
             provider_context.native_compaction if provider_context is not None else None
         )
@@ -2682,7 +2615,7 @@ class OpenAICompatProvider(LLMProvider):
                     body["include"] = [source_include]
 
         session_id = provider_context.session_id if provider_context is not None else None
-        if self.supports_prompt_cache_key and session_id:
+        if self.supports_prompt_cache_key and self._prompt_cache_key_available and session_id:
             body["prompt_cache_key"] = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         return body
 
@@ -2697,10 +2630,10 @@ class OpenAICompatProvider(LLMProvider):
         """Retry Responses once per unsupported optional feature.
 
         Tolerated compatibility errors: server compaction, the
-        ``reasoning.context`` field, and replayed encrypted reasoning that the
-        route cannot decrypt (pooled keys/orgs, proxies). Each is dropped from
-        the body and disabled for this provider instance, then the request is
-        resent without it.
+        ``reasoning.context`` field, the ``prompt_cache_key`` field, and
+        replayed encrypted reasoning that the route cannot decrypt (pooled
+        keys/orgs, proxies). Each is dropped from the body and disabled for
+        this provider instance, then the request is resent without it.
         """
         retried: set[str] = set()
         while True:
@@ -2725,6 +2658,20 @@ class OpenAICompatProvider(LLMProvider):
                     body.pop("context_management", None)
                     logger.warning(
                         "Responses server compaction unsupported; disabled for this "
+                        "provider instance (status={})",
+                        getattr(exc, "status_code", None),
+                    )
+                    continue
+                if (
+                    "prompt_cache_key" not in retried
+                    and "prompt_cache_key" in body
+                    and is_prompt_cache_key_rejection(exc)
+                    and drop_prompt_cache_key_from_body(body)
+                ):
+                    retried.add("prompt_cache_key")
+                    self._prompt_cache_key_available = False
+                    logger.warning(
+                        "Responses route rejected prompt_cache_key; disabled for this "
                         "provider instance (status={})",
                         getattr(exc, "status_code", None),
                     )
@@ -3344,10 +3291,6 @@ class OpenAICompatProvider(LLMProvider):
                         responses_raw,
                         state_provider=self._responses_state_provider(),
                         state_model=str(body["model"]),
-                        state_input_items=cast(list[dict[str, Any]], body["input"]),
-                        transport_receipt=self.conversation_state_transport_receipt(
-                            str(body["model"])
-                        ),
                         replay_target=self._reasoning_replay_target(
                             str(body["model"]),
                             provider_context,
@@ -3562,17 +3505,6 @@ class OpenAICompatProvider(LLMProvider):
                     completed=capture.succeeded,
                 )
             if capture.completed and is_replayable_finish_reason(finish_reason):
-                transport_receipt = self.conversation_state_transport_receipt(
-                    str(body["model"])
-                )
-                result.provider_state = build_responses_state(
-                    provider=self._responses_state_provider(),
-                    model=str(body["model"]),
-                    input_items=cast(list[dict[str, Any]], body["input"]),
-                    output_items=capture.output_items,
-                    usage=usage,
-                    transport_receipt=transport_receipt,
-                )
                 result.native_compaction = extract_native_compaction(
                     capture.output_items,
                     provider=self._responses_state_provider(),

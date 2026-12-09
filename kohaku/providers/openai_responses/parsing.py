@@ -13,16 +13,12 @@ from loguru import logger
 from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
-    ProviderConversationTransportReceipt,
     ToolCallRequest,
     parse_tool_arguments,
 )
 from kohaku.providers.native_compaction import extract_native_compaction
 from kohaku.providers.openai_responses.reasoning_replay import extract_reasoning_replay
 from kohaku.providers.openai_responses.replay_route import ReplayTarget
-from kohaku.providers.openai_responses.state import (
-    build_responses_state,
-)
 
 FINISH_REASON_MAP = {
     "completed": "stop",
@@ -643,8 +639,6 @@ def parse_response_output(
     *,
     state_provider: str | None = None,
     state_model: str | None = None,
-    state_input_items: list[dict[str, Any]] | None = None,
-    transport_receipt: ProviderConversationTransportReceipt | None = None,
     replay_target: ReplayTarget | None = None,
 ) -> LLMResponse:
     """Parse an SDK ``Response`` object into an ``LLMResponse``."""
@@ -702,21 +696,6 @@ def parse_response_output(
             output,
             target=replay_target,
             finish_reason=finish_reason,
-        )
-    if (
-        state_provider is not None
-        and state_model is not None
-        and state_input_items is not None
-        and (status is None or status == "completed")
-        and is_replayable_finish_reason(finish_reason)
-    ):
-        result.provider_state = build_responses_state(
-            provider=state_provider,
-            model=state_model,
-            input_items=state_input_items,
-            output_items=output,
-            usage=usage,
-            transport_receipt=transport_receipt,
         )
     if (
         state_provider is not None

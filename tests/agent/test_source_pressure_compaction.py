@@ -25,7 +25,6 @@ from kohaku.providers.base import (
     LLMUsage,
     ProviderCallContext,
 )
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.key_pool import KeyPoolCoordinator
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.registry import find_by_name
@@ -382,9 +381,6 @@ async def test_local_manager_prefix_then_disjoint_canonical_fold_uses_real_sourc
                 context_window_tokens=context_window, max_tokens=generation.max_tokens,
                 generation=generation, preserve_source=True,
             ),
-            ProviderConversationStateController(
-                provider=provider, model=model, messages=raw_messages, session_id=owner.key,
-            ),
             source=ledger,
             source_compaction=SourceCompactionState(
                 writer, runtime, raw_messages, None, overall_timeout_seconds=5.0,
@@ -615,9 +611,6 @@ async def test_local_manager_prefix_uses_actual_body_for_quote_heavy_source(stor
                 session_key=owner.key, max_tool_result_chars=16000,
                 context_window_tokens=context_window, max_tokens=generation.max_tokens,
                 generation=generation, preserve_source=True,
-            ),
-            ProviderConversationStateController(
-                provider=provider, model=model, messages=raw_messages, session_id=owner.key,
             ),
             source=ledger,
             source_compaction=SourceCompactionState(
@@ -860,9 +853,6 @@ async def test_four_actual_auxiliary_folds_share_deadline_across_provider_pacing
                 context_window_tokens=context_window, max_tokens=generation.max_tokens,
                 generation=generation, preserve_source=True,
             ),
-            ProviderConversationStateController(
-                provider=provider, model=model, messages=old_messages, session_id=owner.key,
-            ),
             source=SourceRequestLedger(
                 old_transcript,
                 initial_eligible_ids=frozenset((old_user['_event_id'], old_answer['_event_id'])),
@@ -911,7 +901,6 @@ async def test_four_actual_auxiliary_folds_share_deadline_across_provider_pacing
             active, initial_eligible_ids=frozenset(eligible_ids),
         )
         state.source_compaction.raw_messages[:] = raw_messages
-        state.conversation.replace_transcript(raw_messages)
         state.source_compaction.overall_timeout_seconds = 187.0
 
         attempt = governor.capture_source_compaction(state, active, tool_definitions=None)
@@ -1182,9 +1171,6 @@ async def test_compaction_shrinks_chunk_and_succeeds_after_local_estimated_admis
                 session_key=owner.key, max_tool_result_chars=16000,
                 context_window_tokens=context_window, max_tokens=generation.max_tokens,
                 generation=generation, preserve_source=True,
-            ),
-            ProviderConversationStateController(
-                provider=provider, model=model, messages=raw_messages, session_id=owner.key,
             ),
             source=SourceRequestLedger(
                 active, initial_eligible_ids=frozenset(eligible_ids),

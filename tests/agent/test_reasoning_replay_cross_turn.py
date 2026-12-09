@@ -789,7 +789,7 @@ def test_only_the_expected_modules_touch_reasoning_records():
         "session/provider_records.py", "session/session_mode.py",
     }
     assert referencing("REASONING_REPLAY_KEY") == {
-        "agent/loop.py", "providers/base.py", "providers/conversation_state.py",
+        "agent/loop.py", "providers/base.py",
         "providers/openai_compat_provider.py", "providers/openai_responses/reasoning_replay.py",
         "session/manager.py", "session/provider_records.py", "session/turn_writer.py",
         "utils/helpers.py",

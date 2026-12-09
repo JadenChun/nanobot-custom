@@ -31,8 +31,6 @@ def _provider(default_model: str, max_tokens: int = 123) -> MagicMock:
         temperature=0.1,
         reasoning_effort=None,
     )
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
     return provider
 
 

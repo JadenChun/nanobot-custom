@@ -32,7 +32,7 @@ def _legacy_with_checkpoint(tmp_path: Path) -> tuple[Path, Path, SessionManager,
 @pytest.mark.parametrize("mutation", [
     "unknown", "missing", "version_bool", "version_old", "count_bool", "revision_bool",
     "generation_bool", "key", "timestamp", "count", "revision", "generation", "incarnation",
-    "checkpoint", "provider_invalid", "provider_unknown", "duplicate", "nan", "orphan", "canonical",
+    "checkpoint", "duplicate", "nan", "orphan", "canonical",
 ])
 def test_paired_inventory_rejects_invalid_sidecars_without_mutation(tmp_path: Path, mutation: str) -> None:
     workspace, root, unmanaged, session, raw = _legacy_with_checkpoint(tmp_path)
@@ -54,10 +54,6 @@ def test_paired_inventory_rejects_invalid_sidecars_without_mutation(tmp_path: Pa
         value[{"count": "base_message_count", "revision": "base_revision", "generation": "base_generation"}[mutation]] += 1
     elif mutation == "checkpoint":
         value["checkpoint"] = []
-    elif mutation == "provider_invalid":
-        value["provider_state"] = {"private": True}
-    elif mutation == "provider_unknown":
-        value["provider_state"] = {"kind": "fixture", "provider": "fixture", "model": "m", "version": 1, "payload": {}, "pending_messages": [], "unknown": True}
     elif mutation == "orphan":
         unmanaged._get_session_path(session.key).unlink()
     elif mutation == "canonical":
@@ -83,6 +79,27 @@ def test_paired_inventory_rejects_invalid_sidecars_without_mutation(tmp_path: Pa
         assert str(error.value) == "session mode evidence is invalid; offline recovery is required"
         assert (sidecar.read_bytes(), sidecar.stat().st_ino, sidecar.stat().st_mtime_ns) == before
         assert not (lease.manager.sessions_dir / ".session-mode").exists()
+        await lease.close()
+
+    asyncio.run(exercise())
+
+
+def test_paired_inventory_accepts_and_ignores_retired_provider_state(tmp_path: Path) -> None:
+    workspace, root, unmanaged, session, raw = _legacy_with_checkpoint(tmp_path)
+    sidecar = unmanaged._jsonl_store.get_runtime_checkpoint_path(session.key)
+    value = json.loads(raw)
+    assert value["version"] == 2 and value["provider_state"] is None
+    # An older binary wrote its bound conversation state here; any value must be tolerated.
+    value["provider_state"] = {"kind": "fixture", "payload": {"id": "x"}, "unknown": True}
+    sidecar.write_bytes(json.dumps(value).encode())
+    sidecar.chmod(0o600)
+
+    async def exercise() -> None:
+        lease = await OfflineSessionOperator(workspace, copied_sessions_root=root).acquire()
+        lease.manager.bootstrap_existing_sessions(offline_copy=True)
+        loaded = lease.manager.get_or_create(session.key)
+        assert loaded.metadata["runtime_checkpoint"] == {"pending": "private-checkpoint"}
+        assert not hasattr(loaded, "provider_state")
         await lease.close()
 
     asyncio.run(exercise())

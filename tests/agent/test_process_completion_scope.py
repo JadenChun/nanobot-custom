@@ -23,8 +23,6 @@ async def test_process_continuation_queues_behind_foreground_and_keeps_its_own_p
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.generation = GenerationSettings()
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
     provider.estimate_prompt_tokens.return_value = (100, "fixture")
     calls = []
 

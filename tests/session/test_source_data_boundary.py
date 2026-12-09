@@ -47,7 +47,6 @@ def test_snapshot_records_committed_base_through_existing_operation(storage, mon
     assert session.created_at.isoformat() == snapshot.header["created_at"]
     assert session.updated_at.isoformat() == snapshot.header["updated_at"]
     assert session.last_archived == snapshot.header["last_archived"]
-    assert session.provider_state is session._base_provider_state is None
     assert session.messages == session._base_messages == snapshot.events
     assert session.metadata == session._base_metadata == snapshot.header["metadata"]
     assert session._replacement_pending is session._projection_edit_pending is False

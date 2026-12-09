@@ -27,8 +27,6 @@ async def origin_loop(tmp_path, admitted_async):
     provider = MagicMock()
     provider.get_default_model.return_value = "offline"
     provider.generation = GenerationSettings()
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
     provider.estimate_prompt_tokens.return_value = (100, "fixture")
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="continued once"))
 

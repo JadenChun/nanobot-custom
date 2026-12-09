@@ -20,7 +20,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
     ProviderRequestRejected,
     resolve_stream_idle_timeout_s,
 )
@@ -36,11 +35,10 @@ from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
     capture_reasoning_replay,
     consume_sse_with_reasoning,
+    convert_messages,
     convert_tools,
     input_has_replayed_reasoning,
-    prepare_responses_input,
     replay_target_for,
-    responses_state_matches,
     supports_all_turns_reasoning_context,
 )
 from kohaku.providers.openai_responses.replay_route import (
@@ -133,23 +131,13 @@ class OpenAICodexProvider(LLMProvider):
         """Shared request logic for both chat() and chat_stream()."""
         model = model or self.default_model
         sanitized_messages = self._sanitize_empty_content(messages)
-        sanitized_state = (
-            provider_context.conversation_state if provider_context is not None else None
-        )
-        if sanitized_state is not None:
-            sanitized_state = sanitized_state.with_pending_messages(
-                self._sanitize_empty_content(sanitized_state.pending_messages)
-            )
         request_model = _strip_model_prefix(model)
         override = self._extra_body.get("model")
         wire_model = override if isinstance(override, str) and override else request_model
         replay_target = self._reasoning_replay_target(wire_model, provider_context)
-        system_prompt, input_items, replayed = prepare_responses_input(
+        system_prompt, input_items = convert_messages(
             sanitized_messages,
-            state=sanitized_state,
-            provider=self._responses_state_provider(),
-            model=wire_model,
-            replay_reasoning=replay_target is not None,
+            replay_target=replay_target,
         )
         session_id = provider_context.session_id if provider_context is not None else None
         session_routing_key = _prompt_cache_key(session_id) if session_id else None
@@ -169,7 +157,7 @@ class OpenAICodexProvider(LLMProvider):
         body["include"] = ["reasoning.encrypted_content"]
         reasoning_options = _build_reasoning_options(reasoning_effort, model=model)
         if (
-            (replayed or input_has_replayed_reasoning(input_items))
+            input_has_replayed_reasoning(input_items)
             and self._reasoning_context_available
             and supports_all_turns_reasoning_context(model)
         ):
@@ -338,17 +326,6 @@ class OpenAICodexProvider(LLMProvider):
     @staticmethod
     def _responses_state_provider() -> str:
         return f"openai_codex:{DEFAULT_CODEX_URL.rstrip('/')}"
-
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        return responses_state_matches(
-            state,
-            provider=self._responses_state_provider(),
-            model=_strip_model_prefix(model or self.default_model),
-        )
 
     @property
     def supports_prefix_summary(self) -> bool:

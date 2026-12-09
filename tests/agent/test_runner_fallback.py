@@ -17,9 +17,7 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
 )
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.fallback_provider import FallbackProvider
 from kohaku.providers.openai_responses import resolve_compact_threshold
 from kohaku.providers.request_budget import ProviderRequestLimits
@@ -90,7 +88,6 @@ class _FakeProvider(LLMProvider):
         self.chat_calls: list[dict[str, Any]] = []
         self.chat_stream_calls: list[dict[str, Any]] = []
         self.context_calls: list[ProviderCallContext | None] = []
-        self.resumable = False
         self.compact = False
 
     def _next_response(self) -> LLMResponse:
@@ -118,14 +115,6 @@ class _FakeProvider(LLMProvider):
     ) -> LLMResponse:
         self.context_calls.append(provider_context)
         return await self.chat(**kwargs)
-
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        _ = state, model
-        return self.resumable
 
     def supports_native_compaction(self, model: str | None = None) -> bool:
         _ = model
@@ -969,20 +958,8 @@ class TestFallbackOnPrimaryError:
             primary_context_window_tokens=200_000,
         )
         messages = [{"role": "user", "content": "hi"}]
-        controller = ProviderConversationStateController(
-            provider=fb,
-            model="primary-model",
-            messages=messages,
-        )
         assert fb.supports_native_compaction("primary-model") is False
-        provider_context = controller.prepare_request(
-            messages,
-            context_window_tokens=50_000,
-        )
-
-        assert provider_context == ProviderCallContext(
-            context_window_tokens=50_000
-        )
+        provider_context = ProviderCallContext(context_window_tokens=50_000)
         result = await fb.chat_with_context(
             messages=messages,
             model="primary-model",
@@ -994,148 +971,6 @@ class TestFallbackOnPrimaryError:
         assert fallback.context_calls == [
             ProviderCallContext(context_window_tokens=120_000)
         ]
-
-    @pytest.mark.asyncio
-    async def test_responses_chat_fallback_responses_rebuilds_state(self) -> None:
-        primary = _FakeProvider("primary", _error_response())
-        primary.resumable = True
-        primary.compact = True
-        fallback = _FakeProvider("fallback", _make_response("fallback ok"))
-        messages = [{"role": "user", "content": "hi"}]
-        state = ProviderConversationState(
-            kind="openai_responses",
-            provider="openai:test",
-            model="gpt-5.6",
-            version=1,
-            payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-            pending_messages=list(messages),
-        )
-        fb = FallbackProvider(
-            primary=primary,
-            fallback_presets=[_fallback("fallback-a")],
-            provider_factory=MagicMock(return_value=fallback),
-        )
-        controller = ProviderConversationStateController(
-            provider=fb,
-            model="gpt-5.6",
-            messages=messages,
-            state=state,
-        )
-        provider_context = controller.prepare_request(
-            messages,
-            context_window_tokens=200_000,
-        )
-        assert provider_context is not None
-
-        result = await fb.chat_with_context(
-            messages=messages,
-            model="gpt-5.6",
-            provider_context=provider_context,
-        )
-
-        assert result.content == "fallback ok"
-        assert primary.context_calls == [provider_context]
-        assert fallback.context_calls == [ProviderCallContext()]
-        assert fallback.chat_calls[0]["messages"] == messages
-
-        controller.observe_response(result, messages)
-        messages.append({"role": "assistant", "content": result.content})
-        assert controller.finish(messages) is None
-
-        recovered_state = ProviderConversationState(
-            kind="openai_responses",
-            provider="openai:test",
-            model="gpt-5.6",
-            version=1,
-            payload={"items": [{"type": "reasoning", "encrypted_content": "recovered"}]},
-        )
-        primary._response = LLMResponse(
-            content="primary recovered",
-            provider_state=recovered_state,
-        )
-        next_turn = ProviderConversationStateController(
-            provider=fb,
-            model="gpt-5.6",
-            messages=messages,
-        )
-        next_context = next_turn.prepare_request(
-            messages,
-            context_window_tokens=200_000,
-        )
-        assert next_context == ProviderCallContext(context_window_tokens=200_000)
-
-        recovered = await fb.chat_with_context(
-            messages=messages,
-            model="gpt-5.6",
-            provider_context=next_context,
-        )
-
-        assert recovered.provider_state is recovered_state
-        assert primary.context_calls[-1] == next_context
-        assert primary.chat_calls[-1]["messages"] == messages
-
-    @pytest.mark.asyncio
-    async def test_final_fallback_error_preserves_primary_state(
-        self,
-    ) -> None:
-        primary = _FakeProvider(
-            "primary",
-            _make_response(
-                "primary unavailable",
-                finish_reason="error",
-                error_kind="server_error",
-                error_status_code=503,
-                error_should_retry=True,
-            ),
-        )
-        primary.resumable = True
-        fallback = _FakeProvider(
-            "fallback",
-            _make_response(
-                "fallback invalid request",
-                finish_reason="error",
-                error_kind="invalid_request",
-                error_status_code=400,
-                error_should_retry=False,
-            ),
-        )
-        messages = [{"role": "user", "content": "continue"}]
-        state = ProviderConversationState(
-            kind="openai_responses",
-            provider="openai:test",
-            model="gpt-5.6",
-            version=1,
-            payload={"items": [{"type": "reasoning", "encrypted_content": "opaque"}]},
-            pending_messages=list(messages),
-        )
-        provider = FallbackProvider(
-            primary=primary,
-            fallback_presets=[_fallback("fallback-a")],
-            provider_factory=MagicMock(return_value=fallback),
-        )
-        controller = ProviderConversationStateController(
-            provider=provider,
-            model="gpt-5.6",
-            messages=messages,
-            state=state,
-        )
-        provider_context = controller.prepare_request(
-            messages,
-            context_window_tokens=200_000,
-        )
-        assert provider_context is not None
-
-        response = await provider.chat_with_context(
-            messages=messages,
-            model="gpt-5.6",
-            provider_context=provider_context,
-        )
-        controller.observe_response(response, messages)
-
-        assert response.content == "fallback invalid request"
-        assert response.preserve_provider_state_on_error is True
-        restored = controller.finish(messages)
-        assert restored is None
 
     @pytest.mark.asyncio
     async def test_reports_only_the_successful_fallback_model(self) -> None:

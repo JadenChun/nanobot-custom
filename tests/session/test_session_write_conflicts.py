@@ -255,68 +255,36 @@ def test_stale_runtime_sidecar_cannot_replace_newer_revision(store):
     assert not store.get_runtime_checkpoint_path(original.key).exists()
 
 
-def provider_state(identifier):
-    from kohaku.providers.base import ProviderConversationState
-    return ProviderConversationState(
-        kind="openai_responses", provider="test", model="test", version=1,
-        payload={"response_id": identifier},
-    )
-
-
 def test_unrelated_save_preserves_loaded_recovery_sidecar(store):
     session = seed(store)
     session.metadata["runtime_checkpoint"] = {"phase": "awaiting_tools"}
-    session.provider_state = provider_state("recovered")
     store.save_runtime_checkpoint(session)
     loaded = store.load(session.key)
     loaded.metadata["title"] = "changed"
     store.save(loaded)
     restored = store.load(session.key)
     assert restored.metadata["runtime_checkpoint"] == {"phase": "awaiting_tools"}
-    assert restored.provider_state == provider_state("recovered")
 
 
 def test_metadata_primitive_materializes_recovery_before_advancing_revision(store):
     session = seed(store)
     session.metadata["runtime_checkpoint"] = {"phase": "awaiting_tools"}
-    session.provider_state = provider_state("recovered")
     store.save_runtime_checkpoint(session)
     store.update_metadata(session.key, {"title": "new"})
     restored = store.load(session.key)
     assert restored.metadata["runtime_checkpoint"] == {"phase": "awaiting_tools"}
-    assert restored.provider_state == provider_state("recovered")
     assert restored.revision == 2
 
 
-def test_stale_metadata_save_preserves_installed_or_invalidated_provider_state(store):
+def test_independent_appends_from_reloaded_branches_merge(store):
     original = seed(store)
-    stale = store.load(original.key)
-    original.provider_state = provider_state("new")
-    store.save(original)
-    stale.metadata["title"] = "title"
-    store.save(stale)
-    assert store.load(original.key).provider_state == provider_state("new")
-    original.provider_state = None
-    store.save(original)
-    stale.metadata["title"] = "other"
-    store.save(stale)
-    assert store.load(original.key).provider_state is None
-
-
-def test_conflicting_provider_changes_fail_and_merged_appends_invalidate_handles(store):
-    original = seed(store)
-    first, second = store.load(original.key), store.load(original.key)
-    first.provider_state = provider_state("first")
-    second.provider_state = provider_state("second")
-    store.save(first)
-    with pytest.raises(SessionWriteConflict):
-        store.save(second)
     first, second = store.load(original.key), store.load(original.key)
     first.add_message("assistant", "branch one")
     second.add_message("assistant", "branch two")
     store.save(first)
     store.save(second)
-    assert store.load(original.key).provider_state is None
+    contents = [row["content"] for row in store.load(original.key).messages[-2:]]
+    assert contents == ["branch one", "branch two"]
 
 
 def test_stale_save_does_not_regress_activity_timestamp(store):
@@ -328,17 +296,6 @@ def test_stale_save_does_not_regress_activity_timestamp(store):
     stale.metadata["title"] = "new title"
     store.save(stale)
     assert store.load(original.key).updated_at == original.updated_at
-
-
-def test_provider_change_based_on_old_transcript_is_rejected(store):
-    session = seed(store)
-    stale = store.load(session.key)
-    session.add_message("user", "new transcript")
-    store.save(session)
-    stale.provider_state = provider_state("based-on-old-transcript")
-    with pytest.raises(SessionWriteConflict):
-        store.save(stale)
-    assert store.load(session.key).provider_state is None
 
 
 def test_scheduled_ring_merges_by_run_id_and_stays_bounded(store):
@@ -391,7 +348,6 @@ def test_concurrent_sidecar_changes_conflict_even_without_main_revision_change(s
 def test_explicit_checkpoint_removal_clears_materialized_main_state(store):
     session = seed(store)
     session.metadata["runtime_checkpoint"] = {"phase": "tools_completed"}
-    session.provider_state = provider_state("latest")
     store.save_runtime_checkpoint(session)
     store.update_metadata(session.key, {"title": "materialized"})
     session = store.load(session.key)
@@ -399,7 +355,6 @@ def test_explicit_checkpoint_removal_clears_materialized_main_state(store):
     store.save_runtime_checkpoint(session)
     restored = store.load(session.key)
     assert "runtime_checkpoint" not in restored.metadata
-    assert restored.provider_state == provider_state("latest")
 
 
 def test_new_append_cannot_absorb_unobserved_active_sidecar(store):

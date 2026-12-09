@@ -98,7 +98,6 @@ def test_parse_marks_native_compaction_with_the_response_route() -> None:
         },
         state_provider="openai:test",
         state_model="gpt-5.6",
-        state_input_items=[{"role": "user", "content": "old"}],
     )
     assert result.native_compaction == NativeCompaction(
         provider="openai:test", model="gpt-5.6", items=(ITEM,),

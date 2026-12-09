@@ -27,10 +27,8 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
     ToolCallRequest,
 )
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
 from kohaku.utils.helpers import estimate_message_tokens
@@ -235,26 +233,11 @@ async def test_runner_locally_fits_oversized_initial_transcript(monkeypatch):
 
 async def test_runner_summarizes_history_and_preserves_current_input(monkeypatch):
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
-    prior_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": [{"type": "message", "role": "assistant"}]},
-    )
-    candidate_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": [{"type": "message", "role": "assistant", "fresh": True}]},
-    )
     requests: list[tuple[list[dict], object]] = []
 
     async def request(*, messages, provider_context, **_kwargs):
         requests.append((messages, provider_context))
-        return LLMResponse(content="done", provider_state=candidate_state)
+        return LLMResponse(content="done")
 
     provider.chat_with_retry = request
     tools = MagicMock()
@@ -284,7 +267,6 @@ async def test_runner_summarizes_history_and_preserves_current_input(monkeypatch
         ),
         transcript_builder=_build_transcript,
         consolidate_history=consolidate,
-        provider_state=prior_state,
         tools=tools,
         model="test-model",
         context_window_tokens=1_624,
@@ -306,8 +288,6 @@ async def test_runner_summarizes_history_and_preserves_current_input(monkeypatch
         {"role": "user", "content": SUMMARY_CONTINUATION_TEXT},
         {"role": "user", "content": "continue the current task"},
     ]
-    assert requests[0][1].conversation_state is None
-    assert result.provider_state is None
     assert result.summary_checkpoint is not None
     assert result.summary_checkpoint.summary == "fresh checkpoint"
     assert result.summary_checkpoint.transcript_boundary == 3
@@ -352,7 +332,6 @@ async def test_runner_rejects_oversized_delta_without_summarizable_history(monke
 
 async def test_runner_governs_history_before_summarizing_it(monkeypatch):
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = False
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done"))
     tools = MagicMock()
     tools.get_definitions.return_value = []
@@ -420,7 +399,6 @@ async def test_native_compaction_uses_provider_request_boundary(
     expected_boundary,
 ):
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = False
     compacted_state = NativeCompaction(
         provider="openai:test",
         model="test-model",
@@ -493,7 +471,6 @@ async def test_native_compaction_uses_provider_request_boundary(
 
 async def test_runner_keeps_current_tool_exchange_outside_summary(monkeypatch):
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = False
     responses = [
         LLMResponse(
             content=None,
@@ -560,7 +537,6 @@ async def test_runner_keeps_current_tool_exchange_outside_summary(monkeypatch):
 
 async def test_repeated_pressure_advances_summary_boundary(monkeypatch):
     provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = False
     provider.chat_with_retry = AsyncMock(side_effect=[
         LLMResponse(
             content=None,
@@ -713,72 +689,6 @@ async def test_runner_governs_messages_added_by_before_iteration_hook(monkeypatc
         ))
 
     provider.chat_with_retry.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_runner_drops_resumable_provider_state_when_request_is_fitted(monkeypatch):
-    from kohaku.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
-    captured_contexts = []
-    old_content = "old-oversized-history"
-    candidate = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="local-model",
-        version=1,
-        payload={"items": [{"type": "message", "content": "fresh state"}]},
-    )
-
-    async def chat_with_retry(*, provider_context=None, **_kwargs):
-        captured_contexts.append(provider_context)
-        return LLMResponse(
-            content="done",
-            usage=LLMUsage.reported(input_tokens=100, output_tokens=10),
-            provider_state=candidate,
-        )
-
-    provider.chat_with_retry = chat_with_retry
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    monkeypatch.setattr(
-        "kohaku.agent.context_governance.estimate_prompt_tokens_chain",
-        lambda _provider, _model, messages, _tools: (
-            (600, "test-counter")
-            if any(message.get("content") == old_content for message in messages)
-            else (100, "test-counter")
-        ),
-    )
-    monkeypatch.setattr(
-        "kohaku.agent.context_governance.estimate_message_tokens",
-        lambda message: 450 if message.get("content") == old_content else 50,
-    )
-    saved_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="local-model",
-        version=1,
-        payload={"items": [{"type": "message", "content": "stale state"}]},
-    )
-
-    result = await AgentRunner().run(make_run_spec(
-        provider,
-        initial_messages=[
-            {"role": "assistant", "content": old_content},
-            {"role": "user", "content": "continue"},
-        ],
-        tools=tools,
-        model="local-model",
-        context_window_tokens=1_624,
-        max_tokens=100,
-        max_iterations=1,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        provider_state=saved_state,
-    ))
-
-    assert captured_contexts[0].conversation_state is None
-    assert result.provider_state is None
 
 
 @pytest.mark.asyncio
@@ -1003,9 +913,6 @@ async def test_matching_reported_provider_usage_avoids_local_estimate(
     monkeypatch.setattr(governor, "fit_to_budget", lambda *_args, **_kwargs: [])
     state = ModelRequestState(
         config=_governance_config(provider, tools, spec),
-        conversation=ProviderConversationStateController(
-            provider=provider, model=spec.runtime.model, messages=spec.initial_messages,
-        ),
         usage=LLMUsage.reported(input_tokens=input_tokens, output_tokens=10),
         messages=spec.initial_messages,
         tool_definitions=[],
@@ -1043,9 +950,6 @@ async def test_changed_messages_use_local_estimate_after_reported_usage(monkeypa
     monkeypatch.setattr(governor, "fit_to_budget", lambda *_args, **_kwargs: [])
     state = ModelRequestState(
         config=_governance_config(provider, tools, spec),
-        conversation=ProviderConversationStateController(
-            provider=provider, model=spec.runtime.model, messages=spec.initial_messages,
-        ),
         usage=LLMUsage.reported(input_tokens=900, output_tokens=10),
         messages=[{"role": "user", "content": "previous request"}],
         tool_definitions=[],
@@ -1076,12 +980,6 @@ async def test_source_governance_uses_stateless_context_with_hard_limits():
             max_tokens=100,
             preserve_source=True,
         ),
-        conversation=ProviderConversationStateController(
-            provider=provider,
-            model="local-model",
-            messages=messages,
-            session_id="source:fixture",
-        ),
     )
 
     prepared, provider_context = await ContextGovernor().prepare_request(
@@ -1092,13 +990,12 @@ async def test_source_governance_uses_stateless_context_with_hard_limits():
 
     assert prepared == messages
     assert provider_context is not None
-    assert provider_context.conversation_state is None
     assert provider_context.request_limits is not None
     assert provider_context.request_limits.total_tokens == 1_624
     assert provider_context.request_limits.completion_reserve_tokens == 100
 
 
-def _anchored_pressure_case(monkeypatch, *, bound_context_tokens=None):
+def _anchored_pressure_case(monkeypatch):
     provider = SimpleNamespace(provider_name="test-provider")
     tools = MagicMock()
     tools.get_definitions.return_value = []
@@ -1161,26 +1058,6 @@ def test_request_pressure_uses_usage_anchor_plus_local_delta(monkeypatch):
     )
 
 
-def test_request_pressure_ignores_bound_conversation_state_context_tokens(monkeypatch):
-    provider, tools, spec, prefix, anchor = _anchored_pressure_case(monkeypatch)
-    messages = [*prefix, {"role": "assistant", "content": "done"}]
-    bound = ProviderConversationState(
-        kind="openai_responses", provider="openai:test", model="local-model", version=1,
-        payload={"items": [], "context_tokens": 10_000_000},
-        pending_messages=[],
-    )
-    bound_provider = MagicMock(spec=LLMProvider)
-    bound_provider.can_resume_conversation_state.return_value = True
-    ProviderConversationStateController(
-        provider=bound_provider, model="local-model", messages=prefix, state=bound,
-    )  # a live bound state must not feed the estimate
-    assert ContextGovernor().request_pressure(
-        _governance_config(provider, tools, spec), messages, None,
-        usage_matches_messages=False, tool_definitions=[],
-        provider_context=ProviderCallContext(prompt_usage_anchor=anchor),
-    ) is None
-
-
 def test_request_pressure_without_anchor_uses_local_estimate(monkeypatch):
     provider = MagicMock(spec=LLMProvider)
     tools = MagicMock()
@@ -1201,64 +1078,6 @@ def test_request_pressure_without_anchor_uses_local_estimate(monkeypatch):
         usage_matches_messages=False, tool_definitions=[],
     )
     assert pressure == (900, "test-counter")
-
-
-@pytest.mark.asyncio
-async def test_runner_counts_resumed_provider_state_before_dispatch(monkeypatch):
-    from kohaku.agent.runner import AgentRunner
-
-    provider = MagicMock(spec=LLMProvider)
-    provider.can_resume_conversation_state.return_value = True
-    captured_contexts = []
-
-    async def chat_with_retry(*, provider_context=None, **_kwargs):
-        captured_contexts.append(provider_context)
-        return LLMResponse(
-            content="done",
-            usage=LLMUsage.reported(input_tokens=100, output_tokens=10),
-        )
-
-    provider.chat_with_retry = chat_with_retry
-    tools = MagicMock()
-    tools.get_definitions.return_value = []
-    current_message = {"role": "user", "content": "new delta"}
-    saved_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="local-model",
-        version=1,
-        payload={
-            "items": [{"type": "reasoning", "encrypted_content": "opaque"}],
-            "context_tokens": 450,
-        },
-        pending_messages=[current_message],
-    )
-    monkeypatch.setattr(
-        "kohaku.agent.context_governance.estimate_prompt_tokens_chain",
-        lambda *_args, **_kwargs: (100, "test-counter"),
-    )
-    monkeypatch.setattr(
-        "kohaku.providers.conversation_state.estimate_prompt_tokens_chain",
-        lambda *_args, **_kwargs: (100, "test-counter"),
-    )
-
-    result = await AgentRunner().run(make_run_spec(
-        provider,
-        initial_messages=[current_message],
-        tools=tools,
-        model="local-model",
-        context_window_tokens=1_624,
-        max_tokens=100,
-        max_iterations=1,
-        max_tool_result_chars=_MAX_TOOL_RESULT_CHARS,
-        provider_state=saved_state,
-    ))
-
-    assert captured_contexts[0].conversation_state is None
-    assert result.messages == [
-        current_message,
-        {"role": "assistant", "content": "done"},
-    ]
 
 
 @pytest.mark.asyncio
@@ -1867,13 +1686,6 @@ def test_drop_malformed_tool_calls_trims_response():
     """LLM response tool_calls with a missing/empty name are dropped in place."""
     from kohaku.agent.runner import AgentRunner
 
-    candidate_state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload={"items": [{"type": "function_call", "name": None}]},
-    )
     response = LLMResponse(
         content=None,
         tool_calls=[
@@ -1883,11 +1695,9 @@ def test_drop_malformed_tool_calls_trims_response():
             ToolCallRequest(id="4", name="read_file", arguments={}),
         ],
         finish_reason="tool_calls",
-        provider_state=candidate_state,
     )
     dropped, all_dropped, orig = AgentRunner._drop_malformed_tool_calls(response)
     assert [tc.name for tc in response.tool_calls] == ["read_file"]
-    assert response.provider_state is None
     assert response.finish_reason == "tool_calls"
     assert response.should_execute_tools is True
     assert dropped == 3

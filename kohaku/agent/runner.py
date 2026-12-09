@@ -56,13 +56,7 @@ from kohaku.providers.base import (
     LLMResponse,
     LLMUsage,
     ProviderCallContext,
-    ProviderConversationState,
     ToolCallRequest,
-)
-from kohaku.providers.conversation_state import (
-    ConversationRequestBinding,
-    ProviderConversationStateController,
-    ProviderStateSettlement,
 )
 from kohaku.providers.image_history import (
     MAX_TOOL_IMAGE_BATCH_BYTES,
@@ -355,7 +349,6 @@ class AgentRunSpec:
     llm_timeout_s: float | None = None
     continuation_callback: ContinuationCallback | None = None
     finalize_on_max_iterations: bool = True
-    provider_state: ProviderConversationState | None = None
     llm_usage_source: LLMUsageSource | None = None
     events: EventSink = NO_EVENTS
     tool_result_callback: ToolResultCallback | None = None
@@ -375,7 +368,6 @@ class AgentRunSpec:
     source_compaction_runtime: LLMRuntime | None = None
     on_source_checkpoint: Callable[[SourceSnapshot], None] | None = None
     artifact_read_allowed: bool = False
-    conversation_binding: ConversationRequestBinding | None = field(default=None, repr=False)
     artifact_grants: ArtifactGrantSet | None = field(default=None, repr=False)
     artifact_reader_factory: Callable[
         [SourceTurnWriter, bool, ReadFileTool], ArtifactReader | None
@@ -435,13 +427,8 @@ class AgentRunResult:
     had_injections: bool = False
     # Terminal tail to emit when the preceding final-content prefix was already streamed.
     pending_stream_content: str | None = None
-    provider_state: ProviderConversationState | None = field(default=None, repr=False)
     summary_checkpoint: SessionSummaryCheckpoint | None = field(default=None, repr=False)
     provider_compaction_applied: bool = field(default=False, repr=False)
-    # A process-local, one-shot authority.  The session owner must persist its
-    # exact candidate before committing it; direct runner callers never adopt
-    # it implicitly.
-    provider_state_settlement: ProviderStateSettlement | None = field(default=None, repr=False)
     artifact_handoff_receipt: ArtifactHandoffReceipt | None = field(default=None, repr=False)
     context_usage: ContextUsageSnapshot | None = None
 
@@ -532,7 +519,6 @@ class AgentRunner:
         assistant_message: dict[str, Any] | None,
         injection_cycles: int,
         *,
-        conversation_state: ProviderConversationStateController | None = None,
         phase: str = "after error",
         iteration: int | None = None,
         allow_continuation: bool = False,
@@ -597,10 +583,6 @@ class AgentRunner:
                     "completed_tool_results": [],
                     "pending_tool_calls": [],
                 }
-                if conversation_state is not None:
-                    checkpoint["provider_state"] = conversation_state.checkpoint(
-                        messages
-                    )
                 await self._emit_checkpoint(
                     spec,
                     checkpoint,
@@ -888,7 +870,6 @@ class AgentRunner:
                     updated = SourceTranscript((rebuilt.nodes[0], *active.nodes[1:]))
                     request_state.source.replace_projection(updated)
                     messages[:] = updated.messages()
-                    request_state.conversation.replace_transcript(messages)
                     context.messages = deepcopy(strip_reasoning_replay(messages))
             if spec.tool_surface is not None:
                 spec.tool_surface.activate_requested_namespaces()
@@ -951,12 +932,7 @@ class AgentRunner:
             context.exception = None
             if context.error is not None:
                 await hook.on_error(context)
-            try:
-                await hook.after_run(context)
-            except BaseException:
-                if result.provider_state_settlement is not None:
-                    result.provider_state_settlement.discard()
-                raise
+            await hook.after_run(context)
             return result
         finally:
             try:
@@ -1009,13 +985,6 @@ class AgentRunner:
 
     def _make_request_state(self, spec: AgentRunSpec, messages: list[dict[str, Any]],
                             compaction: ContextCompactionState | None) -> ModelRequestState:
-        conversation_state = ProviderConversationStateController(
-            provider=spec.runtime.provider,
-            model=spec.runtime.model,
-            messages=messages,
-            state=spec.provider_state,
-            session_id=spec.session_key,
-        )
         governance_config = ContextGovernanceConfig(
             provider=spec.runtime.provider,
             model=spec.runtime.model,
@@ -1030,8 +999,6 @@ class AgentRunner:
         )
         return ModelRequestState(
             config=governance_config,
-            conversation=conversation_state,
-            conversation_binding=spec.conversation_binding,
             compaction=compaction,
             source_compaction=SourceCompactionState(
                 spec.source_writer, spec.source_compaction_runtime or spec.runtime, messages,
@@ -1099,8 +1066,6 @@ class AgentRunner:
         had_injections = False
         injection_cycles = 0
         pending_stream_content: str | None = None
-        provider_state_settlement: ProviderStateSettlement | None = None
-        conversation_state = request_state.conversation
         governance_config = request_state.config
 
         budget = _IterationBudget(spec.max_iterations, spec.max_budget_continuations)
@@ -1205,10 +1170,6 @@ class AgentRunner:
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
                     reasoning_replay=response.reasoning_replay,
-                )
-                assistant_message = conversation_state.project_response_message(
-                    assistant_message,
-                    response,
                 )
                 messages.append(assistant_message)
                 if request_state.source is not None:
@@ -1443,14 +1404,6 @@ class AgentRunner:
                         + "\n".join(references)
                     )
                     self._append_bound_message(messages, notice, request_state.source, None)
-                checkpoint_model_messages = (
-                    self.context_governor.prepare_messages_for_model(
-                        governance_config,
-                        messages,
-                    )
-                    if response.provider_state is not None
-                    else None
-                )
                 await self._emit_checkpoint(
                     spec,
                     {
@@ -1460,10 +1413,6 @@ class AgentRunner:
                         "assistant_message": assistant_message,
                         "completed_tool_results": completed_tool_results,
                         "pending_tool_calls": [],
-                        "provider_state": conversation_state.checkpoint(
-                            messages,
-                            model_messages=checkpoint_model_messages,
-                        ),
                     },
                 )
                 if (
@@ -1624,19 +1573,11 @@ class AgentRunner:
                         if recorded_final is not None and finalized_content is not None:
                             finalized_response = recorded_final.response
                         if finalized_content is not None and finalized_response is not None:
-                            assistant_message = conversation_state.project_response_message(
-                                build_assistant_message(
-                                    finalized_content,
-                                    reasoning_content=finalized_response.reasoning_content,
-                                    thinking_blocks=finalized_response.thinking_blocks,
-                                    reasoning_replay=finalized_response.reasoning_replay,
-                                ),
-                                finalized_response,
-                            )
-                            provider_state_settlement = conversation_state.observe_response(
-                                finalized_response,
-                                messages,
-                                adopt_candidate_state=spec.source_writer is None,
+                            assistant_message = build_assistant_message(
+                                finalized_content,
+                                reasoning_content=finalized_response.reasoning_content,
+                                thinking_blocks=finalized_response.thinking_blocks,
+                                reasoning_replay=finalized_response.reasoning_replay,
                             )
                             final_content = finalized_content
                             stop_reason = "completed"
@@ -1694,10 +1635,6 @@ class AgentRunner:
                     response.finish_reason,
                     spec.session_key or "default",
                 )
-                # The opaque response may still contain those ignored calls.
-                # It cannot be replayed unless their matching tool results
-                # were durably recorded.
-                response.provider_state = None
 
             clean = hook.finalize_content(context, response.content)
             delivered_reply = None
@@ -1772,14 +1709,11 @@ class AgentRunner:
                     if hook.wants_streaming():
                         context.stream_continues_current_message = True
                         await hook.on_stream_end(context, resuming=True)
-                    self._append_bound_message(messages, conversation_state.project_response_message(
-                        build_assistant_message(
-                            clean,
-                            reasoning_content=response.reasoning_content,
-                            thinking_blocks=response.thinking_blocks,
-                            reasoning_replay=response.reasoning_replay,
-                        ),
-                        response,
+                    self._append_bound_message(messages, build_assistant_message(
+                        clean,
+                        reasoning_content=response.reasoning_content,
+                        thinking_blocks=response.thinking_blocks,
+                        reasoning_replay=response.reasoning_replay,
                     ), request_state.source, recorded_response.source_event_id)
                     self._append_bound_message(messages, build_length_recovery_message(clean or ""), request_state.source)
                     await hook.after_iteration(context)
@@ -1810,10 +1744,6 @@ class AgentRunner:
                     thinking_blocks=response.thinking_blocks,
                     reasoning_replay=response.reasoning_replay,
                 )
-                assistant_message = conversation_state.project_response_message(
-                    assistant_message,
-                    response,
-                )
 
             # Check for mid-turn injections BEFORE signaling stream end.
             # If injections are found we keep the stream alive (resuming=True)
@@ -1821,7 +1751,6 @@ class AgentRunner:
             should_continue, injection_cycles = await self._try_drain_injections(
                 spec, messages, assistant_message, injection_cycles,
                 source=request_state.source, assistant_event_id=recorded_response.source_event_id,
-                conversation_state=conversation_state,
                 phase="after final response",
                 iteration=iteration,
                 allow_continuation=(
@@ -1907,14 +1836,11 @@ class AgentRunner:
 
             self._append_bound_message(messages,
                 assistant_message
-                or conversation_state.project_response_message(
-                    build_assistant_message(
-                        clean,
-                        reasoning_content=response.reasoning_content,
-                        thinking_blocks=response.thinking_blocks,
-                        reasoning_replay=response.reasoning_replay,
-                    ),
-                    response,
+                or build_assistant_message(
+                    clean,
+                    reasoning_content=response.reasoning_content,
+                    thinking_blocks=response.thinking_blocks,
+                    reasoning_replay=response.reasoning_replay,
                 ), request_state.source, recorded_response.source_event_id,
             )
             await self._emit_checkpoint(
@@ -1926,7 +1852,6 @@ class AgentRunner:
                     "assistant_message": messages[-1],
                     "completed_tool_results": [],
                     "pending_tool_calls": [],
-                    "provider_state": conversation_state.checkpoint(messages),
                 },
             )
             if length_recovery_parts:
@@ -1941,11 +1866,6 @@ class AgentRunner:
             context.final_content = final_content
             context.stop_reason = stop_reason
             await hook.after_iteration(context)
-            provider_state_settlement = conversation_state.observe_response(
-                response,
-                messages,
-                adopt_candidate_state=spec.source_writer is None,
-            )
             break
         else:
             stop_reason = "max_iterations"
@@ -2021,11 +1941,6 @@ class AgentRunner:
             tool_events=tool_events,
             had_injections=had_injections,
             pending_stream_content=pending_stream_content,
-            # ``finish`` can manufacture a checkpoint from a previously
-            # committed state.  A runner is not a durable boundary, so expose
-            # only an explicit settlement staged for this terminal response.
-            provider_state=None,
-            provider_state_settlement=provider_state_settlement,
             artifact_handoff_receipt=artifact_handoff_receipt,
             summary_checkpoint=(
                 request_state.compaction.summary_checkpoint
@@ -2746,10 +2661,6 @@ class AgentRunner:
             original_finish_reason,
         )
         response.tool_calls = valid
-        # The opaque candidate still contains every raw function_call item.
-        # Advancing it after dropping even one call would replay an unmatched
-        # call without a corresponding tool output on the next request.
-        response.provider_state = None
         if not valid:
             response.finish_reason = "stop"
         return (dropped, not valid, original_finish_reason)
@@ -2792,11 +2703,6 @@ class AgentRunner:
             retry_messages,
             request_state=request_state, source_view=view,
             transcript=transcript,
-        )
-        request_state.conversation.observe_response(
-            response.response,
-            transcript,
-            adopt_candidate_state=False,
         )
         return response
 

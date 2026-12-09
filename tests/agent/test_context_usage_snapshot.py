@@ -102,7 +102,6 @@ async def test_native_success_cannot_authorize_its_own_old_dispatch_but_later_re
     from tests.agent.test_runner_governance import _build_transcript
 
     provider = MagicMock()
-    provider.can_resume_conversation_state.return_value = False
     native = LLMResponse(
         content="before native" if not later_request else None,
         tool_calls=[ToolCallRequest("tool-1", "inspect", {})] if later_request else [],

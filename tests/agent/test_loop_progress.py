@@ -54,8 +54,6 @@ async def _make_loop(
         provider = MagicMock()
         provider.get_default_model.return_value = model
     provider.generation = GenerationSettings()
-    provider.supports_bound_conversation_state.return_value = False
-    provider.can_resume_conversation_state.return_value = False
 
     def build(inputs: AgentInputs) -> AgentLoop:
         return AgentLoop(

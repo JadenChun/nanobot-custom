@@ -23,7 +23,6 @@ import uuid
 from collections.abc import Awaitable, Callable
 from hashlib import sha256
 from typing import Any, cast
-from urllib.parse import urlsplit
 
 from loguru import logger
 from openai import AsyncOpenAI
@@ -32,26 +31,22 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
-    ProviderConversationTransportReceipt,
     ProviderRequestRejected,
     record_transport_attempt,
 )
 from kohaku.providers.native_compaction import NativeCompaction, extract_native_compaction
 from kohaku.providers.openai_responses import (
     ResponsesStreamCapture,
-    build_responses_state,
     capture_reasoning_replay,
     consume_sdk_stream,
+    convert_messages,
     convert_tools,
     input_has_replayed_reasoning,
     is_compaction_compatibility_error,
     is_replayable_finish_reason,
     parse_response_output,
-    prepare_responses_input,
     replay_target_for,
     resolve_compact_threshold,
-    responses_state_matches,
     supports_all_turns_reasoning_context,
 )
 from kohaku.providers.openai_responses.replay_route import (
@@ -63,28 +58,6 @@ from kohaku.providers.openai_responses.replay_route import (
 )
 
 _AZURE_OPENAI_SCOPE = "https://cognitiveservices.azure.com/.default"
-
-
-def _normalized_azure_responses_endpoint(api_base: str) -> str | None:
-    """Return the normalized actual Responses base used by this client."""
-    try:
-        parsed = urlsplit(api_base.strip())
-        port = parsed.port
-    except ValueError:
-        return None
-    if (
-        parsed.scheme.lower() != "https"
-        or parsed.hostname is None
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        return None
-    host = parsed.hostname.lower()
-    authority = f"{host}:{port}" if port is not None else host
-    path = parsed.path.rstrip("/")
-    return f"https://{authority}{path}/openai/v1"
 
 
 class _AzureTokenProvider:
@@ -171,8 +144,6 @@ class AzureOpenAIProvider(LLMProvider):
         else:
             self._token_provider = _AzureTokenProvider()
             client_api_key = self._token_provider
-        self._bound_state_credential = api_key if api_key.strip() else None
-        self._bound_state_endpoint = _normalized_azure_responses_endpoint(api_base)
 
         # SDK client targeting the Azure Responses API endpoint
         base_url = f"{api_base.rstrip('/')}/openai/v1/"
@@ -223,22 +194,6 @@ class AzureOpenAIProvider(LLMProvider):
         """The tag capture and send use: the deployment name ``model`` resolves to."""
         return self._reasoning_replay_target(model or self.default_model, None)
 
-    def can_resume_conversation_state(
-        self,
-        state: ProviderConversationState,
-        model: str | None = None,
-    ) -> bool:
-        receipt = self.conversation_state_transport_receipt(model)
-        return (
-            receipt is not None
-            and state.transport_receipt == receipt
-            and responses_state_matches(
-            state,
-            provider=self._responses_state_provider(),
-            model=model or self.default_model,
-            )
-        )
-
     def accepts_native_compaction(
         self,
         compaction: NativeCompaction,
@@ -247,33 +202,6 @@ class AzureOpenAIProvider(LLMProvider):
         """True only for the Azure route and deployment that produced the item."""
         return compaction.matches(
             provider=self._responses_state_provider(),
-            model=model or self.default_model,
-        )
-
-    def supports_bound_conversation_state(self) -> bool:
-        """Return whether this instance has an immutable static-key transport."""
-        return (
-            self._token_provider is None
-            and self._bound_state_credential is not None
-            and self._bound_state_endpoint is not None
-            and _normalized_azure_responses_endpoint(self.api_base)
-            == self._bound_state_endpoint
-        )
-
-    def conversation_state_transport_receipt(
-        self,
-        model: str | None = None,
-    ) -> ProviderConversationTransportReceipt | None:
-        """Return the static Azure Responses transport receipt, when eligible."""
-        if not self.supports_bound_conversation_state():
-            return None
-        assert self._bound_state_credential is not None
-        assert self._bound_state_endpoint is not None
-        return ProviderConversationTransportReceipt(
-            provider="azure_openai",
-            account=sha256(self._bound_state_credential.encode("utf-8")).hexdigest(),
-            endpoint=self._bound_state_endpoint,
-            protocol="azure_openai.responses.v1",
             model=model or self.default_model,
         )
 
@@ -296,23 +224,12 @@ class AzureOpenAIProvider(LLMProvider):
         """Build the Responses API request body from Chat-Completions-style args."""
         deployment = model or self.default_model
         sanitized_messages = self._sanitize_empty_content(messages)
-        sanitized_state = (
-            provider_context.conversation_state
-            if provider_context is not None
-            else None
-        )
-        if sanitized_state is not None:
-            sanitized_state = sanitized_state.with_pending_messages(
-                self._sanitize_empty_content(sanitized_state.pending_messages)
-            )
-        instructions, input_items, replayed = prepare_responses_input(
+        instructions, input_items = convert_messages(
             sanitized_messages,
-            state=sanitized_state,
-            provider=self._responses_state_provider(),
-            model=deployment,
-            replay_reasoning=self._reasoning_replay_target(deployment, provider_context)
-            is not None,
+            replay_target=self._reasoning_replay_target(deployment, provider_context),
         )
+        # A compaction item replaces earlier history, so reasoning.context applies.
+        replayed = False
         native_compaction = (
             provider_context.native_compaction if provider_context is not None else None
         )
@@ -518,10 +435,6 @@ class AzureOpenAIProvider(LLMProvider):
                 response,
                 state_provider=self._responses_state_provider(),
                 state_model=str(body["model"]),
-                state_input_items=cast(list[dict[str, Any]], body["input"]),
-                transport_receipt=self.conversation_state_transport_receipt(
-                    str(body["model"])
-                ),
                 replay_target=self._reasoning_replay_target(str(body["model"]), provider_context),
             )
         except ProviderRequestRejected:
@@ -577,17 +490,6 @@ class AzureOpenAIProvider(LLMProvider):
                     completed=capture.succeeded,
                 )
             if capture.completed and is_replayable_finish_reason(finish_reason):
-                transport_receipt = self.conversation_state_transport_receipt(
-                    str(body["model"])
-                )
-                result.provider_state = build_responses_state(
-                    provider=self._responses_state_provider(),
-                    model=str(body["model"]),
-                    input_items=cast(list[dict[str, Any]], body["input"]),
-                    output_items=capture.output_items,
-                    usage=usage,
-                    transport_receipt=transport_receipt,
-                )
                 result.native_compaction = extract_native_compaction(
                     capture.output_items,
                     provider=self._responses_state_provider(),

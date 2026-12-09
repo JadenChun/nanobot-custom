@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from filelock import Timeout
 
-from kohaku.providers.base import ProviderConversationState
 from kohaku.session.manager import Session, SessionManager, SessionStorageError
 
 
@@ -133,55 +132,70 @@ class TestAtomicSave:
         peer.save(session)
         assert peer._get_session_path(session.key).is_file()
 
-    def test_provider_state_round_trips_in_private_record_only(self, tmp_path: Path):
+    @staticmethod
+    def _write_legacy_session(mgr: SessionManager, key: str, secret: str, *, padding: int = 0) -> Path:
+        """Write a session file as an older binary did: a provider_state record included."""
+        path = mgr._get_session_path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        records = [
+            {
+                "_type": "metadata",
+                "key": key,
+                "created_at": datetime.now().isoformat(),
+                "updated_at": datetime.now().isoformat(),
+                "metadata": {},
+                "last_consolidated": 0,
+            },
+            {
+                "_type": "provider_state",
+                "state": {
+                    "kind": "openai_responses",
+                    "provider": "openai:https://api.openai.com/v1",
+                    "model": "gpt-5.6",
+                    "version": 1,
+                    "payload": {
+                        "items": [
+                            {"type": "reasoning", "encrypted_content": secret + "x" * padding},
+                        ],
+                    },
+                    "pending_messages": [{"role": "user", "content": "continue"}],
+                },
+            },
+            {"role": "user", "content": "visible preview"},
+        ]
+        path.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
+        return path
+
+    def test_legacy_provider_state_record_is_ignored_on_read_and_never_rewritten(
+        self, tmp_path: Path,
+    ):
         mgr = SessionManager(tmp_path)
         secret = "encrypted-reasoning-blob"
-        session = Session(
-            key="test:provider-state",
-            provider_state=ProviderConversationState(
-                kind="openai_responses",
-                provider="openai:https://api.openai.com/v1",
-                model="gpt-5.6",
-                version=1,
-                payload={
-                    "items": [
-                        {
-                            "type": "reasoning",
-                            "encrypted_content": secret,
-                        }
-                    ]
-                },
-                pending_messages=[{"role": "user", "content": "continue"}],
-            ),
-        )
-        session.add_message("user", "hello")
-        mgr.save(session)
+        path = self._write_legacy_session(mgr, "test:legacy-provider-state", secret)
 
-        records = [
-            json.loads(line)
-            for line in mgr._get_session_path(session.key)
-            .read_text(encoding="utf-8")
-            .splitlines()
-        ]
-        assert [record.get("_type") for record in records] == [
-            "metadata",
-            "provider_state",
-            None,
-        ]
-        assert secret in records[1]["state"]["payload"]["items"][0]["encrypted_content"]
-
-        mgr.invalidate(session.key)
-        loaded = mgr.get_or_create(session.key)
-        assert loaded.provider_state is not None
-        assert loaded.provider_state.to_private_record() == session.provider_state.to_private_record()
-
-        public_payload = mgr.read_session_file(session.key)
+        loaded = mgr.get_or_create("test:legacy-provider-state")
+        assert loaded.messages == [{"role": "user", "content": "visible preview"}]
+        public_payload = mgr.read_session_file(loaded.key)
         assert public_payload is not None
-        assert public_payload["messages"] == [session.messages[0]]
+        assert public_payload["messages"] == [loaded.messages[0]]
         assert secret not in json.dumps(public_payload)
         assert secret not in json.dumps(mgr.list_sessions())
 
-    def test_provider_state_does_not_consume_list_preview_budget(
+        loaded.add_message("assistant", "next answer")
+        mgr.save(loaded)
+
+        text = path.read_text(encoding="utf-8")
+        assert secret not in text
+        records = [json.loads(line) for line in text.splitlines()]
+        assert "provider_state" not in [record.get("_type") for record in records]
+        mgr.invalidate(loaded.key)
+        reloaded = mgr.get_or_create(loaded.key)
+        assert [message["content"] for message in reloaded.messages] == [
+            "visible preview",
+            "next answer",
+        ]
+
+    def test_legacy_provider_state_does_not_consume_list_preview_budget(
         self,
         tmp_path: Path,
         monkeypatch,
@@ -191,44 +205,25 @@ class TestAtomicSave:
         # Include the additive event identity in the visible row budget.
         monkeypatch.setattr(session_manager, "_SESSION_LIST_PREVIEW_MAX_CHARS", 200)
         mgr = SessionManager(tmp_path)
-        session = Session(
-            key="test:provider-state-preview",
-            provider_state=ProviderConversationState(
-                kind="openai_responses",
-                provider="openai:test",
-                model="test-model",
-                version=1,
-                payload={"items": [{"encrypted_content": "x" * 200}]},
-            ),
-        )
-        session.add_message("user", "visible preview")
-        mgr.save(session)
+        self._write_legacy_session(mgr, "test:provider-state-preview", "blob", padding=200)
 
         assert mgr.list_sessions()[0]["preview"] == "visible preview"
 
-    def test_clear_and_fork_discard_provider_state(self, tmp_path: Path):
+    def test_fork_of_a_legacy_session_writes_no_provider_state_record(self, tmp_path: Path):
         mgr = SessionManager(tmp_path)
-        state = ProviderConversationState(
-            kind="openai_responses",
-            provider="openai:test",
-            model="gpt-5.6",
-            version=1,
-            payload={"items": []},
-        )
-        source = Session(key="test:state-source", provider_state=state)
-        source.add_message("user", "hello")
-        mgr.save(source)
+        self._write_legacy_session(mgr, "test:state-source", "blob")
 
-        fork = mgr.fork_session_before_user_index(
-            source.key,
-            "test:state-fork",
-            1,
-        )
+        fork = mgr.fork_session_before_user_index("test:state-source", "test:state-fork", 1)
+
         assert fork is not None
-        assert fork.provider_state is None
-
-        source.clear()
-        assert source.provider_state is None
+        mgr.save(fork)
+        records = [
+            json.loads(line)
+            for line in mgr._get_session_path("test:state-fork")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert "provider_state" not in [record.get("_type") for record in records]
 
     def test_invalid_provider_state_record_is_not_public_history(self, tmp_path: Path):
         mgr = SessionManager(tmp_path)
@@ -262,7 +257,6 @@ class TestAtomicSave:
 
         loaded = mgr._load("test:bad-provider-state")
         assert loaded is not None
-        assert loaded.provider_state is None
         assert loaded.messages == [{"role": "user", "content": "safe"}]
 
 

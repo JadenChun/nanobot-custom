@@ -126,7 +126,6 @@ async def test_governor_replacement_keeps_runtime_notes_and_no_tools_obeys_hard_
     )
     from kohaku.agent.tools.registry import ToolRegistry
     from kohaku.providers.base import LLMResponse, LLMUsage
-    from kohaku.providers.conversation_state import ProviderConversationStateController
     from tests.agent.test_source_summary import SummaryProvider, runtime
 
     async with setup_read(tmp_path, 'evidence ' * 12000) as (writer, tool, store, _, _):
@@ -139,7 +138,6 @@ async def test_governor_replacement_keeps_runtime_notes_and_no_tools_obeys_hard_
         state = ModelRequestState(
             ContextGovernanceConfig(provider, 'fixture', registry, None, writer.owner.key, 16000,
                 context_window_tokens=8192, max_tokens=256, preserve_source=True),
-            ProviderConversationStateController(provider=provider, model='fixture', messages=raw),
             source=source, source_compaction=SourceCompactionState(writer, runtime(provider), raw, None))
         state.usage = LLMUsage.empty_request()
         note = RuntimeNode('retry', {'role': 'user', 'content': 'Retry instruction exactly once'})

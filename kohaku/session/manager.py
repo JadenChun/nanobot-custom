@@ -38,7 +38,6 @@ from loguru import logger
 from kohaku.attachments.context import media_paths_for_message
 from kohaku.config.paths import get_default_sessions_root, get_legacy_sessions_dir
 from kohaku.context.types import SessionPromptSnapshot
-from kohaku.providers.base import ProviderConversationState
 from kohaku.providers.openai_responses.reasoning_replay import (
     REASONING_REPLAY_KEY,
     strip_reasoning_replay,
@@ -358,7 +357,6 @@ class Session:
     metadata: dict[str, Any] = field(default_factory=dict)
     # Keep the legacy storage name while persisted sessions and SDK callers migrate.
     last_consolidated: int = 0
-    provider_state: ProviderConversationState | None = field(default=None, repr=False)
     policy: SessionPolicy = field(default_factory=SessionPolicy, repr=False, compare=False)
 
     revision: int = 0
@@ -367,7 +365,6 @@ class Session:
     prompt_snapshot: SessionPromptSnapshot | None = field(default=None, repr=False, compare=False)
     _base_messages: list[dict[str, Any]] | None = field(default=None, repr=False, compare=False)
     _base_metadata: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
-    _base_provider_state: ProviderConversationState | None = field(default=None, repr=False, compare=False)
     _base_revision: int = field(default=0, repr=False, compare=False)
     _base_generation: int = field(default=0, repr=False, compare=False)
     _base_incarnation: str | None = field(default=None, repr=False, compare=False)
@@ -385,7 +382,6 @@ class Session:
     def _remember_committed_base(self) -> None:
         self._base_messages = deepcopy(self.messages)
         self._base_metadata = deepcopy(self.metadata)
-        self._base_provider_state = deepcopy(self.provider_state)
         self._base_revision = self.revision
         self._base_generation = self.generation
         self._base_incarnation = self.incarnation
@@ -508,20 +504,6 @@ class Session:
                 # Never discard dispatch evidence to make two branches merge.
                 raise SessionWriteConflict()
             candidate.updated_at = max(self.updated_at, disk.updated_at, key=lambda value: value.timestamp())
-            if not self._replacement_pending:
-                if self.provider_state == self._base_provider_state:
-                    candidate.provider_state = deepcopy(disk.provider_state)
-                elif disk.provider_state not in (self._base_provider_state, self.provider_state):
-                    raise SessionWriteConflict()
-                if disk.messages != (self._base_messages or []):
-                    if (
-                        self.provider_state != self._base_provider_state
-                        and self.provider_state != disk.provider_state
-                    ):
-                        raise SessionWriteConflict()
-                    if len(candidate.messages) > len(disk.messages):
-                        # Independent transcript branches cannot share a provider handle.
-                        candidate.provider_state = None
             if not self._replacement_pending and not self._projection_edit_pending:
                 candidate.last_consolidated = max(disk.last_consolidated, self.last_consolidated)
         else:
@@ -532,7 +514,6 @@ class Session:
         if self._replacement_pending:
             for key in ("context_checkpoint", "runtime_checkpoint", "_last_summary"):
                 candidate.metadata.pop(key, None)
-            candidate.provider_state = None
         candidate.revision = (disk.revision if disk else 0) + 1
         candidate._committed_reasoning = committed_reasoning
         return candidate
@@ -546,7 +527,6 @@ class Session:
         self.created_at = candidate.created_at
         self.updated_at = candidate.updated_at
         self.last_consolidated = candidate.last_consolidated
-        self.provider_state = candidate.provider_state
         self._remember_committed_base()
 
     def require_checkpoint_base(self, disk: "Session | None") -> "Session":
@@ -562,13 +542,12 @@ class Session:
         checkpoint = self.metadata.get(_RUNTIME_CHECKPOINT_KEY)
         if disk.metadata.get(_RUNTIME_CHECKPOINT_KEY) not in (
             self._base_metadata.get(_RUNTIME_CHECKPOINT_KEY), checkpoint,
-        ) or disk.provider_state not in (self._base_provider_state, self.provider_state):
+        ):
             raise SessionWriteConflict()
         return checkpoint
 
     def publish_checkpoint_write(self, checkpoint: object) -> None:
         self._base_metadata[_RUNTIME_CHECKPOINT_KEY] = deepcopy(checkpoint)
-        self._base_provider_state = deepcopy(self.provider_state)
 
     def publish_committed_metadata_update(self, accepted: dict[str, Any]) -> None:
         self.metadata.update(accepted)
@@ -594,7 +573,6 @@ class Session:
             self.incarnation = self._base_incarnation = committed.incarnation
             self._base_messages = deepcopy(committed.messages)
             self._base_metadata = deepcopy(committed.metadata)
-            self._base_provider_state = deepcopy(committed.provider_state)
         self.metadata.update(deepcopy(accepted))
         self._base_metadata.update(deepcopy(accepted))
         for name in accepted_removals:
@@ -630,7 +608,6 @@ class Session:
         self._reasoning_stash.clear()
         self._replacement_pending = True
         self.last_consolidated = 0
-        self.provider_state = None
         for key in ("context_checkpoint", "runtime_checkpoint", "_last_summary"):
             self.metadata.pop(key, None)
         self.updated_at = datetime.now()
@@ -638,8 +615,6 @@ class Session:
     def __post_init__(self) -> None:
         if not isinstance(cast(object, self.metadata), dict):
             self.metadata = {}
-        if not isinstance(cast(object, self.provider_state), ProviderConversationState):
-            self.provider_state = None
         # An out-of-range offset (corrupt metadata) would hide all history; reset it.
         last_consolidated = cast(object, self.last_consolidated)
         if (
@@ -2055,7 +2030,6 @@ class JsonlSessionStore:
                 raise SessionStorageError()
             messages: list[dict[str, Any]] = []
             metadata: dict[str, Any] = {}
-            provider_state: ProviderConversationState | None = None
             created_at: datetime | None = None
             updated_at: datetime | None = None
             last_consolidated = 0
@@ -2074,7 +2048,7 @@ class JsonlSessionStore:
                 row = _json_object(value)
                 record_type = row.get("_type")
                 if record_type == "metadata":
-                    if metadata_seen or messages or provider_state is not None:
+                    if metadata_seen or messages:
                         raise SessionStorageError()
                     metadata_seen = True
                     key_value = row.get("key")
@@ -2107,10 +2081,8 @@ class JsonlSessionStore:
                     )
                     last_consolidated = _archive_offset(row)
                 elif record_type == _PROVIDER_STATE_RECORD_TYPE:
-                    if not metadata_seen or provider_state is not None:
-                        raise SessionStorageError()
-                    provider_state = ProviderConversationState.from_private_record(row.get("state"))
-                    if provider_state is None:
+                    # Retired record from older versions: accepted, ignored, never rewritten.
+                    if not metadata_seen:
                         raise SessionStorageError()
                 else:
                     if not metadata_seen:
@@ -2125,13 +2097,11 @@ class JsonlSessionStore:
                 updated_at=updated_at or datetime.now(),
                 metadata=metadata,
                 last_consolidated=last_consolidated,
-                provider_state=provider_state,
                 revision=revision,
                 generation=generation,
                 incarnation=incarnation,
             )
-            if _migrate_legacy_exec_session_records(session.messages, session.metadata):
-                session.provider_state = None
+            _migrate_legacy_exec_session_records(session.messages, session.metadata)
             Session.record_committed_base(session)
             return session
         except (SessionStorageError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
@@ -2184,26 +2154,9 @@ class JsonlSessionStore:
                 or not isinstance(raw.get("checkpoint"), dict)
             ):
                 raise SessionStorageError()
-            provider_record = raw.get("provider_state")
-            if provider_record is not None and (
-                not isinstance(provider_record, dict)
-                or set(cast(dict[object, object], provider_record)) not in (
-                    {"kind", "provider", "model", "version", "payload", "pending_messages"},
-                    {"kind", "provider", "model", "version", "payload", "pending_messages",
-                     "conversation_binding", "transport_receipt"},
-                )
-            ):
-                raise SessionStorageError()
-            provider_state = (
-                None
-                if provider_record is None
-                else ProviderConversationState.from_private_record(cast(object, provider_record))
-            )
-            if provider_record is not None and provider_state is None:
-                raise SessionStorageError()
+            # raw["provider_state"] is a retired field: any value is accepted and ignored.
             detached = deepcopy(session)
             detached.metadata[_RUNTIME_CHECKPOINT_KEY] = deepcopy(raw["checkpoint"])
-            detached.provider_state = provider_state
             Session.record_committed_base(detached)
             return detached
         except (SessionStorageError, UnicodeError, json.JSONDecodeError, ValueError, TypeError):
@@ -2249,7 +2202,6 @@ class JsonlSessionStore:
             created_at: datetime | None = None
             updated_at: datetime | None = None
             last_consolidated = 0
-            provider_state: ProviderConversationState | None = None
             revision = generation = 0
             incarnation = "legacy"
             metadata_seen = False
@@ -2265,7 +2217,7 @@ class JsonlSessionStore:
 
                     record_type = data.get("_type")
                     if record_type == "metadata":
-                        if strict and (metadata_seen or messages or provider_state is not None):
+                        if strict and (metadata_seen or messages):
                             raise SessionStorageError()
                         metadata_seen = True
                         revision = _storage_counter(data.get("revision", 0))
@@ -2296,9 +2248,8 @@ class JsonlSessionStore:
                         )
                         last_consolidated = _archive_offset(data)
                     elif record_type == _PROVIDER_STATE_RECORD_TYPE:
-                        provider_state = ProviderConversationState.from_private_record(
-                            data.get("state")
-                        )
+                        # Retired record from older versions: accepted and ignored.
+                        continue
                     else:
                         messages.append(data)
 
@@ -2311,13 +2262,11 @@ class JsonlSessionStore:
                 updated_at=updated_at or datetime.now(),
                 metadata=metadata,
                 last_consolidated=last_consolidated,
-                provider_state=provider_state,
                 revision=revision, generation=generation, incarnation=incarnation,
             )
             if not strict:
                 self._overlay_checkpoint_unlocked(session, path)
-            if _migrate_legacy_exec_session_records(session.messages, session.metadata):
-                session.provider_state = None
+            _migrate_legacy_exec_session_records(session.messages, session.metadata)
             Session.record_committed_base(session)
             return session
         except _SESSION_DATA_ERRORS as e:
@@ -2349,7 +2298,6 @@ class JsonlSessionStore:
             created_at: datetime | None = None
             updated_at: datetime | None = None
             last_consolidated = 0
-            provider_state: ProviderConversationState | None = None
             skipped = 0
 
             with open(path, encoding="utf-8") as f:
@@ -2387,20 +2335,15 @@ class JsonlSessionStore:
                                 updated_at = datetime.fromisoformat(updated_at_value)
                         last_consolidated = _archive_offset(data)
                     elif record_type == _PROVIDER_STATE_RECORD_TYPE:
-                        candidate = ProviderConversationState.from_private_record(
-                            data.get("state")
-                        )
-                        if candidate is None:
-                            skipped += 1
-                        else:
-                            provider_state = candidate
+                        # Retired record from older versions: accepted and ignored.
+                        continue
                     else:
                         messages.append(data)
 
             if skipped:
                 logger.warning("Skipped {} corrupt lines in session {}", skipped, key)
 
-            if not messages and not metadata and provider_state is None:
+            if not messages and not metadata:
                 return None
 
             session = Session(
@@ -2410,11 +2353,9 @@ class JsonlSessionStore:
                 updated_at=updated_at or datetime.now(),
                 metadata=metadata,
                 last_consolidated=last_consolidated,
-                provider_state=provider_state,
             )
             self._overlay_checkpoint_unlocked(session, path)
-            if _migrate_legacy_exec_session_records(session.messages, session.metadata):
-                session.provider_state = None
+            _migrate_legacy_exec_session_records(session.messages, session.metadata)
             return session
         except _SESSION_DATA_ERRORS as e:
             logger.warning("Repair failed for session {}: {}", key, e)
@@ -2525,11 +2466,8 @@ class JsonlSessionStore:
                 "base_generation": disk.generation,
                 "base_incarnation": disk.incarnation,
                 "checkpoint": checkpoint,
-                "provider_state": (
-                    session.provider_state.to_private_record()
-                    if session.provider_state is not None
-                    else None
-                ),
+                # Retired field: still written (null) so an older binary can read the sidecar.
+                "provider_state": None,
             }
             target = self.get_runtime_checkpoint_path(session.key)
             tmp = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
@@ -2557,7 +2495,6 @@ class JsonlSessionStore:
                 raise SessionStorageError()
             overlaid = self.overlay_managed_checkpoint_bytes(session, checkpoint_path.read_bytes())
             session.metadata = overlaid.metadata
-            session.provider_state = overlaid.provider_state
             Session.record_committed_base(session)
 
     def _overlay_runtime_checkpoint_unlocked(self, session: Session, main_path: Path) -> None:
@@ -2591,18 +2528,11 @@ class JsonlSessionStore:
             ):
                 checkpoint_path.unlink(missing_ok=True)
                 return
-            provider_record = raw.get("provider_state")
-            provider_state = (
-                None
-                if provider_record is None
-                else ProviderConversationState.from_private_record(provider_record)
-            )
-            if provider_record is not None and provider_state is None:
-                raise ValueError("invalid checkpoint provider state")
+            # raw["provider_state"] and "provider_state_checkpoint_version" are retired:
+            # any value is accepted and ignored.
             session.metadata[_RUNTIME_CHECKPOINT_KEY] = cast(
                 dict[str, Any], raw["checkpoint"]
             )
-            session.provider_state = provider_state
         except FileNotFoundError:
             return
         except _RUNTIME_CHECKPOINT_DATA_ERRORS as exc:
@@ -2665,13 +2595,6 @@ class JsonlSessionStore:
             "last_consolidated": session.last_consolidated,
         }
         rows: list[dict[str, Any]] = [metadata_line]
-        if session.provider_state is not None:
-            rows.append(
-                {
-                    "_type": _PROVIDER_STATE_RECORD_TYPE,
-                    "state": session.provider_state.to_private_record(),
-                }
-            )
         # In-memory provider reasoning must never reach the legacy file.
         rows.extend(strip_reasoning_replay(session.messages))
         try:

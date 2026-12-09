@@ -15,7 +15,6 @@ from kohaku.events import AgentEvent, ContextCompactionEvent, EventSink
 from kohaku.providers.base import (
     GenerationSettings,
     LLMResponse,
-    ProviderConversationState,
     ToolCallRequest,
 )
 from kohaku.providers.native_compaction import NativeCompaction
@@ -132,16 +131,6 @@ def _tool_round(call_id: str) -> list[dict]:
     ]
 
 
-def _provider_state() -> ProviderConversationState:
-    return ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="test-model",
-        version=1,
-        payload={"items": []},
-    )
-
-
 def _native_compaction() -> NativeCompaction:
     return NativeCompaction(
         provider="openai:test",
@@ -252,33 +241,7 @@ class TestTurnTranscriptSummary:
         assert call["tools"] == []
         provider_context = call["provider_context"]
         assert provider_context.native_compaction == item
-        assert provider_context.conversation_state is None
         mock_provider.accepts_native_compaction.assert_called_once_with(item, "test-model")
-
-    async def test_native_compaction_does_not_read_bound_context_size(
-        self,
-        consolidator,
-        mock_provider,
-        runtime,
-    ):
-        accepted = [
-            {"role": "system", "content": "stable system"},
-            {"role": "user", "content": "raw history must not be replayed"},
-        ]
-        runtime = replace(runtime, context_window_tokens=4_096)
-        mock_provider.accepts_native_compaction.return_value = True
-        mock_provider.chat_with_retry.return_value = LLMResponse(content="checkpoint")
-        # A bound-state payload size is no longer an input: only the item matters.
-        result = await consolidator.summarize_provider_compaction(
-            _native_compaction(),
-            accepted,
-            None,
-            runtime=runtime,
-            session_key="test:turn",
-            tools=[],
-        )
-        assert result == "checkpoint"
-        mock_provider.chat_with_retry.assert_awaited_once()
 
     async def test_rejected_native_compaction_uses_the_portable_request(
         self,
@@ -670,7 +633,6 @@ class TestCompactIdleSession:
         )
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:test")
-        session.provider_state = _provider_state()
         old_ts = session.updated_at
         for i in range(20):
             session.add_message("user", f"user msg {i}")
@@ -688,7 +650,6 @@ class TestCompactIdleSession:
         assert len(reloaded.messages) == 41
         assert reloaded.messages[0]["content"] == "user msg 0"
         assert reloaded.last_archived == 40
-        assert reloaded.provider_state is None
         visible = reloaded.get_history(max_messages=40)
         assert [m["content"] for m in visible] == [SUMMARY_CONTINUATION_TEXT]
         meta = reloaded.metadata.get("_last_summary")
@@ -778,7 +739,6 @@ class TestCompactIdleSession:
     ):
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:archived-idle")
-        session.provider_state = _provider_state()
         session.add_message("user", "already archived")
         session.add_message("assistant", "old answer")
         session.last_archived = 2
@@ -795,14 +755,12 @@ class TestCompactIdleSession:
         reloaded = sessions.get_or_create("cli:archived-idle")
         assert reloaded.last_archived == 2
         assert "_last_summary" not in reloaded.metadata
-        assert reloaded.provider_state == _provider_state()
         assert store.read_unprocessed_history(since_cursor=0) == []
 
     @pytest.mark.asyncio
     async def test_next_turn_rebuilds_context_after_idle_compaction(
         self, tmp_path, admitted_async, mock_provider,
     ):
-        mock_provider.can_resume_conversation_state.return_value = True
         mock_provider.estimate_prompt_tokens.return_value = (100, "test")
         mock_provider.chat_with_retry.return_value = LLMResponse(
             content="Archived conversation summary.", finish_reason="stop",
@@ -813,7 +771,6 @@ class TestCompactIdleSession:
             for i in range(10):
                 session.add_message("user", f"question-{i}")
                 session.add_message("assistant", f"answer-{i}")
-            session.provider_state = _provider_state()
             loop.sessions.save(session)
             await loop.consolidator.compact_idle_session(
                 session.key, runtime=loop.llm_runtime(),
@@ -829,7 +786,6 @@ class TestCompactIdleSession:
             assert response is not None
             assert response.content == "Next answer."
             sent = mock_provider.chat_with_retry.call_args.kwargs
-            assert sent["provider_context"].conversation_state is None
             messages = sent["messages"]
             contents = [message.get("content", "") for message in messages]
             assert [message["role"] for message in messages] == [
@@ -847,11 +803,10 @@ class TestCompactIdleSession:
             await loop.aclose()
 
     @pytest.mark.asyncio
-    async def test_archive_failure_preserves_provider_state(self, real_consolidator, runtime):
+    async def test_archive_failure_preserves_session_history(self, real_consolidator, runtime):
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:failed-archive")
         session.add_message("user", "Keep this context")
-        session.provider_state = _provider_state()
         sessions.save(session)
         real_consolidator.archive_session = AsyncMock(side_effect=OSError("disk full"))
 
@@ -860,9 +815,9 @@ class TestCompactIdleSession:
 
         sessions.invalidate(session.key)
         reloaded = sessions.get_or_create(session.key)
-        assert reloaded.provider_state == _provider_state()
         assert reloaded.last_archived == 0
         assert "_last_summary" not in reloaded.metadata
+        assert reloaded.get_history() == [{"role": "user", "content": "Keep this context"}]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("summary", [None, ""])
@@ -870,7 +825,6 @@ class TestCompactIdleSession:
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:missing-summary")
         session.add_message("user", "Keep this context")
-        session.provider_state = _provider_state()
         sessions.save(session)
         real_consolidator.archive_session = AsyncMock(return_value=summary)
         events = []
@@ -886,7 +840,6 @@ class TestCompactIdleSession:
         assert [event.phase for event in events] == ["started", "failed"]
         sessions.invalidate(session.key)
         reloaded = sessions.get_or_create(session.key)
-        assert reloaded.provider_state == _provider_state()
         assert reloaded.last_archived == 0
         assert reloaded.get_history() == [{"role": "user", "content": "Keep this context"}]
 
@@ -1021,7 +974,6 @@ class TestCompactIdleSession:
     ):
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:concurrent")
-        session.provider_state = _provider_state()
         session.add_message("user", "captured user")
         session.add_message("assistant", "captured assistant")
         sessions.save(session)
@@ -1042,7 +994,6 @@ class TestCompactIdleSession:
         reloaded = sessions.get_or_create("cli:concurrent")
         assert len(reloaded.messages) == 5
         assert reloaded.last_archived == 2
-        assert reloaded.provider_state is None
         assert reloaded.get_history()[-1]["content"] == "late assistant"
         assert [m["content"] for m in reloaded.get_history()] == [
             SUMMARY_CONTINUATION_TEXT, "late user", "late assistant",
@@ -1087,7 +1038,6 @@ class TestCompactIdleSession:
         mock_provider.chat_with_retry.side_effect = RuntimeError("LLM unavailable")
         sessions = real_consolidator.sessions
         session = sessions.get_or_create("cli:rawdrop")
-        session.provider_state = _provider_state()
         for i in range(18):
             session.add_message("user", f"user msg {i}")
             session.add_message("assistant", f"assistant msg {i}")
@@ -1106,7 +1056,6 @@ class TestCompactIdleSession:
         reloaded = sessions.get_or_create("cli:rawdrop")
         assert len(reloaded.messages) == 39
         assert reloaded.messages[-2]["content"] == "RETAINED_SUFFIX_marker"
-        assert reloaded.provider_state is None
 
     @pytest.mark.asyncio
     async def test_idle_compact_writes_session_key_to_history(

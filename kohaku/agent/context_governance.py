@@ -31,11 +31,6 @@ from kohaku.providers.base import (
     LLMUsage,
     ProviderCallContext,
 )
-from kohaku.providers.conversation_state import (
-    ConversationRequestBinding,
-    ProviderConversationStateController,
-    allows_conversation_message_merge,
-)
 from kohaku.providers.image_history import recent_image_messages
 from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.provider_policy import RequestAccountingPolicy
@@ -307,7 +302,6 @@ class ModelRequestState:
     """Context state shared by every provider request in one runner turn."""
 
     config: ContextGovernanceConfig
-    conversation: ProviderConversationStateController
     usage: LLMUsage | None = None
     local_usage_anchor: LocalUsageAnchor | None = field(default=None, repr=False)
     prompt_usage_anchor: PromptUsageAnchor | None = field(default=None, repr=False)
@@ -322,10 +316,6 @@ class ModelRequestState:
     events: EventSink = NO_EVENTS
     prepared_stream: bool = False
     prepared_tool_choice: str | dict[str, Any] | None = None
-    # The loop creates this from its admitted session, policy, and execution
-    # fence.  Request preparation fills in the effective tool policy for each
-    # dispatch; callers without that authority intentionally stay stateless.
-    conversation_binding: ConversationRequestBinding | None = None
     context_usage_epoch: int = 0
     context_usage: ContextUsageSnapshot | None = None
     prepared_context_usage_epoch: int | None = None
@@ -406,7 +396,6 @@ class ContextGovernor:
             state.messages = None
             state.source_view = None
             state.tool_definitions = None
-            state.conversation.replace_transcript(compaction.raw_messages)
         return updated.with_runtime(*notes)
 
     @staticmethod
@@ -477,7 +466,6 @@ class ContextGovernor:
             state.invalidate_context_usage()
             state.local_usage_anchor = None
             state.prompt_usage_anchor = None
-            state.conversation.replace_transcript(compaction.raw_messages)
         return updated.with_runtime(*notes)
 
     @staticmethod
@@ -706,7 +694,6 @@ class ContextGovernor:
         state.invalidate_context_usage()
         state.local_usage_anchor = None
         state.prompt_usage_anchor = None
-        state.conversation.replace_transcript(compaction.raw_messages)
         if committed is not None and compaction.on_checkpoint is not None:
             try:
                 compaction.on_checkpoint(committed)
@@ -1016,8 +1003,6 @@ class ContextGovernor:
                 and prepared[-1].get("content") != SUMMARY_CONTINUATION_TEXT
                 and not is_hidden_history_message(injection)
                 and not is_hidden_history_message(prepared[-1])
-                and allows_conversation_message_merge(injection)
-                and allows_conversation_message_merge(prepared[-1])
             ):
                 merged = dict(prepared[-1])
                 left_meta = merged.get("_meta")
@@ -1662,7 +1647,6 @@ class ContextGovernor:
             state.invalidate_context_usage()
             state.local_usage_anchor = None
             state.prompt_usage_anchor = None
-            state.conversation.replace_transcript(updated.messages())
         return updated.with_runtime(*extensions)
 
     async def prepare_request(
@@ -1681,7 +1665,6 @@ class ContextGovernor:
         rejected_input_tokens: int | None = None,
     ) -> tuple[list[dict[str, Any]], ProviderCallContext | None]:
         """Prepare, compact or fit, and record the exact provider payload."""
-        binding = self._binding_for_request(state, tool_definitions)
         generation = self._captured_generation(state.config)
         current_epoch = state.source.projection_epoch if state.source is not None else None
         if (
@@ -1793,16 +1776,9 @@ class ContextGovernor:
             state.tool_definitions = deepcopy(tool_definitions)
             state.prepared_stream = stream
             state.prepared_tool_choice = tool_choice
-            # Source checkpoints remain portable: never resume opaque provider
-            # state, but preserve the same hard final-transport limits as a
-            # normal runtime request.
-            provider_context = state.conversation.prepare_request(
-                messages,
-                context_window_tokens=state.config.context_window_tokens,
-                completion_reserve_tokens=state.config.max_tokens,
-                resume_state=False,
-                binding=None,
-            )
+            # Preserve the same hard final-transport limits as a normal
+            # runtime request.
+            provider_context = self.independent_request_context(state.config)
             final_context = replace(
                 provider_context or ProviderCallContext(),
                 events=state.events,
@@ -1837,7 +1813,6 @@ class ContextGovernor:
         prepared = self.prepare_messages_for_model(state.config, messages)
         image_view_changed = recent_image_messages(messages) != messages
         if image_view_changed:
-            state.conversation.invalidate()
             state.local_usage_anchor = None
             state.prompt_usage_anchor = None
             request_context = replace(
@@ -1845,17 +1820,11 @@ class ContextGovernor:
                 local_usage_anchor=None,
                 prompt_usage_anchor=None,
             )
-        model_messages: list[dict[str, Any]] | None = prepared
-        supplemental_messages: list[dict[str, Any]] | None = None
-        if transcript is not None and tool_definitions is None and not image_view_changed:
-            model_messages = None
-            supplemental_messages = [prepared[-1]]
         usage_matches_messages = (
             state.messages is not None
             and prepared == state.messages
             and tool_definitions == state.tool_definitions
         )
-        request_was_fitted = False
         compaction = state.compaction
         if compaction is None:
             pressure = self.request_pressure(
@@ -1891,7 +1860,6 @@ class ContextGovernor:
                 await state.events.emit(
                     ContextCompactionEvent(compaction_id=compaction_id, phase="succeeded"),
                 )
-                request_was_fitted = True
         else:
             pressure = self.request_pressure(
                 state.config,
@@ -1911,24 +1879,7 @@ class ContextGovernor:
                     pressure,
                     tool_definitions=tool_definitions,
                 )
-                model_messages = prepared
-                supplemental_messages = None
-        provider_context = (
-            state.conversation.prepare_request(
-                transcript,
-                context_window_tokens=state.config.context_window_tokens,
-                completion_reserve_tokens=state.config.max_tokens,
-                model_messages=model_messages,
-                supplemental_messages=supplemental_messages,
-                resume_state=not request_was_fitted and not image_view_changed,
-                binding=binding,
-            )
-            if transcript is not None
-            else state.conversation.independent_request_context(
-                context_window_tokens=state.config.context_window_tokens,
-                completion_reserve_tokens=state.config.max_tokens,
-            )
-        )
+        provider_context = self.independent_request_context(state.config)
         provider_context = replace(
             provider_context or ProviderCallContext(),
             events=state.events,
@@ -1998,26 +1949,25 @@ class ContextGovernor:
         return prepared, next_context
 
     @staticmethod
-    def _binding_for_request(
-        state: ModelRequestState,
-        tool_definitions: list[dict[str, Any]] | None,
-    ) -> ConversationRequestBinding | None:
-        """Return one complete binding for both estimate and dispatch.
-
-        A no-tools finalization request has a different capability surface than
-        a normal tool request.  It therefore receives its own value while the
-        rest of the admitted binding remains unchanged.
-        """
-        binding = state.conversation_binding
-        if binding is None:
+    def independent_request_context(
+        config: ContextGovernanceConfig,
+    ) -> ProviderCallContext | None:
+        """Return the typed provider context every transcript-built request carries."""
+        request_limits = derive_provider_request_limits(
+            config.context_window_tokens,
+            config.max_tokens,
+        )
+        if (
+            config.context_window_tokens is None
+            and config.session_key is None
+            and request_limits is None
+        ):
             return None
-        effective_tools: list[dict[str, Any]] = deepcopy(tool_definitions or [])
-        tool_choice: dict[str, str] = {
-            "type": "auto" if tool_definitions is not None else "none",
-        }
-        if binding.tools == effective_tools and binding.tool_choice == tool_choice:
-            return binding
-        return replace(binding, tools=effective_tools, tool_choice=tool_choice)
+        return ProviderCallContext(
+            request_limits=request_limits,
+            context_window_tokens=config.context_window_tokens,
+            session_id=config.session_key,
+        )
 
     @staticmethod
     def input_budget(config: ContextGovernanceConfig) -> int:

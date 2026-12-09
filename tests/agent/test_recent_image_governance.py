@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
-from unittest.mock import Mock
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +16,6 @@ from kohaku.agent.tools.base import Tool
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import TurnRequest
 from kohaku.providers.base import LLMResponse, ToolCallRequest
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.image_history import recent_image_messages
 from kohaku.session.source import SourceValidationError, validate_execution_links
 from kohaku.session.source_projection import RuntimeNode, SourceNode
@@ -36,8 +35,7 @@ def state_for(messages, source):
     return ModelRequestState(
         ContextGovernanceConfig(provider, "fixture", ToolRegistry(), None, "test:images", 16000,
                                 context_window_tokens=4096, max_tokens=256, preserve_source=source),
-        ProviderConversationStateController(provider=provider, model="fixture", messages=messages,
-                                            session_id="test:images"), source=ledger,
+        source=ledger,
     )
 
 
@@ -67,7 +65,6 @@ async def test_budget_projects_images_under_pressure_and_keeps_all_text(monkeypa
         expected = ContextGovernor._merge_adjacent_user_messages_for_model(expected)
     assert result == expected
     assert context.request_limits.total_tokens == 4096 and context.session_id == "test:images"
-    assert context.conversation_state is None
     if source:
         assert state.source.recovery_transcript.messages() == before
         assert state.source_view.messages() == result == raw
@@ -104,14 +101,15 @@ async def test_request_only_notes_are_not_published_and_forged_views_still_fail(
     assert state.source.recovery_transcript == before
 
 
-async def test_legacy_window_precedes_user_merge_and_invalidates_native_estimate(monkeypatch):
+async def test_legacy_window_precedes_user_merge_and_drops_usage_anchors():
     raw = [history()[0], history()[2], history()[3]]
     state = state_for(raw, False)
-    invalidated = Mock(wraps=state.conversation.invalidate)
-    monkeypatch.setattr(state.conversation, "invalidate", invalidated)
+    state.local_usage_anchor = SimpleNamespace(projection_epoch=None)  # type: ignore[assignment]
+    state.prompt_usage_anchor = SimpleNamespace(projection_epoch=None)  # type: ignore[assignment]
     result, context = await ContextGovernor().prepare_request(state, raw, transcript=raw, tool_definitions=None)
     assert images(result) == [image("new-a"), image("new-b")]
-    assert invalidated.called and context.conversation_state is None
+    assert context.local_usage_anchor is None and context.prompt_usage_anchor is None
+    assert state.local_usage_anchor is None and state.prompt_usage_anchor is None
     assert len(images(raw)) == 4
 
 

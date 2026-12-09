@@ -11,7 +11,6 @@ from kohaku.providers.base import (
     LLMProvider,
     LLMResponse,
     ProviderCallContext,
-    ProviderConversationState,
 )
 from kohaku.providers.request_budget import ProviderRequestLimits
 
@@ -484,36 +483,7 @@ async def test_successful_image_retry_preserves_original_messages() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("messages", "payload", "pending_messages"),
-    [
-        (_IMAGE_MSG, {}, _IMAGE_MSG),
-        (
-            [{"role": "user", "content": "continue"}],
-            {
-                "items": [
-                    {
-                        "type": "message",
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_image",
-                                "image_url": "data:image/png;base64,abc",
-                            }
-                        ],
-                    }
-                ]
-            },
-            [],
-        ),
-    ],
-    ids=["pending-image", "opaque-payload-image"],
-)
-async def test_image_retry_discards_provider_state_with_images(
-    messages,
-    payload,
-    pending_messages,
-) -> None:
+async def test_image_retry_keeps_context_and_original_messages() -> None:
     class ContextScriptedProvider(ScriptedProvider):
         def __init__(self, responses):
             super().__init__(responses)
@@ -532,29 +502,17 @@ async def test_image_retry_discards_provider_state_with_images(
         LLMResponse(content="model does not support images", finish_reason="error"),
         LLMResponse(content="ok, no image"),
     ])
-    messages = copy.deepcopy(messages)
+    messages = copy.deepcopy(_IMAGE_MSG)
     original_messages = copy.deepcopy(messages)
-    state = ProviderConversationState(
-        kind="openai_responses",
-        provider="openai:test",
-        model="gpt-5.6",
-        version=1,
-        payload=copy.deepcopy(payload),
-        pending_messages=copy.deepcopy(pending_messages),
-    )
 
     response = await provider.chat_with_retry(
         messages=messages,
-        provider_context=ProviderCallContext(
-            conversation_state=state,
-            session_id="webui:cache-test",
-        ),
+        provider_context=ProviderCallContext(session_id="webui:cache-test"),
     )
 
     assert response.content == "ok, no image"
     retry_context = provider.contexts[-1]
     assert isinstance(retry_context, ProviderCallContext)
-    assert retry_context.conversation_state is None
     assert retry_context.session_id == "webui:cache-test"
     assert messages == original_messages
     public_content = provider.last_kwargs["messages"][0]["content"]
@@ -580,8 +538,7 @@ async def test_non_transient_error_without_images_no_retry() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("outcome", ["stop", "error", "cancel"])
-@pytest.mark.parametrize("state_images", ["pending", "payload"])
-async def test_image_retry_preserves_history_state_and_limits(stream, outcome, state_images):
+async def test_image_retry_preserves_history_and_limits(stream, outcome):
     class RecordingProvider(ScriptedProvider):
         def __init__(self, responses):
             super().__init__(responses)
@@ -603,15 +560,8 @@ async def test_image_retry_preserves_history_state_and_limits(stream, outcome, s
     ])
     messages = copy.deepcopy(_IMAGE_MSG)
     original = copy.deepcopy(messages)
-    state = ProviderConversationState(
-        kind="openai_responses", provider="fixture", model="test-model", version=1,
-        payload={"items": [{"type": "input_image", "image_url": "private-image"}]}
-        if state_images == "payload" else {},
-        pending_messages=copy.deepcopy(messages) if state_images == "pending" else [],
-    )
-    original_state = copy.deepcopy(state)
     context = ProviderCallContext(
-        conversation_state=state, session_id="test-session", context_window_tokens=8192,
+        session_id="test-session", context_window_tokens=8192,
         request_limits=ProviderRequestLimits(total_tokens=8192, completion_reserve_tokens=128),
         events=EventSink(publish=AsyncMock()),
     )
@@ -623,13 +573,11 @@ async def test_image_retry_preserves_history_state_and_limits(stream, outcome, s
         assert await call(messages=messages, provider_context=context) is terminal
     assert provider.calls == 2
     assert messages == original
-    assert state == original_state
     first_messages, first_context = provider.requests[0]
     retry_messages, retry_context = provider.requests[1]
     assert first_messages == original
     assert first_context is context
     assert not LLMProvider._contains_image_content(retry_messages)
-    assert retry_context.conversation_state is None
     assert retry_context.request_limits is context.request_limits
     assert retry_context.session_id == context.session_id
     assert retry_context.context_window_tokens == context.context_window_tokens

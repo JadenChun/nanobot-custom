@@ -12,7 +12,6 @@ from kohaku.providers.openai_responses.parsing import (
     consume_sse_with_reasoning,
     parse_response_output,
 )
-from kohaku.providers.openai_responses.state import build_responses_state, prepare_responses_input
 
 
 def _call(raw: str, item: str = "fc_0") -> dict[str, object]:
@@ -87,7 +86,7 @@ def test_generated_call_hash_cannot_steal_reserved_safe_raw_id(monkeypatch) -> N
 
 
 @pytest.mark.asyncio
-async def test_sse_capture_state_and_pending_replay_keep_exact_native_ids() -> None:
+async def test_sse_capture_keeps_exact_native_ids() -> None:
     raw_call, raw_item = "call_+/雪" + "x" * 90, "item_+/雪" + "y" * 90
     native = {"type": "function_call", "call_id": raw_call, "id": raw_item,
               "name": "noop", "arguments": "{}"}
@@ -111,44 +110,18 @@ async def test_sse_capture_state_and_pending_replay_keep_exact_native_ids() -> N
     assert calls[0].id == f"{raw_call}|{raw_item}"
     assert capture.completed is True
     assert capture.output_items == [native]
-    state = build_responses_state(provider="openai:test", model="model", input_items=[],
-                                  output_items=capture.output_items)
-    state.pending_messages.append({"role": "tool", "tool_call_id": calls[0].id, "content": "ok"})
-    state_before = deepcopy(state)
-    _, items, replayed = prepare_responses_input([], state=state, provider="openai:test", model="model")
-    assert replayed is True
-    assert items[0] == native
-    assert items[1]["call_id"] == items[0]["call_id"] == raw_call
-    assert state == state_before
     assert events == before
 
 
-@pytest.mark.parametrize("compatible", [True, False, None])
-def test_sdk_native_replay_vs_portable_fallback(compatible: bool | None) -> None:
+def test_sdk_response_ids_convert_to_portable_ids() -> None:
     raw_call, raw_item = "call_bad+/" + "雪" * 90, "item_bad+/" + "y" * 90
     native = {"type": "function_call", "call_id": raw_call, "id": raw_item,
               "name": "noop", "arguments": "{}"}
     response = SimpleNamespace(status="completed", output=[SimpleNamespace(**native)])
-    parsed = parse_response_output(response, state_provider="openai:test", state_model="model",
-                                   state_input_items=[])
+    parsed = parse_response_output(response, state_provider="openai:test", state_model="model")
     assert parsed.tool_calls[0].id == f"{raw_call}|{raw_item}"
-    state = parsed.provider_state
-    assert state is not None
-    assert state.payload["items"] == [native]
     pending = {"role": "tool", "tool_call_id": parsed.tool_calls[0].id, "content": "ok"}
-    state.pending_messages.append(pending)
-    before = deepcopy(state)
-    messages = [_call(raw_call, raw_item), pending]
-    _, items, replayed = prepare_responses_input(
-        messages, state=state if compatible is not None else None,
-        provider="openai:test", model="model" if compatible else "other",
-    )
-    assert replayed is (compatible is True)
-    if compatible:
-        assert items[0] == native
-        assert items[1]["call_id"] == items[0]["call_id"] == raw_call
-    else:
-        assert _safe(items[0]["id"])
-        assert _safe(items[0]["call_id"])
-        assert items[1]["call_id"] == items[0]["call_id"]
-    assert state == before
+    _, items = convert_messages([_call(raw_call, raw_item), pending])
+    assert _safe(items[0]["id"])
+    assert _safe(items[0]["call_id"])
+    assert items[1]["call_id"] == items[0]["call_id"]

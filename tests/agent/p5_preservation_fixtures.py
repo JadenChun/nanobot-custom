@@ -66,8 +66,6 @@ async def _make_full_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         provider.get_default_model.return_value = "test-model"
         provider.generation = GenerationSettings(max_tokens=4096)
         provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="Test title"))
-        provider.supports_bound_conversation_state.return_value = False
-        provider.can_resume_conversation_state.return_value = False
 
         def agent(cfg, bus, sessions, tools, mcp, service, delivery):
             return AgentLoop.from_config(

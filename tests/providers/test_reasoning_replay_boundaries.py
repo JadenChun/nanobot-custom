@@ -15,7 +15,6 @@ import pytest
 from kohaku.providers.anthropic_provider import AnthropicProvider
 from kohaku.providers.base import LLMProvider, LLMResponse
 from kohaku.providers.bedrock_provider import BedrockProvider
-from kohaku.providers.conversation_state import ProviderConversationStateController
 from kohaku.providers.legacy_fallback_provider import LegacyFallbackProvider
 from kohaku.providers.openai_responses.reasoning_replay import REASONING_REPLAY_KEY
 from kohaku.providers.pooled_provider import PooledProvider
@@ -154,17 +153,8 @@ async def test_pooled_provider_passes_payload_through(stream: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Controller identity and usage estimates
+# Usage estimates
 # ---------------------------------------------------------------------------
-
-
-def test_portable_identity_ignores_the_payload() -> None:
-    live = _history()
-    restored = [{k: v for k, v in m.items() if k != REASONING_REPLAY_KEY} for m in live]
-    portable = ProviderConversationStateController._portable_messages
-    assert portable(live) == portable(restored)
-    assert all(REASONING_REPLAY_KEY not in m for m in portable(live))
-    assert REASONING_REPLAY_KEY in live[2]
 
 
 def test_estimated_usage_counts_the_replay_payload() -> None:
