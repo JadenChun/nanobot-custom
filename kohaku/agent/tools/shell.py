@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from urllib.parse import unquote
 
 from loguru import logger
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from kohaku.agent.permission_rules import (
     matches_sandbox_excluded_command,
@@ -69,7 +69,13 @@ from kohaku.agent.tools.sandbox import (
     wrap_command,
     wrap_managed_command,
 )
-from kohaku.agent.tools.sandbox_github import SandboxGitHubApp, SandboxGitHubAppConfig
+from kohaku.agent.tools.sandbox_github import (
+    SandboxGitHubApp,
+    SandboxGitHubAppConfig,
+    SandboxGitHubCliConfig,
+    configure_sandbox_github_environment,
+    host_github_cli_token,
+)
 from kohaku.agent.tools.schema import (
     ArraySchema,
     BooleanSchema,
@@ -204,6 +210,7 @@ class ExecToolConfig(Base):
     sandbox_rw_binds: list[str] = Field(default_factory=list)
     sandbox_read_generated_media: bool = False
     sandbox_github_app: SandboxGitHubAppConfig | None = None
+    sandbox_github_cli: SandboxGitHubCliConfig | None = None
     sandbox_excluded_commands: list[str] = Field(default_factory=list)
     sandbox_allow_local_binding: bool = True
     sandbox_allow_unix_sockets: list[str] = Field(default_factory=list)
@@ -221,6 +228,12 @@ class ExecToolConfig(Base):
     @classmethod
     def _validate_sandbox_allowed_domains(cls, values: list[str]) -> list[str]:
         return [stripped for value in values if (stripped := value.strip())]
+
+    @model_validator(mode="after")
+    def _validate_sandbox_github_auth(self) -> ExecToolConfig:
+        if self.sandbox_github_app is not None and self.sandbox_github_cli is not None:
+            raise ValueError("Select one source of Sandbox GitHub credentials")
+        return self
 
 
 @dataclass(slots=True)
@@ -403,6 +416,7 @@ class ExecTool(Tool):
             sandbox_rw_binds=cfg.sandbox_rw_binds,
             sandbox_read_generated_media=cfg.sandbox_read_generated_media,
             sandbox_github_app=cfg.sandbox_github_app,
+            sandbox_github_cli=cfg.sandbox_github_cli,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -432,6 +446,7 @@ class ExecTool(Tool):
             sandbox_rw_binds=cfg.sandbox_rw_binds,
             sandbox_read_generated_media=cfg.sandbox_read_generated_media,
             sandbox_github_app=cfg.sandbox_github_app,
+            sandbox_github_cli=cfg.sandbox_github_cli,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -472,6 +487,7 @@ class ExecTool(Tool):
         background_timeout: int | None = None,
         auto_background_on_timeout: bool = False,
         sandbox_github_app: SandboxGitHubAppConfig | None = None,
+        sandbox_github_cli: SandboxGitHubCliConfig | None = None,
     ):
         self.resource_policy = resource_policy
         self.human_input_active = human_input_active
@@ -497,6 +513,8 @@ class ExecTool(Tool):
         self._sandbox_github_app = (
             SandboxGitHubApp(sandbox_github_app) if sandbox_github_app is not None else None
         )
+        self._sandbox_github_cli = sandbox_github_cli
+        self._sandbox_github_enabled = sandbox_github_app is not None or sandbox_github_cli is not None
         # Factory-created tools share the runtime config list across registries.
         self.sandbox_excluded_commands = (
             sandbox_excluded_commands if sandbox_excluded_commands is not None else []
@@ -945,15 +963,17 @@ class ExecTool(Tool):
         if isinstance(prepared, str):
             return prepared
 
-        if prepared.managed and self._sandbox_github_app is not None:
+        if prepared.managed and self._sandbox_github_enabled:
             policy = self.resource_policy
             assert policy is not None and policy.folder_grants is not None
             grants = policy.folder_grants
-            await self._sandbox_github_app.configure_environment(
-                grants.sandbox_instance_root,
-                prepared.env,
-                network_enabled=self.sandbox_allow_local_binding,
-            )
+            token = None
+            if self.sandbox_allow_local_binding:
+                if self._sandbox_github_app is not None:
+                    token = await self._sandbox_github_app.installation_token(grants.sandbox_instance_root)
+                elif self._sandbox_github_cli is not None:
+                    token = await host_github_cli_token(self._sandbox_github_cli)
+            configure_sandbox_github_environment(prepared.env, token)
             try:
                 if grants.snapshot() != prepared.grant_snapshot:
                     return ToolResult.error("Error: Sandbox folder access changed. Retry the command.")
@@ -1366,7 +1386,7 @@ class ExecTool(Tool):
                     prepare_managed_seatbelt if managed_seatbelt_available()
                     else wrap_managed_command
                 )
-                if self._sandbox_github_app is not None:
+                if self._sandbox_github_enabled:
                     command = 'export GH_CONFIG_DIR="$TMPDIR/kohaku-gh"\n' + command
                 if login:
                     path_end = os.pathsep.join(part for part in (managed_path, self.path_append) if part)

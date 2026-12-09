@@ -2199,6 +2199,7 @@ For API keys, tokens, and other secrets, see [Environment Variables for Secrets]
 | `tools.exec.sandboxRwBinds` | `[]` | Extra absolute paths to read-write bind into the `"bwrap"` sandbox with `--bind-try`, for trusted tool caches or scratch directories. Use sparingly: paths listed here are intentionally writable by shell commands inside the sandbox. Paths equal to or containing the active workspace are ignored. |
 | `tools.exec.sandboxReadGeneratedMedia` | `false` | Set to `true` to give managed Sandbox commands read-only access to this instance’s `media/generated` directory. |
 | `tools.exec.sandboxGithubApp` | `null` | Set the GitHub App and repository IDs for noninteractive Git and GitHub CLI access in managed Sandbox. |
+| `tools.exec.sandboxGithubCli` | `null` | Select an existing GitHub CLI login for noninteractive Git and GitHub CLI access in managed Sandbox. |
 | `tools.webuiAllowRemotePackageInstall` | `false` | When `false`, the WebUI can install missing optional packages only from a browser opened on the same machine as Kohaku. Set to `true` only when a trusted remote admin is allowed to install Python packages into this Kohaku environment. |
 | `tools.ssrfWhitelist` | `[]` | CIDR ranges exempted from the shared SSRF guard used by web fetches and HTTP/SSE MCP connections. Prefer exact host CIDRs such as `192.168.1.50/32`; broad ranges increase SSRF exposure. |
 | `channels.*.allowFrom` | omitted | Access control per channel. Omit to use pairing-only mode; set `["*"]` to allow everyone; or list specific user IDs. See [Pairing](#pairing) for details. |
@@ -2232,6 +2233,17 @@ Restart the gateway after you update the settings.
 This setting gives all network-enabled managed Sandbox commands in the instance access to the scoped installation token.
 The App key stays in the private instance directory. A long-running shell keeps its initial token. Start a new command if that token expires.
 If the exchange fails, commands can still run. Operations that need the App token require a successful exchange.
+
+### Existing GitHub CLI login for managed Sandbox
+
+Use this setting when Sandbox should use a GitHub.com account already signed in on the gateway host.
+Set `tools.exec.sandboxGithubCli` to an object with the absolute `executable` path of the trusted host `gh` and the `account` login.
+Select one credential source. If you set `sandboxGithubCli`, leave `sandboxGithubApp` unset.
+Restart the gateway after you update the settings.
+
+The gateway reads that account's stored credential for each network-enabled managed Sandbox launch.
+All such commands in the instance can use the account token with its current GitHub permissions.
+Use HTTPS remotes for authenticated Git. Keep `gh` on the Sandbox `PATH` for the Git credential helper.
 
 **Docker security**: The official Docker image runs as a non-root user (`kohaku`, UID 1000) with bubblewrap pre-installed. The default `docker-compose.yml` drops all Linux capabilities except the `CHOWN`, `SETGID`, and `SETUID` capabilities required by the root entrypoint to initialize bind-mount ownership and become UID 1000. It enables `no-new-privileges` so the final non-root process cannot regain those bootstrap capabilities, and keeps Docker's default AppArmor/seccomp profiles enabled. If you enable `"tools.exec.sandbox": "bwrap"` inside Docker, start Compose with `docker-compose.bwrap.yml` as an additional override so bubblewrap can create nested namespaces. The host must also allow unprivileged user namespaces; the override cannot bypass a host-level namespace restriction.
 

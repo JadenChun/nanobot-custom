@@ -1,11 +1,13 @@
-"""GitHub App credentials for an explicitly configured managed Sandbox."""
+"""GitHub credentials for an explicitly configured managed Sandbox."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import json
+import os
 import stat
+import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +18,7 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from loguru import logger
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from kohaku.config_base import Base
 from kohaku.security.network import PinnedDNSAsyncTransport
@@ -24,6 +26,7 @@ from kohaku.security.network import PinnedDNSAsyncTransport
 _PositiveID = Annotated[int, Field(strict=True, gt=0)]
 _KEY_NAME = "sandbox-github-app.pem"
 _HELPER_KEY = "credential.https://github.com.helper"
+_GITHUB_TOKENS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 
 
 class SandboxGitHubAppConfig(Base):
@@ -32,6 +35,44 @@ class SandboxGitHubAppConfig(Base):
     app_id: _PositiveID
     installation_id: _PositiveID
     repository_ids: list[_PositiveID] = Field(min_length=1, max_length=500)
+
+
+class SandboxGitHubCliConfig(Base):
+    """The trusted host gh executable and the account authorized for Sandbox."""
+
+    executable: str
+    account: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+
+    @field_validator("executable")
+    @classmethod
+    def _absolute_executable(cls, value: str) -> str:
+        if not Path(value).is_absolute():
+            raise ValueError("The host gh executable path must be absolute")
+        return value
+
+
+def _read_host_github_cli_token(config: SandboxGitHubCliConfig) -> str | None:
+    lookup_env = os.environ.copy()
+    for name in (*_GITHUB_TOKENS, "GH_DEBUG"):
+        lookup_env.pop(name, None)
+    lookup_env["GH_PROMPT_DISABLED"] = "1"
+    try:
+        result = subprocess.run(
+            [config.executable, "auth", "token", "--hostname", "github.com", "--user", config.account],
+            cwd=Path.home(), env=lookup_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, timeout=3, check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    token = result.stdout.strip() if result.returncode == 0 else ""
+    return token if token and not any(character.isspace() for character in token) else None
+
+
+async def host_github_cli_token(config: SandboxGitHubCliConfig) -> str | None:
+    token = await asyncio.to_thread(_read_host_github_cli_token, config)
+    if token is None:
+        logger.warning("Sandbox cannot use the configured GitHub CLI login.")
+    return token
 
 
 def _encode_json(payload: dict[str, object]) -> bytes:
@@ -91,7 +132,7 @@ class SandboxGitHubApp:
             raise ValueError("GitHub returned an expired App token")
         return token, timestamp
 
-    async def _installation_token(self, instance_root: Path) -> str | None:
+    async def installation_token(self, instance_root: Path) -> str | None:
         async with self._lock:
             if self._instance_root != instance_root:
                 self._instance_root = instance_root
@@ -108,22 +149,21 @@ class SandboxGitHubApp:
                     logger.warning("Sandbox GitHub App authentication is unavailable.")
             return self._token if self._expires_at > time.time() else None
 
-    async def configure_environment(
-        self, instance_root: Path, env: dict[str, str], *, network_enabled: bool,
-    ) -> None:
-        """Use standard gh and Git settings without falling back to a host login."""
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
-            env.pop(name, None)
-        env["GH_HOST"] = "github.com"
-        env["GH_PROMPT_DISABLED"] = "1"
-        try:
-            count = max(0, int(env.get("GIT_CONFIG_COUNT", "0")))
-        except ValueError:
-            count = 0
-        env[f"GIT_CONFIG_KEY_{count}"] = _HELPER_KEY
-        env[f"GIT_CONFIG_VALUE_{count}"] = ""
-        env[f"GIT_CONFIG_KEY_{count + 1}"] = _HELPER_KEY
-        env[f"GIT_CONFIG_VALUE_{count + 1}"] = "!gh auth git-credential"
-        env["GIT_CONFIG_COUNT"] = str(count + 2)
-        if network_enabled and (token := await self._installation_token(instance_root)):
-            env["GH_TOKEN"] = token
+
+def configure_sandbox_github_environment(env: dict[str, str], token: str | None) -> None:
+    """Configure gh and the HTTPS Git helper for the selected credential."""
+    for name in _GITHUB_TOKENS:
+        env.pop(name, None)
+    env["GH_HOST"] = "github.com"
+    env["GH_PROMPT_DISABLED"] = "1"
+    try:
+        count = max(0, int(env.get("GIT_CONFIG_COUNT", "0")))
+    except ValueError:
+        count = 0
+    env[f"GIT_CONFIG_KEY_{count}"] = _HELPER_KEY
+    env[f"GIT_CONFIG_VALUE_{count}"] = ""
+    env[f"GIT_CONFIG_KEY_{count + 1}"] = _HELPER_KEY
+    env[f"GIT_CONFIG_VALUE_{count + 1}"] = "!gh auth git-credential"
+    env["GIT_CONFIG_COUNT"] = str(count + 2)
+    if token:
+        env["GH_TOKEN"] = token

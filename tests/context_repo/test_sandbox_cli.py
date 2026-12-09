@@ -82,6 +82,80 @@ def test_github_app_config_is_opt_in_and_requires_repository_scope():
             ExecToolConfig.model_validate({"sandboxGithubApp": invalid})
 
 
+def test_host_github_cli_config_requires_one_explicit_login():
+    assert ExecToolConfig().sandbox_github_cli is None
+    login = {"executable": "/opt/bin/gh", "account": "fixture-user"}
+    ExecToolConfig.model_validate({"sandboxGithubCli": login})
+    for invalid in (
+        {"sandboxGithubCli": {**login, "executable": "gh"}},
+        {"sandboxGithubCli": login, "sandboxGithubApp": _APP},
+    ):
+        with pytest.raises(ValidationError):
+            ExecToolConfig.model_validate(invalid)
+
+
+async def test_host_github_cli_login_serves_managed_git_and_gh(tmp_path, monkeypatch):
+    gh = shutil.which("gh")
+    if not managed_bwrap_available() or not gh or not shutil.which("git"):
+        pytest.skip("requires Linux bubblewrap, gh, and Git")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GH_TOKEN", "fixture-ambient-token")
+    lookup = tmp_path / "host-gh"
+    events = tmp_path / "host-lookups"
+    fail = tmp_path / "fail-lookup"
+    lookup.write_text(
+        "#!/bin/sh\n"
+        f"echo lookup >> {shlex.quote(str(events))}\n"
+        f"test ! -e {shlex.quote(str(fail))} || exit 1\n"
+        'if test -n "${GH_TOKEN-}"; then printf "%s\\n" "$GH_TOKEN"; exit; fi\n'
+        'if test "$*" = "auth token --hostname github.com --user fixture-user"; then\n'
+        '    printf "%s\\n" fixture-stored-token\n'
+        'else\n'
+        '    printf "%s\\n" fixture-default-account-token\n'
+        'fi\n'
+    )
+    lookup.chmod(0o700)
+    policy = _policy(tmp_path)
+    cfg = ExecToolConfig.model_validate({
+        "sandboxGithubCli": {"executable": str(lookup), "account": "fixture-user"},
+        "pathPrepend": str(Path(gh).parent),
+    })
+    inside = ExecTool.from_exec_config(cfg, working_dir=str(policy.workspace), resource_policy=policy)
+    offline = ExecTool.from_exec_config(
+        cfg.model_copy(update={"sandbox_allow_local_binding": False}),
+        working_dir=str(policy.workspace), resource_policy=policy,
+    )
+    separate = tmp_path / "native"
+    separate.mkdir()
+    native = _policy(separate, managed=False)
+    ordinary = ExecTool.from_exec_config(cfg, working_dir=str(native.workspace), resource_policy=native)
+    disabled = ExecTool(working_dir=str(policy.workspace), resource_policy=policy)
+    check_no_token = 'test -z "${GH_TOKEN-}" && printf "ordinary command completed\\n"'
+    for tool in (ordinary, offline, disabled):
+        result = str(await tool.execute(check_no_token))
+        assert "ordinary command completed" in result
+        assert "Exit code: 0" in result
+        assert not events.exists()
+
+    result = str(await inside.execute(
+        'set -e; test "$(gh auth token)" = fixture-stored-token; '
+        'printf "protocol=https\\nhost=github.com\\n\\n" | git credential fill '
+        '| grep -Fxq password=fixture-stored-token; printf "credentials verified\\n"'
+    ))
+    assert "credentials verified" in result
+    assert "Exit code: 0" in result
+    assert "fixture-stored-token" not in result
+    assert events.read_text().splitlines() == ["lookup"]
+
+    fail.touch()
+    result = str(await inside.execute(check_no_token))
+    assert "ordinary command completed" in result
+    assert "Exit code: 0" in result
+    assert events.read_text().splitlines() == ["lookup", "lookup"]
+
+
 async def test_github_app_credentials_stay_in_the_managed_scope(tmp_path, monkeypatch):
     gh = shutil.which("gh")
     if not managed_bwrap_available() or not gh or not shutil.which("git"):
