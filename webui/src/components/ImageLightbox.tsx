@@ -540,6 +540,11 @@ function DeferredVideoPlayer({ src, label }: { src: string; label: string }) {
 
   return (
     <>
+      {status === "idle" ? (
+        <span className="pointer-events-none absolute inset-0" aria-hidden>
+          <AssetPreview asset={{ url: src, kind: "video", name: label }} variant="poster" />
+        </span>
+      ) : null}
       <video
         ref={ref}
         controls={showPlayer}

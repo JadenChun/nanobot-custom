@@ -1,46 +1,62 @@
 import { useEffect, useState, type RefObject } from "react";
 
-// Leave room in the Android broker (eight streams) for active playback.
-const MOBILE_PREVIEW_LIMIT = 3;
-const waitingPreviews = new Set<() => void>();
-let activePreviews = 0;
+function createPreviewQueue(limit: number) {
+  const waiting: Array<() => void> = [];
+  let active = 0;
+  return (start: () => void, priority = false) => {
+    const run = () => {
+      active += 1;
+      start();
+    };
+    if (active < limit) run();
+    else if (priority) waiting.unshift(run);
+    else waiting.push(run);
 
-export function queueMobilePreview(start: () => void) {
-  const run = () => {
-    activePreviews += 1;
-    start();
-  };
-  if (activePreviews < MOBILE_PREVIEW_LIMIT) run();
-  else waitingPreviews.add(run);
-
-  return () => {
-    if (waitingPreviews.delete(run)) return;
-    activePreviews -= 1;
-    const next = waitingPreviews.values().next().value;
-    if (next) {
-      waitingPreviews.delete(next);
-      next();
-    }
+    return () => {
+      const index = waiting.indexOf(run);
+      if (index >= 0) {
+        waiting.splice(index, 1);
+        return;
+      }
+      active -= 1;
+      waiting.shift()?.();
+    };
   };
 }
 
-export function useMobilePreviewVisibility(ref: RefObject<HTMLElement>, enabled: boolean) {
+// Leave room in the Android broker (eight streams) for active playback.
+export const queueMobilePreview = createPreviewQueue(3);
+// WebKitGTK only needs one decoder to produce the visible still frames.
+export const queueDesktopPreview = createPreviewQueue(1);
+
+export function useMediaPreviewVisibility(
+  ref: RefObject<HTMLElement>,
+  enabled: boolean,
+  trackVisibility = false,
+) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const node = ref.current;
     if (!enabled || !node) return;
+    let intersecting = false;
+    const update = () => setVisible(intersecting && (!trackVisibility || !document.hidden));
+    if (trackVisibility) document.addEventListener("visibilitychange", update);
     if (typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
+      intersecting = true;
+      update();
+      return () => document.removeEventListener("visibilitychange", update);
     }
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      observer.disconnect();
-      setVisible(true);
+      intersecting = Boolean(entry?.isIntersecting);
+      if (intersecting && !trackVisibility) observer.disconnect();
+      update();
     });
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [enabled, ref]);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [enabled, ref, trackVisibility]);
   return visible;
 }
 

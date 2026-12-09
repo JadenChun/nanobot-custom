@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { MediaLoadingIndicator } from "@/components/AssetPreview";
 import { drawVideoFrame, VideoFrame } from "@/components/VideoFrame";
-import { queueMobilePreview, useMobilePreviewVisibility } from "@/lib/mobile-media";
+import { queueMobilePreview, useMediaPreviewVisibility } from "@/lib/mobile-media";
 import { cn } from "@/lib/utils";
 
 interface MobileVideoPlayerProps {
@@ -16,7 +16,7 @@ interface MobileVideoPlayerProps {
 export function MobileVideoPlayer({ src, label, className, containerClassName }: MobileVideoPlayerProps) {
   const { t } = useTranslation();
   const container = useRef<HTMLSpanElement>(null);
-  const visible = useMobilePreviewVisibility(container, true);
+  const visible = useMediaPreviewVisibility(container, true);
   const [admitted, setAdmitted] = useState(false);
   const [poster, setPoster] = useState<string>();
   const [previewFailed, setPreviewFailed] = useState(false);
