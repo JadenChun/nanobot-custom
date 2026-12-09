@@ -674,6 +674,13 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+  /* Sticky bars and overlays that blur the content scrolling beneath them
+     (sidebar footer, diff file headers, lightbox) repaint that region on every
+     scroll frame. Their backgrounds are already near-opaque. */
+  .webkit-runtime [class*="backdrop-blur"] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
   .webkit-runtime .host-window-shell {
     background-attachment: scroll, scroll;
   }
@@ -1071,6 +1078,14 @@
   .thread-inspector-dock[data-state="closed"] {
     animation: none;
   }
+}
+
+/* WebKitGTK: the width animation reflows the whole chat column, including long
+   Markdown transcripts, on every frame. Open and close in one step instead;
+   ThreadInspector unmounts at once when no exit animation is running. */
+.webkit-runtime .thread-inspector-dock,
+.webkit-runtime .thread-inspector-dock[data-state="closed"] {
+  animation: none;
 }
 
 /* Reduced motion: keep enter/exit fades (tailwindcss-animate) but drop the

@@ -38,6 +38,7 @@ import { useLogoFallback } from "@/hooks/useLogoFallback";
 import { inferMediaKind } from "@/lib/media";
 import { browserSafeFaviconUrls } from "@/lib/provider-brand";
 import { remarkTexMath } from "@/lib/remark-tex-math";
+import { isLinuxWebKitRuntime } from "@/lib/runtime";
 import { cn } from "@/lib/utils";
 
 import "katex/dist/katex.min.css";
@@ -543,6 +544,9 @@ export default function MarkdownTextRenderer({
   onOpenFilePreview,
 }: MarkdownTextRendererProps) {
   const { t } = useTranslation();
+  // Each revealed word is its own animated span. WebKitGTK lays out and paints
+  // those on the main thread, so the Linux desktop shows the reply at once.
+  const revealWords = revealOnHistoryEntry && !isLinuxWebKitRuntime();
   const components = useMemo<Components>(
     () => ({
       code({ className: cls, children: kids, node: _node, ...props }) {
@@ -826,7 +830,7 @@ export default function MarkdownTextRenderer({
       linkSafety={DIRECT_LINKS}
       urlTransform={safeMarkdownUrl}
       remarkPlugins={remarkPlugins}
-      rehypePlugins={revealOnHistoryEntry ? historyRevealRehypePlugins : rehypePlugins}
+      rehypePlugins={revealWords ? historyRevealRehypePlugins : rehypePlugins}
       components={components}
       className={cn(
         "markdown-content prose max-w-none dark:prose-invert",
