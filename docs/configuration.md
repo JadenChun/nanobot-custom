@@ -2198,6 +2198,7 @@ For API keys, tokens, and other secrets, see [Environment Variables for Secrets]
 | `tools.exec.sandboxRoBinds` | `[]` | Extra absolute paths to read-only bind into the `"bwrap"` sandbox with `--ro-bind-try`, such as `/home/user/.local/bin` or `/home/user/.cargo/bin` when those paths are also in `pathPrepend`/`pathAppend`. These roots are also accepted by the shell absolute-path guard only while bwrap is active. Bind only directories whose contents are safe for agent commands to read; paths equal to or containing the active workspace are ignored so they cannot uncover its masked parent directory. |
 | `tools.exec.sandboxRwBinds` | `[]` | Extra absolute paths to read-write bind into the `"bwrap"` sandbox with `--bind-try`, for trusted tool caches or scratch directories. Use sparingly: paths listed here are intentionally writable by shell commands inside the sandbox. Paths equal to or containing the active workspace are ignored. |
 | `tools.exec.sandboxReadGeneratedMedia` | `false` | Set to `true` to give managed Sandbox commands read-only access to this instance’s `media/generated` directory. |
+| `tools.exec.sandboxGithubApp` | `null` | Set the GitHub App and repository IDs for noninteractive Git and GitHub CLI access in managed Sandbox. |
 | `tools.webuiAllowRemotePackageInstall` | `false` | When `false`, the WebUI can install missing optional packages only from a browser opened on the same machine as Kohaku. Set to `true` only when a trusted remote admin is allowed to install Python packages into this Kohaku environment. |
 | `tools.ssrfWhitelist` | `[]` | CIDR ranges exempted from the shared SSRF guard used by web fetches and HTTP/SSE MCP connections. Prefer exact host CIDRs such as `192.168.1.50/32`; broad ranges increase SSRF exposure. |
 | `channels.*.allowFrom` | omitted | Access control per channel. Omit to use pairing-only mode; set `["*"]` to allow everyone; or list specific user IDs. See [Pairing](#pairing) for details. |
@@ -2209,6 +2210,28 @@ An existing `GIT_SSH_COMMAND` in Kohaku's environment is preserved, including an
 explicitly empty value. This narrowly scoped passthrough does not copy unrelated
 environment variables or secrets into shell commands. Explicitly allowlisted Git
 environment settings take precedence over these defaults.
+
+### Command-line tools in managed Sandbox
+
+Managed Sandbox uses the gateway's `PATH` and appends `~/.local/bin` when present.
+Use `pathPrepend` or `pathAppend` for tools in other directories, such as a language runtime.
+Login commands retain these paths after shell startup. Use Folders to give a command write access to its project.
+Package manager caches use private writable storage for each launch. Host services and private runtime paths still follow Sandbox permissions.
+
+### GitHub App for managed Sandbox
+
+Install a GitHub App on the repositories that Sandbox should access. Grant Contents read access for fetch or write access for push.
+Grant Pull requests write access if Sandbox should create or update pull requests.
+Install `gh` on the gateway's `PATH`. Use `https://github.com/` remotes for GitHub App authentication.
+
+Save the App private key as `credentials/sandbox-github-app.pem` under the instance directory. Set the file mode to `0600`.
+Set `tools.exec.sandboxGithubApp` to an object with numeric `appId`, `installationId`, and a nonempty `repositoryIds` list.
+The gateway requests an installation token for those repository IDs. It refreshes the token before it expires.
+Restart the gateway after you update the settings.
+
+This setting gives all network-enabled managed Sandbox commands in the instance access to the scoped installation token.
+The App key stays in the private instance directory. A long-running shell keeps its initial token. Start a new command if that token expires.
+If the exchange fails, commands can still run. Operations that need the App token require a successful exchange.
 
 **Docker security**: The official Docker image runs as a non-root user (`kohaku`, UID 1000) with bubblewrap pre-installed. The default `docker-compose.yml` drops all Linux capabilities except the `CHOWN`, `SETGID`, and `SETUID` capabilities required by the root entrypoint to initialize bind-mount ownership and become UID 1000. It enables `no-new-privileges` so the final non-root process cannot regain those bootstrap capabilities, and keeps Docker's default AppArmor/seccomp profiles enabled. If you enable `"tools.exec.sandbox": "bwrap"` inside Docker, start Compose with `docker-compose.bwrap.yml` as an additional override so bubblewrap can create nested namespaces. The host must also allow unprivileged user namespaces; the override cannot bypass a host-level namespace restriction.
 

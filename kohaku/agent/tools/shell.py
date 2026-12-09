@@ -69,6 +69,7 @@ from kohaku.agent.tools.sandbox import (
     wrap_command,
     wrap_managed_command,
 )
+from kohaku.agent.tools.sandbox_github import SandboxGitHubApp, SandboxGitHubAppConfig
 from kohaku.agent.tools.schema import (
     ArraySchema,
     BooleanSchema,
@@ -202,6 +203,7 @@ class ExecToolConfig(Base):
     sandbox_ro_binds: list[str] = Field(default_factory=list)
     sandbox_rw_binds: list[str] = Field(default_factory=list)
     sandbox_read_generated_media: bool = False
+    sandbox_github_app: SandboxGitHubAppConfig | None = None
     sandbox_excluded_commands: list[str] = Field(default_factory=list)
     sandbox_allow_local_binding: bool = True
     sandbox_allow_unix_sockets: list[str] = Field(default_factory=list)
@@ -400,6 +402,7 @@ class ExecTool(Tool):
             sandbox_ro_binds=cfg.sandbox_ro_binds,
             sandbox_rw_binds=cfg.sandbox_rw_binds,
             sandbox_read_generated_media=cfg.sandbox_read_generated_media,
+            sandbox_github_app=cfg.sandbox_github_app,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -428,6 +431,7 @@ class ExecTool(Tool):
             sandbox_ro_binds=cfg.sandbox_ro_binds,
             sandbox_rw_binds=cfg.sandbox_rw_binds,
             sandbox_read_generated_media=cfg.sandbox_read_generated_media,
+            sandbox_github_app=cfg.sandbox_github_app,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -467,6 +471,7 @@ class ExecTool(Tool):
         sandbox_allow_unix_sockets: list[str] | None = None,
         background_timeout: int | None = None,
         auto_background_on_timeout: bool = False,
+        sandbox_github_app: SandboxGitHubAppConfig | None = None,
     ):
         self.resource_policy = resource_policy
         self.human_input_active = human_input_active
@@ -489,6 +494,9 @@ class ExecTool(Tool):
         self.sandbox_ro_binds = self._normalize_bind_roots(sandbox_ro_binds)
         self.sandbox_rw_binds = self._normalize_bind_roots(sandbox_rw_binds)
         self.sandbox_read_generated_media = sandbox_read_generated_media
+        self._sandbox_github_app = (
+            SandboxGitHubApp(sandbox_github_app) if sandbox_github_app is not None else None
+        )
         # Factory-created tools share the runtime config list across registries.
         self.sandbox_excluded_commands = (
             sandbox_excluded_commands if sandbox_excluded_commands is not None else []
@@ -937,6 +945,20 @@ class ExecTool(Tool):
         if isinstance(prepared, str):
             return prepared
 
+        if prepared.managed and self._sandbox_github_app is not None:
+            policy = self.resource_policy
+            assert policy is not None and policy.folder_grants is not None
+            grants = policy.folder_grants
+            await self._sandbox_github_app.configure_environment(
+                grants.sandbox_instance_root,
+                prepared.env,
+                network_enabled=self.sandbox_allow_local_binding,
+            )
+            try:
+                if grants.snapshot() != prepared.grant_snapshot:
+                    return ToolResult.error("Error: Sandbox folder access changed. Retry the command.")
+            except (OSError, ValueError):
+                return ToolResult.error("Error: Sandbox folder access is unavailable.")
         revalidation_error = self._revalidate_input_files(staged_inputs or [])
         if revalidation_error is not None:
             if native_admission is not None:
@@ -1317,6 +1339,11 @@ class ExecTool(Tool):
         grant_snapshot: FolderGrantSnapshot | None = None
         logical_cwd = cwd
         confinement: SeatbeltConfinement | None = None
+        managed_path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+        if managed and not _IS_WINDOWS:
+            user_bin = str(Path.home() / ".local" / "bin")
+            if Path(user_bin).is_dir() and user_bin not in managed_path.split(os.pathsep):
+                managed_path = os.pathsep.join((managed_path, user_bin))
         if apply_managed_sandbox:
             policy = self.resource_policy
             grants = policy.folder_grants if policy is not None else None
@@ -1339,6 +1366,11 @@ class ExecTool(Tool):
                     prepare_managed_seatbelt if managed_seatbelt_available()
                     else wrap_managed_command
                 )
+                if self._sandbox_github_app is not None:
+                    command = 'export GH_CONFIG_DIR="$TMPDIR/kohaku-gh"\n' + command
+                if login:
+                    path_end = os.pathsep.join(part for part in (managed_path, self.path_append) if part)
+                    command = self._wrap_login_path(command, path_end)
                 confined = confine(
                     command,
                     cwd=cwd,
@@ -1415,7 +1447,7 @@ class ExecTool(Tool):
             if login and not _IS_WINDOWS and (self.path_prepend or path_end):
                 command = self._wrap_login_path(command, path_end)
         elif managed:
-            env["PATH"] = self._compose_path(os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"))
+            env["PATH"] = self._compose_path(managed_path)
         elif self.path_prepend or self.path_append:
             if _IS_WINDOWS:
                 env["PATH"] = self._compose_path(env.get("PATH", ""))
