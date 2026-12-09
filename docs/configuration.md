@@ -47,7 +47,7 @@ the focused guides first and come back here for exact fields and defaults.
 | Add MCP servers | [MCP](#mcp-model-context-protocol) |
 | Review shell, workspace, and SSRF controls | [Security](#security) |
 | Control access and pairing | [Pairing](#pairing) |
-| Tune gateway jobs, sessions, and tools | [Gateway Heartbeat](#gateway-heartbeat), [Auto Compact](#auto-compact), [Unified Session](#unified-session), [Tool Hint Max Length](#tool-hint-max-length) |
+| Tune gateway jobs, sessions, and tools | [Gateway Heartbeat](#gateway-heartbeat), [Auto Compact](#auto-compact), [Unified Session](#unified-session), [Plan Checklist](#plan-checklist), [Tool Hint Max Length](#tool-hint-max-length) |
 
 ## Where a Setting Lives
 
@@ -2446,6 +2446,34 @@ reviews and enables it again. Runtime state belongs under `PLUGIN_DATA`, not the
 Enabled plugins run as the Kohaku user; permissions are descriptive, not an OS sandbox. The optional `extensions.dev.nanobot.logo` accepts a contained PNG, JPEG, or WebP up to 256 KiB.
 
 CLI Apps use the same skills-only package layout while their installer manages executables, updates, and removal. Future catalogs can place packages before using this activation path.
+
+## Plan Checklist
+
+The `update_plan` tool lets the agent keep a short checklist of steps (pending, in progress, completed) for multi-step work. While a sustained goal is active, the checklist is the goal's progress:
+
+- the in-progress step becomes the goal's current step;
+- the checklist is shown again with the goal on every turn, so it survives compaction and internal continuations;
+- the WebUI shows it as "3/7" in the goal strip and as a checklist in the goal panel.
+
+Completing, cancelling, or replacing the goal clears the checklist. Blocking the goal keeps it.
+
+The tool's when-to-use guidance lives only in its description. When the tool is not available, no prompt or tool description mentions it.
+
+```json
+{
+  "tools": {
+    "plan": {
+      "mode": "auto"
+    }
+  }
+}
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `tools.plan.mode` | `auto` | `auto`: offered only while a sustained goal is active or being started (`/goal`). `on`: offered on every persistent-session turn; the checklist is shown even without a goal. `off`: the tool is not registered. |
+
+Subagents do not receive this tool.
 
 ## Tool Hint Max Length
 
