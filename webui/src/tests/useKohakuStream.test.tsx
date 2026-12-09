@@ -4838,6 +4838,58 @@ describe("useKohakuStream", () => {
     expect(result.current.goalState).toEqual({ active: false });
   });
 
+  it("carries goal plan fields, replaces them per snapshot and drops malformed entries", () => {
+    const fake = fakeClient();
+    const { result } = renderHook(() => useKohakuStream("chat-plan", EMPTY_MESSAGES), {
+      wrapper: wrap(fake.client),
+    });
+    const plan = [
+      { step: "Read the failing test", status: "completed" as const },
+      { step: "Patch the parser", status: "in_progress" as const },
+    ];
+
+    act(() => {
+      fake.emit("chat-plan", {
+        event: "goal_state",
+        chat_id: "chat-plan",
+        goal_state: { active: true, plan, plan_progress: { completed: 1, total: 2 } },
+      });
+    });
+    expect(result.current.goalState).toEqual({
+      active: true,
+      plan,
+      plan_progress: { completed: 1, total: 2 },
+    });
+
+    // A turn_end snapshot is authoritative as well and is validated the same way.
+    act(() => {
+      fake.emit("chat-plan", {
+        event: "turn_end",
+        chat_id: "chat-plan",
+        goal_state: {
+          active: true,
+          plan: [
+            ...plan,
+            { step: "Bad status", status: "done" },
+            { status: "pending" },
+          ],
+          plan_progress: { completed: 1, total: 2 },
+        } as unknown as GoalStateWsPayload,
+      });
+    });
+    expect(result.current.goalState?.plan).toEqual(plan);
+
+    // Snapshots replace wholesale: no plan means no checklist.
+    act(() => {
+      fake.emit("chat-plan", {
+        event: "goal_state",
+        chat_id: "chat-plan",
+        goal_state: { active: true, objective: "Fix parser" },
+      });
+    });
+    expect(result.current.goalState).toEqual({ active: true, objective: "Fix parser" });
+  });
+
   it("keeps live delivery for the revisited chat after switching away and back", () => {
     const fake = fakeClient();
     const { result, rerender } = renderHook(

@@ -13,6 +13,7 @@ import {
 } from "@/lib/tool-traces";
 import { hasPendingAgentActivity } from "@/lib/activity-timeline";
 import { parseRunState } from "@/lib/run-state";
+import { normalizeGoalState } from "@/lib/goal-plan";
 import {
   delegatedChildMatchesRoot,
   mergeDelegatedChildRows,
@@ -1612,7 +1613,7 @@ export function useKohakuStream(
       }
 
       if (ev.event === "goal_state") {
-        setGoalState(ev.goal_state);
+        setGoalState(normalizeGoalState(ev.goal_state));
         return;
       }
 
@@ -1701,7 +1702,7 @@ export function useKohakuStream(
         // admitted; keep the queued item unresolved and held.
         if (completedTurnId) sideChannelTurnIdsRef.current.delete(completedTurnId);
         if ("goal_state" in ev && ev.goal_state != null && typeof ev.goal_state === "object") {
-          setGoalState(ev.goal_state);
+          setGoalState(normalizeGoalState(ev.goal_state));
         }
         setRunStartedAt(null);
         setRetryStatus(null);

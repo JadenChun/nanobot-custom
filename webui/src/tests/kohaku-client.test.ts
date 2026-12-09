@@ -2395,6 +2395,147 @@ describe("KohakuClient", () => {
     expect(client.getGoalState("chat-te")).toEqual({ active: true, objective: "Long task" });
   });
 
+  describe("goal_state plan checklist", () => {
+    function connectedClient(): KohakuClient {
+      const client = new KohakuClient({
+        url: "ws://test",
+        reconnect: false,
+        socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+      });
+      client.connect();
+      lastSocket().fakeOpen();
+      return client;
+    }
+
+    const plan = [
+      { step: "Read the failing test", status: "completed" },
+      { step: "Patch the parser", status: "in_progress" },
+      { step: "Run the suite", status: "pending" },
+    ];
+
+    it("carries plan and plan_progress through goal_state and turn_end", () => {
+      const client = connectedClient();
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan",
+        goal_state: {
+          active: true,
+          status: "active",
+          objective: "Fix parser",
+          plan,
+          plan_progress: { completed: 1, total: 3 },
+        },
+      });
+      expect(client.getGoalState("chat-plan")).toEqual({
+        active: true,
+        status: "active",
+        objective: "Fix parser",
+        plan,
+        plan_progress: { completed: 1, total: 3 },
+      });
+
+      lastSocket().fakeMessage({
+        event: "turn_end",
+        chat_id: "chat-plan-te",
+        goal_state: {
+          active: true,
+          status: "blocked",
+          plan,
+          plan_progress: { completed: 1, total: 3 },
+        },
+      });
+      expect(client.getGoalState("chat-plan-te")?.plan).toEqual(plan);
+      expect(client.getGoalState("chat-plan-te")?.plan_progress).toEqual({
+        completed: 1,
+        total: 3,
+      });
+    });
+
+    it("clears the checklist when a later snapshot has no plan", () => {
+      const client = connectedClient();
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-clear",
+        goal_state: { active: true, plan, plan_progress: { completed: 1, total: 3 } },
+      });
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-clear",
+        goal_state: { active: true, objective: "Still going" },
+      });
+      expect(client.getGoalState("chat-plan-clear")).toEqual({
+        active: true,
+        objective: "Still going",
+      });
+
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-clear",
+        goal_state: { active: true, plan, plan_progress: { completed: 1, total: 3 } },
+      });
+      lastSocket().fakeMessage({
+        event: "turn_end",
+        chat_id: "chat-plan-clear",
+        goal_state: { active: false },
+      });
+      expect(client.getGoalState("chat-plan-clear")).toEqual({ active: false });
+    });
+
+    it("ignores malformed entries, unknown statuses and invalid progress", () => {
+      const client = connectedClient();
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-bad",
+        goal_state: {
+          active: true,
+          plan: [
+            null,
+            "step",
+            { step: "No status" },
+            { step: 7, status: "pending" },
+            { step: "   ", status: "pending" },
+            { step: "Unknown status", status: "done" },
+            { step: "  Keep me  ", status: "in_progress" },
+          ],
+          plan_progress: { completed: 5, total: 2 },
+        },
+      });
+      expect(client.getGoalState("chat-plan-bad")).toEqual({
+        active: true,
+        plan: [{ step: "Keep me", status: "in_progress" }],
+        plan_progress: { completed: 0, total: 1 },
+      });
+
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-bad",
+        goal_state: { active: true, plan: "nope", plan_progress: { completed: 1, total: 2 } },
+      });
+      expect(client.getGoalState("chat-plan-bad")).toEqual({ active: true });
+
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-bad",
+        goal_state: { active: false, plan, plan_progress: { completed: 1, total: 3 } },
+      });
+      expect(client.getGoalState("chat-plan-bad")).toEqual({ active: false });
+    });
+
+    it("keeps at most 20 plan steps", () => {
+      const client = connectedClient();
+      const many = Array.from({ length: 25 }, (_, i) => ({
+        step: `Step ${i + 1}`,
+        status: "pending",
+      }));
+      lastSocket().fakeMessage({
+        event: "goal_state",
+        chat_id: "chat-plan-many",
+        goal_state: { active: true, plan: many, plan_progress: { completed: 0, total: 20 } },
+      });
+      expect(client.getGoalState("chat-plan-many")?.plan).toHaveLength(20);
+    });
+  });
+
   it("buffers after unsubscribe until the chat is subscribed again", () => {
     const client = new KohakuClient({
       url: "ws://test",

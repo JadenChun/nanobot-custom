@@ -617,12 +617,31 @@ interface AgentUIBlob {
 }
 
 /** WebSocket snapshot for sustained goals (`goal_state` events; keyed by ``chat_id``). */
+export type GoalPlanStepStatus = "pending" | "in_progress" | "completed";
+
+export interface GoalPlanStep {
+  step: string;
+  status: GoalPlanStepStatus;
+}
+
+export interface GoalPlanProgress {
+  completed: number;
+  total: number;
+}
+
 export interface GoalStateWsPayload {
   active: boolean;
   status?: "active" | "blocked";
   ui_summary?: string;
   objective?: string;
   recap?: string;
+  /**
+   * Agent checklist for the active goal (<=20 ordered steps). Present only when the goal is
+   * active or blocked and the plan is non-empty; a snapshot without it clears the checklist.
+   */
+  plan?: GoalPlanStep[];
+  /** Completed/total counts for `plan`; sent together with it. */
+  plan_progress?: GoalPlanProgress;
 }
 
 export type SessionProcessState = "running" | "exited" | "timed_out" | "terminated" | "unknown";

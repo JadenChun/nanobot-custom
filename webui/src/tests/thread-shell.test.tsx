@@ -892,6 +892,48 @@ describe("ThreadShell", () => {
     expect(client.finishRunLocally).not.toHaveBeenCalled();
   });
 
+  it("shows plan progress from goal_state snapshots and clears it when a snapshot has no plan", async () => {
+    const client = makeClient();
+    vi.stubGlobal("fetch", vi.fn(() =>
+      Promise.resolve({ ok: false, status: 404, json: async () => ({}) }),
+    ));
+
+    render(wrap(client, <ThreadShell
+      session={session("goal-plan")}
+      title="Goal plan"
+      onToggleSidebar={() => {}}
+    />));
+    await screen.findByRole("textbox", { name: "Message input" });
+
+    act(() => client._emitChat("goal-plan", {
+      event: "goal_state",
+      chat_id: "goal-plan",
+      goal_state: {
+        active: true,
+        ui_summary: "Fixing parser",
+        plan: [
+          { step: "Read the failing test", status: "completed" },
+          { step: "Patch the parser", status: "in_progress" },
+          { step: "Run the suite", status: "pending" },
+          { step: "Mystery", status: "done" },
+        ],
+        plan_progress: { completed: 1, total: 3 },
+      } as unknown as import("@/lib/types").GoalStateWsPayload,
+    }));
+    expect(await screen.findByText("1/3")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show full goal" }));
+    const list = await screen.findByRole("list", { name: "Plan checklist" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+
+    act(() => client._emitChat("goal-plan", {
+      event: "goal_state",
+      chat_id: "goal-plan",
+      goal_state: { active: true, ui_summary: "Fixing parser" },
+    }));
+    await waitFor(() => expect(screen.queryByText("1/3")).toBeNull());
+    expect(screen.queryByRole("list", { name: "Plan checklist" })).toBeNull();
+  });
+
   it("keeps settled child activity visible without a Stop notice after canonical refresh", async () => {
     const client = makeClient();
     const chatId = "gui-null-notice";

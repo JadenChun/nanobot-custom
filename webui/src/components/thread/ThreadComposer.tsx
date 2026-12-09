@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { MarkdownText, preloadMarkdownText } from "@/components/MarkdownText";
+import { GoalPlanChecklist } from "@/components/thread/GoalPlanChecklist";
 import {
   CapabilityMentionToken,
   cliAppInitials,
@@ -884,7 +885,14 @@ function GoalStateStrip({
 
   const objectiveFull = displayGoalState?.objective?.trim() ?? "";
   const summaryFull = displayGoalState?.ui_summary?.trim() ?? "";
-  const canExpandGoal = !!(active && displayGoalState?.active && (objectiveFull || summaryFull));
+  const planSteps = displayGoalState?.active ? displayGoalState.plan : undefined;
+  const hasPlan = !!planSteps && planSteps.length > 0;
+  const planProgress = hasPlan ? displayGoalState?.plan_progress : undefined;
+  const canExpandGoal = !!(
+    active &&
+    displayGoalState?.active &&
+    (objectiveFull || summaryFull || hasPlan)
+  );
 
   const markdownBody =
     objectiveFull || summaryFull
@@ -950,9 +958,16 @@ function GoalStateStrip({
 
   if (!display) return null;
 
-  const ariaLabel = displayStripLabel
+  const progressAriaLabel = planProgress
+    ? t("thread.composer.goalPlanProgressAria", {
+        completed: planProgress.completed,
+        total: planProgress.total,
+      })
+    : null;
+  const baseAriaLabel = displayStripLabel
     ? t("thread.composer.goalStateStrip", { label: displayStripLabel })
     : t("thread.composer.goalStateFallback");
+  const ariaLabel = progressAriaLabel ? `${baseAriaLabel}. ${progressAriaLabel}` : baseAriaLabel;
 
   return (
     <div
@@ -967,7 +982,7 @@ function GoalStateStrip({
         setTick((n) => n + 1);
       }}
     >
-      {goalPanelOpen && canExpandGoal && markdownBody ? (
+      {goalPanelOpen && canExpandGoal && (markdownBody || hasPlan) ? (
         <div
           ref={panelRef}
           id="nanobot-goal-panel-root"
@@ -1004,11 +1019,37 @@ function GoalStateStrip({
           </div>
           <div
             id="nanobot-goal-panel-scroll"
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-thin px-3 pb-3 pt-2"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain scrollbar-thin px-3 pb-3 pt-2"
           >
-            <MarkdownText className="max-w-none text-[13.5px] leading-relaxed text-foreground/90">
-              {markdownBody}
-            </MarkdownText>
+            {markdownBody ? (
+              <MarkdownText className="max-w-none text-[13.5px] leading-relaxed text-foreground/90">
+                {markdownBody}
+              </MarkdownText>
+            ) : null}
+            {hasPlan && planSteps ? (
+              <section
+                aria-labelledby="nanobot-goal-plan-title"
+                className={cn(markdownBody && "mt-3 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]")}
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3
+                    id="nanobot-goal-plan-title"
+                    className="min-w-0 truncate text-[12px] font-semibold uppercase tracking-wide text-muted-foreground"
+                  >
+                    {t("thread.composer.goalPlanTitle")}
+                  </h3>
+                  {planProgress ? (
+                    <span
+                      className="shrink-0 text-[12px] font-medium tabular-nums text-muted-foreground"
+                      title={progressAriaLabel ?? undefined}
+                    >
+                      {planProgress.completed}/{planProgress.total}
+                    </span>
+                  ) : null}
+                </div>
+                <GoalPlanChecklist plan={planSteps} />
+              </section>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1027,6 +1068,15 @@ function GoalStateStrip({
                 </span>
               ) : null}
             </span>
+            {planProgress ? (
+              <span
+                data-goal-plan-progress=""
+                title={progressAriaLabel ?? undefined}
+                className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary/85"
+              >
+                {planProgress.completed}/{planProgress.total}
+              </span>
+            ) : null}
             {canExpandGoal ? (
               <button
                 ref={expandToggleRef}

@@ -1550,6 +1550,12 @@
         "io": "无法读取该文件"
       },
       "goalStateCloseAria": "关闭目标",
+      "goalPlanTitle": "计划",
+      "goalPlanListAria": "计划清单",
+      "goalPlanProgressAria": "计划进度：已完成 {{completed}}/{{total}} 步",
+      "goalPlanStatusPending": "待处理",
+      "goalPlanStatusInProgress": "进行中",
+      "goalPlanStatusCompleted": "已完成",
       "workspace": {
         "accessAria": "工作区访问权限",
         "projectAria": "选择项目",

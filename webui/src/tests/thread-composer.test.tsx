@@ -2353,6 +2353,137 @@ describe("ThreadComposer", () => {
     expect(dialog).toHaveTextContent(longObjective);
   });
 
+  describe("goal plan checklist", () => {
+    const planGoal = {
+      active: true as const,
+      objective: "Fix the parser",
+      ui_summary: "Fixing parser",
+      plan: [
+        { step: "Read the failing test", status: "completed" as const },
+        { step: "Patch the parser", status: "in_progress" as const },
+        { step: "Run the suite", status: "pending" as const },
+      ],
+      plan_progress: { completed: 1, total: 3 },
+    };
+
+    it("shows compact progress in the goal strip only when plan_progress exists", () => {
+      const { container, rerender } = render(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={planGoal}
+        />,
+      );
+
+      const strip = container.querySelector("[data-goal-plan-progress]");
+      expect(strip).toHaveTextContent("1/3");
+      expect(screen.getByRole("status")).toHaveAccessibleName(
+        "Goal · Fixing parser. Plan progress: 1 of 3 steps completed",
+      );
+
+      rerender(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={{ active: true, objective: "Fix the parser", ui_summary: "Fixing parser" }}
+        />,
+      );
+      expect(container.querySelector("[data-goal-plan-progress]")).toBeNull();
+      expect(screen.getByRole("status")).toHaveAccessibleName("Goal · Fixing parser");
+    });
+
+    it("renders each step with its status in the goal sheet", async () => {
+      render(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={planGoal}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Show full goal" }));
+      const dialog = await screen.findByRole("dialog", { name: "Goal" });
+      const list = within(dialog).getByRole("list", { name: "Plan checklist" });
+      const items = within(list).getAllByRole("listitem");
+      expect(items.map((item) => item.getAttribute("data-status"))).toEqual([
+        "completed",
+        "in_progress",
+        "pending",
+      ]);
+      expect(items[0]).toHaveTextContent("Completed: Read the failing test");
+      expect(items[1]).toHaveTextContent("In progress: Patch the parser");
+      expect(items[1]).toHaveAttribute("aria-current", "step");
+      expect(items[2]).toHaveTextContent("Pending: Run the suite");
+      expect(items[0]).not.toHaveAttribute("aria-current");
+      expect(items[0].querySelector("span.line-through")).not.toBeNull();
+      expect(items[1].querySelector("span.font-medium")).not.toBeNull();
+      expect(items[2].querySelector("span.line-through")).toBeNull();
+      expect(dialog).toHaveTextContent("Fix the parser");
+    });
+
+    it("keeps the checklist inside the sheet's scroll container for narrow layouts", async () => {
+      render(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={{
+            ...planGoal,
+            plan: Array.from({ length: 20 }, (_, i) => ({
+              step: `Step ${i + 1} ${"verylongunbrokenword".repeat(8)}`,
+              status: "pending" as const,
+            })),
+            plan_progress: { completed: 0, total: 20 },
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Show full goal" }));
+      const dialog = await screen.findByRole("dialog", { name: "Goal" });
+      expect(dialog).toHaveClass("overflow-hidden");
+      expect(dialog.style.maxHeight).not.toBe("");
+      const scroller = dialog.querySelector("#nanobot-goal-panel-scroll");
+      expect(scroller).toHaveClass("overflow-y-auto", "overflow-x-hidden", "min-h-0", "flex-1");
+      const list = within(dialog).getByRole("list", { name: "Plan checklist" });
+      expect(scroller?.contains(list)).toBe(true);
+      expect(within(list).getAllByRole("listitem")).toHaveLength(20);
+      expect(list.querySelector("li span.break-words")).not.toBeNull();
+    });
+
+    it("can open the sheet for a plan even without an objective or summary", async () => {
+      render(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={{
+            active: true,
+            plan: [{ step: "Only a step", status: "pending" }],
+            plan_progress: { completed: 0, total: 1 },
+          }}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Show full goal" }));
+      const dialog = await screen.findByRole("dialog", { name: "Goal" });
+      expect(within(dialog).getByRole("list", { name: "Plan checklist" })).toHaveTextContent(
+        "Only a step",
+      );
+    });
+
+    it("renders no checklist or progress when the goal has no plan", async () => {
+      const { container } = render(
+        <ThreadComposer
+          onSend={vi.fn()}
+          placeholder="Type your message..."
+          goalState={{ active: true, objective: "Ship it", ui_summary: "Shipping" }}
+        />,
+      );
+      expect(container.querySelector("[data-goal-plan-progress]")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show full goal" }));
+      const dialog = await screen.findByRole("dialog", { name: "Goal" });
+      expect(within(dialog).queryByRole("list")).toBeNull();
+    });
+  });
+
   it("opens a slash command palette and inserts the selected command", () => {
     const onSend = vi.fn();
     render(
