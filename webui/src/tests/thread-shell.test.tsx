@@ -8793,6 +8793,10 @@ describe("ThreadShell", () => {
       expect(screen.getByTestId("session-summary-card")).toBeInTheDocument();
       expect(summaryButton).toHaveAttribute("aria-pressed", "true");
       expect(summaryButton.className).toContain("bg-accent/45");
+      // The summary and the computer-use dock share the right rail, the dock below.
+      const rail = screen.getByTestId("thread-right-rail");
+      expect(within(rail).getByTestId("session-summary-gutter")).toBeInTheDocument();
+      expect(rail.lastElementChild).toBe(within(rail).getByTestId("computer-use-dock"));
       // Nothing happened in this chat yet, so the card says so in one line
       // instead of rendering an empty automations block.
       expect(await screen.findByTestId("session-summary-empty")).toBeInTheDocument();
@@ -8806,7 +8810,7 @@ describe("ThreadShell", () => {
       });
       const mediumButton = screen.getByRole("button", { name: "Session details" });
       expect(mediumButton).toHaveAttribute("aria-pressed", "false");
-      expect(screen.queryByTestId("session-summary-rail")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("thread-right-rail")).not.toBeInTheDocument();
 
       fireEvent.click(mediumButton);
       const menu = await screen.findByTestId("session-summary-menu");
@@ -8850,6 +8854,8 @@ describe("ThreadShell", () => {
       resize(1_400);
       expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "false");
+      // The rail stays with the summary closed, so a docked preview keeps its place.
+      expect(screen.getByTestId("computer-use-dock")).toBeInTheDocument();
     } finally {
       resizeObserver.restore();
     }

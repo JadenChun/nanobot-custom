@@ -4341,6 +4341,8 @@ export function ThreadShell({
     && sessionSummaryPresence.value === historyKey;
   const sessionSummaryOpen = sessionSummaryPresence.open;
   const sessionSummaryContainerRef = useRef<HTMLDivElement>(null);
+  // Slot in the right rail, under the session summary, where the computer-use preview docks.
+  const [computerUseDock, setComputerUseDock] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (sessionSummaryOpen) return;
     const container = sessionSummaryContainerRef.current;
@@ -4436,6 +4438,8 @@ export function ThreadShell({
       token={token}
       active={sessionSummaryOpen}
       onClose={() => setSessionSummaryChoice(false)}
+      // Shrinks (and scrolls inside) to leave room for a preview docked under it.
+      className="min-h-0"
       {...sessionSummarySectionProps}
     />
   ) : null;
@@ -4777,29 +4781,43 @@ export function ThreadShell({
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
-              rightInset={sessionSummaryCard && sessionSummaryOpen ? sessionSummaryGutterWidth : 0}
+              dock={sessionSummaryGutterAvailable ? computerUseDock : null}
+              rightInset={sessionSummaryGutterAvailable ? sessionSummaryGutterWidth : 0}
             />
           ) : null}
-          {sessionSummaryCard ? (
+          {sessionSummaryGutterAvailable ? (
             <div
-              ref={sessionSummaryContainerRef}
-              data-testid="session-summary-gutter"
-              aria-hidden={sessionSummaryOpen ? undefined : true}
+              data-testid="thread-right-rail"
               style={{ width: String(sessionSummaryGutterWidth) + "px" }}
-              className="pointer-events-none absolute inset-y-0 right-0 z-20 flex items-start justify-end py-3 pr-4 pl-2"
+              className="pointer-events-none absolute inset-y-0 right-0 z-20 flex flex-col gap-3 py-3 pr-4 pl-2"
             >
+              {sessionSummaryCard ? (
+                <div
+                  ref={sessionSummaryContainerRef}
+                  data-testid="session-summary-gutter"
+                  aria-hidden={sessionSummaryOpen ? undefined : true}
+                  className="flex min-h-0 flex-col"
+                >
+                  <div
+                    data-state={sessionSummaryOpen ? "open" : "closed"}
+                    className={cn(
+                      "flex min-h-0 w-full flex-col duration-200 ease-out",
+                      "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
+                      "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
+                      "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+                      "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
+                    )}
+                  >
+                    {sessionSummaryCard}
+                  </div>
+                </div>
+              ) : null}
+              {/* The computer-use preview docks here, under the summary. */}
               <div
-                data-state={sessionSummaryOpen ? "open" : "closed"}
-                className={cn(
-                  "max-h-full w-full duration-200 ease-out",
-                  "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
-                  "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
-                  "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
-                  "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
-                )}
-              >
-                {sessionSummaryCard}
-              </div>
+                ref={setComputerUseDock}
+                data-testid="computer-use-dock"
+                className="shrink-0 empty:hidden"
+              />
             </div>
           ) : null}
         </div>
