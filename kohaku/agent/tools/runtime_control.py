@@ -261,6 +261,7 @@ def _snapshot_exec_config(config: ExecToolConfig) -> dict[str, object]:
         "sandbox": config.sandbox,
         "sandbox_ro_binds": list(config.sandbox_ro_binds),
         "sandbox_rw_binds": list(config.sandbox_rw_binds),
+        "sandbox_read_generated_media": config.sandbox_read_generated_media,
         "sandbox_excluded_commands": list(config.sandbox_excluded_commands),
         "sandbox_allow_local_binding": config.sandbox_allow_local_binding,
         "sandbox_allow_unix_sockets": list(config.sandbox_allow_unix_sockets),

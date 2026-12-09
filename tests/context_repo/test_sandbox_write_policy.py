@@ -101,3 +101,77 @@ def test_sandbox_file_reads_cannot_reach_gateway_process_environment(tmp_path):
         with pytest.raises(PermissionError, match="Host process state"):
             policy.validate_path(path, "read")
     policy.validate_path(Path('/proc/cpuinfo'), "read")
+
+
+@pytest.mark.asyncio
+async def test_sandbox_generated_media_read_only_opt_in(tmp_path: Path, monkeypatch):
+    import shlex
+    from hashlib import sha256
+
+    from kohaku.agent.tools.context import RequestContext, request_context
+    from kohaku.agent.tools.filesystem import ReadFileTool
+    from kohaku.agent.tools.sandbox import managed_bwrap_available
+    from kohaku.agent.tools.shell import ExecTool, ExecToolConfig
+
+    if not managed_bwrap_available():
+        pytest.skip("Requires working bubblewrap")
+
+    instance = tmp_path / "instance"
+    home = instance / "workspace"
+    media = instance / "media"
+    generated = media / "generated"
+    image = generated / "2026-10-01" / "retained.png"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"retained image fixture")
+    digest = sha256(image.read_bytes()).hexdigest()
+    home.mkdir()
+
+    protected = {
+        instance / "config.json": b"fixture config marker",
+        instance / "sessions" / "chat.jsonl": b"fixture session marker",
+        media / "attachments" / "file.png": b"fixture attachment marker",
+    }
+    for path, data in protected.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    monkeypatch.setattr("kohaku.config.loader._current_config_path", instance / "config.json")
+
+    store = FolderGrantStore(agent_home=home, instance_root=instance)
+    policy = ResourceAccessPolicy(
+        workspace=home, restrict_to_workspace=True, folder_grants=store.view, sandbox_default=True,
+    )
+    reader = ReadFileTool(
+        workspace=home, allowed_dir=home, restrict_to_workspace=True, resource_policy=policy,
+    )
+
+    def executor(config: ExecToolConfig) -> ExecTool:
+        return ExecTool.from_exec_config(
+            config, working_dir=str(home), restrict_to_workspace=True, resource_policy=policy,
+            read_file_tool=reader,
+        )
+
+    request = RequestContext(
+        channel="websocket", chat_id="media-test", session_key="websocket:media-test",
+        workspace=home, managed_webui_origin=True, media_root=media,
+    )
+    quoted_image = shlex.quote(str(image))
+    read = f"sha256sum -- {quoted_image}"
+    discover = f"find {shlex.quote(str(generated))} -name retained.png -print 2>/dev/null && {read}"
+
+    with request_context(request):
+        default = executor(ExecToolConfig())
+        hidden = str(await default.execute(command=discover))
+        assert str(image) not in hidden and digest not in hidden
+        mounted = str(await default.execute(command=read, input_files=[str(image)]))
+        assert digest in mounted
+
+        enabled = executor(ExecToolConfig.model_validate({"sandboxReadGeneratedMedia": True}))
+        visible = str(await enabled.execute(command=discover))
+        assert str(image) in visible and digest in visible
+        await enabled.execute(command=f"printf changed > {quoted_image}")
+        assert sha256(image.read_bytes()).hexdigest() == digest
+
+        for path, data in protected.items():
+            output = str(await enabled.execute(command=f"cat -- {shlex.quote(str(path))} 2>/dev/null"))
+            assert data.decode() not in output
+            assert path.read_bytes() == data

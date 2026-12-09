@@ -195,6 +195,7 @@ def wrap_managed_command(
     grant_snapshot: FolderGrantSnapshot | None = None,
     excluded_roots: Iterable[Path] = (),
     task_roots: Iterable[tuple[str, str, bool]] = (),
+    read_generated_media: bool = False,
     input_files: Iterable[tuple[Path, str]] = (),
     shell_program: str | None = None,
     login: bool = False,
@@ -218,6 +219,7 @@ def wrap_managed_command(
         include_folder_grants=include_folder_grants,
         grant_snapshot=grant_snapshot,
         task_roots=task_roots,
+        read_generated_media=read_generated_media,
         overlaps_system_control=_overlaps_system_control,
         system_control_error="Sandbox write rules cannot cover /proc, /sys, /dev, or /run",
     )
@@ -294,6 +296,7 @@ def _managed_mounts(
     include_folder_grants: bool,
     grant_snapshot: FolderGrantSnapshot | None,
     task_roots: Iterable[tuple[str, str, bool]],
+    read_generated_media: bool,
     overlaps_system_control: Callable[[Path], bool],
     system_control_error: str,
 ) -> tuple[Path, Path, list[tuple[Path, bool, int]]]:
@@ -346,6 +349,10 @@ def _managed_mounts(
         ):
             raise ValueError("Once permission root changed while preparing the command")
         mounts.append((root, file_access == "read_write", 2))
+    if read_generated_media:
+        generated = grants.sandbox_instance_root / "media" / "generated"
+        if generated.is_dir() and generated.resolve(strict=True) == generated:
+            mounts.append((generated, False, 1))
     return home, working, mounts
 
 
@@ -487,6 +494,7 @@ def prepare_managed_seatbelt(
     grant_snapshot: FolderGrantSnapshot | None = None,
     excluded_roots: Iterable[Path] = (),
     task_roots: Iterable[tuple[str, str, bool]] = (),
+    read_generated_media: bool = False,
     input_files: Iterable[tuple[Path, str]] = (),
     shell_program: str | None = None,
     login: bool = False,
@@ -508,6 +516,7 @@ def prepare_managed_seatbelt(
         include_folder_grants=include_folder_grants,
         grant_snapshot=grant_snapshot,
         task_roots=task_roots,
+        read_generated_media=read_generated_media,
         overlaps_system_control=_overlaps_darwin_system_control,
         system_control_error="Sandbox write rules cannot cover /dev, /System, or /private/var/run",
     )

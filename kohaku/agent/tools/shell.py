@@ -201,6 +201,7 @@ class ExecToolConfig(Base):
     sandbox: str = ""
     sandbox_ro_binds: list[str] = Field(default_factory=list)
     sandbox_rw_binds: list[str] = Field(default_factory=list)
+    sandbox_read_generated_media: bool = False
     sandbox_excluded_commands: list[str] = Field(default_factory=list)
     sandbox_allow_local_binding: bool = True
     sandbox_allow_unix_sockets: list[str] = Field(default_factory=list)
@@ -398,6 +399,7 @@ class ExecTool(Tool):
             path_append=cfg.path_append,
             sandbox_ro_binds=cfg.sandbox_ro_binds,
             sandbox_rw_binds=cfg.sandbox_rw_binds,
+            sandbox_read_generated_media=cfg.sandbox_read_generated_media,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -425,6 +427,7 @@ class ExecTool(Tool):
             path_append=cfg.path_append,
             sandbox_ro_binds=cfg.sandbox_ro_binds,
             sandbox_rw_binds=cfg.sandbox_rw_binds,
+            sandbox_read_generated_media=cfg.sandbox_read_generated_media,
             sandbox_excluded_commands=cfg.sandbox_excluded_commands,
             sandbox_allow_local_binding=cfg.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=cfg.sandbox_allow_unix_sockets,
@@ -452,6 +455,7 @@ class ExecTool(Tool):
         path_append: str = "",
         sandbox_ro_binds: list[str] | None = None,
         sandbox_rw_binds: list[str] | None = None,
+        sandbox_read_generated_media: bool = False,
         allowed_env_keys: list[str] | None = None,
         session_manager: ExecSessionManager | None = None,
         resource_policy: ResourceAccessPolicy | None = None,
@@ -484,6 +488,7 @@ class ExecTool(Tool):
         self.path_append = path_append
         self.sandbox_ro_binds = self._normalize_bind_roots(sandbox_ro_binds)
         self.sandbox_rw_binds = self._normalize_bind_roots(sandbox_rw_binds)
+        self.sandbox_read_generated_media = sandbox_read_generated_media
         # Factory-created tools share the runtime config list across registries.
         self.sandbox_excluded_commands = (
             sandbox_excluded_commands if sandbox_excluded_commands is not None else []
@@ -1344,6 +1349,7 @@ class ExecTool(Tool):
                     grant_snapshot=grant_snapshot,
                     excluded_roots=policy.managed_repository_roots(),
                     task_roots=task_roots,
+                    read_generated_media=self.sandbox_read_generated_media,
                     input_files=input_mounts,
                     shell_program=selected_shell,
                     login=bool(login),
