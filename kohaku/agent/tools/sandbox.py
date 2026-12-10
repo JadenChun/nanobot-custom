@@ -191,6 +191,7 @@ def wrap_managed_command(
     agent_home: str | Path,
     grants: FolderGrantView,
     workspace_root: str | Path | None = None,
+    worktree_roots: Iterable[Path] = (),
     include_folder_grants: bool = True,
     grant_snapshot: FolderGrantSnapshot | None = None,
     excluded_roots: Iterable[Path] = (),
@@ -216,6 +217,7 @@ def wrap_managed_command(
         agent_home=agent_home,
         grants=grants,
         workspace_root=workspace_root,
+        worktree_roots=worktree_roots,
         include_folder_grants=include_folder_grants,
         grant_snapshot=grant_snapshot,
         task_roots=task_roots,
@@ -293,6 +295,7 @@ def _managed_mounts(
     agent_home: str | Path,
     grants: FolderGrantView,
     workspace_root: str | Path | None = None,
+    worktree_roots: Iterable[Path] = (),
     include_folder_grants: bool,
     grant_snapshot: FolderGrantSnapshot | None,
     task_roots: Iterable[tuple[str, str, bool]],
@@ -316,9 +319,11 @@ def _managed_mounts(
         raise PermissionError("Sandbox cwd is inside private runtime storage")
 
     mounts: list[tuple[Path, bool, int]] = [(home, True, 0)]
-    if workspace_root is not None:
+    # The selected project and its verified linked worktrees share one rule.
+    implicit_roots = [] if workspace_root is None else [workspace_root, *worktree_roots]
+    for raw_root in implicit_roots:
         try:
-            ws_root = Path(workspace_root).expanduser().resolve(strict=True)
+            ws_root = Path(raw_root).expanduser().resolve(strict=True)
         except (OSError, RuntimeError, ValueError):
             ws_root = None
         if (
@@ -490,6 +495,7 @@ def prepare_managed_seatbelt(
     agent_home: str | Path,
     grants: FolderGrantView,
     workspace_root: str | Path | None = None,
+    worktree_roots: Iterable[Path] = (),
     include_folder_grants: bool = True,
     grant_snapshot: FolderGrantSnapshot | None = None,
     excluded_roots: Iterable[Path] = (),
@@ -513,6 +519,7 @@ def prepare_managed_seatbelt(
         agent_home=agent_home,
         grants=grants,
         workspace_root=workspace_root,
+        worktree_roots=worktree_roots,
         include_folder_grants=include_folder_grants,
         grant_snapshot=grant_snapshot,
         task_roots=task_roots,

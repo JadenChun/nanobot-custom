@@ -54,6 +54,14 @@ _REMOTE_PIPE_TO_SHELL_PATTERN = re.compile(
     r"\b(?:curl|wget)\b[^|\n]*\|\s*(?:sudo\s+|env\s+)?(?:ba|z|da|k|a)?sh\b",
     re.IGNORECASE,
 )
+# A linked worktree of the selected project becomes writable in Sandbox (see
+# kohaku.security.linked_worktrees). Creating or moving one only needs to leave
+# Sandbox when its target is outside the writable folders, so approving it here
+# would widen the chat's write scope without the user: always ask instead.
+_GIT_WORKTREE_PLACEMENT_PATTERN = re.compile(
+    r"\bgit\b[^\n;&|]*?\bworktree\s+(?:add|move)\b",
+    re.IGNORECASE,
+)
 
 _DANGEROUS_URL_SCHEMES = ("file:", "javascript:", "data:", "view-source:")
 _DANGEROUS_BROWSER_DEVICE_ACTIONS = frozenset({"upload", "eval", "evaluate"})
@@ -403,6 +411,9 @@ def check_auto_review_eligibility(
 
         if _REMOTE_PIPE_TO_SHELL_PATTERN.search(command):
             return "remote pipe-to-shell command requires human approval"
+
+        if _GIT_WORKTREE_PLACEMENT_PATTERN.search(command):
+            return "placing a git worktree outside Sandbox requires human approval"
 
         return None
 

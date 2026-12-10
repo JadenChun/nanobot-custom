@@ -224,16 +224,38 @@ class ResourceAccessPolicy:
         ):
             return None
         candidate = scope.project_path.expanduser().resolve(strict=False)
+        return candidate if self._implicit_root_allowed(candidate) else None
+
+    def implicit_writable_worktrees(self) -> tuple[Path, ...]:
+        """Return verified linked Git worktrees of the implicitly writable workspace.
+
+        A worktree the agent creates for the selected project (``git worktree
+        add``) is part of that project even when it lives outside its folder.
+        Only worktrees whose Git records point both ways qualify; see
+        ``kohaku.security.linked_worktrees``.
+        """
+        project = self.implicit_writable_workspace()
+        if project is None:
+            return ()
+        from kohaku.security.linked_worktrees import linked_worktree_roots
+
+        return tuple(
+            root for root in linked_worktree_roots(project)
+            if self._implicit_root_allowed(root)
+        )
+
+    def _implicit_root_allowed(self, candidate: Path) -> bool:
+        """Whether a user-selected project root may become implicitly writable."""
         if not candidate.is_dir():
-            return None
+            return False
         if candidate == Path(candidate.anchor):
-            return None
+            return False
         if candidate == Path.home().expanduser().resolve(strict=False):
-            return None
+            return False
         if self._is_managed_repository_path(candidate):
-            return None
+            return False
         if _overlaps_system_control(candidate):
-            return None
+            return False
         if self.folder_grants is not None and (
             self.folder_grants.is_private_path(candidate)
             or (
@@ -241,14 +263,15 @@ class ResourceAccessPolicy:
                 and self.folder_grants.overlaps_private_root(candidate)
             )
         ):
-            return None
-        return candidate
+            return False
+        return True
 
     def readable_roots_summary(self, *, limit: int = 8) -> tuple[list[str], bool]:
         """Return a small privacy-filtered summary, never a capability grant."""
         candidates: list[Path] = [self.workspace]
         if (implicit_ws := self.implicit_writable_workspace()) is not None:
             candidates.append(implicit_ws)
+            candidates.extend(self.implicit_writable_worktrees())
         candidates.extend(self.context_manager.read_roots())
         if self.folder_grants is not None and self.managed_mode:
             try:
@@ -416,10 +439,17 @@ class ResourceAccessPolicy:
         choices: list[tuple[Path, bool, int]] = []
         if _is_under(path, self.workspace):
             choices.append((self.workspace, True, 0))
-        if (implicit_ws := self.implicit_writable_workspace()) is not None and _is_under(
-            path, implicit_ws
-        ):
-            choices.append((implicit_ws, True, 0))
+        if (implicit_ws := self.implicit_writable_workspace()) is not None:
+            if _is_under(path, implicit_ws):
+                choices.append((implicit_ws, True, 0))
+            else:
+                # Linked worktrees never nest in or contain the project, so
+                # only paths outside it need the (small) directory scan.
+                choices.extend(
+                    (worktree, True, 0)
+                    for worktree in self.implicit_writable_worktrees()
+                    if _is_under(path, worktree)
+                )
         for root in self.context_manager.write_roots():
             canonical = root.expanduser().resolve(strict=False)
             if _is_under(path, canonical):

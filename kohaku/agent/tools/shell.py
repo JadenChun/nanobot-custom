@@ -1397,6 +1397,7 @@ class ExecTool(Tool):
                     agent_home=policy.workspace,
                     grants=grants,
                     workspace_root=policy.implicit_writable_workspace(),
+                    worktree_roots=policy.implicit_writable_worktrees(),
                     include_folder_grants=policy.folder_grants_allowed,
                     grant_snapshot=grant_snapshot,
                     excluded_roots=policy.managed_repository_roots(),

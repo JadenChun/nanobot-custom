@@ -167,6 +167,35 @@ async def test_explicit_ask_or_deny_rule_bypasses_llm(tmp_path: Path) -> None:
     assert provider.calls == []
 
 
+@pytest.mark.parametrize("command", [
+    "cd /repo && git worktree add -b feat/x ~/.codex/worktrees/x/repo origin/main",
+    "git -C /repo worktree add /elsewhere/x feat/x",
+    "git worktree move ../x /elsewhere/x",
+    "git worktree prune && git worktree  add \"$W\" feat/x 2>&1 | tail -3",
+])
+def test_git_worktree_placement_always_asks_the_user(tmp_path: Path, command: str) -> None:
+    reason = check_auto_review_eligibility(
+        ToolCallRequest(id="call-1", name="exec", arguments={"command": command}),
+        permissions=ToolPermissionsConfig(sandbox_auto_review=True),
+        workspace=tmp_path,
+    )
+    assert reason == "placing a git worktree outside Sandbox requires human approval"
+
+
+@pytest.mark.parametrize("command", [
+    "git worktree list",
+    "git worktree prune",
+    "echo worktree add",
+])
+def test_other_worktree_commands_stay_eligible(tmp_path: Path, command: str) -> None:
+    reason = check_auto_review_eligibility(
+        ToolCallRequest(id="call-1", name="exec", arguments={"command": command}),
+        permissions=ToolPermissionsConfig(sandbox_auto_review=True),
+        workspace=tmp_path,
+    )
+    assert reason is None
+
+
 def test_safe_non_exec_tool_is_eligible(tmp_path: Path) -> None:
     reason = check_auto_review_eligibility(
         ToolCallRequest(id="call-1", name="write_file", arguments={"path": "a.txt", "content": "x"}),
