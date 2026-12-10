@@ -54,6 +54,9 @@ import {
   type TraceDescription,
 } from "@/components/thread/activity/trace-activity-model";
 import { WebSearchRun } from "@/components/thread/activity/WebSearchRun";
+import { describeWorkingDirection } from "@/components/thread/activity/working-focus";
+import { LivePlanCard } from "@/components/thread/LivePlanCard";
+import { useLivePlan } from "@/components/thread/live-plan-context";
 import { webSearchRunsByTraceLine } from "@/components/thread/activity/web-search-model";
 import {
   formatWorkDuration,
@@ -248,6 +251,18 @@ export function AgentActivityCluster({
     fileCount,
   } = countActivity(activityMessages, fileEdits, cliRuns, mcpRuns);
 
+  const livePlan = useLivePlan();
+  // Only the live fold of the running turn shows the plan; the goal strip keeps it after.
+  const plan = isTurnStreaming && showTurnDuration && livePlan && livePlan.length > 0
+    ? livePlan
+    : null;
+  const liveDirection = useMemo(
+    () => (isTurnStreaming && showTurnDuration
+      ? describeWorkingDirection(activityMessages, plan)
+      : undefined),
+    [activityMessages, isTurnStreaming, plan, showTurnDuration],
+  );
+
   const [userToggledOuter, setUserToggledOuter] = useState(false);
   const [outerOpenLocal, setOuterOpenLocal] = useState(false);
   const [completionHoldOpen, setCompletionHoldOpen] = useState(false);
@@ -303,15 +318,11 @@ export function AgentActivityCluster({
   const retrySeconds = retryStatus?.next_retry_at === undefined
     ? 0
     : Math.max(0, Math.ceil(retryStatus.next_retry_at - now / 1000));
+  // Live work names the agent's direction; the step running now stays in the rows
+  // below. The ticking elapsed time proves the request is progressing even when
+  // rows are folded away.
   const elapsedLabel = isTurnStreaming
-    // Live work stays a moving target: the ticking elapsed time proves the
-    // request is progressing even when reasoning and tool rows are folded away.
-    ? durationMs > 0
-      ? t("message.activityWorkingFor", {
-          duration: activityDuration,
-          defaultValue: "Working · {{duration}}",
-        })
-      : t("message.activityWorking", { defaultValue: "Working" })
+    ? liveDirection || t("message.activityWorking", { defaultValue: "Working" })
     : durationMs <= 0
       ? t("message.activityWorked", { defaultValue: "Worked" })
       : t("message.activityWorkedFor", {
@@ -333,6 +344,12 @@ export function AgentActivityCluster({
             defaultValue: "{{error}} · retrying in {{seconds}}s · attempt {{attempt}}",
           })
         : elapsedLabel;
+  const showLiveFocus = showTurnDuration
+    && isTurnStreaming
+    && retryStatus?.state !== "exhausted"
+    && retryStatus?.state !== "waiting";
+  const activityMeta = showLiveFocus && durationMs > 0 ? activityDuration : undefined;
+  const planCard = plan ? <LivePlanCard plan={plan} active={isTurnStreaming} /> : null;
 
   const cancelActivityScrollFrame = useCallback(() => {
     if (scrollFrameRef.current !== null) {
@@ -452,6 +469,7 @@ export function AgentActivityCluster({
   if (hasOnlyChildren) {
     return (
       <div className={cn("w-full", hasBodyBelow && "mb-2")}>
+        {planCard}
         {children.map((message) => message.delegatedChild ? (
           <DelegatedChildRow
             key={message.id}
@@ -468,11 +486,13 @@ export function AgentActivityCluster({
 
   return (
     <div className={cn("w-full", hasBodyBelow && "mb-2")}>
+      {planCard}
       {showHeader ? (
         <ThinkingReasoningShell
           active={isTurnStreaming}
           expanded={outerExpanded}
           label={activityLabel}
+          meta={activityMeta}
           viewportRef={activityScrollRef}
           contentRef={activityContentRef}
           fadeTop={activityScrollFade.top}

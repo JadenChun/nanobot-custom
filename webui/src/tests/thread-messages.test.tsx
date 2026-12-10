@@ -66,11 +66,13 @@ describe("ThreadMessages", () => {
 
     act(() => { vi.advanceTimersByTime(10_000); });
     rerender(<ThreadMessages messages={messages.slice(0, 3)} isStreaming activeTurnId={turnId} />);
-    expect(screen.getByRole("button", { name: /^Working(?: · |$)/ })).toHaveAttribute("aria-expanded", "true");
+    // The agent's progress note becomes the live direction beside the timer.
+    expect(screen.getByRole("button", { name: /^Planning · \d+s$/ })).toHaveAttribute("aria-expanded", "true");
 
     act(() => { vi.advanceTimersByTime(10_000); });
     rerender(<ThreadMessages messages={messages.slice(0, 5)} isStreaming activeTurnId={turnId} />);
-    expect(screen.getAllByRole("button", { name: /^Working(?: · |$)/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Checking · \d+s$/ })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Planning/ })).toBeNull();
     const work = screen.getByTestId("agent-activity-scroll");
     expect(work).toHaveTextContent(/Planning.*Checking.*frame.png/);
     expect(within(work).getByText("frame.png", { exact: false })).toBeVisible();
@@ -78,7 +80,7 @@ describe("ThreadMessages", () => {
     act(() => { vi.advanceTimersByTime(10_000); });
     rerender(<ThreadMessages messages={messages} isStreaming activeTurnId={turnId} />);
     const tailStatus = screen.getByRole("status", { name: /^Working(?: · |$)/ });
-    expect(screen.queryByRole("button", { name: /^Working(?: · |$)/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(?:Working|Checking)(?: · |$)/ })).toBeNull();
     expect(screen.getByText("Writing").compareDocumentPosition(tailStatus) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
@@ -2021,7 +2023,8 @@ describe("ThreadMessages", () => {
       />,
     );
 
-    const liveComfyFold = screen.getByRole("button", { name: "Working · 3m 8s" });
+    // The note's last sentence is the direction; the running step stays in the rows below.
+    const liveComfyFold = screen.getByRole("button", { name: "Rendering style probes now · 3m 8s" });
     expect(liveComfyFold).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();

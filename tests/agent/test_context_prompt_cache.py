@@ -188,6 +188,18 @@ def test_channel_format_hint_websocket_asks_for_links(tmp_path) -> None:
     assert "Links and file paths are clickable" in prompt
 
 
+def test_working_direction_note_is_app_only(tmp_path) -> None:
+    """Only the app shows progress notes beside the timer; chat channels would get spammed."""
+    workspace = _make_workspace(tmp_path)
+    builder = ContextBuilder(workspace)
+
+    app_prompt = builder.build_system_prompt(channel="websocket")
+    assert "## Working Direction" in app_prompt
+    assert "only when your focus changes" in app_prompt
+    for channel in ("telegram", "whatsapp", "email", "cli", None):
+        assert "Working Direction" not in builder.build_system_prompt(channel=channel)
+
+
 def test_response_format_scales_depth_and_requires_links() -> None:
     contract = (
         pkg_files("kohaku") / "templates" / "agent" / "tool_contract.md"

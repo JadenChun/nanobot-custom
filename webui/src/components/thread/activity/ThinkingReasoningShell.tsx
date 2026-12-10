@@ -7,6 +7,8 @@ interface ThinkingReasoningShellProps {
   active: boolean;
   expanded: boolean;
   label: string;
+  /** Trailing metadata that never truncates, e.g. the elapsed time. */
+  meta?: string;
   children: ReactNode;
   viewportRef: Ref<HTMLDivElement>;
   contentRef: Ref<HTMLDivElement>;
@@ -25,6 +27,7 @@ export function ThinkingReasoningShell({
   active,
   expanded,
   label,
+  meta,
   children,
   viewportRef,
   contentRef,
@@ -39,6 +42,8 @@ export function ThinkingReasoningShell({
   const detailsOpen = hasDetails && expanded;
   const [settledCollapsed, setSettledCollapsed] = useState(!detailsOpen);
   const hideCollapsedContent = !detailsOpen && settledCollapsed;
+  const accessibleLabel = [label, meta].filter(Boolean).join(" · ");
+  const headerText = <HeaderText active={active} label={label} meta={meta} />;
 
   useLayoutEffect(() => {
     if (detailsOpen) {
@@ -69,25 +74,18 @@ export function ThinkingReasoningShell({
           type="button"
           data-thread-disclosure=""
           className={cn(
-            "group inline-flex min-h-5 items-center self-start gap-1.5 bg-transparent p-0",
+            "group inline-flex min-h-5 max-w-full items-start self-start gap-1.5 bg-transparent p-0 text-left sm:items-center",
             headerClassName,
           )}
           onClick={onToggle}
           aria-expanded={expanded}
-          aria-label={label}
+          aria-label={accessibleLabel}
           aria-live={active ? "polite" : undefined}
         >
+          {headerText}
           <span
             className={cn(
-              "min-w-0 truncate text-[13px] font-medium leading-[18px] tabular-nums text-muted-foreground/70",
-              active && "working-label-pulse",
-            )}
-          >
-            {label}
-          </span>
-          <span
-            className={cn(
-              "inline-flex shrink-0 transition-transform [transition-duration:220ms] ease-out",
+              "mt-[3px] inline-flex shrink-0 transition-transform [transition-duration:220ms] ease-out sm:mt-0",
               "motion-reduce:transition-none",
               expanded && "rotate-180",
             )}
@@ -105,21 +103,14 @@ export function ThinkingReasoningShell({
       ) : (
         <div
           className={cn(
-            "inline-flex min-h-5 items-center self-start",
+            "inline-flex min-h-5 max-w-full items-start self-start text-left sm:items-center",
             headerClassName,
           )}
           role="status"
-          aria-label={label}
+          aria-label={accessibleLabel}
           aria-live={active ? "polite" : undefined}
         >
-          <span
-            className={cn(
-              "min-w-0 truncate text-[13px] font-medium leading-[18px] tabular-nums text-muted-foreground/70",
-              active && "working-label-pulse",
-            )}
-          >
-            {label}
-          </span>
+          {headerText}
         </div>
       )}
 
@@ -184,5 +175,49 @@ export function ThinkingReasoningShell({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Label and trailing meta. Phones show the label in full, wrapped with the time
+ * beside its first line; from `sm` up the label truncates and the time never does.
+ */
+function HeaderText({
+  active,
+  label,
+  meta,
+}: {
+  active: boolean;
+  label: string;
+  meta?: string;
+}) {
+  const textClass = "text-[13px] font-medium leading-[18px] tabular-nums text-muted-foreground/70";
+  const wrapOnPhone = "break-words [overflow-wrap:anywhere] sm:truncate";
+  if (!meta) {
+    return (
+      <span className={cn("min-w-0", wrapOnPhone, textClass, active && "working-label-pulse")}>
+        {label}
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden
+      data-working-header=""
+      className={cn("flex min-w-0 items-start gap-1.5 sm:items-baseline", textClass)}
+    >
+      <span
+        data-working-label=""
+        className={cn("min-w-0 shrink", wrapOnPhone, active && "working-label-pulse")}
+      >
+        {label}
+      </span>
+      <span
+        data-working-meta=""
+        className="shrink-0 whitespace-nowrap font-normal text-muted-foreground/55"
+      >
+        {meta}
+      </span>
+    </span>
   );
 }

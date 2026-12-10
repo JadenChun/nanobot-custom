@@ -669,8 +669,10 @@ describe("AgentActivityCluster", () => {
       createdAt: 2,
     });
     const assertBetween = (middle: HTMLElement) => {
-      const beforeElement = screen.getByText("Before the edit");
-      const afterElement = screen.getByText("After the edit");
+      // The live header repeats the latest note as its direction, so look inside the fold.
+      const fold = within(screen.getByTestId("agent-activity-scroll"));
+      const beforeElement = fold.getByText("Before the edit");
+      const afterElement = fold.getByText("After the edit");
       expect(beforeElement.compareDocumentPosition(middle) & Node.DOCUMENT_POSITION_FOLLOWING)
         .toBeTruthy();
       expect(middle.compareDocumentPosition(afterElement) & Node.DOCUMENT_POSITION_FOLLOWING)

@@ -376,8 +376,8 @@ describe("ThreadViewport", () => {
       );
 
       // 12s of model work elapsed; the user sent 60s ago.
-      expect(screen.getByText("Working · 12s")).toBeInTheDocument();
-      expect(screen.queryByText("Working · 60s")).toBeNull();
+      expect(screen.getByRole("button", { name: "Working · 12s" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Working · 60s" })).toBeNull();
     } finally {
       vi.useRealTimers();
     }

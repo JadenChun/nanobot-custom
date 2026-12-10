@@ -135,6 +135,7 @@ import type {
   WorkspacesPayload,
 } from "@/lib/types";
 import { projectWebuiThreadMessages } from "@/lib/thread-display-compat";
+import { LivePlanContext } from "@/components/thread/live-plan-context";
 import { useClient } from "@/providers/ClientProvider";
 
 type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" | "turnId">;
@@ -1986,6 +1987,7 @@ export function ThreadShell({
     [displayMessages],
   );
   const currentGoalState = messagesReady ? goalState : undefined;
+  const livePlan = currentGoalState?.plan?.length ? currentGoalState.plan : null;
   // Decision states freeze the interrupted turn and hand the next action to
   // the recovery notice. ``resuming`` remains active; ``recovered`` is only
   // historical metadata and must not suppress a later normal turn.
@@ -4688,63 +4690,65 @@ export function ThreadShell({
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}
           >
-            <ThreadViewport
-              ref={viewportRef}
-              messages={viewportMessages}
-              temporary={temporary}
-              obscured={inspectorModal}
-              isStreaming={viewingHistoricalWindow ? false : turnActive}
-              runStartedAt={viewingHistoricalWindow ? null : currentRunStartedAt}
-              retryStatus={viewingHistoricalWindow ? null : retryStatus}
-              emptyState={emptyState}
-              composer={(
-                <div
-                  hidden={!composerActive}
-                  className="min-w-0"
-                  data-testid={composerActive ? "active-pane-composer" : undefined}
-                >
-                  {composer}
-                </div>
-              )}
-              activeTurnId={viewingHistoricalWindow ? null : viewportTurnId}
-              activeTurnStartedHere={viewingHistoricalWindow ? false : activeTurnStartedHere}
-              conversationKey={historyKey}
-              conversationReady={messagesReady}
-              conversationLoading={conversationLoading}
-              showScrollToBottomButton={!!session}
-              cliApps={cliApps}
-              mcpPresets={mcpPresets}
-              slashCommands={availableSlashCommands}
-              forkBoundaryMessageCount={viewportForkBoundaryMessageCount}
-              hasMoreBefore={hasMoreBefore}
-              loadingOlder={loadingOlder}
-              hasMoreAfter={hasMoreAfter}
-              loadingNewer={loadingNewer}
-              tailActivityPending={tailActivityPending || (viewingHistoricalWindow && turnActive)}
-              userMessageOffset={viewportUserMessageOffset}
-              onLoadOlder={loadOlder}
-              onLoadNewer={loadNewer}
-              onGoToLatest={handleGoToLatest}
-              sessionPrompts={sessionPrompts}
-              sessionPromptTotal={effectivePromptTotal}
-              hasMorePromptsBefore={promptIndexHasMoreBefore}
-              loadingMorePrompts={loadingPromptIndex}
-              onLoadMorePrompts={handleLoadMorePrompts}
-              onRevealPrompt={handleRevealPrompt}
-              pendingReveal={pendingReveal}
-              onPendingRevealHandled={clearPendingReveal}
-              onRetryReveal={handleRetryReveal}
-              onDismissRevealError={handleDismissRevealError}
-              sessionTurns={sessionTurns}
-              sessionTurnTotal={sessionTurnTotal}
-              onNeedSessionTurns={handleNeedSessionTurns}
-              onJumpToTurn={handleJumpToTurn}
-              onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
-              onForkFromMessage={onForkChat && !claudeChat && !showingOpeningPage ? handleForkFromMessage : undefined}
-              onOpenChildHistory={handleOpenChildHistory}
-              delegatedStatusAvailable={delegatedStatusAvailable}
-              onQuoteSelection={session ? handleQuoteSelection : undefined}
-            />
+            <LivePlanContext.Provider value={viewingHistoricalWindow ? null : livePlan}>
+              <ThreadViewport
+                ref={viewportRef}
+                messages={viewportMessages}
+                temporary={temporary}
+                obscured={inspectorModal}
+                isStreaming={viewingHistoricalWindow ? false : turnActive}
+                runStartedAt={viewingHistoricalWindow ? null : currentRunStartedAt}
+                retryStatus={viewingHistoricalWindow ? null : retryStatus}
+                emptyState={emptyState}
+                composer={(
+                  <div
+                    hidden={!composerActive}
+                    className="min-w-0"
+                    data-testid={composerActive ? "active-pane-composer" : undefined}
+                  >
+                    {composer}
+                  </div>
+                )}
+                activeTurnId={viewingHistoricalWindow ? null : viewportTurnId}
+                activeTurnStartedHere={viewingHistoricalWindow ? false : activeTurnStartedHere}
+                conversationKey={historyKey}
+                conversationReady={messagesReady}
+                conversationLoading={conversationLoading}
+                showScrollToBottomButton={!!session}
+                cliApps={cliApps}
+                mcpPresets={mcpPresets}
+                slashCommands={availableSlashCommands}
+                forkBoundaryMessageCount={viewportForkBoundaryMessageCount}
+                hasMoreBefore={hasMoreBefore}
+                loadingOlder={loadingOlder}
+                hasMoreAfter={hasMoreAfter}
+                loadingNewer={loadingNewer}
+                tailActivityPending={tailActivityPending || (viewingHistoricalWindow && turnActive)}
+                userMessageOffset={viewportUserMessageOffset}
+                onLoadOlder={loadOlder}
+                onLoadNewer={loadNewer}
+                onGoToLatest={handleGoToLatest}
+                sessionPrompts={sessionPrompts}
+                sessionPromptTotal={effectivePromptTotal}
+                hasMorePromptsBefore={promptIndexHasMoreBefore}
+                loadingMorePrompts={loadingPromptIndex}
+                onLoadMorePrompts={handleLoadMorePrompts}
+                onRevealPrompt={handleRevealPrompt}
+                pendingReveal={pendingReveal}
+                onPendingRevealHandled={clearPendingReveal}
+                onRetryReveal={handleRetryReveal}
+                onDismissRevealError={handleDismissRevealError}
+                sessionTurns={sessionTurns}
+                sessionTurnTotal={sessionTurnTotal}
+                onNeedSessionTurns={handleNeedSessionTurns}
+                onJumpToTurn={handleJumpToTurn}
+                onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
+                onForkFromMessage={onForkChat && !claudeChat && !showingOpeningPage ? handleForkFromMessage : undefined}
+                onOpenChildHistory={handleOpenChildHistory}
+                delegatedStatusAvailable={delegatedStatusAvailable}
+                onQuoteSelection={session ? handleQuoteSelection : undefined}
+              />
+            </LivePlanContext.Provider>
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
