@@ -198,9 +198,9 @@ There are no open gates. If repository reality contradicts this plan, stop and a
 
 - The inspector header gets an expand toggle (docked mode only).
 - In full view, the chat pane collapses to width 0 with `inert`.
-- The **same** composer element is moved through a portal target into a floating dock over the inspector, showing the thread title. It is never mounted twice, so the draft, attachments, and focus are kept.
+- The composer collapses with the chat pane; no composer floats over the panel. It stays mounted inside the inert pane, so the draft and attachments are kept. The inspector header shows the thread title instead.
 - Esc, "Exit full view", or closing the last tab restores the layout.
-- Not offered when the inspector is modal or on the mobile runtime.
+- Not offered when the inspector is modal, on the mobile runtime, or while the composer area holds a pending decision (risky-action, external or delegated-child approval, folder access request); full view exits on its own when one arrives.
 
 ## 5. Work packages and order
 

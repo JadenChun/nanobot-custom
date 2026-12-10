@@ -68,8 +68,8 @@ interface ThreadInspectorProps {
   fullView?: boolean;
   /** Offered in docked mode only; absent means the panel cannot enter full view. */
   onToggleFullView?: () => void;
-  /** Space kept free at the bottom of the panel for the floating composer dock. */
-  bottomInset?: number;
+  /** Chat title shown at the start of the header in full view, where the chat pane is hidden. */
+  fullViewTitle?: string;
   onSelect: (key: InspectorTabKey) => void;
   onClose: (key: InspectorTabKey) => void;
 }
@@ -83,7 +83,7 @@ export function ThreadInspector({
   headerActions,
   fullView = false,
   onToggleFullView,
-  bottomInset = 0,
+  fullViewTitle,
   onSelect,
   onClose,
 }: ThreadInspectorProps) {
@@ -269,10 +269,22 @@ export function ThreadInspector({
                 the panel edge instead of reflowing on every frame. */}
             <div className="absolute inset-0 overflow-hidden">
               <div
-                className="absolute inset-y-0 start-0 flex min-h-0 flex-col border-s border-border/70"
-                style={{ width, paddingBottom: bottomInset > 0 ? bottomInset : undefined }}
+                className={cn(
+                  "absolute inset-y-0 start-0 flex min-h-0 flex-col",
+                  !fullView && "border-s border-border/70",
+                )}
+                style={{ width }}
               >
                 <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2">
+                  {fullView && fullViewTitle ? (
+                    <div
+                      data-testid="inspector-full-view-title"
+                      title={fullViewTitle}
+                      className="max-w-[min(30%,18rem)] shrink-0 truncate border-e border-border/60 pe-3 ps-1.5 text-[12px] font-medium text-muted-foreground"
+                    >
+                      {fullViewTitle}
+                    </div>
+                  ) : null}
                   <div className="relative min-w-0 flex-1">
                     <div
                       ref={stripRef}
