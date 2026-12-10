@@ -193,6 +193,9 @@ def test_subagent_prompt_keeps_agent_paths_for_selected_project(tmp_path):
     assert str(project.resolve()) not in prompt
     assert f"Kohaku's agent workspace: {agent_workspace.resolve()}" in prompt
     assert f"History log: {agent_workspace.resolve() / 'memory' / 'history.jsonl'}" in prompt
+    assert (
+        f"Git worktrees: `{agent_workspace.resolve() / 'worktrees'}/<repo>/<branch>`"
+    ) in prompt
     assert "global-custom" in prompt
     assert "project-custom" not in prompt
 
@@ -209,7 +212,11 @@ def test_subagent_prompt_uses_relative_paths_in_agent_workspace(tmp_path):
 
     prompt = manager._build_subagent_prompt()
 
-    assert str(tmp_path.resolve()) not in prompt
+    # The worktree location stays absolute (see _build_subagent_prompt); every
+    # other agent-home path is relative.
+    worktrees = f"`{tmp_path.resolve() / 'worktrees'}/<repo>/<branch>`"
+    assert worktrees in prompt
+    assert str(tmp_path.resolve()) not in prompt.replace(worktrees, "")
     assert "History log: memory/history.jsonl" in prompt
     assert all(f"Status: {status}" in prompt for status in ("done", "partial", "blocked"))
     assert "[file](path:line)" in prompt

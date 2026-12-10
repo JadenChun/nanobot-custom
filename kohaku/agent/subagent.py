@@ -587,6 +587,7 @@ class SubagentManager:
 
     def _build_subagent_prompt(self, workspace: Path | None = None) -> str:
         """Build a focused system prompt for the subagent."""
+        from kohaku.agent.context import git_worktree_guidance
         from kohaku.agent.skills import SkillsLoader
 
         agent_workspace = self.workspace.expanduser().resolve()
@@ -605,6 +606,9 @@ class SubagentManager:
             workspace=str(project_workspace),
             agent_workspace=str(agent_workspace),
             history_log=history_log,
+            # Absolute even in agent home: `git worktree add` usually runs from
+            # a project folder, where a relative path would land inside it.
+            worktree_guidance=git_worktree_guidance(str(agent_workspace / "worktrees")),
             skills_summary=skills_summary or "",
         )
 

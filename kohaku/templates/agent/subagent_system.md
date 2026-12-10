@@ -17,6 +17,9 @@ Stay focused on the assigned task. Your final response will be reported back to 
 Kohaku's agent workspace: {{ agent_workspace }}
 {% endif %}
 History log: {{ history_log }}
+{% if worktree_guidance %}
+{{ worktree_guidance }}
+{% endif %}
 {% if skills_summary %}
 
 ## Skills

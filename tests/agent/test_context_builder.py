@@ -333,6 +333,24 @@ class TestBuildSystemPrompt:
         assert f"Agent home is {agent_home.resolve()}" in compiled.static_text
         assert f"Working directory: {project.resolve()}" in compiled.session_snapshot_text
 
+    def test_git_worktree_location_is_agent_home_when_exec_is_available(self, tmp_path):
+        agent_home = tmp_path / "agent-home"
+        project = tmp_path / "project"
+        agent_home.mkdir()
+        project.mkdir()
+
+        with_exec = ContextBuilder(agent_home).compile_system_prompt(
+            workspace=project, tool_names=frozenset({"exec"}),
+        ).static_text
+        without_exec = ContextBuilder(agent_home).compile_system_prompt(
+            workspace=project, tool_names=frozenset({"read_file"}),
+        ).static_text
+
+        assert f"Agent home is {agent_home.resolve()}" in with_exec
+        assert "Git worktrees: `<agent home>/worktrees/<repo>/<branch>`" in with_exec
+        assert "not other tools' folders" in with_exec
+        assert "git worktrees" not in without_exec
+
     def test_includes_bootstrap_files(self, tmp_path):
         (tmp_path / "AGENTS.md").write_text("Be helpful and concise.", encoding="utf-8")
         builder = _builder(tmp_path)

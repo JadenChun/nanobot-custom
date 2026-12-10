@@ -126,6 +126,21 @@ _MEMORY_NOTE = (
 )
 
 
+def git_worktree_guidance(worktrees_root: str) -> str:
+    """Name Kohaku's own default location for new Git worktrees.
+
+    ``worktrees_root`` is agent home's ``worktrees`` folder as the reader should
+    see it: ``<agent home>/worktrees`` where the prompt already states agent
+    home, else the absolute path. Without this, agents copy whatever
+    ``git worktree list`` shows, which is often another tool's private folder
+    (for example ``~/.codex``). Agent home is writable in every mode, so
+    worktrees there need no approval.
+    """
+    return (
+        f"Git worktrees: `{worktrees_root}/<repo>/<branch>`, not other tools' folders."
+    )
+
+
 class ContextBuilder:
     """Builds the context (system prompt + messages) for the agent."""
 
@@ -259,6 +274,12 @@ class ContextBuilder:
                 "`notify_on_exit`) for in-turn parallel or interactive shells. When process "
                 "continuations are enabled, add `notify_on_exit: true` only for multi-minute "
                 "jobs when you intend to end the turn and resume this session on exit.",
+                requires_all_tools=frozenset({"exec"}),
+                priority=50,
+            ),
+            PromptSection(
+                "git_worktrees", "static",
+                self._git_worktree_guidance(),
                 requires_all_tools=frozenset({"exec"}),
                 priority=50,
             ),
@@ -515,6 +536,10 @@ class ContextBuilder:
             "# Workspace Access\n\nObserve the configured sandbox and folder permissions. "
             "Folder selection does not grant file or command access."
         )
+
+    def _git_worktree_guidance(self) -> str:
+        # The identity section states agent home's absolute path.
+        return git_worktree_guidance("<agent home>/worktrees")
 
     @staticmethod
     def _managed_prompt_metadata() -> str:
