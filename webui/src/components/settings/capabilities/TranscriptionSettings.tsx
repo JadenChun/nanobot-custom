@@ -1,6 +1,11 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 
+import {
+  DEFAULT_LOCAL_TRANSCRIPTION_MODEL,
+  LOCAL_TRANSCRIPTION_PROVIDER,
+  LocalTranscriptionRows,
+} from "@/components/settings/capabilities/LocalTranscriptionEngine";
 import { ProviderPicker } from "@/components/settings/shared/ModelControls";
 import {
   NumberInput,
@@ -22,6 +27,10 @@ export const DEFAULT_TRANSCRIPTION_FORM: TranscriptionSettingsUpdate = {
   language: "",
   maxDurationSec: 120,
   maxUploadMb: 25,
+  correctText: false,
+  localDevice: "cpu",
+  localThreads: null,
+  localIdleUnloadMinutes: 10,
 };
 
 export const DEFAULT_TRANSCRIPTION_SETTINGS: NonNullable<SettingsPayload["transcription"]> = {
@@ -44,7 +53,28 @@ export function transcriptionFormFromPayload(payload: SettingsPayload): Transcri
     language: transcription.language ?? "",
     maxDurationSec: transcription.max_duration_sec,
     maxUploadMb: transcription.max_upload_mb,
+    correctText: transcription.correct_text ?? false,
+    localDevice: transcription.local?.device ?? "cpu",
+    localThreads: transcription.local?.threads ?? null,
+    localIdleUnloadMinutes: transcription.local?.idle_unload_minutes ?? 10,
   };
+}
+
+/** Switching to or from the local engine must not carry the other side's model id. */
+export function transcriptionFormWithProvider(
+  prev: TranscriptionSettingsUpdate,
+  provider: string,
+  localModels: string[] = [DEFAULT_LOCAL_TRANSCRIPTION_MODEL],
+): TranscriptionSettingsUpdate {
+  const wasLocal = prev.provider === LOCAL_TRANSCRIPTION_PROVIDER;
+  const isLocal = provider === LOCAL_TRANSCRIPTION_PROVIDER;
+  if (isLocal && !localModels.includes(prev.model)) {
+    return { ...prev, provider, model: localModels[0] ?? DEFAULT_LOCAL_TRANSCRIPTION_MODEL };
+  }
+  if (wasLocal && !isLocal) {
+    return { ...prev, provider, model: "" };
+  }
+  return { ...prev, provider };
 }
 
 export function TranscriptionSettings({
@@ -79,6 +109,8 @@ export function TranscriptionSettings({
     transcription.providers.find((provider) => provider.name === form.provider) ??
     transcription.providers[0];
   const providerConfigured = !!selectedProvider?.configured;
+  const isLocal = form.provider === LOCAL_TRANSCRIPTION_PROVIDER;
+  const localModels = transcription.local?.models ?? [];
 
   return (
     <section>
@@ -101,9 +133,24 @@ export function TranscriptionSettings({
             value={form.provider}
             emptyLabel={tx("settings.voice.selectProvider", "Select provider")}
             showProviderLogos={showBrandLogos}
-            onChange={(provider) => onChangeForm((prev) => ({ ...prev, provider }))}
+            onChange={(provider) =>
+              onChangeForm((prev) =>
+                transcriptionFormWithProvider(
+                  prev,
+                  provider,
+                  localModels.length ? localModels.map((model) => model.id) : undefined,
+                ))}
           />
         </SettingsRow>
+        {isLocal ? (
+          <LocalTranscriptionRows
+            form={form}
+            models={localModels}
+            installedHint={providerConfigured}
+            onChangeForm={onChangeForm}
+          />
+        ) : (
+          <>
         <SettingsRow
           title={tx("settings.rows.transcriptionProviderStatus", "Provider status")}
           description={tx("settings.help.transcriptionProviderStatus", "API keys stay under providers, not in transcription settings.")}
@@ -131,6 +178,8 @@ export function TranscriptionSettings({
             className="h-8 w-[min(300px,70vw)] rounded-full text-[13px]"
           />
         </SettingsRow>
+          </>
+        )}
         <SettingsRow
           title={tx("settings.rows.transcriptionLanguage", "Language")}
           description={tx("settings.help.transcriptionLanguage", "Optional ISO-639 hint such as en, zh, ja, or ko.")}
@@ -140,6 +189,20 @@ export function TranscriptionSettings({
             onChange={(event) => onChangeForm((prev) => ({ ...prev, language: event.target.value }))}
             placeholder={tx("settings.voice.languageAuto", "Auto")}
             className="h-8 w-[min(180px,60vw)] rounded-full text-[13px]"
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={tx("settings.rows.transcriptionCorrectText", "Fix recognition errors with AI")}
+          description={tx(
+            "settings.help.transcriptionCorrectText",
+            "After you stop recording, the default chat model fixes misheard words and punctuation. Adds a second or two; keeps the original text if it fails.",
+          )}
+        >
+          <ToggleButton
+            checked={form.correctText}
+            onChange={(correctText) => onChangeForm((prev) => ({ ...prev, correctText }))}
+            ariaLabel={tx("settings.rows.transcriptionCorrectText", "Fix recognition errors with AI")}
+            label={form.correctText ? tx("settings.values.on", "On") : tx("settings.values.off", "Off")}
           />
         </SettingsRow>
         <SettingsRow title={tx("settings.rows.voiceLimits", "Limits")}>

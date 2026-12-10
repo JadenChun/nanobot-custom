@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from kohaku.audio.transcript_correction import correct_transcript
 from kohaku.audio.transcription import (
     TranscriptionIngressError,
     resolve_transcription_config,
@@ -40,12 +41,15 @@ async def webui_transcription_event(
     if not valid_request_id:
         return error("invalid_request")
 
+    config = resolve_transcription_config(load_config(config_path))
     try:
         text = await transcribe_audio_data_url(
             envelope.get("data_url"),
-            resolve_transcription_config(load_config(config_path)),
+            config,
             duration_ms=envelope.get("duration_ms"),
         )
     except TranscriptionIngressError as exc:
         return error(exc.detail, **exc.extra)
+    if config.correct_text and text:
+        text = await correct_transcript(text, config_path=config_path)
     return "transcription_result", {"request_id": request_id, "text": text}

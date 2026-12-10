@@ -203,6 +203,16 @@ class ChannelsConfig(Base):
     transcription_language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")  # Deprecated: use top-level transcription.language
 
 
+class LocalTranscriptionConfig(Base):
+    """On-device speech-to-text engine settings (provider ``local``)."""
+
+    # "cpu", "mps" (Apple GPU) or "cuda:N" (N matches nvidia-smi's index).
+    device: str = Field(default="cpu", pattern=r"^(cpu|mps|cuda:\d{1,2})$")
+    threads: int | None = Field(default=None, ge=1, le=256)
+    # Stop the engine after this many idle minutes to free RAM/VRAM; 0 keeps it loaded.
+    idle_unload_minutes: int = Field(default=10, ge=0, le=1440)
+
+
 class TranscriptionConfig(Base):
     """Cross-channel audio transcription configuration."""
 
@@ -212,6 +222,10 @@ class TranscriptionConfig(Base):
     language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
     max_duration_sec: int = Field(default=120, ge=1, le=600)
     max_upload_mb: int = Field(default=25, ge=1, le=100)
+    local: LocalTranscriptionConfig = Field(default_factory=LocalTranscriptionConfig)
+    # After voice input in the WebUI, let the default chat model fix obvious
+    # misrecognitions and punctuation. Falls back to the raw text on failure.
+    correct_text: bool = False
 
 
 class DreamConfig(Base):

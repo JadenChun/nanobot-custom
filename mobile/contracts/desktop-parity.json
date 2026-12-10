@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 31,
+      "row_count": 32,
       "rows": [
         {
           "id": "chat.sessions.list",
@@ -1792,6 +1792,64 @@
           "notes": ""
         },
         {
+          "id": "chat.transcribe_stream",
+          "category": "chat",
+          "feature": "Chat voice",
+          "action": "Live transcription",
+          "desktop": {
+            "source": [
+              "kohaku/webui/inbound_commands.py:dispatch",
+              "kohaku/webui/transcription_stream_ws.py"
+            ],
+            "tests": [
+              "tests/webui/test_transcription_stream_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "transcribe_stream"
+          },
+          "ui": {
+            "entry": "Composer voice input (live text with the on-device engine)"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "chat.write",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.transcribe_stream",
+            "bounds": {
+              "max_request_bytes": 131072,
+              "timeout_s": 120
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner streams PCM chunks and receives partial and final text from the on-device engine"
+            ],
+            "negative": [
+              "cloud providers answer live_unsupported",
+              "oversize/invalid chunks and unknown streams rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "native picker/audio policy present"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
           "id": "chat.media.read",
           "category": "chat",
           "feature": "Chat media",
@@ -1969,7 +2027,7 @@
       "id": "settings",
       "label": "Settings, providers, models, capabilities, channels",
       "required": true,
-      "row_count": 32,
+      "row_count": 34,
       "rows": [
         {
           "id": "settings.read",
@@ -3103,6 +3161,124 @@
             "negative": [
               "invalid/oversize rejected",
               "secret not echoed"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "absent",
+            "evidence": [
+              "desktop handler only"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "settings.transcription.local_status",
+          "category": "settings",
+          "feature": "Capabilities",
+          "action": "Read local speech engine status and hardware",
+          "desktop": {
+            "source": [
+              "kohaku/webui/settings_capabilities.py"
+            ],
+            "tests": [
+              "tests/webui/test_settings_capabilities.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/settings/transcription/local"
+          },
+          "ui": {
+            "entry": "Settings > Voice"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "settings.transcription.local_status",
+            "bounds": {
+              "max_response_bytes": 262144,
+              "timeout_s": 120
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31",
+            "M32"
+          ],
+          "checks": {
+            "positive": [
+              "owner reads local engine state and device names"
+            ],
+            "negative": [
+              "missing runtime reported as not installed"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "absent",
+            "evidence": [
+              "desktop handler only"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "settings.transcription.local_install",
+          "category": "settings",
+          "feature": "Capabilities",
+          "action": "Install local speech engine",
+          "desktop": {
+            "source": [
+              "kohaku/webui/settings_capabilities.py"
+            ],
+            "tests": [
+              "tests/webui/test_settings_capabilities.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/settings/transcription/local/install",
+            "mutation_action": "settings.transcription.local_install"
+          },
+          "ui": {
+            "entry": "Settings > Voice"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "settings.transcription.local_install",
+            "bounds": {
+              "max_request_bytes": 262144,
+              "timeout_s": 60
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M31",
+            "M32"
+          ],
+          "checks": {
+            "positive": [
+              "owner starts the local engine install"
+            ],
+            "negative": [
+              "remote install requires the local UI",
+              "duplicate start is a no-op"
             ]
           },
           "status": {

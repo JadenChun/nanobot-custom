@@ -18,6 +18,13 @@ from typing import Any
 
 from loguru import logger
 
+from kohaku.audio.local_stt import (
+    DEFAULT_LOCAL_MODEL,
+    LOCAL_MODEL_IDS,
+    LocalSTTOptions,
+    runtime_installed,
+    transcribe_local,
+)
 from kohaku.audio.transcription_registry import (
     get_transcription_provider,
     resolve_transcription_provider,
@@ -56,9 +63,17 @@ class EffectiveTranscriptionConfig:
     api_base: str
     max_duration_sec: int
     max_upload_mb: int
+    local: LocalSTTOptions | None = None
+    correct_text: bool = False
+
+    @property
+    def is_local(self) -> bool:
+        return self.local is not None
 
     @property
     def configured(self) -> bool:
+        if self.local is not None:
+            return runtime_installed()
         return bool(self.api_key)
 
 
@@ -136,16 +151,39 @@ def resolve_transcription_config(config: Config) -> EffectiveTranscriptionConfig
         provider = _DEFAULT_PROVIDER
         spec = get_transcription_provider(provider)
     default_model = spec.default_model if spec else ""
+    model = (getattr(top, "model", None) or default_model).strip()
+    language = getattr(top, "language", None) or getattr(channels, "transcription_language", None)
+    common: dict[str, Any] = {
+        "enabled": bool(getattr(top, "enabled", True)),
+        "provider": provider,
+        "language": language,
+        "max_duration_sec": int(getattr(top, "max_duration_sec", 120)),
+        "max_upload_mb": int(getattr(top, "max_upload_mb", 25)),
+        "correct_text": bool(getattr(top, "correct_text", False)),
+    }
+    if spec is not None and spec.local:
+        # A model saved for a cloud provider must not leak into the local engine.
+        if model not in LOCAL_MODEL_IDS:
+            model = DEFAULT_LOCAL_MODEL
+        local_cfg = getattr(top, "local", None)
+        return EffectiveTranscriptionConfig(
+            **common,
+            model=model,
+            api_key="",
+            api_base="",
+            local=LocalSTTOptions(
+                model=model,
+                device=str(getattr(local_cfg, "device", None) or "cpu"),
+                threads=getattr(local_cfg, "threads", None),
+                idle_unload_minutes=int(getattr(local_cfg, "idle_unload_minutes", 10)),
+            ),
+        )
     provider_cfg = _provider_config(config, provider)
     return EffectiveTranscriptionConfig(
-        enabled=bool(getattr(top, "enabled", True)),
-        provider=provider,
-        model=(getattr(top, "model", None) or default_model).strip(),
-        language=getattr(top, "language", None) or getattr(channels, "transcription_language", None),
+        **common,
+        model=model,
         api_key=_resolve_transcription_api_key(provider, provider_cfg),
         api_base=_resolve_transcription_api_base(provider, provider_cfg),
-        max_duration_sec=int(getattr(top, "max_duration_sec", 120)),
-        max_upload_mb=int(getattr(top, "max_upload_mb", 25)),
     )
 
 
@@ -256,6 +294,8 @@ async def transcribe_audio_file(
         raise TranscriptionIngressError("duration")
     if measured > config.max_duration_sec + 1:
         raise TranscriptionIngressError("duration")
+    if config.local is not None:
+        return await transcribe_local(file_path, config.local, language=config.language)
     spec = get_transcription_provider(config.provider)
     if spec is None:
         logger.warning("Unknown transcription provider: {}", config.provider)

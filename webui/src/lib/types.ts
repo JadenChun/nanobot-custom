@@ -1363,14 +1363,18 @@ export interface SettingsPayload {
     language: string | null;
     max_duration_sec: number;
     max_upload_mb: number;
+    /** Fix obvious misrecognitions with the default chat model after voice input. */
+    correct_text?: boolean;
     providers: Array<{
       name: string;
       label: string;
       configured: boolean;
+      local?: boolean;
       api_key_hint?: string | null;
       api_base?: string | null;
       default_api_base?: string | null;
     }>;
+    local?: LocalTranscriptionSettings;
   };
   runtime: {
     config_path: string;
@@ -1943,6 +1947,59 @@ export interface TranscriptionSettingsUpdate {
   language: string;
   maxDurationSec: number;
   maxUploadMb: number;
+  /** Pass the final transcript through the default chat model to fix misheard words. */
+  correctText: boolean;
+  /** Local engine hardware: "cpu", "mps" or "cuda:N". */
+  localDevice: string;
+  /** CPU threads for the local engine; null lets the runtime decide. */
+  localThreads: number | null;
+  /** Minutes of inactivity before the local engine frees its memory; 0 keeps it loaded. */
+  localIdleUnloadMinutes: number;
+}
+
+export interface LocalTranscriptionModel {
+  id: string;
+  label: string;
+  download_mb: number;
+  memory_mb: number;
+  recommended: "cpu" | "gpu";
+}
+
+export interface LocalTranscriptionSettings {
+  device: string;
+  threads: number | null;
+  idle_unload_minutes: number;
+  installed: boolean;
+  models: LocalTranscriptionModel[];
+}
+
+export interface LocalTranscriptionDevice {
+  id: string;
+  name: string;
+  label: string;
+  kind: string;
+  memory_mb?: number;
+  cores?: number;
+}
+
+export interface LocalTranscriptionRuntime {
+  installed: boolean;
+  installing: boolean;
+  install_error: string | null;
+  install_log: string[];
+  engine_state: "stopped" | "starting" | "ready" | "error" | string;
+  engine_device: string | null;
+  engine_model: string | null;
+  engine_error: string | null;
+}
+
+export interface LocalTranscriptionStatusPayload {
+  runtime: LocalTranscriptionRuntime;
+  devices: LocalTranscriptionDevice[];
+  device_source: "runtime" | "system";
+  selected_device: string;
+  selected_device_available: boolean;
+  models: LocalTranscriptionModel[];
 }
 
 /**
@@ -2275,6 +2332,8 @@ export type InboundEvent =
       bytes: number;
     }
   | { event: "transcription_result"; request_id: string; text: string }
+  | { event: "transcription_partial"; request_id: string; text: string }
+  | { event: "transcription_stream_ready"; request_id: string }
   | {
       event: "transcription_error";
       request_id?: string;
@@ -2586,6 +2645,8 @@ export type Outbound =
       next_workspace_scope: WorkspaceScopePayload;
     }
   | { type: "transcribe_audio"; request_id: string; data_url: string; duration_ms?: number }
+  | { type: "transcribe_stream"; action: "start" | "stop" | "cancel"; request_id: string }
+  | { type: "transcribe_stream"; action: "chunk"; request_id: string; pcm: string }
   | { type: "computer_use_subscribe"; frames: boolean }
   | { type: "computer_use_unsubscribe"; frames: boolean }
   | { type: "computer_use_stop"; session: string }

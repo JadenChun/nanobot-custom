@@ -121,7 +121,12 @@ import type {
   QueuedAttemptBinding,
   QueuedAttemptOutcome,
 } from "@/lib/kohaku-client";
-import { useVoiceRecorder, type VoiceRecorderErrorKey } from "@/hooks/useVoiceRecorder";
+import {
+  useVoiceRecorder,
+  type LiveTranscriber,
+  type VoiceRecorderErrorKey,
+} from "@/hooks/useVoiceRecorder";
+import { useOptionalClient } from "@/providers/ClientProvider";
 import { getMobileRuntime } from "@/lib/mobile-runtime";
 import type {
   CliAppInfo,
@@ -2189,6 +2194,12 @@ export function ThreadComposer({
       }, VOICE_ERROR_FADE_MS);
     }, VOICE_ERROR_VISIBLE_MS);
   }, [clearVoiceErrorTimers, mobileRuntimeActive, t]);
+  const liveClient = useOptionalClient()?.client;
+  const liveTranscriber = useMemo<LiveTranscriber | null>(() => {
+    if (transcriptionProvider !== "local" || !liveClient) return null;
+    if (typeof liveClient.startLiveTranscription !== "function") return null;
+    return (onPartial) => liveClient.startLiveTranscription(onPartial);
+  }, [liveClient, transcriptionProvider]);
   const voiceRecorder = useVoiceRecorder({
     disabled: interactionDisabled,
     draftKey,
@@ -2197,6 +2208,7 @@ export function ThreadComposer({
     onTranscript: appendTranscription,
     onTranscribeAudio,
     wantsWav: transcriptionProvider === "xiaomi_mimo",
+    liveTranscriber,
   });
 
   useEffect(() => () => clearVoiceErrorTimers(), [clearVoiceErrorTimers, draftKey]);
@@ -3325,6 +3337,15 @@ export function ThreadComposer({
             )}
           />
         </div>
+        {voiceRecorder.liveText ? (
+          <p
+            aria-live="polite"
+            data-testid="composer-live-transcript"
+            className="mx-3 mb-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2.5 py-1.5 text-[13px] leading-snug text-muted-foreground"
+          >
+            {voiceRecorder.liveText}
+          </p>
+        ) : null}
         {reattachNames.length > 0 ? (
           <div
             role="status"

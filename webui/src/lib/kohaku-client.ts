@@ -233,6 +233,25 @@ interface PendingRequest<T> {
   timer: ReturnType<typeof setTimeout>;
 }
 
+/**
+ * One live transcription stream (on-device engine only). Audio chunks are
+ * 16 kHz mono s16le PCM, base64 encoded. Chunks are only sent while the socket
+ * is open: a stream never survives a reconnect, and callers fall back to
+ * uploading the finished recording when ``isHealthy()`` turns false.
+ */
+export interface LiveTranscriptionHandle {
+  readonly requestId: string;
+  isHealthy(): boolean;
+  push(pcmBase64: string): boolean;
+  finish(timeoutMs?: number): Promise<string>;
+  cancel(): void;
+}
+
+interface LiveTranscriptionState {
+  onPartial: (text: string) => void;
+  failed: boolean;
+}
+
 interface PendingWebUIRequest extends PendingRequest<unknown> {
   serializedFrame: string;
 }
@@ -414,6 +433,7 @@ export class KohakuClient {
   private goalStateByChatId = new Map<string, GoalStateWsPayload>();
   private pendingNewChat: PendingChatRequest | null = null;
   private pendingTranscriptions = new Map<string, PendingRequest<string>>();
+  private liveTranscriptions = new Map<string, LiveTranscriptionState>();
   private pendingAttachmentUploads = new Map<string, PendingRequest<string>>();
   private pendingSystemCommands = new Map<string, PendingRequest<void>>();
   private pendingWebUIRequests = new Map<string, PendingWebUIRequest>();
@@ -1585,6 +1605,51 @@ export class KohakuClient {
     });
   }
 
+  /** Start a live transcription stream; partial text arrives through ``onPartial``. */
+  startLiveTranscription(onPartial: (text: string) => void): LiveTranscriptionHandle {
+    const requestId = crypto.randomUUID();
+    const state: LiveTranscriptionState = { onPartial, failed: false };
+    this.liveTranscriptions.set(requestId, state);
+    const sendNow = (frame: Outbound): boolean => {
+      if (state.failed || this.socket?.readyState !== WS_OPEN) {
+        state.failed = true;
+        return false;
+      }
+      this.rawSend(frame);
+      return true;
+    };
+    sendNow({ type: "transcribe_stream", action: "start", request_id: requestId });
+    return {
+      requestId,
+      isHealthy: () => !state.failed,
+      push: (pcm) => sendNow({ type: "transcribe_stream", action: "chunk", request_id: requestId, pcm }),
+      finish: (timeoutMs = 60_000) => {
+        if (state.failed) {
+          this.liveTranscriptions.delete(requestId);
+          return Promise.reject(new Error("live_failed"));
+        }
+        return new Promise<string>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            this.pendingTranscriptions.delete(requestId);
+            this.liveTranscriptions.delete(requestId);
+            reject(new Error("transcription timed out"));
+          }, timeoutMs);
+          this.pendingTranscriptions.set(requestId, { resolve, reject, timer });
+          if (!sendNow({ type: "transcribe_stream", action: "stop", request_id: requestId })) {
+            this.rejectTranscription(requestId, "socket closed");
+          }
+        });
+      },
+      cancel: () => {
+        if (!state.failed && this.socket?.readyState === WS_OPEN) {
+          this.rawSend({ type: "transcribe_stream", action: "cancel", request_id: requestId });
+        }
+        state.failed = true;
+        this.liveTranscriptions.delete(requestId);
+      },
+    };
+  }
+
   uploadAttachment(
     chatId: string,
     media: OutboundMedia,
@@ -2441,11 +2506,29 @@ export class KohakuClient {
     }
 
     if (parsed.event === "transcription_result") {
+      this.liveTranscriptions.delete(parsed.request_id);
       this.resolveTranscription(parsed.request_id, parsed.text);
       return;
     }
 
+    if (parsed.event === "transcription_partial") {
+      const live = this.liveTranscriptions.get(parsed.request_id);
+      if (live && !live.failed) {
+        try {
+          live.onPartial(parsed.text);
+        } catch {
+          // best-effort: a partial listener fault must not break the socket
+        }
+      }
+      return;
+    }
+
+    if (parsed.event === "transcription_stream_ready") {
+      return;
+    }
+
     if (parsed.event === "transcription_error") {
+      this.failLiveTranscription(parsed.request_id);
       this.rejectTranscription(parsed.request_id, parsed.detail || "error");
       return;
     }
@@ -2874,7 +2957,20 @@ export class KohakuClient {
     pending.reject(new Error(detail));
   }
 
+  private failLiveTranscription(requestId: string | undefined): void {
+    if (!requestId) {
+      for (const live of this.liveTranscriptions.values()) live.failed = true;
+      this.liveTranscriptions.clear();
+      return;
+    }
+    const live = this.liveTranscriptions.get(requestId);
+    if (!live) return;
+    live.failed = true;
+    this.liveTranscriptions.delete(requestId);
+  }
+
   private rejectAllTranscriptions(detail: string): void {
+    this.failLiveTranscription(undefined);
     for (const [requestId, pending] of this.pendingTranscriptions) {
       clearTimeout(pending.timer);
       pending.reject(new Error(detail));

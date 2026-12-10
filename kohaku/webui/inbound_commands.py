@@ -92,6 +92,7 @@ from kohaku.webui.session_identity import (
 from kohaku.webui.session_processes import is_process_id
 from kohaku.webui.sidebar_state import write_webui_sidebar_state
 from kohaku.webui.temporary_chats import TemporaryChatError, TemporaryChatMessagePolicy
+from kohaku.webui.transcription_stream_ws import LiveTranscriptionWire
 from kohaku.webui.transcription_ws import webui_transcription_event
 from kohaku.workspace_access_recovery import FolderAccessRequest, WorkspaceScopePayload
 
@@ -420,6 +421,11 @@ class WebUICommandRouter:
             trusted=lambda connection: connection in self._webui_connections,
             config_path=lambda: self.gateway.settings.config.path,
         )
+        self.live_transcription = LiveTranscriptionWire(
+            lambda connection, event, fields: self._transport.webui_send_event(
+                connection, event, **fields),
+            config_path=lambda: self.gateway.settings.config.path,
+        )
 
     def workspace_controls_available(self, connection: ServerConnection) -> bool:
         return (
@@ -493,6 +499,7 @@ class WebUICommandRouter:
         self._transport.webui_clear_connection_default(connection)
         self.gateway.endpoint.discard_connection(connection)
         self.discard_request_lock_if_idle(connection)
+        await self.live_transcription.cleanup_connection(connection)
         await self.computer_use.cleanup_connection(connection)
 
     async def broadcast_webui_event(
@@ -1166,6 +1173,9 @@ class WebUICommandRouter:
                 config_path=self.gateway.settings.config.path,
             )
             await self._transport.webui_send_event(connection, event, **payload)
+            return
+        if command_type == "transcribe_stream":
+            await self.live_transcription.handle(connection, envelope)
             return
         if command_type == "message":
             await self._dispatch_message(connection, client_id, envelope)

@@ -142,6 +142,7 @@ export function renderSettingsView(
       | "models"
       | "image"
       | "browser"
+      | "voice"
       | "runtime";
     initialSettings?: SettingsPayload;
     showSidebar?: boolean;

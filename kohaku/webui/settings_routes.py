@@ -136,6 +136,8 @@ _CAPABILITY_ROUTES = {
     "/api/settings/api-service/stop": "api-stop",
     "/api/settings/image-generation/update": "image-update",
     "/api/settings/transcription/update": "transcription-update",
+    "/api/settings/transcription/local": "transcription-local-status",
+    "/api/settings/transcription/local/install": "transcription-local-install",
     "/api/settings/network-safety/update": "network-update",
 }
 
@@ -193,6 +195,7 @@ _SETTINGS_MUTATION_PATHS = frozenset({
     "/api/settings/api-service/stop",
     "/api/settings/image-generation/update",
     "/api/settings/transcription/update",
+    "/api/settings/transcription/local/install",
     "/api/settings/network-safety/update",
     "/api/settings/cli-apps/install",
     "/api/settings/cli-apps/update",
@@ -353,6 +356,7 @@ class WebUISettingsRouter:
                     "channel-configure",
                     "channel-connect",
                     "cli-install",
+                    "transcription-local-install",
                     "cli-update",
                     "cli-uninstall",
                     "settings.remote_access.enable",

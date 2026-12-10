@@ -12,8 +12,19 @@ import httpx
 
 from kohaku.agent.tools.web import SEARCH_PROVIDER_OPTIONS
 from kohaku.api.runtime import ApiRuntime, ApiStartOptions
+from kohaku.audio.local_stt import (
+    LOCAL_MODEL_IDS,
+    LOCAL_MODELS,
+    device_label,
+    get_local_installer,
+    list_local_devices,
+    local_runtime_status,
+    normalize_device,
+    runtime_installed,
+)
 from kohaku.audio.transcription import resolve_transcription_config
 from kohaku.audio.transcription_registry import (
+    get_transcription_provider,
     resolve_transcription_provider,
     transcription_provider_names,
 )
@@ -131,6 +142,20 @@ def _image_generation_provider_rows(
 def _transcription_provider_rows(config: Config) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name in transcription_provider_names():
+        stt_spec = get_transcription_provider(name)
+        if stt_spec is not None and stt_spec.local:
+            rows.append(
+                {
+                    "name": name,
+                    "label": stt_spec.label or name,
+                    "configured": runtime_installed(),
+                    "local": True,
+                    "api_key_hint": None,
+                    "api_base": None,
+                    "default_api_base": None,
+                }
+            )
+            continue
         spec = find_by_name(name)
         provider_config = getattr(config.providers, name, None)
         rows.append(
@@ -146,6 +171,51 @@ def _transcription_provider_rows(config: Config) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def _local_model_rows() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": spec.id,
+            "label": spec.label,
+            "download_mb": spec.download_mb,
+            "memory_mb": spec.memory_mb,
+            "recommended": spec.recommended,
+        }
+        for spec in LOCAL_MODELS
+    ]
+
+
+def _local_transcription_settings(config: Config) -> dict[str, Any]:
+    local = config.transcription.local
+    return {
+        "device": local.device,
+        "threads": local.threads,
+        "idle_unload_minutes": local.idle_unload_minutes,
+        "installed": runtime_installed(),
+        "models": _local_model_rows(),
+    }
+
+
+async def local_transcription_status_payload(
+    config: Config,
+    *,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """Runtime, hardware and engine state for the local speech engine."""
+    devices, source = await list_local_devices(refresh=refresh)
+    selected = config.transcription.local.device
+    return {
+        "runtime": dict(local_runtime_status()),
+        "devices": [
+            {**device, "label": device_label(str(device.get("id")), devices)}
+            for device in devices
+        ],
+        "device_source": source,
+        "selected_device": selected,
+        "selected_device_available": any(device.get("id") == selected for device in devices),
+        "models": _local_model_rows(),
+    }
 
 
 def _comfy_mcp_status(config: Config) -> dict[str, Any]:
@@ -282,7 +352,9 @@ def capability_settings_payload(
             "language": transcription.language,
             "max_duration_sec": transcription.max_duration_sec,
             "max_upload_mb": transcription.max_upload_mb,
+            "correct_text": transcription.correct_text,
             "providers": _transcription_provider_rows(config),
+            "local": _local_transcription_settings(config),
         },
     }
 
@@ -695,6 +767,72 @@ def update_transcription_settings(config: Config, query: QueryParams) -> bool:
         if transcription.max_upload_mb != parsed_upload:
             transcription.max_upload_mb = parsed_upload
             changed = True
+
+    correct_text = query_first_alias(query, "correct_text", "correctText")
+    if correct_text is not None:
+        parsed_correct = parse_bool(correct_text, "correct_text")
+        if transcription.correct_text != parsed_correct:
+            transcription.correct_text = parsed_correct
+            changed = True
+
+    if _update_local_transcription_settings(config, query):
+        changed = True
+
+    spec = resolve_transcription_provider(transcription.provider)
+    if (
+        spec is not None
+        and spec.local
+        and transcription.model is not None
+        and transcription.model not in LOCAL_MODEL_IDS
+    ):
+        if model is not None:
+            raise WebUISettingsError("unknown local transcription model")
+        # Switching to the local engine drops a model saved for a cloud provider.
+        transcription.model = None
+        changed = True
+    return changed
+
+
+def _update_local_transcription_settings(config: Config, query: QueryParams) -> bool:
+    local = config.transcription.local
+    changed = False
+
+    device = query_first_alias(query, "local_device", "localDevice")
+    if device is not None:
+        parsed_device = normalize_device(device)
+        if parsed_device is None:
+            raise WebUISettingsError("local device must be cpu, mps or cuda:N")
+        if local.device != parsed_device:
+            local.device = parsed_device
+            changed = True
+
+    threads = query_first_alias(query, "local_threads", "localThreads")
+    if threads is not None:
+        parsed_threads: int | None
+        if not threads.strip():
+            parsed_threads = None
+        else:
+            try:
+                parsed_threads = int(threads)
+            except ValueError:
+                raise WebUISettingsError("local threads must be an integer") from None
+            if parsed_threads < 1 or parsed_threads > 256:
+                raise WebUISettingsError("local threads must be between 1 and 256")
+        if local.threads != parsed_threads:
+            local.threads = parsed_threads
+            changed = True
+
+    idle = query_first_alias(query, "local_idle_unload_minutes", "localIdleUnloadMinutes")
+    if idle is not None:
+        try:
+            parsed_idle = int(idle)
+        except ValueError:
+            raise WebUISettingsError("idle unload minutes must be an integer") from None
+        if parsed_idle < 0 or parsed_idle > 1440:
+            raise WebUISettingsError("idle unload minutes must be between 0 and 1440")
+        if local.idle_unload_minutes != parsed_idle:
+            local.idle_unload_minutes = parsed_idle
+            changed = True
     return changed
 
 
@@ -780,6 +918,16 @@ class CapabilitySettingsHandler:
             return await self._start_api(request, operations)
         if action == "api-stop":
             return await self._stop_api(operations)
+        if action == "transcription-local-status":
+            refresh = query_first(request.query, "refresh") in {"1", "true"}
+            return SettingsRouteResult.success(
+                await local_transcription_status_payload(
+                    self.settings.config.load(),
+                    refresh=refresh,
+                )
+            )
+        if action == "transcription-local-install":
+            return self._install_local_transcription()
 
         mutation = {
             "web-search-update": (
@@ -824,6 +972,21 @@ class CapabilitySettingsHandler:
             restart_section=section,
             clear_restart_section=("image" if image_restart_cleared else None),
         )
+
+    def _install_local_transcription(self) -> SettingsRouteResult:
+        config = self.settings.config.load()
+        model = resolve_transcription_config(config).model
+        if model not in LOCAL_MODEL_IDS:
+            model = LOCAL_MODELS[0].id
+        installer = get_local_installer()
+        if not installer.installing:
+            installer.start(model)
+            if installer.error == "python_override":
+                return SettingsRouteResult.failure(
+                    409,
+                    "local engine runtime is provided by KOHAKU_LOCAL_STT_PYTHON",
+                )
+        return SettingsRouteResult.success({"runtime": dict(local_runtime_status())})
 
     async def apply_image_runtime_change(
         self,

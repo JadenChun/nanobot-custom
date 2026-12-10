@@ -7,6 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import type { LiveTranscriptionHandle } from "@/lib/kohaku-client";
+import { startPcmTap, type PcmTap } from "@/lib/live-pcm";
+
+/** Opens a live transcription stream; partial text arrives through ``onPartial``. */
+export type LiveTranscriber = (onPartial: (text: string) => void) => LiveTranscriptionHandle;
+
 const VOICE_RECORDING_MAX_MS = 120_000;
 const VOICE_RECORDING_MIN_MS = 650;
 const VOICE_HOLD_START_MS = 140;
@@ -46,6 +52,11 @@ interface VoiceRecorderOptions {
   onTranscribeAudio?: (dataUrl: string, options?: { durationMs?: number }) => Promise<string>;
   /** When true, convert recorded audio to WAV before sending (needed for providers that don't support WebM). */
   wantsWav?: boolean;
+  /**
+   * Stream audio while recording and show text as it is recognised. The
+   * recording is still kept, so a failed stream falls back to the clip upload.
+   */
+  liveTranscriber?: LiveTranscriber | null;
 }
 
 export function useVoiceRecorder({
@@ -56,6 +67,7 @@ export function useVoiceRecorder({
   onTranscript,
   onTranscribeAudio,
   wantsWav = false,
+  liveTranscriber = null,
 }: VoiceRecorderOptions) {
   const captureRef = useRef<VoiceCapture | null>(null);
   const audioRef = useRef<VoiceAudioState | null>(null);
@@ -73,6 +85,7 @@ export function useVoiceRecorder({
   const [state, setState] = useState<VoiceRecorderState>("idle");
   const [elapsedMs, setElapsedMs] = useState(0);
   const [levels, setLevels] = useState<number[]>(VOICE_WAVEFORM_IDLE_LEVELS);
+  const [liveText, setLiveText] = useState("");
 
   const clearSuppressClickTimer = useCallback(() => clearTimer(suppressClickTimerRef), []);
 
@@ -158,6 +171,7 @@ export function useVoiceRecorder({
     clearTimer(maxTimerRef);
     const activeCapture = captureRef.current;
     captureRef.current = null;
+    activeCapture?.live?.tap.stop();
     stopWaveform();
     if (activeCapture) stopMediaStream(activeCapture.stream);
     startPendingRef.current = false;
@@ -214,7 +228,23 @@ export function useVoiceRecorder({
       captureRef.current = capture;
       startPendingRef.current = false;
       setElapsedMs(0);
+      setLiveText("");
       startWaveform(stream);
+      const audio = audioRef.current;
+      if (liveTranscriber && audio) {
+        try {
+          const handle = liveTranscriber((text) => {
+            if (isCurrentRecording()) setLiveText(text);
+          });
+          const tap = startPcmTap(audio.context, audio.source, (pcm) => {
+            handle.push(pcm);
+          });
+          if (tap) capture.live = { handle, tap };
+          else handle.cancel();
+        } catch {
+          // Live text is an enhancement; the recording still uploads at stop.
+        }
+      }
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) capture?.chunks.push(event.data);
       };
@@ -222,31 +252,52 @@ export function useVoiceRecorder({
         const chunks = capture?.chunks.splice(0) ?? [];
         const durationMs = Math.max(0, Date.now() - (capture?.startedAt ?? Date.now()));
         const mimeType = recorder.mimeType || "audio/webm";
+        const live = capture?.live ?? null;
         if (capture) cleanupRecording(capture);
-        if (!isCurrentRecording()) return;
-        if (chunks.length === 0) {
-          setState("idle");
+        // Flushes the last buffered audio into the stream before it is finished.
+        live?.tap.stop();
+        if (!isCurrentRecording()) {
+          live?.handle.cancel();
           return;
         }
-        if (durationMs < VOICE_RECORDING_MIN_MS) {
+        if (chunks.length === 0 || durationMs < VOICE_RECORDING_MIN_MS) {
+          live?.handle.cancel();
+          setLiveText("");
           setState("idle");
-          onError("tooShort");
+          if (chunks.length > 0) onError("tooShort");
           return;
         }
         setState("transcribing");
         const blob = new Blob(chunks, { type: mimeType });
-        const audioPromise = wantsWav ? convertBlobToWav(blob) : blobToDataUrl(blob);
-        void audioPromise
-          .then(async (dataUrl) => {
-            if (!isCurrentRecording()) return;
-            const text = await onTranscribeAudio(dataUrl, { durationMs });
-            if (isCurrentRecording()) onTranscript(text);
+        const transcribeClip = async (): Promise<string | null> => {
+          const dataUrl = await (wantsWav ? convertBlobToWav(blob) : blobToDataUrl(blob));
+          if (!isCurrentRecording()) return null;
+          return onTranscribeAudio(dataUrl, { durationMs });
+        };
+        const transcribe = async (): Promise<string | null> => {
+          if (live?.handle.isHealthy()) {
+            try {
+              return await live.handle.finish();
+            } catch {
+              // The live stream broke (reconnect, engine restart): upload the clip.
+            }
+          } else {
+            live?.handle.cancel();
+          }
+          return transcribeClip();
+        };
+        void transcribe()
+          .then((text) => {
+            if (text !== null && isCurrentRecording()) onTranscript(text);
           })
           .catch((error) => {
             if (isCurrentRecording()) onError(transcriptionErrorKey(error));
           })
           .finally(() => {
-            if (isCurrentRecording()) setState("idle");
+            if (isCurrentRecording()) {
+              setLiveText("");
+              setState("idle");
+            }
           });
       };
       recorder.start();
@@ -263,6 +314,7 @@ export function useVoiceRecorder({
     }
   }, [
     cleanupRecording,
+    liveTranscriber,
     onClearError,
     onError,
     onTranscribeAudio,
@@ -345,8 +397,10 @@ export function useVoiceRecorder({
     shortcutActiveRef.current = false;
     startPendingRef.current = false;
 
+    setLiveText("");
     if (capture) {
       captureRef.current = null;
+      capture.live?.tap.stop();
       stopWaveform();
       setElapsedMs(0);
       setState("idle");
@@ -416,6 +470,8 @@ export function useVoiceRecorder({
     handleClick,
     isRecording: state === "recording",
     levels,
+    /** Text recognised so far while recording (live mode only). */
+    liveText,
     state,
   };
 }
@@ -430,6 +486,7 @@ interface VoiceAudioState {
 
 interface VoiceCapture {
   chunks: BlobPart[];
+  live?: { handle: LiveTranscriptionHandle; tap: PcmTap };
   recorder: MediaRecorder;
   startedAt: number;
   stream: MediaStream;

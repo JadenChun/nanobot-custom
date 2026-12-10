@@ -54,6 +54,8 @@ import type {
   SlashCommand,
   SlashCommandLifecycle,
   TranscriptionSettingsUpdate,
+  LocalTranscriptionRuntime,
+  LocalTranscriptionStatusPayload,
   WebSearchSettingsUpdate,
   WorkspacesPayload,
   WorkspaceGrantReceipt,
@@ -2304,7 +2306,37 @@ export async function updateTranscriptionSettings(
       language: update.language,
       max_duration_sec: update.maxDurationSec,
       max_upload_mb: update.maxUploadMb,
+      correct_text: update.correctText,
+      local_device: update.localDevice,
+      local_threads: update.localThreads ?? "",
+      local_idle_unload_minutes: update.localIdleUnloadMinutes,
     },
+  );
+}
+
+const LOCAL_TRANSCRIPTION_STATUS_TIMEOUT_MS = 120_000;
+
+/** Local speech engine runtime state plus the hardware it can run on. */
+export async function fetchLocalTranscriptionStatus(
+  token: string,
+  options: { refresh?: boolean; base?: string } = {},
+): Promise<LocalTranscriptionStatusPayload> {
+  const query = options.refresh ? "?refresh=1" : "";
+  return request<LocalTranscriptionStatusPayload>(
+    `${options.base ?? ""}/api/settings/transcription/local${query}`,
+    token,
+    undefined,
+    LOCAL_TRANSCRIPTION_STATUS_TIMEOUT_MS,
+  );
+}
+
+/** Start installing the local speech engine; progress is read via the status call. */
+export async function installLocalTranscription(
+  transport: WebUIMutationTransport,
+): Promise<{ runtime: LocalTranscriptionRuntime }> {
+  return mutation<{ runtime: LocalTranscriptionRuntime }>(
+    transport,
+    "settings.transcription.local_install",
   );
 }
 

@@ -48,6 +48,11 @@ export function ClientProvider({
   );
 }
 
+/** Like ``useClient`` but returns null outside a provider (isolated components and tests). */
+export function useOptionalClient(): ClientContextValue | null {
+  return useContext(ClientContext);
+}
+
 export function useClient(): ClientContextValue {
   const ctx = useContext(ClientContext);
   if (!ctx) {

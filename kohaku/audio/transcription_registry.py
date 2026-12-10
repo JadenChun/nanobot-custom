@@ -33,6 +33,9 @@ class TranscriptionProviderSpec:
     default_model: str
     adapter: str
     aliases: tuple[str, ...] = ()
+    label: str | None = None
+    # Local engines run on this machine and need no API key.
+    local: bool = False
 
     def load_adapter(self) -> type[TranscriptionProviderAdapter]:
         module_name, _, class_name = self.adapter.partition(":")
@@ -79,6 +82,14 @@ TRANSCRIPTION_PROVIDERS: tuple[TranscriptionProviderSpec, ...] = (
         default_model="FunAudioLLM/SenseVoiceSmall",
         adapter="kohaku.providers.transcription:OpenAITranscriptionProvider",
         aliases=("silicon",),
+    ),
+    TranscriptionProviderSpec(
+        name="local",
+        default_model="Qwen/Qwen3-ASR-0.6B",
+        adapter="kohaku.audio.local_stt:LocalTranscriptionProvider",
+        aliases=("on_device", "qwen_asr"),
+        label="On this device",
+        local=True,
     ),
 )
 

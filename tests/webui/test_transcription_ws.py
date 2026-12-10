@@ -160,3 +160,42 @@ async def test_webui_transcribe_audio_returns_text_and_removes_temp_file(
     assert payload == {"request_id": "voice-1", "text": "hello voice"}
     assert captured_paths
     assert not captured_paths[0].exists()
+
+
+@pytest.mark.asyncio
+async def test_webui_transcription_applies_ai_correction_when_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "config.json"
+    config = Config()
+    config.transcription.provider = "groq"
+    config.transcription.correct_text = True
+    save_config(config, config_path)
+    monkeypatch.setattr(
+        "kohaku.webui.transcription_ws.transcribe_audio_data_url",
+        AsyncMock(return_value="book a table for to"),
+    )
+    corrector = AsyncMock(return_value="Book a table for two.")
+    monkeypatch.setattr("kohaku.webui.transcription_ws.correct_transcript", corrector)
+
+    event, payload = await webui_transcription_event(
+        {"request_id": "voice-fix", "data_url": _audio_data_url()},
+        config_path=config_path,
+    )
+
+    assert (event, payload) == (
+        "transcription_result",
+        {"request_id": "voice-fix", "text": "Book a table for two."},
+    )
+    corrector.assert_awaited_once_with("book a table for to", config_path=config_path)
+
+    config.transcription.correct_text = False
+    save_config(config, config_path)
+    corrector.reset_mock()
+    _event, payload = await webui_transcription_event(
+        {"request_id": "voice-raw", "data_url": _audio_data_url()},
+        config_path=config_path,
+    )
+    assert payload["text"] == "book a table for to"
+    corrector.assert_not_awaited()
