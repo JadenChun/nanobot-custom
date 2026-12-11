@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -74,39 +74,6 @@ const videoLibrary: SessionGeneratedAssetsPayload = {
 function showFrame(video: Element) {
   Object.defineProperties(video, { videoWidth: { value: 320 }, videoHeight: { value: 180 } });
   fireEvent.loadedData(video);
-}
-
-function simulateDesktopVideoPreviews() {
-  vi.stubGlobal("__TAURI_INTERNALS__", {});
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 Safari/605.1.15",
-  );
-  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-    { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D,
-  );
-  const observations = new Map<Element, IntersectionObserverCallback>();
-  vi.stubGlobal("IntersectionObserver", class {
-    private readonly targets = new Set<Element>();
-
-    constructor(private readonly callback: IntersectionObserverCallback) {}
-
-    observe(element: Element) {
-      this.targets.add(element);
-      observations.set(element, this.callback);
-    }
-
-    disconnect() {
-      for (const element of this.targets) observations.delete(element);
-      this.targets.clear();
-    }
-  });
-  return (container: Element, isIntersecting = true) => {
-    const entry = [...observations].find(([element]) => container.contains(element));
-    if (!entry) throw new Error("Expected an observed video preview");
-    const [target, notify] = entry;
-    act(() => notify([{ target, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver));
-  };
 }
 
 describe("GeneratedAssetsSheet", () => {
@@ -343,84 +310,6 @@ describe("GeneratedAssetsSheet", () => {
     await user.click(screen.getByRole("button", { name: "Open clip.mp4" }));
 
     expect(await screen.findAllByLabelText("clip.mp4")).toHaveLength(3);
-  });
-
-  it("captures visible desktop thumbnails one at a time and keeps their still frames", async () => {
-    const intersect = simulateDesktopVideoPreviews();
-    vi.mocked(fetch).mockResolvedValue(response(videoLibrary));
-    const user = userEvent.setup();
-    render(<GeneratedAssetsPanel sessionKey={payload.sessionKey} token="tok" modal={false} />);
-
-    await user.click(screen.getByRole("button", { name: "All sessions" }));
-    const tiles = await Promise.all(libraryClips.map(({ name }) =>
-      screen.findByRole("button", { name: `Open ${name}` })));
-    expect(document.querySelectorAll("video[src]")).toHaveLength(0);
-    intersect(tiles[0]);
-    const first = tiles[0].querySelector("video[src]")!;
-    expect(first).toHaveAttribute("src", libraryClips[0].url);
-    intersect(tiles[1]);
-    expect(document.querySelectorAll("video[src]")).toHaveLength(1);
-    expect(tiles[1].querySelector("video[src]")).toBeNull();
-    intersect(tiles[0], false);
-    expect(first).not.toHaveAttribute("src");
-
-    const second = tiles[1].querySelector("video[src]")!;
-    expect(second).toHaveAttribute("src", libraryClips[1].url);
-    showFrame(second);
-    expect(second).not.toHaveAttribute("src");
-    expect(tiles[1].querySelector("canvas")).toHaveAttribute("width", "320");
-    expect(document.querySelectorAll("video[src]")).toHaveLength(0);
-
-    await user.click(tiles[0]);
-    const strip = screen.getByRole("group", { name: "All images" });
-    const stripTile = [...strip.querySelectorAll("button")][2];
-    intersect(stripTile);
-    const stripFrame = stripTile.querySelector("video[src]")!;
-    expect(stripFrame).toHaveAttribute("src", libraryClips[2].url);
-    showFrame(stripFrame);
-    expect(stripFrame).not.toHaveAttribute("src");
-    expect(stripTile.querySelector("canvas")).toHaveAttribute("width", "320");
-  });
-
-  it("shows a desktop viewer poster, preserves Play on failure, and releases playback", async () => {
-    const intersect = simulateDesktopVideoPreviews();
-    vi.mocked(fetch).mockResolvedValue(response(videoLibrary));
-    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(<GeneratedAssetsPanel sessionKey={payload.sessionKey} token="tok" modal={false} />);
-
-    await user.click(screen.getByRole("button", { name: "All sessions" }));
-    await user.click(await screen.findByRole("button", { name: "Open clip-one.mp4" }));
-    const dialog = screen.getByRole("dialog", { name: "clip-one.mp4" });
-    const viewer = dialog.querySelector("video[aria-label='clip-one.mp4']")!.parentElement!;
-    intersect(viewer);
-    const frame = viewer.querySelector("video[src]")!;
-    expect(frame).toHaveAttribute("src", libraryClips[0].url);
-    showFrame(frame);
-    expect(frame).not.toHaveAttribute("src");
-    expect(viewer.querySelector("canvas")).toHaveAttribute("width", "320");
-    expect(play).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "Play video" }));
-    const first = document.querySelector("video[src]");
-    expect(first).toHaveAttribute("src", libraryClips[0].url);
-    expect(play).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole("button", { name: "Next image" }));
-    const next = await screen.findByRole("dialog", { name: "clip-two.mp4" });
-    const nextViewer = next.querySelector("video[aria-label='clip-two.mp4']")!.parentElement!;
-    expect(first).not.toHaveAttribute("src");
-    intersect(nextViewer);
-    const failedFrame = nextViewer.querySelector("video[src]")!;
-    expect(failedFrame).toHaveAttribute("src", libraryClips[1].url);
-    fireEvent.error(failedFrame);
-    expect(failedFrame).not.toHaveAttribute("src");
-    await user.click(screen.getByRole("button", { name: "Play video" }));
-    const last = document.querySelector("video[src]");
-    expect(last).toHaveAttribute("src", libraryClips[1].url);
-    expect(play).toHaveBeenCalledTimes(2);
-    await user.click(screen.getByRole("button", { name: "Close image preview" }));
-    expect(last).not.toHaveAttribute("src");
-    expect(document.querySelectorAll("video[src]")).toHaveLength(0);
   });
 
   it("shows mobile library and filmstrip frames and a poster before playback", async () => {

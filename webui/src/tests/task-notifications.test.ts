@@ -12,13 +12,13 @@ const completed = { kind: "turn_end", chatId: "chat", outcome: "completed" } as 
 
 describe("desktop task notifications", () => {
   beforeEach(() => {
-    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {};
+    window.kohakuDesktop = { shell: "electron", platform: "linux" };
     window.dispatchEvent(new Event("nanobot:desktop-show"));
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    delete window.kohakuDesktop;
     window.dispatchEvent(new Event("nanobot:desktop-show"));
   });
 

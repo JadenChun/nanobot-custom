@@ -1,5 +1,3 @@
-import { invoke } from "@tauri-apps/api/core";
-
 type DesktopState = {
   state: string;
   code: string;
@@ -20,8 +18,16 @@ type DesktopState = {
 
 declare global {
   interface Window {
-    __KOHAKU_DESKTOP_STATE__?: (state: DesktopState) => void;
+    kohakuSetup: {
+      invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+      onState: (callback: (state: DesktopState) => void) => void;
+    };
   }
+}
+
+// `kohakuSetup` comes from the Electron shell's setup preload.
+function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return window.kohakuSetup.invoke(command, args) as Promise<T>;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -161,7 +167,7 @@ async function refresh(syncSelection = false): Promise<void> {
   }
 }
 
-window.__KOHAKU_DESKTOP_STATE__ = draw;
+window.kohakuSetup.onState(draw);
 
 toggleAdvanced.addEventListener("click", () => {
   advancedExpanded = !advancedExpanded;

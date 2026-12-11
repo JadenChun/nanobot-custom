@@ -7,7 +7,7 @@ import "./globals.css";
 import "./styles/mobile-shell.css";
 import { initializeI18n } from "./i18n";
 import type { MobilePairingBridge } from "./lib/mobile-pairing-bridge";
-import { initializeLoopbackRuntimeHost, isLinuxWebKitRuntime } from "./lib/runtime";
+import { initializeLoopbackRuntimeHost } from "./lib/runtime";
 import {
   createMobileRuntime,
   installMobileRuntime,
@@ -44,11 +44,6 @@ const injectedMobileTransport = (window as Window & { nanobotMobileTransport?: M
 if (injectedMobileTransport) {
   installMobileRuntime(createMobileRuntime(injectedMobileTransport));
 }
-
-// WebKitGTK (Tauri's Linux webview) renders filter/backdrop animations on the
-// main thread. Mark the runtime so CSS can keep the layout while dropping the
-// paint-heavy motion that makes streaming and scrolling stutter.
-document.documentElement.classList.toggle("webkit-runtime", isLinuxWebKitRuntime());
 
 initializeLoopbackRuntimeHost();
 if (isMobileRuntimeActive()) document.documentElement.classList.add("mobile-runtime");

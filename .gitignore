@@ -17,6 +17,7 @@ webui/dist/
 webui/coverage/
 webui/.vite/
 desktop/ui/node_modules/
+# Local build output of the removed Rust shell; drop these once the directory is deleted.
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 tui/node_modules/

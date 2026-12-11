@@ -1,11 +1,9 @@
 import { useEffect, useRef } from "react";
 
-import { queueDesktopPreview } from "@/lib/mobile-media";
-
-export function drawVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement, maxEdge = 384): boolean {
+export function drawVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElement): boolean {
   const context = canvas.getContext("2d");
   if (!context || !video.videoWidth || !video.videoHeight) return false;
-  const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
+  const scale = Math.min(1, 384 / Math.max(video.videoWidth, video.videoHeight));
   canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
   canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
   try {
@@ -16,24 +14,18 @@ export function drawVideoFrame(video: HTMLVideoElement, canvas: HTMLCanvasElemen
   }
 }
 
-export function VideoFrame({ src, onFrame, onError, desktopQueue }: {
+export function VideoFrame({ src, onFrame, onError }: {
   src: string;
   onFrame: (video: HTMLVideoElement) => void;
   onError: () => void;
-  desktopQueue?: "thumbnail" | "viewer";
 }) {
   const ref = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const video = ref.current;
     if (!video) return;
-    let timeout: number | undefined;
-    const start = () => {
-      timeout = window.setTimeout(onError, 30_000);
-      video.src = src;
-    };
-    const leaveQueue = desktopQueue ? queueDesktopPreview(start, desktopQueue === "viewer") : undefined;
-    if (!desktopQueue) start();
+    const timeout = window.setTimeout(onError, 30_000);
+    video.src = src;
     return () => {
       // A paused preview can hold an open byte range until the video is unloaded.
       window.clearTimeout(timeout);
@@ -41,9 +33,8 @@ export function VideoFrame({ src, onFrame, onError, desktopQueue }: {
         video.removeAttribute("src");
         video.load();
       }
-      leaveQueue?.();
     };
-  }, [src, onError, desktopQueue]);
+  }, [src, onError]);
 
   return (
     <video

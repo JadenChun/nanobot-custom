@@ -8,7 +8,7 @@ a service, provider, or platform depend on that setup. See the [architecture gui
 | Feature | Where to use it | Source and setup |
 |---|---|---|
 | Browser workbench | WebUI for chat, sessions, workspace access, Apps, settings, and automations | [WebUI guide](./webui.md), [client source](../webui/), [WebSocket channel](../kohaku/channels/websocket/) |
-| Native desktop | Tauri shell with a local gateway and the shared WebUI | [Desktop setup](../desktop/README.md), [Python desktop adapter](../kohaku/desktop/) |
+| Native desktop | Electron shell with a local gateway and the shared WebUI | [Desktop setup](../desktop/README.md), [Python desktop adapter](../kohaku/desktop/) |
 | Android remote client | Paired device with chat, attachments, and access that the owner grants | [Android setup and scope](../mobile/README.md), [gateway remote API](../kohaku/remote/) |
 | Session summary and side panel | Header menu with the chat's artifacts, processes, subagents and changed files. Each item opens as a tab in the side panel: Changes with diffs (this chat, uncommitted or branch scope), a process terminal, and a sources-style Artifacts tab. Full view widens the panel. On Android, Back returns from an item to the summary. | [WebUI guide](./webui.md#session-summary-and-side-panel), [summary](../webui/src/components/thread/summary/), [side panel](../webui/src/components/thread/ThreadInspector.tsx), [workspace changes API](../kohaku/webui/workspace_changes.py) |
 | Terminal | CLI for one-off messages, setup, and gateway management. TUI for interactive sessions | [CLI reference](./cli-reference.md), [TUI setup](../tui/README.md) |

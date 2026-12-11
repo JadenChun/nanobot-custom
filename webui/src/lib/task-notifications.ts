@@ -9,6 +9,7 @@
  */
 import type { TFunction } from "i18next";
 
+import { isDesktopShell } from "@/lib/desktop-host";
 import type { TaskNotificationEvent } from "@/lib/kohaku-client";
 import { resolveModelRequestFailureCopy } from "@/lib/model-request-failure";
 
@@ -27,7 +28,6 @@ interface MobileTaskNotificationBridge {
 declare global {
   interface Window {
     nanobotMobileNotifications?: MobileTaskNotificationBridge;
-    __TAURI_INTERNALS__?: unknown;
   }
 }
 
@@ -41,11 +41,6 @@ let desktopWindowOpen = true;
 function mobileBridge(): MobileTaskNotificationBridge | undefined {
   if (typeof window === "undefined") return undefined;
   return window.nanobotMobileNotifications;
-}
-
-function isDesktopShell(): boolean {
-  return typeof window !== "undefined"
-    && typeof window.__TAURI_INTERNALS__ !== "undefined";
 }
 
 /** Whether this client currently has a window the user can actually see. */

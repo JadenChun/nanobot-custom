@@ -1,0 +1,124 @@
+# Packaging. Use the `dist:*` scripts: they build ../ui and the bundles
+# first, and set the product name for Linux (build.ts).
+# Computer Use knows the app by this id.
+appId: org.kohaku.desktop
+productName: Kohaku
+copyright: Copyright © 2025-present Xubin Ren and the nanobot contributors
+artifactName: kohaku-desktop-${version}-${arch}.${ext}
+publish: null
+npmRebuild: false
+
+directories:
+  output: release
+  buildResources: build
+
+asar: true
+# The setup page and the manifest (copied into dist/ by build.ts) are inside app.asar so that
+# asar integrity covers them.
+files:
+  - dist/**
+  - package.json
+  - from: ../ui/dist
+    to: ui
+
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+  - from: build/LICENSE
+    to: LICENSE
+  - from: build/THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: node_modules/electron/dist/LICENSE
+    to: LICENSE.electron.txt
+  - from: node_modules/electron/dist/LICENSES.chromium.html
+    to: LICENSES.chromium.html
+
+# macOS: names the executable and replaces electron-builder's App Transport Security settings
+# (see the file).
+afterPack: ./build/after-pack.cjs
+
+# Flipped before signing.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
+
+mac:
+  target:
+    - dmg
+    - dir
+  category: public.app-category.utilities
+  icon: build/icon.icns
+  minimumSystemVersion: "13.0"
+  identity: "-"
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Kohaku uses your microphone when you record a voice message.
+    # Null removes Electron's own strings: the app uses none of these.
+    NSAudioCaptureUsageDescription: null
+    NSBluetoothAlwaysUsageDescription: null
+    NSBluetoothPeripheralUsageDescription: null
+    NSCameraUsageDescription: null
+
+linux:
+  target:
+    - rpm
+  executableName: kohaku-desktop
+  # Named after the executable, not after `desktopName`, unless synced.
+  syncDesktopName: true
+  executableArgs:
+    - --ozone-platform-hint=auto
+  category: Utility
+  icon: build/icon.png
+  maintainer: Kohaku contributors <noreply@kohaku.invalid>
+  synopsis: Personal AI assistant
+  description: Kohaku connects to a compatible Kohaku Python installation.
+  desktop:
+    entry:
+      Name: Kohaku
+
+rpm:
+  packageName: kohaku-desktop
+  # Setting this replaces electron-builder's list. glib2 provides gdbus, for tray detection.
+  depends:
+    - alsa-lib
+    - at-spi2-atk
+    - at-spi2-core
+    - atk
+    - cairo
+    - cups-libs
+    - dbus-libs
+    - expat
+    - glib2
+    - gtk3
+    - libX11
+    - libXcomposite
+    - libXdamage
+    - libXext
+    - libXfixes
+    - libXrandr
+    - libXScrnSaver
+    - libXtst
+    - libdrm
+    - libnotify
+    - libxcb
+    - libxkbcommon
+    - mesa-libgbm
+    - nspr
+    - nss
+    - pango
+    - pulseaudio-libs
+    - systemd-libs
+    - xdg-utils
+  # Every app built on the same Electron has the same build ids, so their links would conflict.
+  fpm:
+    - --rpm-rpmbuild-define
+    - _build_id_links none

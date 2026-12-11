@@ -11,7 +11,6 @@ import {
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
-import { isLinuxDesktopWebKit } from "@/lib/runtime";
 import { cn } from "@/lib/utils";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -28,7 +27,7 @@ const HORIZONTAL_PADDING_PX = 48;
 const RESIZE_DEBOUNCE_MS = 150;
 const RESIZE_DEADBAND_PX = 4;
 // Cap each rendered canvas to ~3 MP (~12 MB RGBA) so multi-page PDFs never
-// exhaust GPU/VRAM or WebKitGTK Skia backing stores.
+// exhaust GPU memory.
 const MAX_CANVAS_PIXELS = 3_145_728;
 
 function releaseCanvas(canvas: HTMLCanvasElement | null): void {
@@ -309,7 +308,6 @@ function PdfPageCanvas({
 
   useEffect(() => {
     let cancelled = false;
-    const linuxWebKit = isLinuxDesktopWebKit();
 
     if (!inView) {
       activeTaskRef.current?.cancel();
@@ -340,19 +338,13 @@ function PdfPageCanvas({
           if (cancelled) return;
           const canvas = canvasRef.current;
           if (!canvas) return;
-          // Use software 2D canvas backing store on Linux WebKitGTK to avoid
-          // AMDGPU/Mesa DMA-BUF surface exhaustion during PDF rendering.
-          const context = canvas.getContext("2d", {
-            alpha: false,
-            willReadFrequently: linuxWebKit,
-          });
+          const context = canvas.getContext("2d", { alpha: false });
           if (!context) return;
 
           const viewport = page.getViewport({ scale });
           const cssWidth = Math.max(1, Math.floor(viewport.width));
           const cssHeight = Math.max(1, Math.floor(viewport.height));
-          const maxDpr = linuxWebKit ? 1.5 : 2;
-          const baseDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+          const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
           const pixelCapDpr = Math.sqrt(
             MAX_CANVAS_PIXELS / Math.max(1, viewport.width * viewport.height),
           );

@@ -43,6 +43,7 @@ jobs:
       webui_required: ${{ steps.paths.outputs.webui_required }}
       tui_required: ${{ steps.paths.outputs.tui_required }}
       docker_required: ${{ steps.paths.outputs.docker_required }}
+      desktop_required: ${{ steps.paths.outputs.desktop_required }}
 
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +73,7 @@ jobs:
             echo "webui_required=true" >> "$GITHUB_OUTPUT"
             echo "tui_required=true" >> "$GITHUB_OUTPUT"
             echo "docker_required=true" >> "$GITHUB_OUTPUT"
+            echo "desktop_required=true" >> "$GITHUB_OUTPUT"
           fi
 
   webui_bundle:
@@ -435,6 +437,47 @@ jobs:
         run: |
           bun scripts/release-notices.ts linux-x64
           python3 scripts/package-release.py linux-x64
+
+  desktop:
+    name: Desktop shell (Electron)
+    needs: changes
+    if: needs.changes.outputs.desktop_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      # The postinstall script downloads the Electron binary.
+      - name: Install Electron shell dependencies
+        working-directory: desktop/electron
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck desktop shell
+        working-directory: desktop/electron
+        run: bun run typecheck
+
+      # There is no display and no Python environment here, so some tests skip: the Electron
+      # single-instance lock test needs DISPLAY, and the two Python integration tests need
+      # <repo>/.venv (or KOHAKU_TEST_PYTHON).
+      - name: Test desktop shell
+        working-directory: desktop/electron
+        run: bun run test
+
+      # Builds the setup UI and the bundles first.
+      - name: Package unpacked app
+        working-directory: desktop/electron
+        run: bun run dist:dir
 
   docker:
     needs: changes

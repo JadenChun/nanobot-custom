@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FilePreviewPanel } from "@/components/FilePreviewPanel";
 import { setAppLanguage } from "@/i18n";
 import { fetchFilePreview } from "@/lib/api";
-import { isLinuxDesktopWebKit } from "@/lib/runtime";
 
 vi.mock("@/components/CodeBlock", () => ({
   CodeBlock: ({
@@ -33,14 +32,6 @@ vi.mock("@/components/PdfPreview", () => ({
   ),
 }));
 
-vi.mock("@/lib/runtime", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/runtime")>();
-  return {
-    ...actual,
-    isLinuxDesktopWebKit: vi.fn(() => false),
-  };
-});
-
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
@@ -53,7 +44,6 @@ describe("FilePreviewPanel", () => {
   beforeEach(async () => {
     await setAppLanguage("en");
     vi.mocked(fetchFilePreview).mockReset();
-    vi.mocked(isLinuxDesktopWebKit).mockReturnValue(false);
   });
 
   it("shows a compact breadcrumb with one file name and a visible close action", async () => {
@@ -210,8 +200,7 @@ describe("FilePreviewPanel", () => {
     expect(download).toHaveAttribute("download", "chart.png");
   });
 
-  it("renders standard video preview and defers video loading on Linux desktop WebKit", async () => {
-    const user = userEvent.setup();
+  it("renders standard video preview", async () => {
     vi.mocked(fetchFilePreview).mockResolvedValue({
       kind: "video",
       path: "/workspace/demo.mp4",
@@ -225,7 +214,7 @@ describe("FilePreviewPanel", () => {
       media_url: "/api/media/sig/demo",
     });
 
-    const { rerender } = render(
+    render(
       <FilePreviewPanel
         sessionKey="websocket:chat-1"
         path="demo.mp4"
@@ -240,24 +229,6 @@ describe("FilePreviewPanel", () => {
     expect(video).toHaveAttribute("src", "/api/media/sig/demo");
     expect(video).toHaveAttribute("controls");
     expect(screen.getByTestId("file-preview-download")).toHaveAttribute("href", "/api/media/sig/demo");
-
-    vi.mocked(isLinuxDesktopWebKit).mockReturnValue(true);
-    rerender(
-      <FilePreviewPanel
-        sessionKey="websocket:chat-1"
-        path="demo-webkit.mp4"
-        token="tok"
-        onClose={() => {}}
-      />,
-    );
-
-    const playButton = await screen.findByRole("button", { name: "Play video" });
-    const deferredContainer = screen.getByTestId("file-preview-video");
-    const deferredVideo = deferredContainer.querySelector("video");
-    expect(deferredVideo).not.toHaveAttribute("src");
-
-    await user.click(playButton);
-    expect(deferredVideo).toHaveAttribute("src", "/api/media/sig/demo");
   });
 
   it("renders audio preview card with metadata and controls", async () => {

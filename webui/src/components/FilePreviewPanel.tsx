@@ -10,7 +10,6 @@ import {
   FolderOpen,
   Loader2,
   Music,
-  Play,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -39,7 +38,6 @@ import {
 } from "@/lib/api";
 import { useMediaSource } from "@/lib/mobile-media";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
-import { isLinuxDesktopWebKit } from "@/lib/runtime";
 import type { FilePreviewPayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -517,8 +515,6 @@ export function FilePreviewPanel({
                 containerClassName="flex h-full w-full items-center justify-center"
                 className="max-h-full max-w-full rounded-control"
               />
-            ) : isLinuxDesktopWebKit() ? (
-              <DeferredPreviewVideo src={resolvedMediaUrl} label={fileName} />
             ) : (
               <StandardPreviewVideo src={resolvedMediaUrl} label={fileName} />
             )}
@@ -687,82 +683,5 @@ function StandardPreviewVideo({ src, label }: { src: string; label: string }) {
       aria-label={label}
       className="max-h-full max-w-full rounded-control bg-black"
     />
-  );
-}
-
-function DeferredPreviewVideo({ src, label }: { src: string; label: string }) {
-  const { t } = useTranslation();
-  const ref = useRef<HTMLVideoElement>(null);
-  const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
-  const showPlayer = status === "loading" || status === "ready";
-
-  useEffect(() => {
-    setStatus("idle");
-    const video = ref.current;
-    return () => releaseVideoElement(video);
-  }, [src]);
-
-  function play() {
-    const video = ref.current;
-    if (!video) return;
-    // Attach the source and start playback within the user's click so Linux
-    // desktop WebKitGTK does not allocate GStreamer pipelines until requested.
-    video.src = src;
-    setStatus("loading");
-    video.focus();
-    const pending = typeof video.play === "function" ? video.play() : undefined;
-    void pending?.catch(() => {
-      if (video.hasAttribute("src")) {
-        setStatus((current) => (current === "loading" ? "ready" : current));
-      }
-    });
-  }
-
-  return (
-    <div className="relative flex h-full w-full items-center justify-center">
-      <video
-        ref={ref}
-        controls={showPlayer}
-        playsInline
-        preload="none"
-        tabIndex={showPlayer ? 0 : -1}
-        aria-label={label}
-        aria-hidden={!showPlayer}
-        onLoadedData={() => setStatus("ready")}
-        onPlaying={() => setStatus("ready")}
-        onWaiting={() => setStatus("loading")}
-        onPause={() => setStatus((current) => (current === "loading" ? "ready" : current))}
-        onError={() => setStatus("error")}
-        className={cn(
-          "max-h-full max-w-full rounded-control bg-black",
-          !showPlayer && "pointer-events-none absolute opacity-0",
-        )}
-      />
-      {status === "idle" ? (
-        <button
-          type="button"
-          className={cn(
-            "z-10 inline-flex items-center gap-2 rounded-control border border-border/60",
-            "bg-background px-4 py-2 text-sm font-medium text-foreground shadow-sm",
-            "transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          )}
-          onClick={play}
-        >
-          <Play className="h-4 w-4" aria-hidden />
-          {t("lightbox.playVideo", { defaultValue: "Play video" })}
-        </button>
-      ) : null}
-      {status === "loading" ? (
-        <Loader2
-          className="pointer-events-none absolute h-5 w-5 animate-spin text-white/80"
-          aria-hidden
-        />
-      ) : null}
-      {status === "error" ? (
-        <p role="status" className="text-center text-sm text-muted-foreground">
-          {t("message.attachmentUnavailable", { defaultValue: "Attachment unavailable" })}
-        </p>
-      ) : null}
-    </div>
   );
 }

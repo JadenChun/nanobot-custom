@@ -3254,7 +3254,7 @@ describe("mobile run keepalive and centralized task notifications", () => {
 
     function openBackgroundDesktop() {
       const { client, socket } = createClient();
-      vi.stubGlobal("__TAURI_INTERNALS__", {});
+      vi.stubGlobal("kohakuDesktop", { shell: "electron", platform: "linux" });
       vi.spyOn(document, "hasFocus").mockReturnValue(false);
       const notify = vi.spyOn(client, "requestMutation").mockResolvedValue({ ok: true });
       renderHook(useTaskNotifications, {

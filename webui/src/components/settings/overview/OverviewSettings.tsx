@@ -26,6 +26,7 @@ import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
+import { isDesktopShell } from "@/lib/desktop-host";
 import type {
   FileEditDisplayMode,
   LocalActivityMode,
@@ -245,7 +246,7 @@ export function OverviewSettings({
                   return;
                 }
                 void (async () => {
-                  if (window.__TAURI_INTERNALS__ !== undefined) {
+                  if (isDesktopShell()) {
                     const probe = await client.requestMutation<{ available: boolean }>("desktop.notify", { checkOnly: true });
                     if (!probe.available) { setFeedback(t("settings.rows.notifierUnavailable")); return; }
                   }

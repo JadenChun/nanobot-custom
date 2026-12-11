@@ -109,6 +109,7 @@ import {
   type DraftAttachment,
   type DraftScope,
 } from "@/lib/composer-drafts";
+import { isDesktopShell } from "@/lib/desktop-host";
 import { useClipboardAndDrop } from "@/hooks/useClipboardAndDrop";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -2182,7 +2183,7 @@ export function ThreadComposer({
   const setVoiceError = useCallback((key: VoiceRecorderErrorKey) => {
     clearVoiceErrorTimers();
     setVoiceErrorFading(false);
-    const isNative = mobileRuntimeActive || typeof window.__TAURI_INTERNALS__ !== "undefined";
+    const isNative = mobileRuntimeActive || isDesktopShell();
     const messageKey = key === "permission" && isNative ? "nativePermission" : key;
     setInlineError(t(`thread.composer.voiceErrors.${messageKey}`));
     voiceErrorFadeTimerRef.current = setTimeout(() => {

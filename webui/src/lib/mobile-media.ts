@@ -3,13 +3,12 @@ import { useEffect, useState, type RefObject } from "react";
 function createPreviewQueue(limit: number) {
   const waiting: Array<() => void> = [];
   let active = 0;
-  return (start: () => void, priority = false) => {
+  return (start: () => void) => {
     const run = () => {
       active += 1;
       start();
     };
     if (active < limit) run();
-    else if (priority) waiting.unshift(run);
     else waiting.push(run);
 
     return () => {
@@ -26,37 +25,24 @@ function createPreviewQueue(limit: number) {
 
 // Leave room in the Android broker (eight streams) for active playback.
 export const queueMobilePreview = createPreviewQueue(3);
-// WebKitGTK only needs one decoder to produce the visible still frames.
-export const queueDesktopPreview = createPreviewQueue(1);
 
-export function useMediaPreviewVisibility(
-  ref: RefObject<HTMLElement>,
-  enabled: boolean,
-  trackVisibility = false,
-) {
+export function useMediaPreviewVisibility(ref: RefObject<HTMLElement>, enabled: boolean) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const node = ref.current;
     if (!enabled || !node) return;
-    let intersecting = false;
-    const update = () => setVisible(intersecting && (!trackVisibility || !document.hidden));
-    if (trackVisibility) document.addEventListener("visibilitychange", update);
     if (typeof IntersectionObserver === "undefined") {
-      intersecting = true;
-      update();
-      return () => document.removeEventListener("visibilitychange", update);
+      setVisible(true);
+      return;
     }
     const observer = new IntersectionObserver(([entry]) => {
-      intersecting = Boolean(entry?.isIntersecting);
-      if (intersecting && !trackVisibility) observer.disconnect();
-      update();
+      const intersecting = Boolean(entry?.isIntersecting);
+      if (intersecting) observer.disconnect();
+      setVisible(intersecting);
     });
     observer.observe(node);
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", update);
-    };
-  }, [enabled, ref, trackVisibility]);
+    return () => observer.disconnect();
+  }, [enabled, ref]);
   return visible;
 }
 

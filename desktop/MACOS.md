@@ -1,114 +1,98 @@
 # macOS desktop usage and validation
 
-Kohaku uses AppKit and WKWebView through Tauri. It does not bundle a
-second backend or a browser, change the existing CLI installation, or add a
-LaunchAgent. On first launch, the setup window suggests `~/.kohaku/config.json`
-and a managed Python install (`~/.local/share/kohaku/desktop-current` first,
-then `current`). It remembers the resolved release rather than the moving
-selector. You can choose different paths before clicking **Connect**.
+Kohaku Desktop is an Electron app that renders the shared WebUI from a local gateway. It does
+not bundle a second backend, change the existing CLI installation or add a LaunchAgent. See
+[README.md](README.md) to build and install it.
 
-If the standard config is missing, **Connect** creates a private loopback
-config with a generated WebUI auth secret and the usual Kohaku defaults.
-It never replaces an existing file, uses the fallback for a missing custom
-path, or rewrites a config that fails validation. No gateway starts before
-the normal provider and runtime checks pass; a fresh profile still needs a
-model provider if one is not configured in the environment.
+## Setup
 
-Kohaku opens a centered window with a default content size of 1120 × 780
-points. On smaller displays, it reduces the starting size to fit the usable
-area and leave room for the native title bar, subject to the window's minimum
-size. Setup and chat share the resizable window, so connecting or reopening
-it from the Dock does not reset its size.
+On first launch the setup window suggests `~/.kohaku/config.json` and a managed Python install
+(`~/.local/share/kohaku/desktop-current` first, then `current`). It remembers the resolved
+release rather than the moving selector. You can choose other paths before clicking
+**Connect**.
 
-Both the gateway management and WebSocket listeners must be
-loopback-only. WebSocket authentication must be configured. A management bind
-of `0.0.0.0` is not eligible, even if WebSocket is already on loopback. The app
-does not rewrite either listener setting.
+If the standard config is missing, **Connect** creates a private loopback config with a
+generated WebUI auth secret. It never replaces an existing file, uses the fallback for a missing
+custom path, or rewrites a config that fails validation. A fresh profile still needs a model
+provider if the environment does not configure one.
 
-The shell remembers selectors under
-`~/Library/Application Support/kohaku-desktop/preferences.json` (or the
-explicit `XDG_CONFIG_HOME`). Chat's website data uses a nonpersistent
-WKWebView store; backend chat history remains in the selected profile. The
-host grants navigation only to the packaged setup page and the verified
-gateway origin. Off-site `http`/`https` links and popups (without embedded
-credentials) open in the system browser instead of the webview; every other
-scheme is denied, and the webview never opens a second window. Native
-commands are exposed only to the local setup page. macOS asks for microphone permission
-after Kohaku opens chat for the first time. If you deny access, use
-**Privacy & Security** in System Settings to permit access. The qualification
-below predates the microphone change.
+The gateway management and WebSocket listeners must both be loopback-only, and WebSocket
+authentication must be configured. The app does not rewrite either listener setting.
 
-The menu bar icon is shown while Desktop is running and the selected gateway is
-verified ready. Closing the chat window keeps the gateway and menu bar icon
-available. Reopen chat from the Dock or choose **Open Chat** in the menu bar.
-If the gateway stops, the icon disappears; the Dock still opens the status
-window. Readiness changes never restore the window or take focus.
+The selection is saved to `~/Library/Application Support/kohaku-desktop/preferences.json` (or
+under `XDG_CONFIG_HOME`). Electron's own data, including `window-state.json`, is in
+`~/Library/Application Support/Kohaku`. Web storage is kept in memory only; chat history stays
+in the selected profile.
 
-When the optional human-input tool is enabled, the app-managed gateway sets a
-background-only AppKit activation policy. Screen and input operations still use
-the existing macOS permissions, but the gateway does not add a separate Python
-icon to the Dock or app switcher.
+## Behavior
 
-### Code signing and persistent privacy permissions
+- The window opens at 1120 x 780, shrunk to fit smaller displays, and keeps its size between
+  runs. Setup and chat share it.
+- Closing the window hides it. The Dock icon or a second launch brings it back.
+- The menu bar icon is shown only while the gateway is verified ready.
+- Off-site `http`/`https` links open in the system browser. Native setup commands are exposed
+  only to the local setup page. See [Behavior](electron/README.md#behavior) for the limits.
+- A gateway already running under `kohaku gateway --foreground` with the same profile is
+  attached, not taken over. Quitting Desktop leaves it running; use `kohaku gateway stop`.
+- Quitting stops a gateway that Desktop started or adopted. Force Quit is not a managed
+  shutdown; the gateway may stay up and is reconciled on relaunch.
 
-macOS attributes the gateway's Accessibility, input-posting, and screen
-permissions to `Kohaku.app`, because the app launches the gateway.
-`tauri.macos.conf.json` uses ad hoc signing (`"signingIdentity": "-"`) so
-anyone can build without a certificate. An ad hoc bundle's designated
-requirement is its CDHash. Every rebuild gets a new hash, so macOS stops
-honouring the earlier grant. System Settings still shows Kohaku as enabled,
-but input tools fail until you remove the entry and add the app again.
+## Code signing and privacy permissions
 
-For a long-lived install, sign with a stable identity at build time instead of
-editing the config:
+macOS attributes the gateway's Accessibility, input-posting and screen permissions to
+`Kohaku.app`, because the app launches the gateway. The build is ad hoc signed
+(`identity: "-"` in `electron/electron-builder.yml`), so its designated requirement is its
+CDHash. After every rebuild macOS stops honoring the earlier grants: System Settings still shows
+Kohaku as enabled, but input tools fail until you remove the entry and add the app again.
 
-```bash
-security find-identity -v -p codesigning   # pick an "Apple Development" hash
-APPLE_SIGNING_IDENTITY=<hash> cargo tauri build --bundles app -- --locked
-codesign -d -r- path/to/Kohaku.app        # expect: identifier "org.kohaku.desktop" and anchor apple generic ...
-```
+Grant the microphone, Accessibility and Screen Recording again after replacing the earlier
+desktop app too. Stop the gateway (`kohaku gateway stop`) before relaunching: a gateway adopted
+from a previous app keeps that app's identity. Signing with a stable certificate would keep
+grants across rebuilds; it is not configured or tested for this build.
 
-With a certificate-based designated requirement, grants survive rebuilds that
-use the same team. After you switch from an ad hoc build, grant permissions
-once more. Also stop the gateway (`kohaku gateway stop`) before relaunching:
-a gateway adopted from the previous app keeps that app's identity.
+## Electron checklist
 
-If the matching profile is already running under `kohaku gateway --foreground`,
-Desktop connects to that gateway without starting a second one or taking over
-its lifecycle. It reconnects when the same profile comes back. **Quit Kohaku**
-(Cmd+Q) exits Desktop and removes its icon, but does not stop a CLI-owned
-gateway. Use `kohaku gateway stop` with the same config to stop that gateway.
-If Desktop started or adopted a managed gateway instead, **Quit Kohaku** still
-stops that gateway before exiting. Force Quit and external app termination are
-not managed shutdowns; the persistent gateway can remain available for
-reconciliation on relaunch. On stop, the adapter revalidates the selected
-process and uses a Darwin audit token (which includes a PID generation) to
-send SIGTERM. It then waits for that process's kqueue exit event. It does not
-fall back to a PID-only signal or SIGKILL. Linux retains its existing pidfd
-path.
+Apple Silicon. These statuses were recorded on 2026-12-11 on the pre-cutover build (0.3.0, named
+`Kohaku Electron`).
 
-## Verification (2026-11-18)
+On `Kohaku` 0.4.0 the same day, these were run again and passed: type check, unit tests, smoke,
+`bun run dist:dir`, strict signature, `Info.plist`, fuses, and packaged `--version` and
+`--check-install`. The other rows, including the `.dmg` build, have not been re-run.
 
-- Apple Silicon, macOS 27.0.1, Xcode 27.0, Rust 1.100.0, Tauri CLI 2.10.1.
-  Native release bundle built, passed its install check, and passed strict
-  ad hoc code-signature verification. Intel, older macOS versions, and
-  notarized distribution were not verified.
-- Locked Rust tests: 17 passed, including local-only setup ACL and gateway
-  navigation policy. Focused Python desktop tests: 14 passed and 7 skipped
-  (Linux-only paths). Full-source BasedPyright: zero diagnostics before
-  and after. Fedora runtime was not requalified by this run.
-- Launch Services opened the bundle. Native setup selected a separate config
-  and port-capable backend. WKWebView connected and received a streamed reply
-  from a loopback scripted provider. Reopen and a second executable launch
-  retained the original desktop host and gateway. Cmd+Q exited both
-  captured processes and closed the fixture's two listeners.
-- The operator config was left byte-for-byte unchanged and was not used for
-  the run. No live provider credentials or jobs were used.
+- **Verified**: run on that date, by the method given.
+- **Automated**: covered by tests with fakes or stubs; not observed in a real session.
+- **PENDING**: needs the owner at the Mac.
 
-First-run follow-up: the rebuilt app prefilled the standard config and the
-managed interpreter in two disposable homes. One-click Connect used the
-existing profile unchanged, streamed a reply, and stopped both test listeners
-on Cmd+Q. In the empty home it created a mode-0600 loopback config only on
-Connect and showed the missing model-provider guidance without starting a
-gateway. The updated suite passed 18 locked Rust and 17 Python desktop tests
-(7 existing Linux-only skips); full-source type checking remained clean.
+"Smoke" means `bun run smoke`: the unpackaged build against a real managed gateway in a
+temporary HOME. It is not the packaged app. Local evidence for packaging is the built app under
+`electron/release/` (gitignored).
+
+| Item | Status |
+| --- | --- |
+| Release `.app` and `.dmg` build | Verified: `bun run dist:mac` |
+| Packaged `--version` and `--check-install` | Verified: exit 0 with a temporary HOME |
+| Strict ad hoc signature | Verified: `codesign --verify --deep --strict`; hardened runtime on |
+| Entitlements, `Info.plist`, fuses | Verified by readback: microphone is the only usage string |
+| Designated requirement with a stable identity | PENDING: needs a certificate |
+| dmg mounts and installs | PENDING |
+| Packaged GUI launch (setup page, tray icon, user data location) | PENDING |
+| Type check and unit tests | Verified: `bun run typecheck`, `bun run test` |
+| Launch Services opens the bundle; native file pickers | PENDING. Picker commands: automated |
+| Chat connects to a managed gateway | Verified: smoke loads the WebUI chat page |
+| Streamed reply from a scripted provider | PENDING |
+| Second launch brings the window back | Verified: smoke |
+| Dock click reopens | PENDING |
+| Tray Quit, SIGTERM, SIGINT stop the gateway and close its ports | Verified: smoke |
+| Cmd+Q keystroke | PENDING. Menu item to controller: automated |
+| First run: default selection and config creation | Automated |
+| First run: 0600 config only on Connect, provider guidance, operator config unchanged | PENDING |
+| Window size, small displays, size kept on reconnect | Automated; on screen PENDING |
+| Foreground gateway attach, not stopped on quit; loopback-only chat origin | Automated; end to end PENDING |
+| Off-site links open in the system browser | Verified: smoke, with the browser call stubbed. Real browser PENDING |
+| Menu bar icon only while ready | Automated; appearance PENDING |
+| No extra Dock icon for the gateway | PENDING |
+| Accessibility and screen grants attach to the app; rebuild loses them | PENDING |
+| Microphone TCC dialog and denial | Automated with a stubbed system dialog; real dialog PENDING |
+| Notifications | PENDING |
+| Sleep and reconnect | PENDING |
+| Gateway restart and revive | Controller logic automated; real restart PENDING |

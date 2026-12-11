@@ -6,6 +6,7 @@ python_required=false
 webui_required=false
 tui_required=false
 docker_required=false
+desktop_required=false
 
 while IFS= read -r file; do
   [[ -z "$file" ]] && continue
@@ -15,6 +16,10 @@ while IFS= read -r file; do
       webui_required=true
       tui_required=true
       docker_required=true
+      desktop_required=true
+      ;;
+    desktop/electron/*|desktop/ui/*|desktop/backend-compat.json|desktop/*.md)
+      desktop_required=true
       ;;
     webui/*|kohaku/channels/*/webui/*)
       webui_required=true
@@ -50,6 +55,7 @@ while IFS= read -r file; do
       webui_required=true
       tui_required=true
       docker_required=true
+      desktop_required=true
       ;;
   esac
 done
@@ -58,3 +64,4 @@ echo "python_required=$python_required"
 echo "webui_required=$webui_required"
 echo "tui_required=$tui_required"
 echo "docker_required=$docker_required"
+echo "desktop_required=$desktop_required"

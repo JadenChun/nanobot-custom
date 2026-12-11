@@ -651,40 +651,6 @@
     }
   }
 
-  /*
-   * WebKitGTK (Tauri's Linux webview) paints animated filters, text-clipped
-   * sheens, and large backdrop blurs on the main thread. Keep the static
-   * appearance but drop the per-frame paint work that competes with streamed
-   * markdown and scrolling.
-   */
-  .webkit-runtime .streaming-text-sheen::after {
-    content: none;
-    animation: none;
-    background: none;
-  }
-  .webkit-runtime .goal-shell-glow {
-    animation: none;
-    filter: drop-shadow(0 0 12px hsl(204 72% 52% / 0.22));
-  }
-  .webkit-runtime.dark .goal-shell-glow {
-    filter: drop-shadow(0 0 12px hsl(198 90% 72% / 0.28));
-  }
-  .webkit-runtime .host-window-shell,
-  .webkit-runtime .host-sidebar-glass {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  /* Sticky bars and overlays that blur the content scrolling beneath them
-     (sidebar footer, diff file headers, lightbox) repaint that region on every
-     scroll frame. Their backgrounds are already near-opaque. */
-  .webkit-runtime [class*="backdrop-blur"] {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .webkit-runtime .host-window-shell {
-    background-attachment: scroll, scroll;
-  }
-
   /* Subtle scrollbar that doesn't fight the dark background. */
   .scrollbar-thin {
     scrollbar-width: thin;
@@ -1078,14 +1044,6 @@
   .thread-inspector-dock[data-state="closed"] {
     animation: none;
   }
-}
-
-/* WebKitGTK: the width animation reflows the whole chat column, including long
-   Markdown transcripts, on every frame. Open and close in one step instead;
-   ThreadInspector unmounts at once when no exit animation is running. */
-.webkit-runtime .thread-inspector-dock,
-.webkit-runtime .thread-inspector-dock[data-state="closed"] {
-  animation: none;
 }
 
 /* Reduced motion: keep enter/exit fades (tailwindcss-animate) but drop the
