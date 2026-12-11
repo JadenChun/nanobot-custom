@@ -6,12 +6,17 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 
 from kohaku.gateway import (
+    GatewayAlreadyRunningError,
     GatewayClientLease,
     GatewayInstance,
     GatewayRuntime,
@@ -113,7 +118,8 @@ def _wait_for_claim(
             detail = marker.read_text(encoding="utf-8")
             if detail.startswith("claimed:"):
                 return int(detail.partition(":")[2])
-            pytest.fail(f"gateway claim failed: returncode={process.poll()}, {detail}")
+            if detail:  # Empty means the child created the file but has not written it yet.
+                pytest.fail(f"gateway claim failed: returncode={process.poll()}, {detail}")
         if process.poll() is not None:
             break
         time.sleep(0.01)
@@ -819,6 +825,270 @@ async def test_client_monitor_blocks_replacement_until_gateway_exit(tmp_path, mo
     state = json.loads(replacement.state_path.read_text(encoding="utf-8"))
     assert set(state["clients"]) == {"replacement"}
     assert "stopping" not in state
+
+
+def test_orphan_shutdown_does_not_wait_for_a_lifecycle_transition(tmp_path):
+    runtime = GatewayRuntime(paths=_paths(tmp_path), platform_name="Linux")
+    lease = GatewayClientLease(runtime, kind="gateway-monitor")
+    lease.mark_ephemeral()
+    before = lease.state_path.read_bytes()
+    held = threading.Event()
+    release = threading.Event()
+
+    def stopper() -> None:
+        with FileLock(f"{runtime.paths.state_path}.transition.lock"):
+            held.set()
+            # Bounded, so a blocking acquire fails the test instead of hanging it.
+            release.wait(timeout=3)
+
+    holder = threading.Thread(target=stopper)
+    holder.start()
+    try:
+        assert held.wait(timeout=2)
+        started = time.monotonic()
+        committed = lease.begin_orphan_shutdown()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 0.5
+        assert committed is False
+        assert lease.state_path.read_bytes() == before
+    finally:
+        release.set()
+        holder.join(timeout=2)
+
+    assert lease.begin_orphan_shutdown() is True
+    assert json.loads(lease.state_path.read_text(encoding="utf-8"))["stopping"] is True
+
+
+def _transition_lock(runtime: GatewayRuntime) -> FileLock:
+    return FileLock(f"{runtime.paths.state_path}.transition.lock")
+
+
+@contextmanager
+def _held_transition_lock(
+    runtime: GatewayRuntime,
+    *,
+    max_hold_s: float = 3,
+) -> Generator[threading.Event]:
+    """Hold the transition lock in another thread, as a stop does; set the event to release."""
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold() -> None:
+        with _transition_lock(runtime):
+            held.set()
+            # Bounded, so a blocking claim fails the test instead of hanging it.
+            release.wait(timeout=max_hold_s)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(timeout=2)
+        yield release
+    finally:
+        release.set()
+        holder.join(timeout=2)
+
+
+@contextmanager
+def _startup_blocker(
+    kind: str,
+    runtime: GatewayRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[None]:
+    if kind == "transition_lock":
+        with _held_transition_lock(runtime):
+            yield
+        return
+    lease = GatewayClientLease(runtime, kind="gateway-monitor")
+    lease.mark_ephemeral()
+    assert lease.begin_orphan_shutdown() is True
+    monkeypatch.setattr(runtime, "status", lambda **_: SimpleNamespace(running=True))
+    yield
+
+
+@pytest.mark.parametrize("blocker", ["transition_lock", "pending_shutdown"])
+async def test_startup_claim_is_abandoned_when_shutdown_is_requested(
+    tmp_path, monkeypatch, blocker
+):
+    runtime = GatewayRuntime(paths=_paths(tmp_path))
+    shutdown = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    ticks = 0
+    requested_at = 0.0
+    lock_was_free = False
+
+    async def tick() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    def request_shutdown() -> None:
+        nonlocal requested_at, lock_was_free
+        if blocker == "pending_shutdown":
+            # The stop that is being waited for must be able to take the lock.
+            with _transition_lock(runtime).acquire(blocking=False):
+                lock_was_free = True
+        requested_at = time.monotonic()
+        shutdown.set()
+
+    with _startup_blocker(blocker, runtime, monkeypatch):
+        ticker = asyncio.create_task(tick())
+        loop.call_later(0.2, request_shutdown)
+        started = time.monotonic()
+        try:
+            async with runtime.abortable_foreground_instance(
+                GatewayStartOptions(port=18790), shutdown
+            ) as claimed:
+                finished = time.monotonic()
+        finally:
+            ticker.cancel()
+
+        assert claimed is False
+        assert finished - started < 1.5
+        assert finished - requested_at < 0.5
+        assert ticks >= 5
+        assert lock_was_free is (blocker == "pending_shutdown")
+        assert not runtime.paths.state_path.exists()
+
+    with _transition_lock(runtime).acquire(blocking=False):
+        pass
+
+
+async def test_startup_claim_waits_out_a_long_transition_and_then_proceeds(
+    tmp_path, monkeypatch
+):
+    runtime = GatewayRuntime(paths=_paths(tmp_path))
+    # A stop that has to kill holds the lock for over 20 s. On a clock running 100 times
+    # faster, the wait below lasts well past that.
+    monkeypatch.setattr(
+        "kohaku.gateway.runtime.time",
+        SimpleNamespace(monotonic=lambda: time.monotonic() * 100, sleep=time.sleep),
+    )
+
+    with _held_transition_lock(runtime) as release:
+        asyncio.get_running_loop().call_later(0.5, release.set)
+        async with runtime.abortable_foreground_instance(
+            GatewayStartOptions(port=18790), asyncio.Event()
+        ) as claimed:
+            assert claimed is True
+            assert release.is_set()
+            assert runtime.status().pid == os.getpid()
+            # The lock covers the claim only, not the gateway's lifetime.
+            with _transition_lock(runtime).acquire(blocking=False):
+                pass
+
+    assert not runtime.paths.state_path.exists()
+
+
+async def test_startup_claim_gives_up_on_a_shutdown_that_never_finishes(tmp_path, monkeypatch):
+    runtime = GatewayRuntime(paths=_paths(tmp_path))
+
+    with _startup_blocker("pending_shutdown", runtime, monkeypatch):
+        started = time.monotonic()
+        with pytest.raises(RuntimeError, match="still shutting down"):
+            async with runtime.abortable_foreground_instance(
+                GatewayStartOptions(port=18790), asyncio.Event(), shutdown_timeout_s=0.3
+            ):
+                pytest.fail("claimed while blocked")
+
+        assert 0.3 <= time.monotonic() - started < 1.5
+        assert not runtime.paths.state_path.exists()
+        with _transition_lock(runtime).acquire(blocking=False):
+            pass
+
+
+@pytest.mark.parametrize("blocker", ["transition_lock", "pending_shutdown"])
+async def test_cancelled_startup_claim_leaves_no_lock_or_state(tmp_path, monkeypatch, blocker):
+    runtime = GatewayRuntime(paths=_paths(tmp_path))
+
+    async def claim() -> None:
+        async with runtime.abortable_foreground_instance(
+            GatewayStartOptions(port=18790), asyncio.Event()
+        ):
+            pytest.fail("claimed while blocked")
+
+    with _startup_blocker(blocker, runtime, monkeypatch):
+        task = asyncio.create_task(claim())
+        asyncio.get_running_loop().call_later(0.2, task.cancel)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not runtime.paths.state_path.exists()
+
+    with _transition_lock(runtime).acquire(blocking=False):
+        pass
+
+
+async def test_failed_startup_claim_releases_the_transition_lock(tmp_path, monkeypatch):
+    runtime = GatewayRuntime(paths=_paths(tmp_path))
+    other = GatewayStatus(
+        running=True,
+        pid=os.getpid() + 1,
+        state_path=runtime.paths.state_path,
+        log_path=runtime.paths.log_path,
+    )
+    monkeypatch.setattr(runtime, "status", lambda **_: other)
+
+    # ``raised`` keeps the traceback, so a leaked lock is not freed by garbage collection.
+    with pytest.raises(GatewayAlreadyRunningError) as raised:
+        async with runtime.abortable_foreground_instance(
+            GatewayStartOptions(port=18790), asyncio.Event()
+        ):
+            pytest.fail("claimed over a running gateway")
+
+    assert raised.value.status is other
+    assert not runtime.paths.state_path.exists()
+    with _transition_lock(runtime).acquire(blocking=False):
+        pass
+
+
+def test_gateway_stopped_while_waiting_to_claim_exits_cleanly(tmp_path, monkeypatch):
+    from kohaku.cli import gateway_runtime
+    from kohaku.config.schema import Config
+    from kohaku.providers.factory import ProviderSnapshot
+    from kohaku.providers.unconfigured_provider import UnconfiguredProvider
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config = Config.model_validate({
+        "agents": {"defaults": {"workspace": str(workspace)}},
+        "channels": {"websocket": {"enabled": False}},
+    })
+    config_path = tmp_path / "instance" / "config.json"
+    config_path.parent.mkdir()
+    config.bind_source_path(config_path)
+    config_path.write_text(config.model_dump_json(by_alias=True))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    provider = UnconfiguredProvider("test/task")
+    claims: list[object] = []
+
+    def install_handlers(loop, shutdown, *_args, **_kwargs):
+        loop.call_later(0.1, shutdown.set)  # stands in for SIGTERM
+        return lambda: None
+
+    monkeypatch.setattr("kohaku.config.loader.get_config_path", lambda: config_path)
+    monkeypatch.setattr(
+        "kohaku.providers.factory.build_provider_snapshot",
+        lambda *_a, **_kw: ProviderSnapshot(
+            provider, provider.get_default_model(), 20000, ("fixture",)
+        ),
+    )
+    monkeypatch.setattr(GatewayRuntime, "_claim_current_process", lambda *a: claims.append(a))
+    monkeypatch.setattr(gateway_runtime, "_install_gateway_shutdown_handlers", install_handlers)
+    monkeypatch.setattr(gateway_runtime, "_tcp_endpoint_reachable", lambda *_: False)
+    monkeypatch.setattr(gateway_runtime, "_webui_endpoint_reachable", lambda *_: False)
+    monkeypatch.setattr(gateway_runtime, "_prepare_webui_bundle_for_gateway", lambda *_a, **_kw: None)
+    runtime = GatewayRuntime(paths=GatewayInstance.resolve(config_path=config_path).paths)
+
+    # Held far longer than startup takes: only an abort lets the gateway return.
+    with _held_transition_lock(runtime, max_hold_s=20):
+        gateway_runtime._run_gateway(config)  # returning, not raising, is exit code 0
+        with pytest.raises(FileLockTimeout):  # still held: the gateway did not wait it out
+            _transition_lock(runtime).acquire(blocking=False)
+
+    assert claims == []
+    assert not runtime.paths.state_path.exists()
 
 
 def test_start_background_uses_windows_process_group_flags(tmp_path, monkeypatch):

@@ -698,7 +698,9 @@ def _run_gateway(
                 if orphaned:
                     logger.info("Last local client disappeared; stopping on-demand gateway")
 
-            with gateway_runtime.foreground_instance(options):
+            async with gateway_runtime.abortable_foreground_instance(options, shutdown) as claimed:
+                if not claimed:
+                    return False
                 if desktop_managed:
                     gateway_runtime.publish_health_host(config.gateway.host)
                 from kohaku.channels.websocket.runtime import WebSocketChannel

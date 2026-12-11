@@ -17,8 +17,8 @@ import subprocess
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1429,20 +1429,100 @@ class GatewayRuntime(ManagedProcessRuntime[ProcessStartOptions]):
             self._write_state(state)
 
     @contextmanager
-    def foreground_instance(self, options: ProcessStartOptions) -> Generator[None]:
-        """Publish this foreground gateway while it is available to local clients."""
-        self._claim_current_process(options)
+    def foreground_instance(
+        self,
+        options: ProcessStartOptions,
+        *,
+        transition_lock: FileLock | None = None,
+    ) -> Generator[None]:
+        """Publish this foreground gateway while it is available to local clients.
+
+        This blocks while another lifecycle transition is in progress. On an event loop,
+        use ``abortable_foreground_instance``.
+        """
+        self._claim_current_process(options, transition_lock)
         try:
             yield
         finally:
             self._release_current_process()
 
-    def _claim_current_process(self, options: ProcessStartOptions) -> GatewayLaunchMode:
+    @asynccontextmanager
+    async def abortable_foreground_instance(
+        self,
+        options: ProcessStartOptions,
+        shutdown: asyncio.Event,
+        *,
+        shutdown_timeout_s: float = 20.0,
+    ) -> AsyncGenerator[bool, None]:
+        """Run ``foreground_instance`` without blocking the event loop on the claim.
+
+        A stop holds the transition lock while it waits for this process to exit, so the
+        loop must keep handling signals until the claim can run. Yields False, without
+        claiming, if ``shutdown`` is set while the claim has to wait. As in the blocking
+        claim, only the wait for a pending shutdown has a deadline.
+        """
+        transition_lock = self._transition_lock()
+        if not await self._acquire_claim_turn(transition_lock, shutdown, shutdown_timeout_s):
+            yield False
+            return
+        held = True
+        try:
+            with self.foreground_instance(options, transition_lock=transition_lock):
+                transition_lock.release()
+                held = False
+                yield True
+        finally:
+            if held:
+                transition_lock.release()
+
+    async def _acquire_claim_turn(
+        self,
+        transition_lock: FileLock,
+        shutdown: asyncio.Event,
+        shutdown_timeout_s: float,
+    ) -> bool:
+        """Take the transition lock once the claim need not wait; False means shut down."""
+        lease = GatewayClientLease(self, kind="gateway-foreground")
+        pending_deadline: float | None = None
+        while True:
+            shutdown_pending = False
+            try:
+                transition_lock.acquire(blocking=False)
+            except FileLockTimeout:
+                pass  # A stop can hold it for over 20 s before it has to kill; wait it out.
+            else:
+                ready = False
+                try:
+                    ready = lease._finish_exited_shutdown()
+                finally:
+                    # Never keep the lock across an await: a stop may need it.
+                    if not ready:
+                        transition_lock.release()
+                if ready:
+                    return True
+                shutdown_pending = True
+            if shutdown.is_set():
+                return False
+            if shutdown_pending:
+                if pending_deadline is None:
+                    pending_deadline = time.monotonic() + shutdown_timeout_s
+                elif time.monotonic() >= pending_deadline:
+                    raise RuntimeError("gateway is still shutting down; try again shortly")
+            with suppress(TimeoutError):
+                await asyncio.wait_for(shutdown.wait(), timeout=0.05)
+
+    def _claim_current_process(
+        self,
+        options: ProcessStartOptions,
+        transition_lock: FileLock | None = None,
+    ) -> GatewayLaunchMode:
         lease = GatewayClientLease(self, kind="gateway-foreground")
         pid = os.getpid()
+        # A caller that already holds the lock passes its instance, which is reentrant.
+        transition = transition_lock if transition_lock is not None else self._transition_lock()
         while True:
             lease.wait_for_shutdown()
-            with self._transition_lock(), self._lifecycle_lock():
+            with transition, self._lifecycle_lock():
                 current = self.status()
                 state = self._read_state() or {}
                 pid_handoff = (
@@ -1611,15 +1691,27 @@ class GatewayClientLease:
             )
 
     def begin_orphan_shutdown(self) -> bool:
-        """Commit shutdown only while an on-demand gateway still has no clients."""
-        with self.transition_lock, self.lifecycle_lock, self.lock:
-            state = self._live_state()
-            if not bool(state.get("auto_stop")) or self._clients(state):
-                self._write_or_clear(state)
-                return False
-            state["stopping"] = True
-            self._write_state(state)
-            return True
+        """Commit shutdown only while an on-demand gateway still has no clients.
+
+        Runs on the gateway's event loop, so it never waits for a lifecycle transition:
+        a stop holds that lock while waiting for this process to exit. Returns False when
+        the lock is held; the monitor tries again on its next poll.
+        """
+        try:
+            self.transition_lock.acquire(blocking=False)
+        except FileLockTimeout:
+            return False
+        try:
+            with self.lifecycle_lock, self.lock:
+                state = self._live_state()
+                if not bool(state.get("auto_stop")) or self._clients(state):
+                    self._write_or_clear(state)
+                    return False
+                state["stopping"] = True
+                self._write_state(state)
+                return True
+        finally:
+            self.transition_lock.release()
 
     def release(self, *, timeout_s: int = 20, wait_for_stop: bool = True) -> bool:
         """Release this client, optionally leaving last-client shutdown to the monitor."""
@@ -1654,18 +1746,21 @@ class GatewayClientLease:
     def wait_for_shutdown(self, *, timeout_s: float = 20) -> None:
         """Wait until a committed orphan shutdown can no longer accept clients."""
         deadline = time.monotonic() + timeout_s
-        while True:
-            with self.lifecycle_lock:
-                with self.lock:
-                    state = self._live_state()
-                    if not state.get("stopping"):
-                        return
-                if not self.runtime.status().running:
-                    self._finish_shutdown_locked()
-                    return
+        while not self._finish_exited_shutdown():
             if time.monotonic() >= deadline:
                 raise RuntimeError("gateway is still shutting down; try again shortly")
             time.sleep(0.05)
+
+    def _finish_exited_shutdown(self) -> bool:
+        """Return False while a committed shutdown's gateway is still running."""
+        with self.lifecycle_lock:
+            with self.lock:
+                if not self._live_state().get("stopping"):
+                    return True
+            if self.runtime.status().running:
+                return False
+            self._finish_shutdown_locked()
+            return True
 
     def _shutdown_pending_locked(self) -> bool:
         with self.lock:
