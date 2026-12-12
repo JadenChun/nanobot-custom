@@ -20,19 +20,28 @@ export function useTaskNotifications(thread?: (id: string) => { threadTitle?: st
   useLayoutEffect(() => { threadRef.current = thread; }, [thread]);
 
   useEffect(() => client.onTaskNotification((event) => {
+    const mobile = window.nanobotMobileNotifications;
+    // A reconnect may have queried the receipt before the run committed.
+    // Ask again after completion, even when alerts are muted.
+    if (mobile && event.kind === "turn_end" && client.hasUnknownMessageSend(event.chatId)) {
+      client.attach(event.chatId);
+    }
     const prefs = readLocalPreferences();
     if (!prefs.browserNotifications) return;
-    if (
-      typeof document !== "undefined"
-      && document.visibilityState === "visible"
-      && document.hasFocus()
-    ) return;
-    void showTaskNotification({
+    const notify = () => showTaskNotification({
       ...threadRef.current?.(event.chatId),
       sound: prefs.notificationSound,
       event,
       t,
       requestMutation: (action, payload) => client.requestMutation(action, payload),
     });
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      // Android can pause the activity before WebView updates its focus.
+      void mobile?.isBackground?.().then((paused) => {
+        if (paused) void notify();
+      }).catch(() => {});
+      return;
+    }
+    void notify();
   }), [client, t]);
 }

@@ -4394,6 +4394,40 @@ describe("ThreadShell", () => {
     expect(screen.queryByRole("button", { name: "Stop response" })).not.toBeInTheDocument();
   });
 
+  it("refreshes and checks the receipt when a notification reopens the visible chat", async () => {
+    const client = makeClient();
+    vi.spyOn(client, "hasUnknownMessageSend").mockReturnValue(true);
+    let reads = 0;
+    installMobileRuntime({
+      transport: {},
+      request: async ({ operation }) => {
+        if (operation !== "mobile_thread") throw new Error("Unexpected read");
+        reads++;
+        const body = {
+          ...transcriptFromSimpleMessages([
+            { role: "user", content: "question", turnId: "mobile-turn" },
+            ...(reads > 1 ? [{ role: "assistant" as const, content: "mobile result", turnId: "mobile-turn" }] : []),
+          ]),
+          active_turn_id: null, has_pending_tool_calls: false,
+        };
+        return { requestId: reads, status: 200, headers: {}, bodyBase64: btoa(JSON.stringify(body)) };
+      },
+    } as MobileRuntime);
+    try {
+      render(wrap(client, <ThreadShell session={session("mobile-chat")} title="Mobile"
+        onToggleSidebar={() => {}} onNewChat={() => {}} />));
+      await screen.findByText("question");
+      vi.mocked(client.attach).mockClear();
+      act(() => { window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: "other" })); });
+      expect(client.attach).not.toHaveBeenCalled();
+      act(() => { window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: "mobile-chat" })); });
+      expect(client.attach).toHaveBeenCalledWith("mobile-chat");
+      await screen.findByText("mobile result");
+    } finally {
+      resetMobileRuntime();
+    }
+  });
+
   it("does not revive a canonically completed run after switching chats", async () => {
     const client = makeClient();
     const turnId = "turn-visibility-complete";

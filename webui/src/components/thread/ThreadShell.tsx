@@ -3262,16 +3262,22 @@ export function ThreadShell({
 
   const wasPageHiddenRef = useRef(document.visibilityState === "hidden");
   useEffect(() => {
-    const refreshOnReturn = () => {
+    const refreshOnReturn = (event: Event) => {
+      const mobile = isMobileRuntimeActive();
+      const tap = event.type === "kohaku-task-open";
+      if (tap && (event as CustomEvent<string>).detail !== chatId) return;
+      const nativeReturn = mobile && (tap || event.type === "nanobot-native-resume");
       if (document.visibilityState === "hidden") {
         wasPageHiddenRef.current = true;
         return;
       }
-      if (!wasPageHiddenRef.current) return;
+      if (!wasPageHiddenRef.current && !nativeReturn) return;
       wasPageHiddenRef.current = false;
-      if (!historyKey || !chatId || client.status !== "open" || loading) return;
+      if (!chatId || client.status !== "open") return;
+      if (mobile && client.hasUnknownMessageSend(chatId)) client.attach(chatId);
+      if (!historyKey || loading) return;
       if (
-        !isMobileRuntimeActive()
+        !mobile
         && !turnActive
         && !hasPendingToolCalls
         && !client.hasUnsettledRun(chatId)
@@ -3282,7 +3288,13 @@ export function ThreadShell({
       refreshCanonicalHistory();
     };
     document.addEventListener("visibilitychange", refreshOnReturn);
-    return () => document.removeEventListener("visibilitychange", refreshOnReturn);
+    window.addEventListener("kohaku-task-open", refreshOnReturn);
+    window.addEventListener("nanobot-native-resume", refreshOnReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+      window.removeEventListener("kohaku-task-open", refreshOnReturn);
+      window.removeEventListener("nanobot-native-resume", refreshOnReturn);
+    };
   }, [
     chatId,
     client,

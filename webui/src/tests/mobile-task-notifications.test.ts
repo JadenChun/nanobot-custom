@@ -165,7 +165,13 @@ describe("mobile task notification bridge", () => {
     expect(second.channelId).toBe("kohaku_task_alerts_silent");
     expect(first.extra).toEqual({ chatId: "chat-17" });
     expect(addListener.mock.calls[0][0]).toBe("localNotificationActionPerformed");
+    const opened = vi.fn();
+    window.addEventListener("kohaku-task-open", opened);
     addListener.mock.calls[0][1]({ notification: first });
+    addListener.mock.calls[0][1]({ notification: first });
+    window.removeEventListener("kohaku-task-open", opened);
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "chat-17" }));
     expect(window.location.hash).toBe("#/chat/websocket%3Achat-17");
     window.history.replaceState(null, "", "/");
   });

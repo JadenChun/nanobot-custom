@@ -219,6 +219,11 @@ class NativeNetworkPlugin : Plugin() {
         call.resolve(JSObject().put("version", NativeNetwork.abiVersion()))
     }
 
+    @PluginMethod
+    fun activityState(call: PluginCall) {
+        call.resolve(JSObject().put("resumed", isActivityResumed))
+    }
+
     /**
      * Keep the process alive while a phone-started run is active. Android
      * requires the foreground service to be started while the app is visible;

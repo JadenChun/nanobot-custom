@@ -1241,6 +1241,7 @@ export function ThreadComposer({
     () => new Set(),
   );
   const hasTouchPrimaryPointer = useMediaQuery("(hover: none) and (pointer: coarse)");
+  const multilineEnter = mobileRuntimeActive || hasTouchPrimaryPointer;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2829,6 +2830,7 @@ export function ThreadComposer({
     // Do not treat an IME commit or a held Enter as an action, including
     // accepting palette entries.
     if (e.nativeEvent.isComposing || (e.key === "Enter" && e.repeat)) return;
+    if (multilineEnter && e.key === "Enter" && !e.ctrlKey && !e.metaKey) return;
     if (showCliAppMenu) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -3284,6 +3286,7 @@ export function ThreadComposer({
           ) : null}
           <textarea
             ref={textareaRef}
+            enterKeyHint={multilineEnter ? "enter" : undefined}
             value={value}
             onChange={(e) => {
               setValue(e.target.value);

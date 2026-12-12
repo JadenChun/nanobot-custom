@@ -3246,6 +3246,27 @@ describe("mobile run keepalive and centralized task notifications", () => {
     return { client, socket };
   }
 
+  it.each([true, false])("checks native pause when WebView still reports focus (%s)", async (paused) => {
+    const { client, socket } = createClient();
+    const notify = vi.fn();
+    vi.stubGlobal("nanobotMobileNotifications", { notify, isBackground: async () => paused });
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    try {
+      renderHook(useTaskNotifications, {
+        wrapper: ({ children }: { children: ReactNode }) => createElement(ClientProvider, {
+          client, token: "token", children,
+        }),
+      });
+      client.sendMessage("chat-x", "task", undefined, { turnId: "owned-x" });
+      socket.fakeMessage({ event: "turn_end", chat_id: "chat-x", turn_id: "owned-x", outcome: "completed" });
+      await Promise.resolve();
+      expect(notify).toHaveBeenCalledTimes(paused ? 1 : 0);
+    } finally {
+      focus.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe("desktop task completion alerts", () => {
     afterEach(() => {
       vi.unstubAllGlobals();

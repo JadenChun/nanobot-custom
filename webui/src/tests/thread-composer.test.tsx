@@ -290,6 +290,7 @@ function stubVisualViewport({
 }
 
 afterEach(() => {
+  resetMobileRuntime();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -595,13 +596,17 @@ describe("ThreadComposer", () => {
     expect(input).not.toHaveFocus();
     input.focus();
     expect(input).toHaveFocus();
-    fireEvent.change(input, { target: { value: "hello from mobile" } });
+    fireEvent.change(input, { target: { value: "hello" } });
+    expect(input).toHaveAttribute("enterkeyhint", "enter");
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "hello\nfrom mobile" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await act(async () => {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
 
-    expect(onSend).toHaveBeenCalledWith("hello from mobile", undefined, undefined);
+    expect(onSend).toHaveBeenCalledWith("hello\nfrom mobile", undefined, undefined);
     expect(input).toHaveValue("");
     expect(input).not.toHaveFocus();
   });
@@ -4569,7 +4574,19 @@ describe("ThreadComposer", () => {
 
 
 describe("ThreadComposer — mobile controls", () => {
-  afterEach(() => resetMobileRuntime());
+
+  it("inserts newlines without sending or queuing on the native keyboard", async () => {
+    installMobileRuntime({ transport: {} } as MobileRuntime);
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const { rerender } = render(<ThreadComposer onSend={onSend} />);
+    const input = screen.getByLabelText("Message input");
+    await user.type(input, "first{Enter}second");
+    rerender(<ThreadComposer onSend={onSend} isStreaming onStop={vi.fn()} />);
+    await user.type(input, "{Enter}third");
+    expect(input).toHaveValue("first\nsecond\nthird");
+    expect(onSend).not.toHaveBeenCalled();
+  });
 
   it("keeps a late native camera selection out of another chat", async () => {
     const user = userEvent.setup();
@@ -5042,7 +5059,7 @@ describe("queued prompt retention after busy admission rejection", () => {
       queuedAttempt: QueuedAttemptBinding;
     }])[2].queuedAttempt;
     expect(screen.getByText("queued follow-up")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Awaiting confirmation");
+    expect(screen.getByText("Awaiting confirmation")).toHaveAttribute("role", "status");
 
     rerender(
       <ThreadComposer
@@ -5102,7 +5119,7 @@ describe("queued prompt retention after busy admission rejection", () => {
     }])[2].queuedAttempt;
     expect(retry.turnId).not.toBe(attempt.turnId);
     expect(screen.getByText("queued follow-up")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Awaiting confirmation");
+    expect(screen.getByText("Awaiting confirmation")).toHaveAttribute("role", "status");
   });
 });
 

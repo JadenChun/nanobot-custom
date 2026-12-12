@@ -165,10 +165,15 @@
         window.location.hash = extra.temporary
           ? "#/temporary/" + encodeURIComponent(extra.chatId)
           : "#/chat/" + encodeURIComponent("websocket:" + extra.chatId);
+        // A tap on the current thread does not fire hashchange.
+        window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: extra.chatId }));
       },
     )).catch(() => {});
 
     window.nanobotMobileNotifications = {
+      async isBackground() {
+        return (await plugin.activityState()).resumed === false;
+      },
       async requestPermission() {
         try {
           return (await notifications.requestPermissions())?.display === "granted";

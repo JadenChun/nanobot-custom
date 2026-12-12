@@ -1,7 +1,11 @@
+import { renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { createHash, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useTaskNotifications } from "@/hooks/useTaskNotifications";
+import { ClientProvider } from "@/providers/ClientProvider";
 import { KohakuClient } from "@/lib/kohaku-client";
 import {
   inputAttemptFingerprint,
@@ -79,6 +83,34 @@ afterEach(() => {
 });
 
 describe("negotiated canonical input attempts", () => {
+  it("rechecks a missing mobile receipt at completion without replaying the send", async () => {
+    const { client, socket } = makeClient();
+    vi.stubGlobal("nanobotMobileNotifications", { notify: vi.fn() });
+    renderHook(useTaskNotifications, {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(ClientProvider, {
+        client, token: "token", children,
+      }),
+    });
+    advertise(socket);
+    const outcome = queuedSend(client);
+    await flush();
+    const proof = proofFor(socket);
+    socket.close();
+    await vi.advanceTimersByTimeAsync(1);
+    const next = Socket.all.at(-1)!;
+    next.open();
+    advertise(next);
+    expect(client.hasUnknownMessageSend("attempt-chat")).toBe(true);
+    next.message({ event: "turn_end", chat_id: "attempt-chat", turn_id: "attempt-1", outcome: "completed" });
+    expect(next.sent.filter((frame) => frame.input_attempt_query)).toHaveLength(2);
+    expect(next.sent.some((frame) => frame.type === "message")).toBe(false);
+    expect(client.hasUnknownMessageSend("attempt-chat")).toBe(true);
+    next.message({ event: "attached", chat_id: "attempt-chat", input_attempt_source: capability,
+      input_attempt_result: { version: 1, turn_id: "attempt-1", disposition: "admitted", proof } });
+    await expect(outcome).resolves.toEqual({ kind: "admitted" });
+    expect(client.hasUnknownMessageSend("attempt-chat")).toBe(false);
+  });
+
   it.each(vectors)("shares exact Python/WebCrypto fingerprint: $utf8_hex", async (vector) => {
     vi.stubGlobal("crypto", webcrypto);
     expect(await inputAttemptFingerprint(vector.text)).toBe(vector.fingerprint);

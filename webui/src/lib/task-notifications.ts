@@ -14,6 +14,7 @@ import type { TaskNotificationEvent } from "@/lib/kohaku-client";
 import { resolveModelRequestFailureCopy } from "@/lib/model-request-failure";
 
 interface MobileTaskNotificationBridge {
+  isBackground?: () => Promise<boolean>;
   requestPermission?: () => Promise<boolean> | boolean;
   notify?: (options: {
     title: string;
