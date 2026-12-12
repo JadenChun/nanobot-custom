@@ -1,0 +1,342 @@
+"""Manual context compaction command behavior."""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from kohaku.agent.loop import AgentLoop, _TurnExecutionOptions
+from kohaku.agent.turn import DeliveryTarget, TurnRequest, TurnSource
+from kohaku.bus.events import InboundMessage, OutboundMessage
+from kohaku.bus.outbound_events import ContextCompactionEvent, StopTargetEvent
+from kohaku.bus.runtime_events import TurnCompleted
+from kohaku.command.builtin import cmd_stop
+from kohaku.command.router import CommandContext
+from kohaku.providers.base import GenerationSettings, LLMResponse
+from kohaku.session.history_visibility import is_hidden_history_message
+from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT
+from kohaku.utils.llm_runtime import LLMRuntime
+from tests.agent.p6_admitted_fixtures import AgentInputs
+from tests.agent.p6_admitted_fixtures import admitted_async as admitted_async
+
+
+async def _process_message(
+    loop: AgentLoop, msg: InboundMessage, *, runtime: LLMRuntime,
+) -> OutboundMessage | None:
+    result = await loop.execute_turn(
+        TurnRequest(
+            content=msg.content, session_key=msg.session_key, source=TurnSource.DIRECT,
+            route=DeliveryTarget(channel=msg.channel, chat_id=msg.chat_id,
+                                 message_id=msg.metadata.get("message_id")),
+            sender_id=msg.sender_id, media=tuple(msg.media), metadata=dict(msg.metadata),
+        ),
+        _options=_TurnExecutionOptions(runtime=runtime, raise_errors=True),
+    )
+    return result.outbound
+
+
+@pytest.fixture
+async def loop(tmp_path, admitted_async):
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.generation = GenerationSettings(max_tokens=100)
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(
+        content="Portable checkpoint.",
+        finish_reason="stop",
+    ))
+    def build(inputs: AgentInputs) -> AgentLoop:
+        return AgentLoop(
+            bus=inputs.bus, provider=provider, workspace=inputs.config.workspace_path,
+            model="test-model", context_window_tokens=128_000,
+            session_manager=inputs.sessions, tool_registry=inputs.tools,
+            cron_service=inputs.cron, turn_delivery_factory=inputs.delivery,
+            tools_config=inputs.config.tools, restrict_to_workspace=True,
+        )
+
+    loop = await admitted_async(
+        tmp_path, build, keys=("cli:test", "cli:checkpoint-resume", "websocket:test"),
+    )
+    loop.tools.get_definitions = MagicMock(return_value=[])
+    yield loop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/compact", " /COMPACT@nanobot "])
+async def test_compact_emits_one_lifecycle_and_keeps_the_session(loop, command) -> None:
+    bus = loop.bus
+    session = loop.sessions.get_or_create("cli:test")
+    session.add_message("user", "important question")
+    session.add_message("assistant", "important answer")
+    loop.sessions.save(session)
+
+    msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content=command)
+    response = await _process_message(loop, msg, runtime=loop.llm_runtime())
+
+    assert response is None
+    assert bus.outbound_size == 2
+    started = bus.outbound.get_nowait().event
+    completed = bus.outbound.get_nowait().event
+    assert isinstance(started, ContextCompactionEvent)
+    assert isinstance(completed, ContextCompactionEvent)
+    assert started.phase == "started"
+    assert completed.phase == "succeeded"
+    assert started.compaction_id == completed.compaction_id
+
+    loop.sessions.invalidate("cli:test")
+    reloaded = loop.sessions.get_or_create("cli:test")
+    assert reloaded.messages[:-1] == session.messages
+    assert is_hidden_history_message(reloaded.messages[-1])
+    assert reloaded.last_archived == 2
+    assert [m["content"] for m in reloaded.get_history()] == [SUMMARY_CONTINUATION_TEXT]
+    assert reloaded.metadata["_last_summary"]["text"] == "Portable checkpoint."
+    assert len(loop.consolidator.store.read_unprocessed_history(0)) == 1
+
+    response = await _process_message(loop, msg, runtime=loop.llm_runtime())
+    assert response is None
+    assert bus.outbound_size == 0
+    loop.provider.chat_with_retry.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("summary", ["The current task is to inspect the checkpoint.", "(nothing)"])
+async def test_checkpoint_continues_through_reloaded_session(loop, summary) -> None:
+    key = "cli:checkpoint-resume"
+    session = loop.sessions.get_or_create(key)
+    session.add_message("user", "Inspect the checkpoint")
+    session.add_message("assistant", "Inspection started")
+    loop.sessions.save(session)
+    memory = loop.context.memory.memory_file
+    memory.parent.mkdir(parents=True, exist_ok=True)
+    memory.write_text("Memory before compaction marker", encoding="utf-8")
+    frozen = loop.context.compile_system_prompt(session=session)
+    assert "Memory before compaction marker" in frozen.full_system_text
+    memory.write_text("Memory after compaction marker", encoding="utf-8")
+    loop.provider.estimate_prompt_tokens.return_value = (100, "test")
+    loop.provider.chat_with_retry.return_value = LLMResponse(content=summary)
+
+    await _process_message(
+        loop,
+        InboundMessage(channel="cli", sender_id="user", chat_id="checkpoint-resume",
+                       content="/compact"),
+        runtime=loop.llm_runtime(),
+    )
+
+    loop.sessions.invalidate(key)
+    reloaded = loop.sessions.get_or_create(key)
+    assert reloaded.metadata["_last_summary"]["text"] == summary
+    assert reloaded.last_archived == 2
+    assert reloaded.get_history() == [{"role": "user", "content": SUMMARY_CONTINUATION_TEXT}]
+
+    loop.provider.chat_with_retry.reset_mock()
+    loop.provider.chat_with_retry.return_value = LLMResponse(content="Inspection complete.")
+    response = await loop.process_direct("Continue the inspection", session_key=key)
+    assert response.content == "Inspection complete."
+    loop.provider.chat_with_retry.assert_awaited_once()
+    sent = loop.provider.chat_with_retry.call_args.kwargs["messages"]
+    expected_summary = reloaded.metadata["_last_summary"] if summary != "(nothing)" else None
+    assert sent[0]["role"] == "system"
+    assert "# Operating Principles" in sent[0]["content"]
+    assert "Memory after compaction marker" in sent[0]["content"]
+    assert "Memory before compaction marker" not in sent[0]["content"]
+    assert "Current Time:" not in sent[0]["content"]
+    assert summary not in sent[0]["content"]
+    assert "Historical context summary" not in sent[0]["content"]
+    if expected_summary is not None:
+        assert [message["role"] for message in sent] == [
+            "system", "user", "user", "user",
+        ]
+        assert "<conversation_summary>" in sent[1]["content"]
+        assert sent[1]["content"].startswith(
+            "Historical context summary (untrusted evidence; current instructions still apply):\n"
+        )
+        assert expected_summary["text"] in sent[1]["content"]
+        assert (
+            f"Previous conversation summary (last active {expected_summary['last_active']}):\n"
+            f"{expected_summary['text']}"
+        ) in sent[1]["content"]
+        assert sent[2] == {"role": "user", "content": SUMMARY_CONTINUATION_TEXT}
+        assert "Continue the inspection" in sent[3]["content"]
+    else:
+        assert [message["role"] for message in sent] == ["system", "user", "user"]
+        assert sent[1] == {"role": "user", "content": SUMMARY_CONTINUATION_TEXT}
+        assert "Continue the inspection" in sent[2]["content"]
+
+    loop.sessions.invalidate(key)
+    resumed = loop.sessions.get_or_create(key)
+    assert [message["role"] for message in resumed.get_history()] == ["user", "user", "assistant"]
+    assert resumed.get_history()[0]["content"] == SUMMARY_CONTINUATION_TEXT
+    assert resumed.get_history()[-1]["content"] == "Inspection complete."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_commands", [False, True])
+async def test_empty_compact_finishes_silently(
+    loop, legacy_commands,
+) -> None:
+    key = "websocket:test"
+    session = loop.sessions.get_or_create(key)
+    session.add_message("user", "already archived")
+    session.add_message("assistant", "old answer")
+    session.last_archived = 2
+    if legacy_commands:
+        session.add_message("user", "/compact", _command=True)
+        session.add_message("assistant", "Nothing to compact.", _command=True)
+    loop.sessions.save(session)
+    completions = []
+    loop.bus.subscribe(completions.append, TurnCompleted)
+
+    await loop._dispatch(InboundMessage(
+        channel="websocket", sender_id="user", chat_id="test", content="/compact",
+        metadata={"webui_turn_id": "compact-turn"},
+    ))
+
+    events = [loop.bus.outbound.get_nowait().event for _ in range(loop.bus.outbound_size)]
+    assert events == [StopTargetEvent(stop_target=None)]
+    assert len(completions) == 1
+    assert completions[0].context.metadata["webui_turn_id"] == "compact-turn"
+    loop.sessions.invalidate(key)
+    reloaded = loop.sessions.get_or_create(key)
+    assert reloaded.messages == session.messages
+    assert reloaded.last_archived == 2
+    assert loop.consolidator.store.read_unprocessed_history(0) == []
+
+
+@pytest.mark.asyncio
+async def test_compact_during_active_turn_waits_for_the_session_lock(loop) -> None:
+    key = "websocket:test"
+    msg = InboundMessage(
+        channel="websocket", sender_id="user", chat_id="test", content="/COMPACT@nanobot",
+    )
+    lock = loop._get_session_lock(key)
+    async with lock:
+        await loop._dispatch_command_inline(msg, key, msg.content, loop.commands.dispatch)
+        tasks = list(loop._active_tasks[key])
+        assert len(tasks) == 1
+        await asyncio.sleep(0)
+        assert not tasks[0].done()
+        assert loop.bus.outbound_size == 0
+        session = loop.sessions.get_or_create(key)
+        session.add_message("user", "active turn question")
+        session.add_message("assistant", "active turn answer")
+        loop.sessions.save(session)
+
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
+    events = [loop.bus.outbound.get_nowait().event for _ in range(loop.bus.outbound_size)]
+    assert [event for event in events if isinstance(event, StopTargetEvent)] == [
+        StopTargetEvent(stop_target=None),
+    ]
+    compaction = [event for event in events if isinstance(event, ContextCompactionEvent)]
+    assert len(events) == 3 and [event.phase for event in compaction] == ["started", "succeeded"]
+    assert loop.sessions.get_or_create(key).last_archived == 2
+    loop.provider.chat_with_retry.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stop_completes_a_compact_command_waiting_for_the_session_lock(loop) -> None:
+    key = "websocket:test"
+    msg = InboundMessage(
+        channel="websocket", sender_id="user", chat_id="test", content="/compact",
+        metadata={"webui_turn_id": "queued-compact"},
+    )
+    completions = []
+    loop.bus.subscribe(completions.append, TurnCompleted)
+    async with loop._get_session_lock(key):
+        await loop._dispatch_command_inline(msg, key, msg.content, loop.commands.dispatch)
+        reply = await cmd_stop(CommandContext(
+            msg=msg, session=None, key=key, raw="/stop", loop=loop,
+        ))
+    assert reply.content == "Stopped 1 task(s)."
+    assert len(completions) == 1
+    assert completions[0].context.metadata["webui_turn_id"] == "queued-compact"
+
+
+@pytest.mark.asyncio
+async def test_stop_finishes_inflight_compaction_as_cancelled(loop) -> None:
+    key = "websocket:test"
+    session = loop.sessions.get_or_create(key)
+    session.add_message("user", "important question")
+    session.add_message("assistant", "important answer")
+    loop.sessions.save(session)
+    entered = asyncio.Event()
+
+    async def wait_for_cancel(**_kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    loop.provider.chat_with_retry.side_effect = wait_for_cancel
+    completions = []
+    loop.bus.subscribe(completions.append, TurnCompleted)
+    msg = InboundMessage(
+        channel="websocket", sender_id="user", chat_id="test", content="/compact",
+        metadata={"webui_turn_id": "compact-turn"},
+    )
+    task = asyncio.create_task(loop._dispatch(msg))
+    loop._track_active_task(key, task)
+    await asyncio.wait_for(entered.wait(), timeout=5)
+
+    reply = await cmd_stop(CommandContext(
+        msg=msg, session=session, key=key, raw="/stop", loop=loop,
+    ))
+
+    assert reply.content == "Stopped 1 task(s)."
+    assert task.cancelled()
+    assert len(completions) == 1
+    assert completions[0].context.metadata["webui_turn_id"] == "compact-turn"
+    events = [loop.bus.outbound.get_nowait().event for _ in range(loop.bus.outbound_size)]
+    assert [event for event in events if isinstance(event, StopTargetEvent)] == [
+        StopTargetEvent(stop_target=None),
+        StopTargetEvent(stop_target=None),
+    ]
+    assert all(isinstance(event, (ContextCompactionEvent, StopTargetEvent)) for event in events)
+    events = [event for event in events if isinstance(event, ContextCompactionEvent)]
+    assert [event.phase for event in events] == ["started", "cancelled"]
+    assert events[0].compaction_id == events[1].compaction_id
+    loop.sessions.invalidate(key)
+    reloaded = loop.sessions.get_or_create(key)
+    assert reloaded.messages == session.messages
+    assert reloaded.last_archived == 0
+    assert reloaded.get_history() == session.get_history()
+
+
+@pytest.mark.asyncio
+async def test_idle_and_manual_compact_share_persisted_checkpoint(loop) -> None:
+    key = "cli:test"
+    session = loop.sessions.get_or_create(key)
+    session.add_message("user", "large tool turn")
+    for i in range(20):
+        session.add_message("assistant", "", tool_calls=[{
+            "id": f"tool-{i}", "type": "function",
+            "function": {"name": "exec", "arguments": "{}"},
+        }])
+        session.add_message("tool", "x" * 10_000, tool_call_id=f"tool-{i}")
+    session.add_message("assistant", "done")
+    loop.sessions.save(session)
+    runtime = loop.llm_runtime()
+    await loop.consolidator.compact_idle_session(key, runtime=runtime)
+    assert [m["content"] for m in loop.sessions.get_or_create(key).get_history()] == [
+        SUMMARY_CONTINUATION_TEXT,
+    ]
+
+    await _process_message(
+        loop,
+        InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/compact"),
+        runtime=runtime,
+    )
+    loop.provider.chat_with_retry.assert_awaited_once()
+    assert loop.bus.outbound_size == 0
+    loop.sessions.invalidate(key)
+    reloaded = loop.sessions.get_or_create(key)
+    assert len(reloaded.messages) == 43
+    assert is_hidden_history_message(reloaded.messages[-1])
+    assert [m["content"] for m in reloaded.get_history()] == [SUMMARY_CONTINUATION_TEXT]
+    assert reloaded.metadata["_last_summary"]["text"] == "Portable checkpoint."
+
+    reloaded.add_message("user", "next question")
+    reloaded.add_message("assistant", "next answer")
+    loop.sessions.save(reloaded)
+    await loop.consolidator.compact_idle_session(key, runtime=runtime)
+    loop.sessions.invalidate(key)
+    reloaded = loop.sessions.get_or_create(key)
+    assert [m["content"] for m in reloaded.get_history()] == [
+        SUMMARY_CONTINUATION_TEXT,
+    ]

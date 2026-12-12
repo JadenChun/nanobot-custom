@@ -1,0 +1,5 @@
+node_modules/
+dist/
+release/
+# The repository ignores build/; here it holds packaging sources.
+!build/

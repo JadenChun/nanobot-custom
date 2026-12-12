@@ -1,0 +1,71 @@
+"""Shared helpers for provider backends that implement the OpenAI Responses protocol."""
+
+from kohaku.providers.openai_responses.compaction import (
+    is_compaction_compatibility_error,
+    resolve_compact_threshold,
+)
+from kohaku.providers.openai_responses.converters import (
+    convert_messages,
+    convert_tools,
+    convert_user_message,
+    split_tool_call_id,
+)
+from kohaku.providers.openai_responses.parsing import (
+    FINISH_REASON_MAP,
+    MISSING_TERMINAL_EVENT_MESSAGE,
+    ResponsesStreamCapture,
+    capture_reasoning_replay,
+    consume_sdk_stream,
+    consume_sse,
+    consume_sse_with_reasoning,
+    is_replayable_finish_reason,
+    iter_sse,
+    map_finish_reason,
+    parse_response_output,
+)
+from kohaku.providers.openai_responses.replay_route import (
+    ALL_TURNS_REASONING_CONTEXT,
+    ENCRYPTED_REASONING_INCLUDE,
+    ReplayTarget,
+    drop_prompt_cache_key_from_body,
+    drop_reasoning_context_from_body,
+    drop_replayed_reasoning_from_body,
+    input_has_replayed_reasoning,
+    is_prompt_cache_key_rejection,
+    is_reasoning_context_rejection,
+    is_reasoning_replay_rejection,
+    replay_target_for,
+    supports_all_turns_reasoning_context,
+)
+
+__all__ = [
+    "convert_messages",
+    "convert_tools",
+    "convert_user_message",
+    "split_tool_call_id",
+    "iter_sse",
+    "consume_sse",
+    "consume_sse_with_reasoning",
+    "consume_sdk_stream",
+    "ResponsesStreamCapture",
+    "ReplayTarget",
+    "ALL_TURNS_REASONING_CONTEXT",
+    "ENCRYPTED_REASONING_INCLUDE",
+    "capture_reasoning_replay",
+    "drop_prompt_cache_key_from_body",
+    "drop_reasoning_context_from_body",
+    "drop_replayed_reasoning_from_body",
+    "input_has_replayed_reasoning",
+    "is_prompt_cache_key_rejection",
+    "is_reasoning_context_rejection",
+    "is_reasoning_replay_rejection",
+    "replay_target_for",
+    "supports_all_turns_reasoning_context",
+    "is_replayable_finish_reason",
+    "map_finish_reason",
+    "parse_response_output",
+    "is_compaction_compatibility_error",
+    "resolve_compact_threshold",
+    "FINISH_REASON_MAP",
+    "MISSING_TERMINAL_EVENT_MESSAGE",
+]

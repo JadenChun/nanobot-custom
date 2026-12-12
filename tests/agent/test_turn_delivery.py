@@ -1,0 +1,483 @@
+from pathlib import Path
+
+import pytest
+
+from kohaku.agent.turn_delivery import TurnDeliveryFactory
+from kohaku.bus.events import InboundMessage, OutboundMessage
+from kohaku.bus.outbound_events import ContextCompactionEvent
+from kohaku.bus.queue import MessageBus
+from kohaku.bus.runtime_events import TurnCompleted, UserInputCommitted
+from kohaku.events import RetryStatusEvent
+from kohaku.providers.base import LLMProvider, ProviderCallContext
+from kohaku.session.manager import SessionManager
+from kohaku.session.webui_turns import WebuiTurnRoutePolicy
+from kohaku.webui.metadata import (
+    WEBSOCKET_TURN_OWNER_METADATA_KEY,
+    WEBUI_TURN_METADATA_KEY,
+)
+
+
+@pytest.mark.asyncio
+async def test_retry_event_uses_scoped_channel_delivery() -> None:
+    bus = MessageBus()
+    msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-a",
+        content="hello",
+        metadata={WEBUI_TURN_METADATA_KEY: "turn-1"},
+    )
+    delivery = TurnDeliveryFactory(bus).create(msg, msg.session_key)
+
+    await delivery.events.emit(RetryStatusEvent(
+        state="waiting",
+        attempt=1,
+        max_attempts=4,
+        error_kind="connection",
+        next_retry_at=123.5,
+    ))
+
+    assert bus.outbound_size == 1
+    outbound = bus.outbound.get_nowait()
+    assert isinstance(outbound.event, RetryStatusEvent)
+    assert outbound.event.error_kind == "connection"
+    assert outbound.event.next_retry_at == 123.5
+    assert outbound.metadata[WEBUI_TURN_METADATA_KEY] == "turn-1"
+
+
+@pytest.mark.asyncio
+async def test_delivery_maps_model_error_to_failed_turn_completion() -> None:
+    bus = MessageBus()
+    seen: list[TurnCompleted] = []
+    bus.subscribe(seen.append, TurnCompleted)
+    msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-a",
+        content="hello",
+    )
+    delivery = TurnDeliveryFactory(bus).create(msg, msg.session_key)
+    delivery.record_stop_reason("error", failure_error_kind="billing")
+
+    await delivery.complete(
+        OutboundMessage(
+            channel="websocket",
+            chat_id="chat-a",
+            content="Sorry, I encountered an error calling the AI model.",
+        ),
+        publish_completion=True,
+    )
+
+    assert len(seen) == 1
+    assert seen[0].outcome == "failed"
+    assert seen[0].failure_kind == "model"
+    assert seen[0].failure_error_kind == "billing"
+    assert bus.outbound_size == 0
+
+
+async def test_cancelled_terminal_uses_lifecycle_route_without_synthetic_output(tmp_path: Path) -> None:
+    bus = MessageBus()
+    seen: list[TurnCompleted] = []
+    bus.subscribe(seen.append, TurnCompleted)
+    sessions = SessionManager(tmp_path / "sessions")
+    session = sessions.get_or_create("websocket:target")
+    session.metadata["webui"] = True
+    sessions.save(session)
+    factory = TurnDeliveryFactory(
+        bus,
+        route_policy=WebuiTurnRoutePolicy(sessions),
+    )
+    msg = InboundMessage(
+        channel="system",
+        sender_id="session",
+        chat_id="websocket:target",
+        content="Review this",
+        metadata={"webui": True, WEBUI_TURN_METADATA_KEY: "parent-turn"},
+        session_key_override="websocket:target",
+        input_role="user",
+    )
+    suppressed = factory.create(msg, msg.session_key, suppress_channel_output=True)
+
+    assert suppressed.suppress_channel_output
+    assert suppressed.route.publish_lifecycle
+    lifecycle_turn_id = suppressed.lifecycle_message.metadata[WEBUI_TURN_METADATA_KEY]
+    assert lifecycle_turn_id.startswith("session-input:")
+    await suppressed.publish_cancelled_terminal()
+
+    assert len(seen) == 1
+    assert seen[0].context.metadata[WEBUI_TURN_METADATA_KEY] == lifecycle_turn_id
+    assert seen[0].outcome == "cancelled"
+    assert seen[0].failure_kind is None and seen[0].failure_error_kind is None
+    assert bus.outbound.empty()
+
+    child = factory.create(InboundMessage(
+        channel="system",
+        sender_id="subagent",
+        chat_id="delegated:child",
+        content="child work",
+    ), "delegated:child", suppress_channel_output=True)
+    silent = factory.silent(InboundMessage(
+        channel="websocket",
+        sender_id="cron",
+        chat_id="target",
+        content="scheduled work",
+    ), "websocket:target")
+    await child.publish_cancelled_terminal()
+    await silent.publish_cancelled_terminal()
+
+    assert len(seen) == 1
+    assert bus.outbound.empty()
+
+
+async def test_input_committed_uses_the_routed_lifecycle_message() -> None:
+    bus = MessageBus()
+    seen: list[UserInputCommitted] = []
+    bus.subscribe(seen.append, UserInputCommitted)
+    msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-a",
+        content="input",
+        metadata={WEBUI_TURN_METADATA_KEY: "turn-a"},
+    )
+    delivery = TurnDeliveryFactory(bus).create(msg, msg.session_key)
+
+    await delivery.input_committed()
+
+    assert len(seen) == 1
+    assert seen[0].context.session_key == "websocket:chat-a"
+    assert seen[0].context.metadata == {WEBUI_TURN_METADATA_KEY: "turn-a"}
+
+
+@pytest.mark.asyncio
+async def test_delivery_keeps_model_error_message_for_ordinary_channels() -> None:
+    bus = MessageBus()
+    msg = InboundMessage(
+        channel="telegram",
+        sender_id="user",
+        chat_id="chat-a",
+        content="hello",
+    )
+    delivery = TurnDeliveryFactory(bus).create(msg, msg.session_key)
+    delivery.record_stop_reason("error")
+    response = OutboundMessage(
+        channel="telegram",
+        chat_id="chat-a",
+        content="Sorry, I encountered an error calling the AI model.",
+    )
+
+    await delivery.complete(response, publish_completion=True)
+
+    assert await bus.consume_outbound() is response
+
+
+@pytest.mark.parametrize("channel", ["telegram", "cli", "websocket"])
+async def test_background_retry_status_is_quiet(channel) -> None:
+    factory = TurnDeliveryFactory(MessageBus())
+    delivery = factory.create(InboundMessage(
+        channel="system", sender_id="job", chat_id=f"{channel}:chat", content="",
+    ), f"{channel}:chat")
+    assert not delivery.events.accepts(RetryStatusEvent)
+    await delivery.events.emit(RetryStatusEvent("waiting", 1, 4, "connection"))
+    assert factory.bus.outbound.empty()
+
+
+async def test_retry_completion_is_isolated_between_turns_in_one_session() -> None:
+    bus = MessageBus()
+    seen: list[TurnCompleted] = []
+    bus.subscribe(seen.append, TurnCompleted)
+    factory = TurnDeliveryFactory(bus)
+    deliveries = [factory.create(InboundMessage(
+        channel="websocket", sender_id="user", chat_id="chat", content="",
+        metadata={WEBUI_TURN_METADATA_KEY: turn},
+    ), "websocket:chat") for turn in ("first", "second")]
+    await deliveries[0].events.emit(RetryStatusEvent("exhausted", 4, 4, "connection"))
+    for delivery in reversed(deliveries):
+        delivery.record_stop_reason("error")
+        await delivery.complete(None, publish_completion=True)
+    assert [(event.context.metadata[WEBUI_TURN_METADATA_KEY], event.failure_attempts)
+            for event in seen] == [("second", None), ("first", 4)]
+
+
+async def test_next_model_request_clears_exhaustion_within_the_same_turn() -> None:
+    from unittest.mock import AsyncMock, patch
+
+    from kohaku.providers.base import LLMResponse
+
+    class Provider(LLMProvider):
+        async def chat(self, **kwargs):
+            return LLMResponse(content="payment required", finish_reason="error", error_status_code=402)
+
+        def get_default_model(self):
+            return "test"
+
+    bus = MessageBus()
+    completed: list[TurnCompleted] = []
+    bus.subscribe(completed.append, TurnCompleted)
+    msg = InboundMessage(channel="websocket", sender_id="user", chat_id="chat", content="")
+    delivery = TurnDeliveryFactory(bus).create(msg, msg.session_key)
+    await delivery.events.emit(RetryStatusEvent("exhausted", 4, 4, "connection"))
+    with patch("kohaku.providers.base.asyncio.sleep", new_callable=AsyncMock):
+        response = await Provider(provider_name="test").chat_with_retry(
+            [{"role": "user", "content": "continue"}],
+            provider_context=ProviderCallContext(events=delivery.events),
+        )
+    delivery.record_stop_reason("error", failure_error_kind=LLMProvider.public_error_kind(response))
+    await delivery.complete(None, publish_completion=True)
+    assert completed[0].failure_error_kind == "billing"
+    assert completed[0].failure_attempts is None
+
+
+def test_websocket_lifecycles_get_distinct_internal_owners(tmp_path: Path) -> None:
+    factory = TurnDeliveryFactory(
+        MessageBus(),
+        route_policy=WebuiTurnRoutePolicy(SessionManager(tmp_path / "sessions")),
+    )
+    first_msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-a",
+        content="first",
+        metadata={WEBSOCKET_TURN_OWNER_METADATA_KEY: "attacker-reused-owner"},
+    )
+    second_msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-a",
+        content="second",
+        metadata={WEBSOCKET_TURN_OWNER_METADATA_KEY: "attacker-reused-owner"},
+    )
+
+    first = factory.create(first_msg, first_msg.session_key)
+    second = factory.create(second_msg, second_msg.session_key)
+    first_owner = first.lifecycle_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    second_owner = second.lifecycle_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+
+    assert first_owner == first.delivery_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    assert first_owner != second_owner
+    assert first_owner != "attacker-reused-owner"
+    assert second_owner != "attacker-reused-owner"
+    assert WEBUI_TURN_METADATA_KEY not in first.lifecycle_message.metadata
+    assert first_msg.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY] == first_owner
+    assert second_msg.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY] == second_owner
+
+
+def test_websocket_lifecycle_reuses_registered_ingress_owner(tmp_path: Path) -> None:
+    from kohaku.session import webui_turns as wth
+
+    owner = wth.register_queued_websocket_turn_if_idle("chat-queued", "turn-queued")
+    assert owner is not None
+    msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="chat-queued",
+        content="queued",
+        metadata={
+            WEBSOCKET_TURN_OWNER_METADATA_KEY: owner,
+            WEBUI_TURN_METADATA_KEY: "turn-queued",
+        },
+    )
+    factory = TurnDeliveryFactory(
+        MessageBus(),
+        route_policy=WebuiTurnRoutePolicy(SessionManager(tmp_path / "sessions")),
+    )
+
+    try:
+        delivery = factory.create(msg, msg.session_key)
+
+        assert delivery.lifecycle_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY] == owner
+        assert msg.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY] == owner
+    finally:
+        wth.clear_websocket_turn_if_current("chat-queued", owner)
+
+
+def test_internal_user_input_uses_the_persisted_webui_route(tmp_path: Path) -> None:
+    from kohaku.session import webui_turns as wth
+
+    sessions = SessionManager(tmp_path / "sessions")
+    target = sessions.get_or_create("websocket:target")
+    target.metadata["webui"] = True
+    sessions.save(target)
+    factory = TurnDeliveryFactory(
+        MessageBus(),
+        route_policy=WebuiTurnRoutePolicy(sessions),
+    )
+    msg = InboundMessage(
+        channel="system",
+        sender_id="session",
+        chat_id="websocket:target",
+        content="Review this",
+        session_key_override="websocket:target",
+        input_role="user",
+    )
+
+    delivery = factory.create(msg, msg.session_key)
+
+    assert (delivery.route.channel, delivery.route.chat_id) == ("websocket", "target")
+    assert delivery.route.publish_lifecycle
+    assert delivery.route.metadata["_wants_stream"] is True
+    owner = delivery.route.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    wth.clear_websocket_turn_if_current("target", owner)
+
+
+@pytest.mark.asyncio
+async def test_same_chat_different_sessions_restore_previous_active_projection(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kohaku.session import webui_turns as wth
+
+    factory = TurnDeliveryFactory(
+        MessageBus(),
+        route_policy=WebuiTurnRoutePolicy(SessionManager(tmp_path / "sessions")),
+    )
+    first_msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="shared-chat",
+        content="first",
+        metadata={WEBUI_TURN_METADATA_KEY: "turn-first"},
+        session_key_override="websocket:session-first",
+    )
+    second_msg = InboundMessage(
+        channel="websocket",
+        sender_id="user",
+        chat_id="shared-chat",
+        content="second",
+        metadata={WEBUI_TURN_METADATA_KEY: "turn-second"},
+        session_key_override="websocket:session-second",
+    )
+    first = factory.create(first_msg, first_msg.session_key)
+    second = factory.create(second_msg, second_msg.session_key)
+    first_owner = first.lifecycle_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    second_owner = second.lifecycle_message.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    bus = MagicMock()
+    bus.publish_outbound = AsyncMock()
+
+    try:
+        await wth.publish_turn_run_status(
+            bus,
+            first.lifecycle_message,
+            "running",
+            started_at=100.0,
+        )
+        await wth.publish_turn_run_status(
+            bus,
+            second.lifecycle_message,
+            "running",
+            started_at=200.0,
+        )
+
+        assert wth.websocket_turn_wall_started_at("shared-chat") == 200.0
+        assert wth.websocket_turn_id("shared-chat") == "turn-second"
+        assert wth.clear_websocket_turn_if_current("shared-chat", second_owner) is True
+        assert wth.websocket_turn_wall_started_at("shared-chat") == 100.0
+        assert wth.websocket_turn_id("shared-chat") == "turn-first"
+        assert wth._WEBSOCKET_TURN_OWNERS["shared-chat"] == first_owner
+        assert wth.clear_websocket_turn_if_current("shared-chat", first_owner) is True
+        assert wth.websocket_turn_wall_started_at("shared-chat") is None
+    finally:
+        wth._WEBSOCKET_ACTIVE_TURNS.pop("shared-chat", None)
+        wth._WEBSOCKET_TURN_WALL_STARTED_AT.pop("shared-chat", None)
+        wth._WEBSOCKET_TURN_IDS.pop("shared-chat", None)
+        wth._WEBSOCKET_TURN_OWNERS.pop("shared-chat", None)
+
+
+def test_late_subagent_route_requires_webui_owned_session(tmp_path: Path) -> None:
+    sessions = SessionManager(tmp_path)
+    factory = TurnDeliveryFactory(
+        MessageBus(),
+        route_policy=WebuiTurnRoutePolicy(sessions),
+    )
+    session_key = "websocket:chat-a"
+    msg = InboundMessage(
+        channel="system",
+        sender_id="subagent",
+        chat_id=session_key,
+        content="Background research completed",
+        session_key_override=session_key,
+        metadata={
+            "injected_event": "subagent_result",
+            "subagent_task_id": "sub-1",
+        },
+    )
+
+    hidden_route = factory.create(msg, session_key).route
+
+    assert hidden_route.channel == "websocket"
+    assert hidden_route.chat_id == "chat-a"
+    assert hidden_route.metadata == {}
+    assert hidden_route.publish_lifecycle is False
+
+    session = sessions.get_or_create(session_key)
+    session.metadata["webui"] = True
+    first_visible_route = factory.create(msg, session_key).route
+    second_visible_route = factory.create(msg, session_key).route
+
+    assert first_visible_route.publish_lifecycle is True
+    assert set(first_visible_route.metadata) == {
+        "webui",
+        "_wants_stream",
+        WEBSOCKET_TURN_OWNER_METADATA_KEY,
+        WEBUI_TURN_METADATA_KEY,
+    }
+    assert first_visible_route.metadata["webui"] is True
+    assert first_visible_route.metadata["_wants_stream"] is True
+    first_turn_id = first_visible_route.metadata[WEBUI_TURN_METADATA_KEY]
+    second_turn_id = second_visible_route.metadata[WEBUI_TURN_METADATA_KEY]
+    assert first_turn_id.startswith("subagent:")
+    assert second_turn_id.startswith("subagent:")
+    assert first_turn_id != second_turn_id
+    assert (
+        first_visible_route.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+        != second_visible_route.metadata[WEBSOCKET_TURN_OWNER_METADATA_KEY]
+    )
+    assert msg.metadata == {
+        "injected_event": "subagent_result",
+        "subagent_task_id": "sub-1",
+    }
+
+
+@pytest.mark.parametrize("phase", ["started", "failed", "cancelled", "succeeded"])
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_context_slot_invalidates_before_outward_compaction_delivery(phase, cancelled) -> None:
+    import asyncio
+
+    from kohaku.events import EventSink
+    from kohaku.providers.base import ContextUsageSnapshot
+
+    factory = TurnDeliveryFactory(MessageBus())
+    delivery = factory.create(InboundMessage(channel="websocket", sender_id="u", chat_id="t", content="hello"), "t")
+    measured = ContextUsageSnapshot(5000, 12000)
+    factory.runtime_event_publisher.record_turn_context_usage("t", measured)
+    seen = []
+    factory.bus.subscribe(seen.append, TurnCompleted)
+    error = asyncio.CancelledError() if cancelled else RuntimeError("outward failed")
+
+    async def fail(_event):
+        raise error
+
+    delivery._routed_events = EventSink(fail)
+    with pytest.raises(type(error)) as caught:
+        await delivery._publish_event(ContextCompactionEvent("c", phase))
+    assert caught.value is error
+    await delivery.publish_cancelled_terminal()
+    assert seen[-1].context_usage == (ContextUsageSnapshot(None, None) if phase == "succeeded" else measured)
+
+
+async def test_silent_and_no_lifecycle_delivery_do_not_own_context_snapshot_slots() -> None:
+    from kohaku.agent.turn_delivery import TurnRoute
+
+    factory = TurnDeliveryFactory(MessageBus())
+    msg = InboundMessage(channel="cli", sender_id="u", chat_id="t", content="hello")
+    silent = factory.silent(msg, "t")
+    assert silent.context_usage_hook() is None
+    factory.route_policy = lambda *_args: TurnRoute("cli", "t", publish_lifecycle=False)
+    delivery = factory.create(msg, "t")
+    assert delivery.context_usage_hook() is None
+    seen = []
+    factory.bus.subscribe(seen.append, TurnCompleted)
+    await delivery._publish_event(ContextCompactionEvent("c", "succeeded"))
+    await factory.runtime_event_publisher.turn_completed(channel="cli", chat_id="t", session_key="t", metadata={})
+    assert seen[-1].context_usage is None

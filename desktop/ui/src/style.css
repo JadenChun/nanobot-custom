@@ -1,0 +1,224 @@
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --background: hsl(0 0% 100%);
+  --foreground: hsl(240 3% 12%);
+  --card: hsl(0 0% 100%);
+  --muted-foreground: hsl(0 0% 45.1%);
+  --border: hsl(40 8% 90.5%);
+  --primary-bg: hsl(240 4% 16%);
+  --primary-fg: hsl(0 0% 98%);
+  color: var(--foreground);
+  background: var(--background);
+  font-synthesis: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: hsl(0 0% 19%);
+    --foreground: hsl(240 4% 96%);
+    --card: hsl(0 0% 22%);
+    --muted-foreground: hsl(0 0% 65%);
+    --border: hsl(0 0% 28%);
+    --primary-bg: hsl(240 5% 98%);
+    --primary-fg: hsl(0 0% 9%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+body {
+  display: grid;
+  place-items: center;
+  min-width: 360px;
+  padding: 24px;
+  padding-top: calc(24px + env(titlebar-area-height, 0px));
+}
+
+.window-drag-area {
+  position: fixed;
+  top: 0;
+  left: env(titlebar-area-x, 0px);
+  width: env(titlebar-area-width, 100%);
+  height: env(titlebar-area-height, 0px);
+  -webkit-app-region: drag;
+}
+
+main {
+  width: min(480px, 100%);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.splash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
+}
+
+.app-icon {
+  display: block;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  object-fit: contain;
+  user-select: none;
+}
+
+.app-icon.small {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.spinner-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.spinner-row p {
+  margin: 0;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.6;
+  }
+}
+
+.fallback {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14);
+}
+
+.fallback-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+#state {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.detail,
+.hint {
+  margin: 5px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.advanced {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+label {
+  display: block;
+  margin: 12px 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+label span {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.field-row {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: inherit;
+  background: var(--background);
+  font: 12px ui-monospace, monospace;
+}
+
+button {
+  min-height: 34px;
+  padding: 7px 13px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--primary-fg);
+  background: var(--primary-bg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button:hover {
+  opacity: 0.9;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+button.secondary {
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  background: transparent;
+}

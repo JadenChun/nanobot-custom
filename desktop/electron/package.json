@@ -1,0 +1,31 @@
+{
+  "name": "kohaku-desktop",
+  "private": true,
+  "version": "0.4.0",
+  "description": "Electron shell for Kohaku Desktop",
+  "author": "Kohaku contributors",
+  "homepage": "https://github.com/JadenChun/nanobot-custom",
+  "license": "MIT",
+  "desktopName": "kohaku-desktop.desktop",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "build": "bun build.ts",
+    "dist:dir": "bun build.ts --pack dir",
+    "dist:mac": "bun build.ts --pack mac",
+    "dist:linux": "bun build.ts --pack linux",
+    "install:mac": "bash scripts/install-macos.sh",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "vitest run --config tests/smoke.config.mts",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "trustedDependencies": ["electron"]
+}

@@ -1,0 +1,140 @@
+import com.android.build.api.artifact.ScopedArtifact
+import com.android.build.api.variant.ScopedArtifacts
+
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+apply from: rootProject.file('verify-jni.gradle')
+
+def appNamespace = 'ai.kohaku.mobile'
+def probeClassName = "${appNamespace}.NativeProbe"
+
+def unsignedRelease = project.findProperty('kohakuUnsignedRelease') == 'true'
+def releaseKeystorePath = System.getenv("KOHAKU_MOBILE_KEYSTORE") ?: "${System.properties['user.home']}/.config/kohaku-mobile/release.keystore"
+def releaseKeyAlias = System.getenv("KOHAKU_MOBILE_KEY_ALIAS")
+def releaseStorePassword = System.getenv("KOHAKU_MOBILE_KEYSTORE_PASSWORD")
+def releaseKeyPassword = System.getenv("KOHAKU_MOBILE_KEY_PASSWORD") ?: releaseStorePassword
+def releasePasswordFile = System.getenv("KOHAKU_MOBILE_KEYSTORE_PASSWORD_FILE")
+if (!releaseStorePassword && releasePasswordFile) {
+    def passwordSource = new File(releasePasswordFile)
+    if (passwordSource.isFile()) {
+        releaseStorePassword = passwordSource.text.trim()
+        if (!releaseKeyPassword) releaseKeyPassword = releaseStorePassword
+    }
+}
+def releaseKeystore = new File(releaseKeystorePath)
+def hasReleaseSigning = !unsignedRelease && releaseKeystore.isFile() && releaseKeyAlias && releaseStorePassword
+
+android {
+    namespace = appNamespace
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildToolsVersion = "36.0.0"
+    ndkVersion = rootProject.ext.mobileNdkVersion
+    defaultConfig {
+        applicationId "ai.kohaku.mobile"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+        ndk {
+            abiFilters(*rootProject.ext.mobileAbis)
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DJNI_CLASS_NAME=${probeClassName.replace('.', '/')}"
+            }
+        }
+    }
+    // Exclude Go libraries from older builds in this checkout.
+    sourceSets.main.jniLibs.setSrcDirs([])
+    externalNativeBuild {
+        cmake {
+            path file('src/main/cpp/CMakeLists.txt')
+            version rootProject.ext.mobileCmakeVersion
+        }
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseKeystore
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-dev"
+        }
+        release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    kotlinOptions {
+        jvmTarget = '21'
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.browser:browser:1.8.0"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.2.20"
+    implementation project(':capacitor-android')
+    implementation project(':native-network')
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+registerJniContract(probeClassName, file('src/main/cpp/probe.c'),
+                    ScopedArtifacts.Scope.PROJECT, ScopedArtifact.CLASSES.INSTANCE)
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+tasks.register("verifyReleaseSigning") {
+    doLast {
+        if (!hasReleaseSigning && !unsignedRelease) {
+            throw new GradleException(
+                "Release signing is not configured. Set KOHAKU_MOBILE_KEYSTORE, " +
+                "KOHAKU_MOBILE_KEY_ALIAS and a password environment variable, or run " +
+                "mobile/scripts/build-release.sh."
+            )
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn("verifyReleaseSigning")
+}
