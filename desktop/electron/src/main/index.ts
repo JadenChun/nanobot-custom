@@ -34,7 +34,7 @@ import {
   WindowLifecycle,
 } from "./lifecycle";
 import { createMicrophone } from "./microphone";
-import { GatewayOrigin, installNavigationPolicy } from "./navigation";
+import { GatewayOrigin, installNavigationPolicy, isGatewayPage } from "./navigation";
 import { installPageLoadHooks } from "./page-load";
 import { defaultRoots, load } from "./preferences";
 import {
@@ -64,6 +64,27 @@ const overrides = testOverrides(app.isPackaged, process.env);
 // Set before anything reads it: the single-instance lock is scoped to this directory.
 app.setPath("userData", overrides.userData ?? userDataDirectory(app.getPath("appData")));
 
+const useWindowControlsOverlay = process.platform === "linux" || process.platform === "darwin";
+const TITLE_BAR_HEIGHT = 36;
+
+// Older backends still serve a chat header inside the page. Give them a drag area
+// above the page so the overlay cannot cover their controls.
+const LEGACY_TITLE_BAR_CSS = `
+  html:not(:has(#desktop-title-bar)) body {
+    box-sizing: border-box;
+    padding-top: env(titlebar-area-height, 0px);
+  }
+  html:not(:has(#desktop-title-bar)) body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: env(titlebar-area-x, 0px);
+    width: env(titlebar-area-width, 100%);
+    height: env(titlebar-area-height, 0px);
+    -webkit-app-region: drag;
+  }
+`;
+
 function createWindow(windowSession: Session, statePath: string): BrowserWindow {
   const { maximized, ...bounds } = placeWindow(
     readWindowState(statePath),
@@ -76,6 +97,13 @@ function createWindow(windowSession: Session, statePath: string): BrowserWindow 
     ...bounds,
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
+    ...(useWindowControlsOverlay && {
+      titleBarStyle: "hidden",
+      titleBarOverlay: {
+        height: TITLE_BAR_HEIGHT,
+        ...(process.platform === "linux" && { color: "#00000000", symbolColor: "#858585" }),
+      },
+    }),
     webPreferences: {
       session: windowSession,
       preload: join(appRoot, "dist", "preload", "setup.js"),
@@ -229,6 +257,15 @@ async function start(): Promise<void> {
     env: process.env,
     requestMicrophone: () => microphone.requestOnFirstChat(),
   });
+  if (useWindowControlsOverlay) {
+    const contents = window.webContents;
+    contents.on("dom-ready", () => {
+      const url = URL.parse(contents.getURL());
+      if (url && isGatewayPage(url, gateway.current)) {
+        void contents.insertCSS(LEGACY_TITLE_BAR_CSS).catch(() => {});
+      }
+    });
+  }
 
   installHideOnClose(window, {
     isQuitting: () => quitFlow.confirmed,

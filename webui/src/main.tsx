@@ -47,6 +47,9 @@ if (injectedMobileTransport) {
 
 initializeLoopbackRuntimeHost();
 if (isMobileRuntimeActive()) document.documentElement.classList.add("mobile-runtime");
+if (window.kohakuDesktop?.windowControlsOverlay) {
+  document.documentElement.classList.add("desktop-window-controls");
+}
 
 if (isMobileRuntimeActive()) {
   const recover = () => {

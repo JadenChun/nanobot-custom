@@ -230,6 +230,28 @@
     -webkit-app-region: no-drag;
   }
 
+  #desktop-title-bar {
+    display: none;
+  }
+
+  .desktop-window-controls {
+    --desktop-title-bar-height: env(titlebar-area-height, 36px);
+  }
+
+  .desktop-window-controls #desktop-title-bar {
+    display: block;
+    height: var(--desktop-title-bar-height);
+    padding-left: env(titlebar-area-x, 0px);
+    padding-right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%));
+    background-color: hsl(var(--sidebar));
+    user-select: none;
+    -webkit-app-region: drag;
+  }
+
+  .desktop-window-controls #root {
+    height: calc(100% - var(--desktop-title-bar-height));
+  }
+
   html.native-host,
   html.native-host body,
   html.native-host #root {

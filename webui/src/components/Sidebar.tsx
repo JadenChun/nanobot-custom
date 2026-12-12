@@ -60,8 +60,9 @@ interface SidebarProps {
   onOpenSearch: () => void;
   activeUtility?: "apps" | "skills" | "automations" | null;
   onToggleArchived: () => void;
-  onCollapse: () => void;
+  onCollapse?: () => void;
   onExpand?: () => void;
+  hideBrand?: boolean;
   containActionMenus?: boolean;
   collapsed?: boolean;
   pinnedKeys?: string[];
@@ -101,6 +102,8 @@ export function Sidebar(props: SidebarProps) {
   const [menuPortalContainer, setMenuPortalContainer] =
     useState<HTMLElement | null>(null);
   const collapsed = Boolean(props.collapsed);
+  const canExpand = collapsed && Boolean(props.onExpand);
+  const showCollapse = !collapsed && Boolean(props.onCollapse);
   const toggleLabel = t("thread.header.toggleSidebar");
   const newChatShortcut = newChatShortcutLabel();
   const activeActionRef = useRef<HTMLButtonElement>(null);
@@ -119,48 +122,53 @@ export function Sidebar(props: SidebarProps) {
         props.hostChromeInset ? "bg-transparent" : "bg-sidebar",
       )}
     >
-      <div
-        data-testid="sidebar-brand-row"
-        className={cn(
-          "flex items-start px-3 pb-2.5 pt-3",
-          collapsed ? "w-14 justify-start" : "justify-between",
-        )}
-      >
-        <button
-          data-testid="sidebar-brand-mark"
-          type="button"
-          aria-label={collapsed ? toggleLabel : undefined}
-          aria-hidden={collapsed ? undefined : true}
-          title={collapsed ? toggleLabel : undefined}
-          onClick={collapsed ? props.onExpand : undefined}
-          tabIndex={collapsed ? 0 : -1}
+      {(!props.hideBrand || showCollapse) && (
+        <div
+          data-testid="sidebar-brand-row"
           className={cn(
-            "host-no-drag flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl transition-colors",
-            props.hostChromeInset && "mt-5",
-            collapsed
-              ? "-ml-0.5 hover:bg-sidebar-accent/75"
-              : "pointer-events-none -ml-0.5",
+            "flex items-start px-3 pb-2.5 pt-3",
+            collapsed ? "w-14 justify-start" : "justify-between",
+            props.hideBrand && "justify-end",
           )}
         >
-          <img
-            src="/brand/kohaku_icon_192.png"
-            alt=""
-            className="h-8 w-8 select-none object-contain"
-            draggable={false}
-          />
-        </button>
-        {!collapsed && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t("sidebar.collapse")}
-            onClick={props.onCollapse}
-            className="host-no-drag mt-1 h-7 w-7 rounded-lg text-muted-foreground/85 hover:bg-sidebar-accent/75 hover:text-sidebar-foreground"
-          >
-            <Menu className="h-3.5 w-3.5" />
-          </Button>
-        )}
-      </div>
+          {!props.hideBrand && (
+            <button
+              data-testid="sidebar-brand-mark"
+              type="button"
+              aria-label={canExpand ? toggleLabel : undefined}
+              aria-hidden={canExpand ? undefined : true}
+              title={canExpand ? toggleLabel : undefined}
+              onClick={canExpand ? props.onExpand : undefined}
+              tabIndex={canExpand ? 0 : -1}
+              className={cn(
+                "host-no-drag flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl transition-colors",
+                props.hostChromeInset && "mt-5",
+                canExpand
+                  ? "-ml-0.5 hover:bg-sidebar-accent/75"
+                  : "pointer-events-none -ml-0.5",
+              )}
+            >
+              <img
+                src="/brand/kohaku_icon_192.png"
+                alt=""
+                className="h-8 w-8 select-none object-contain"
+                draggable={false}
+              />
+            </button>
+          )}
+          {showCollapse && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("sidebar.collapse")}
+              onClick={props.onCollapse}
+              className="host-no-drag mt-1 h-7 w-7 rounded-lg text-muted-foreground/85 hover:bg-sidebar-accent/75 hover:text-sidebar-foreground"
+            >
+              <Menu className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      )}
 
       <SidebarSelectionHighlight
         targetRef={activeActionRef}
@@ -168,6 +176,7 @@ export function Sidebar(props: SidebarProps) {
         scope="actions"
         className={cn(
           "relative space-y-1.5 px-2 pb-2",
+          props.hideBrand && !showCollapse && "pt-2",
           collapsed && "flex w-14 flex-col items-center px-0",
         )}
       >

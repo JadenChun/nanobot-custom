@@ -5,6 +5,10 @@ import { preloadBridge } from "./bridge-origin";
 if (preloadBridge(location.origin) === "desktop") {
   contextBridge.exposeInMainWorld(
     "kohakuDesktop",
-    Object.freeze({ shell: "electron", platform: process.platform }),
+    Object.freeze({
+      shell: "electron",
+      platform: process.platform,
+      windowControlsOverlay: process.platform === "linux" || process.platform === "darwin",
+    }),
   );
 }

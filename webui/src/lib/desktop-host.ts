@@ -2,7 +2,7 @@
 declare global {
   interface Window {
     /** Exposed by the Electron chat preload. */
-    kohakuDesktop?: { shell: "electron"; platform: string };
+    kohakuDesktop?: { shell: "electron"; platform: string; windowControlsOverlay?: boolean };
   }
 }
 

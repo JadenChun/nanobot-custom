@@ -9,8 +9,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { clearComposerDraftsForSession } from "@/lib/composer-drafts";
-import { Eye, EyeOff, Moon, ShieldCheck, Sun, X } from "lucide-react";
+import { Eye, EyeOff, Moon, PanelLeft, ShieldCheck, Sun, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { channelUiPresentation } from "@/channel-plugins/registry";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -22,6 +23,7 @@ import { floatingSurfaceElevationClassName } from "@/components/ui/floating-surf
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { MobileConnectionNotice } from "@/components/MobileConnectionNotice";
 import { useMobileBack } from "@/hooks/useMobileBack";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 
 import { useSessions } from "@/hooks/useSessions";
@@ -1096,6 +1098,7 @@ function Shell({
   const [hostSidebarWidth, setHostSidebarWidth] = useState<number>(readSidebarWidth);
   const [hostSidebarResizing, setHostSidebarResizing] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const sidebarDocked = useMediaQuery(SIDEBAR_DOCK_MEDIA_QUERY);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   const topicSessions = sessions;
   const [pendingDelete, setPendingDelete] = useState<{
@@ -1154,7 +1157,11 @@ function Shell({
   const temporarySessionsRef = useRef<Record<string, ChatSummary>>({});
   const effectiveRuntimeSurface =
     settingsSnapshot?.surface ?? settingsSnapshot?.runtime_surface ?? runtimeSurface;
-  const showHostChrome = !isMobileRuntimeActive() && isNativeRuntime(effectiveRuntimeSurface);
+  const desktopTitleBar = document.querySelector<HTMLElement>(
+    ".desktop-window-controls #desktop-title-bar",
+  );
+  const showHostChrome = !desktopTitleBar
+    && !isMobileRuntimeActive() && isNativeRuntime(effectiveRuntimeSurface);
   const showMainSidebar = view !== "settings";
   const activeTemporarySession = activeKey ? temporarySessions[activeKey] ?? null : null;
   const temporaryChatId = activeTemporarySession?.chatId ?? null;
@@ -1552,15 +1559,12 @@ function Shell({
   }, [activeKey, mobileSidebarOpen, navigate, pendingDelete, pendingProjectRename, pendingRename, sessionSearchOpen, view]));
 
   const toggleSidebar = useCallback(() => {
-    const isNativeHost =
-      typeof window !== "undefined" &&
-      window.matchMedia(SIDEBAR_DOCK_MEDIA_QUERY).matches;
-    if (isNativeHost) {
+    if (sidebarDocked) {
       setHostSidebarOpen((v) => !v);
     } else {
       setMobileSidebarOpen((v) => !v);
     }
-  }, []);
+  }, [sidebarDocked]);
 
   const applyWorkspaceScope = useCallback(
     (scope: WorkspaceScopePayload) => {
@@ -2412,6 +2416,7 @@ function Shell({
   const sidebarArchivedKeys = sidebarState.archived_keys;
 
   const sidebarProps = {
+    hideBrand: Boolean(desktopTitleBar),
     sessions: sidebarTopicSessions,
     temporarySessions: temporarySessionList,
     activeKey: view === "chat" ? activeKey : null,
@@ -2463,6 +2468,31 @@ function Shell({
 
   return (
     <ThemeProvider theme={theme}>
+      {desktopTitleBar ? createPortal(
+        <div className="flex h-full items-center gap-1 pl-2">
+          <img
+            src="/brand/kohaku_notification_badge.png"
+            alt={t("app.brand")}
+            className="size-6 shrink-0 object-contain opacity-80 invert dark:invert-0"
+            draggable={false}
+          />
+          {showMainSidebar && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={t("thread.header.toggleSidebar")}
+              aria-expanded={sidebarDocked ? hostSidebarOpen : mobileSidebarOpen}
+              title={t("thread.header.toggleSidebar")}
+              onClick={toggleSidebar}
+              className="host-no-drag size-8 rounded-md text-sidebar-foreground/60 hover:bg-sidebar-foreground/10 hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-offset-0 aria-expanded:text-sidebar-foreground/80"
+            >
+              <PanelLeft className="size-[17px]" strokeWidth={1.5} aria-hidden />
+            </Button>
+          )}
+        </div>,
+        desktopTitleBar,
+      ) : null}
       <div
         className={cn(
           "relative h-full w-full overflow-hidden",
@@ -2498,6 +2528,7 @@ function Shell({
         <div
           className={cn(
             "relative flex h-full w-full overflow-hidden",
+            desktopTitleBar && "bg-sidebar",
           )}
         >
           {/* Host sidebar: in normal flow, so the thread area width stays honest. */}
@@ -2525,8 +2556,8 @@ function Shell({
                   {...sidebarProps}
                   collapsed={!hostSidebarOpen}
                   hostChromeInset={showHostChrome}
-                  onCollapse={closeHostSidebar}
-                  onExpand={openHostSidebar}
+                  onCollapse={desktopTitleBar ? undefined : closeHostSidebar}
+                  onExpand={desktopTitleBar ? undefined : openHostSidebar}
                 />
                 {hostSidebarOpen ? (
                   <SidebarResizeHandle
@@ -2587,6 +2618,8 @@ function Shell({
         <main
           className={cn(
             "relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-background",
+            desktopTitleBar && showMainSidebar
+              && "border-t border-sidebar-border/70 min-[900px]:rounded-tl-control min-[900px]:border-l",
           )}
         >
             <div
@@ -2622,6 +2655,7 @@ function Shell({
                 theme={theme}
                 onToggleTheme={toggle}
                 hideSidebarToggleForHostChrome
+                hideSidebarToggle={Boolean(desktopTitleBar)}
                 hideHeader={false}
                 composerInputAriaLabel={activeSession
                   ? t("thread.composer.inputAriaFor", { title: headerTitle })
