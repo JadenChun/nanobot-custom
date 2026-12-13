@@ -344,6 +344,7 @@ if TYPE_CHECKING:
     from kohaku.session.artifact_reader import ArtifactReader
     from kohaku.session.manager import JsonlSessionStore
     from kohaku.session.next_turn_preferences import NextTurnPreferences
+    from kohaku.session.routed_queue import OneActionModelBinding
     from kohaku.session.source_store import SourceSnapshot
     from kohaku.session.workspace_focus import WorkspaceFocusOwner
     from kohaku.triggers.local_store import LocalTriggerStore
@@ -359,6 +360,8 @@ class TurnContext:
     runtime: LLMRuntime | None
     kind: TurnKind
     delivery: TurnDelivery
+    one_action_model_binding: OneActionModelBinding | None = field(default=None, kw_only=True)
+    routed_turn: bool = field(default=False, kw_only=True)
     original_user_text: str | None = None
     session: Session | None = None
 
@@ -1566,6 +1569,25 @@ class AgentLoop:
             session.metadata.pop(key, None)
         self.sessions.consume_next_turn_preferences(session.key, consumed)
         return True
+
+    def _admit_turn_preferences(self, ctx: TurnContext) -> None:
+        """Trusted admission only. The release gate verifies locality and config fingerprint."""
+        binding = ctx.one_action_model_binding
+        if binding is None:
+            if ctx.routed_turn:
+                ctx.runtime = self.runtime_for_session(ctx.require_session(), recover_removed=False)
+            else:
+                self.admit_next_turn_workspace_scope(ctx)
+            return
+        runtime = self.runtime_resolver.resolve_preset(binding.preset, exact=True)
+        if runtime.model != binding.model or runtime.provider.provider_name != binding.provider:
+            raise ValueError("Routed model binding changed")
+        effort = binding.reasoning_effort
+        if effort is not None:
+            if effort not in reasoning_effort_values_for(binding.provider, binding.model):
+                raise ValueError("Routed reasoning effort unavailable")
+            runtime = replace(runtime, generation=replace(runtime.generation, reasoning_effort=effort))
+        ctx.runtime = runtime
 
     def admit_next_turn_workspace_scope(self, ctx: TurnContext) -> None:
         """Apply and validate a persisted next-turn workspace scope at new-turn admission."""
@@ -7082,6 +7104,8 @@ class AgentLoop:
                 await activity_admission.close()
 
     async def execute_turn(self, request: TurnRequest, *, _tools: ToolRegistry | None = None,
+                           one_action_model_binding: OneActionModelBinding | None = None,
+                           routed_turn: bool = False,
                            _options: _TurnExecutionOptions | None = None) -> TurnResult:
         """Admit one serialized canonical turn into the upstream stage pipeline."""
         if not isinstance(cast(object, request), TurnRequest):
@@ -7656,6 +7680,8 @@ class AgentLoop:
                                         root_turn_begun = True
                                     stage = await self._process_turn(msg, session_key=key, run_context=context,
                                         session=admitted_session,
+                                        one_action_model_binding=one_action_model_binding,
+                                        routed_turn=routed_turn,
                                         delivery=io.delivery, pending_queue=io.pending_queue,
                                         tools=effective_tools, hooks=list(request.hooks),
                                         on_progress=request.callbacks.on_progress, on_stream=request.callbacks.on_stream,
@@ -7984,6 +8010,8 @@ class AgentLoop:
         run_context: RunTurnContext | None = None,
         session: Session | None = None,
         live_events: EventSink | None = None,
+        one_action_model_binding: OneActionModelBinding | None = None,
+        routed_turn: bool = False,
     ) -> TurnContext:
         """Process a single inbound message and return the response."""
         kind = TurnKind.USER if msg.is_user_input else TurnKind.SYSTEM
@@ -8010,6 +8038,8 @@ class AgentLoop:
             session=session,
             session_key=key,
             turn_id=f"{key}:{time.time_ns()}",
+            one_action_model_binding=one_action_model_binding,
+            routed_turn=routed_turn,
             runtime=runtime,
             kind=kind,
             delivery=delivery,
@@ -8586,7 +8616,7 @@ class AgentLoop:
         assert ctx.run_context is not None and ctx.run_context.source_writer is not None
         writer = ctx.run_context.source_writer
         session = ctx.require_session()
-        self.admit_next_turn_workspace_scope(ctx)
+        self._admit_turn_preferences(ctx)
         if ctx.runtime is None:
             if self.admit_next_turn_model(session):
                 for key in (
@@ -8644,7 +8674,7 @@ class AgentLoop:
             await self._build_source_turn(ctx)
             return
         session = ctx.require_session()
-        self.admit_next_turn_workspace_scope(ctx)
+        self._admit_turn_preferences(ctx)
         runtime = ctx.runtime
         if runtime is None:
             self.admit_next_turn_model(session)
