@@ -79,6 +79,7 @@ from kohaku.session.source_store import (
 _upgrade_events = select_legacy_source_event_upgrader()
 
 if TYPE_CHECKING:
+    from kohaku.session.allocation import SandboxChat
     from kohaku.session.execution_owner import ExecutionOwner as _ExecutionOwner
     from kohaku.session.source_store import SourceSnapshot
 
@@ -2896,9 +2897,14 @@ class SessionModeResolver:
         return self._registry()
 
     @_locked_operation(migration=True, execution=True)
-    def ensure_canonical(self, key: str, *, fault_after: str | None = None) -> ResolvedSessionMode:
+    def ensure_canonical(
+        self, key: str, *, fault_after: str | None = None,
+        initial_chat: tuple["SandboxChat", str] | None = None,
+    ) -> ResolvedSessionMode:
         self._require_open()
         current = self.resolve(key)
+        if initial_chat and (current.state != "absent" or key != initial_chat[0].key):
+            raise _fail()
         if current.state == "active":
             return current
         registry = self._ensure_registry_for_first_write()
@@ -2914,6 +2920,9 @@ class SessionModeResolver:
         operation_id = secrets.token_hex(16)
         registry_id = cast(str, registry["registry_id"])
         session = Session(key)
+        if initial_chat:
+            chat, session.incarnation = initial_chat
+            session.metadata.update(chat.metadata())
         self.backend.assign_initial_webui_handle(session)
         output, revision = self._render_canonical(session)
         staging_name = f"staging/{operation_id}/canonical-source.jsonl"

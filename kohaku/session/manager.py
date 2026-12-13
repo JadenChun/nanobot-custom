@@ -91,6 +91,7 @@ from kohaku.workspace_access_recovery import (
 )
 
 if TYPE_CHECKING:
+    from kohaku.session.allocation import SandboxChat
     from kohaku.session.artifact_operator import CopiedArtifactReadOperations
     from kohaku.session.execution_owner import ExecutionOwner
     from kohaku.session.mode_storage import ManagedNamespaceAccess, PrivateFileVersion
@@ -4108,6 +4109,24 @@ class SessionManager:
             "incarnation": snapshot.state.incarnation,
             "generation": snapshot.state.generation,
         }
+
+    def create_sandbox_chat(self, chat: "SandboxChat", incarnation: str) -> None:
+        """Install initial settings in the first durable source, without a turn."""
+        if self._store is not self._jsonl_store:
+            raise RuntimeError("allocation requires canonical storage")
+        if self._mode_resolver is not None:
+            self._mode_resolver.ensure_canonical(chat.key, initial_chat=(chat, incarnation))
+            return
+        with self.locked_session_files():
+            if self.read_raw_session_metadata(chat.key) is not None:
+                raise SessionWriteConflict()
+            session = Session(chat.key, metadata=chat.metadata(), incarnation=incarnation)
+            self._jsonl_store.save(session, fsync=True)
+            self._jsonl_store.source.upgrade_source_session(
+                chat.key, expected_revision=session.revision,
+                expected_generation=session.generation, expected_incarnation=incarnation,
+            )
+            self.invalidate(chat.key)
 
     def create_external_chat(self, key: str, workspace_metadata: dict[str, str]) -> None:
         """Create the durable source before acknowledging an external chat."""
