@@ -29,6 +29,7 @@ import type {
 } from "./types";
 import { createHostWebSocket } from "./runtime";
 import { normalizeGoalState } from "./goal-plan";
+import { mergeRunStateSnapshot, parseRunState } from "./run-state";
 import {
   inputAttemptFingerprint,
   matchingAttemptProof,
@@ -599,31 +600,37 @@ export class KohakuClient {
     state: RunState | null | undefined,
     source: "history" | "live" = "history",
   ): void {
-    if (source === "live" && state !== undefined) {
-      if (state === null) {
+    const normalized = state === undefined ? undefined : parseRunState(state);
+    if (source === "live" && normalized !== undefined) {
+      if (normalized === null) {
         this.latestLiveRunStateByChatId.set(chatId, null);
       } else if (
-        !state.turn_id
-        || !this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(state.turn_id)
+        !normalized.turn_id
+        || !this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(normalized.turn_id)
       ) {
         const previousLive = this.latestLiveRunStateByChatId.get(chatId);
         const olderThanLive = previousLive != null
           && previousLive.started_at !== null
-          && state.started_at !== null
-          && state.started_at < previousLive.started_at;
-        if (!olderThanLive) this.latestLiveRunStateByChatId.set(chatId, state);
+          && normalized.started_at !== null
+          && normalized.started_at < previousLive.started_at;
+        if (!olderThanLive) {
+          this.latestLiveRunStateByChatId.set(
+            chatId,
+            mergeRunStateSnapshot(previousLive, normalized) ?? normalized,
+          );
+        }
       }
     }
-    if (!state?.turn_id) return;
-    const turnId = state.turn_id;
+    if (!normalized?.turn_id) return;
+    const turnId = normalized.turn_id;
     if (this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(turnId)) return;
     const previous = this.runStartedAtByChatId.get(chatId);
-    if (previous !== undefined && state.started_at !== null && state.started_at < previous) return;
+    if (previous !== undefined && normalized.started_at !== null && normalized.started_at < previous) return;
     if (this.getRunTurnId(chatId) !== turnId) this.advanceRunGeneration(chatId, turnId);
-    if (state.started_at === null) return;
-    this.runStartedAtByTurnKey.set(this.runSendKey(chatId, turnId), state.started_at);
-    this.runStartedAtByChatId.set(chatId, state.started_at);
-    if (previous !== state.started_at) this.emitRunStatus(chatId, state.started_at);
+    if (normalized.started_at === null) return;
+    this.runStartedAtByTurnKey.set(this.runSendKey(chatId, turnId), normalized.started_at);
+    this.runStartedAtByChatId.set(chatId, normalized.started_at);
+    if (previous !== normalized.started_at) this.emitRunStatus(chatId, normalized.started_at);
   }
 
   /** Clear the optimistic run state immediately after the user stops a turn. */

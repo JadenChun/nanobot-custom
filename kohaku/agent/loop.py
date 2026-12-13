@@ -66,6 +66,7 @@ from kohaku.agent.run_control import (
     SessionRunController,
     TaskRunControlAdapter,
 )
+from kohaku.agent.run_direction import RunDirectionOrigin
 from kohaku.agent.run_store import RunStore
 from kohaku.agent.runner import (
     _MAX_INJECTIONS_PER_TURN,
@@ -156,6 +157,7 @@ from kohaku.bus.outbound_events import (
     WebUIAdmissionRejectedEvent,
 )
 from kohaku.bus.queue import MessageBus
+from kohaku.bus.runtime_events import PlanStateChanged
 from kohaku.command import CommandContext, CommandRouter, register_builtin_commands
 from kohaku.command.builtin import USER_SHELL_COMMAND
 from kohaku.command.router import normalize_command_text
@@ -223,7 +225,9 @@ from kohaku.session.goal_state import (
     active_goal_runtime_lines,
     active_plan_runtime_lines,
     explicit_goal_requested,
+    plan_state_items,
     runner_wall_llm_timeout_s,
+    sustained_goal_active,
     sustained_goal_turn,
 )
 from kohaku.session.harness_binding import external_binding
@@ -974,7 +978,11 @@ class AgentLoop:
         # SessionManager owns every durable deletion entrypoint, including the
         # WebUI and fork rollback paths.  Observe that boundary once instead of
         # duplicating cleanup in each consumer.
-        self.sessions.set_delete_observer(self._file_state_store.discard)
+        self.sessions.set_delete_observer(self._on_session_deleted)
+        self._plan_state_unsubscribe = self.bus.subscribe(
+            self._handle_plan_state_changed,
+            PlanStateChanged,
+        )
         self.tools = tool_registry if tool_registry is not None else ToolRegistry()
         self._exec_session_manager = exec_session_manager or ExecSessionManager(
             background_timeout=_tc.exec.background_timeout,
@@ -2514,14 +2522,12 @@ class AgentLoop:
 
     def run_state_for_key(self, key: str) -> RunStateSnapshot | None:
         """Return the same-process lifecycle state for one admitted root run."""
-        handle = self.run_control.active_run(key)
-        return self.run_control.snapshot(key) if handle is not None and handle.steer_mailbox is not None else None
+        return self.run_control.snapshot(key)
 
     async def _publish_run_state_for_key(self, key: str) -> None:
         """Publish the current run identity or an idle state to the WebUI bus."""
         chat_id = webui_chat_id(key)
-        handle = self.run_control.active_run(key)
-        if chat_id is None or (handle is not None and handle.steer_mailbox is None):
+        if chat_id is None:
             return
         try:
             await self.bus.publish_event(
@@ -2531,6 +2537,27 @@ class AgentLoop:
             )
         except Exception:
             logger.debug("Run lifecycle event could not be queued for {}", key)
+
+    async def _handle_plan_state_changed(self, event: PlanStateChanged) -> None:
+        session_key = event.context.session_key
+        if (
+            not session_key
+            or not event.store_identity
+            or not event.incarnation
+            or event.generation is None
+            or not event.run_id
+        ):
+            return
+        origin = RunDirectionOrigin(
+            store_identity=event.store_identity,
+            session_key=session_key,
+            incarnation=event.incarnation,
+            generation=event.generation,
+            turn_id=event.turn_id,
+            run_id=event.run_id,
+        )
+        if self.run_control.observe_plan(session_key, origin, event.items) is not None:
+            await self._publish_run_state_for_key(session_key)
 
     async def _update_run_approval_state(self, key: str, run_id: str, waiting: bool) -> None:
         state = "waiting_approval" if waiting else "running"
@@ -3990,10 +4017,15 @@ class AgentLoop:
             self.context.refresh_prompt_snapshot(key)
             self._discarding_sessions.discard(key)
 
+    def _on_session_deleted(self, key: str) -> None:
+        self._file_state_store.discard(key)
+        self.run_control.retire_session(key)
+
     def discard_session_file_state(self, key: str) -> None:
         """Forget ephemeral file-read and settled-process state for a reset or removed session."""
         self._file_state_store.discard(key)
         self._exec_session_manager.clear_settled_history(key)
+        self.run_control.retire_session(key)
 
     def _effective_session_key(self, msg: InboundMessage) -> str:
         """Return the session key used for task routing and mid-turn injections."""
@@ -4923,6 +4955,29 @@ class AgentLoop:
         try:
             for scope in turn_scopes or ():
                 turn_scope_stack.enter_context(scope)
+            active_handle = (
+                self.run_control.active_run(active_session_key)
+                if active_session_key is not None
+                else None
+            )
+            bound_origin = (
+                active_handle.origin
+                if (
+                    active_handle is not None
+                    and active_handle.run_id == run_context.run_id
+                    and active_handle.origin is not None
+                )
+                else None
+            )
+            on_public_note: Callable[[str], Awaitable[None]] | None = None
+            if active_session_key is not None and bound_origin is not None:
+                bound_key = active_session_key
+
+                async def _observe_public_note(note: str) -> None:
+                    if self.run_control.observe_note(bound_key, bound_origin, note) is not None:
+                        await self._publish_run_state_for_key(bound_key)
+
+                on_public_note = _observe_public_note
             hook = build_agent_turn_hook(AgentTurnHookSpec(
                 context_usage_hook=context_usage_hook,
                 events=events,
@@ -4941,6 +4996,7 @@ class AgentLoop:
                 turn_hooks=list(hooks or []),
                 ephemeral=ephemeral,
                 run_extra_hooks_for_ephemeral=run_extra_hooks_for_ephemeral,
+                on_public_note=on_public_note,
             ))
             binding = external_binding(session.metadata) if session is not None else None
             if (child := run_context.external_child) is not None:
@@ -6342,6 +6398,10 @@ class AgentLoop:
             except BaseException as exc:
                 errors.append(exc)
         self._closed = True
+        unsubscribe_plan = getattr(self, "_plan_state_unsubscribe", None)
+        if callable(unsubscribe_plan):
+            unsubscribe_plan()
+            self._plan_state_unsubscribe = None
         draining.clear()
         if len(errors) == 1:
             raise errors[0]
@@ -7129,43 +7189,76 @@ class AgentLoop:
                     if isinstance(scope_value, dict)
                     else None
                 )
-                task = cast(asyncio.Task[object] | None, root_task)
-                steerable = (
-                    options.admission_scope is not None and turn_id is not None
-                    and source_incarnation is not None and not model_control
-                    and command.split(maxsplit=1)[:1] != ["/compact"]
-                )
-                admit_steer = partial(self._admit_run_steer, key, run_id) if steerable else None
-                adapter = (
-                    ExternalTaskRunControlAdapter(self.external_harness, key, admit_steer=admit_steer)
-                    if harness is not None
-                    else TaskRunControlAdapter(task, admit_steer=admit_steer)
-                ) if task is not None else None
-                active_run_handle = ActiveRunHandle(
-                    run_id=run_id,
-                    turn_id=turn_id,
-                    source_incarnation=source_incarnation,
-                    state="running",
-                    cancel_requested=False,
-                    active_task=task,
-                    workspace_scope=workspace_scope,
-                    started_at=time.time(),
-                    harness_kind="claude_sdk" if harness is not None else "native",
-                    adapter=adapter,
-                    steer_mailbox=asyncio.Queue(maxsize=20) if steerable else None,
-                    can_steer=steerable,
-                )
-                mailbox = active_run_handle.steer_mailbox
-                activity = self._source_activity_admissions.get(key)
-                if mailbox is not None and activity is not None and root_task is not None and source_state is not None:
-                    if not activity.bind_root_queue(
-                        mailbox, root_task=root_task, run_id=run_id, source_state=source_state,
-                    ):
-                        raise RuntimeError("Run mailbox could not bind to its source owner")
-                    self._pending_queues[key] = mailbox
-                self.run_control.register(key, active_run_handle)
-                context.explicit_stop_requested = lambda handle=active_run_handle: handle.cancel_requested
-                await self._publish_run_state_for_key(key)
+                if not model_control:
+                    task = cast(asyncio.Task[object] | None, root_task)
+                    steerable = (
+                        options.admission_scope is not None and turn_id is not None
+                        and source_incarnation is not None
+                        and command.split(maxsplit=1)[:1] != ["/compact"]
+                    )
+                    admit_steer = partial(self._admit_run_steer, key, run_id) if steerable else None
+                    adapter = (
+                        ExternalTaskRunControlAdapter(self.external_harness, key, admit_steer=admit_steer)
+                        if harness is not None
+                        else TaskRunControlAdapter(task, admit_steer=admit_steer)
+                    ) if task is not None else None
+                    origin = (
+                        RunDirectionOrigin(
+                            store_identity=source_state.store_identity,
+                            session_key=source_state.session_key,
+                            incarnation=source_state.incarnation,
+                            generation=source_state.generation,
+                            turn_id=turn_id,
+                            run_id=run_id,
+                        )
+                        if source_state is not None
+                        else None
+                    )
+                    source_metadata_dict = (
+                        cast(dict[str, Any], source_metadata)
+                        if isinstance(source_metadata, dict)
+                        else None
+                    )
+                    initial_plan_items = (
+                        plan_state_items(source_metadata_dict)
+                        if (
+                            origin is not None
+                            and source_metadata_dict is not None
+                            and sustained_goal_active(source_metadata_dict)
+                            and request.history_mode is not HistoryMode.FRESH
+                        )
+                        else None
+                    )
+                    active_run_handle = ActiveRunHandle(
+                        run_id=run_id,
+                        turn_id=turn_id,
+                        source_incarnation=source_incarnation,
+                        state="running",
+                        cancel_requested=False,
+                        active_task=task,
+                        workspace_scope=workspace_scope,
+                        started_at=time.time(),
+                        harness_kind="claude_sdk" if harness is not None else "native",
+                        adapter=adapter,
+                        steer_mailbox=asyncio.Queue(maxsize=20) if steerable else None,
+                        can_steer=steerable,
+                        origin=origin,
+                    )
+                    mailbox = active_run_handle.steer_mailbox
+                    activity = self._source_activity_admissions.get(key)
+                    if mailbox is not None and activity is not None and root_task is not None and source_state is not None:
+                        if not activity.bind_root_queue(
+                            mailbox, root_task=root_task, run_id=run_id, source_state=source_state,
+                        ):
+                            raise RuntimeError("Run mailbox could not bind to its source owner")
+                        self._pending_queues[key] = mailbox
+                    self.run_control.register(
+                        key,
+                        active_run_handle,
+                        initial_plan_items=initial_plan_items,
+                    )
+                    context.explicit_stop_requested = lambda handle=active_run_handle: handle.cancel_requested
+                    await self._publish_run_state_for_key(key)
 
             result: TurnResult | None = None
             try:
@@ -7571,8 +7664,7 @@ class AgentLoop:
                     if mailbox is not None and self._pending_queues.get(key) is mailbox:
                         self._pending_queues.pop(key, None)
                     self.run_control.unregister(key, active_run_handle)
-                    if mailbox is not None:
-                        await self._publish_run_state_for_key(key)
+                    await self._publish_run_state_for_key(key)
             assert result is not None
             callback = (
                 request.callbacks.on_error if result.error else request.callbacks.on_complete

@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { describeWorkingDirection, lastSentence } from "@/components/thread/activity/working-focus";
-import { LivePlanContext } from "@/components/thread/live-plan-context";
-import type { GoalPlanStep, ToolProgressEvent, UIMessage } from "@/lib/types";
+import { LivePlanContext, LiveRunStateContext } from "@/components/thread/live-plan-context";
+import type { GoalPlanStep, RunState, ToolProgressEvent, UIMessage } from "@/lib/types";
 
 function note(id: string, content: string, extra: Partial<UIMessage> = {}): UIMessage {
   return { id, role: "assistant", content, activityKind: "model", createdAt: 1, ...extra };
@@ -42,6 +42,21 @@ describe("lastSentence", () => {
   it("splits CJK sentences", () => {
     expect(lastSentence("找到了入口。现在检查计划卡片。")).toBe("现在检查计划卡片");
   });
+
+  it("preserves decimals and dotted versions while stripping URLs, tokens, commands, and paths", () => {
+    expect(lastSentence("Checking the RM 22,000.00 ceiling.")).toBe(
+      "Checking the RM 22,000.00 ceiling",
+    );
+    expect(lastSentence("Reviewing proposal v1.2.3.")).toBe("Reviewing proposal v1.2.3");
+    expect(
+      lastSentence("Checking support. https://example.com/check?token=demo.SENTINEL"),
+    ).toBe("Checking support");
+    expect(lastSentence("Checking support. token=demo.SENTINEL")).toBe("Checking support");
+    expect(lastSentence("Running `git status --short`")).toBeUndefined();
+    expect(lastSentence("Reading /Users/alice/project/budget.md.")).toBe(
+      "Reading ~/project/budget.md",
+    );
+  });
 });
 
 describe("describeWorkingDirection", () => {
@@ -71,6 +86,13 @@ describe("describeWorkingDirection", () => {
   it("has no direction without a note or plan", () => {
     expect(describeWorkingDirection([toolRow("t1", [shellStart("c1", { command: "ls" })])]))
       .toBeUndefined();
+  });
+
+  it("returns undefined when the latest finished note is unsafe instead of reviving an older note", () => {
+    expect(describeWorkingDirection([
+      note("n1", "Checking support."),
+      note("n2", "Running `git status --short`"),
+    ])).toBeUndefined();
   });
 });
 
@@ -156,5 +178,96 @@ describe("live plan card", () => {
     expect(screen.queryByTestId("live-plan-card")).toBeNull();
     rerender(<AgentActivityCluster messages={messages} isTurnStreaming hasBodyBelow={false} />);
     expect(screen.queryByTestId("live-plan-card")).toBeNull();
+  });
+});
+
+describe("server working_direction parity", () => {
+  const baseRunState: RunState = {
+    state: "running",
+    turn_id: "turn-parity",
+    run_id: "run-parity",
+    source_incarnation: "inc-parity",
+    started_at: 1_800_000_000,
+    can_stop: true,
+    can_steer: true,
+  };
+
+  it("prefers live server working_direction over local chat heuristic and context plan", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 7_000);
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <LiveRunStateContext.Provider
+            value={{
+              ...baseRunState,
+              working_direction: "Checking the RM 22,000.00 ceiling",
+              direction_sequence: 3,
+            }}
+          >
+            <AgentActivityCluster
+              messages={[note("n1", "Stale client note.", { createdAt: start })]}
+              isTurnStreaming
+              hasBodyBelow={false}
+              startedAtMs={start}
+            />
+          </LiveRunStateContext.Provider>
+        </LivePlanContext.Provider>,
+      );
+      expect(
+        screen.getByRole("button", { name: "Checking the RM 22,000.00 ceiling · 7s" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears direction on explicit null without reconstructing withheld text from chat", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 9_000);
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <AgentActivityCluster
+            messages={[note("n1", "Checking support.", { createdAt: start })]}
+            runState={{
+              ...baseRunState,
+              working_direction: null,
+              direction_sequence: 4,
+            }}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: "Working · 9s" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses sanitized fallback when working_direction is absent from an older server", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 4_000);
+      render(
+        <AgentActivityCluster
+          messages={[note("n1", "Reviewing proposal v1.2.3.", { createdAt: start })]}
+          runState={baseRunState}
+          isTurnStreaming
+          hasBodyBelow={false}
+          startedAtMs={start}
+        />,
+      );
+      expect(
+        screen.getByRole("button", { name: "Reviewing proposal v1.2.3 · 4s" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

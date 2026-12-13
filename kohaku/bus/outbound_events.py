@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
 
 from kohaku.bus.events import CommittedUserInput, OutboundMessage
 from kohaku.events import AgentEvent
@@ -39,6 +39,8 @@ class RunState(TypedDict):
     started_at: float | None
     can_stop: bool
     can_steer: bool
+    working_direction: NotRequired[str | None]
+    direction_sequence: NotRequired[int]
 
 
 @dataclass(frozen=True)

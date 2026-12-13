@@ -363,10 +363,34 @@ def encode_stop_target(chat_id: str, event: StopTargetEvent) -> StopTargetWirePa
 
 def encode_run_state(chat_id: str, event: RunStateEvent) -> RunStateWirePayload:
     """Encode one transient active-run projection for WebUI control."""
+    raw = event.run_state
+    if raw is None:
+        return {
+            "event": "run_state",
+            "chat_id": chat_id,
+            "run_state": None,
+        }
+    encoded: RunState = {
+        "state": raw["state"],
+        "turn_id": raw["turn_id"],
+        "run_id": raw["run_id"],
+        "source_incarnation": raw["source_incarnation"],
+        "started_at": raw["started_at"],
+        "can_stop": raw["can_stop"],
+        "can_steer": raw["can_steer"],
+    }
+    if "working_direction" in raw:
+        direction = raw["working_direction"]
+        if direction is None or direction:
+            encoded["working_direction"] = direction
+    if "direction_sequence" in raw:
+        seq = raw["direction_sequence"]
+        if seq >= 0:
+            encoded["direction_sequence"] = seq
     return {
         "event": "run_state",
         "chat_id": chat_id,
-        "run_state": event.run_state,
+        "run_state": encoded,
     }
 
 
