@@ -233,22 +233,51 @@ async def test_additive_schema_migration_upgrades_older_version(
     await store.initialize()
     await store.create_project(name="Before Upgrade")
 
+    next_version = CURRENT_SCHEMA_VERSION + 1
     migrated_called: list[int] = []
 
-    def _migrate_v2(conn: sqlite3.Connection) -> None:
-        migrated_called.append(2)
-        conn.execute("ALTER TABLE projects ADD COLUMN migration_tag TEXT NOT NULL DEFAULT 'v2'")
+    def _migrate_next(conn: sqlite3.Connection) -> None:
+        migrated_called.append(next_version)
+        conn.execute("ALTER TABLE projects ADD COLUMN migration_tag TEXT NOT NULL DEFAULT 'next'")
 
-    monkeypatch.setattr("kohaku.projects.store.CURRENT_SCHEMA_VERSION", 2)
-    monkeypatch.setitem(_MIGRATIONS, 2, _migrate_v2)
+    monkeypatch.setattr("kohaku.projects.store.CURRENT_SCHEMA_VERSION", next_version)
+    monkeypatch.setitem(_MIGRATIONS, next_version, _migrate_next)
 
     upgraded = WorkStore.for_runtime(tmp_path, owner_store_id="owner-mig")
-    assert await upgraded.initialize() == 2
-    assert migrated_called == [2]
-    assert await upgraded.schema_version() == 2
+    assert await upgraded.initialize() == next_version
+    assert migrated_called == [next_version]
+    assert await upgraded.schema_version() == next_version
     projects = await upgraded.list_projects()
     assert len(projects) == 1
     assert projects[0].name == "Before Upgrade"
+
+
+async def test_schema_v2_creates_inc2_tables_and_supports_run_helpers(
+    tmp_path: Path,
+) -> None:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-v2")
+    assert await store.initialize() == 2
+
+    tables = await store.run_read(
+        lambda conn: {
+            str(row["name"])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+    )
+    assert {"operation_receipts", "shared_artifacts", "memory_exclusions"}.issubset(tables)
+
+    def _insert_exclusion(conn: sqlite3.Connection) -> int:
+        conn.execute(
+            "INSERT INTO memory_exclusions "
+            "(id, store_identity, session_key, incarnation, generation, reason, project_id, created_at) "
+            "VALUES ('excl_1', 'store-1', 'websocket:home', NULL, NULL, 'home_session', NULL, '2026-12-13T00:00:00+00:00')"
+        )
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM memory_exclusions").fetchone()
+        return int(row["cnt"])
+
+    assert await store.run_write(_insert_exclusion) == 1
 
 
 async def test_folderless_project_shared_folder_projects_and_single_outcome_count(

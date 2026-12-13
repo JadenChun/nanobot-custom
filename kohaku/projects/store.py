@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Generator, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 from pydantic import TypeAdapter
 
@@ -30,7 +31,9 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
+
+_T = TypeVar("_T")
 
 _OWNER_STORE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _STRING_LIST_ADAPTER = TypeAdapter(list[str])
@@ -242,8 +245,120 @@ def _migrate_v1(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_V2_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS operation_receipts (
+        operation_id TEXT PRIMARY KEY CHECK (length(trim(operation_id)) > 0),
+        operation_kind TEXT NOT NULL CHECK (length(trim(operation_kind)) > 0),
+        project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+        actor_kind TEXT NOT NULL CHECK (length(trim(actor_kind)) > 0),
+        actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+        source_store_identity TEXT NULL,
+        source_session_key TEXT NULL,
+        source_incarnation TEXT NULL,
+        source_generation INTEGER NULL
+            CHECK (source_generation IS NULL OR source_generation >= 0),
+        tool_execution_id TEXT NULL,
+        payload_digest TEXT NOT NULL CHECK (length(trim(payload_digest)) > 0),
+        status TEXT NOT NULL CHECK (status IN ('committed', 'rejected')),
+        entry_id TEXT NULL,
+        result_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_operation_receipts_tool_exec
+        ON operation_receipts(
+            source_store_identity,
+            source_session_key,
+            source_incarnation,
+            source_generation,
+            tool_execution_id
+        )
+        WHERE tool_execution_id IS NOT NULL
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_operation_receipts_project_created
+        ON operation_receipts(project_id, created_at, operation_id)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS shared_artifacts (
+        id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+        target_assignment_id TEXT NOT NULL CHECK (length(trim(target_assignment_id)) > 0),
+        source_store_identity TEXT NOT NULL CHECK (length(trim(source_store_identity)) > 0),
+        source_session_key TEXT NOT NULL CHECK (length(trim(source_session_key)) > 0),
+        source_incarnation TEXT NOT NULL CHECK (length(trim(source_incarnation)) > 0),
+        source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+        target_store_identity TEXT NOT NULL CHECK (length(trim(target_store_identity)) > 0),
+        target_session_key TEXT NOT NULL CHECK (length(trim(target_session_key)) > 0),
+        target_incarnation TEXT NOT NULL CHECK (length(trim(target_incarnation)) > 0),
+        target_generation INTEGER NOT NULL CHECK (target_generation >= 0),
+        source_path TEXT NOT NULL CHECK (length(trim(source_path)) > 0),
+        snapshot_path TEXT NOT NULL CHECK (length(trim(snapshot_path)) > 0),
+        sha256_digest TEXT NOT NULL CHECK (length(trim(sha256_digest)) > 0),
+        byte_size INTEGER NOT NULL CHECK (byte_size >= 0),
+        media_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+        label TEXT NOT NULL DEFAULT '',
+        shared_by_actor_id TEXT NOT NULL CHECK (length(trim(shared_by_actor_id)) > 0),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
+        revoked_reason TEXT NULL,
+        expires_at TEXT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT NULL,
+        FOREIGN KEY (project_id, target_assignment_id)
+            REFERENCES assignments(project_id, id) ON DELETE RESTRICT
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_shared_artifacts_target_assignment
+        ON shared_artifacts(project_id, target_assignment_id, status, created_at)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_shared_artifacts_target_session
+        ON shared_artifacts(target_store_identity, target_session_key, status)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_shared_artifacts_source_session
+        ON shared_artifacts(source_store_identity, source_session_key, status)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS memory_exclusions (
+        id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+        store_identity TEXT NOT NULL CHECK (length(trim(store_identity)) > 0),
+        session_key TEXT NOT NULL CHECK (length(trim(session_key)) > 0),
+        incarnation TEXT NULL,
+        generation INTEGER NULL CHECK (generation IS NULL OR generation >= 0),
+        reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+        project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_memory_exclusions_session
+        ON memory_exclusions(store_identity, session_key)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_exclusions_unique
+        ON memory_exclusions(
+            store_identity,
+            session_key,
+            COALESCE(incarnation, ''),
+            COALESCE(generation, -1),
+            reason
+        )
+    """,
+)
+
+
+def _migrate_v2(conn: sqlite3.Connection) -> None:
+    for statement in _V2_STATEMENTS:
+        conn.execute(statement)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
+    2: _migrate_v2,
 }
 
 
@@ -525,6 +640,28 @@ class WorkStore:
                 if row is None:
                     raise SchemaMigrationError("schema_meta row missing")
                 return _col_int(row, "version")
+
+    def run_read_sync(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Execute a synchronous read transaction against the initialized work store."""
+        self._ensure_initialized_sync()
+        with contextlib.closing(self._connect()) as conn:
+            with self._transaction(conn, write=False):
+                return fn(conn)
+
+    def run_write_sync(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Execute a synchronous IMMEDIATE write transaction against the work store."""
+        self._ensure_initialized_sync()
+        with contextlib.closing(self._connect()) as conn:
+            with self._transaction(conn, write=True):
+                return fn(conn)
+
+    async def run_read(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Execute ``fn(conn)`` inside an async read transaction on ``work.db``."""
+        return await asyncio.to_thread(self.run_read_sync, fn)
+
+    async def run_write(self, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        """Execute ``fn(conn)`` inside an async IMMEDIATE write transaction on ``work.db``."""
+        return await asyncio.to_thread(self.run_write_sync, fn)
 
     # ------------------------------------------------------------------
     # Projects
