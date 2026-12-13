@@ -256,7 +256,7 @@ async def test_schema_v2_creates_inc2_tables_and_supports_run_helpers(
     tmp_path: Path,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-v2")
-    assert await store.initialize() == 2
+    assert await store.initialize() == CURRENT_SCHEMA_VERSION
 
     tables = await store.run_read(
         lambda conn: {
@@ -266,7 +266,12 @@ async def test_schema_v2_creates_inc2_tables_and_supports_run_helpers(
             ).fetchall()
         }
     )
-    assert {"operation_receipts", "shared_artifacts", "memory_exclusions"}.issubset(tables)
+    assert {
+        "operation_receipts",
+        "shared_artifacts",
+        "memory_exclusions",
+        "delivered_presentations",
+    }.issubset(tables)
 
     def _insert_exclusion(conn: sqlite3.Connection) -> int:
         conn.execute(

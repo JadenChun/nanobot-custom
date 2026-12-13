@@ -31,7 +31,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 _T = TypeVar("_T")
 
@@ -356,9 +356,49 @@ def _migrate_v2(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_V3_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS delivered_presentations (
+        id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+        store_identity TEXT NOT NULL CHECK (length(trim(store_identity)) > 0),
+        session_key TEXT NOT NULL CHECK (length(trim(session_key)) > 0),
+        incarnation TEXT NOT NULL CHECK (length(trim(incarnation)) > 0),
+        generation INTEGER NOT NULL CHECK (generation >= 0),
+        message_id TEXT NOT NULL CHECK (length(trim(message_id)) > 0),
+        audience TEXT NOT NULL CHECK (length(trim(audience)) > 0),
+        card_kind TEXT NOT NULL CHECK (length(trim(card_kind)) > 0),
+        items_json TEXT NOT NULL,
+        expires_at TEXT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_delivered_presentations_origin
+        ON delivered_presentations(
+            store_identity,
+            session_key,
+            incarnation,
+            generation,
+            created_at,
+            id
+        )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_delivered_presentations_message
+        ON delivered_presentations(session_key, message_id)
+    """,
+)
+
+
+def _migrate_v3(conn: sqlite3.Connection) -> None:
+    for statement in _V3_STATEMENTS:
+        conn.execute(statement)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
+    3: _migrate_v3,
 }
 
 
