@@ -87,6 +87,10 @@ import type {
   EndAssignmentRequest,
   EndAssignmentResponse,
   ProjectDetailResponse,
+  ConfirmDispatchRequest,
+  ConfirmDispatchResponse,
+  WithdrawDispatchRequest,
+  WithdrawDispatchResponse,
   ProjectMutationAction,
   ProjectMutationErrorCode,
   ProjectMutationErrorEnvelope,
@@ -2471,6 +2475,15 @@ export async function fetchProjectDetail(
 }
 
 const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
+  "duplicate_step_claim",
+  "stale_required_input",
+  "checkout_overlap_refused",
+  "mode_disabled",
+  "capacity_exceeded",
+  "origin_mismatch",
+  "worker_busy",
+  "steer_unavailable",
+  "model_binding_changed",
   "direct_input_conflict",
   "revision_conflict",
   "payload_conflict",
@@ -2851,4 +2864,19 @@ export async function revokeProjectArtifact(
       ...(input.reason !== undefined ? { reason: input.reason } : {}),
     },
   );
+}
+
+// Keep the operation ID on the caller's intent across transport retries.
+export function confirmProjectDispatch(
+  transport: WebUIMutationTransport,
+  payload: ConfirmDispatchRequest,
+): Promise<ConfirmDispatchResponse> {
+  return projectMutation(transport, "projects.dispatch.confirm", { ...payload });
+}
+
+export function withdrawProjectDispatch(
+  transport: WebUIMutationTransport,
+  payload: WithdrawDispatchRequest,
+): Promise<WithdrawDispatchResponse> {
+  return projectMutation(transport, "projects.dispatch.withdraw", { ...payload });
 }

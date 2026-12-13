@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   attachProjectAssignment,
+  confirmProjectDispatch,
   correctProjectDecision,
   createProjectOperationId,
   parseProjectMutationError,
@@ -22,6 +23,10 @@ import {
 } from "@/lib/api";
 import type {
   AttachAssignmentRequest,
+  ConfirmDispatchRequest,
+  ConfirmDispatchResponse,
+  DispatchCapabilitiesPayload,
+  DispatchMode,
   CorrectDecisionRequest,
   ModelLocality,
   ResolveQuestionRequest,
@@ -34,6 +39,8 @@ import type {
 } from "@/lib/projects-types";
 import { cn } from "@/lib/utils";
 import { useOptionalClient } from "@/providers/ClientProvider";
+
+import { DispatchStatusBadge, dispatchButton } from "./DispatchStatusBadge";
 
 const ROUTED_SEND_MODES = new Set<WorkProposalMode>([
   "reuse_idle",
@@ -51,6 +58,9 @@ const ALLOWED_INC2_OWNER_ACTIONS = new Set<WorkProposalInc2OwnerAction>([
 
 export interface WorkProposalCardProps {
   proposal: WorkProposalPayload;
+  dispatchCapabilities?: DispatchCapabilitiesPayload;
+  onDispatchConfirmed?: (res: ConfirmDispatchResponse) => void;
+  activeDispatches?: ConfirmDispatchResponse[];
   transport?: WebUIMutationTransport | null;
   mutationsEnabled?: boolean;
   isStale?: boolean;
@@ -200,6 +210,9 @@ async function executeInc2OwnerHint(
 
 export function WorkProposalCard({
   proposal,
+  dispatchCapabilities,
+  onDispatchConfirmed,
+  activeDispatches,
   transport: propTransport,
   mutationsEnabled = true,
   isStale = false,
@@ -228,6 +241,7 @@ export function WorkProposalCard({
   }, [proposal.proposal_id, proposal.mode]);
 
   const isClarify = proposal.mode === "clarify";
+  const intent = dispatchIntent(proposal);
   const isRoutedPreview = ROUTED_SEND_MODES.has(proposal.mode);
   const hint = proposal.owner_action_hint;
   const canShowOwnerConfirm = Boolean(
@@ -640,10 +654,21 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
-      {/* Footer: Suggest-only preview notice or explicit Increment 2 owner confirm */}
       {!isClarify ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-          {isRoutedPreview ? (
+          {intent ? (
+            <DispatchControl
+              key={JSON.stringify([proposal.proposal_id, intent])}
+              intent={intent}
+              enabled={dispatchCapabilities?.[intent.mode] === true && mutationsEnabled && !!transport}
+              isStale={isStale}
+              destination={proposal.destination_label || intent.expected_origin.session_key}
+              transport={mutationsEnabled ? transport : null}
+              onRefresh={onRefresh}
+              onDispatchConfirmed={onDispatchConfirmed}
+              activeDispatches={activeDispatches}
+            />
+          ) : isRoutedPreview ? (
             <span
               data-testid="work-proposal-preview-notice"
               className="text-[11.5px] font-medium text-muted-foreground"
@@ -694,5 +719,124 @@ export function WorkProposalCard({
         </div>
       ) : null}
     </section>
+  );
+}
+
+const modes: Partial<Record<WorkProposalMode, DispatchMode>> = {
+  reuse_idle: "start",
+  steer_active: "steer",
+  queue_next_turn: "next_turn",
+};
+
+type Intent = Omit<ConfirmDispatchRequest, "operation_id" | "allow_manual_overlap_override">;
+
+function dispatchIntent(p: WorkProposalPayload): Intent | null {
+  const mode = modes[p.mode];
+  const model = p.model_choice;
+  if (!mode || !model || !p.project_id || !p.outcome_id || !p.destination_assignment_id
+    || !p.instruction?.trim() || !p.step_id || p.step_revision == null
+    || p.assignment_revision == null || !p.required_inputs || !p.expected_origin
+    || p.expected_origin.session_key !== p.destination_session_key
+    || p.workspace_scope.grants_new_access
+    || (mode === "steer" && (!p.target_run_id || !p.target_turn_id))
+    || (mode === "next_turn" && !p.predecessor_turn_id)) return null;
+  const { preset, provider, model: name, locality, reasoning_effort, config_fingerprint } = model;
+  return {
+    project_id: p.project_id,
+    outcome_id: p.outcome_id,
+    step_id: p.step_id,
+    step_revision: p.step_revision,
+    assignment_id: p.destination_assignment_id,
+    assignment_revision: p.assignment_revision,
+    mode,
+    instruction: p.instruction,
+    required_inputs: p.required_inputs,
+    expected_origin: p.expected_origin,
+    target_run_id: p.target_run_id ?? null,
+    target_turn_id: p.target_turn_id ?? null,
+    predecessor_turn_id: p.predecessor_turn_id ?? null,
+    model_binding: { preset, provider, model: name, locality, reasoning_effort, config_fingerprint },
+  };
+}
+
+function DispatchControl({
+  intent, enabled, isStale, destination, transport, onRefresh, onDispatchConfirmed, activeDispatches,
+}: Pick<WorkProposalCardProps, "isStale" | "onRefresh" | "onDispatchConfirmed" | "activeDispatches"> & {
+  intent: Intent;
+  enabled: boolean;
+  destination: string;
+  transport: WebUIMutationTransport | null;
+}) {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState(false);
+  const [response, setResponse] = useState<ConfirmDispatchResponse>();
+  const [error, setError] = useState<string>();
+  const [override, setOverride] = useState(false);
+  const operation = useRef<string | null>(null);
+  const { preset, locality } = intent.model_binding;
+
+  async function send() {
+    if (!transport || !enabled || isStale || pending || response) return;
+    setPending(true);
+    setError(undefined);
+    operation.current ??= createProjectOperationId();
+    let result: ConfirmDispatchResponse;
+    try {
+      result = await confirmProjectDispatch(transport, {
+        ...intent, operation_id: operation.current, allow_manual_overlap_override: override,
+      });
+      setResponse(result);
+    } catch (reason) {
+      const failure = parseProjectMutationError(reason);
+      if (failure?.status === 409) {
+        setError(failure.code);
+        setOverride(failure.code === "checkout_overlap_refused"
+          && !override && failure.details.allow_manual_overlap_override === true);
+        operation.current = null;
+      } else {
+        setError("unconfirmed");
+      }
+      return;
+    } finally {
+      setPending(false);
+    }
+    onDispatchConfirmed?.(result);
+    onRefresh?.();
+  }
+
+  // Once the projection takes over, never revive the initial receipt on removal.
+  const projected = activeDispatches?.some(row => row.action_id === response?.action_id
+    || row.operation_id === operation.current);
+  const [handedOff, setHandedOff] = useState(false);
+  useEffect(() => {
+    if (projected) setHandedOff(true);
+  }, [projected]);
+  if (projected || handedOff) return null;
+  if (response) {
+    return <DispatchStatusBadge dispatch={response} transport={transport}
+      isStale={isStale} onRefresh={onRefresh} />;
+  }
+  if (!enabled && !pending && !error) {
+    return <span data-testid="work-proposal-preview-notice" className="text-xs text-muted-foreground">
+      {t("projects.proposal.previewOnlyNotice")}
+    </span>;
+  }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs [overflow-wrap:anywhere]">
+      <span>{destination} · {preset} ({formatLocalityLabel(locality, t)})</span>
+      {error ? (
+        <span role="alert">{t("projects.dispatch." + error, { defaultValue: t("projects.dispatch.failed") })}</span>
+      ) : (
+        <span role="status">{pending ? t("projects.dispatch.pending") : t("projects.dispatch.ready")}</span>
+      )}
+      {enabled && (!error || override || error === "unconfirmed") && (
+        <button type="button" className={dispatchButton} disabled={pending || isStale} onClick={send}>
+          {override ? t("projects.dispatch.override") : t("projects.dispatch." + intent.mode, { destination })}
+        </button>
+      )}
+      {error && onRefresh && <button type="button" className={dispatchButton} onClick={onRefresh}>
+        {t("projects.actions.refresh", { defaultValue: "Refresh" })}
+      </button>}
+    </div>
   );
 }
