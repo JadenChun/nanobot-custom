@@ -1392,6 +1392,7 @@ function Shell({
     );
   const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
   const projectsOverview = useProjectsOverview({
+    expandedIds: view === "projects" ? expandedProjectIds : undefined,
     enabled: view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive),
   });
   const [focusDecisionJump, setFocusDecisionJump] = useState<{

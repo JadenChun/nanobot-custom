@@ -2880,3 +2880,13 @@ export function withdrawProjectDispatch(
 ): Promise<WithdrawDispatchResponse> {
   return projectMutation(transport, "projects.dispatch.withdraw", { ...payload });
 }
+
+export function projectCreation(
+  transport: WebUIMutationTransport,
+  step: "preview" | "confirm" | "reconcile",
+  payload: Record<string, unknown>,
+) {
+  return projectMutation<import("./projects-types").CreationItem>(
+    transport, `projects.creation.${step}`, payload,
+  );
+}

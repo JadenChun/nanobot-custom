@@ -1,3 +1,4 @@
+import { ProjectCreationControls } from "./ProjectCreationControls";
 import { WorkProposalCard } from "./WorkProposalCard";
 import type { WorkProposalPayload } from "@/lib/projects-types";
 import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
@@ -1014,6 +1015,11 @@ function ProjectRow({
 
       {expanded ? (
         <div className="mt-4 space-y-5 pl-6">
+          {mutationsEnabled && transport && detail?.creation ? (
+            <ProjectCreationControls project={detail.project} options={detail.creation}
+              transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
+              stale={isStale || detailLoading || !!detailError} />
+          ) : null}
           {active.map(item => (
             <DispatchStatusBadge key={item.action_id} dispatch={item}
               transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading || !!detailError}

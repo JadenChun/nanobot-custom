@@ -2135,6 +2135,23 @@
       "revoked": "Đã thu hồi ảnh chụp {{label}}.",
       "revokeFailed": "Không thể thu hồi ảnh chụp."
     },
+    "creation": {
+      "pending": "Chờ xác nhận",
+      "allocated": "Đã tạo phiên, chờ liên kết",
+      "notice": "Chỉ sao chép tệp đã commit. Tham chiếu và cấu hình Git được dùng chung. Kiểm tra cổng, cơ sở dữ liệu và đầu ra. Tích hợp và dọn dẹp thủ công. Xác nhận quyền truy cập riêng.",
+      "session": "Phiên mới",
+      "worktree": "Tạo cây làm việc Git",
+      "folder": "Thư mục làm việc",
+      "branch": "Nhánh mới",
+      "title": "Tiêu đề phiên",
+      "preset": "Cấu hình mô hình",
+      "effort": "Mức suy luận (tùy chọn)",
+      "replace": "Thay phiên",
+      "review": "Xem lại",
+      "confirm": "Xác nhận tạo",
+      "idle": "Chỉ cho phép thư mục này. Không chuyển lịch sử hay phê duyệt. Công việc sẽ bắt đầu riêng.",
+      "done": "Đã tạo. Chưa bắt đầu công việc."
+    },
     "dispatch": {
       "ready": "Sẵn sàng",
       "pending": "Đang chờ gửi",

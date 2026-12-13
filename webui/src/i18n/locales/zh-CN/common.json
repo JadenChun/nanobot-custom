@@ -2135,6 +2135,23 @@
       "revoked": "已撤销快照 {{label}}。",
       "revokeFailed": "无法撤销快照。"
     },
+    "creation": {
+      "pending": "等待确认",
+      "allocated": "会话已创建，等待关联",
+      "notice": "仅复制已提交的文件。Git 引用和设置共享。请检查端口、数据库和输出，手动整合并清理。需另行确认会话访问权限。",
+      "session": "新建会话",
+      "worktree": "创建 Git 工作树",
+      "folder": "工作文件夹",
+      "branch": "新分支",
+      "title": "会话标题",
+      "preset": "模型预设",
+      "effort": "推理强度（可选）",
+      "replace": "替换会话",
+      "review": "检查",
+      "confirm": "确认创建",
+      "idle": "仅授权此文件夹。不转移历史记录或审批。需另行启动工作。",
+      "done": "已创建。尚未开始工作。"
+    },
     "dispatch": {
       "ready": "就绪",
       "pending": "等待发送",

@@ -2135,6 +2135,23 @@
       "revoked": "Instantánea revocada: {{label}}.",
       "revokeFailed": "No se pudo revocar la instantánea."
     },
+    "creation": {
+      "pending": "Confirmación pendiente",
+      "allocated": "Sesión creada, enlace pendiente",
+      "notice": "Solo se copian archivos confirmados. Se comparten referencias y ajustes de Git. Revisa puertos, bases de datos y salidas. Integra y limpia manualmente. Confirma el acceso por separado.",
+      "session": "Nueva sesión",
+      "worktree": "Crear árbol de trabajo Git",
+      "folder": "Carpeta de trabajo",
+      "branch": "Nueva rama",
+      "title": "Título de sesión",
+      "preset": "Modelo predefinido",
+      "effort": "Esfuerzo de razonamiento (opcional)",
+      "replace": "Reemplazar sesión",
+      "review": "Revisar",
+      "confirm": "Confirmar creación",
+      "idle": "Solo se autoriza esta carpeta. No se transfieren el historial ni los permisos. El trabajo se inicia aparte.",
+      "done": "Creación completada. No se inició el trabajo."
+    },
     "dispatch": {
       "ready": "Listo",
       "pending": "Envío pendiente",

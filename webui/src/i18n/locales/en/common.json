@@ -2136,6 +2136,23 @@
       "revoked": "Revoked snapshot {{label}}.",
       "revokeFailed": "Could not revoke snapshot."
     },
+    "creation": {
+      "pending": "Confirmation pending",
+      "allocated": "Session created, link pending",
+      "notice": "Only committed files are copied. Git refs and settings are shared. Check ports, databases and outputs. Integrate and clean up manually. Session access requires separate confirmation.",
+      "session": "New session",
+      "worktree": "Create Git worktree",
+      "folder": "Working folder",
+      "branch": "New branch",
+      "title": "Session title",
+      "preset": "Model preset",
+      "effort": "Reasoning effort (optional)",
+      "replace": "Replace session",
+      "review": "Review",
+      "confirm": "Confirm creation",
+      "idle": "Only this folder is authorized. No history or approvals transfer. Work starts separately.",
+      "done": "Created. No work started."
+    },
     "dispatch": {
       "ready": "Ready",
       "pending": "Send pending",

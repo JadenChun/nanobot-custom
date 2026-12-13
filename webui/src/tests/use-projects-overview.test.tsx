@@ -409,4 +409,22 @@ describe("useProjectsOverview", () => {
     expect(result.current.staleReason).toBe("unavailable");
     expect(result.current.overview?.projects[0]?.name).toBe("Acme");
   });
+  it("reads expanded project receipts on wake and reconnect without submitting mutations", async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      jsonResponse(String(url).includes("proj_acme") ? makeDetail() : makeOverview()));
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme"]) }),
+      { wrapper: makeWrapper() });
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes("proj_acme")).length;
+    await act(async () => {});
+    expect(reads()).toBe(1);
+    await act(async () => { window.dispatchEvent(new Event("nanobot-native-resume")); });
+    expect(reads()).toBe(2);
+    await act(async () => {
+      statusHandlers.forEach(h => h("reconnecting"));
+      statusHandlers.forEach(h => h("open"));
+    });
+    expect(reads()).toBe(3);
+    unmount();
+  });
 });

@@ -2135,6 +2135,23 @@
       "revoked": "Snapshot dicabut: {{label}}.",
       "revokeFailed": "Tidak dapat mencabut snapshot."
     },
+    "creation": {
+      "pending": "Menunggu konfirmasi",
+      "allocated": "Sesi dibuat, belum ditautkan",
+      "notice": "Hanya berkas yang sudah di-commit disalin. Referensi dan pengaturan Git digunakan bersama. Periksa port, basis data dan keluaran. Gabungkan dan bersihkan secara manual. Konfirmasi akses secara terpisah.",
+      "session": "Sesi baru",
+      "worktree": "Buat worktree Git",
+      "folder": "Folder kerja",
+      "branch": "Cabang baru",
+      "title": "Judul sesi",
+      "preset": "Preset model",
+      "effort": "Upaya penalaran (opsional)",
+      "replace": "Ganti sesi",
+      "review": "Tinjau",
+      "confirm": "Konfirmasi pembuatan",
+      "idle": "Hanya folder ini yang diizinkan. Riwayat dan persetujuan tidak dipindahkan. Mulai pekerjaan secara terpisah.",
+      "done": "Berhasil dibuat. Pekerjaan belum dimulai."
+    },
     "dispatch": {
       "ready": "Siap",
       "pending": "Pengiriman tertunda",

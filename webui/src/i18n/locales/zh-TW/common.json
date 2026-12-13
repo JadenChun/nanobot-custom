@@ -2135,6 +2135,23 @@
       "revoked": "已撤銷快照 {{label}}。",
       "revokeFailed": "無法撤銷快照。"
     },
+    "creation": {
+      "pending": "等待確認",
+      "allocated": "已建立工作階段，等待連結",
+      "notice": "僅複製已提交的檔案。Git 參照和設定共用。請檢查連接埠、資料庫和輸出，手動整合並清理。需另行確認存取權限。",
+      "session": "新增工作階段",
+      "worktree": "建立 Git 工作樹",
+      "folder": "工作資料夾",
+      "branch": "新分支",
+      "title": "工作階段標題",
+      "preset": "模型預設",
+      "effort": "推理強度（選填）",
+      "replace": "取代工作階段",
+      "review": "檢閱",
+      "confirm": "確認建立",
+      "idle": "僅授權此資料夾。不移轉歷史紀錄或核准。需另行啟動工作。",
+      "done": "已建立。尚未開始工作。"
+    },
     "dispatch": {
       "ready": "就緒",
       "pending": "等待傳送",

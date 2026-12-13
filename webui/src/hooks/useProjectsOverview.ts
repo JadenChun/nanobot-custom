@@ -24,6 +24,7 @@ export const DEFAULT_PROJECTS_FRESHNESS: ProjectsFreshnessPolicy = {
 export type ProjectsStaleReason = "expired" | "disconnected" | "unavailable";
 
 export interface UseProjectsOverviewOptions {
+  expandedIds?: ReadonlySet<string>;
   enabled?: boolean;
   includeArchived?: boolean;
   limit?: number;
@@ -444,6 +445,13 @@ export function useProjectsOverview(
     };
   }, [clearTimers]);
 
+  // Re-read receipts after wake, disconnect or another device's mutation.
+  // Only fetch expanded projects, never replay a confirmation.
+  const refreshExpanded = useRef<() => void>(() => {});
+  refreshExpanded.current = () => {
+    options.expandedIds?.forEach(id => { void loadProjectDetail(id, { force: true }); });
+  };
+
   // Trigger refresh on mount, enabled change, visibility restore, token/access change, or filter change.
   useEffect(() => {
     if (!enabled) {
@@ -466,6 +474,7 @@ export function useProjectsOverview(
         setStaleReason((current) => current ?? "expired");
       }
     }
+    refreshExpanded.current();
     void runOverviewFetchRef.current({ force: true });
   }, [clearTimers, enabled, includeArchived, limit, pageVisible, token]);
 
@@ -475,6 +484,7 @@ export function useProjectsOverview(
     const triggerIfVisible = () => {
       if (!enabledRef.current || !visibleRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      refreshExpanded.current();
       void runOverviewFetchRef.current();
     };
     window.addEventListener("focus", triggerIfVisible);
@@ -500,6 +510,7 @@ export function useProjectsOverview(
         wsWasOpenRef.current = true;
         wsNeedsReconnectRefreshRef.current = false;
         if (shouldRefresh && visibleRef.current && enabledRef.current) {
+          refreshExpanded.current();
           void runOverviewFetchRef.current();
         }
         return;
@@ -535,6 +546,7 @@ export function useProjectsOverview(
         }
       }
       if (!enabledRef.current || !visibleRef.current) return;
+      if (event.reason !== "access") refreshExpanded.current();
       void runOverviewFetchRef.current();
     });
   }, [client, enabled]);

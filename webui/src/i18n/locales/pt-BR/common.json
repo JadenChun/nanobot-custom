@@ -2135,6 +2135,23 @@
       "revoked": "Snapshot revogado: {{label}}.",
       "revokeFailed": "Não foi possível revogar o snapshot."
     },
+    "creation": {
+      "pending": "Confirmação pendente",
+      "allocated": "Sessão criada, vínculo pendente",
+      "notice": "Só arquivos com commit são copiados. Referências e ajustes do Git são compartilhados. Confira portas, bancos e saídas. Integre e limpe manualmente. Confirme o acesso separadamente.",
+      "session": "Nova sessão",
+      "worktree": "Criar árvore de trabalho Git",
+      "folder": "Pasta de trabalho",
+      "branch": "Nova branch",
+      "title": "Título da sessão",
+      "preset": "Predefinição do modelo",
+      "effort": "Esforço de raciocínio (opcional)",
+      "replace": "Substituir sessão",
+      "review": "Revisar",
+      "confirm": "Confirmar criação",
+      "idle": "Apenas esta pasta é autorizada. Histórico e aprovações não são transferidos. O trabalho começa separadamente.",
+      "done": "Criação concluída. Nenhum trabalho iniciado."
+    },
     "dispatch": {
       "ready": "Pronto",
       "pending": "Envio pendente",

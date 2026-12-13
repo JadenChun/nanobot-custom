@@ -212,6 +212,7 @@ export interface SharedArtifactPayload {
 }
 
 export interface ProjectDetailResponse {
+  creation?: ProjectCreationOptions;
   dispatch_capabilities?: DispatchCapabilitiesPayload;
   active_dispatches?: DispatchStatusPayload[];
   observed_at: string;
@@ -225,6 +226,9 @@ export interface ProjectDetailResponse {
 }
 
 export type ProjectMutationAction =
+  | "projects.creation.preview"
+  | "projects.creation.confirm"
+  | "projects.creation.reconcile"
   | "projects.dispatch.confirm"
   | "projects.dispatch.withdraw"
   | "projects.project.create"
@@ -647,4 +651,31 @@ export interface WithdrawDispatchResponse {
   withdrawn_before_claim: boolean;
   reconciliation_requested: boolean;
   delivery_label: string;
+}
+
+export interface CreationItem {
+  preview_id: string;
+  digest: string;
+  state: "preview" | "pending" | "ready";
+  kind: "session" | "worktree";
+  workspace: string;
+  destination?: string;
+  branch?: string;
+  base?: string;
+  notice?: string;
+  title?: string;
+  role?: string;
+  preset?: string;
+  model?: string;
+  effort?: string;
+  replaces?: string | null;
+  outcome_id?: string | null;
+  allocation?: "reserved" | "allocated" | "unknown" | "linked" | null;
+  session_key?: string | null;
+}
+
+export interface ProjectCreationOptions {
+  roots: string[];
+  presets: string[];
+  items: CreationItem[];
 }

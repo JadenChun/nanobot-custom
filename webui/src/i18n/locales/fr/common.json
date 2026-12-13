@@ -2135,6 +2135,23 @@
       "revoked": "Instantané révoqué : {{label}}.",
       "revokeFailed": "Impossible de révoquer l'instantané."
     },
+    "creation": {
+      "pending": "Confirmation en attente",
+      "allocated": "Session créée, liaison en attente",
+      "notice": "Seuls les fichiers validés sont copiés. Références et réglages Git sont partagés. Vérifiez ports, bases et sorties. Intégration et nettoyage manuels. Confirmez l’accès séparément.",
+      "session": "Nouvelle session",
+      "worktree": "Créer un arbre de travail Git",
+      "folder": "Dossier de travail",
+      "branch": "Nouvelle branche",
+      "title": "Titre de la session",
+      "preset": "Préréglage du modèle",
+      "effort": "Effort de raisonnement (facultatif)",
+      "replace": "Remplacer une session",
+      "review": "Vérifier",
+      "confirm": "Confirmer la création",
+      "idle": "Seul ce dossier est autorisé. Aucun historique ni accord ne sera transféré. Le travail démarre séparément.",
+      "done": "Création réussie. Aucun travail lancé."
+    },
     "dispatch": {
       "ready": "Prêt",
       "pending": "Envoi en attente",
