@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from loguru import logger
@@ -29,6 +30,7 @@ from kohaku.bus.outbound_events import (
     UserInputEvent,
     WebUIAdmissionRejectedEvent,
 )
+from kohaku.events import AgentEvent
 from kohaku.session.source_store import SourceState
 from kohaku.session.webui_turns import clear_websocket_turn_if_current
 from kohaku.webui.metadata import (
@@ -197,9 +199,12 @@ class WebUIOutboundProjector:
         self,
         transport: WebUIOutboundTransport,
         session_projection: WebUISessionProjection,
+        *,
+        on_outbound_event: Callable[[str, AgentEvent], None] | None = None,
     ) -> None:
         self._transport = transport
         self._session_projection = session_projection
+        self._on_outbound_event = on_outbound_event
 
     async def hydrate(self, chat_id: str) -> None:
         """Replay reconnect state through the existing stable wire operations."""
@@ -246,6 +251,14 @@ class WebUIOutboundProjector:
 
     async def send(self, msg: OutboundMessage) -> None:
         event = msg.event
+        if (
+            self._on_outbound_event is not None
+            and isinstance(
+                event,
+                (RunStateEvent, ExternalApprovalEvent, SessionUpdatedEvent, TurnEndEvent),
+            )
+        ):
+            self._on_outbound_event(webui_session_key(msg.chat_id), event)
         if isinstance(event, RetryWaitEvent):
             return
         progress_event = event if isinstance(event, ProgressEvent) else None

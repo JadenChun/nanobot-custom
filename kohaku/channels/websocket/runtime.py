@@ -444,12 +444,33 @@ class WebSocketChannel(BaseChannel):
         self._webui_request_tasks = self._commands.request_tasks
         self._webui_request_operations = self._commands.request_operations
         self._webui_request_locks = self._commands.request_locks
-        self._outbound = WebUIOutboundProjector(self, self._session_projection)
+        self._outbound = WebUIOutboundProjector(
+            self,
+            self._session_projection,
+            on_outbound_event=(
+                gateway.projects_invalidator.observe_outbound
+                if gateway.projects_invalidator is not None
+                else None
+            ),
+        )
+        if gateway.projects_invalidator is not None:
+            gateway.projects_invalidator.set_emitter(self._emit_projects_invalidated)
 
         self._external_approvals: dict[str, dict[str, ExternalApprovalWirePayload]] = {}
         self.gateway.http.live_approvals_for_key = self._live_approvals_for_key
         self._stream_text_buffers: dict[tuple[str, str], list[str]] = {}
         self._reasoning_text_buffers: dict[tuple[str, str], list[str]] = {}
+
+    async def _emit_projects_invalidated(
+        self,
+        reason: str,
+        project_ids: list[str] | None,
+    ) -> None:
+        await self._commands.broadcast_webui_event(
+            "projects_invalidated",
+            reason=reason,
+            project_ids=project_ids,
+        )
 
     def progress_transport_defaults(self) -> tuple[bool, bool]:
         """WebUI activity timelines require live tool-start hints and progress."""
@@ -1081,6 +1102,8 @@ class WebSocketChannel(BaseChannel):
         if retire_tasks:
             await asyncio.gather(*retire_tasks, return_exceptions=True)
         await self._commands.close()
+        if self.gateway.projects_invalidator is not None:
+            self.gateway.projects_invalidator.set_emitter(None)
         self._subs.clear()
         self._conn_chats.clear()
         self._conn_default.clear()

@@ -60,6 +60,8 @@ _MOBILE_API_ROUTES: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"^/api/sessions/[^/]+/processes$"), frozenset()),
     (re.compile(r"^/api/sessions/[^/]+/processes/[^/]+/output$"), frozenset({"max_chars"})),
     (re.compile(r"^/api/webui/sidebar-state$"), frozenset()),
+    (re.compile(r"^/api/projects/overview$"), frozenset({"limit", "cursor", "include_archived"})),
+    (re.compile(r"^/api/projects/[^/]+$"), frozenset({"include_history"})),
 )
 _LOCAL_ROUTES = {
     "/mobile/v1/handshake": "chat.read",

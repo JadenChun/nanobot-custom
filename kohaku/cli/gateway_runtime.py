@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import signal
 import sys
@@ -49,6 +50,9 @@ if TYPE_CHECKING:
     from kohaku.agent.turn_delivery import TurnDeliveryFactory
     from kohaku.bus.queue import MessageBus
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.projects.store import WorkStore
     from kohaku.runtime_composition import RuntimeComposition, RuntimeHandle
     from kohaku.session.manager import SessionManager
     from kohaku.session.runtime_authority import SessionAuthority
@@ -384,6 +388,9 @@ def _run_gateway(
         monitor_gateway_clients,
     )
     from kohaku.llm_usage import record_llm_call
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.projects.store import WorkStore
     from kohaku.providers.factory import (
         ProviderSnapshot,
         build_provider_snapshot,
@@ -415,12 +422,47 @@ def _run_gateway(
     exec_sessions: ExecSessionManager | None = None
     session_processes: SessionProcesses | None = None
     process_observer: _ProcessBusObserver | None = None
+    work_store: WorkStore | None = None
+    projects_projection: ProjectsReadProjection | None = None
+    projects_unavailable_detail: str | None = None
+    projects_invalidator: ProjectsInvalidationCoordinator | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
+        nonlocal work_store, projects_projection, projects_unavailable_detail, projects_invalidator
         if gateway_agent is None or gateway_mcp is None or recovery is None or session_processes is None:
             raise RuntimeError("gateway foreground coordinators are unavailable")
         agent = gateway_agent
+
+        runtime_data_root = (
+            composition.preflight.runtime_data_root
+            or session_manager.sessions_root.parent
+        )
+        owner_store_id = hashlib.sha256(
+            str(session_manager.sessions_dir.resolve()).encode()
+        ).hexdigest()
+        try:
+            work_store = WorkStore.for_runtime(
+                runtime_data_root, owner_store_id=owner_store_id
+            )
+            projects_projection = ProjectsReadProjection(
+                work_store,
+                source_reader=session_manager,
+                run_state_reader=agent.run_control,
+                approvals_reader=agent,
+                session_metadata_reader=session_manager,
+                config_provider=lambda: config,
+            )
+            projects_unavailable_detail = None
+        except Exception as exc:
+            logger.warning("Projects work store construction failed: {}", exc)
+            work_store = None
+            projects_projection = None
+            projects_unavailable_detail = str(exc)
+        projects_invalidator = ProjectsInvalidationCoordinator(
+            bus=bus,
+            work_store=work_store,
+        )
 
         def update_skill_state(disabled_skills: set[str]) -> None:
             config.agents.defaults.disabled_skills = sorted(disabled_skills)
@@ -455,6 +497,9 @@ def _run_gateway(
             webui_list_session_processes=session_processes.list,
             webui_read_session_process_output=session_processes.output,
             webui_terminate_session_process=session_processes.terminate,
+            webui_projects_projection=projects_projection,
+            webui_projects_unavailable_detail=projects_unavailable_detail,
+            webui_projects_invalidator=projects_invalidator,
             config_path=Path(config_path),
         )
 
@@ -640,6 +685,17 @@ def _run_gateway(
             await handle.mcp.connect()
             assert recovery is not None
             await recovery.scan()
+            if work_store is not None:
+                try:
+                    await work_store.initialize()
+                except Exception as exc:
+                    logger.warning("Projects work store initialization failed: {}", exc)
+                    websocket_channel = channels.get_channel("websocket")
+                    ws_gateway = getattr(websocket_channel, "gateway", None)
+                    http_handler = getattr(ws_gateway, "http", None)
+                    if http_handler is not None:
+                        http_handler.projects_projection = None
+                        http_handler.projects_unavailable_detail = str(exc)
             if config.gateway.cron.enabled:
                 from kohaku.cron.gateway import GatewayCron
 
@@ -676,7 +732,20 @@ def _run_gateway(
                 schedule_background=schedule_webui,
                 recovery=recovery,
             )
-            disconnect_webui = webui_turns.subscribe()
+            disconnect_webui_turns = webui_turns.subscribe()
+            disconnect_projects = (
+                projects_invalidator.start()
+                if projects_invalidator is not None
+                else (lambda: None)
+            )
+
+            def disconnect_all_webui() -> None:
+                try:
+                    disconnect_projects()
+                finally:
+                    disconnect_webui_turns()
+
+            disconnect_webui = disconnect_all_webui
             console.print(
                 f"{__logo__} Starting kohaku gateway version {__version__} on port {port}..."
             )
