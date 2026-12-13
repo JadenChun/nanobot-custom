@@ -1,6 +1,6 @@
 # Kohaku SuperAgent implementation plan
 
-**Updated 13 December 2026 · Increments 1–3 & Increment 4 Wave 1 complete · Increment 4 Wave 2 (WP-13A) prepped**
+**Updated 13 December 2026 · Increments 1–4 complete · Increment 5 ready for implementation**
 
 [Architecture v3](superagent.md) governs this plan. The source baseline is
 `staging` at `a128d3ab7a4730b92457006723b0e2a14a188c33`.
@@ -16,8 +16,8 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 | **1 · Observe** | `feat/superagent-inc1` (`fc12c8e03`) | **DONE (Exit Gate 1 PASS)** | WP-1, WP-2, WP-3, WP-4, WP-5 | 162 Python tests, 2,311/2,313 WebUI tests (2 pre-existing `staging` failures from `acd37222d`), `ruff` 0, `basedpyright` 0, WebUI build pass. Zero LLM calls / zero transcript scans per Projects read. |
 | **2 · Record** | `feat/superagent-inc2` (`6ba332137`) | **DONE (Exit Gate 2 PASS)** | WP-6, WP-8 (Wave 1); WP-7A, WP-7B (Wave 2) | 288 Python tests, 65 Inc 1+2 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Covers crash replay, direct-input conflict, decision corrections, `/new` reconnect, shared snapshots, and Acme/Home→Beacon memory/Dream isolation. |
 | **3 · Suggest** | `feat/superagent-inc3` (`b1567d15a`) | **DONE (Exit Gate 3 PASS)** | WP-9A, WP-9B, WP-10 | 273 Python tests, 72 Inc 1–3 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Suggest-only `propose_work_action`, `lookup_project_work`, `delivered_presentations` card binding, `superagent.model_routing` config + Settings UI, A3–A6 eval harness, optional `PriorityProvider` experiment. |
-| **4 · Deliver** | `feat/superagent-inc4` | **IN PROGRESS (Wave 1 DONE, Wave 2 ready)** | **Wave 1 (DONE):** WP-11, WP-12 (+ WP-15 pre-write overlap), WP-13B<br>**Wave 2 (ready):** WP-13A + Exit Test 4 | Wave 1 verified: 170 Python tests, 65 WebUI tests, `ruff` 0, `basedpyright` 0, WebUI build pass. Ready for `feat/superagent-wp13a-dispatch-wiring`. |
-| **5 · Create** | *(not branched yet)* | **PENDING** | WP-14, WP-15 (owner Git worktree creation + Exit Test 5) | Starts after Increment 4 Exit Gate passes. |
+| **4 · Deliver** | `feat/superagent-inc4` (WP-13A merge `237d277d8`) | **DONE (Exit Gate 4 PASS)** | WP-11, WP-12, WP-13A/B, WP-15 overlap guard | 381 focused Python tests, 65 WebUI tests, WebUI build, Ruff and basedpyright on changed Python files passed. |
+| **5 · Create** | `feat/superagent-inc5` | **READY** | WP-14 and WP-15 in parallel, then integration and Exit Test 5 | [Implementation prompts and file ownership](superagent-inc5-contract.md) |
 
 ### Detailed work-package tracker
 
@@ -33,7 +33,7 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 - [x] **WP-10** — A3–A6 routing evaluation corpus & harness (`routing_eval.py`) and optional provider-scoped `PriorityProvider` experiment (`kohaku/providers/priority_provider.py`)
 - [x] **WP-11** — Destination-owned durable routed queue (`kohaku/session/routed_queue.py`), `RoutedActionEvidence` (`input_attempt.py`) & isolated one-action model admission (`loop.py`)
 - [x] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py`
-- [ ] **WP-13** — Delivery status UI (`DispatchStatusBadge.tsx`, `WorkProposalCard.tsx`, `ProjectsView.tsx`, `HomeView.tsx`) **DONE**; Wave 2 HTTP/Mobile/Gateway wiring (`feat/superagent-wp13a-dispatch-wiring`) + Exit Test 4 **READY**
+- [x] **WP-13** — Delivery status UI, owner confirmation and withdrawal, HTTP/Mobile contracts, gateway recovery and Exit Test 4
 - [ ] **WP-14** — Recoverable session launch reservations & atomic successor replacement (`lifecycle.py`)
 - [ ] **WP-15** — Owner-authorized Git worktree creation & Exit Test 5
 
@@ -44,23 +44,39 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 - Increment 2 Wave 2: [`docs/architecture/superagent-inc2-wp7-contract.md`](superagent-inc2-wp7-contract.md)
 - Increment 3: [`docs/architecture/superagent-inc3-contract.md`](superagent-inc3-contract.md)
 - Increment 4 Wave 1: [`docs/architecture/superagent-inc4-contract.md`](superagent-inc4-contract.md)
+- Increment 5 handoff and prompts — [WP-14 and WP-15](superagent-inc5-contract.md)
+
+### Increment 4 verification
+
+The [exit matrix](../../tests/projects/test_exit4_dispatch_matrix.py) terminates a
+subprocess at five boundaries for each of start, steer and next turn. It reopens
+both stores and checks receipt replay and effects. The live gateway tests race
+two operation IDs for the same step in each mode, verify a single delivery
+and preserve a direct turn's separate preset. Desktop HTTP and Mobile transport
+are tested separately. The matrix also covers correction order, Stop, reset,
+replacement and intervening direct input. Dispatch remains opt-in.
 
 ### Resume on another device
 
-All integration branches (`feat/superagent-inc1`..`feat/superagent-inc4`) and the 3 Increment 4 Wave 1 branches are pushed to `origin` (`staging` remains untouched at `a128d3ab7`). To resume Increment 4 Wave 1 on another machine:
+Fetch the branches and switch to the desired track from a clean checkout.
+Use the integration branch for review and merging.
 
 ```bash
-git fetch --all --prune
-git checkout -B feat/superagent-inc4 origin/feat/superagent-inc4
-
-# Optional: recreate the 3 parallel Increment 4 Wave 1 worktrees
-mkdir -p ../kohaku-superagent-worktrees
-git worktree add ../kohaku-superagent-worktrees/wp11-session-ordering origin/feat/superagent-wp11-session-ordering -B feat/superagent-wp11-session-ordering
-git worktree add ../kohaku-superagent-worktrees/wp12-dispatcher-overlap origin/feat/superagent-wp12-dispatcher-overlap -B feat/superagent-wp12-dispatcher-overlap
-git worktree add ../kohaku-superagent-worktrees/wp13b-webui-dispatch origin/feat/superagent-wp13b-webui-dispatch -B feat/superagent-wp13b-webui-dispatch
+git fetch origin
+git switch feat/superagent-inc5
+git pull --ff-only
 ```
 
-Follow [`docs/architecture/superagent-inc4-contract.md`](superagent-inc4-contract.md) for the exact 3-track file ownership (`WP-11`, `WP-12`, `WP-13B`), merge them into `feat/superagent-inc4`, then run Wave 2 (`WP-13A` HTTP/Mobile/Gateway wiring + Exit Test 4) before starting Increment 5 (`WP-14`, `WP-15`).
+For separate implementation sessions, use one checkout per track and the
+[matching task prompt](superagent-inc5-contract.md).
+
+```bash
+git worktree add --track -b codex/superagent-wp14-lifecycle ../wp14-lifecycle origin/codex/superagent-wp14-lifecycle
+git worktree add --track -b codex/superagent-wp15-worktree ../wp15-worktree origin/codex/superagent-wp15-worktree
+```
+
+These creation commands assume a fresh clone. For existing worktrees, run
+`git pull --ff-only` inside each. Keep `staging` unchanged.
 
 ## Overview of all five increments
 
