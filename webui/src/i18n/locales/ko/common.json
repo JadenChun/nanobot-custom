@@ -1991,5 +1991,118 @@
       "decline": "거절",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "만료됨"
+    },
+    "actions": {
+      "openChat": "채팅 열기",
+      "refresh": "새로고침",
+      "retry": "다시 시도"
+    },
+    "approval": {
+      "separateLabel": "런타임 승인 · {{project}}"
+    },
+    "create": {
+      "toggle": "새 프로젝트",
+      "nameLabel": "프로젝트 이름",
+      "namePlaceholder": "예: Acme 제안서",
+      "purposeLabel": "목적(선택)",
+      "purposePlaceholder": "이 프로젝트의 목표 요약",
+      "workspaceRefsLabel": "작업 공간 경로(선택, 쉼표로 구분)",
+      "submit": "프로젝트 만들기",
+      "failed": "프로젝트를 만들지 못했습니다."
+    },
+    "question": {
+      "cardAria": "작업 질문: {{title}}",
+      "forRecipient": "대상: {{recipient}}",
+      "savedFallback": "결정 저장됨: {{value}}",
+      "savedDispatched": "저장 및 전송되었습니다.",
+      "saveOnlyNotice": "저장 전용 · 자동 전송되지 않았습니다.",
+      "saveFailed": "결정을 저장하지 못했습니다. 다시 시도하세요.",
+      "alreadyResolvedValue": "이미 해결됨: {{value}} (rev {{revision}})",
+      "alreadyResolved": "이 질문은 이미 해결되었습니다.",
+      "alreadyResolvedHint": "저장된 값을 바꾸려면 결정 정정을 사용하세요.",
+      "directInputConflictTitle": "이 질문 이후 연결된 채팅에 새 직접 입력이 있었습니다",
+      "directInputConflictHint": "저장하기 전에 아래 메시지를 검토하세요. 직접 입력은 자동으로 전달되지 않습니다.",
+      "confirmMeaningAndSave": "의미 확인 후 저장",
+      "markUnrelatedAndSave": "무관함으로 표시 후 저장",
+      "directInputObserved": "최근 직접 채팅 입력:",
+      "customAnswer": "직접 입력 답변",
+      "addReason": "사유 추가",
+      "reasonPlaceholder": "사유(선택)",
+      "customAnswerLabel": "결정 답변",
+      "customAnswerPlaceholder": "결정 값을 입력하세요…",
+      "saveDecision": "결정 저장"
+    },
+    "decisions": {
+      "heading": "결정 사항",
+      "correctAction": "결정 정정",
+      "correctFailed": "결정을 업데이트하지 못했습니다.",
+      "newValueLabel": "새 값",
+      "newValuePlaceholder": "새 결정 값",
+      "reasonLabel": "사유",
+      "reasonPlaceholder": "정정 사유",
+      "saveCorrection": "정정 저장"
+    },
+    "flaggedResults": {
+      "heading": "검토가 필요한 결과",
+      "badge": "검토 필요"
+    },
+    "outcomes": {
+      "new": "새 결과물",
+      "objectiveLabel": "결과 목표",
+      "objectivePlaceholder": "예: 비용 섹션 작성",
+      "criteriaLabel": "완료 기준(선택)",
+      "criteriaPlaceholder": "지원 비용 비교 확정 및 예산 상한 설정",
+      "createSubmit": "결과물 만들기",
+      "created": "결과물이 생성되었습니다.",
+      "createFailed": "결과물을 만들지 못했습니다.",
+      "updated": "결과물이 업데이트되었습니다.",
+      "updateFailed": "결과물을 업데이트하지 못했습니다.",
+      "accept": "수락",
+      "hold": "보류",
+      "resume": "재개",
+      "cancel": "취소",
+      "reopen": "다시 열기"
+    },
+    "assignments": {
+      "linkChat": "채팅 연결",
+      "roleLabel": "역할",
+      "outcomeLabel": "결과물(선택)",
+      "projectLevel": "프로젝트 전체",
+      "sessionKeyLabel": "채팅 세션 키",
+      "pickExistingChat": "기존 채팅 선택",
+      "pickChatOption": "기존 채팅을 선택하거나 아래에 키를 입력…",
+      "attachSubmit": "채팅 연결",
+      "attached": "채팅을 {{role}} 역할로 연결했습니다.",
+      "attachFailed": "채팅을 연결하지 못했습니다.",
+      "reuseDeniedTitle": "이 채팅은 연결할 수 없습니다 ({{reason}})",
+      "startNewChat": "새 채팅 시작",
+      "originReset": "채팅 초기화 (/new)",
+      "reconnectAction": "이 채팅 다시 연결",
+      "reconnectBanner": "이 채팅이 초기화(/new)되었습니다. 프로젝트 추적을 재개하려면 다시 연결하세요.",
+      "reconnected": "{{role}} 역할을 초기화된 채팅에 다시 연결했습니다.",
+      "reconnectFailed": "채팅을 다시 연결하지 못했습니다.",
+      "endLink": "연결 해제",
+      "ended": "{{role}} 연결을 해제했습니다.",
+      "endFailed": "연결을 해제하지 못했습니다."
+    },
+    "artifacts": {
+      "heading": "공유 스냅샷",
+      "shareToggle": "스냅샷 공유",
+      "targetLabel": "수신 세션",
+      "sourceSessionLabel": "원본 세션 키",
+      "sourcePathLabel": "원본 파일 경로",
+      "labelInput": "레이블(선택)",
+      "shareSubmit": "스냅샷 공유",
+      "shared": "스냅샷 공유됨: {{label}}",
+      "shareFailed": "스냅샷을 공유하지 못했습니다.",
+      "recipient": "수신자: {{assignment}}",
+      "revokeAction": "철회",
+      "revoked": "스냅샷 철회됨: {{label}}",
+      "revokeFailed": "스냅샷을 철회하지 못했습니다."
+    }
   }
 }

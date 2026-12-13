@@ -1,29 +1,60 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CircleHelp,
   Clock,
   Eye,
+  FileText,
+  Link2,
   Loader2,
   Menu,
+  Plus,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
+  Unlink2,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
+import { ApprovalRequestCard } from "@/components/thread/ApprovalRequestCard";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
+import {
+  attachProjectAssignment,
+  correctProjectDecision,
+  createProject,
+  createProjectOperationId,
+  createProjectOutcome,
+  endProjectAssignment,
+  parseProjectMutationError,
+  reconnectProjectAssignment,
+  revokeProjectArtifact,
+  shareProjectArtifact,
+  updateProjectOutcome,
+  type WebUIMutationTransport,
+} from "@/lib/api";
 import type {
+  ApprovalTargetPayload,
   AttentionItemPayload,
+  FlaggedResultPayload,
   OutcomeOverviewPayload,
+  ProjectDecisionPayload,
   ProjectDetailResponse,
   ProjectOverviewPayload,
   ProjectsOverviewResponse,
+  ReuseDeniedDetails,
   SessionAssignmentRowPayload,
+  SharedArtifactPayload,
 } from "@/lib/projects-types";
+import type { ApprovalDecisionPayload, ChatSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useOptionalClient } from "@/providers/ClientProvider";
+import { WorkQuestionCard } from "./WorkQuestionCard";
 import {
+  collectProjectSessions,
   formatActivityDirection,
   formatAttentionKindLabel,
   formatModelMetadata,
@@ -59,6 +90,17 @@ export interface ProjectsViewProps {
   restoreFocusId?: string | null;
   onFocusRestored?: () => void;
   active?: boolean;
+  transport?: WebUIMutationTransport | null;
+  mutationsEnabled?: boolean;
+  availableSessions?: ChatSummary[];
+  onMutated?: (projectId?: string) => void;
+  onStartNewChat?: (project: ProjectOverviewPayload) => void;
+  onApproveRuntimeApproval?: (
+    target: ApprovalTargetPayload,
+    decision: ApprovalDecisionPayload["decision"],
+  ) => Promise<void> | void;
+  focusDecisionJump?: { projectId: string; decisionEntryId: string } | null;
+  onClearFocusDecisionJump?: () => void;
 }
 
 function staleReasonLabel(reason: ProjectsStaleReason | null | undefined): string {
@@ -71,6 +113,38 @@ function staleReasonLabel(reason: ProjectsStaleReason | null | undefined): strin
     default:
       return "Freshness expired";
   }
+}
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatMutationErrorText(error: unknown, fallback: string): string {
+  const parsed = parseProjectMutationError(error);
+  if (parsed) return parsed.detail;
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+/**
+ * Stable per-intent `operation_id` tracker for project forms and row actions.
+ * Retrying the same payload reuses the same `operation_id`; changing the payload
+ * allocates a fresh `operation_id`.
+ */
+function useStableOperationId() {
+  const intentRef = useRef<{ signature: string; operationId: string } | null>(null);
+  return (action: string, payload: unknown): string => {
+    const signature = `${action}:${JSON.stringify(payload)}`;
+    if (intentRef.current && intentRef.current.signature === signature) {
+      return intentRef.current.operationId;
+    }
+    const operationId = createProjectOperationId("op_proj");
+    intentRef.current = { signature, operationId };
+    return operationId;
+  };
 }
 
 export function ProjectsView({
@@ -100,10 +174,38 @@ export function ProjectsView({
   restoreFocusId = null,
   onFocusRestored,
   active = true,
+  transport: propTransport,
+  mutationsEnabled,
+  availableSessions = [],
+  onMutated,
+  onStartNewChat,
+  onApproveRuntimeApproval,
+  focusDecisionJump = null,
+  onClearFocusDecisionJump,
 }: ProjectsViewProps) {
+  const { t } = useTranslation();
+  const clientCtx = useOptionalClient();
+  const transport = propTransport ?? clientCtx?.client ?? null;
+
   const [localExpandedIds, setLocalExpandedIds] = useState<Set<string>>(() => new Set());
   const expandedIds = controlledExpandedIds ?? localExpandedIds;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectPurpose, setNewProjectPurpose] = useState("");
+  const [newProjectRefs, setNewProjectRefs] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [createProjectError, setCreateProjectError] = useState<string | null>(null);
+  const getOpId = useStableOperationId();
+
+  const effectiveMutationsEnabled = Boolean(
+    transport
+    && (
+      mutationsEnabled
+      ?? Object.values(detailsByProjectId).some((detail) => detail.mutations_enabled === true)
+    ),
+  );
 
   useLayoutEffect(() => {
     if (!active) return;
@@ -126,6 +228,36 @@ export function ProjectsView({
     }
   }, [active, onFocusRestored, restoreFocusId]);
 
+  const ensureProjectExpanded = (projectId: string) => {
+    if (expandedIds.has(projectId)) return;
+    if (onToggleProject) {
+      onToggleProject(projectId);
+    } else {
+      setLocalExpandedIds((current) => {
+        const next = new Set(current);
+        next.add(projectId);
+        return next;
+      });
+    }
+    onExpandProject?.(projectId);
+  };
+
+  useEffect(() => {
+    if (!focusDecisionJump) return;
+    if (!expandedIds.has(focusDecisionJump.projectId)) {
+      if (onToggleProject) {
+        onToggleProject(focusDecisionJump.projectId);
+      } else {
+        setLocalExpandedIds((current) => {
+          const next = new Set(current);
+          next.add(focusDecisionJump.projectId);
+          return next;
+        });
+      }
+      onExpandProject?.(focusDecisionJump.projectId);
+    }
+  }, [expandedIds, focusDecisionJump, onExpandProject, onToggleProject]);
+
   const handleToggleProject = (projectId: string) => {
     const willExpand = !expandedIds.has(projectId);
     if (onToggleProject) {
@@ -140,6 +272,54 @@ export function ProjectsView({
     }
     if (willExpand) {
       onExpandProject?.(projectId);
+    }
+  };
+
+  const handleCreateProject = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!transport || !effectiveMutationsEnabled || isStale) return;
+    const name = newProjectName.trim();
+    if (!name) return;
+    const purpose = newProjectPurpose.trim();
+    const workspaceRefs = newProjectRefs
+      .split(/[\n,]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const payload = {
+      name,
+      ...(purpose ? { purpose } : {}),
+      ...(workspaceRefs.length > 0 ? { workspace_refs: workspaceRefs } : {}),
+    };
+    const operationId = getOpId("projects.project.create", payload);
+    setCreatingProject(true);
+    setCreateProjectError(null);
+    try {
+      const response = await createProject(transport, {
+        operation_id: operationId,
+        ...payload,
+      });
+      setNewProjectName("");
+      setNewProjectPurpose("");
+      setNewProjectRefs("");
+      setCreateProjectOpen(false);
+      onMutated?.(response.project.id);
+      onExpandProject?.(response.project.id);
+      if (!onToggleProject) {
+        setLocalExpandedIds((current) => {
+          const next = new Set(current);
+          next.add(response.project.id);
+          return next;
+        });
+      }
+    } catch (err) {
+      setCreateProjectError(
+        formatMutationErrorText(
+          err,
+          t("projects.create.failed", { defaultValue: "Could not create project." }),
+        ),
+      );
+    } finally {
+      setCreatingProject(false);
     }
   };
 
@@ -241,7 +421,110 @@ export function ProjectsView({
                 </p>
               ) : null}
             </div>
+            {effectiveMutationsEnabled && !accessRevoked ? (
+              <button
+                type="button"
+                aria-expanded={createProjectOpen}
+                onClick={() => {
+                  setCreateProjectOpen((open) => !open);
+                  setCreateProjectError(null);
+                }}
+                disabled={isStale}
+                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                <span>{t("projects.create.toggle", { defaultValue: "New project" })}</span>
+              </button>
+            ) : null}
           </div>
+
+          {createProjectOpen && effectiveMutationsEnabled && !accessRevoked ? (
+            <form
+              onSubmit={handleCreateProject}
+              data-testid="create-project-form"
+              className="mb-6 space-y-3 rounded-lg border border-border/80 bg-muted/20 p-4"
+            >
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-project-name"
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.create.nameLabel", { defaultValue: "Project name" })}
+                </label>
+                <input
+                  id="new-project-name"
+                  type="text"
+                  required
+                  value={newProjectName}
+                  disabled={creatingProject}
+                  onChange={(event) => setNewProjectName(event.target.value)}
+                  placeholder={t("projects.create.namePlaceholder", { defaultValue: "e.g. Acme proposal" })}
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-project-purpose"
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.create.purposeLabel", { defaultValue: "Purpose (optional)" })}
+                </label>
+                <input
+                  id="new-project-purpose"
+                  type="text"
+                  value={newProjectPurpose}
+                  disabled={creatingProject}
+                  onChange={(event) => setNewProjectPurpose(event.target.value)}
+                  placeholder={t("projects.create.purposePlaceholder", {
+                    defaultValue: "Short summary of what this project delivers",
+                  })}
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="new-project-refs"
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.create.workspaceRefsLabel", {
+                    defaultValue: "Workspace paths (optional, comma-separated)",
+                  })}
+                </label>
+                <input
+                  id="new-project-refs"
+                  type="text"
+                  value={newProjectRefs}
+                  disabled={creatingProject}
+                  onChange={(event) => setNewProjectRefs(event.target.value)}
+                  placeholder="/workspaces/acme"
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+              {createProjectError ? (
+                <p role="alert" className="text-[12px] text-destructive">
+                  {createProjectError}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={creatingProject}
+                  onClick={() => setCreateProjectOpen(false)}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                >
+                  {t("common.cancel", { defaultValue: "Cancel" })}
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingProject || !newProjectName.trim() || isStale}
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {creatingProject ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                  <span>{t("projects.create.submit", { defaultValue: "Create project" })}</span>
+                </button>
+              </div>
+            </form>
+          ) : null}
 
           {accessRevoked ? (
             <div
@@ -291,17 +574,35 @@ export function ProjectsView({
               {projects.map((project) => {
                 const detail = detailsByProjectId[project.id];
                 const resolvedProject = detail?.project ?? project;
+                const projectMutationsEnabled = Boolean(
+                  transport && (detail?.mutations_enabled ?? mutationsEnabled ?? false),
+                );
                 return (
                   <ProjectRow
                     key={project.id}
                     project={resolvedProject}
+                    detail={detail}
                     historicalAssignments={detail?.historical_assignments ?? []}
                     detailLoading={detailLoadingId === project.id}
                     detailError={detailErrorsByProjectId[project.id] ?? null}
                     expanded={expandedIds.has(project.id)}
                     isStale={isStale}
+                    transport={transport}
+                    mutationsEnabled={projectMutationsEnabled}
+                    availableSessions={availableSessions}
+                    focusDecisionId={
+                      focusDecisionJump?.projectId === project.id
+                        ? focusDecisionJump.decisionEntryId
+                        : null
+                    }
+                    onClearFocusDecision={onClearFocusDecisionJump}
+                    onEnsureExpanded={() => ensureProjectExpanded(project.id)}
                     onToggle={() => handleToggleProject(project.id)}
+                    onRefresh={onRefresh}
+                    onMutated={() => onMutated?.(project.id)}
                     onOpenChat={onOpenChat}
+                    onStartNewChat={onStartNewChat}
+                    onApproveRuntimeApproval={onApproveRuntimeApproval}
                   />
                 );
               })}
@@ -315,23 +616,98 @@ export function ProjectsView({
 
 function ProjectRow({
   project,
+  detail,
   historicalAssignments,
   detailLoading,
   detailError,
   expanded,
   isStale,
+  transport,
+  mutationsEnabled,
+  availableSessions,
+  focusDecisionId,
+  onClearFocusDecision,
+  onEnsureExpanded,
   onToggle,
+  onRefresh,
+  onMutated,
   onOpenChat,
+  onStartNewChat,
+  onApproveRuntimeApproval,
 }: {
   project: ProjectOverviewPayload;
+  detail?: ProjectDetailResponse;
   historicalAssignments: SessionAssignmentRowPayload[];
   detailLoading: boolean;
   detailError: string | null;
   expanded: boolean;
   isStale: boolean;
+  transport: WebUIMutationTransport | null;
+  mutationsEnabled: boolean;
+  availableSessions: ChatSummary[];
+  focusDecisionId: string | null;
+  onClearFocusDecision?: () => void;
+  onEnsureExpanded: () => void;
   onToggle: () => void;
+  onRefresh: () => void;
+  onMutated: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
+  onStartNewChat?: (project: ProjectOverviewPayload) => void;
+  onApproveRuntimeApproval?: (
+    target: ApprovalTargetPayload,
+    decision: ApprovalDecisionPayload["decision"],
+  ) => Promise<void> | void;
 }) {
+  const { t } = useTranslation();
+  const getOpId = useStableOperationId();
+
+  const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [newOutcomeOpen, setNewOutcomeOpen] = useState(false);
+  const [newOutcomeObjective, setNewOutcomeObjective] = useState("");
+  const [newOutcomeCriteria, setNewOutcomeCriteria] = useState("");
+  const [creatingOutcome, setCreatingOutcome] = useState(false);
+
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [attachRole, setAttachRole] = useState("");
+  const [attachSessionKey, setAttachSessionKey] = useState("");
+  const [attachOutcomeId, setAttachOutcomeId] = useState("");
+  const [attaching, setAttaching] = useState(false);
+  const [reuseDenied, setReuseDenied] = useState<{ detail: string; details: ReuseDeniedDetails } | null>(null);
+
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareTargetAssignmentId, setShareTargetAssignmentId] = useState("");
+  const [shareSourceSessionKey, setShareSourceSessionKey] = useState("");
+  const [shareSourcePath, setShareSourcePath] = useState("");
+  const [shareLabel, setShareLabel] = useState("");
+  const [sharingArtifact, setSharingArtifact] = useState(false);
+  const [revokingArtifactId, setRevokingArtifactId] = useState<string | null>(null);
+
+  const [correctingDecisionId, setCorrectingDecisionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (focusDecisionId) {
+      setCorrectingDecisionId(focusDecisionId);
+      onClearFocusDecision?.();
+    }
+  }, [focusDecisionId, onClearFocusDecision]);
+
+  const activeSessions = useMemo(() => collectProjectSessions(project), [project]);
+  const decisions = detail?.decisions ?? [];
+  const flaggedResults = detail?.flagged_results ?? [];
+  const sharedArtifacts = detail?.shared_artifacts ?? [];
+  const flaggedByAssignmentId = useMemo(() => {
+    const map = new Map<string, FlaggedResultPayload[]>();
+    for (const item of flaggedResults) {
+      if (!item.assignment_id) continue;
+      const list = map.get(item.assignment_id) ?? [];
+      list.push(item);
+      map.set(item.assignment_id, list);
+    }
+    return map;
+  }, [flaggedResults]);
+
   const countsLabel = [
     project.counts.active_runs > 0 ? `${project.counts.active_runs} running` : null,
     project.counts.needs_attention > 0 ? `${project.counts.needs_attention} needs you` : null,
@@ -341,6 +717,159 @@ function ProjectRow({
   ]
     .filter(Boolean)
     .join(" · ");
+
+  const handleCreateOutcome = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!transport || !mutationsEnabled || isStale) return;
+    const objective = newOutcomeObjective.trim();
+    if (!objective) return;
+    const criteria = newOutcomeCriteria.trim();
+    const payload = {
+      project_id: project.id,
+      objective,
+      ...(criteria ? { criteria } : {}),
+    };
+    const operationId = getOpId("projects.outcome.create", payload);
+    setCreatingOutcome(true);
+    setActionError(null);
+    try {
+      await createProjectOutcome(transport, { operation_id: operationId, ...payload });
+      setNewOutcomeObjective("");
+      setNewOutcomeCriteria("");
+      setNewOutcomeOpen(false);
+      setStatusNotice({
+        text: t("projects.outcomes.created", { defaultValue: "Outcome created." }),
+      });
+      onMutated();
+    } catch (err) {
+      setActionError(
+        formatMutationErrorText(
+          err,
+          t("projects.outcomes.createFailed", { defaultValue: "Could not create outcome." }),
+        ),
+      );
+    } finally {
+      setCreatingOutcome(false);
+    }
+  };
+
+  const handleAttachSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!transport || !mutationsEnabled || isStale) return;
+    const role = attachRole.trim();
+    const sessionKey = attachSessionKey.trim();
+    if (!role || !sessionKey) return;
+    const payload = {
+      project_id: project.id,
+      role,
+      session_key: sessionKey,
+      ...(attachOutcomeId ? { outcome_id: attachOutcomeId } : {}),
+    };
+    const operationId = getOpId("projects.assignment.attach", payload);
+    setAttaching(true);
+    setActionError(null);
+    setReuseDenied(null);
+    try {
+      await attachProjectAssignment(transport, { operation_id: operationId, ...payload });
+      setAttachRole("");
+      setAttachSessionKey("");
+      setAttachOutcomeId("");
+      setAttachOpen(false);
+      setStatusNotice({
+        text: t("projects.assignments.attached", {
+          defaultValue: "Chat linked as {{role}}.",
+          role,
+        }),
+      });
+      onMutated();
+    } catch (err) {
+      const parsed = parseProjectMutationError(err);
+      if (parsed?.code === "reuse_denied") {
+        setReuseDenied({
+          detail: parsed.detail,
+          details: parsed.reuseDenied ?? { reason_code: "reuse_denied", requires_fresh_session: true },
+        });
+      } else {
+        setActionError(
+          formatMutationErrorText(
+            err,
+            t("projects.assignments.attachFailed", { defaultValue: "Could not link chat." }),
+          ),
+        );
+      }
+    } finally {
+      setAttaching(false);
+    }
+  };
+
+  const handleShareSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!transport || !mutationsEnabled || isStale) return;
+    const targetAssignmentId = shareTargetAssignmentId || activeSessions[0]?.assignment_id || "";
+    const sourceSessionKey = shareSourceSessionKey.trim();
+    const sourcePath = shareSourcePath.trim();
+    if (!targetAssignmentId || !sourceSessionKey || !sourcePath) return;
+    const label = shareLabel.trim();
+    const payload = {
+      project_id: project.id,
+      target_assignment_id: targetAssignmentId,
+      source_session_key: sourceSessionKey,
+      source_path: sourcePath,
+      ...(label ? { label } : {}),
+    };
+    const operationId = getOpId("projects.artifact.share", payload);
+    setSharingArtifact(true);
+    setActionError(null);
+    try {
+      const res = await shareProjectArtifact(transport, { operation_id: operationId, ...payload });
+      setShareSourcePath("");
+      setShareLabel("");
+      setShareOpen(false);
+      setStatusNotice({
+        text: t("projects.artifacts.shared", {
+          defaultValue: "Shared snapshot: {{label}}.",
+          label: res.artifact.label,
+        }),
+      });
+      onMutated();
+    } catch (err) {
+      setActionError(
+        formatMutationErrorText(
+          err,
+          t("projects.artifacts.shareFailed", { defaultValue: "Could not share snapshot." }),
+        ),
+      );
+    } finally {
+      setSharingArtifact(false);
+    }
+  };
+
+  const handleRevokeArtifact = async (artifact: SharedArtifactPayload) => {
+    if (!transport || !mutationsEnabled || isStale) return;
+    const payload = { project_id: project.id, artifact_id: artifact.id };
+    const operationId = getOpId("projects.artifact.revoke", payload);
+    setRevokingArtifactId(artifact.id);
+    setActionError(null);
+    try {
+      await revokeProjectArtifact(transport, { operation_id: operationId, ...payload });
+      setStatusNotice({
+        text: t("projects.artifacts.revoked", {
+          defaultValue: "Revoked snapshot {{label}}.",
+          label: artifact.label,
+        }),
+      });
+      onMutated();
+    } catch (err) {
+      setActionError(
+        formatMutationErrorText(
+          err,
+          t("projects.artifacts.revokeFailed", { defaultValue: "Could not revoke snapshot." }),
+        ),
+      );
+    } finally {
+      setRevokingArtifactId(null);
+    }
+  };
 
   return (
     <article
@@ -391,14 +920,86 @@ function ProjectRow({
 
       {project.attention_items.length > 0 ? (
         <div className="mt-3 space-y-2 pl-6">
-          {project.attention_items.map((item) => (
-            <AttentionRow
-              key={item.id}
-              item={item}
-              isStale={isStale}
-              onOpenChat={onOpenChat}
-            />
-          ))}
+          {project.attention_items.map((item) => {
+            const canResolveQuestion = Boolean(
+              item.kind === "question"
+              && item.question_entry_id
+              && typeof item.question_revision === "number"
+              && transport
+              && (detail?.mutations_enabled ?? true),
+            );
+            if (canResolveQuestion) {
+              return (
+                <WorkQuestionCard
+                  key={item.id}
+                  item={item}
+                  transport={transport}
+                  isStale={isStale}
+                  mutationsEnabled={detail?.mutations_enabled ?? true}
+                  testId={`attention-item-${item.id}`}
+                  onResolved={(receipt) => {
+                    setStatusNotice({
+                      text: receipt.readiness_label,
+                      saveOnly: !receipt.dispatched,
+                    });
+                    onMutated();
+                  }}
+                  onJumpToDecision={(decisionEntryId) => {
+                    onEnsureExpanded();
+                    setCorrectingDecisionId(decisionEntryId);
+                  }}
+                  onOpenChat={(sessionKey) => onOpenChat(sessionKey, `attention:${item.id}`)}
+                  onRefresh={onRefresh}
+                />
+              );
+            }
+            if (item.kind === "approval" && item.approval_target?.approval_id && onApproveRuntimeApproval) {
+              const target = item.approval_target;
+              return (
+                <div
+                  key={item.id}
+                  data-testid={`attention-item-${item.id}`}
+                  className="space-y-2"
+                >
+                  <ApprovalRequestCard
+                    summary={target.summary}
+                    command={target.command}
+                    approvalId={target.approval_id}
+                    contextLabel={`${item.project_name} · ${item.title || target.session_key}`}
+                    busy={isStale}
+                    saveExclusionCommand={target.save_exclusion_command ?? undefined}
+                    onApprove={() => void onApproveRuntimeApproval(target, "approve")}
+                    onApproveAndSave={
+                      target.save_exclusion_command
+                        ? () => void onApproveRuntimeApproval(target, "approve_and_save")
+                        : undefined
+                    }
+                    onCancel={() => void onApproveRuntimeApproval(target, "deny")}
+                  />
+                  {item.session_key ? (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        data-focus-id={`attention:${item.id}`}
+                        onClick={() => onOpenChat(item.session_key!, `attention:${item.id}`)}
+                        className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50"
+                      >
+                        Open chat
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
+            return (
+              <AttentionRow
+                key={item.id}
+                item={item}
+                isStale={isStale}
+                onOpenChat={onOpenChat}
+              />
+            );
+          })}
         </div>
       ) : null}
 
@@ -426,12 +1027,473 @@ function ProjectRow({
             </p>
           ) : null}
 
+          {statusNotice ? (
+            <div
+              role="status"
+              data-testid={`project-status-${project.id}`}
+              className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-[12px]"
+            >
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{statusNotice.text}</p>
+                {statusNotice.saveOnly ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("projects.question.saveOnlyNotice", {
+                      defaultValue: "Saved only · nothing was auto-sent.",
+                    })}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {actionError ? (
+            <div
+              role="alert"
+              data-testid={`project-action-error-${project.id}`}
+              className="flex items-start gap-2 rounded-md border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <span className="break-words [overflow-wrap:anywhere]">{actionError}</span>
+            </div>
+          ) : null}
+
+          {mutationsEnabled ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={newOutcomeOpen}
+                disabled={isStale}
+                onClick={() => {
+                  setNewOutcomeOpen((open) => !open);
+                  setActionError(null);
+                }}
+                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                <span>{t("projects.outcomes.new", { defaultValue: "New outcome" })}</span>
+              </button>
+              <button
+                type="button"
+                aria-expanded={attachOpen}
+                disabled={isStale}
+                onClick={() => {
+                  setAttachOpen((open) => !open);
+                  setActionError(null);
+                  setReuseDenied(null);
+                }}
+                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+              >
+                <Link2 className="h-3.5 w-3.5" aria-hidden />
+                <span>{t("projects.assignments.linkChat", { defaultValue: "Link chat" })}</span>
+              </button>
+              {activeSessions.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={shareOpen}
+                  disabled={isStale}
+                  onClick={() => {
+                    if (!shareTargetAssignmentId && activeSessions[0]) {
+                      setShareTargetAssignmentId(activeSessions[0].assignment_id);
+                    }
+                    setShareOpen((open) => !open);
+                    setActionError(null);
+                  }}
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+                >
+                  <FileText className="h-3.5 w-3.5" aria-hidden />
+                  <span>{t("projects.artifacts.shareToggle", { defaultValue: "Share snapshot" })}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {newOutcomeOpen && mutationsEnabled ? (
+            <form
+              onSubmit={handleCreateOutcome}
+              data-testid={`create-outcome-form-${project.id}`}
+              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
+            >
+              <div className="space-y-1">
+                <label
+                  htmlFor={`outcome-objective-${project.id}`}
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.outcomes.objectiveLabel", { defaultValue: "Outcome objective" })}
+                </label>
+                <input
+                  id={`outcome-objective-${project.id}`}
+                  type="text"
+                  required
+                  value={newOutcomeObjective}
+                  disabled={creatingOutcome}
+                  onChange={(event) => setNewOutcomeObjective(event.target.value)}
+                  placeholder={t("projects.outcomes.objectivePlaceholder", {
+                    defaultValue: "e.g. Prepare cost section",
+                  })}
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`outcome-criteria-${project.id}`}
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.outcomes.criteriaLabel", { defaultValue: "Acceptance criteria (optional)" })}
+                </label>
+                <input
+                  id={`outcome-criteria-${project.id}`}
+                  type="text"
+                  value={newOutcomeCriteria}
+                  disabled={creatingOutcome}
+                  onChange={(event) => setNewOutcomeCriteria(event.target.value)}
+                  placeholder={t("projects.outcomes.criteriaPlaceholder", {
+                    defaultValue: "Confirmed support fee comparison and budget ceiling",
+                  })}
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground"
+                />
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewOutcomeOpen(false)}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                >
+                  {t("common.cancel", { defaultValue: "Cancel" })}
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingOutcome || !newOutcomeObjective.trim() || isStale}
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {creatingOutcome ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                  <span>{t("projects.outcomes.createSubmit", { defaultValue: "Create outcome" })}</span>
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          {attachOpen && mutationsEnabled ? (
+            <form
+              onSubmit={handleAttachSubmit}
+              data-testid={`attach-assignment-form-${project.id}`}
+              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
+            >
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`attach-role-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.assignments.roleLabel", { defaultValue: "Role" })}
+                  </label>
+                  <input
+                    id={`attach-role-${project.id}`}
+                    type="text"
+                    required
+                    value={attachRole}
+                    disabled={attaching}
+                    onChange={(event) => setAttachRole(event.target.value)}
+                    placeholder="Drafting"
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`attach-outcome-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.assignments.outcomeLabel", { defaultValue: "Outcome (optional)" })}
+                  </label>
+                  <select
+                    id={`attach-outcome-${project.id}`}
+                    value={attachOutcomeId}
+                    disabled={attaching}
+                    onChange={(event) => setAttachOutcomeId(event.target.value)}
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                  >
+                    <option value="">
+                      {t("projects.assignments.projectLevel", { defaultValue: "Project-wide" })}
+                    </option>
+                    {project.outcomes.map((outcome) => (
+                      <option key={outcome.id} value={outcome.id}>
+                        {outcome.objective}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`attach-session-${project.id}`}
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.assignments.sessionKeyLabel", { defaultValue: "Chat session key" })}
+                </label>
+                {availableSessions.length > 0 ? (
+                  <select
+                    aria-label={t("projects.assignments.pickExistingChat", {
+                      defaultValue: "Choose existing chat",
+                    })}
+                    value={availableSessions.some((s) => s.key === attachSessionKey) ? attachSessionKey : ""}
+                    onChange={(event) => {
+                      if (event.target.value) setAttachSessionKey(event.target.value);
+                    }}
+                    className="mb-1.5 min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                  >
+                    <option value="">
+                      {t("projects.assignments.pickChatOption", {
+                        defaultValue: "Select an existing chat or type key below…",
+                      })}
+                    </option>
+                    {availableSessions.map((session) => (
+                      <option key={session.key} value={session.key}>
+                        {session.title || session.preview || session.key}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <input
+                  id={`attach-session-${project.id}`}
+                  type="text"
+                  required
+                  value={attachSessionKey}
+                  disabled={attaching}
+                  onChange={(event) => {
+                    setAttachSessionKey(event.target.value);
+                    setReuseDenied(null);
+                  }}
+                  placeholder="websocket:drafting"
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
+                />
+              </div>
+
+              {reuseDenied ? (
+                <div
+                  role="alert"
+                  data-testid={`reuse-denied-${project.id}`}
+                  className="space-y-2 rounded-md border border-destructive/35 bg-destructive/5 px-3 py-2.5 text-[12px]"
+                >
+                  <p className="font-medium text-destructive">
+                    {t("projects.assignments.reuseDeniedTitle", {
+                      defaultValue: "This chat cannot be linked ({{reason}})",
+                      reason: reuseDenied.details.reason_code,
+                    })}
+                  </p>
+                  <p className="text-foreground">{reuseDenied.detail}</p>
+                  {reuseDenied.details.requires_fresh_session ? (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onStartNewChat?.(project)}
+                        className="touch-target inline-flex min-h-11 items-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90"
+                      >
+                        {t("projects.assignments.startNewChat", { defaultValue: "Start a new chat" })}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setReuseDenied(null);
+                  }}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                >
+                  {t("common.cancel", { defaultValue: "Cancel" })}
+                </button>
+                <button
+                  type="submit"
+                  disabled={attaching || !attachRole.trim() || !attachSessionKey.trim() || isStale}
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {attaching ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                  <span>{t("projects.assignments.attachSubmit", { defaultValue: "Link chat" })}</span>
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          {shareOpen && mutationsEnabled && activeSessions.length > 0 ? (
+            <form
+              onSubmit={handleShareSubmit}
+              data-testid={`share-artifact-form-${project.id}`}
+              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
+            >
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`share-target-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.artifacts.targetLabel", { defaultValue: "Recipient session" })}
+                  </label>
+                  <select
+                    id={`share-target-${project.id}`}
+                    value={shareTargetAssignmentId || activeSessions[0]?.assignment_id || ""}
+                    onChange={(event) => setShareTargetAssignmentId(event.target.value)}
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                  >
+                    {activeSessions.map((session) => (
+                      <option key={session.assignment_id} value={session.assignment_id}>
+                        {session.title || session.role} ({session.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`share-source-session-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.artifacts.sourceSessionLabel", { defaultValue: "Source session key" })}
+                  </label>
+                  <input
+                    id={`share-source-session-${project.id}`}
+                    type="text"
+                    required
+                    value={shareSourceSessionKey}
+                    onChange={(event) => setShareSourceSessionKey(event.target.value)}
+                    placeholder="websocket:research"
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
+                  />
+                </div>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`share-path-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.artifacts.sourcePathLabel", { defaultValue: "Source file path" })}
+                  </label>
+                  <input
+                    id={`share-path-${project.id}`}
+                    type="text"
+                    required
+                    value={shareSourcePath}
+                    onChange={(event) => setShareSourcePath(event.target.value)}
+                    placeholder="/workspaces/acme/comparison.md"
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor={`share-label-${project.id}`}
+                    className="block text-[12px] font-medium text-foreground"
+                  >
+                    {t("projects.artifacts.labelInput", { defaultValue: "Label (optional)" })}
+                  </label>
+                  <input
+                    id={`share-label-${project.id}`}
+                    type="text"
+                    value={shareLabel}
+                    onChange={(event) => setShareLabel(event.target.value)}
+                    placeholder="Comparison v2"
+                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShareOpen(false)}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                >
+                  {t("common.cancel", { defaultValue: "Cancel" })}
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    sharingArtifact
+                    || !shareSourceSessionKey.trim()
+                    || !shareSourcePath.trim()
+                    || isStale
+                  }
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {sharingArtifact ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                  <span>{t("projects.artifacts.shareSubmit", { defaultValue: "Share snapshot" })}</span>
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          {flaggedResults.length > 0 ? (
+            <div data-testid={`flagged-results-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                {t("projects.flaggedResults.heading", { defaultValue: "Results needing review" })}
+              </h3>
+              <div className="space-y-2">
+                {flaggedResults.map((result) => (
+                  <div
+                    key={result.entry_id}
+                    data-testid={`flagged-result-${result.entry_id}`}
+                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px]"
+                  >
+                    <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-medium text-foreground">
+                        {result.summary} — used rev {result.used_revision}, current rev {result.current_revision}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {result.stale_reason} ({result.superseded_subject})
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {decisions.length > 0 ? (
+            <div data-testid={`project-decisions-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                {t("projects.decisions.heading", { defaultValue: "Decisions" })}
+              </h3>
+              <div className="divide-y divide-border/50 rounded-md border border-border/70">
+                {decisions.map((decision) => (
+                  <DecisionRow
+                    key={decision.entry_id}
+                    projectId={project.id}
+                    decision={decision}
+                    transport={transport}
+                    mutationsEnabled={mutationsEnabled}
+                    isStale={isStale}
+                    editing={correctingDecisionId === decision.entry_id}
+                    onStartEdit={() => setCorrectingDecisionId(decision.entry_id)}
+                    onCancelEdit={() => setCorrectingDecisionId(null)}
+                    onCorrected={(response) => {
+                      setCorrectingDecisionId(null);
+                      setStatusNotice({
+                        text: response.readiness_label,
+                        saveOnly: !response.dispatched,
+                      });
+                      onMutated();
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           {project.outcomes.map((outcome) => (
             <OutcomeBlock
               key={outcome.id}
               outcome={outcome}
               isStale={isStale}
+              transport={transport}
+              mutationsEnabled={mutationsEnabled}
+              flaggedByAssignmentId={flaggedByAssignmentId}
+              onStatusNotice={(notice) => setStatusNotice(notice)}
+              onError={(message) => setActionError(message)}
+              onMutated={onMutated}
               onOpenChat={onOpenChat}
+              onApproveRuntimeApproval={onApproveRuntimeApproval}
             />
           ))}
 
@@ -446,8 +1508,59 @@ function ProjectRow({
                     key={row.assignment_id}
                     row={row}
                     isStale={isStale}
+                    transport={transport}
+                    mutationsEnabled={mutationsEnabled}
+                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
+                    onStatusNotice={(notice) => setStatusNotice(notice)}
+                    onError={(message) => setActionError(message)}
+                    onMutated={onMutated}
                     onOpenChat={onOpenChat}
                   />
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {sharedArtifacts.length > 0 ? (
+            <div data-testid={`shared-artifacts-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
+              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                {t("projects.artifacts.heading", { defaultValue: "Shared snapshots" })}
+              </h3>
+              <div className="divide-y divide-border/50 rounded-md border border-border/70">
+                {sharedArtifacts.map((artifact) => (
+                  <div
+                    key={artifact.id}
+                    data-testid={`shared-artifact-${artifact.id}`}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-medium text-foreground">
+                        {artifact.label}{" "}
+                        <span className="text-[11px] font-normal text-muted-foreground">
+                          ({formatByteSize(artifact.byte_size)} · {artifact.media_type} · {artifact.status})
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("projects.artifacts.recipient", {
+                          defaultValue: "Recipient: {{assignment}}",
+                          assignment: artifact.target_assignment_id,
+                        })}
+                      </p>
+                    </div>
+                    {mutationsEnabled && artifact.status === "active" ? (
+                      <button
+                        type="button"
+                        disabled={isStale || revokingArtifactId === artifact.id}
+                        onClick={() => void handleRevokeArtifact(artifact)}
+                        className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+                      >
+                        {revokingArtifactId === artifact.id ? (
+                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
+                        ) : null}
+                        {t("projects.artifacts.revokeAction", { defaultValue: "Revoke" })}
+                      </button>
+                    ) : null}
+                  </div>
                 ))}
               </div>
             </div>
@@ -464,6 +1577,9 @@ function ProjectRow({
                     key={row.assignment_id}
                     row={row}
                     isStale={isStale}
+                    transport={null}
+                    mutationsEnabled={false}
+                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
                     onOpenChat={onOpenChat}
                   />
                 ))}
@@ -473,6 +1589,168 @@ function ProjectRow({
         </div>
       ) : null}
     </article>
+  );
+}
+
+function DecisionRow({
+  projectId,
+  decision,
+  transport,
+  mutationsEnabled,
+  isStale,
+  editing,
+  onStartEdit,
+  onCancelEdit,
+  onCorrected,
+}: {
+  projectId: string;
+  decision: ProjectDecisionPayload;
+  transport: WebUIMutationTransport | null;
+  mutationsEnabled: boolean;
+  isStale: boolean;
+  editing: boolean;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onCorrected: (response: { readiness_label: string; dispatched: boolean }) => void;
+}) {
+  const { t } = useTranslation();
+  const getOpId = useStableOperationId();
+  const [newValue, setNewValue] = useState(decision.value);
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (editing) {
+      setNewValue(decision.value);
+      setReason("");
+      setError(null);
+    }
+  }, [decision.value, editing]);
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!transport || !mutationsEnabled || isStale) return;
+    const trimmedValue = newValue.trim();
+    if (!trimmedValue) return;
+    const trimmedReason = reason.trim();
+    const payload = {
+      project_id: projectId,
+      decision_entry_id: decision.entry_id,
+      expected_revision: decision.revision,
+      new_value: trimmedValue,
+      ...(trimmedReason ? { reason: trimmedReason } : {}),
+    };
+    const operationId = getOpId("projects.decision.correct", payload);
+    setSubmitting(true);
+    setError(null);
+    try {
+      const response = await correctProjectDecision(transport, {
+        operation_id: operationId,
+        ...payload,
+      });
+      onCorrected(response);
+    } catch (err) {
+      setError(
+        formatMutationErrorText(
+          err,
+          t("projects.decisions.correctFailed", { defaultValue: "Could not update decision." }),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div data-testid={`decision-row-${decision.entry_id}`} className="px-3 py-2.5 text-[12px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-medium text-foreground">{decision.subject}</span>
+            <span className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+              {decision.value}
+            </span>
+            <span className="text-[11px] text-muted-foreground">rev {decision.revision}</span>
+          </div>
+          {decision.reason ? (
+            <p className="text-[11px] text-muted-foreground">{decision.reason}</p>
+          ) : null}
+        </div>
+        {mutationsEnabled && !editing ? (
+          <button
+            type="button"
+            disabled={isStale}
+            data-testid={`correct-decision-btn-${decision.entry_id}`}
+            onClick={onStartEdit}
+            className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+          >
+            {t("projects.decisions.correctAction", { defaultValue: "Correct decision" })}
+          </button>
+        ) : null}
+      </div>
+
+      {editing && mutationsEnabled ? (
+        <form
+          onSubmit={handleSubmit}
+          data-testid={`correct-decision-form-${decision.entry_id}`}
+          className="mt-2.5 space-y-2 border-t border-border/50 pt-2.5"
+        >
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <label className="sr-only" htmlFor={`decision-value-${decision.entry_id}`}>
+              {t("projects.decisions.newValueLabel", { defaultValue: "New value" })}
+            </label>
+            <input
+              id={`decision-value-${decision.entry_id}`}
+              type="text"
+              required
+              value={newValue}
+              disabled={submitting}
+              onChange={(event) => setNewValue(event.target.value)}
+              placeholder={t("projects.decisions.newValuePlaceholder", { defaultValue: "New decision value" })}
+              className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+            />
+            <label className="sr-only" htmlFor={`decision-reason-${decision.entry_id}`}>
+              {t("projects.decisions.reasonLabel", { defaultValue: "Reason" })}
+            </label>
+            <input
+              id={`decision-reason-${decision.entry_id}`}
+              type="text"
+              value={reason}
+              disabled={submitting}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder={t("projects.decisions.reasonPlaceholder", {
+                defaultValue: "Reason for correction",
+              })}
+              className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+            />
+          </div>
+          {error ? (
+            <p role="alert" className="text-[12px] text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onCancelEdit}
+              className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+            >
+              {t("common.cancel", { defaultValue: "Cancel" })}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !newValue.trim() || isStale}
+              className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+              <span>{t("projects.decisions.saveCorrection", { defaultValue: "Save correction" })}</span>
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }
 
@@ -540,34 +1818,142 @@ function AttentionRow({
 function OutcomeBlock({
   outcome,
   isStale,
+  transport,
+  mutationsEnabled,
+  flaggedByAssignmentId,
+  onStatusNotice,
+  onError,
+  onMutated,
   onOpenChat,
 }: {
   outcome: OutcomeOverviewPayload;
   isStale: boolean;
+  transport: WebUIMutationTransport | null;
+  mutationsEnabled: boolean;
+  flaggedByAssignmentId: Map<string, FlaggedResultPayload[]>;
+  onStatusNotice: (notice: { text: string; saveOnly?: boolean }) => void;
+  onError: (message: string | null) => void;
+  onMutated: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
+  onApproveRuntimeApproval?: (
+    target: ApprovalTargetPayload,
+    decision: ApprovalDecisionPayload["decision"],
+  ) => Promise<void> | void;
 }) {
+  const { t } = useTranslation();
+  const getOpId = useStableOperationId();
+  const [updating, setUpdating] = useState(false);
+
+  const expectedRevision = outcome.outcome_revision ?? outcome.revision;
+
+  const updateDisposition = async (patch: {
+    disposition?: "open" | "accepted" | "cancelled";
+    held?: boolean;
+  }) => {
+    if (!transport || !mutationsEnabled || isStale) return;
+    const payload = {
+      project_id: outcome.project_id,
+      outcome_id: outcome.id,
+      expected_revision: expectedRevision,
+      ...patch,
+    };
+    const operationId = getOpId("projects.outcome.update", payload);
+    setUpdating(true);
+    onError(null);
+    try {
+      await updateProjectOutcome(transport, { operation_id: operationId, ...payload });
+      onStatusNotice({
+        text: t("projects.outcomes.updated", { defaultValue: "Outcome updated." }),
+      });
+      onMutated();
+    } catch (err) {
+      onError(
+        formatMutationErrorText(
+          err,
+          t("projects.outcomes.updateFailed", { defaultValue: "Could not update outcome." }),
+        ),
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   return (
-    <div className="space-y-2 border-t border-border/50 pt-3">
+    <div data-testid={`outcome-block-${outcome.id}`} className="space-y-2 border-t border-border/50 pt-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="min-w-0 flex-1">
           <h3 className="break-words text-[13px] font-medium text-foreground [overflow-wrap:anywhere]">
             {outcome.objective}
           </h3>
+          {outcome.readiness_label ? (
+            <p className="mt-0.5 break-words text-[12px] font-medium text-foreground/85 [overflow-wrap:anywhere]">
+              {outcome.readiness_label}
+            </p>
+          ) : null}
           {outcome.next_action ? (
             <p className="mt-0.5 break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
               Next: {outcome.next_action}
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
           <span className="capitalize">{outcome.disposition}</span>
           {outcome.held ? (
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px]">
               Held
             </span>
           ) : null}
+          {(outcome.flagged_review_count ?? 0) > 0 ? (
+            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
+              {outcome.flagged_review_count} needs review
+            </span>
+          ) : null}
         </div>
       </div>
+
+      {mutationsEnabled ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {outcome.disposition === "open" ? (
+            <>
+              <button
+                type="button"
+                disabled={updating || isStale}
+                onClick={() => void updateDisposition({ disposition: "accepted" })}
+                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+              >
+                {t("projects.outcomes.accept", { defaultValue: "Accept" })}
+              </button>
+              <button
+                type="button"
+                disabled={updating || isStale}
+                onClick={() => void updateDisposition({ held: !outcome.held })}
+                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+              >
+                {outcome.held
+                  ? t("projects.outcomes.resume", { defaultValue: "Resume" })
+                  : t("projects.outcomes.hold", { defaultValue: "Hold" })}
+              </button>
+              <button
+                type="button"
+                disabled={updating || isStale}
+                onClick={() => void updateDisposition({ disposition: "cancelled" })}
+                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground disabled:opacity-50"
+              >
+                {t("projects.outcomes.cancel", { defaultValue: "Cancel" })}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={updating || isStale}
+              onClick={() => void updateDisposition({ disposition: "open" })}
+              className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+            >
+              {t("projects.outcomes.reopen", { defaultValue: "Reopen" })}
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {outcome.sessions.length > 0 ? (
         <div className="divide-y divide-border/50">
@@ -576,6 +1962,12 @@ function OutcomeBlock({
               key={row.assignment_id}
               row={row}
               isStale={isStale}
+              transport={transport}
+              mutationsEnabled={mutationsEnabled}
+              flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
+              onStatusNotice={onStatusNotice}
+              onError={onError}
+              onMutated={onMutated}
               onOpenChat={onOpenChat}
             />
           ))}
@@ -588,12 +1980,28 @@ function OutcomeBlock({
 function SessionAssignmentRow({
   row,
   isStale,
+  transport = null,
+  mutationsEnabled = false,
+  flaggedResults = [],
+  onStatusNotice,
+  onError,
+  onMutated,
   onOpenChat,
 }: {
   row: SessionAssignmentRowPayload;
   isStale: boolean;
+  transport?: WebUIMutationTransport | null;
+  mutationsEnabled?: boolean;
+  flaggedResults?: FlaggedResultPayload[];
+  onStatusNotice?: (notice: { text: string; saveOnly?: boolean }) => void;
+  onError?: (message: string | null) => void;
+  onMutated?: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
 }) {
+  const { t } = useTranslation();
+  const getOpId = useStableOperationId();
+  const [busyAction, setBusyAction] = useState<"reconnect" | "end" | null>(null);
+
   const direction = formatActivityDirection(row.live_activity);
   const resultText = formatSettlementResult(row.progress);
   const resultTime = formatObservedTimestamp(row.progress.last_result_at);
@@ -603,6 +2011,78 @@ function SessionAssignmentRow({
     row.live_activity.state === "running"
     || row.live_activity.state === "waiting_approval"
     || row.live_activity.state === "stopping";
+  const canReconnect = Boolean(
+    mutationsEnabled
+    && transport
+    && row.can_reconnect === true
+    && row.current_live_origin,
+  );
+  const expectedRevision = row.assignment_revision ?? 1;
+
+  const handleReconnect = async () => {
+    if (!transport || !canReconnect || !row.current_live_origin || isStale) return;
+    const payload = {
+      project_id: row.project_id,
+      assignment_id: row.assignment_id,
+      expected_revision: expectedRevision,
+      new_origin: row.current_live_origin,
+    };
+    const operationId = getOpId("projects.assignment.reconnect", payload);
+    setBusyAction("reconnect");
+    onError?.(null);
+    try {
+      await reconnectProjectAssignment(transport, { operation_id: operationId, ...payload });
+      onStatusNotice?.({
+        text: t("projects.assignments.reconnected", {
+          defaultValue: "Reconnected {{role}} to the reset chat.",
+          role: row.role,
+        }),
+      });
+      onMutated?.();
+    } catch (err) {
+      onError?.(
+        formatMutationErrorText(
+          err,
+          t("projects.assignments.reconnectFailed", {
+            defaultValue: "Could not reconnect chat.",
+          }),
+        ),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleEndLink = async () => {
+    if (!transport || !mutationsEnabled || isStale) return;
+    const payload = {
+      project_id: row.project_id,
+      assignment_id: row.assignment_id,
+      expected_revision: expectedRevision,
+    };
+    const operationId = getOpId("projects.assignment.end", payload);
+    setBusyAction("end");
+    onError?.(null);
+    try {
+      await endProjectAssignment(transport, { operation_id: operationId, ...payload });
+      onStatusNotice?.({
+        text: t("projects.assignments.ended", {
+          defaultValue: "Ended link for {{role}}.",
+          role: row.role,
+        }),
+      });
+      onMutated?.();
+    } catch (err) {
+      onError?.(
+        formatMutationErrorText(
+          err,
+          t("projects.assignments.endFailed", { defaultValue: "Could not end link." }),
+        ),
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <div
@@ -629,7 +2109,17 @@ function SessionAssignmentRow({
           ) : null}
           {row.origin_status !== "verified" ? (
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              Origin {row.origin_status}
+              {row.origin_status === "origin_reset"
+                ? t("projects.assignments.originReset", { defaultValue: "Chat reset (/new)" })
+                : `Origin ${row.origin_status}`}
+            </span>
+          ) : null}
+          {flaggedResults.length > 0 ? (
+            <span
+              data-testid={`session-needs-review-badge-${row.assignment_id}`}
+              className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+            >
+              {t("projects.flaggedResults.badge", { defaultValue: "Needs review" })}
             </span>
           ) : null}
           {isStale ? (
@@ -717,14 +2207,48 @@ function SessionAssignmentRow({
         ) : null}
       </div>
 
-      <button
-        type="button"
-        data-focus-id={focusId}
-        onClick={() => onOpenChat(row.session_key, focusId)}
-        className="touch-target inline-flex min-h-11 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
-      >
-        Open chat
-      </button>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        {canReconnect ? (
+          <button
+            type="button"
+            disabled={isStale || busyAction !== null}
+            onClick={() => void handleReconnect()}
+            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+          >
+            {busyAction === "reconnect" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            )}
+            <span>
+              {t("projects.assignments.reconnectAction", { defaultValue: "Reconnect this chat" })}
+            </span>
+          </button>
+        ) : null}
+        {mutationsEnabled && transport ? (
+          <button
+            type="button"
+            disabled={isStale || busyAction !== null}
+            onClick={() => void handleEndLink()}
+            className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:opacity-50"
+          >
+            {busyAction === "end" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : (
+              <Unlink2 className="h-3.5 w-3.5" aria-hidden />
+            )}
+            <span>{t("projects.assignments.endLink", { defaultValue: "End link" })}</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          data-focus-id={focusId}
+          onClick={() => onOpenChat(row.session_key, focusId)}
+          className="touch-target inline-flex min-h-11 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
+        >
+          Open chat
+        </button>
+      </div>
     </div>
   );
 }

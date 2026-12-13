@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FilePen, FileText, Images, Layers, ListTodo, PanelRight, Terminal, X } from "lucide-react";
+import { Bot, FilePen, FileText, Images, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -77,18 +77,26 @@ import { useMobileBack } from "@/hooks/useMobileBack";
 import { useSessionArtifacts } from "@/hooks/useSessionArtifacts";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
+import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import {
   ApiError,
+  createProjectOperationId,
   fetchFilePreviewAvailability,
   fetchInstalledCliApps,
   fetchMcpPresets,
   FullAccessSetupError,
   isCanonicalAbsolutePath,
   listSlashCommands,
+  parseProjectMutationError,
   prepareWorkspaceFullAccess,
+  reconnectProjectAssignment,
   setWorkspaceAccessMode,
   WorkspaceModeConflictError,
 } from "@/lib/api";
+import type {
+  AttentionItemPayload,
+  SourceOriginPayload,
+} from "@/lib/projects-types";
 import {
   CLI_APPS_CHANGED_EVENT,
   installedCliAppsFromPayload,
@@ -899,6 +907,19 @@ interface ThreadShellProps {
   homeMode?: boolean;
   liveWorkStrip?: ReactNode;
   emptyDraftKey?: string | null;
+  linkedWorkQuestion?: AttentionItemPayload | null;
+  linkedAssignmentReconnect?: {
+    projectId: string;
+    projectName: string;
+    assignmentId: string;
+    assignmentRevision: number;
+    role: string;
+    newOrigin: SourceOriginPayload;
+  } | null;
+  onProjectsMutated?: () => void;
+  onJumpToProjectDecision?: (decisionEntryId: string, projectId: string) => void;
+  projectsStale?: boolean;
+  projectsMutationsEnabled?: boolean;
 }
 
 function toModelBadgeLabel(modelName: string | null): string | null {
@@ -1214,6 +1235,12 @@ export function ThreadShell({
   homeMode = false,
   liveWorkStrip = null,
   emptyDraftKey = null,
+  linkedWorkQuestion = null,
+  linkedAssignmentReconnect = null,
+  onProjectsMutated,
+  onJumpToProjectDecision,
+  projectsStale = false,
+  projectsMutationsEnabled = true,
 }: ThreadShellProps) {
   const { t } = useTranslation();
   const chatId = session?.chatId ?? null;
@@ -1519,6 +1546,54 @@ export function ThreadShell({
     }
   }, [markWorkspaceAccessRequestStale, pendingRecoveryInvalidationSettled, refreshWorkspaceAccessRequest]);
   const { client, getToken, ingressLimits, modelName, token } = useClient();
+  const [reconnectingLink, setReconnectingLink] = useState(false);
+  const [reconnectLinkError, setReconnectLinkError] = useState<string | null>(null);
+  const reconnectOpRef = useRef<{ signature: string; operationId: string } | null>(null);
+
+  useEffect(() => {
+    setReconnectingLink(false);
+    setReconnectLinkError(null);
+    reconnectOpRef.current = null;
+  }, [
+    linkedAssignmentReconnect?.assignmentId,
+    linkedAssignmentReconnect?.assignmentRevision,
+    linkedAssignmentReconnect?.newOrigin.generation,
+    linkedAssignmentReconnect?.newOrigin.incarnation,
+  ]);
+
+  const handleReconnectLinkedChat = useCallback(async () => {
+    if (!linkedAssignmentReconnect || projectsStale || !projectsMutationsEnabled) return;
+    const payload = {
+      project_id: linkedAssignmentReconnect.projectId,
+      assignment_id: linkedAssignmentReconnect.assignmentId,
+      expected_revision: linkedAssignmentReconnect.assignmentRevision,
+      new_origin: linkedAssignmentReconnect.newOrigin,
+    };
+    const signature = JSON.stringify(payload);
+    const operationId = reconnectOpRef.current?.signature === signature
+      ? reconnectOpRef.current.operationId
+      : createProjectOperationId("op_reconn");
+    reconnectOpRef.current = { signature, operationId };
+    setReconnectingLink(true);
+    setReconnectLinkError(null);
+    try {
+      await reconnectProjectAssignment(client, {
+        operation_id: operationId,
+        ...payload,
+      });
+      onProjectsMutated?.();
+    } catch (err) {
+      const parsed = parseProjectMutationError(err);
+      setReconnectLinkError(
+        parsed?.detail
+          ?? (err instanceof Error ? err.message : t("projects.assignments.reconnectFailed", {
+            defaultValue: "Could not reconnect chat.",
+          })),
+      );
+    } finally {
+      setReconnectingLink(false);
+    }
+  }, [client, linkedAssignmentReconnect, onProjectsMutated, projectsMutationsEnabled, projectsStale, t]);
   const [claudeAvailable, setClaudeAvailable] = useState(false);
   const [draftHarness, setDraftHarness] = useState<ChatHarness>("native");
   const [externalApprovals, setExternalApprovals] = useState<Record<string, LiveExternalApproval & { childId?: string }>>({});
@@ -4708,6 +4783,59 @@ export function ThreadShell({
           />
         ) : null}
         {liveWorkStrip}
+        {!temporary && !homeMode && linkedAssignmentReconnect ? (
+          <div
+            data-testid="linked-chat-reconnect-banner"
+            className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="font-medium text-foreground">
+                  {linkedAssignmentReconnect.projectName} · {linkedAssignmentReconnect.role}
+                </p>
+                <p className="text-[12px] text-muted-foreground">
+                  {t("projects.assignments.reconnectBanner", {
+                    defaultValue: "This chat was reset (/new). Reconnect to resume project tracking.",
+                  })}
+                </p>
+                {reconnectLinkError ? (
+                  <p role="alert" className="text-[12px] text-destructive">
+                    {reconnectLinkError}
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                disabled={reconnectingLink || projectsStale || !projectsMutationsEnabled}
+                onClick={() => void handleReconnectLinkedChat()}
+                className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+              >
+                {reconnectingLink ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                )}
+                <span>
+                  {t("projects.assignments.reconnectAction", { defaultValue: "Reconnect this chat" })}
+                </span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {!temporary && !homeMode && linkedWorkQuestion ? (
+          <div className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4">
+            <WorkQuestionCard
+              item={linkedWorkQuestion}
+              transport={client}
+              variant="compact"
+              mutationsEnabled={projectsMutationsEnabled}
+              isStale={projectsStale}
+              testId="linked-chat-work-question-banner"
+              onResolved={() => onProjectsMutated?.()}
+              onJumpToDecision={onJumpToProjectDecision}
+            />
+          </div>
+        ) : null}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}

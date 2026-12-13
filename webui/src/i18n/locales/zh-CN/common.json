@@ -1991,5 +1991,118 @@
       "decline": "拒绝",
       "commandHelp": "命令遵守沙箱文件规则，程序及其子进程无法写入只读文件夹。"
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "已过期"
+    },
+    "actions": {
+      "openChat": "打开对话",
+      "refresh": "刷新",
+      "retry": "重试"
+    },
+    "approval": {
+      "separateLabel": "运行时审批 · {{project}}"
+    },
+    "create": {
+      "toggle": "新建项目",
+      "nameLabel": "项目名称",
+      "namePlaceholder": "例如：Acme 方案",
+      "purposeLabel": "目标（可选）",
+      "purposePlaceholder": "简述该项目的交付内容",
+      "workspaceRefsLabel": "工作区路径（可选，逗号分隔）",
+      "submit": "创建项目",
+      "failed": "无法创建项目。"
+    },
+    "question": {
+      "cardAria": "工作问题：{{title}}",
+      "forRecipient": "用于 {{recipient}}",
+      "savedFallback": "已保存决定：{{value}}",
+      "savedDispatched": "已保存并派发。",
+      "saveOnlyNotice": "仅保存 · 未自动发送任何消息。",
+      "saveFailed": "无法保存决定，请重试。",
+      "alreadyResolvedValue": "已解决：{{value}}（版本 {{revision}}）",
+      "alreadyResolved": "该问题已解决。",
+      "alreadyResolvedHint": "请使用“修正决定”更新已保存的值。",
+      "directInputConflictTitle": "此问题提出后，关联对话中出现了新的直接输入",
+      "directInputConflictHint": "保存前请先查看以下消息。直接输入的内容绝不会自动转发。",
+      "confirmMeaningAndSave": "确认含义并保存",
+      "markUnrelatedAndSave": "标记为无关并保存",
+      "directInputObserved": "最近的直接对话输入：",
+      "customAnswer": "自定义回答",
+      "addReason": "添加原因",
+      "reasonPlaceholder": "原因（可选）",
+      "customAnswerLabel": "决定内容",
+      "customAnswerPlaceholder": "输入决定值…",
+      "saveDecision": "保存决定"
+    },
+    "decisions": {
+      "heading": "已做决定",
+      "correctAction": "修正决定",
+      "correctFailed": "无法更新决定。",
+      "newValueLabel": "新值",
+      "newValuePlaceholder": "新的决定值",
+      "reasonLabel": "原因",
+      "reasonPlaceholder": "修正原因",
+      "saveCorrection": "保存修正"
+    },
+    "flaggedResults": {
+      "heading": "需要复核的结果",
+      "badge": "需要复核"
+    },
+    "outcomes": {
+      "new": "新建目标",
+      "objectiveLabel": "目标描述",
+      "objectivePlaceholder": "例如：准备成本部分",
+      "criteriaLabel": "验收标准（可选）",
+      "criteriaPlaceholder": "已确认支持费用对比和预算上限",
+      "createSubmit": "创建目标",
+      "created": "目标已创建。",
+      "createFailed": "无法创建目标。",
+      "updated": "目标已更新。",
+      "updateFailed": "无法更新目标。",
+      "accept": "接受",
+      "hold": "暂停",
+      "resume": "恢复",
+      "cancel": "取消",
+      "reopen": "重新打开"
+    },
+    "assignments": {
+      "linkChat": "关联对话",
+      "roleLabel": "角色",
+      "outcomeLabel": "所属目标（可选）",
+      "projectLevel": "项目级",
+      "sessionKeyLabel": "对话会话键",
+      "pickExistingChat": "选择已有对话",
+      "pickChatOption": "选择已有对话或在下方输入会话键…",
+      "attachSubmit": "关联对话",
+      "attached": "已将对话关联为 {{role}}。",
+      "attachFailed": "无法关联对话。",
+      "reuseDeniedTitle": "无法关联此对话（{{reason}}）",
+      "startNewChat": "开始新对话",
+      "originReset": "对话已重置 (/new)",
+      "reconnectAction": "重新连接此对话",
+      "reconnectBanner": "此对话已重置 (/new)。重新连接以恢复项目跟踪。",
+      "reconnected": "已将 {{role}} 重新连接到重置后的对话。",
+      "reconnectFailed": "无法重新连接对话。",
+      "endLink": "结束关联",
+      "ended": "已结束 {{role}} 的关联。",
+      "endFailed": "无法结束关联。"
+    },
+    "artifacts": {
+      "heading": "共享快照",
+      "shareToggle": "共享快照",
+      "targetLabel": "接收会话",
+      "sourceSessionLabel": "源会话键",
+      "sourcePathLabel": "源文件路径",
+      "labelInput": "标签（可选）",
+      "shareSubmit": "共享快照",
+      "shared": "已共享快照：{{label}}。",
+      "shareFailed": "无法共享快照。",
+      "recipient": "接收方：{{assignment}}",
+      "revokeAction": "撤销",
+      "revoked": "已撤销快照 {{label}}。",
+      "revokeFailed": "无法撤销快照。"
+    }
   }
 }

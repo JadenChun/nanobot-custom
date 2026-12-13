@@ -1,5 +1,5 @@
 export type ModelLocality = "local" | "cloud" | "unknown";
-export type OriginStatus = "verified" | "mismatch" | "missing" | "unknown";
+export type OriginStatus = "verified" | "mismatch" | "origin_reset" | "missing" | "unknown";
 export type LiveActivityState =
   | "running"
   | "waiting_approval"
@@ -47,6 +47,18 @@ export interface ApprovalTargetPayload {
   child_id: string | null;
 }
 
+export interface QuestionChoicePayload {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface InterveningDirectInputPayload {
+  current_source_revision: number;
+  event_ids: string[];
+  previews: string[];
+}
+
 export interface AttentionItemPayload {
   id: string;
   kind: "question" | "review" | "approval";
@@ -60,6 +72,14 @@ export interface AttentionItemPayload {
   prompt: string;
   created_at: string | null;
   approval_target: ApprovalTargetPayload | null;
+  question_entry_id?: string | null;
+  question_revision?: number | null;
+  question_subject?: string | null;
+  recipient_label?: string | null;
+  amount_or_value?: string | null;
+  choices?: QuestionChoicePayload[];
+  allow_custom_answer?: boolean;
+  intervening_direct_input?: InterveningDirectInputPayload | null;
 }
 
 export interface SessionLiveActivityPayload {
@@ -104,6 +124,10 @@ export interface SessionAssignmentRowPayload {
   live_activity: SessionLiveActivityPayload;
   progress: SessionProgressPayload;
   attention: SessionAttentionPayload;
+  assignment_revision?: number;
+  can_reconnect?: boolean;
+  current_live_origin?: SourceOriginPayload | null;
+  open_question?: AttentionItemPayload | null;
 }
 
 export interface OutcomeOverviewPayload {
@@ -116,6 +140,9 @@ export interface OutcomeOverviewPayload {
   next_action: string | null;
   revision: number;
   sessions: SessionAssignmentRowPayload[];
+  outcome_revision?: number;
+  readiness_label?: string | null;
+  flagged_review_count?: number;
 }
 
 export interface ProjectCountsPayload {
@@ -152,11 +179,264 @@ export interface ProjectsOverviewResponse {
   total_projects: number;
 }
 
+export interface ProjectDecisionPayload {
+  entry_id: string;
+  subject: string;
+  value: string;
+  revision: number;
+  reason: string | null;
+  prior_entry_id: string | null;
+  updated_at: string;
+}
+
+export interface FlaggedResultPayload {
+  entry_id: string;
+  assignment_id: string | null;
+  summary: string;
+  stale_reason: string;
+  superseded_subject: string;
+  used_revision: number;
+  current_revision: number;
+}
+
+export interface SharedArtifactPayload {
+  id: string;
+  target_assignment_id: string;
+  label: string;
+  byte_size: number;
+  media_type: string;
+  status: "active" | "revoked" | "expired";
+  created_at: string;
+}
+
 export interface ProjectDetailResponse {
   observed_at: string;
   freshness: ProjectsFreshnessPolicy;
   project: ProjectOverviewPayload;
   historical_assignments: SessionAssignmentRowPayload[];
+  decisions?: ProjectDecisionPayload[];
+  flagged_results?: FlaggedResultPayload[];
+  shared_artifacts?: SharedArtifactPayload[];
+  mutations_enabled?: boolean;
+}
+
+export type ProjectMutationAction =
+  | "projects.project.create"
+  | "projects.outcome.create"
+  | "projects.outcome.update"
+  | "projects.assignment.attach"
+  | "projects.assignment.end"
+  | "projects.assignment.reconnect"
+  | "projects.question.resolve"
+  | "projects.decision.correct"
+  | "projects.artifact.share"
+  | "projects.artifact.revoke";
+
+export type ProjectMutationErrorCode =
+  | "direct_input_conflict"
+  | "revision_conflict"
+  | "payload_conflict"
+  | "reuse_denied"
+  | "already_resolved"
+  | "invalid_request"
+  | "not_found"
+  | "forbidden"
+  | "projects_unavailable";
+
+export interface DirectInputConflictDetails {
+  assignment_id: string;
+  session_key: string;
+  question_source_revision: number;
+  current_source_revision: number;
+  intervening_event_ids: string[];
+  intervening_previews: string[];
+}
+
+export interface AlreadyResolvedDetails {
+  decision_entry_id: string;
+  decision_revision: number;
+  current_value: string;
+}
+
+export interface ReuseDeniedDetails {
+  reason_code: string;
+  requires_fresh_session: boolean;
+}
+
+export interface ProjectMutationErrorEnvelope {
+  error: ProjectMutationErrorCode | string;
+  detail: string;
+  details?: Record<string, unknown>;
+}
+
+export interface DirectInputResolutionPayload {
+  disposition: "confirm_meaning" | "mark_unrelated";
+  observed_source_revision: number;
+  observed_event_ids: string[];
+}
+
+export interface ResolveQuestionRequest {
+  operation_id?: string;
+  project_id: string;
+  question_entry_id: string;
+  expected_revision: number;
+  answer_value: string;
+  selected_option_id?: string | null;
+  reason?: string | null;
+  direct_input_resolution?: DirectInputResolutionPayload | null;
+}
+
+export interface ResolveQuestionResponse {
+  operation_id: string;
+  replayed: boolean;
+  question_entry_id: string;
+  decision_entry_id: string;
+  decision_subject: string;
+  decision_revision: number;
+  decision_value: string;
+  readiness_label: string;
+  dispatched: boolean;
+}
+
+export interface CorrectDecisionRequest {
+  operation_id?: string;
+  project_id: string;
+  decision_entry_id: string;
+  expected_revision: number;
+  new_value: string;
+  reason?: string | null;
+}
+
+export interface CorrectDecisionResponse {
+  operation_id: string;
+  replayed: boolean;
+  prior_decision_entry_id: string;
+  decision_entry_id: string;
+  decision_subject: string;
+  decision_revision: number;
+  previous_value: string;
+  decision_value: string;
+  reason: string | null;
+  flagged_entry_ids: string[];
+  readiness_label: string;
+  dispatched: boolean;
+}
+
+export interface CreateProjectRequest {
+  operation_id?: string;
+  name: string;
+  purpose?: string;
+  workspace_refs?: string[];
+}
+
+export interface CreateProjectResponse {
+  operation_id: string;
+  replayed: boolean;
+  project: ProjectOverviewPayload;
+}
+
+export interface CreateOutcomeRequest {
+  operation_id?: string;
+  project_id: string;
+  objective: string;
+  criteria?: string;
+}
+
+export interface CreateOutcomeResponse {
+  operation_id: string;
+  replayed: boolean;
+  outcome: OutcomeOverviewPayload;
+}
+
+export interface UpdateOutcomeRequest {
+  operation_id?: string;
+  project_id: string;
+  outcome_id: string;
+  expected_revision: number;
+  disposition?: "open" | "accepted" | "cancelled";
+  held?: boolean;
+  next_action?: string | null;
+}
+
+export interface UpdateOutcomeResponse {
+  operation_id: string;
+  replayed: boolean;
+  outcome: OutcomeOverviewPayload;
+}
+
+export interface AttachAssignmentRequest {
+  operation_id?: string;
+  project_id: string;
+  outcome_id?: string | null;
+  role: string;
+  session_key: string;
+  expected_origin?: SourceOriginPayload | null;
+}
+
+export interface AttachAssignmentResponse {
+  operation_id: string;
+  replayed: boolean;
+  assignment: SessionAssignmentRowPayload;
+}
+
+export interface EndAssignmentRequest {
+  operation_id?: string;
+  project_id: string;
+  assignment_id: string;
+  expected_revision: number;
+}
+
+export interface EndAssignmentResponse {
+  operation_id: string;
+  replayed: boolean;
+  assignment: SessionAssignmentRowPayload;
+  revoked_artifact_ids: string[];
+}
+
+export interface ReconnectAssignmentRequest {
+  operation_id?: string;
+  project_id: string;
+  assignment_id: string;
+  expected_revision: number;
+  new_origin: SourceOriginPayload;
+}
+
+export interface ReconnectAssignmentResponse {
+  operation_id: string;
+  replayed: boolean;
+  retired_assignment_id: string;
+  assignment: SessionAssignmentRowPayload;
+  revoked_artifact_ids: string[];
+}
+
+export interface ShareArtifactRequest {
+  operation_id?: string;
+  project_id: string;
+  target_assignment_id: string;
+  source_session_key: string;
+  source_path: string;
+  label?: string;
+  media_type?: string;
+  ttl_seconds?: number;
+}
+
+export interface ShareArtifactResponse {
+  operation_id: string;
+  replayed: boolean;
+  artifact: SharedArtifactPayload;
+}
+
+export interface RevokeArtifactRequest {
+  operation_id?: string;
+  project_id: string;
+  artifact_id: string;
+  reason?: string;
+}
+
+export interface RevokeArtifactResponse {
+  operation_id: string;
+  replayed: boolean;
+  artifact: SharedArtifactPayload;
 }
 
 export type ProjectsInvalidationReason =

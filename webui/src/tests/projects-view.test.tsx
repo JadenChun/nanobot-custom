@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import { ProjectsView } from "@/components/projects/ProjectsView";
+import { ApiError, type WebUIMutationTransport } from "@/lib/api";
 import { fetchWithTimeout } from "@/lib/http";
 import {
   installMobileRuntime,
@@ -12,7 +13,7 @@ import {
   type MobileHttpResponse,
   type MobileRuntime,
 } from "@/lib/mobile-runtime";
-import type { ProjectsOverviewResponse } from "@/lib/projects-types";
+import type { ProjectDetailResponse, ProjectsOverviewResponse } from "@/lib/projects-types";
 import type { ChatSummary, ConnectionStatus, SidebarStatePayload, WorkspaceScopePayload } from "@/lib/types";
 
 const appConnectSpy = vi.fn();
@@ -20,6 +21,7 @@ const appCreateChatSpy = vi.fn();
 const appDeleteChatSpy = vi.fn();
 const appSendMessageSpy = vi.fn();
 const appSetSidebarStateSpy = vi.fn();
+const appRequestMutationSpy = vi.fn();
 let appMockSessions: ChatSummary[] = [];
 let appSidebarState: SidebarStatePayload | Record<string, unknown> = {};
 
@@ -113,7 +115,7 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
     attach = vi.fn();
     setSidebarState = appSetSidebarStateSpy;
     setWorkspaceScope = vi.fn();
-    requestMutation = vi.fn();
+    requestMutation = appRequestMutationSpy;
     discardTemporaryChat = vi.fn();
     close = vi.fn();
     updateUrl = vi.fn();
@@ -649,6 +651,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     appDeleteChatSpy.mockReset();
     appSendMessageSpy.mockReset();
     appSetSidebarStateSpy.mockReset().mockImplementation(async (state: SidebarStatePayload) => state);
+    appRequestMutationSpy.mockReset();
     window.history.replaceState(null, "", "/");
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
@@ -939,5 +942,668 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(lastSidebarSave?.home_session_key).toBeNull();
     expect(await screen.findByTestId("live-work-strip")).toBeInTheDocument();
     expect(appCreateChatSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectsView Increment 2 owner mutations", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function sampleInc2Overview(): ProjectsOverviewResponse {
+    const base = sampleOverview();
+    const acme = base.projects[0]!;
+    acme.attention_items = [
+      {
+        ...acme.attention_items[0]!,
+        question_entry_id: "ent_q1",
+        question_revision: 1,
+        question_subject: "budget_ceiling",
+        recipient_label: "Drafting",
+        amount_or_value: "RM 25,000",
+        choices: [
+          { id: "opt_25k", label: "RM 25,000", value: "RM 25,000" },
+          { id: "opt_20k", label: "RM 20,000", value: "RM 20,000" },
+        ],
+        allow_custom_answer: true,
+      },
+      {
+        id: "att_approval",
+        kind: "approval",
+        project_id: "proj_acme",
+        project_name: "Acme",
+        outcome_id: "out_cost",
+        assignment_id: "asg_research",
+        session_key: "websocket:acme-research",
+        chat_id: "acme-research",
+        title: "Run tool",
+        prompt: "Approve running shell command",
+        created_at: "2026-12-13T11:05:00Z",
+        approval_target: {
+          approval_id: "apr_research_1",
+          control_session_key: "websocket:acme-research",
+          session_key: "websocket:acme-research",
+          session_incarnation: "inc-r1",
+          run_id: "run_r1",
+          turn_id: "turn_r1",
+          effect_id: "eff_1",
+          generation: 1,
+          kind: "native",
+          tool_name: "exec",
+          summary: "Run fee lookup script",
+          command: "python lookup_fees.py",
+          save_exclusion_command: null,
+          child_id: null,
+        },
+      },
+    ];
+    acme.outcomes[0]!.outcome_revision = 2;
+    acme.outcomes[0]!.readiness_label = "Budget saved · waiting for comparison";
+    acme.outcomes[0]!.flagged_review_count = 1;
+    acme.outcomes[0]!.sessions[1]!.assignment_revision = 3;
+    acme.outcomes[0]!.sessions[1]!.origin_status = "origin_reset";
+    acme.outcomes[0]!.sessions[1]!.can_reconnect = true;
+    acme.outcomes[0]!.sessions[1]!.current_live_origin = {
+      store_identity: "store-1",
+      session_key: "websocket:acme-drafting",
+      incarnation: "inc-d2",
+      generation: 2,
+    };
+    return base;
+  }
+
+  function sampleInc2Detail(overview = sampleInc2Overview()): ProjectDetailResponse {
+    return {
+      observed_at: "2026-12-13T11:42:00Z",
+      freshness: overview.freshness,
+      project: overview.projects[0]!,
+      historical_assignments: [],
+      mutations_enabled: true,
+      decisions: [
+        {
+          entry_id: "ent_d1",
+          subject: "budget_ceiling",
+          value: "RM 25,000",
+          revision: 1,
+          reason: "Initial target",
+          prior_entry_id: null,
+          updated_at: "2026-12-13T11:10:00Z",
+        },
+      ],
+      flagged_results: [
+        {
+          entry_id: "ent_draft_v3",
+          assignment_id: "asg_drafting",
+          summary: "Draft v3 needs review",
+          stale_reason: "Budget ceiling changed after draft v3 was produced",
+          superseded_subject: "budget_ceiling",
+          used_revision: 1,
+          current_revision: 2,
+        },
+      ],
+      shared_artifacts: [
+        {
+          id: "shart_1",
+          target_assignment_id: "asg_drafting",
+          label: "Comparison v2",
+          byte_size: 2048,
+          media_type: "text/markdown",
+          status: "active",
+          created_at: "2026-12-13T11:20:00Z",
+        },
+      ],
+    };
+  }
+
+  it("renders WorkQuestionCard separately from runtime ApprovalRequestCard and resolves questions with stable operation_id", async () => {
+    const onApproveRuntimeApproval = vi.fn();
+    const transport: WebUIMutationTransport = {
+      requestMutation: vi.fn(async (action, payload) => {
+        if (action === "projects.question.resolve") {
+          return {
+            operation_id: String(payload?.operation_id ?? ""),
+            replayed: false,
+            question_entry_id: "ent_q1",
+            decision_entry_id: "ent_d1",
+            decision_subject: "budget_ceiling",
+            decision_revision: 1,
+            decision_value: String(payload?.answer_value ?? ""),
+            readiness_label: "Ready to draft costs",
+            dispatched: false,
+          };
+        }
+        return {};
+      }),
+    };
+
+    const overview = sampleInc2Overview();
+    render(
+      <ProjectsView
+        overview={overview}
+        loading={false}
+        isStale={false}
+        detailsByProjectId={{ proj_acme: sampleInc2Detail(overview) }}
+        expandedProjectIds={new Set(["proj_acme"])}
+        onToggleProject={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+        transport={transport}
+        mutationsEnabled
+        onApproveRuntimeApproval={onApproveRuntimeApproval}
+      />,
+    );
+
+    const questionCard = screen.getByTestId("attention-item-att_budget");
+    expect(questionCard).toHaveTextContent("For Drafting");
+    fireEvent.click(within(questionCard).getByRole("button", { name: "RM 25,000" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.question.resolve",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        question_entry_id: "ent_q1",
+        expected_revision: 1,
+        answer_value: "RM 25,000",
+      }),
+      expect.any(Number),
+    ));
+    expect(await within(questionCard).findByTestId("work-question-receipt")).toHaveTextContent(
+      "Ready to draft costs",
+    );
+
+    // Runtime approval card stays completely separate and uses the exact approval_target.
+    const approvalCard = screen.getByTestId("attention-item-att_approval");
+    expect(approvalCard).toHaveTextContent("Run fee lookup script");
+    expect(approvalCard).toHaveTextContent("python lookup_fees.py");
+    fireEvent.click(within(approvalCard).getByRole("button", { name: "Approve and continue" }));
+    expect(onApproveRuntimeApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ approval_id: "apr_research_1" }),
+      "approve",
+    );
+  });
+
+  it("supports projects.decision.correct and flags only dependent results/sessions for review", async () => {
+    const onMutated = vi.fn();
+    const transport: WebUIMutationTransport = {
+      requestMutation: vi.fn(async (_action, payload) => ({
+        operation_id: String(payload?.operation_id ?? ""),
+        replayed: false,
+        prior_decision_entry_id: "ent_d1",
+        decision_entry_id: "ent_d2",
+        decision_subject: "budget_ceiling",
+        decision_revision: 2,
+        previous_value: "RM 25,000",
+        decision_value: String(payload?.new_value ?? ""),
+        reason: String(payload?.reason ?? ""),
+        flagged_entry_ids: ["ent_draft_v3"],
+        readiness_label: "Decision updated · 1 result needs review",
+        dispatched: false,
+      })),
+    };
+
+    const overview = sampleInc2Overview();
+    render(
+      <ProjectsView
+        overview={overview}
+        loading={false}
+        isStale={false}
+        detailsByProjectId={{ proj_acme: sampleInc2Detail(overview) }}
+        expandedProjectIds={new Set(["proj_acme"])}
+        onToggleProject={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+        transport={transport}
+        mutationsEnabled
+        onMutated={onMutated}
+      />,
+    );
+
+    // Dependent flagged result renders with exact revision mismatch, and ONLY Drafting is badged.
+    expect(screen.getByTestId("flagged-result-ent_draft_v3")).toHaveTextContent(
+      "Draft v3 needs review — used rev 1, current rev 2",
+    );
+    expect(screen.getByTestId("session-needs-review-badge-asg_drafting")).toBeInTheDocument();
+    expect(screen.queryByTestId("session-needs-review-badge-asg_research")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("correct-decision-btn-ent_d1"));
+    const form = screen.getByTestId("correct-decision-form-ent_d1");
+    fireEvent.change(within(form).getByLabelText("New value"), {
+      target: { value: "RM 22,000" },
+    });
+    fireEvent.change(within(form).getByLabelText("Reason"), {
+      target: { value: "Reserve money for support" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Save correction" }));
+
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.decision.correct",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        decision_entry_id: "ent_d1",
+        expected_revision: 1,
+        new_value: "RM 22,000",
+        reason: "Reserve money for support",
+      }),
+      expect.any(Number),
+    ));
+    expect(await screen.findByTestId("project-status-proj_acme")).toHaveTextContent(
+      "Decision updated · 1 result needs review",
+    );
+    expect(onMutated).toHaveBeenCalledWith("proj_acme");
+  });
+
+  it("handles origin_reset Reconnect this chat, End link, reuse_denied attach with Start a new chat, outcome controls, and artifacts", async () => {
+    const onStartNewChat = vi.fn();
+    const transport: WebUIMutationTransport = {
+      requestMutation: vi.fn(async (action, payload) => {
+        if (action === "projects.assignment.attach") {
+          throw new ApiError(
+            409,
+            JSON.stringify({
+              error: "reuse_denied",
+              detail: "Session has unverified or cross-project history.",
+              details: { reason_code: "mixed_history", requires_fresh_session: true },
+            }),
+          );
+        }
+        if (action === "projects.artifact.share") {
+          return {
+            operation_id: String(payload?.operation_id ?? ""),
+            replayed: false,
+            artifact: {
+              id: "shart_2",
+              target_assignment_id: "asg_drafting",
+              label: "Quotes",
+              byte_size: 512,
+              media_type: "text/plain",
+              status: "active",
+              created_at: "2026-12-13T11:30:00Z",
+            },
+          };
+        }
+        return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
+      }),
+    };
+
+    const overview = sampleInc2Overview();
+    render(
+      <ProjectsView
+        overview={overview}
+        loading={false}
+        isStale={false}
+        detailsByProjectId={{ proj_acme: sampleInc2Detail(overview) }}
+        expandedProjectIds={new Set(["proj_acme"])}
+        onToggleProject={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+        transport={transport}
+        mutationsEnabled
+        onStartNewChat={onStartNewChat}
+      />,
+    );
+
+    // 1. Reconnect this chat on origin_reset session + End link
+    const draftingRow = screen.getByTestId("session-row-asg_drafting");
+    expect(draftingRow).toHaveTextContent("Chat reset (/new)");
+    fireEvent.click(within(draftingRow).getByRole("button", { name: "Reconnect this chat" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.assignment.reconnect",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        assignment_id: "asg_drafting",
+        expected_revision: 3,
+        new_origin: expect.objectContaining({ generation: 2, incarnation: "inc-d2" }),
+      }),
+      expect.any(Number),
+    ));
+
+    fireEvent.click(within(draftingRow).getByRole("button", { name: "End link" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.assignment.end",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        assignment_id: "asg_drafting",
+        expected_revision: 3,
+      }),
+      expect.any(Number),
+    ));
+
+    // 2. Outcome controls: Accept, Hold, Cancel
+    const outcomeBlock = screen.getByTestId("outcome-block-out_cost");
+    fireEvent.click(within(outcomeBlock).getByRole("button", { name: "Hold" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.outcome.update",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        outcome_id: "out_cost",
+        expected_revision: 2,
+        held: true,
+      }),
+      expect.any(Number),
+    ));
+    fireEvent.click(within(outcomeBlock).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.outcome.update",
+      expect.objectContaining({
+        outcome_id: "out_cost",
+        disposition: "accepted",
+      }),
+      expect.any(Number),
+    ));
+
+    // 3. Attach chat -> 409 reuse_denied -> "Start a new chat" action
+    const acmeRow = screen.getByTestId("project-row-proj_acme");
+    fireEvent.click(within(acmeRow).getByRole("button", { name: "Link chat" }));
+    const attachForm = screen.getByTestId("attach-assignment-form-proj_acme");
+    fireEvent.change(within(attachForm).getByLabelText("Role"), { target: { value: "Review" } });
+    fireEvent.change(within(attachForm).getByLabelText("Chat session key"), {
+      target: { value: "websocket:mixed-chat" },
+    });
+    fireEvent.click(within(attachForm).getByRole("button", { name: "Link chat" }));
+
+    const deniedBanner = await screen.findByTestId("reuse-denied-proj_acme");
+    expect(deniedBanner).toHaveTextContent("mixed_history");
+    expect(deniedBanner).toHaveTextContent("Session has unverified or cross-project history.");
+    fireEvent.click(within(deniedBanner).getByRole("button", { name: "Start a new chat" }));
+    expect(onStartNewChat).toHaveBeenCalledWith(expect.objectContaining({ id: "proj_acme" }));
+
+    // 4. Revoke shared artifact
+    const artifactRow = screen.getByTestId("shared-artifact-shart_1");
+    fireEvent.click(within(artifactRow).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.artifact.revoke",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        artifact_id: "shart_1",
+      }),
+      expect.any(Number),
+    ));
+  });
+
+  it("renders compact WorkQuestionCard and Reconnect this chat banners in linked chat ThreadShell via App", async () => {
+    const linkedOverview = sampleInc2Overview();
+    linkedOverview.projects[0]!.outcomes[0]!.sessions[1]!.open_question =
+      linkedOverview.projects[0]!.attention_items[0]!;
+
+    appMockSessions = [
+      {
+        key: "websocket:acme-drafting",
+        channel: "websocket",
+        chatId: "acme-drafting",
+        createdAt: "2026-12-13T10:00:00Z",
+        updatedAt: "2026-12-13T11:00:00Z",
+        title: "Drafting",
+        preview: "Drafting cost section",
+      },
+    ];
+    appSidebarState = {
+      schema_version: 1,
+      pinned_keys: [],
+      archived_keys: [],
+      session_order: [],
+      title_overrides: {},
+      project_name_overrides: {},
+      tags_by_key: {},
+      collapsed_groups: {},
+      home_session_key: null,
+      view: {
+        density: "comfortable",
+        show_previews: false,
+        show_timestamps: false,
+        show_archived: false,
+        sort: "updated_desc",
+      },
+    };
+    window.location.hash = "#/chat/websocket%3Aacme-drafting";
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/webui/sidebar-state") {
+        return new Response(JSON.stringify(appSidebarState), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.startsWith("/api/projects/overview")) {
+        return new Response(JSON.stringify(linkedOverview), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/workspaces") {
+        return new Response(JSON.stringify({
+          schema_version: 2,
+          default_access_mode: "full",
+          default_scope: {
+            project_path: "/agent/home",
+            project_name: "Agent home",
+            access_mode: "full",
+            restrict_to_workspace: false,
+          },
+          controls: { can_change_project: true, can_use_full_access: true, permission_v2: true },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/settings") {
+        return new Response(JSON.stringify({
+          agent: { model: "openai/gpt-4o", provider: "auto", resolved_provider: "openai", has_api_key: true, model_preset: "default", max_tokens: 8192, context_window_tokens: 65536, temperature: 0.1, reasoning_effort: null, timezone: "UTC", tool_hint_max_length: 40 },
+          model_presets: [{ name: "default", label: "Default", active: true, is_default: true, model: "openai/gpt-4o", provider: "openai", resolved_provider: "openai", max_tokens: 8192, context_window_tokens: 65536, temperature: 0.1, reasoning_effort: null }],
+          model_call_order: [],
+          model_call_order_editable: false,
+          providers: [{ name: "openai", label: "OpenAI", configured: true }],
+          web_search: { provider: "duckduckgo", max_results: 5, timeout: 30, providers: [] },
+          web: { enable: true, search: { max_results: 5, timeout: 30 }, fetch: { use_jina_reader: true, provider: "auto" }, browser: { cdp_url: "", attached: false, pin_tab: false, session: "", launch_command: "", launch_wait_seconds: 5 } },
+          image_generation: { enabled: false, provider: "", provider_configured: false, model: "", default_aspect_ratio: "1:1", default_image_size: "1K", max_images_per_turn: 1, save_dir: "", providers: [] },
+          runtime: { config_path: "", workspace_path: "/agent/home", gateway_host: "127.0.0.1", gateway_port: 8765, heartbeat: { enabled: false, interval_s: 60 }, dream: { schedule: "" }, unified_session: false },
+          advanced: { restrict_to_workspace: false, ssrf_whitelist_count: 0, webui_allow_local_service_access: false, webui_default_access_mode: "full", private_service_protection_enabled: false, mcp_server_count: 0, exec_enabled: true },
+          requires_restart: false,
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (/\/api\/sessions\/[^/]+\/webui-thread/.test(url)) {
+        return new Response(JSON.stringify({
+          view: "history",
+          schemaVersion: 3,
+          sessionKey: "websocket:acme-drafting",
+          messages: [],
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
+    }));
+
+    appRequestMutationSpy.mockImplementation(async (action: string, payload?: Record<string, unknown>) => {
+      if (action === "projects.question.resolve") {
+        return {
+          operation_id: String(payload?.operation_id ?? ""),
+          replayed: false,
+          question_entry_id: "ent_q1",
+          decision_entry_id: "ent_d1",
+          decision_subject: "budget_ceiling",
+          decision_revision: 1,
+          decision_value: "RM 25,000",
+          readiness_label: "Budget saved · waiting for comparison",
+          dispatched: false,
+        };
+      }
+      return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
+    });
+
+    render(<App />);
+    await waitFor(() => expect(appConnectSpy).toHaveBeenCalled());
+
+    const reconnectBanner = await screen.findByTestId("linked-chat-reconnect-banner");
+    expect(reconnectBanner).toHaveTextContent("Acme · Drafting");
+    fireEvent.click(within(reconnectBanner).getByRole("button", { name: "Reconnect this chat" }));
+    await waitFor(() => expect(appRequestMutationSpy).toHaveBeenCalledWith(
+      "projects.assignment.reconnect",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        assignment_id: "asg_drafting",
+        expected_revision: 3,
+      }),
+      expect.any(Number),
+    ));
+
+    const questionBanner = await screen.findByTestId("linked-chat-work-question-banner");
+    expect(questionBanner).toHaveTextContent("Choose a budget for the cost section");
+    fireEvent.click(within(questionBanner).getByRole("button", { name: "RM 25,000" }));
+    await waitFor(() => expect(appRequestMutationSpy).toHaveBeenCalledWith(
+      "projects.question.resolve",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        question_entry_id: "ent_q1",
+        expected_revision: 1,
+        answer_value: "RM 25,000",
+      }),
+      expect.any(Number),
+    ));
+    expect(await within(questionBanner).findByTestId("work-question-receipt")).toHaveTextContent(
+      "Saved only · nothing was auto-sent.",
+    );
+  });
+
+  it("supports projects.project.create, projects.outcome.create, outcome cancel/reopen, and projects.artifact.share", async () => {
+    const transport: WebUIMutationTransport = {
+      requestMutation: vi.fn(async (action, payload) => {
+        if (action === "projects.project.create") {
+          return {
+            operation_id: String(payload?.operation_id ?? ""),
+            replayed: false,
+            project: {
+              ...sampleOverview().projects[0]!,
+              id: "proj_new",
+              name: String(payload?.name ?? "New"),
+            },
+          };
+        }
+        if (action === "projects.outcome.create") {
+          return {
+            operation_id: String(payload?.operation_id ?? ""),
+            replayed: false,
+            outcome: {
+              id: "out_new",
+              project_id: "proj_acme",
+              objective: String(payload?.objective ?? ""),
+              criteria: String(payload?.criteria ?? ""),
+              disposition: "open",
+              held: false,
+              next_action: null,
+              revision: 1,
+              sessions: [],
+            },
+          };
+        }
+        if (action === "projects.artifact.share") {
+          return {
+            operation_id: String(payload?.operation_id ?? ""),
+            replayed: false,
+            artifact: {
+              id: "shart_new",
+              target_assignment_id: String(payload?.target_assignment_id ?? ""),
+              label: String(payload?.label ?? "Snapshot"),
+              byte_size: 1024,
+              media_type: "text/markdown",
+              status: "active",
+              created_at: "2026-12-13T11:30:00Z",
+            },
+          };
+        }
+        return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
+      }),
+    };
+
+    const overview = sampleInc2Overview();
+    overview.projects[0]!.outcomes.push({
+      id: "out_done",
+      project_id: "proj_acme",
+      objective: "Initial scoping",
+      criteria: "",
+      disposition: "accepted",
+      held: false,
+      next_action: null,
+      revision: 4,
+      sessions: [],
+    });
+
+    render(
+      <ProjectsView
+        overview={overview}
+        loading={false}
+        isStale={false}
+        detailsByProjectId={{ proj_acme: sampleInc2Detail(overview) }}
+        expandedProjectIds={new Set(["proj_acme"])}
+        onToggleProject={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+        transport={transport}
+        mutationsEnabled
+      />,
+    );
+
+    // Create project
+    fireEvent.click(screen.getByRole("button", { name: "New project" }));
+    const projForm = screen.getByTestId("create-project-form");
+    fireEvent.change(within(projForm).getByLabelText("Project name"), {
+      target: { value: "Beacon" },
+    });
+    fireEvent.change(within(projForm).getByLabelText("Purpose (optional)"), {
+      target: { value: "Mobile sync" },
+    });
+    fireEvent.click(within(projForm).getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.project.create",
+      expect.objectContaining({ name: "Beacon", purpose: "Mobile sync" }),
+      expect.any(Number),
+    ));
+
+    // Create outcome
+    const acmeRow = screen.getByTestId("project-row-proj_acme");
+    fireEvent.click(within(acmeRow).getByRole("button", { name: "New outcome" }));
+    const outcomeForm = screen.getByTestId("create-outcome-form-proj_acme");
+    fireEvent.change(within(outcomeForm).getByLabelText("Outcome objective"), {
+      target: { value: "Verify pricing" },
+    });
+    fireEvent.click(within(outcomeForm).getByRole("button", { name: "Create outcome" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.outcome.create",
+      expect.objectContaining({ project_id: "proj_acme", objective: "Verify pricing" }),
+      expect.any(Number),
+    ));
+
+    // Cancel open outcome and Reopen accepted outcome
+    fireEvent.click(within(screen.getByTestId("outcome-block-out_cost")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.outcome.update",
+      expect.objectContaining({ outcome_id: "out_cost", disposition: "cancelled" }),
+      expect.any(Number),
+    ));
+    fireEvent.click(within(screen.getByTestId("outcome-block-out_done")).getByRole("button", { name: "Reopen" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.outcome.update",
+      expect.objectContaining({ outcome_id: "out_done", disposition: "open", expected_revision: 4 }),
+      expect.any(Number),
+    ));
+
+    // Share snapshot
+    fireEvent.click(within(acmeRow).getByRole("button", { name: "Share snapshot" }));
+    const shareForm = screen.getByTestId("share-artifact-form-proj_acme");
+    fireEvent.change(within(shareForm).getByLabelText("Source session key"), {
+      target: { value: "websocket:acme-research" },
+    });
+    fireEvent.change(within(shareForm).getByLabelText("Source file path"), {
+      target: { value: "/workspaces/acme/comparison.md" },
+    });
+    fireEvent.change(within(shareForm).getByLabelText("Label (optional)"), {
+      target: { value: "Comparison v2" },
+    });
+    fireEvent.click(within(shareForm).getByRole("button", { name: "Share snapshot" }));
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.artifact.share",
+      expect.objectContaining({
+        project_id: "proj_acme",
+        source_session_key: "websocket:acme-research",
+        source_path: "/workspaces/acme/comparison.md",
+        label: "Comparison v2",
+      }),
+      expect.any(Number),
+    ));
   });
 });

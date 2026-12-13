@@ -74,8 +74,34 @@ import type {
   UIFileDiff,
 } from "./types";
 import type {
+  AlreadyResolvedDetails,
+  AttachAssignmentRequest,
+  AttachAssignmentResponse,
+  CorrectDecisionRequest,
+  CorrectDecisionResponse,
+  CreateOutcomeRequest,
+  CreateOutcomeResponse,
+  CreateProjectRequest,
+  CreateProjectResponse,
+  DirectInputConflictDetails,
+  EndAssignmentRequest,
+  EndAssignmentResponse,
   ProjectDetailResponse,
+  ProjectMutationAction,
+  ProjectMutationErrorCode,
+  ProjectMutationErrorEnvelope,
   ProjectsOverviewResponse,
+  ReconnectAssignmentRequest,
+  ReconnectAssignmentResponse,
+  ResolveQuestionRequest,
+  ResolveQuestionResponse,
+  ReuseDeniedDetails,
+  RevokeArtifactRequest,
+  RevokeArtifactResponse,
+  ShareArtifactRequest,
+  ShareArtifactResponse,
+  UpdateOutcomeRequest,
+  UpdateOutcomeResponse,
 } from "./projects-types";
 import { fetchWithTimeout } from "./http";
 
@@ -2425,5 +2451,388 @@ export async function fetchProjectDetail(
     token,
     options.signal ? { signal: options.signal } : undefined,
     API_READ_TIMEOUT_MS,
+  );
+}
+
+const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
+  "direct_input_conflict",
+  "revision_conflict",
+  "payload_conflict",
+  "reuse_denied",
+  "already_resolved",
+  "invalid_request",
+  "not_found",
+  "forbidden",
+  "projects_unavailable",
+]);
+
+/** Structured error returned by Increment 2 owner project mutations. */
+export class ProjectMutationError extends ApiError {
+  code: ProjectMutationErrorCode | string;
+  detail: string;
+  override details: Record<string, unknown>;
+
+  constructor(
+    status: number,
+    code: ProjectMutationErrorCode | string,
+    detail: string,
+    details: Record<string, unknown> = {},
+  ) {
+    super(status, detail || code, details);
+    this.code = code;
+    this.detail = detail || code;
+    this.details = details;
+    this.name = "ProjectMutationError";
+  }
+
+  get directInputConflict(): DirectInputConflictDetails | null {
+    if (this.code !== "direct_input_conflict") return null;
+    const d = this.details;
+    if (
+      typeof d.assignment_id !== "string"
+      || typeof d.session_key !== "string"
+      || typeof d.question_source_revision !== "number"
+      || typeof d.current_source_revision !== "number"
+    ) {
+      return null;
+    }
+    return {
+      assignment_id: d.assignment_id,
+      session_key: d.session_key,
+      question_source_revision: d.question_source_revision,
+      current_source_revision: d.current_source_revision,
+      intervening_event_ids: Array.isArray(d.intervening_event_ids)
+        ? d.intervening_event_ids.filter((item): item is string => typeof item === "string")
+        : [],
+      intervening_previews: Array.isArray(d.intervening_previews)
+        ? d.intervening_previews.filter((item): item is string => typeof item === "string")
+        : [],
+    };
+  }
+
+  get alreadyResolved(): AlreadyResolvedDetails | null {
+    if (this.code !== "already_resolved") return null;
+    const d = this.details;
+    if (typeof d.decision_entry_id !== "string") return null;
+    return {
+      decision_entry_id: d.decision_entry_id,
+      decision_revision: typeof d.decision_revision === "number" ? d.decision_revision : 1,
+      current_value: typeof d.current_value === "string" ? d.current_value : "",
+    };
+  }
+
+  get reuseDenied(): ReuseDeniedDetails | null {
+    if (this.code !== "reuse_denied") return null;
+    const d = this.details;
+    return {
+      reason_code: typeof d.reason_code === "string" ? d.reason_code : "reuse_denied",
+      requires_fresh_session: d.requires_fresh_session !== false,
+    };
+  }
+}
+
+function tryParseJsonRecord(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isObjectRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function envelopeFromRecord(
+  record: Record<string, unknown>,
+  fallbackStatus: number,
+): ProjectMutationError | null {
+  if (typeof record.error === "string" && record.error.trim()) {
+    const code = record.error.trim();
+    const detail = typeof record.detail === "string" && record.detail.trim()
+      ? record.detail.trim()
+      : code;
+    const details = isObjectRecord(record.details) ? record.details : {};
+    return new ProjectMutationError(fallbackStatus, code, detail, details);
+  }
+  return null;
+}
+
+/**
+ * Parse a structured Increment 2 error envelope (`direct_input_conflict`,
+ * `revision_conflict`, `payload_conflict`, `reuse_denied`, `already_resolved`, etc.)
+ * from `ApiError`, `WebUIMutationError`, or raw error objects.
+ */
+export function parseProjectMutationError(error: unknown): ProjectMutationError | null {
+  if (error instanceof ProjectMutationError) return error;
+
+  const status = (
+    error instanceof ApiError
+      ? error.status
+      : isObjectRecord(error) && typeof error.status === "number"
+        ? error.status
+        : error instanceof Error && "status" in error && typeof (error as { status?: unknown }).status === "number"
+          ? ((error as { status: number }).status)
+          : 500
+  );
+
+  if (error instanceof ApiError && isObjectRecord(error.details)) {
+    const fromDetails = envelopeFromRecord(error.details, status);
+    if (fromDetails) return fromDetails;
+  }
+
+  if (isObjectRecord(error)) {
+    const direct = envelopeFromRecord(error as ProjectMutationErrorEnvelope & Record<string, unknown>, status);
+    if (direct) return direct;
+    if (isObjectRecord(error.details)) {
+      const nested = envelopeFromRecord(error.details, status);
+      if (nested) return nested;
+    }
+  }
+
+  const message = error instanceof Error
+    ? error.message
+    : isObjectRecord(error) && typeof error.message === "string"
+      ? error.message
+      : "";
+
+  if (message) {
+    const parsedJson = tryParseJsonRecord(message);
+    if (parsedJson) {
+      const fromJson = envelopeFromRecord(parsedJson, status);
+      if (fromJson) return fromJson;
+    }
+    const trimmed = message.trim();
+    if (PROJECT_MUTATION_ERROR_CODES.has(trimmed as ProjectMutationErrorCode)) {
+      const details = error instanceof ApiError && isObjectRecord(error.details) ? error.details : {};
+      return new ProjectMutationError(status, trimmed, trimmed, details);
+    }
+  }
+
+  if (status === 503) {
+    return new ProjectMutationError(
+      503,
+      "projects_unavailable",
+      message || "Work tracking is currently unavailable.",
+    );
+  }
+  if (status === 409 && message) {
+    return new ProjectMutationError(409, "revision_conflict", message);
+  }
+  return null;
+}
+
+/** Generate a stable client-side `operation_id` for idempotent owner mutations. */
+export function createProjectOperationId(prefix = "op"): string {
+  const randomUuid = typeof globalThis.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${prefix}_${randomUuid}`;
+}
+
+async function projectMutation<T>(
+  transport: WebUIMutationTransport,
+  action: ProjectMutationAction,
+  payload: Record<string, unknown>,
+  timeoutMs: number = API_MUTATION_TIMEOUT_MS,
+): Promise<T> {
+  const operationId = typeof payload.operation_id === "string" && payload.operation_id.trim()
+    ? payload.operation_id.trim()
+    : createProjectOperationId();
+  try {
+    return await transport.requestMutation<T>(
+      action,
+      { ...payload, operation_id: operationId },
+      timeoutMs,
+    );
+  } catch (reason) {
+    const parsed = parseProjectMutationError(reason);
+    if (parsed) throw parsed;
+    if (reason instanceof ApiError) throw reason;
+    const status = (
+      typeof reason === "object"
+      && reason !== null
+      && "status" in reason
+      && typeof reason.status === "number"
+    ) ? reason.status : 500;
+    const message = reason instanceof Error ? reason.message : "Project mutation failed";
+    throw new ApiError(status, message);
+  }
+}
+
+export async function createProject(
+  transport: WebUIMutationTransport,
+  input: CreateProjectRequest,
+): Promise<CreateProjectResponse> {
+  return projectMutation<CreateProjectResponse>(
+    transport,
+    "projects.project.create",
+    {
+      name: input.name,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+      ...(input.workspace_refs !== undefined ? { workspace_refs: input.workspace_refs } : {}),
+    },
+  );
+}
+
+export async function createProjectOutcome(
+  transport: WebUIMutationTransport,
+  input: CreateOutcomeRequest,
+): Promise<CreateOutcomeResponse> {
+  return projectMutation<CreateOutcomeResponse>(
+    transport,
+    "projects.outcome.create",
+    {
+      project_id: input.project_id,
+      objective: input.objective,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    },
+  );
+}
+
+export async function updateProjectOutcome(
+  transport: WebUIMutationTransport,
+  input: UpdateOutcomeRequest,
+): Promise<UpdateOutcomeResponse> {
+  return projectMutation<UpdateOutcomeResponse>(
+    transport,
+    "projects.outcome.update",
+    {
+      project_id: input.project_id,
+      outcome_id: input.outcome_id,
+      expected_revision: input.expected_revision,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
+      ...(input.held !== undefined ? { held: input.held } : {}),
+      ...(input.next_action !== undefined ? { next_action: input.next_action } : {}),
+    },
+  );
+}
+
+export async function attachProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: AttachAssignmentRequest,
+): Promise<AttachAssignmentResponse> {
+  return projectMutation<AttachAssignmentResponse>(
+    transport,
+    "projects.assignment.attach",
+    {
+      project_id: input.project_id,
+      role: input.role,
+      session_key: input.session_key,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.outcome_id !== undefined ? { outcome_id: input.outcome_id } : {}),
+      ...(input.expected_origin !== undefined ? { expected_origin: input.expected_origin } : {}),
+    },
+  );
+}
+
+export async function endProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: EndAssignmentRequest,
+): Promise<EndAssignmentResponse> {
+  return projectMutation<EndAssignmentResponse>(
+    transport,
+    "projects.assignment.end",
+    {
+      project_id: input.project_id,
+      assignment_id: input.assignment_id,
+      expected_revision: input.expected_revision,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+    },
+  );
+}
+
+export async function reconnectProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: ReconnectAssignmentRequest,
+): Promise<ReconnectAssignmentResponse> {
+  return projectMutation<ReconnectAssignmentResponse>(
+    transport,
+    "projects.assignment.reconnect",
+    {
+      project_id: input.project_id,
+      assignment_id: input.assignment_id,
+      expected_revision: input.expected_revision,
+      new_origin: input.new_origin,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+    },
+  );
+}
+
+export async function resolveProjectQuestion(
+  transport: WebUIMutationTransport,
+  input: ResolveQuestionRequest,
+): Promise<ResolveQuestionResponse> {
+  return projectMutation<ResolveQuestionResponse>(
+    transport,
+    "projects.question.resolve",
+    {
+      project_id: input.project_id,
+      question_entry_id: input.question_entry_id,
+      expected_revision: input.expected_revision,
+      answer_value: input.answer_value,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.selected_option_id !== undefined
+        ? { selected_option_id: input.selected_option_id }
+        : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      direct_input_resolution: input.direct_input_resolution ?? null,
+    },
+  );
+}
+
+export async function correctProjectDecision(
+  transport: WebUIMutationTransport,
+  input: CorrectDecisionRequest,
+): Promise<CorrectDecisionResponse> {
+  return projectMutation<CorrectDecisionResponse>(
+    transport,
+    "projects.decision.correct",
+    {
+      project_id: input.project_id,
+      decision_entry_id: input.decision_entry_id,
+      expected_revision: input.expected_revision,
+      new_value: input.new_value,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    },
+  );
+}
+
+export async function shareProjectArtifact(
+  transport: WebUIMutationTransport,
+  input: ShareArtifactRequest,
+): Promise<ShareArtifactResponse> {
+  return projectMutation<ShareArtifactResponse>(
+    transport,
+    "projects.artifact.share",
+    {
+      project_id: input.project_id,
+      target_assignment_id: input.target_assignment_id,
+      source_session_key: input.source_session_key,
+      source_path: input.source_path,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.label !== undefined ? { label: input.label } : {}),
+      ...(input.media_type !== undefined ? { media_type: input.media_type } : {}),
+      ...(input.ttl_seconds !== undefined ? { ttl_seconds: input.ttl_seconds } : {}),
+    },
+  );
+}
+
+export async function revokeProjectArtifact(
+  transport: WebUIMutationTransport,
+  input: RevokeArtifactRequest,
+): Promise<RevokeArtifactResponse> {
+  return projectMutation<RevokeArtifactResponse>(
+    transport,
+    "projects.artifact.revoke",
+    {
+      project_id: input.project_id,
+      artifact_id: input.artifact_id,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    },
   );
 }
