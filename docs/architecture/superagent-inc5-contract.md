@@ -1,6 +1,30 @@
-# Increment 5 handoff — create and replace sessions
+# Increment 5 — create and replace sessions
 
-Start from `feat/superagent-inc5`. Read the [implementation plan](superagent-implementation-plan.md#increment-5--create-and-replace-sessions),
+Implemented on `feat/superagent-inc5`. See the [verification record](superagent-implementation-plan.md#increment-5-verification).
+
+## Integrated owner operations
+
+Desktop POST and WebSocket operations and paired Mobile owner envelopes share
+the same gateway service. Each request includes a fresh operation ID and the
+project ID. Pending receipts belong to the installation's owner store.
+
+| Action | POST path | Behavior |
+| --- | --- | --- |
+| `projects.creation.preview` | `/api/projects/creation/preview` | Resolve a session or worktree draft. Persist the exact preview for 15 minutes. |
+| `projects.creation.confirm` | `/api/projects/creation/confirm` | Check the returned preview ID and digest. Claim once before the effect. |
+| `projects.creation.reconcile` | `/api/projects/creation/reconcile` | Resume a confirmed reservation. Unknown allocations and Git effects use lookup only. |
+
+Owner detail includes selectable project roots, presets, pending requests and
+verified checkout candidates. Read refreshes never create a session. A Git
+preview uses an existing trusted project checkout and a new sibling named
+`<checkout>-<branch>`. Use a single branch component of up to 64 characters.
+Session creation requires another explicit confirmation of the folder. The
+initial session is empty. Use normal chat or separately confirmed dispatch
+for the first instruction. No automation or dispatch switch is enabled here.
+
+## Original implementation scope
+
+ Read the [implementation plan](superagent-implementation-plan.md#increment-5--create-and-replace-sessions),
 [replacement sequence](../superagent-projects-and-routing.md#replacing-just-the-drafting-session)
 and [checkout rules](../superagent-projects-and-routing.md#two-coding-sessions-in-one-checkout).
 The following prompts define two independent first-wave tasks. Integration follows both.

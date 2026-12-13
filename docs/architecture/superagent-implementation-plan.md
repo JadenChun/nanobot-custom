@@ -1,6 +1,6 @@
 # Kohaku SuperAgent implementation plan
 
-**Updated 13 December 2026 · Increments 1–4 complete · Increment 5 ready for implementation**
+**Updated 13 December 2026 · Increments 1–5 integrated · Automated exit checks passed**
 
 [Architecture v3](superagent.md) governs this plan. The source baseline is
 `staging` at `a128d3ab7a4730b92457006723b0e2a14a188c33`.
@@ -17,13 +17,14 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 | **2 · Record** | `feat/superagent-inc2` (`6ba332137`) | **DONE (Exit Gate 2 PASS)** | WP-6, WP-8 (Wave 1); WP-7A, WP-7B (Wave 2) | 288 Python tests, 65 Inc 1+2 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Covers crash replay, direct-input conflict, decision corrections, `/new` reconnect, shared snapshots, and Acme/Home→Beacon memory/Dream isolation. |
 | **3 · Suggest** | `feat/superagent-inc3` (`b1567d15a`) | **DONE (Exit Gate 3 PASS)** | WP-9A, WP-9B, WP-10 | 273 Python tests, 72 Inc 1–3 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Suggest-only `propose_work_action`, `lookup_project_work`, `delivered_presentations` card binding, `superagent.model_routing` config + Settings UI, A3–A6 eval harness, optional `PriorityProvider` experiment. |
 | **4 · Deliver** | `feat/superagent-inc4` (WP-13A merge `237d277d8`) | **DONE (Exit Gate 4 PASS)** | WP-11, WP-12, WP-13A/B, WP-15 overlap guard | 381 focused Python tests, 65 WebUI tests, WebUI build, Ruff and basedpyright on changed Python files passed. |
-| **5 · Create** | `feat/superagent-inc5` | **READY** | WP-14 and WP-15 in parallel, then integration and Exit Test 5 | [Implementation prompts and file ownership](superagent-inc5-contract.md) |
+| **5 · Create** | `feat/superagent-inc5` | **DONE (Exit Test 5 PASS)** | WP-14, WP-15 and shared gateway/UI | 673 focused Python tests, 69 WebUI tests, production build and changed Python file lint passed. [Validation and remaining checks](#increment-5-verification) |
+
 
 ### Detailed work-package tracker
 
 - [x] **WP-1** — Shared live working direction (`kohaku/agent/run_control.py`, `webui/src/lib/run-state.ts`, `working-focus.ts`)
 - [x] **WP-2** — Authoritative settlement summary, crash-lease metadata & approval reads (`kohaku/session/source_store.py`, `kohaku/agent/loop.py`)
-- [x] **WP-3** — SQLite `WorkStore` (Schemas V1–V4) & read projection (`kohaku/projects/store.py`, `models.py`, `protocols.py`, `projection.py`)
+- [x] **WP-3** — SQLite `WorkStore` (Schemas V1–V6) & read projection (`kohaku/projects/store.py`, `models.py`, `protocols.py`, `projection.py`)
 - [x] **WP-4** — Desktop HTTP, `projects.invalidated` coalescing, sidebar `home_session_key` & Mobile v1 read bridge (`kohaku/projects/invalidation.py`, `kohaku/webui/ws_http.py`, `kohaku/remote/*`)
 - [x] **WP-5** — Kohaku Home default entry, live work strip, `ProjectsView`, freshness & Mobile read bridge (`webui/src/components/home/`, `projects/`, `hooks/useProjectsOverview.ts`)
 - [x] **WP-6** — Generic `ToolExecutionIdentity` (`turn_writer.py`, `context.py`, `runner.py`), `operation_receipts` (`receipts.py`) & linked-worker-only `report_work_update` (`reporting_tool.py`)
@@ -34,8 +35,8 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 - [x] **WP-11** — Destination-owned durable routed queue (`kohaku/session/routed_queue.py`), `RoutedActionEvidence` (`input_attempt.py`) & isolated one-action model admission (`loop.py`)
 - [x] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py`
 - [x] **WP-13** — Delivery status UI, owner confirmation and withdrawal, HTTP/Mobile contracts, gateway recovery and Exit Test 4
-- [ ] **WP-14** — Recoverable session launch reservations & atomic successor replacement (`lifecycle.py`)
-- [ ] **WP-15** — Owner-authorized Git worktree creation & Exit Test 5
+- [x] **WP-14** — Recoverable session launch reservations & atomic successor replacement (`lifecycle.py`)
+- [x] **WP-15** — Owner-authorized Git worktree creation & Exit Test 5
 
 ### Frozen contract documents
 
@@ -56,10 +57,33 @@ and preserve a direct turn's separate preset. Desktop HTTP and Mobile transport
 are tested separately. The matrix also covers correction order, Stop, reset,
 replacement and intervening direct input. Dispatch remains opt-in.
 
+### Increment 5 verification
+
+WP-14 (`e6ddf8613`) and WP-15 (`41d8b1dde`) were merged into the integration
+branch. Gateway integration is in `5b32102ab` and the shared UI in `4dd4200d5`.
+
+- [Lifecycle tests](../../tests/projects/test_lifecycle.py) cover process interruption,
+  recovery, competing replacements, late results and preserving old assignments.
+- [Worktree tests](../../tests/projects/test_worktree.py) use real temporary repositories.
+  [Gateway tests](../../tests/webui/test_projects_creation_http.py) cover the separate
+  checkout and session confirmations, an owner confirmation through the Mobile edge,
+  non-owner denial, pending reads, a background writer, scoped Sandbox metadata,
+  explicit reconciliation and continued access to the predecessor.
+- [Helper test](../../tests/projects/test_exit5_helpers.py) attaches two ordinary
+  delegated children to new sessions. Stopping one releases the single occupied
+  provider slot to the other. The test uses a controlled provider.
+- The focused Python run included Stop, approvals, Sandbox, session mode, dispatch,
+  routing and remote contracts. The final owner-read adjustment passed 15 targeted
+  tests. The shared UI suite covered stale controls, native resume and reconnect.
+  No physical device or live provider was used.
+- Full-source basedpyright before and after integration reported 1,605 errors and
+  10 warnings in this environment. The signature comparator found zero new
+  diagnostics against merge `5e8d69f5d`. This is not a strict-zero or full-suite
+  checkpoint.
+
 ### Resume on another device
 
-Fetch the branches and switch to the desired track from a clean checkout.
-Use the integration branch for review and merging.
+From a clean clone, use the integrated branch. Both task branches are historical.
 
 ```bash
 git fetch origin
@@ -67,16 +91,13 @@ git switch feat/superagent-inc5
 git pull --ff-only
 ```
 
-For separate implementation sessions, use one checkout per track and the
-[matching task prompt](superagent-inc5-contract.md).
-
-```bash
-git worktree add --track -b codex/superagent-wp14-lifecycle ../wp14-lifecycle origin/codex/superagent-wp14-lifecycle
-git worktree add --track -b codex/superagent-wp15-worktree ../wp15-worktree origin/codex/superagent-wp15-worktree
-```
-
-These creation commands assume a fresh clone. For existing worktrees, run
-`git pull --ff-only` inside each. Keep `staging` unchanged.
+For device acceptance, use a disposable trusted repository as a project folder.
+In Projects, review and confirm a Git worktree, then separately select that
+checkout under New session. Verify the idle session opens, replace it and check
+the original chat remains available. Hide and reopen Desktop and suspend and
+resume paired Mobile during a confirmation. Check for a single result or a
+pending receipt. Use Reconcile on the existing request before trying a new one.
+Keep automated continuation disabled. Promotion to staging remains separate.
 
 ## Overview of all five increments
 
@@ -599,6 +620,7 @@ migration and an unsupported newer version.
 | `presentation_bindings` | 3 | Owner, audience, channel, conversation origin, delivered message ID, ordered references with revisions and expiry. Scope the key to the conversation. |
 | `dispatch_attempts` | 4 | Action ID, scoped request, immutable payload reference and digest, actor, reply destination, step ID and revision, mode, assignment and revision, full origin, target run/turn or predecessor, required versions and model binding. Track claim, hold, authorization, review flag and destination receipt separately. |
 | `launch_reservations` | 5 | Scoped request and digest, project, optional outcome, expected predecessor revision, role, model, scope, optional worktree, allocation state, session key and origin. Bind the same ID at allocation. |
+| `creation_previews` | 5 | Owner-store scoped preview ID, project and revision, immutable digest, request, kind, state and timestamp. |
 
 Enforce these invariants in migrations and service tests.
 
