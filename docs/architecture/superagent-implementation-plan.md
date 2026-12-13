@@ -1,6 +1,6 @@
 # Kohaku SuperAgent implementation plan
 
-**Updated 13 December 2026 · Increments 1–3 complete & verified · Increment 4 Wave 1 prepped**
+**Updated 13 December 2026 · Increments 1–3 & Increment 4 Wave 1 complete · Increment 4 Wave 2 (WP-13A) prepped**
 
 [Architecture v3](superagent.md) governs this plan. The source baseline is
 `staging` at `a128d3ab7a4730b92457006723b0e2a14a188c33`.
@@ -16,7 +16,7 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 | **1 · Observe** | `feat/superagent-inc1` (`fc12c8e03`) | **DONE (Exit Gate 1 PASS)** | WP-1, WP-2, WP-3, WP-4, WP-5 | 162 Python tests, 2,311/2,313 WebUI tests (2 pre-existing `staging` failures from `acd37222d`), `ruff` 0, `basedpyright` 0, WebUI build pass. Zero LLM calls / zero transcript scans per Projects read. |
 | **2 · Record** | `feat/superagent-inc2` (`6ba332137`) | **DONE (Exit Gate 2 PASS)** | WP-6, WP-8 (Wave 1); WP-7A, WP-7B (Wave 2) | 288 Python tests, 65 Inc 1+2 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Covers crash replay, direct-input conflict, decision corrections, `/new` reconnect, shared snapshots, and Acme/Home→Beacon memory/Dream isolation. |
 | **3 · Suggest** | `feat/superagent-inc3` (`b1567d15a`) | **DONE (Exit Gate 3 PASS)** | WP-9A, WP-9B, WP-10 | 273 Python tests, 72 Inc 1–3 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Suggest-only `propose_work_action`, `lookup_project_work`, `delivered_presentations` card binding, `superagent.model_routing` config + Settings UI, A3–A6 eval harness, optional `PriorityProvider` experiment. |
-| **4 · Deliver** | `feat/superagent-inc4` | **PREPPED (Wave 1 ready)** | **Wave 1 (ready):** WP-11, WP-12 (+ WP-15 pre-write overlap), WP-13B<br>**Wave 2 (next):** WP-13A + Exit Test 4 | Schema V4 (`dispatch_attempts`) landed on `feat/superagent-inc4` (13/13 store tests, `ruff` 0, `basedpyright` 0). Frozen contract in [`superagent-inc4-contract.md`](superagent-inc4-contract.md). |
+| **4 · Deliver** | `feat/superagent-inc4` | **IN PROGRESS (Wave 1 DONE, Wave 2 ready)** | **Wave 1 (DONE):** WP-11, WP-12 (+ WP-15 pre-write overlap), WP-13B<br>**Wave 2 (ready):** WP-13A + Exit Test 4 | Wave 1 verified: 170 Python tests, 65 WebUI tests, `ruff` 0, `basedpyright` 0, WebUI build pass. Ready for `feat/superagent-wp13a-dispatch-wiring`. |
 | **5 · Create** | *(not branched yet)* | **PENDING** | WP-14, WP-15 (owner Git worktree creation + Exit Test 5) | Starts after Increment 4 Exit Gate passes. |
 
 ### Detailed work-package tracker
@@ -31,9 +31,9 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 - [x] **WP-7** — Single owner mutation service (`mutations.py`), direct-input conflict guard, decision corrections, `/new` reconnect, Desktop+Mobile `MutationEnvelope` contracts & shared `WorkQuestionCard` across Projects/Home/chat
 - [x] **WP-9** — `superagent.model_routing` config & Settings UI, `delivered_presentations` card binding (`presentations.py`), bounded turn-only `RuntimeContextProvider` (`context_provider.py`), main-assistant-only `lookup_project_work` / `propose_work_action` (`assistant_tools.py`) & `WorkProposalCard`
 - [x] **WP-10** — A3–A6 routing evaluation corpus & harness (`routing_eval.py`) and optional provider-scoped `PriorityProvider` experiment (`kohaku/providers/priority_provider.py`)
-- [ ] **WP-11** — Destination-owned durable routed queue & capacity bounds (`feat/superagent-wp11-session-ordering`, contract frozen)
-- [ ] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py` (`feat/superagent-wp12-dispatcher-overlap`, contract frozen)
-- [ ] **WP-13** — Delivery status UI (`feat/superagent-wp13b-webui-dispatch`, contract frozen) + Wave 2 HTTP/Mobile/Gateway wiring (`WP-13A`) & Exit Test 4
+- [x] **WP-11** — Destination-owned durable routed queue (`kohaku/session/routed_queue.py`), `RoutedActionEvidence` (`input_attempt.py`) & isolated one-action model admission (`loop.py`)
+- [x] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py`
+- [ ] **WP-13** — Delivery status UI (`DispatchStatusBadge.tsx`, `WorkProposalCard.tsx`, `ProjectsView.tsx`, `HomeView.tsx`) **DONE**; Wave 2 HTTP/Mobile/Gateway wiring (`feat/superagent-wp13a-dispatch-wiring`) + Exit Test 4 **READY**
 - [ ] **WP-14** — Recoverable session launch reservations & atomic successor replacement (`lifecycle.py`)
 - [ ] **WP-15** — Owner-authorized Git worktree creation & Exit Test 5
 
