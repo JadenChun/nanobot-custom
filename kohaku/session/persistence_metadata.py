@@ -6,6 +6,7 @@ from typing import Any
 BUSY_INBOX_METADATA_KEY = "busy_inbox"
 BUSY_RECOVERY_KEY_PREFIX = "h1-recovery:"
 SOURCE_PENDING_FOLLOWUPS_METADATA_KEY = "source_pending_followups"
+LAST_SETTLED_TURN_METADATA_KEY = "last_settled_turn"
 
 
 def is_busy_recovery_key(value: object) -> bool:
@@ -21,6 +22,7 @@ DURABLE_METADATA_KEYS = frozenset({
     "last_user_activity_at",
     BUSY_INBOX_METADATA_KEY,
     SOURCE_PENDING_FOLLOWUPS_METADATA_KEY,
+    LAST_SETTLED_TURN_METADATA_KEY,
     "workspace_access_request",
 })
 LEGACY_RECOVERY_KEYS = frozenset({

@@ -31,6 +31,7 @@ from loguru import logger
 
 from kohaku.agent import context as agent_context
 from kohaku.agent import model_presets as preset_helpers
+from kohaku.agent.approvals import AuthoritativeLiveApproval
 from kohaku.agent.automation_turns import (
     ProcessContinuationCancelledError,
     publish_next_deferred_turn,
@@ -278,7 +279,12 @@ from kohaku.session.session_messages import session_message_envelope
 from kohaku.session.source import validate_execution_links
 from kohaku.session.source_projection import RuntimeNode, SourceNode, source_nodes
 from kohaku.session.source_request import SourceTranscript
-from kohaku.session.source_store import SourceOriginMismatchError, SourceSnapshot, SourceState
+from kohaku.session.source_store import (
+    SettledTurnDisposition,
+    SourceOriginMismatchError,
+    SourceSnapshot,
+    SourceState,
+)
 from kohaku.session.summary import (
     SessionSummary,
     SessionSummaryCheckpoint,
@@ -2567,6 +2573,121 @@ class AgentLoop:
     def resolve_run_approval(self, key: str, decision: ApprovalDecision) -> bool:
         """Resolve an exact decision from an authenticated control route."""
         return self.external_harness.approvals.resolve(decision, control_session_key=key)
+
+    def pending_approvals_for_key(self, session_key: str) -> tuple[AuthoritativeLiveApproval, ...]:
+        """Aggregate live pending approvals for *session_key* from authoritative owners."""
+        if not isinstance(cast(object, session_key), str) or not session_key:
+            return ()
+        tree = self._fork_dependencies.foreground_manager._delegation_tree
+        results: list[AuthoritativeLiveApproval] = []
+        seen_ids: set[str] = set()
+
+        for live in self.external_harness.approvals.pending_for_session(session_key):
+            if live.approval_id in seen_ids:
+                continue
+            child = tree.child_for_session(live.session_key) if tree is not None else None
+            if child is not None and (tree is not None and tree.is_stopping(child.child_id)):
+                continue
+            active = self.run_control.active_run(live.session_key)
+            is_child = child is not None or live.control_session_key != live.session_key
+            if is_child:
+                kind = "delegated_child"
+            elif active is not None and active.run_id == live.run_id and active.harness_kind == "native":
+                kind = "native"
+            else:
+                kind = "external_harness"
+            turn_id = active.turn_id if active is not None and active.run_id == live.run_id else None
+            seen_ids.add(live.approval_id)
+            results.append(AuthoritativeLiveApproval(
+                approval_id=live.approval_id,
+                control_session_key=live.control_session_key,
+                session_key=live.session_key,
+                session_incarnation=live.session_incarnation,
+                run_id=live.run_id,
+                effect_id=live.effect_id,
+                generation=live.generation,
+                summary=live.summary,
+                kind=kind,
+                turn_id=turn_id,
+                tool_name=live.tool_name,
+                command=live.command,
+                save_exclusion_command=live.save_exclusion_command,
+                child_id=child.child_id if child is not None else None,
+            ))
+
+        for pending in self.approval_admission.pending_for_key(session_key):
+            if pending.approval_id in seen_ids:
+                continue
+            active = self.run_control.active_run(pending.session_key)
+            if active is not None and active.run_id == pending.run_id and active.cancel_requested:
+                continue
+            child = tree.child_for_session(pending.session_key) if tree is not None else None
+            if child is not None:
+                if (
+                    child.state != "waiting_approval"
+                    or not child.holds_capacity
+                    or child.pending_approval_id != pending.approval_id
+                    or (pending.run_id is not None and child.blocked_run_id != pending.run_id)
+                    or (tree is not None and tree.is_stopping(child.child_id))
+                ):
+                    continue
+                kind = "delegated_child"
+                control_key = child.root_key
+                child_id: str | None = child.child_id
+            elif pending.session_key != session_key:
+                kind = "delegated_child"
+                control_key = session_key
+                child_id = None
+            else:
+                kind = "native"
+                control_key = session_key
+                child_id = None
+            seen_ids.add(pending.approval_id)
+            results.append(AuthoritativeLiveApproval(
+                approval_id=pending.approval_id,
+                control_session_key=control_key,
+                session_key=pending.session_key,
+                session_incarnation=pending.session_incarnation,
+                run_id=pending.run_id,
+                effect_id=pending.effect_id,
+                generation=pending.generation,
+                summary=pending.summary,
+                kind=kind,
+                turn_id=pending.turn_id,
+                save_exclusion_command=pending.saveable_command(),
+                child_id=child_id,
+            ))
+
+        if tree is not None and tree._recovery_error is None:
+            for child in tuple(tree._children.values()):
+                if child.root_key != session_key and child.session_key != session_key:
+                    continue
+                if (
+                    child.state != "waiting_approval"
+                    or not child.holds_capacity
+                    or not child.pending_approval_id
+                    or child.pending_approval_id in seen_ids
+                    or tree.is_stopping(child.child_id)
+                ):
+                    continue
+                seen_ids.add(child.pending_approval_id)
+                source_state = child.source_state
+                results.append(AuthoritativeLiveApproval(
+                    approval_id=child.pending_approval_id,
+                    control_session_key=child.root_key,
+                    session_key=child.session_key,
+                    session_incarnation=source_state.incarnation if source_state is not None else None,
+                    run_id=child.blocked_run_id or child.current_run_id,
+                    effect_id=child.pending_effect_id,
+                    generation=(
+                        source_state.generation if source_state is not None else child.runtime_generation
+                    ),
+                    summary=child.pending_summary or "risky action",
+                    kind="delegated_child",
+                    child_id=child.child_id,
+                ))
+
+        return tuple(results)
 
     async def steer_run_target(self, target: RunStopTarget, prompt: str) -> bool:
         """Route an authenticated Steer request to the exact session run."""
@@ -7292,288 +7413,370 @@ class AgentLoop:
                                           stop_reason="input_attempt_joined")
                     if context.source_writer is not None:
                         record.metadata["source_stream_id"] = context.source_writer.stream_id
+                    raw_command = (
+                        normalize_command_text(request.content).strip().split(maxsplit=1)[0].lower()
+                        if request.content
+                        else ""
+                    )
+                    is_maintenance_command = (
+                        request.source not in (TurnSource.CRON, TurnSource.HEARTBEAT)
+                        and raw_command in {"/compact", "/model", "/new"}
+                    )
+                    turn_id_raw = request.metadata.get(WEBUI_TURN_METADATA_KEY)
+                    settled_turn_id = (
+                        turn_id_raw
+                        if isinstance(turn_id_raw, str) and turn_id_raw.strip()
+                        else None
+                    )
+                    root_turn_begun = False
+                    action: str | None = None
                     try:
-                        scope = options.admission_scope(key) if options.admission_scope else nullcontext(_AdmittedTurnIO())
-                        async with scope as io:
-                            activity = self._source_activity_admissions.get(key)
-                            if io.pending_queue is not None and activity is not None:
-                                task = asyncio.current_task()
-                                owner = context.execution_owner
-                                if (
-                                    task is None or owner is None
-                                    or io.pending_queue is not self._pending_queues.get(key)
-                                    or not activity.bind_root_queue(
-                                        io.pending_queue, root_task=task, run_id=context.run_id,
-                                        source_state=owner.read_snapshot().state,
-                                    )
-                                ):
-                                    raise RuntimeError("Canonical admission queue binding changed")
-                            if context.source_writer is not None and io.pending_queue is None:
-                                # Bus scopes publish after binding their queue;
-                                # direct SDK roots have no bus scope to do so.
-                                await self._publish_stop_target_for_session(key)
-                            if options.pending_followup_records:
-                                if context.source_writer is None or io.pending_queue is None:
-                                    raise RuntimeError(
-                                        "Canonical child follow-up requires its source owner and queue"
-                                    )
-                                if options.pending_followup_records_to_discard:
-                                    discarded = await self.discard_pending_followups_for_stop(
-                                        key,
-                                        expected_records=(
-                                            options.pending_followup_records_to_discard
-                                        ),
-                                    )
-                                    expected_discarded = {
-                                        item.identifier
-                                        for item in options.pending_followup_records_to_discard
-                                    }
-                                    if set(discarded) != expected_discarded:
-                                        raise RuntimeError(
-                                            "Fenced child follow-ups could not be discarded"
-                                        )
-                                for followup_record in options.pending_followup_records_to_admit:
-                                    pending_message = InboundMessage(
-                                        channel="system",
-                                        sender_id=followup_record.sender_id,
-                                        chat_id=followup_record.chat_id,
-                                        content=followup_record.content,
-                                        media=list(followup_record.media),
-                                        metadata=dict(followup_record.metadata),
-                                        session_key_override=key,
-                                        input_role="user",
-                                    )
-                                    child_intent = followup_record.child_followup
-                                    if child_intent is None:
-                                        raise RuntimeError(
-                                            "Canonical child follow-up record is invalid"
-                                        )
-                                    restore_pending_child_followup(
-                                        pending_message,
-                                        followup_record.identifier,
-                                        child_intent,
-                                    )
-                                    outcome = await self._admit_pending_activity(
-                                        key,
-                                        pending_message,
-                                        followup_id=followup_record.identifier,
-                                    )
-                                    if (
-                                        outcome.followup_pending is not True
-                                        or outcome.callback_error is not None
-                                    ):
-                                        raise RuntimeError(
-                                            "Canonical child follow-up could not be recorded"
-                                        )
-                                for followup_record in options.pending_followup_records[1:]:
-                                    pending_message = InboundMessage(
-                                        channel="system",
-                                        sender_id=followup_record.sender_id,
-                                        chat_id=followup_record.chat_id,
-                                        content=followup_record.content,
-                                        media=list(followup_record.media),
-                                        metadata=dict(followup_record.metadata),
-                                        session_key_override=key,
-                                        input_role="user",
-                                    )
-                                    child_intent = followup_record.child_followup
-                                    if child_intent is None:
-                                        raise RuntimeError(
-                                            "Canonical child follow-up record is invalid"
-                                        )
-                                    restore_pending_child_followup(
-                                        pending_message,
-                                        followup_record.identifier,
-                                        child_intent,
-                                    )
-                                    io.pending_queue.put_nowait(pending_message)
-                            def approval_source_is_current() -> bool:
-                                pending = snapshot.pending
-                                if pending is None:
-                                    return False
-                                if (
-                                    options.approval_authority_check is not None
-                                    and not options.approval_authority_check(context)
-                                ):
-                                    return False
-                                if pending.run_id is not None:
-                                    blocked = self.run_store.load(pending.run_id)
-                                    if (blocked is None or blocked.status is not RunStatus.APPROVAL_REQUIRED
-                                            or blocked.session_ref is None
-                                            or blocked.session_ref.session_key != key):
-                                        return False
-                                if context.execution_owner is not None:
-                                    state = context.execution_owner.read_snapshot().state
-                                    if pending.source_state is not None:
-                                        return state.same_origin(pending.source_state)
-                                    incarnation, generation = state.incarnation, state.generation
-                                else:
-                                    current = self.sessions.read_session_snapshot(key)
-                                    if current is None:
-                                        return pending.session_incarnation is None and pending.generation is None
-                                    incarnation, generation = current.incarnation, current.generation
-                                return (
-                                    (pending.session_incarnation is None or pending.session_incarnation == incarnation)
-                                    and (pending.generation is None or pending.generation == generation)
-                                )
-
-                            action = (
-                                await self.approval_admission.consume(
-                                    snapshot, context=context, source_is_current=approval_source_is_current,
-                                    save_exclusion=self._save_sandbox_exclusion,
-                                )
-                                if snapshot.typed else snapshot.action
-                            )
-                            if options.on_approval_consumed is not None:
-                                activated = await options.on_approval_consumed(context, action)
-                                if not activated:
-                                    action = "stale"
-                            if action in ('negative', 'stale', 'denied', 'approval_save_failed'):
-                                if action == 'negative':
-                                    text = 'Cancelled the pending risky action.'
-                                    stop_reason = 'cancelled'
-                                elif action == 'denied':
-                                    text = ('That approval decision was not accepted from this source. '
-                                            'Approve the pending request from the foreground chat.')
-                                    stop_reason = 'approval_denied'
-                                elif action == 'approval_save_failed':
-                                    text = 'Kohaku could not save the Sandbox exclusion. Try again.'
-                                    stop_reason = action
-                                else:
-                                    text = ('That approval request is no longer current. '
-                                            'Please reply to the latest approval request.')
-                                    stop_reason = 'approval_stale'
-                                result = TurnResult(run_id=run_id, status=RunStatus.CANCELLED,
-                                    content=text, stop_reason=stop_reason,
-                                    outbound=OutboundMessage(channel=target.channel, chat_id=target.chat_id or '', content=text))
-                            else:
-                                content = request.content
-                                if action == 'affirmative' and snapshot.pending is not None:
-                                    record.resumed_run_id = snapshot.pending.run_id
-                                    content = ('The user approved the previously blocked risky action. '
-                                        f'Resume the task that required approval: {snapshot.pending.summary}.'
-                                        '\n\nApproval decision: approve.')
-                                routing_metadata = dict(request.metadata)
-                                if target.message_id is not None:
-                                    routing_metadata["message_id"] = target.message_id
-                                envelope = options.inbound or InboundMessage(
-                                    channel=target.channel,
-                                    chat_id=target.chat_id or '',
-                                    sender_id=request.sender_id,
-                                    content=content,
-                                    media=list(request.media) if request.media else None,
-                                    attachments=request.attachments,
-                                )
-                                msg = dataclasses.replace(
-                                    envelope,
-                                    channel=target.channel,
-                                    chat_id=target.chat_id or '',
-                                    content=content,
-                                    attachments=request.attachments or envelope.attachments,
-                                    metadata=routing_metadata,
-                                    session_key_override=key,
-                                )
-                                if hasattr(envelope, "_media_paths"):
-                                    object.__setattr__(msg, "_media_paths", envelope._media_paths)
-                                copy_pending_followup_proof(envelope, msg)
-                                copy_full_permission_message_reference(envelope, msg)
-                                if options.silent_output:
-                                    io.delivery = self.turn_delivery_factory.silent(msg, key)
-                                elif options.suppress_channel_output:
-                                    io.delivery = self.turn_delivery_factory.create(
-                                        msg,
-                                        key,
-                                        suppress_channel_output=True,
-                                    )
-                                effective_tools = _tools if _tools is not None else (
-                                    PolicyToolView(self.tools, lambda tool: tool.name in requested_tools)
-                                    if (requested_tools := request.tool_names) is not None else self.tools)
-                                io.message = msg
-                                stage = await self._process_turn(msg, session_key=key, run_context=context,
-                                    session=admitted_session,
-                                    delivery=io.delivery, pending_queue=io.pending_queue,
-                                    tools=effective_tools, hooks=list(request.hooks),
-                                    on_progress=request.callbacks.on_progress, on_stream=request.callbacks.on_stream,
-                                    on_stream_end=request.callbacks.on_stream_end,
-                                    live_events=options.live_events,
-                                    ephemeral=options.ephemeral or admitted_session is not None,
-                                    run_extra_hooks_for_ephemeral=options.run_extra_hooks_for_ephemeral,
-                                    hook_factories=list(options.hook_factories), runtime=options.runtime,
-                                    on_runtime_admitted=options.on_runtime_admitted, attributes=dict(options.attributes))
-                                runner = stage.run_result
-                                status = RunStatus.COMMAND if runner is None else {
-                                    'completed': RunStatus.COMPLETED, 'approval_required': RunStatus.APPROVAL_REQUIRED,
-                                    'folder_access_required': RunStatus.POLICY_BLOCKED,
-                                    'policy_blocked': RunStatus.POLICY_BLOCKED, 'tool_error': RunStatus.TOOL_ERROR,
-                                    'max_iterations': RunStatus.MAX_ITERATIONS, 'cancelled': RunStatus.CANCELLED,
-                                    'repeated_no_progress': RunStatus.REPEATED_NO_PROGRESS,
-                                }.get(runner.stop_reason, RunStatus.ERROR)
-                                policy_metadata = dict(runner.policy_metadata) if runner else {}
-                                if (
-                                    context.forwarded_child_approval_id is not None
-                                    and context.forwarded_child_id is not None
-                                ):
-                                    policy_metadata["delegated_child_approval"] = {
-                                        "approval_id": context.forwarded_child_approval_id,
-                                        "child_id": context.forwarded_child_id,
-                                    }
-                                result = TurnResult(run_id=run_id, status=status,
-                                    content=runner.final_content if runner else (stage.outbound.content if stage.outbound else None),
-                                    stop_reason=runner.stop_reason if runner else 'command', outbound=stage.outbound,
-                                    tools_used=list(runner.tools_used) if runner else [],
-                                    policy_metadata=policy_metadata,
-                                    error=runner.error if runner else None,
-                                    usage={k: v for k, v in runner.usage.to_dict().items()
-                                           if isinstance(v, int) and not isinstance(v, bool)} if runner and runner.usage else {},
-                                    sent_messages=tuple(context.delivery.sent_messages),
-                                    llm_usage=runner.usage if runner else None,
-                                    artifact_handoff_receipt=(
-                                        runner.artifact_handoff_receipt if runner else None
-                                    ))
-                                if (
-                                    status is RunStatus.APPROVAL_REQUIRED
-                                    and options.persist_approval_request
-                                    and context.forwarded_child_approval_id is None
-                                ):
+                        try:
+                            scope = options.admission_scope(key) if options.admission_scope else nullcontext(_AdmittedTurnIO())
+                            async with scope as io:
+                                activity = self._source_activity_admissions.get(key)
+                                if io.pending_queue is not None and activity is not None:
+                                    task = asyncio.current_task()
                                     owner = context.execution_owner
-                                    state = owner.read_snapshot().state if owner is not None else None
-                                    pending_session = stage.session if state is None else None
-                                    raw_turn_id = request.metadata.get(WEBUI_TURN_METADATA_KEY)
-                                    save_exclusion_command = result.policy_metadata.get("save_exclusion_command")
-                                    await self.approval_admission.store(
-                                        session_key=key,
-                                        channel=(options.approval_target or target).channel,
-                                        chat_id=(options.approval_target or target).chat_id or '',
-                                        summary=str(result.policy_metadata.get('summary') or 'risky action'),
-                                        approval_id=(
-                                            str(result.policy_metadata.get('approval_id'))
-                                            if result.policy_metadata.get('approval_id')
-                                            else None
-                                        ),
-                                        session_incarnation=(state.incarnation if state else
-                                            pending_session.incarnation if pending_session else None),
-                                        run_id=result.run_id,
-                                        turn_id=(
-                                            raw_turn_id
-                                            if isinstance(raw_turn_id, str) and raw_turn_id
-                                            else None
-                                        ),
-                                        effect_id=(
-                                            str(result.policy_metadata.get('effect_id'))
-                                            if result.policy_metadata.get('effect_id')
-                                            else None
-                                        ),
-                                        generation=(state.generation if state else
-                                            pending_session.generation if pending_session else None),
-                                        source_state=state,
-                                        save_exclusion_command=(
-                                            save_exclusion_command
-                                            if isinstance(save_exclusion_command, str) else None
-                                        ),
+                                    if (
+                                        task is None or owner is None
+                                        or io.pending_queue is not self._pending_queues.get(key)
+                                        or not activity.bind_root_queue(
+                                            io.pending_queue, root_task=task, run_id=context.run_id,
+                                            source_state=owner.read_snapshot().state,
+                                        )
+                                    ):
+                                        raise RuntimeError("Canonical admission queue binding changed")
+                                if context.source_writer is not None and io.pending_queue is None:
+                                    # Bus scopes publish after binding their queue;
+                                    # direct SDK roots have no bus scope to do so.
+                                    await self._publish_stop_target_for_session(key)
+                                if options.pending_followup_records:
+                                    if context.source_writer is None or io.pending_queue is None:
+                                        raise RuntimeError(
+                                            "Canonical child follow-up requires its source owner and queue"
+                                        )
+                                    if options.pending_followup_records_to_discard:
+                                        discarded = await self.discard_pending_followups_for_stop(
+                                            key,
+                                            expected_records=(
+                                                options.pending_followup_records_to_discard
+                                            ),
+                                        )
+                                        expected_discarded = {
+                                            item.identifier
+                                            for item in options.pending_followup_records_to_discard
+                                        }
+                                        if set(discarded) != expected_discarded:
+                                            raise RuntimeError(
+                                                "Fenced child follow-ups could not be discarded"
+                                            )
+                                    for followup_record in options.pending_followup_records_to_admit:
+                                        pending_message = InboundMessage(
+                                            channel="system",
+                                            sender_id=followup_record.sender_id,
+                                            chat_id=followup_record.chat_id,
+                                            content=followup_record.content,
+                                            media=list(followup_record.media),
+                                            metadata=dict(followup_record.metadata),
+                                            session_key_override=key,
+                                            input_role="user",
+                                        )
+                                        child_intent = followup_record.child_followup
+                                        if child_intent is None:
+                                            raise RuntimeError(
+                                                "Canonical child follow-up record is invalid"
+                                            )
+                                        restore_pending_child_followup(
+                                            pending_message,
+                                            followup_record.identifier,
+                                            child_intent,
+                                        )
+                                        outcome = await self._admit_pending_activity(
+                                            key,
+                                            pending_message,
+                                            followup_id=followup_record.identifier,
+                                        )
+                                        if (
+                                            outcome.followup_pending is not True
+                                            or outcome.callback_error is not None
+                                        ):
+                                            raise RuntimeError(
+                                                "Canonical child follow-up could not be recorded"
+                                            )
+                                    for followup_record in options.pending_followup_records[1:]:
+                                        pending_message = InboundMessage(
+                                            channel="system",
+                                            sender_id=followup_record.sender_id,
+                                            chat_id=followup_record.chat_id,
+                                            content=followup_record.content,
+                                            media=list(followup_record.media),
+                                            metadata=dict(followup_record.metadata),
+                                            session_key_override=key,
+                                            input_role="user",
+                                        )
+                                        child_intent = followup_record.child_followup
+                                        if child_intent is None:
+                                            raise RuntimeError(
+                                                "Canonical child follow-up record is invalid"
+                                            )
+                                        restore_pending_child_followup(
+                                            pending_message,
+                                            followup_record.identifier,
+                                            child_intent,
+                                        )
+                                        io.pending_queue.put_nowait(pending_message)
+                                def approval_source_is_current() -> bool:
+                                    pending = snapshot.pending
+                                    if pending is None:
+                                        return False
+                                    if (
+                                        options.approval_authority_check is not None
+                                        and not options.approval_authority_check(context)
+                                    ):
+                                        return False
+                                    if pending.run_id is not None:
+                                        blocked = self.run_store.load(pending.run_id)
+                                        if (blocked is None or blocked.status is not RunStatus.APPROVAL_REQUIRED
+                                                or blocked.session_ref is None
+                                                or blocked.session_ref.session_key != key):
+                                            return False
+                                    if context.execution_owner is not None:
+                                        state = context.execution_owner.read_snapshot().state
+                                        if pending.source_state is not None:
+                                            return state.same_origin(pending.source_state)
+                                        incarnation, generation = state.incarnation, state.generation
+                                    else:
+                                        current = self.sessions.read_session_snapshot(key)
+                                        if current is None:
+                                            return pending.session_incarnation is None and pending.generation is None
+                                        incarnation, generation = current.incarnation, current.generation
+                                    return (
+                                        (pending.session_incarnation is None or pending.session_incarnation == incarnation)
+                                        and (pending.generation is None or pending.generation == generation)
                                     )
-                            io.result = result
-                        if io.delivery_error:
-                            record.metadata['delivery_error_type'] = io.delivery_error
+
+                                action = (
+                                    await self.approval_admission.consume(
+                                        snapshot, context=context, source_is_current=approval_source_is_current,
+                                        save_exclusion=self._save_sandbox_exclusion,
+                                    )
+                                    if snapshot.typed else snapshot.action
+                                )
+                                if options.on_approval_consumed is not None:
+                                    activated = await options.on_approval_consumed(context, action)
+                                    if not activated:
+                                        action = "stale"
+                                if action in ('negative', 'stale', 'denied', 'approval_save_failed'):
+                                    if action == 'negative':
+                                        text = 'Cancelled the pending risky action.'
+                                        stop_reason = 'cancelled'
+                                    elif action == 'denied':
+                                        text = ('That approval decision was not accepted from this source. '
+                                                'Approve the pending request from the foreground chat.')
+                                        stop_reason = 'approval_denied'
+                                    elif action == 'approval_save_failed':
+                                        text = 'Kohaku could not save the Sandbox exclusion. Try again.'
+                                        stop_reason = action
+                                    else:
+                                        text = ('That approval request is no longer current. '
+                                                'Please reply to the latest approval request.')
+                                        stop_reason = 'approval_stale'
+                                    result = TurnResult(run_id=run_id, status=RunStatus.CANCELLED,
+                                        content=text, stop_reason=stop_reason,
+                                        outbound=OutboundMessage(channel=target.channel, chat_id=target.chat_id or '', content=text))
+                                else:
+                                    content = request.content
+                                    if action == 'affirmative' and snapshot.pending is not None:
+                                        record.resumed_run_id = snapshot.pending.run_id
+                                        content = ('The user approved the previously blocked risky action. '
+                                            f'Resume the task that required approval: {snapshot.pending.summary}.'
+                                            '\n\nApproval decision: approve.')
+                                    routing_metadata = dict(request.metadata)
+                                    if target.message_id is not None:
+                                        routing_metadata["message_id"] = target.message_id
+                                    envelope = options.inbound or InboundMessage(
+                                        channel=target.channel,
+                                        chat_id=target.chat_id or '',
+                                        sender_id=request.sender_id,
+                                        content=content,
+                                        media=list(request.media) if request.media else None,
+                                        attachments=request.attachments,
+                                    )
+                                    msg = dataclasses.replace(
+                                        envelope,
+                                        channel=target.channel,
+                                        chat_id=target.chat_id or '',
+                                        content=content,
+                                        attachments=request.attachments or envelope.attachments,
+                                        metadata=routing_metadata,
+                                        session_key_override=key,
+                                    )
+                                    if hasattr(envelope, "_media_paths"):
+                                        object.__setattr__(msg, "_media_paths", envelope._media_paths)
+                                    copy_pending_followup_proof(envelope, msg)
+                                    copy_full_permission_message_reference(envelope, msg)
+                                    if options.silent_output:
+                                        io.delivery = self.turn_delivery_factory.silent(msg, key)
+                                    elif options.suppress_channel_output:
+                                        io.delivery = self.turn_delivery_factory.create(
+                                            msg,
+                                            key,
+                                            suppress_channel_output=True,
+                                        )
+                                    effective_tools = _tools if _tools is not None else (
+                                        PolicyToolView(self.tools, lambda tool: tool.name in requested_tools)
+                                        if (requested_tools := request.tool_names) is not None else self.tools)
+                                    io.message = msg
+                                    if context.source_writer is not None and not is_maintenance_command:
+                                        context.source_writer.begin_root_turn(turn_id=settled_turn_id)
+                                        root_turn_begun = True
+                                    stage = await self._process_turn(msg, session_key=key, run_context=context,
+                                        session=admitted_session,
+                                        delivery=io.delivery, pending_queue=io.pending_queue,
+                                        tools=effective_tools, hooks=list(request.hooks),
+                                        on_progress=request.callbacks.on_progress, on_stream=request.callbacks.on_stream,
+                                        on_stream_end=request.callbacks.on_stream_end,
+                                        live_events=options.live_events,
+                                        ephemeral=options.ephemeral or admitted_session is not None,
+                                        run_extra_hooks_for_ephemeral=options.run_extra_hooks_for_ephemeral,
+                                        hook_factories=list(options.hook_factories), runtime=options.runtime,
+                                        on_runtime_admitted=options.on_runtime_admitted, attributes=dict(options.attributes))
+                                    runner = stage.run_result
+                                    status = RunStatus.COMMAND if runner is None else {
+                                        'completed': RunStatus.COMPLETED, 'approval_required': RunStatus.APPROVAL_REQUIRED,
+                                        'folder_access_required': RunStatus.POLICY_BLOCKED,
+                                        'policy_blocked': RunStatus.POLICY_BLOCKED, 'tool_error': RunStatus.TOOL_ERROR,
+                                        'max_iterations': RunStatus.MAX_ITERATIONS, 'cancelled': RunStatus.CANCELLED,
+                                        'repeated_no_progress': RunStatus.REPEATED_NO_PROGRESS,
+                                    }.get(runner.stop_reason, RunStatus.ERROR)
+                                    policy_metadata = dict(runner.policy_metadata) if runner else {}
+                                    if (
+                                        context.forwarded_child_approval_id is not None
+                                        and context.forwarded_child_id is not None
+                                    ):
+                                        policy_metadata["delegated_child_approval"] = {
+                                            "approval_id": context.forwarded_child_approval_id,
+                                            "child_id": context.forwarded_child_id,
+                                        }
+                                    result = TurnResult(run_id=run_id, status=status,
+                                        content=runner.final_content if runner else (stage.outbound.content if stage.outbound else None),
+                                        stop_reason=runner.stop_reason if runner else 'command', outbound=stage.outbound,
+                                        tools_used=list(runner.tools_used) if runner else [],
+                                        policy_metadata=policy_metadata,
+                                        error=runner.error if runner else None,
+                                        usage={k: v for k, v in runner.usage.to_dict().items()
+                                               if isinstance(v, int) and not isinstance(v, bool)} if runner and runner.usage else {},
+                                        sent_messages=tuple(context.delivery.sent_messages),
+                                        llm_usage=runner.usage if runner else None,
+                                        artifact_handoff_receipt=(
+                                            runner.artifact_handoff_receipt if runner else None
+                                        ))
+                                    if (
+                                        status is RunStatus.APPROVAL_REQUIRED
+                                        and options.persist_approval_request
+                                        and context.forwarded_child_approval_id is None
+                                    ):
+                                        owner = context.execution_owner
+                                        state = owner.read_snapshot().state if owner is not None else None
+                                        pending_session = stage.session if state is None else None
+                                        raw_turn_id = request.metadata.get(WEBUI_TURN_METADATA_KEY)
+                                        save_exclusion_command = result.policy_metadata.get("save_exclusion_command")
+                                        await self.approval_admission.store(
+                                            session_key=key,
+                                            channel=(options.approval_target or target).channel,
+                                            chat_id=(options.approval_target or target).chat_id or '',
+                                            summary=str(result.policy_metadata.get('summary') or 'risky action'),
+                                            approval_id=(
+                                                str(result.policy_metadata.get('approval_id'))
+                                                if result.policy_metadata.get('approval_id')
+                                                else None
+                                            ),
+                                            session_incarnation=(state.incarnation if state else
+                                                pending_session.incarnation if pending_session else None),
+                                            run_id=result.run_id,
+                                            turn_id=(
+                                                raw_turn_id
+                                                if isinstance(raw_turn_id, str) and raw_turn_id
+                                                else None
+                                            ),
+                                            effect_id=(
+                                                str(result.policy_metadata.get('effect_id'))
+                                                if result.policy_metadata.get('effect_id')
+                                                else None
+                                            ),
+                                            generation=(state.generation if state else
+                                                pending_session.generation if pending_session else None),
+                                            source_state=state,
+                                            save_exclusion_command=(
+                                                save_exclusion_command
+                                                if isinstance(save_exclusion_command, str) else None
+                                            ),
+                                        )
+                                io.result = result
+                            if io.delivery_error:
+                                record.metadata['delivery_error_type'] = io.delivery_error
+                            if (
+                                root_turn_begun
+                                and context.source_writer is not None
+                                and context.source_writer.owner.is_active
+                            ):
+                                if result.status is RunStatus.COMMAND:
+                                    context.source_writer.clear_root_turn()
+                                elif result.status is RunStatus.COMPLETED:
+                                    disposition: SettledTurnDisposition = (
+                                        "interrupted"
+                                        if context.source_writer.failed
+                                        or context.source_writer.owner.recovery_required
+                                        else "completed"
+                                    )
+                                    context.source_writer.settle_root_turn(
+                                        disposition, turn_id=settled_turn_id,
+                                    )
+                                elif result.status is RunStatus.CANCELLED:
+                                    if action not in ('negative', 'stale', 'denied', 'approval_save_failed'):
+                                        context.source_writer.settle_root_turn(
+                                            "stopped", turn_id=settled_turn_id,
+                                        )
+                                elif result.status is RunStatus.APPROVAL_REQUIRED:
+                                    context.source_writer.settle_root_turn(
+                                        "interrupted", turn_id=settled_turn_id,
+                                    )
+                                else:
+                                    context.source_writer.settle_root_turn(
+                                        "failed", turn_id=settled_turn_id,
+                                    )
+                        except asyncio.CancelledError:
+                            if (
+                                root_turn_begun
+                                and context.source_writer is not None
+                                and context.source_writer.owner.is_active
+                            ):
+                                stopped = bool(
+                                    (active_run_handle is not None and active_run_handle.cancel_requested)
+                                    or context.cancelled
+                                )
+                                with suppress(Exception):
+                                    context.source_writer.settle_root_turn(
+                                        "stopped" if stopped else "interrupted",
+                                        turn_id=settled_turn_id,
+                                    )
+                            raise
+                        except Exception:
+                            if (
+                                root_turn_begun
+                                and context.source_writer is not None
+                                and context.source_writer.owner.is_active
+                            ):
+                                stopped = bool(
+                                    active_run_handle is not None and active_run_handle.cancel_requested
+                                )
+                                with suppress(Exception):
+                                    context.source_writer.settle_root_turn(
+                                        "stopped" if stopped else "failed",
+                                        turn_id=settled_turn_id,
+                                    )
+                            raise
                     finally:
                         if options.on_admission_end is not None:
                             try:
