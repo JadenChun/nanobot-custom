@@ -2109,7 +2109,7 @@ function SessionAssignmentRow({
           ) : null}
           {row.origin_status !== "verified" ? (
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {row.origin_status === "origin_reset"
+              {row.origin_status === "origin_reset" || row.can_reconnect === true
                 ? t("projects.assignments.originReset", { defaultValue: "Chat reset (/new)" })
                 : `Origin ${row.origin_status}`}
             </span>
