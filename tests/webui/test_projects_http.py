@@ -222,16 +222,19 @@ async def test_projects_http_routes_pagination_detail_validation_and_no_write_ro
         bad = await http.dispatch(None, _authed_request(bad_path, token))
         assert bad is not None and bad.status_code == 400, bad_path
 
-    # No production work-write / seeding / linking routes exist in Increment 1
+    # No production work-write GET / legacy unimplemented routes succeed here
     for disallowed_path in (
         "/api/projects",
-        "/api/projects/create",
         "/api/projects/seed",
         f"/api/projects/{p1.id}/link",
         f"/api/projects/{p1.id}/outcomes",
     ):
         denied = await http.dispatch(None, _authed_request(disallowed_path, token))
         assert denied is not None and denied.status_code == 404, disallowed_path
+
+    # Mutation routes refuse GET HTTP requests with 405
+    denied_get = await http.dispatch(None, _authed_request("/api/projects/create", token))
+    assert denied_get is not None and denied_get.status_code == 405
 
 
 async def test_work_store_failure_degrades_projects_to_503_while_chat_and_stop_work(
