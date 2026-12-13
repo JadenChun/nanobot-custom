@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
@@ -951,6 +952,140 @@ class ArtifactsConfig(Base):
         return self
 
 
+_SUPERAGENT_ROLE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+class RoleModelDefaultConfig(Base):
+    """Per-role model routing default under ``superagent.model_routing``."""
+
+    preset: str = "default"
+    reasoning_effort: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("reasoningEffort", "reasoning_effort"),
+        serialization_alias="reasoningEffort",
+    )
+    description: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_alias_duplicates(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            data = dict(cast(Mapping[object, object], value))
+            if "reasoningEffort" in data and "reasoning_effort" in data:
+                raise ValueError("Specify only one of 'reasoningEffort' or 'reasoning_effort'")
+            return data
+        return value
+
+    @field_validator("preset")
+    @classmethod
+    def _validate_preset_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("role default preset must not be empty")
+        return cleaned
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _normalize_reasoning_effort(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+def _default_superagent_role_defaults() -> dict[str, RoleModelDefaultConfig]:
+    return {
+        "planning": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Architecture and multi-step planning",
+        ),
+        "coding": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Implementation and debugging",
+        ),
+        "research": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Comparison and document review",
+        ),
+        "writing": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Drafting and editing",
+        ),
+    }
+
+
+class SuperAgentModelRoutingConfig(Base):
+    """Model routing configuration for Home and worker roles."""
+
+    main_assistant: str = Field(
+        default="default",
+        validation_alias=AliasChoices("mainAssistant", "main_assistant"),
+        serialization_alias="mainAssistant",
+    )
+    role_defaults: dict[str, RoleModelDefaultConfig] = Field(
+        default_factory=_default_superagent_role_defaults,
+        validation_alias=AliasChoices("roleDefaults", "role_defaults"),
+        serialization_alias="roleDefaults",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_alias_duplicates(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            data = dict(cast(Mapping[object, object], value))
+            if "mainAssistant" in data and "main_assistant" in data:
+                raise ValueError("Specify only one of 'mainAssistant' or 'main_assistant'")
+            if "roleDefaults" in data and "role_defaults" in data:
+                raise ValueError("Specify only one of 'roleDefaults' or 'role_defaults'")
+            return data
+        return value
+
+    @field_validator("main_assistant")
+    @classmethod
+    def _validate_main_assistant(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("superagent.model_routing.main_assistant must not be empty")
+        return cleaned
+
+    @field_validator("role_defaults")
+    @classmethod
+    def _validate_role_keys(
+        cls, value: dict[str, RoleModelDefaultConfig]
+    ) -> dict[str, RoleModelDefaultConfig]:
+        for role in value:
+            if _SUPERAGENT_ROLE_SLUG_RE.fullmatch(role) is None:
+                raise ValueError(
+                    f"superagent.model_routing.role_defaults role {role!r} "
+                    "must match ^[a-z0-9][a-z0-9_-]{0,31}$"
+                )
+        return value
+
+
+class SuperAgentConfig(Base):
+    """SuperAgent settings configuration."""
+
+    model_routing: SuperAgentModelRoutingConfig = Field(
+        default_factory=SuperAgentModelRoutingConfig,
+        validation_alias=AliasChoices("modelRouting", "model_routing"),
+        serialization_alias="modelRouting",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_alias_duplicates(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            data = dict(cast(Mapping[object, object], value))
+            if "modelRouting" in data and "model_routing" in data:
+                raise ValueError("Specify only one of 'modelRouting' or 'model_routing'")
+            return data
+        return value
+
+
 class Config(BaseSettings):
     """Root configuration for Kohaku."""
 
@@ -974,6 +1109,7 @@ class Config(BaseSettings):
         validation_alias=AliasChoices("modelPresets", "model_presets"),
         serialization_alias="modelPresets",
     )
+    superagent: SuperAgentConfig = Field(default_factory=SuperAgentConfig)
 
     @classmethod
     def model_rebuild(cls, *, force: bool = False, raise_errors: bool = True,
@@ -1016,6 +1152,18 @@ class Config(BaseSettings):
         for fallback in self.agents.defaults.fallback_models:
             if isinstance(fallback, str) and fallback not in self.model_presets:
                 raise ValueError(f"fallback_models entry {fallback!r} not found in model_presets")
+        routing = self.superagent.model_routing
+        if routing.main_assistant != "default" and routing.main_assistant not in self.model_presets:
+            raise ValueError(
+                f"superagent.model_routing.main_assistant {routing.main_assistant!r} "
+                "not found in model_presets"
+            )
+        for role_name, role_cfg in routing.role_defaults.items():
+            if role_cfg.preset != "default" and role_cfg.preset not in self.model_presets:
+                raise ValueError(
+                    f"superagent.model_routing.role_defaults[{role_name!r}].preset "
+                    f"{role_cfg.preset!r} not found in model_presets"
+                )
         return self
 
     def resolve_default_preset(self) -> ModelPresetConfig:

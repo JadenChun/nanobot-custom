@@ -51,6 +51,11 @@ from kohaku.cron.service import (
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.projects.model_routing import (
+    ModelRoutingError,
+    superagent_model_routing_payload,
+    update_model_routing_settings,
+)
 from kohaku.projects.mutations import ProjectsMutationError, ProjectsMutationService
 from kohaku.projects.projection import DEFAULT_OVERVIEW_LIMIT, MAX_OVERVIEW_LIMIT
 from kohaku.projects.receipts import OperationPayloadConflictError
@@ -389,6 +394,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "settings.mcp.oauth_start": "/api/settings/mcp-oauth/start",
     "settings.mcp.oauth_complete": "/api/settings/mcp-oauth/complete",
     "settings.mcp.oauth_cancel": "/api/settings/mcp-oauth/cancel",
+    "settings.superagent.model_routing.update": "/api/settings/superagent/model-routing",
     "desktop.notify": "/api/desktop/notify",
     "file_preview.open": "/api/file-preview/open",
     "projects.project.create": "/api/projects/create",
@@ -419,6 +425,8 @@ _PROJECTS_MUTATION_PATHS = frozenset(_PROJECTS_MUTATION_ACTION_PATHS.values())
 _PROJECTS_PATH_TO_ACTION = {
     path: action for action, path in _PROJECTS_MUTATION_ACTION_PATHS.items()
 }
+_SUPERAGENT_MODEL_ROUTING_ACTION = "settings.superagent.model_routing.update"
+_SUPERAGENT_MODEL_ROUTING_PATH = "/api/settings/superagent/model-routing"
 _WEBUI_MUTATION_ACTION_PATHS = WEBSOCKET_MUTATION_ROUTES
 
 _LOCAL_ONLY_WEBUI_MUTATION_PATHS = frozenset({
@@ -1092,7 +1100,10 @@ class GatewayHTTPHandler:
         try:
             if self._is_webui_mutation_path(got):
                 method = str(getattr(request, "method", "GET") or "GET").upper()
-                if got not in _PROJECTS_MUTATION_PATHS or method != "POST":
+                direct_post_allowed = (
+                    got in _PROJECTS_MUTATION_PATHS or got == _SUPERAGENT_MODEL_ROUTING_PATH
+                )
+                if not direct_post_allowed or method != "POST":
                     return _http_error(
                         405,
                         "WebUI mutations require an authenticated WebSocket",
@@ -1305,7 +1316,7 @@ class GatewayHTTPHandler:
             return True
         if re.match(r"^/api/webui/automations/(enable|disable|delete|run|update)$", path):
             return True
-        if path in _PROJECTS_MUTATION_PATHS:
+        if path in _PROJECTS_MUTATION_PATHS or path == _SUPERAGENT_MODEL_ROUTING_PATH:
             return True
         if path in {"/api/webui/recovery/continue", "/api/webui/recovery/dismiss"}:
             return True
@@ -1375,9 +1386,15 @@ class GatewayHTTPHandler:
         if got == "/webui/terminal":
             return self._handle_bootstrap(connection, request, terminal_probe=True)
 
+        # SuperAgent model routing settings update
+        if got == _SUPERAGENT_MODEL_ROUTING_PATH:
+            return await self._handle_superagent_model_routing_update(connection, request)
+
         # Settings routes (delegated)
         response = await self.settings_routes.dispatch(connection, request, got)
         if response is not None:
+            if got == "/api/settings" and response.status_code == 200:
+                return await self._inject_superagent_model_routing(request, response)
             return response
 
         # Recovery routes
@@ -4023,6 +4040,144 @@ class GatewayHTTPHandler:
             )
         return 200, result
 
+    async def _inject_superagent_model_routing(
+        self,
+        request: WsRequest,
+        response: Response,
+    ) -> Response:
+        try:
+            decoded: Any = json.loads(response.body) if response.body else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return response
+        if not isinstance(decoded, dict):
+            return response
+        payload = dict(cast(dict[str, Any], decoded))
+        cfg = await asyncio.to_thread(self.settings.config.load)
+        payload["superagent_model_routing"] = superagent_model_routing_payload(cfg)
+        return _http_json_response(
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
+
+    @staticmethod
+    def _parse_json_mutation_body(
+        request: WsRequest,
+    ) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
+        ws_payload = _mutation_payload(request)
+        if ws_payload is not None:
+            return dict(ws_payload), None
+        raw_body: object = getattr(request, "body", b"") or b""
+        if isinstance(raw_body, (bytes, bytearray)):
+            text = bytes(raw_body).decode("utf-8", errors="replace").strip()
+        elif isinstance(raw_body, str):
+            text = raw_body.strip()
+        else:
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Request body must be a JSON object.",
+                    "details": {},
+                },
+            )
+        if not text:
+            return {}, None
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Malformed JSON body.",
+                    "details": {},
+                },
+            )
+        if not isinstance(decoded, dict):
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Request body must be a JSON object.",
+                    "details": {},
+                },
+            )
+        return cast(dict[str, Any], decoded), None
+
+    async def _execute_superagent_model_routing_update(
+        self,
+        payload: dict[str, Any],
+        *,
+        owner_authorized: bool,
+    ) -> tuple[int, dict[str, Any]]:
+        if not owner_authorized:
+            return 403, {
+                "error": "forbidden",
+                "detail": "Owner authorization is required.",
+                "details": {},
+            }
+        try:
+            updated = await asyncio.to_thread(
+                self.settings.config.update,
+                lambda cfg: superagent_model_routing_payload(
+                    update_model_routing_settings(cfg, payload)
+                ),
+            )
+        except ModelRoutingError as exc:
+            return 400, {
+                "error": exc.error_code,
+                "detail": str(exc),
+                "details": {},
+            }
+        if self.settings.refresh_runtime_config is not None:
+            self.settings.refresh_runtime_config()
+        return 200, updated
+
+    async def _handle_superagent_model_routing_update(
+        self,
+        connection: Any,
+        request: WsRequest,
+    ) -> Response:
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        is_ws_mutation = bool(getattr(request, _WEBUI_MUTATION_REQUEST_ATTR, False))
+        method = str(getattr(request, "method", "GET") or "GET").upper()
+        if not is_ws_mutation and method != "POST":
+            return _http_error(
+                405,
+                "WebUI mutations require an authenticated WebSocket",
+            )
+        identity = attached_mobile_identity(connection)
+        if identity is not None and not bool(getattr(identity, "is_owner", False)):
+            return _http_json_response(
+                {
+                    "error": "forbidden",
+                    "detail": "Owner authorization is required.",
+                    "details": {},
+                },
+                status=403,
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        payload, parse_error = self._parse_json_mutation_body(request)
+        if parse_error is not None:
+            status_code, err_body = parse_error
+            return _http_json_response(
+                err_body,
+                status=status_code,
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        assert payload is not None
+        status_code, body = await self._execute_superagent_model_routing_update(
+            payload,
+            owner_authorized=True,
+        )
+        return _http_json_response(
+            body,
+            status=status_code,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+            extra_headers=_NO_STORE_HEADERS,
+        )
+
     async def mobile_projects_mutation(
         self,
         identity: Any,
@@ -4030,7 +4185,10 @@ class GatewayHTTPHandler:
     ) -> dict[str, Any]:
         """Execute a mobile ``MutationEnvelope`` against ``ProjectsMutationService``."""
         action = str(getattr(envelope, "action", "") or "")
-        if action not in _PROJECTS_MUTATION_ACTION_PATHS:
+        if (
+            action not in _PROJECTS_MUTATION_ACTION_PATHS
+            and action != _SUPERAGENT_MODEL_ROUTING_ACTION
+        ):
             return {
                 "status_code": 404,
                 "error": "not_found",
@@ -4064,6 +4222,12 @@ class GatewayHTTPHandler:
                 "details": {},
             }
         payload = dict(cast(dict[str, Any], raw_payload))
+        if action == _SUPERAGENT_MODEL_ROUTING_ACTION:
+            status_code, body = await self._execute_superagent_model_routing_update(
+                payload,
+                owner_authorized=True,
+            )
+            return {"status_code": status_code, **body}
         envelope_id = str(getattr(envelope, "request_id", "") or "").strip()
         if envelope_id:
             body_op_id = payload.get("operation_id")

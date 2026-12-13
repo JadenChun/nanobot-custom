@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 135
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 135
+    assert len(registry.operations) == 136
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 136
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -94,6 +94,8 @@ def test_enabled_mutations_match_websocket_source_routes() -> None:
             assert spec.path == "/api/sessions/{key}/delete"
         elif action.startswith("settings.channel.connect."):
             assert spec.path.startswith("/api/settings/channels/{channel}/connect/")
+        elif action == "settings.superagent.model_routing.update":
+            assert source.get(action) == spec.path, action
         elif action.startswith("settings."):
             assert spec.path in settings_source, action
         else:

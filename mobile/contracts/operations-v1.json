@@ -2024,6 +2024,26 @@
       }
     },
     {
+      "id": "settings.superagent.model_routing.update",
+      "inventory_row": "settings.superagent.model_routing.update",
+      "category": "settings",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/settings/superagent/model-routing",
+      "action": "settings.superagent.model_routing.update",
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "settings.transcription.local_install",
       "inventory_row": "settings.transcription.local_install",
       "category": "settings",
