@@ -1,11 +1,66 @@
 # Kohaku SuperAgent implementation plan
 
-**Revised 13 December 2026 · Planning only · No increment has passed its exit tests**
+**Updated 13 December 2026 · Increments 1–3 complete & verified · Increment 4 Wave 1 prepped**
 
 [Architecture v3](superagent.md) governs this plan. The source baseline is
 `staging` at `a128d3ab7a4730b92457006723b0e2a14a188c33`.
 Follow the [design constraints](../../.agent/design.md), [security boundaries](../../.agent/security.md)
 and [A3 session contract](a3/future-harness-extension.md#session-coordination-and-subagents-are-separate-layers).
+
+## Implementation status & cross-device handoff
+
+### Increment & work-package progress
+
+| Increment | Branch | Status | Work packages | Verification summary |
+| --- | --- | --- | --- | --- |
+| **1 · Observe** | `feat/superagent-inc1` (`fc12c8e03`) | **DONE (Exit Gate 1 PASS)** | WP-1, WP-2, WP-3, WP-4, WP-5 | 162 Python tests, 2,311/2,313 WebUI tests (2 pre-existing `staging` failures from `acd37222d`), `ruff` 0, `basedpyright` 0, WebUI build pass. Zero LLM calls / zero transcript scans per Projects read. |
+| **2 · Record** | `feat/superagent-inc2` (`6ba332137`) | **DONE (Exit Gate 2 PASS)** | WP-6, WP-8 (Wave 1); WP-7A, WP-7B (Wave 2) | 288 Python tests, 65 Inc 1+2 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Covers crash replay, direct-input conflict, decision corrections, `/new` reconnect, shared snapshots, and Acme/Home→Beacon memory/Dream isolation. |
+| **3 · Suggest** | `feat/superagent-inc3` (`b1567d15a`) | **DONE (Exit Gate 3 PASS)** | WP-9A, WP-9B, WP-10 | 273 Python tests, 72 Inc 1–3 WebUI tests, all 10 locales aligned, `ruff` 0, `basedpyright` 0, WebUI build pass. Suggest-only `propose_work_action`, `lookup_project_work`, `delivered_presentations` card binding, `superagent.model_routing` config + Settings UI, A3–A6 eval harness, optional `PriorityProvider` experiment. |
+| **4 · Deliver** | `feat/superagent-inc4` | **PREPPED (Wave 1 ready)** | **Wave 1 (ready):** WP-11, WP-12 (+ WP-15 pre-write overlap), WP-13B<br>**Wave 2 (next):** WP-13A + Exit Test 4 | Schema V4 (`dispatch_attempts`) landed on `feat/superagent-inc4` (13/13 store tests, `ruff` 0, `basedpyright` 0). Frozen contract in [`superagent-inc4-contract.md`](superagent-inc4-contract.md). |
+| **5 · Create** | *(not branched yet)* | **PENDING** | WP-14, WP-15 (owner Git worktree creation + Exit Test 5) | Starts after Increment 4 Exit Gate passes. |
+
+### Detailed work-package tracker
+
+- [x] **WP-1** — Shared live working direction (`kohaku/agent/run_control.py`, `webui/src/lib/run-state.ts`, `working-focus.ts`)
+- [x] **WP-2** — Authoritative settlement summary, crash-lease metadata & approval reads (`kohaku/session/source_store.py`, `kohaku/agent/loop.py`)
+- [x] **WP-3** — SQLite `WorkStore` (Schemas V1–V4) & read projection (`kohaku/projects/store.py`, `models.py`, `protocols.py`, `projection.py`)
+- [x] **WP-4** — Desktop HTTP, `projects.invalidated` coalescing, sidebar `home_session_key` & Mobile v1 read bridge (`kohaku/projects/invalidation.py`, `kohaku/webui/ws_http.py`, `kohaku/remote/*`)
+- [x] **WP-5** — Kohaku Home default entry, live work strip, `ProjectsView`, freshness & Mobile read bridge (`webui/src/components/home/`, `projects/`, `hooks/useProjectsOverview.ts`)
+- [x] **WP-6** — Generic `ToolExecutionIdentity` (`turn_writer.py`, `context.py`, `runner.py`), `operation_receipts` (`receipts.py`) & linked-worker-only `report_work_update` (`reporting_tool.py`)
+- [x] **WP-8** — Reuse policy (`reuse_policy.py`), global memory/Dream/FTS5 isolation (`memory_guard.py`, `memory_pipeline.py`) & immutable SHA-256 shared snapshots (`shared_artifacts.py`)
+- [x] **WP-7** — Single owner mutation service (`mutations.py`), direct-input conflict guard, decision corrections, `/new` reconnect, Desktop+Mobile `MutationEnvelope` contracts & shared `WorkQuestionCard` across Projects/Home/chat
+- [x] **WP-9** — `superagent.model_routing` config & Settings UI, `delivered_presentations` card binding (`presentations.py`), bounded turn-only `RuntimeContextProvider` (`context_provider.py`), main-assistant-only `lookup_project_work` / `propose_work_action` (`assistant_tools.py`) & `WorkProposalCard`
+- [x] **WP-10** — A3–A6 routing evaluation corpus & harness (`routing_eval.py`) and optional provider-scoped `PriorityProvider` experiment (`kohaku/providers/priority_provider.py`)
+- [ ] **WP-11** — Destination-owned durable routed queue & capacity bounds (`feat/superagent-wp11-session-ordering`, contract frozen)
+- [ ] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py` (`feat/superagent-wp12-dispatcher-overlap`, contract frozen)
+- [ ] **WP-13** — Delivery status UI (`feat/superagent-wp13b-webui-dispatch`, contract frozen) + Wave 2 HTTP/Mobile/Gateway wiring (`WP-13A`) & Exit Test 4
+- [ ] **WP-14** — Recoverable session launch reservations & atomic successor replacement (`lifecycle.py`)
+- [ ] **WP-15** — Owner-authorized Git worktree creation & Exit Test 5
+
+### Frozen contract documents
+
+- Increment 1: [`docs/architecture/superagent-inc1-api-contract.md`](superagent-inc1-api-contract.md)
+- Increment 2 Wave 1: [`docs/architecture/superagent-inc2-contract.md`](superagent-inc2-contract.md)
+- Increment 2 Wave 2: [`docs/architecture/superagent-inc2-wp7-contract.md`](superagent-inc2-wp7-contract.md)
+- Increment 3: [`docs/architecture/superagent-inc3-contract.md`](superagent-inc3-contract.md)
+- Increment 4 Wave 1: [`docs/architecture/superagent-inc4-contract.md`](superagent-inc4-contract.md)
+
+### Resume on another device
+
+All integration branches (`feat/superagent-inc1`..`feat/superagent-inc4`) and the 3 Increment 4 Wave 1 branches are pushed to `origin` (`staging` remains untouched at `a128d3ab7`). To resume Increment 4 Wave 1 on another machine:
+
+```bash
+git fetch --all --prune
+git checkout -B feat/superagent-inc4 origin/feat/superagent-inc4
+
+# Optional: recreate the 3 parallel Increment 4 Wave 1 worktrees
+mkdir -p ../kohaku-superagent-worktrees
+git worktree add ../kohaku-superagent-worktrees/wp11-session-ordering origin/feat/superagent-wp11-session-ordering -B feat/superagent-wp11-session-ordering
+git worktree add ../kohaku-superagent-worktrees/wp12-dispatcher-overlap origin/feat/superagent-wp12-dispatcher-overlap -B feat/superagent-wp12-dispatcher-overlap
+git worktree add ../kohaku-superagent-worktrees/wp13b-webui-dispatch origin/feat/superagent-wp13b-webui-dispatch -B feat/superagent-wp13b-webui-dispatch
+```
+
+Follow [`docs/architecture/superagent-inc4-contract.md`](superagent-inc4-contract.md) for the exact 3-track file ownership (`WP-11`, `WP-12`, `WP-13B`), merge them into `feat/superagent-inc4`, then run Wave 2 (`WP-13A` HTTP/Mobile/Gateway wiring + Exit Test 4) before starting Increment 5 (`WP-14`, `WP-15`).
 
 ## Overview of all five increments
 
