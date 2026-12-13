@@ -1,0 +1,368 @@
+"""Typed Increment-1 work records and source-origin identity for ``kohaku.projects``."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+OutcomeDisposition = Literal["open", "accepted", "cancelled"]
+WorkEntryKind = Literal["result", "note", "decision", "question"]
+QuestionStatus = Literal["open", "awaiting_confirmation", "resolved"]
+
+
+def _require_non_empty_str(value: str, *, field_name: str) -> str:
+    if not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string")
+    return value
+
+
+def _require_non_negative_int(value: int, *, field_name: str) -> int:
+    if isinstance(value, bool) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+    return value
+
+
+def _require_positive_int(value: int, *, field_name: str) -> int:
+    if isinstance(value, bool) or value < 1:
+        raise ValueError(f"{field_name} must be a positive integer")
+    return value
+
+
+def _normalize_utc_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def utc_now() -> datetime:
+    """Return the current UTC timestamp."""
+    return datetime.now(timezone.utc)
+
+
+@runtime_checkable
+class SourceOriginLike(Protocol):
+    """Structural contract for any runtime source state carrying origin fields."""
+
+    @property
+    def store_identity(self) -> str: ...
+
+    @property
+    def session_key(self) -> str: ...
+
+    @property
+    def incarnation(self) -> str: ...
+
+    @property
+    def generation(self) -> int: ...
+
+
+class SourceOrigin(BaseModel):
+    """Validated canonical session origin identity."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    store_identity: str
+    session_key: str
+    incarnation: str
+    generation: int
+
+    @field_validator("store_identity", "session_key", "incarnation")
+    @classmethod
+    def _validate_identity_part(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("generation")
+    @classmethod
+    def _validate_generation(cls, value: int) -> int:
+        return _require_non_negative_int(value, field_name="generation")
+
+    def same_origin(self, other: SourceOriginLike) -> bool:
+        """Return whether ``other`` shares the exact canonical session lifetime."""
+        other_generation = other.generation
+        if isinstance(other_generation, bool):
+            return False
+        return (
+            self.store_identity,
+            self.session_key,
+            self.incarnation,
+            self.generation,
+        ) == (
+            other.store_identity,
+            other.session_key,
+            other.incarnation,
+            other_generation,
+        )
+
+    @classmethod
+    def from_origin(cls, origin: SourceOriginLike) -> SourceOrigin:
+        """Construct a validated ``SourceOrigin`` from a structural origin object."""
+        if isinstance(origin, cls):
+            return origin
+        return cls(
+            store_identity=origin.store_identity,
+            session_key=origin.session_key,
+            incarnation=origin.incarnation,
+            generation=origin.generation,
+        )
+
+
+class ProjectRecord(BaseModel):
+    """A durable project container with optional workspace references."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    name: str
+    purpose: str = ""
+    workspace_refs: list[str] = Field(default_factory=list)
+    archived: bool = False
+    revision: int = 1
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("id", "name")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("workspace_refs")
+    @classmethod
+    def _validate_workspace_refs(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            ref = _require_non_empty_str(item, field_name="workspace_refs[]")
+            if ref not in seen:
+                seen.add(ref)
+                cleaned.append(ref)
+        return cleaned
+
+    @field_validator("revision")
+    @classmethod
+    def _validate_revision(cls, value: int) -> int:
+        return _require_positive_int(value, field_name="revision")
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def _validate_timestamps(cls, value: datetime) -> datetime:
+        return _normalize_utc_datetime(value)
+
+
+class OutcomeRecord(BaseModel):
+    """A tracked deliverable owned by strictly one project."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    project_id: str
+    objective: str
+    criteria: str = ""
+    disposition: OutcomeDisposition = "open"
+    held: bool = False
+    next_entry_id: str | None = None
+    next_action: str | None = None
+    revision: int = 1
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("id", "project_id", "objective")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("next_entry_id")
+    @classmethod
+    def _validate_next_entry_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _require_non_empty_str(value, field_name="next_entry_id")
+
+    @field_validator("revision")
+    @classmethod
+    def _validate_revision(cls, value: int) -> int:
+        return _require_positive_int(value, field_name="revision")
+
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def _validate_timestamps(cls, value: datetime) -> datetime:
+        return _normalize_utc_datetime(value)
+
+
+class AssignmentRecord(BaseModel):
+    """A dated link from one canonical session origin to a project and optional outcome."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    project_id: str
+    outcome_id: str | None = None
+    role: str
+    origin: SourceOrigin
+    started_source_revision: int = 0
+    ended_source_revision: int | None = None
+    active: bool = True
+    revision: int = 1
+    started_at: datetime = Field(default_factory=utc_now)
+    ended_at: datetime | None = None
+
+    @field_validator("id", "project_id", "role")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("outcome_id")
+    @classmethod
+    def _validate_outcome_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _require_non_empty_str(value, field_name="outcome_id")
+
+    @field_validator("started_source_revision")
+    @classmethod
+    def _validate_started_rev(cls, value: int) -> int:
+        return _require_non_negative_int(value, field_name="started_source_revision")
+
+    @field_validator("ended_source_revision")
+    @classmethod
+    def _validate_ended_rev(cls, value: int | None) -> int | None:
+        if value is None:
+            return None
+        return _require_non_negative_int(value, field_name="ended_source_revision")
+
+    @field_validator("revision")
+    @classmethod
+    def _validate_revision(cls, value: int) -> int:
+        return _require_positive_int(value, field_name="revision")
+
+    @field_validator("started_at")
+    @classmethod
+    def _validate_started_at(cls, value: datetime) -> datetime:
+        return _normalize_utc_datetime(value)
+
+    @field_validator("ended_at")
+    @classmethod
+    def _validate_ended_at(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        return _normalize_utc_datetime(value)
+
+    @model_validator(mode="after")
+    def _validate_lifecycle_consistency(self) -> AssignmentRecord:
+        if self.active:
+            if self.ended_at is not None or self.ended_source_revision is not None:
+                raise ValueError("active assignment cannot have ended_at or ended_source_revision")
+        elif self.ended_at is None:
+            raise ValueError("inactive assignment must record ended_at")
+        if (
+            self.ended_source_revision is not None
+            and self.ended_source_revision < self.started_source_revision
+        ):
+            raise ValueError("ended_source_revision cannot precede started_source_revision")
+        return self
+
+
+class WorkEntryPayload(BaseModel):
+    """Typed payload for a result, note, decision, or question work entry."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    summary: str = ""
+    next_action: str | None = None
+    evidence_refs: list[str] = Field(default_factory=list)
+    decision_refs: list[str] = Field(default_factory=list)
+    source_origin: SourceOrigin | None = None
+    source_turn_id: str | None = None
+    source_run_id: str | None = None
+    source_revision: int | None = None
+    covers_turn: bool = False
+    external_wait: str | None = None
+    needs_review: bool = False
+    rationale: str | None = None
+    question_status: QuestionStatus | None = None
+    resolved_by_entry_id: str | None = None
+
+    @field_validator("evidence_refs", "decision_refs")
+    @classmethod
+    def _validate_refs(cls, value: list[str], info: object) -> list[str]:
+        field_name = getattr(info, "field_name", None) or "refs"
+        return [_require_non_empty_str(item, field_name=f"{field_name}[]") for item in value]
+
+    @field_validator("source_turn_id", "source_run_id", "resolved_by_entry_id")
+    @classmethod
+    def _validate_optional_ids(cls, value: str | None, info: object) -> str | None:
+        if value is None:
+            return None
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("source_revision")
+    @classmethod
+    def _validate_source_revision(cls, value: int | None) -> int | None:
+        if value is None:
+            return None
+        return _require_non_negative_int(value, field_name="source_revision")
+
+
+class WorkEntryRecord(BaseModel):
+    """An attributed progress report, note, decision, or owner question."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    project_id: str
+    outcome_id: str | None = None
+    assignment_id: str | None = None
+    kind: WorkEntryKind
+    actor_kind: str
+    actor_id: str
+    operation_id: str | None = None
+    subject: str | None = None
+    prior_entry_id: str | None = None
+    revision: int = 1
+    payload: WorkEntryPayload
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("id", "project_id", "actor_kind", "actor_id")
+    @classmethod
+    def _validate_required_strings(cls, value: str, info: object) -> str:
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("outcome_id", "assignment_id", "operation_id", "subject", "prior_entry_id")
+    @classmethod
+    def _validate_optional_strings(cls, value: str | None, info: object) -> str | None:
+        if value is None:
+            return None
+        field_name = getattr(info, "field_name", None) or "field"
+        return _require_non_empty_str(value, field_name=str(field_name))
+
+    @field_validator("revision")
+    @classmethod
+    def _validate_revision(cls, value: int) -> int:
+        return _require_positive_int(value, field_name="revision")
+
+    @field_validator("created_at")
+    @classmethod
+    def _validate_created_at(cls, value: datetime) -> datetime:
+        return _normalize_utc_datetime(value)
+
+
+__all__ = [
+    "AssignmentRecord",
+    "OutcomeDisposition",
+    "OutcomeRecord",
+    "ProjectRecord",
+    "QuestionStatus",
+    "SourceOrigin",
+    "SourceOriginLike",
+    "WorkEntryKind",
+    "WorkEntryPayload",
+    "WorkEntryRecord",
+    "utc_now",
+]
