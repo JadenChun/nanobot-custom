@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Callable, Protocol, cast, runtime_checkable
 
 if TYPE_CHECKING:
     from kohaku.agent.delegation import ForegroundAgentManager
@@ -31,6 +31,29 @@ _CURRENT_REQUEST_CONTEXT: ContextVar["RequestContext | None"] = ContextVar(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class ToolExecutionIdentity:
+    """Trusted writer-minted identity for the currently executing tool call."""
+
+    execution_id: str
+    event_id: str
+    ordinal: int
+    run_id: str
+    stream_id: str
+    tool_call_id: str
+    tool_name: str
+
+    def __post_init__(self) -> None:
+        for field_name in ("execution_id", "event_id", "run_id", "stream_id", "tool_name"):
+            value: object = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+        if not isinstance(cast(object, self.tool_call_id), str):
+            raise ValueError("tool_call_id must be a string")
+        if type(cast(object, self.ordinal)) is not int or self.ordinal < 0:
+            raise ValueError("ordinal must be a non-negative integer")
+
+
 @dataclass(frozen=True)
 class RequestContext:
     """Per-request context injected into tools at message-processing time."""
@@ -50,6 +73,31 @@ class RequestContext:
     managed_webui_origin: bool = False
     source_state: SourceState | None = None
     media_root: Path | None = None
+    tool_execution: ToolExecutionIdentity | None = None
+
+    @property
+    def tool_execution_id(self) -> str | None:
+        return self.tool_execution.execution_id if self.tool_execution is not None else None
+
+    @property
+    def tool_call_id(self) -> str | None:
+        return self.tool_execution.tool_call_id if self.tool_execution is not None else None
+
+    @property
+    def tool_event_id(self) -> str | None:
+        return self.tool_execution.event_id if self.tool_execution is not None else None
+
+    @property
+    def tool_ordinal(self) -> int | None:
+        return self.tool_execution.ordinal if self.tool_execution is not None else None
+
+    @property
+    def run_id(self) -> str | None:
+        return self.tool_execution.run_id if self.tool_execution is not None else None
+
+    @property
+    def stream_id(self) -> str | None:
+        return self.tool_execution.stream_id if self.tool_execution is not None else None
 
 
 @runtime_checkable
