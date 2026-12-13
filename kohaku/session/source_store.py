@@ -296,6 +296,7 @@ class SavedSourceMetadata:
     workspace_scope_present: bool
     last_settled_turn: SettledTurnSummary | None = None
     recovery_required: bool = False
+    has_execution_lease: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -741,6 +742,7 @@ class SourceSessionStore:
                 metadata, state=state, event_count=event_count,
             ),
             recovery_required=recovery_required,
+            has_execution_lease=isinstance(lease, dict),
         )
 
     def _read_unlocked(

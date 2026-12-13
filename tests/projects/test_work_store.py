@@ -60,6 +60,9 @@ class _FakeSavedMetadata:
     webui: bool = True
     workspace_scope: object = None
     workspace_scope_present: bool = False
+    last_settled_turn: object = None
+    recovery_required: bool = False
+    has_execution_lease: bool = False
 
 
 class _FakeSavedSourceReader:
@@ -82,17 +85,24 @@ class _FakeRunStateReader:
 
 class _FakeApproval:
     approval_id = "appr-1"
+    control_session_key = "webui:home"
     session_key = "webui:chat-1"
     session_incarnation = "inc-1"
     run_id = "run-1"
-    runtime_generation = 0
+    effect_id = "call-1"
+    generation = 0
+    summary = "needs confirmation"
+    kind = "native"
+    turn_id = "turn-1"
     tool_name = "exec"
-    reason = "needs confirmation"
+    command = None
+    save_exclusion_command = None
+    child_id = None
 
 
 class _FakeApprovalsReader:
-    def pending_for_control_session(self, control_session_key: str) -> list[_FakeApproval]:
-        return [_FakeApproval()] if control_session_key == "webui:home" else []
+    def pending_approvals_for_key(self, session_key: str) -> list[_FakeApproval]:
+        return [_FakeApproval()] if session_key == "webui:home" else []
 
 
 def test_source_origin_same_origin_checks_all_four_fields() -> None:
