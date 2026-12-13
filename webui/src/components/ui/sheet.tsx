@@ -32,7 +32,7 @@ const sheetVariants = cva(
     variants: {
       side: {
         top: cn(
-          "inset-x-0 top-0",
+          "inset-x-0 top-[var(--desktop-title-bar-height,0px)]",
           "data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
         ),
         bottom: cn(
@@ -40,11 +40,11 @@ const sheetVariants = cva(
           "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
         ),
         left: cn(
-          "inset-y-0 left-0 h-full w-3/4 sm:max-w-sm",
+          "bottom-0 left-0 top-[var(--desktop-title-bar-height,0px)] w-3/4 sm:max-w-sm",
           "data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left",
         ),
         right: cn(
-          "inset-y-0 right-0 h-full w-3/4 sm:max-w-sm",
+          "bottom-0 right-0 top-[var(--desktop-title-bar-height,0px)] w-3/4 sm:max-w-sm",
           "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right",
         ),
       },

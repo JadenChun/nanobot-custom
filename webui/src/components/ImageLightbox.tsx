@@ -285,7 +285,7 @@ export function ImageLightbox({
         <DialogPrimitive.Content
           aria-label={current.name ?? t("lightbox.title")}
           className={cn(
-            "fixed inset-0 z-50 flex flex-col",
+            "fixed inset-x-0 bottom-0 top-[var(--desktop-title-bar-height,0px)] z-50 flex flex-col",
             "focus:outline-none",
             "data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
