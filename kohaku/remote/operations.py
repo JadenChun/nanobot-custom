@@ -114,6 +114,9 @@ class OperationRegistry:
             raw_path = raw_path.split("?", 1)[0]
         if not raw_path.startswith("/api/"):
             return None
+        exact = self.reads.get(raw_path)
+        if exact is not None:
+            return exact
         for spec in self.reads.values():
             pattern = _path_pattern(spec.path or "")
             if pattern.fullmatch(raw_path):

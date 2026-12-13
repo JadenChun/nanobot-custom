@@ -35,6 +35,8 @@ if TYPE_CHECKING:
     from kohaku.channels.websocket.runtime import WebSocketConfig
     from kohaku.config.schema import RemoteAccessConfig
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
     from kohaku.session.manager import SessionManager
     from kohaku.triggers.local_store import LocalTriggerStore
     from kohaku.webui.remote_owner import GatewayRemoteOwner
@@ -67,6 +69,9 @@ class GatewayServices:
     list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None
     read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None
     terminate_session_process: Callable[[str, str], Awaitable[ProcessSnapshot | None]] | None = None
+    projects_projection: ProjectsReadProjection | None = None
+    projects_unavailable_detail: str | None = None
+    projects_invalidator: ProjectsInvalidationCoordinator | None = None
 
 
 def build_gateway_services(
@@ -107,6 +112,9 @@ def build_gateway_services(
     logger: Any = default_logger,
     mobile_edge: Any | None = None,
     remote_access: "RemoteAccessConfig | None" = None,
+    projects_projection: ProjectsReadProjection | None = None,
+    projects_unavailable_detail: str | None = None,
+    projects_invalidator: ProjectsInvalidationCoordinator | None = None,
 ) -> GatewayServices:
     settings = WebUISettingsServices.create(
         config_path or get_config_path(),
@@ -215,6 +223,9 @@ def build_gateway_services(
         run_state_for_key=run_state_for_key,
         list_session_processes=list_session_processes,
         read_session_process_output=read_session_process_output,
+        projects_projection=projects_projection,
+        projects_unavailable_detail=projects_unavailable_detail,
+        projects_invalidator=projects_invalidator,
         log=logger,
     )
     remote_owner = None
@@ -270,4 +281,7 @@ def build_gateway_services(
         list_session_processes=list_session_processes,
         read_session_process_output=read_session_process_output,
         terminate_session_process=terminate_session_process,
+        projects_projection=projects_projection,
+        projects_unavailable_detail=projects_unavailable_detail,
+        projects_invalidator=projects_invalidator,
     )

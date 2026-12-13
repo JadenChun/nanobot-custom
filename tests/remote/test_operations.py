@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 123
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 123
+    assert len(registry.operations) == 125
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 125
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -154,7 +154,13 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
     for spec in registry.operations.values():
         if not spec.enabled:
             continue
-        chat_reads = {"sessions.delegated_children", "sessions.processes", "sessions.process_output"}
+        chat_reads = {
+            "sessions.delegated_children",
+            "sessions.processes",
+            "sessions.process_output",
+            "projects.overview.read",
+            "projects.detail.read",
+        }
         assert spec.scope == ("chat.read" if spec.id in chat_reads else "owner")
         assert spec.timeout_s is not None and spec.timeout_s > 0
         if spec.kind in {"mutation", "attachment"}:

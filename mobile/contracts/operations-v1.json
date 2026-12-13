@@ -984,6 +984,46 @@
       }
     },
     {
+      "id": "projects.detail.read",
+      "inventory_row": "chat.projects.detail",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/projects/{project_id}",
+      "action": null,
+      "ws_type": null,
+      "scope": "chat.read",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 4194304,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "projects.overview.read",
+      "inventory_row": "chat.projects.overview",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/projects/overview",
+      "action": null,
+      "ws_type": null,
+      "scope": "chat.read",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 4194304,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "sessions.artifacts",
       "inventory_row": "chat.session_artifacts.read",
       "category": "chat",

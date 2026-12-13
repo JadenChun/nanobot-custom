@@ -16,6 +16,7 @@ import json
 import mimetypes
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -50,6 +51,8 @@ from kohaku.cron.service import (
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.projects.projection import DEFAULT_OVERVIEW_LIMIT, MAX_OVERVIEW_LIMIT
+from kohaku.projects.store import WorkStoreError
 from kohaku.security.folder_grants import (
     FolderGrantsUnavailableError,
     GrantRevisionConflictError,
@@ -510,6 +513,8 @@ if TYPE_CHECKING:
     from kohaku.bus.queue import MessageBus
     from kohaku.channels.websocket.runtime import WebSocketConfig
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
     from kohaku.session.workspace_access_recovery import WorkspaceAccessRecoveryOwner
     from kohaku.triggers.local_store import LocalTriggerStore
     from kohaku.webui.settings_services import WebUISettingsServices
@@ -658,6 +663,9 @@ class GatewayHTTPHandler:
         run_state_for_key: Callable[[str], RunState | None] | None = None,
         list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
         read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
+        projects_projection: ProjectsReadProjection | None = None,
+        projects_unavailable_detail: str | None = None,
+        projects_invalidator: ProjectsInvalidationCoordinator | None = None,
         log: Any = logger,
     ) -> None:
         self.config = config
@@ -714,6 +722,9 @@ class GatewayHTTPHandler:
         self.run_state_for_key = run_state_for_key
         self.list_session_processes = list_session_processes
         self.read_session_process_output = read_session_process_output
+        self.projects_projection = projects_projection
+        self.projects_unavailable_detail = projects_unavailable_detail
+        self.projects_invalidator = projects_invalidator
         self.live_approvals_for_key: Callable[[str], list[ExternalApprovalWirePayload]] | None = None
         self._skill_install_lock = asyncio.Lock()
         self._folder_picker_lock = asyncio.Lock()
@@ -1355,6 +1366,11 @@ class GatewayHTTPHandler:
         if response is not None:
             return response
 
+        # Projects read routes (Increment 1 read-only)
+        response = await self._dispatch_projects_routes(request, got)
+        if response is not None:
+            return response
+
         # Misc routes
         response = await self._dispatch_misc_routes(connection, request, got)
         if response is not None:
@@ -1614,9 +1630,14 @@ class GatewayHTTPHandler:
 
         m = re.match(r"^/api/sessions/([^/]+)/delete$", got)
         if m:
-            return await asyncio.to_thread(
+            response = await asyncio.to_thread(
                 self._handle_session_delete, request, m.group(1),
             )
+            if response.status_code == 200 and self.projects_invalidator is not None:
+                decoded = _decode_api_key(m.group(1))
+                if decoded is not None:
+                    self.projects_invalidator.notify_work_changed(session_key=decoded)
+            return response
 
         return None
 
@@ -3577,6 +3598,192 @@ class GatewayHTTPHandler:
             except DirectoryBrowserError as exc:
                 return _http_error(exc.status, exc.code)
             return _http_json_response(result)
+        return None
+
+    # -- Projects read routes (Increment 1) ---------------------------------
+
+    @staticmethod
+    def _parse_projects_bool_param(
+        query: dict[str, list[str]],
+        name: str,
+        *,
+        default: bool = False,
+    ) -> bool:
+        values = query.get(name)
+        if values is None:
+            return default
+        if len(values) != 1:
+            raise ValueError(f"duplicate query parameter {name!r}")
+        raw = values[0].strip().lower()
+        if raw == "true":
+            return True
+        if raw == "false":
+            return False
+        raise ValueError(f"{name} must be 'true' or 'false'")
+
+    async def _dispatch_projects_routes(
+        self,
+        request: WsRequest,
+        got: str,
+    ) -> Response | None:
+        if got != "/api/projects" and not got.startswith("/api/projects/"):
+            return None
+
+        if got == "/api/projects/overview":
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            query = _parse_query(request.path)
+            if set(query) - {"limit", "cursor", "include_archived"}:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "unexpected query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if any(len(values) != 1 for values in query.values()):
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "duplicate query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            raw_limit = (_query_first(query, "limit") or "").strip()
+            if raw_limit:
+                try:
+                    limit = int(raw_limit)
+                except ValueError:
+                    return _http_json_response(
+                        {"error": "invalid_limit", "detail": "limit must be an integer"},
+                        status=400,
+                        extra_headers=_NO_STORE_HEADERS,
+                    )
+                if limit < 1 or limit > MAX_OVERVIEW_LIMIT:
+                    return _http_json_response(
+                        {
+                            "error": "invalid_limit",
+                            "detail": f"limit must be between 1 and {MAX_OVERVIEW_LIMIT}",
+                        },
+                        status=400,
+                        extra_headers=_NO_STORE_HEADERS,
+                    )
+            else:
+                limit = DEFAULT_OVERVIEW_LIMIT
+            cursor_raw = _query_first(query, "cursor")
+            cursor = cursor_raw.strip() if cursor_raw is not None else None
+            if cursor == "":
+                return _http_json_response(
+                    {"error": "invalid_cursor", "detail": "cursor must not be empty"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                include_archived = self._parse_projects_bool_param(
+                    query, "include_archived", default=False
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {
+                        "error": "projects_unavailable",
+                        "detail": self.projects_unavailable_detail
+                        or "Projects work store is unavailable",
+                    },
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                payload = await self.projects_projection.overview(
+                    limit=limit,
+                    cursor=cursor,
+                    include_archived=include_archived,
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_cursor", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            except (WorkStoreError, sqlite3.Error, OSError) as exc:
+                self._log.warning("projects overview read failed: {}", exc)
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_json_response(
+                payload.model_dump(mode="json"),
+                accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                extra_headers=_NO_STORE_HEADERS,
+            )
+
+        detail_match = re.match(r"^/api/projects/([^/]+)$", got)
+        if detail_match is not None:
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            project_id = unquote(detail_match.group(1))
+            if (
+                not project_id
+                or project_id in {".", ".."}
+                or re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", project_id) is None
+            ):
+                return _http_json_response(
+                    {"error": "invalid_project_id", "detail": "invalid project id"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            query = _parse_query(request.path)
+            if set(query) - {"include_history"}:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "unexpected query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                include_history = self._parse_projects_bool_param(
+                    query, "include_history", default=False
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {
+                        "error": "projects_unavailable",
+                        "detail": self.projects_unavailable_detail
+                        or "Projects work store is unavailable",
+                    },
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                detail = await self.projects_projection.detail(
+                    project_id, include_history=include_history
+                )
+            except (WorkStoreError, sqlite3.Error, OSError) as exc:
+                self._log.warning("projects detail read failed for {}: {}", project_id, exc)
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if detail is None:
+                return _http_json_response(
+                    {"error": "project_not_found"},
+                    status=404,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_json_response(
+                detail.model_dump(mode="json"),
+                accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                extra_headers=_NO_STORE_HEADERS,
+            )
+
         return None
 
     # -- Misc routes --------------------------------------------------------

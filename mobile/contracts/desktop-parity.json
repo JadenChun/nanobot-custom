@@ -75,8 +75,138 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 32,
+      "row_count": 34,
       "rows": [
+        {
+          "id": "chat.projects.overview",
+          "category": "chat",
+          "feature": "Projects overview",
+          "action": "Read projects overview",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/projects/overview",
+            "query": [
+              "limit",
+              "cursor",
+              "include_archived"
+            ]
+          },
+          "ui": {
+            "entry": "Projects overview"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.overview.read",
+            "scope": "chat.read",
+            "bounds": {
+              "max_response_bytes": 4194304,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "paired client with chat.read reads paginated projects overview"
+            ],
+            "negative": [
+              "unauthorized or revoked token denied",
+              "unexpected query params denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/projection.py",
+              "kohaku/remote/edge.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.detail",
+          "category": "chat",
+          "feature": "Projects detail",
+          "action": "Read project detail",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/projects/{project_id}",
+            "query": [
+              "include_history"
+            ]
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.detail.read",
+            "scope": "chat.read",
+            "bounds": {
+              "max_response_bytes": 4194304,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M11",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "paired client with chat.read reads project detail"
+            ],
+            "negative": [
+              "unauthorized or revoked token denied",
+              "unexpected query params denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/projection.py",
+              "kohaku/remote/edge.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
         {
           "id": "chat.sessions.list",
           "category": "chat",
