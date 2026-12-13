@@ -137,10 +137,12 @@ class GatewayDispatch:
                     else self.config.workspace_path
                 )
         others = [
-            Writer(proc.session_id, proc.cwd, "process")
-            for proc in await self.processes.list()
-            if proc.returncode is None
+            Writer(owner or "background", cwd, "process")
+            for owner, cwd in await self.processes.active_writer_roots()
         ]
+        children = self.agent.delegated_writer_roots()
+        if children is None or children or self.agent.subagents.get_running_count():
+            others.append(Writer("delegated work", None, "helper"))
         for key in self.agent.run_control.active_keys():
             handle = self.agent.run_control.active_run(key)
             if handle:

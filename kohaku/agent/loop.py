@@ -1422,6 +1422,11 @@ class AgentLoop:
             return replace(runtime, generation=replace(runtime.generation, reasoning_effort=effort))
         return runtime
 
+    def delegated_writer_roots(self) -> frozenset[str] | None:
+        """Include delegated writers even after the foreground run has ended."""
+        tree = self._fork_dependencies.foreground_manager._delegation_tree
+        return tree.writer_roots() if tree is not None else frozenset()
+
     def _has_active_turn_for_session(self, session_key: str) -> bool:
         """Return whether an admitted turn is actively executing for *session_key*."""
         try:

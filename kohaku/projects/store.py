@@ -31,7 +31,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 _T = TypeVar("_T")
 
@@ -509,12 +509,29 @@ def _migrate_v5(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migrate_v6(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE creation_previews (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            project_revision INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('session','worktree')),
+            digest TEXT NOT NULL,
+            preview TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('preview','pending','ready')),
+            created_at INTEGER NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX creation_project ON creation_previews(project_id,state,kind)")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
     3: _migrate_v3,
     4: _migrate_v4,
     5: _migrate_v5,
+    6: _migrate_v6,
 }
 
 

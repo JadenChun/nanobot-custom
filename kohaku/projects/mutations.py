@@ -19,6 +19,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.dispatcher import ProjectsDispatcher
 from kohaku.projects.invalidation import ObservedDirectInput, ProjectsInvalidationCoordinator
 from kohaku.projects.memory_guard import ProjectMemoryGuard
@@ -587,6 +588,7 @@ class ProjectsMutationService:
         invalidation_coordinator: ProjectsInvalidationCoordinator | None = None,
         default_workspace: Path | str | None = None,
         dispatcher: ProjectsDispatcher | None = None,
+        creation: ProjectCreation | None = None,
         reuse_policy: ReusePolicy | None = None,
     ) -> None:
         self._store = store
@@ -601,6 +603,7 @@ class ProjectsMutationService:
         self._invalidation = invalidation_coordinator
         self._default_workspace = default_workspace
         self.dispatcher = dispatcher
+        self.creation = creation
         self._reuse_policy = reuse_policy or ReusePolicy(store)
 
     def _notify_work_changed(

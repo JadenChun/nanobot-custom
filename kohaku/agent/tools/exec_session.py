@@ -907,6 +907,15 @@ class ExecSessionManager:
         except (OSError, PermissionError, RuntimeError, ValueError) as exc:
             raise RuntimeError(f"process input is blocked by current workspace access: {exc}") from exc
 
+    async def active_writer_roots(self) -> tuple[tuple[str | None, str], ...]:
+        """Gateway-only inventory across owners, without commands or output."""
+        async with self._lock:
+            return tuple(
+                (session.owner_session_key, session.cwd)
+                for session in self._sessions.values()
+                if session.process.returncode is None
+            )
+
     async def list(self, *, owner_session_key: str | None = None) -> list[ExecSessionInfo]:
         async with self._lock:
             await self._cleanup_locked()

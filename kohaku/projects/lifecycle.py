@@ -98,7 +98,17 @@ def _check_work(c: sqlite3.Connection, req: LaunchRequest, default_workspace: Pa
     if not row:
         raise LaunchHeldError("project unavailable")
     roots = TypeAdapter(list[str]).validate_json(row[0])
-    if roots:
+    if req.worktree_branch:
+        # A sibling checkout is only eligible via the owner's verified Git receipt.
+        if not c.execute(
+            """SELECT 1 FROM creation_previews p JOIN projects j ON j.id=p.project_id
+               WHERE p.project_id=? AND p.kind='worktree' AND p.state='ready'
+               AND p.project_revision=j.revision AND json_extract(preview,'$.tree.destination')=?
+               AND json_extract(preview,'$.tree.branch')=?""",
+            (project, req.workspace, req.worktree_branch),
+        ).fetchone():
+            raise LaunchHeldError("unverified project checkout")
+    elif roots:
         if not any(is_path_within(req.workspace, root) for root in roots):
             raise LaunchHeldError("workspace outside project folders")
     elif Path(req.workspace) != default_workspace:
@@ -224,7 +234,10 @@ class SessionLifecycle:
             req.title, choice.preset, choice.reasoning_effort, scope,
         )
 
-    async def reserve(self, owner: LaunchOwner, req: LaunchRequest) -> LaunchReceipt:
+    async def reserve(
+        self, owner: LaunchOwner, req: LaunchRequest, *,
+        claim_preview: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> LaunchReceipt:
         prior = await self.lookup(owner, req.request_id)
         if prior:
             if prior[0] != req:
@@ -242,6 +255,8 @@ class SessionLifecycle:
                     raise OperationPayloadConflictError("launch payload changed")
                 return _receipt(row)
             _check_work(c, req, self.allocator.sessions.workspace)
+            if claim_preview:
+                claim_preview(c)
             now = utc_now().isoformat()
             try:
                 c.execute(

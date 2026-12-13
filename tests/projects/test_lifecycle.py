@@ -194,7 +194,7 @@ async def test_v4_upgrade_holds_delivery(tmp_path: Path, monkeypatch: pytest.Mon
         assert await svc.store.schema_version() == 4
         before = await svc.store.run_read(lambda c: tuple(c.execute("SELECT * FROM dispatch_attempts").fetchone()))
     reopened = service(tmp_path)
-    assert await reopened.store.initialize() == 5
+    assert await reopened.store.initialize() == schema.CURRENT_SCHEMA_VERSION
     assert await reopened.store.run_read(lambda c: tuple(c.execute("SELECT * FROM dispatch_attempts").fetchone())) == before
     await reopened.reserve(OWNER, req)
     await dispatcher(reopened.store, reopened.queue, "next_turn").confirm_dispatch(

@@ -166,6 +166,7 @@ def _receipt(preview: WorktreePreview) -> Path:
 
 def create_worktree(
     preview: WorktreePreview, *, actor_id: str, confirmed_digest: str, writers: WriterSnapshot,
+    claim_preview: Callable[[], None] | None = None,
 ) -> VerifiedWorktree:
     """Submit once. After any ambiguous outcome use reconcile_worktree, never replay."""
     _authorize(preview, actor_id, confirmed_digest)
@@ -183,6 +184,8 @@ def create_worktree(
     if current != (source, destination, preview.common_dir, preview.identity, preview.base_commit):
         raise WorktreeError("Stale checkout, destination or base commit")
     _available(source, destination, preview.branch)
+    if claim_preview:
+        claim_preview()
     # Per-confirmation exclusive claim survives process loss. mkdir also arbitrates
     # different previews targeting the same path. Git arbitrates branch creation.
     with _receipt(preview).open("x", encoding="ascii") as receipt:

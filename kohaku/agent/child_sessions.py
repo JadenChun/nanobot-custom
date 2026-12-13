@@ -1096,6 +1096,16 @@ class DelegationTree:
             parent_key = parent.parent_key
         return False
 
+    def writer_roots(self) -> frozenset[str] | None:
+        """Parent chats with unsettled child work, or unknown ownership."""
+        unreadable = self.recovery_error_child_keys()
+        if unreadable is None:
+            return None
+        return unreadable.union(
+            child.root_key for child in self._children.values()
+            if child.holds_capacity or child.state == "uncertain"
+        )
+
     def live_descendants(
         self,
         root_key: str,

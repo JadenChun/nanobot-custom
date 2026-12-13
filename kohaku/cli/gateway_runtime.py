@@ -51,6 +51,7 @@ from kohaku.projects.context_provider import (
     build_projects_runtime_context_provider,
     is_home_assistant_context,
 )
+from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.gateway_dispatch import GatewayDispatch
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.presentations import PresentationStore
@@ -664,6 +665,7 @@ def _run_gateway(
             projects_mutations = ProjectsMutationService(
                 work_store,
                 dispatcher=dispatch_runtime.dispatcher,
+                creation=ProjectCreation(dispatch_runtime),
                 shared_artifacts=shared_artifacts,
                 memory_guard=memory_guard,
                 source_reader=session_manager,

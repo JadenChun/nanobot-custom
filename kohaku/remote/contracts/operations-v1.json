@@ -1044,6 +1044,66 @@
       }
     },
     {
+      "id": "projects.creation.preview",
+      "inventory_row": "chat.projects.creation.preview",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/creation/preview",
+      "action": "projects.creation.preview",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "projects.creation.confirm",
+      "inventory_row": "chat.projects.creation.confirm",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/creation/confirm",
+      "action": "projects.creation.confirm",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "projects.creation.reconcile",
+      "inventory_row": "chat.projects.creation.reconcile",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/creation/reconcile",
+      "action": "projects.creation.reconcile",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "projects.artifact.share",
       "inventory_row": "chat.projects.artifact.share",
       "category": "chat",

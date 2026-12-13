@@ -52,6 +52,7 @@ from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
 from kohaku.projects.dispatcher import DispatchError
+from kohaku.projects.lifecycle import LaunchHeldError
 from kohaku.projects.model_routing import (
     ModelRoutingError,
     superagent_model_routing_payload,
@@ -407,6 +408,9 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.creation.preview": "/api/projects/creation/preview",
+    "projects.creation.confirm": "/api/projects/creation/confirm",
+    "projects.creation.reconcile": "/api/projects/creation/reconcile",
     "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
@@ -422,6 +426,9 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.creation.preview": "/api/projects/creation/preview",
+    "projects.creation.confirm": "/api/projects/creation/confirm",
+    "projects.creation.reconcile": "/api/projects/creation/reconcile",
     "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
@@ -884,6 +891,7 @@ class GatewayHTTPHandler:
         setattr(request, "_nanobot_trusted_proxy_authenticated", True)
         if owner and installation_id:
             setattr(request, "_nanobot_owner_installation", installation_id)
+        setattr(request, "_projects_mobile_read_owner", owner)
         response = await self.dispatch(None, request, internal=True)
         if response is None:
             return 404, {"error": "not_found"}
@@ -3692,6 +3700,8 @@ class GatewayHTTPHandler:
 
     @staticmethod
     def _map_projects_mutation_error(exc: Exception) -> tuple[int, dict[str, Any]]:
+        if isinstance(exc, LaunchHeldError):
+            return 409, {"error": "revision_conflict", "detail": str(exc), "details": {}}
         if isinstance(exc, DispatchError):
             return exc.status_code, {"error": exc.code, "detail": str(exc), "details": {}}
         if isinstance(exc, ProjectsMutationError):
@@ -3864,6 +3874,10 @@ class GatewayHTTPHandler:
         service = self.projects_mutations
         try:
             operation_id = self._req_str(payload, "operation_id")
+            if action.startswith("projects.creation."):
+                if service.creation is None:
+                    raise DispatchError("projects_unavailable")
+                return 200, await service.creation.execute(action, payload)
             if action in {"projects.dispatch.confirm", "projects.dispatch.withdraw"}:
                 dispatcher = service.dispatcher
                 if dispatcher is None:
@@ -4486,6 +4500,13 @@ class GatewayHTTPHandler:
             detail_payload = detail.model_dump(mode="json")
             if self.projects_mutations is not None:
                 detail_payload["mutations_enabled"] = True
+                identity = attached_mobile_identity(connection)
+                creation = self.projects_mutations.creation
+                owner_read = getattr(request, "_projects_mobile_read_owner", True) and (
+                    identity is None or getattr(identity, "is_owner", False)
+                )
+                if creation and owner_read and not detail.project.archived:
+                    detail_payload["creation"] = await creation.detail(project_id)
             return _http_json_response(
                 detail_payload,
                 accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),

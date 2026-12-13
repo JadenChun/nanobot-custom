@@ -928,6 +928,186 @@
           "notes": ""
         },
         {
+          "id": "chat.projects.creation.preview",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Preview project creation",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_creation_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/creation/preview"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.creation.preview",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner preview project creation"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.creation.confirm",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Confirm project creation",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_creation_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/creation/confirm"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.creation.confirm",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner confirm project creation"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.creation.reconcile",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Reconcile project creation",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_creation_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/creation/reconcile"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.creation.reconcile",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner reconcile project creation"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
           "id": "chat.sessions.list",
           "category": "chat",
           "feature": "Chat history",
