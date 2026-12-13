@@ -2757,8 +2757,70 @@
       "id": "settings",
       "label": "Settings, providers, models, capabilities, channels",
       "required": true,
-      "row_count": 34,
+      "row_count": 35,
       "rows": [
+        {
+          "id": "settings.superagent.model_routing.update",
+          "category": "settings",
+          "feature": "Models",
+          "action": "Update SuperAgent model routing defaults",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_handle_superagent_model_routing_update"
+            ],
+            "tests": [
+              "tests/projects/test_model_routing.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/settings/superagent/model-routing",
+            "mutation_action": "settings.superagent.model_routing.update"
+          },
+          "ui": {
+            "entry": "Settings > Models > Model routing"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "settings.superagent.model_routing.update",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "WP-9A",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner updates main_assistant and role_defaults for future allocations"
+            ],
+            "negative": [
+              "unknown preset returns 400 invalid_preset",
+              "unsupported reasoning effort returns 400 invalid_reasoning_effort",
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/model_routing.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
         {
           "id": "settings.read",
           "category": "settings",

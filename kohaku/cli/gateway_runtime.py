@@ -40,7 +40,19 @@ from kohaku.cli.webui_support import (
 from kohaku.config.paths import get_default_sessions_root, is_default_workspace
 from kohaku.config.schema import Config
 from kohaku.gateway.runtime import GatewayInstance
+from kohaku.projects.assistant_tools import (
+    HOME_ASSISTANT_TOOL_NAMES,
+    LOOKUP_TOOL_NAME,
+    PROPOSE_TOOL_NAME,
+    LookupProjectWorkTool,
+    ProposeWorkActionTool,
+)
+from kohaku.projects.context_provider import (
+    build_projects_runtime_context_provider,
+    is_home_assistant_context,
+)
 from kohaku.projects.mutations import ProjectsMutationService
+from kohaku.projects.presentations import PresentationStore
 from kohaku.projects.reporting_tool import (
     REPORTING_TOOL_NAME,
     ReportWorkUpdateTool,
@@ -62,6 +74,12 @@ if TYPE_CHECKING:
     from kohaku.cron.service import CronService
     from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
     from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.projects.protocols import (
+        ApprovalsReader,
+        RunStateReader,
+        SavedSourceReader,
+    )
+    from kohaku.projects.reuse_policy import SessionSnapshotReader
     from kohaku.projects.store import WorkStore
     from kohaku.runtime_composition import RuntimeComposition, RuntimeHandle
     from kohaku.session.manager import SessionManager
@@ -424,6 +442,92 @@ def attach_reporting_tool(
     setattr(tools, "_live_registrations", gated_live_registrations)
     tools.dispatch_error = gated_dispatch_error  # type: ignore[method-assign]
     setattr(tools, "_reporting_tool_gated", True)
+
+
+def attach_home_assistant_tools(
+    tools: ToolRegistry,
+    *,
+    work_store: WorkStore,
+    projection: ProjectsReadProjection,
+    home_session_key_provider: Callable[[], str | None],
+    config_provider: Callable[[], Config | None] | Config | None = None,
+    presentations: PresentationStore | None = None,
+    source_reader: SavedSourceReader | None = None,
+    run_state_reader: RunStateReader | None = None,
+    approvals_reader: ApprovalsReader | None = None,
+    session_reader: SessionSnapshotReader | None = None,
+    default_workspace: Path | str | None = None,
+) -> None:
+    """Register ``lookup_project_work`` and ``propose_work_action`` for Home only."""
+    lookup_tool = LookupProjectWorkTool(
+        work_store=work_store,
+        projection=projection,
+        home_session_key=home_session_key_provider,
+    )
+    propose_tool = ProposeWorkActionTool(
+        work_store=work_store,
+        projection=projection,
+        home_session_key=home_session_key_provider,
+        config_provider=config_provider,
+        presentations=presentations,
+        source_reader=source_reader,
+        run_state_reader=run_state_reader,
+        approvals_reader=approvals_reader,
+        session_reader=session_reader,
+        default_workspace=default_workspace,
+    )
+    for tool_name, tool in ((LOOKUP_TOOL_NAME, lookup_tool), (PROPOSE_TOOL_NAME, propose_tool)):
+        if tools.has(tool_name):
+            tools.replace(tool)
+        else:
+            tools.register(tool)
+
+    if getattr(tools, "_home_assistant_tools_gated", False):
+        return
+
+    orig_get_definitions = tools.get_definitions
+    orig_live_registrations = cast(
+        Callable[[], dict[str, Any]], getattr(tools, "_live_registrations")
+    )
+    orig_dispatch_error = tools.dispatch_error
+
+    def _is_home_now() -> bool:
+        req_ctx = current_request_context()
+        if req_ctx is None:
+            return False
+        try:
+            home_key = home_session_key_provider()
+        except Exception:
+            return False
+        return is_home_assistant_context(req_ctx, home_session_key=home_key)
+
+    def gated_get_definitions() -> list[dict[str, Any]]:
+        defs = orig_get_definitions()
+        if _is_home_now():
+            return defs
+        return [
+            schema
+            for schema in defs
+            if tools.schema_name(schema) not in HOME_ASSISTANT_TOOL_NAMES
+        ]
+
+    def gated_live_registrations() -> dict[str, Any]:
+        regs = orig_live_registrations()
+        if not any(name in regs for name in HOME_ASSISTANT_TOOL_NAMES) or _is_home_now():
+            return regs
+        return {k: v for k, v in regs.items() if k not in HOME_ASSISTANT_TOOL_NAMES}
+
+    def gated_dispatch_error(name: str) -> str | None:
+        if name in HOME_ASSISTANT_TOOL_NAMES and not _is_home_now():
+            return (
+                f"Tool '{name}' is only available to the Kohaku Home main assistant."
+            )
+        return orig_dispatch_error(name)
+
+    tools.get_definitions = gated_get_definitions  # type: ignore[method-assign]
+    setattr(tools, "_live_registrations", gated_live_registrations)
+    tools.dispatch_error = gated_dispatch_error  # type: ignore[method-assign]
+    setattr(tools, "_home_assistant_tools_gated", True)
 
 
 def _run_gateway(
@@ -807,18 +911,39 @@ def _run_gateway(
                     await work_store.initialize()
                     if http_handler is not None:
                         http_handler.projects_mutations = projects_mutations
+                    def _home_key() -> str | None:
+                        hk = read_webui_sidebar_state().get("home_session_key")
+                        return hk if isinstance(hk, str) else None
+
                     attach_reporting_tool(
                         agent.tools,
                         work_store,
-                        home_session_key_provider=lambda: (
-                            hk
-                            if isinstance(
-                                (hk := read_webui_sidebar_state().get("home_session_key")),
-                                str,
-                            )
-                            else None
-                        ),
+                        home_session_key_provider=_home_key,
                     )
+                    if projects_projection is not None:
+                        presentations = PresentationStore(work_store)
+                        agent.register_runtime_context_provider(
+                            build_projects_runtime_context_provider(
+                                work_store=work_store,
+                                projection=projects_projection,
+                                home_session_key_provider=_home_key,
+                                config_provider=lambda: config,
+                                presentations=presentations,
+                            )
+                        )
+                        attach_home_assistant_tools(
+                            agent.tools,
+                            work_store=work_store,
+                            projection=projects_projection,
+                            home_session_key_provider=_home_key,
+                            config_provider=lambda: config,
+                            presentations=presentations,
+                            source_reader=agent.sessions,
+                            run_state_reader=agent.run_control,
+                            approvals_reader=agent,
+                            session_reader=agent.sessions,
+                            default_workspace=config.workspace_path,
+                        )
                 except Exception as exc:
                     logger.warning("Projects work store initialization failed: {}", exc)
                     agent.set_memory_eligibility_checker(ProjectMemoryGuard(None))
