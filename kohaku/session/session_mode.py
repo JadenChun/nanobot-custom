@@ -1745,6 +1745,7 @@ class SessionModeResolver:
         revision = session.revision + 1
         metadata = dict(session.metadata)
         metadata.pop("runtime_checkpoint", None)
+        metadata.pop("last_settled_turn", None)
         metadata["source_schema_version"] = 1
         header: dict[str, object] = {
             "_type": "metadata",
@@ -3355,6 +3356,7 @@ class SessionModeResolver:
             session.replace_messages(replacement_events)
             session.metadata.pop("context_checkpoint", None)
             session.metadata.pop("runtime_checkpoint", None)
+            session.metadata.pop("last_settled_turn", None)
             session.metadata.pop("_last_summary", None)
             session.revision += 1
             session.generation += 1
@@ -3584,7 +3586,7 @@ class SessionModeResolver:
         for name in {
             "goal_state", "pending_user_turn", "pending_user_followups", "runtime_checkpoint",
             "session_handle", "webui_recovery", "thread_goal", "plan_state", "title",
-            "title_user_edited", "artifact_manifest", "context_checkpoint",
+            "title_user_edited", "artifact_manifest", "context_checkpoint", "last_settled_turn",
         }:
             metadata.pop(name, None)
         source_archive = (

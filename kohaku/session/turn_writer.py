@@ -34,7 +34,13 @@ from kohaku.session.source import (
     canonical_events,
     new_source_event,
 )
-from kohaku.session.source_store import SourceSessionStore, SourceSnapshot, SourceState
+from kohaku.session.source_store import (
+    SETTLED_TURN_DISPOSITIONS,
+    SettledTurnDisposition,
+    SourceSessionStore,
+    SourceSnapshot,
+    SourceState,
+)
 from kohaku.utils.artifacts import media_artifact_ref
 
 
@@ -157,6 +163,37 @@ class SourceTurnWriter:
     def child_stream(self) -> SourceTurnWriter:
         return SourceTurnWriter(self.store, self.owner, run_id=self.run_id,
                                 parent_stream_id=self.stream_id, writes=self._writes)
+
+    def begin_root_turn(self, *, turn_id: str | None = None) -> None:
+        """Mark an admitted root stream as executing a settleable turn."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot begin root turn settlement")
+        self.owner.begin_root_turn(turn_id=turn_id)
+
+    def clear_root_turn(self) -> None:
+        """Clear root-turn tracking when a non-turn command settles without a turn."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot clear root turn settlement")
+        self.owner.clear_root_turn()
+
+    def settle_root_turn(
+        self,
+        disposition: SettledTurnDisposition,
+        *,
+        turn_id: str | None = None,
+    ) -> None:
+        """Carry a trusted root-turn disposition into the owner's closing write."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot settle root turn")
+        if disposition not in SETTLED_TURN_DISPOSITIONS:
+            raise SourceValidationError("Invalid root turn disposition")
+        if turn_id is not None and (not isinstance(cast(object, turn_id), str) or not turn_id.strip()):
+            raise SourceValidationError("Invalid root turn id")
+        if disposition == "completed" and (
+            self._writes.failed or self._writes.storage_failed or self.owner.recovery_required
+        ):
+            raise SourceValidationError("Failed or recovery-required turn cannot settle as completed")
+        self.owner.record_root_turn_settlement(disposition, turn_id=turn_id)
 
     @property
     def committed_events(self) -> list[dict[str, Any]]:

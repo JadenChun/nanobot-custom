@@ -19,7 +19,11 @@ from filelock import FileLock, Timeout
 
 from kohaku.session.manager import SessionWriteConflict
 from kohaku.session.source import validate_execution_links
-from kohaku.session.source_store import SourceSessionStore
+from kohaku.session.source_store import (
+    SETTLED_TURN_DISPOSITIONS,
+    SettledTurnDisposition,
+    SourceSessionStore,
+)
 
 if TYPE_CHECKING:
     from kohaku.session.manager import JsonlSessionStore
@@ -71,6 +75,9 @@ class ExecutionOwner:
         self._children: set[asyncio.Task[object]] = set()
         self.recovery_required = recovery_required
         self.unresolved_executions = validate_execution_links(snapshot.events)
+        self._root_turn_started = False
+        self._root_turn_id: str | None = None
+        self._root_turn_settlement: tuple[SettledTurnDisposition, str | None] | None = None
 
     def __reduce__(self) -> NoReturn:
         raise TypeError("Execution ownership cannot be serialized")
@@ -187,6 +194,72 @@ class ExecutionOwner:
             and snapshot.state.generation == self._generation
         )
 
+    @property
+    def is_active(self) -> bool:
+        return self._active
+
+    def begin_root_turn(self, *, turn_id: str | None = None) -> None:
+        """Mark this owner as carrying an admitted root turn on the root task."""
+        if os.getpid() != self._pid or asyncio.current_task() is not self._root_task:
+            raise ExecutionOwnershipError()
+        if not self._active or not self._lock.is_locked:
+            raise ExecutionOwnershipError()
+        if turn_id is not None and (not isinstance(cast(object, turn_id), str) or not turn_id.strip()):
+            raise ValueError("Invalid root turn id")
+        self._root_turn_started = True
+        self._root_turn_id = turn_id
+
+    def clear_root_turn(self) -> None:
+        """Reset root-turn tracking when an admitted request executes no turn."""
+        if os.getpid() != self._pid or asyncio.current_task() is not self._root_task:
+            raise ExecutionOwnershipError()
+        if not self._active or not self._lock.is_locked:
+            raise ExecutionOwnershipError()
+        self._root_turn_started = False
+        self._root_turn_id = None
+        self._root_turn_settlement = None
+
+    def record_root_turn_settlement(
+        self,
+        disposition: SettledTurnDisposition,
+        *,
+        turn_id: str | None = None,
+    ) -> None:
+        """Bind a trusted root-turn terminal disposition on the root task only."""
+        if os.getpid() != self._pid or asyncio.current_task() is not self._root_task:
+            raise ExecutionOwnershipError()
+        if not self._active or not self._lock.is_locked:
+            raise ExecutionOwnershipError()
+        if disposition not in SETTLED_TURN_DISPOSITIONS:
+            raise ValueError("Invalid settled turn disposition")
+        if turn_id is not None and (not isinstance(cast(object, turn_id), str) or not turn_id.strip()):
+            raise ValueError("Invalid root turn id")
+        self._root_turn_started = True
+        effective_turn_id = turn_id if turn_id is not None else self._root_turn_id
+        self._root_turn_id = effective_turn_id
+        self._root_turn_settlement = (disposition, effective_turn_id)
+
+    @staticmethod
+    def resolve_close_settlement(
+        owner: ExecutionOwner,
+        *,
+        close_interrupted: bool,
+        unresolved: bool,
+    ) -> tuple[SettledTurnDisposition, str | None] | None:
+        """Derive the actual close-time root settlement, or None for non-root owners."""
+        if not owner._root_turn_started and owner._root_turn_settlement is None:
+            return None
+        if owner._root_turn_settlement is None:
+            disposition: SettledTurnDisposition = "interrupted"
+            turn_id = owner._root_turn_id
+        else:
+            disposition, turn_id = owner._root_turn_settlement
+        if close_interrupted:
+            disposition = "interrupted"
+        elif unresolved and disposition in {"completed", "stopped"}:
+            disposition = "interrupted"
+        return disposition, turn_id
+
     async def aclose(self) -> None:
         if os.getpid() != self._pid or asyncio.current_task() is not self._root_task:
             raise ExecutionOwnershipError()
@@ -200,7 +273,11 @@ class ExecutionOwner:
                 interrupted = True
             from kohaku.session.source_store import SourceSessionStore
 
-            SourceSessionStore.settle_execution_close(self._backend, self)
+            SourceSessionStore.settle_execution_close(
+                self._backend,
+                self,
+                close_interrupted=interrupted,
+            )
         finally:
             self._active = False
             self._lock.release()

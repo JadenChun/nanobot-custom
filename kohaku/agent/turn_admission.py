@@ -178,6 +178,23 @@ class ApprovalAdmission:
                 return pending
         return None
 
+    def pending_for_key(self, key: str) -> tuple[PendingApproval, ...]:
+        """Return live unexpired pending approvals indexed for *key*."""
+        if not key:
+            return ()
+        candidates = self._aliases.get(key)
+        if not candidates:
+            return ()
+        now = time.time()
+        results: list[PendingApproval] = []
+        for pending in tuple(candidates.values()):
+            if self._pending.get(pending.approval_id) is not pending:
+                continue
+            if pending.expires_at and pending.expires_at <= now:
+                continue
+            results.append(pending)
+        return tuple(results)
+
     def _owns_alias(self, key: str, pending: PendingApproval) -> bool:
         return (
             self._pending.get(pending.approval_id) is pending
