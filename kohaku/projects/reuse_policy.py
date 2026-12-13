@@ -141,7 +141,7 @@ def _allow(reason_code: str, detail: str) -> ReuseDecision:
     )
 
 
-def _extract_workspace_scope_fields(
+def extract_workspace_scope_fields(
     raw_scope: object,
 ) -> tuple[str | None, str | None]:
     if raw_scope is None:
@@ -478,7 +478,7 @@ class ReusePolicy:
             if resolved_meta is not None and resolved_meta.workspace_scope is not None
             else snap_scope
         )
-        scope_path, scope_mode = _extract_workspace_scope_fields(raw_scope)
+        scope_path, scope_mode = extract_workspace_scope_fields(raw_scope)
         if (
             required_access_mode is not None
             and scope_mode is not None

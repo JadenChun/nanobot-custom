@@ -1,0 +1,288 @@
+"""Gateway adapters for destination-owned delivery and settlement."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Coroutine
+from typing import TYPE_CHECKING, Any
+
+from loguru import logger
+
+from kohaku.agent.run_control import RunStopTarget
+from kohaku.agent.turn import TurnRequest, TurnSource
+from kohaku.bus.events import InboundMessage
+from kohaku.config.schema import Config
+from kohaku.projects.checkout_overlap import Root, Writer, WriterInventory
+from kohaku.projects.dispatcher import DispatchCapabilities, ProjectsDispatcher
+from kohaku.projects.model_routing import (
+    ModelRoutingError,
+    ResolvedModelChoice,
+    resolve_routing_choice,
+)
+from kohaku.projects.reuse_policy import extract_workspace_scope_fields
+from kohaku.session.pending_followups import ROUTED_STEER_SENDER, restore_pending_followup_id
+from kohaku.session.routed_queue import DestinationRoutedQueue, RoutedInputRecord
+from kohaku.session.webui_turns import websocket_turn_id, websocket_turn_reserved
+from kohaku.webui.metadata import (
+    WEBUI_DISPLAY_ON_COMMIT_KEY,
+    WEBUI_REQUEST_INTENT_METADATA_KEY,
+    WEBUI_SOURCE_TOKEN_METADATA_KEY,
+    WEBUI_TARGET_TURN_METADATA_KEY,
+    WEBUI_TURN_METADATA_KEY,
+)
+
+if TYPE_CHECKING:
+    from kohaku.agent.loop import AgentLoop
+    from kohaku.agent.tools.exec_session import ExecSessionManager
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.store import WorkStore
+
+
+class GatewayDispatch:
+    def __init__(
+        self,
+        store: WorkStore,
+        agent: AgentLoop,
+        config: Config,
+        processes: ExecSessionManager,
+        invalidator: ProjectsInvalidationCoordinator,
+    ) -> None:
+        self.agent = agent
+        self.config = config
+        self.processes = processes
+        self.invalidator = invalidator
+        self.followups: dict[str, RoutedInputRecord] = {}
+        self.tasks: set[asyncio.Task[None]] = set()
+        self.queue = DestinationRoutedQueue(
+            agent.sessions.routed_backend,
+            active_steer=self.active_steer,
+            deliver_steer=self.steer,
+            direct_pending=self.direct_pending,
+            wake_turn=lambda row: self.spawn(self.execute(row)),
+        )
+        self.dispatcher = ProjectsDispatcher(
+            store,
+            self.queue,
+            config=config,
+            source_reader=agent.sessions,
+            on_queued=self.check_idle_destination,
+            capabilities=DispatchCapabilities(**config.superagent.dispatch.model_dump()),
+            writers=self.writers,
+            active_model=self.active_model,
+        )
+
+    async def start(self) -> None:
+        # A previous process cannot still own a live mailbox or a scheduled wake.
+        # Never resubmit an authorized attempt from its receipt.
+        await self.dispatcher.hold_abandoned_reservations()
+        pending = await self.dispatcher.reconcile_all_pending()
+        for item in pending:
+            key = item["session_key"]
+            row = self.queue.lookup_receipt(key, item["action_id"])
+            if row and row.status == "authorized":
+                await self.dispatcher.record_destination(self.queue.mark_uncertain(row))
+            elif row and row.status == "queued":
+                await self.settle(key, None, False)
+        self.agent.on_turn_settled = lambda key, turn, clean: self.spawn(
+            self.settle(key, turn, clean)
+        )
+        self.agent.on_followups_consumed = self.followups_consumed
+
+    def check_idle_destination(self, key: str) -> None:
+        # The predecessor may have settled between confirmation and the queue commit.
+        if self.agent.run_control.active_run(key) is not None:
+            return
+        meta = self.agent.sessions.read_saved_source_metadata(key)
+        if meta and meta.has_execution_lease:
+            return
+        settled = meta.last_settled_turn if meta else None
+        self.spawn(
+            self.settle(
+                key,
+                settled.turn_id if settled else None,
+                bool(settled and settled.disposition == "completed"),
+            )
+        )
+
+    async def close(self) -> None:
+        self.agent.on_turn_settled = None
+        self.agent.on_followups_consumed = None
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    def spawn(self, work: Coroutine[Any, Any, None]) -> None:
+        def done(task: asyncio.Task[None]) -> None:
+            self.tasks.discard(task)
+            if not task.cancelled() and (error := task.exception()):
+                logger.opt(exception=error).error("Routed delivery requires reconciliation")
+
+        task = asyncio.create_task(work)
+        self.tasks.add(task)
+        task.add_done_callback(done)
+
+    async def writers(self) -> WriterInventory:
+        sessions = self.agent.sessions
+        assignments = await self.dispatcher.store.list_assignments(active_only=True)
+        roots: dict[str, Root] = {}
+        linked: set[str] = set()
+        for assignment in assignments:
+            key = assignment.origin.session_key
+            linked.add(key)
+            meta = sessions.read_saved_source_metadata(key)
+            if meta and assignment.origin.same_origin(meta.state):
+                roots[assignment.id] = (
+                    extract_workspace_scope_fields(meta.workspace_scope)[0]
+                    if meta.workspace_scope_present
+                    else self.config.workspace_path
+                )
+        others = [
+            Writer(proc.session_id, proc.cwd, "process")
+            for proc in await self.processes.list()
+            if proc.returncode is None
+        ]
+        for key in self.agent.run_control.active_keys():
+            handle = self.agent.run_control.active_run(key)
+            if handle:
+                if key not in linked:
+                    others.append(
+                        Writer(key, extract_workspace_scope_fields(handle.workspace_scope)[0])
+                    )
+                others.extend(Writer(child, None, "helper") for child in handle.active_children)
+        return WriterInventory(roots, tuple(others))
+
+    def direct_pending(self, row: RoutedInputRecord) -> bool:
+        if self.agent.pending_approvals_for_key(row.session_key):
+            return True
+        chat = row.session_key.removeprefix("websocket:")
+        return websocket_turn_reserved(chat) and (
+            row.mode == "start" or websocket_turn_id(chat) != row.predecessor_turn_id
+        )
+
+    def active_steer(self, key: str) -> tuple[str, str] | None:
+        handle = self.agent.run_control.active_run(key)
+        if handle and handle.can_steer and not handle.cancel_requested and handle.turn_id:
+            return handle.run_id, handle.turn_id
+        return None
+
+    def active_model(self, key: str, run: str) -> ResolvedModelChoice | None:
+        handle = self.agent.run_control.active_run(key)
+        if not handle or handle.run_id != run or not handle.runtime:
+            return None
+        runtime = handle.runtime
+        try:
+            choice = resolve_routing_choice(
+                self.config,
+                preset_name=runtime.model_preset or "default",
+                reasoning_effort=runtime.generation.reasoning_effort,
+            )
+        except ModelRoutingError:
+            return None
+        if (choice.provider, choice.model) != (runtime.provider.provider_name, runtime.model):
+            return None
+        return choice
+
+    async def steer(self, row: RoutedInputRecord) -> bool:
+        assert row.followup_id and row.target_turn_id and row.target_run_id
+        channel, _, chat = row.session_key.partition(":")
+        msg = InboundMessage(
+            channel,
+            ROUTED_STEER_SENDER,
+            chat,
+            row.instruction,
+            require_existing_session=True,
+            metadata={
+                "webui": True,
+                WEBUI_SOURCE_TOKEN_METADATA_KEY: row.source_origin.token,
+                WEBUI_REQUEST_INTENT_METADATA_KEY: "steer",
+                WEBUI_TARGET_TURN_METADATA_KEY: row.target_turn_id,
+                WEBUI_DISPLAY_ON_COMMIT_KEY: True,
+            },
+        )
+        restore_pending_followup_id(msg, row.followup_id)
+        self.followups[row.followup_id] = row
+        return await self.agent.run_control.enqueue_steer(
+            row.session_key,
+            msg,
+            turn_id=row.target_turn_id,
+            exact_target=RunStopTarget(
+                chat, row.source_origin.incarnation, row.target_turn_id, row.target_run_id
+            ),
+        )
+
+    def followups_consumed(self, key: str, identifiers: tuple[str, ...]) -> None:
+        for identifier in identifiers:
+            row = self.followups.get(identifier)
+            if row and row.session_key == key:
+                del self.followups[identifier]
+                self.spawn(self.consume_followup(row, identifier))
+
+    async def consume_followup(self, row: RoutedInputRecord, identifier: str) -> None:
+        consumed = self.queue.confirm_consumed(
+            row.session_key, row.action_id, delivery_id=identifier
+        )
+        await self.publish(consumed)
+
+    async def publish(self, row: RoutedInputRecord) -> None:
+        await self.dispatcher.record_destination(row)
+        self.invalidator.notify_work_changed(session_key=row.session_key)
+
+    async def execute(self, row: RoutedInputRecord) -> None:
+        assert row.admitted_turn_id
+        key = row.session_key
+
+        def committed() -> None:
+            assert row.admitted_turn_id
+            receipt = self.queue.confirm_consumed(
+                key, row.action_id, delivery_id=row.admitted_turn_id
+            )
+            self.spawn(self.publish(receipt))
+
+        try:
+            binding = row.one_action_model_binding
+            if binding:
+                current = resolve_routing_choice(
+                    self.config,
+                    preset_name=binding.preset,
+                    reasoning_effort=binding.reasoning_effort,
+                )
+                if (
+                    current.model_dump(include=set(type(binding).model_fields))
+                    != binding.model_dump()
+                ):
+                    raise ValueError("Routed model binding changed before admission")
+            await self.agent.execute_turn(
+                TurnRequest(
+                    content=row.instruction,
+                    session_key=key,
+                    source=TurnSource.GATEWAY,
+                    expected_source_state=row.source_origin.expected_state(),
+                    metadata={WEBUI_TURN_METADATA_KEY: row.admitted_turn_id},
+                ),
+                one_action_model_binding=row.one_action_model_binding,
+                routed_turn=True,
+                routed_event_count=row.authorized_event_count,
+                routed_committed=committed,
+            )
+        finally:
+            current = self.queue.lookup_receipt(key, row.action_id)
+            if current and current.status == "authorized":
+                await self.publish(self.queue.mark_uncertain(current))
+
+    async def settle(self, key: str, turn: str | None, clean: bool) -> None:
+        for identifier, pending in tuple(self.followups.items()):
+            if pending.session_key == key and pending.target_turn_id == turn:
+                del self.followups[identifier]
+                await self.publish(self.queue.mark_uncertain(pending))
+        row = await self.queue.release_next_eligible(
+            key,
+            pre_release_gate=self.dispatcher.pre_release_gate,
+            settled_predecessor=turn,
+            stopped=not clean,
+        )
+        if row:
+            await self.publish(row)
+            if not clean:
+                for other in self.queue.reconcile_session(key):
+                    if other.status == "held" and other.action_id != row.action_id:
+                        await self.dispatcher.record_destination(other)

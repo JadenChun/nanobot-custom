@@ -38,6 +38,7 @@ from kohaku.webui.session_identity import webui_chat_id
 
 if TYPE_CHECKING:
     from kohaku.config.schema import Config
+    from kohaku.projects.dispatcher import ProjectsDispatcher
 
 ModelLocality = Literal["local", "cloud", "unknown"]
 OriginStatus = Literal["verified", "mismatch", "missing", "unknown"]
@@ -179,7 +180,43 @@ class SessionAttentionPayload(BaseModel):
     needs_review_reason: str | None = None
 
 
+class DispatchCapabilitiesPayload(BaseModel):
+    start: bool
+    steer: bool
+    next_turn: bool
+
+
+class DispatchReceiptPayload(BaseModel):
+    receipt_id: str
+    admitted_turn_id: str | None
+    followup_id: str | None
+
+
+class DispatchStatusPayload(BaseModel):
+    operation_id: str
+    replayed: bool
+    action_id: str
+    project_id: str
+    assignment_id: str
+    session_key: str
+    mode: Literal["start", "steer", "next_turn"]
+    status: Literal[
+        "pending_claim", "claimed", "queued", "authorized", "consumed",
+        "held", "rejected", "unconfirmed", "withdrawn",
+    ]
+    delivery_label: str
+    hold_reason: str | None
+    review_flagged: bool
+    destination_label: str
+    model_label: str
+    overlap_warning: str | None
+    receipt: DispatchReceiptPayload | None
+
+
 class SessionAssignmentRowPayload(BaseModel):
+    dispatch_capabilities: DispatchCapabilitiesPayload | None = None
+    active_dispatches: list[DispatchStatusPayload] = Field(default_factory=list)
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     assignment_id: str
@@ -296,6 +333,9 @@ class SharedArtifactSummaryPayload(BaseModel):
 
 
 class ProjectDetailResponse(BaseModel):
+    dispatch_capabilities: DispatchCapabilitiesPayload | None = None
+    active_dispatches: list[DispatchStatusPayload] = Field(default_factory=list)
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     observed_at: str
@@ -698,6 +738,7 @@ class ProjectsReadProjection:
         model_locality_resolver: Callable[[str | None], ModelLocality] | None = None,
         freshness: ProjectsFreshnessPolicy | None = None,
         invalidation_coordinator: ProjectsInvalidationCoordinator | None = None,
+        dispatcher: ProjectsDispatcher | None = None,
         mutations_enabled: bool = False,
     ) -> None:
         self._store = store
@@ -714,6 +755,11 @@ class ProjectsReadProjection:
         self._model_locality_resolver = model_locality_resolver
         self._freshness = freshness or ProjectsFreshnessPolicy()
         self._invalidation_coordinator = invalidation_coordinator
+        self._dispatcher = dispatcher
+        self._capabilities = (
+            DispatchCapabilitiesPayload.model_validate(dispatcher.capabilities, from_attributes=True)
+            if dispatcher else None
+        )
         self._mutations_enabled = mutations_enabled
 
     def _current_config(self) -> Config | None:
@@ -840,7 +886,7 @@ class ProjectsReadProjection:
         project = await self._store.get_project(project_id)
         if project is None:
             return None
-        payload, historical, decisions, flagged_results = await self._project_detail_parts(
+        payload, historical, decisions, flagged_results, dispatches = await self._project_detail_parts(
             project, include_history=include_history
         )
         artifacts = await SharedArtifactStore(self._store).list_artifacts(
@@ -866,6 +912,8 @@ class ProjectsReadProjection:
             historical_assignments=historical,
             decisions=decisions,
             flagged_results=flagged_results,
+            dispatch_capabilities=self._capabilities,
+            active_dispatches=dispatches,
             shared_artifacts=shared_artifacts,
             mutations_enabled=self._mutations_enabled,
         )
@@ -876,7 +924,7 @@ class ProjectsReadProjection:
         *,
         include_history: bool,
     ) -> tuple[ProjectOverviewPayload, list[SessionAssignmentRowPayload]]:
-        payload, historical, _decisions, _flagged = await self._project_detail_parts(
+        payload, historical, _decisions, _flagged, _dispatches = await self._project_detail_parts(
             project, include_history=include_history
         )
         return payload, historical
@@ -891,7 +939,15 @@ class ProjectsReadProjection:
         list[SessionAssignmentRowPayload],
         list[DecisionRecordPayload],
         list[FlaggedResultPayload],
+        list[DispatchStatusPayload],
     ]:
+        dispatches = [
+            DispatchStatusPayload.model_validate(item)
+            for item in await self._dispatcher.list_active_dispatches(project.id)
+        ] if self._dispatcher else []
+        by_assignment: dict[str, list[DispatchStatusPayload]] = {}
+        for item in dispatches:
+            by_assignment.setdefault(item.assignment_id, []).append(item)
         outcomes = await self._store.list_outcomes(project_id=project.id)
         assignments = await self._store.list_assignments(
             project_id=project.id,
@@ -930,6 +986,13 @@ class ProjectsReadProjection:
                 assignment=assignment,
                 entries=entries_by_assignment.get(assignment.id, ()),
             )
+            if self._dispatcher:
+                row = row.model_copy(
+                    update={
+                        "dispatch_capabilities": self._capabilities,
+                        "active_dispatches": by_assignment.get(assignment.id, []),
+                    }
+                )
             if assignment.active:
                 project_attention.extend(row_attention)
                 if assignment.outcome_id is not None:
@@ -1083,6 +1146,7 @@ class ProjectsReadProjection:
             historical_assignments,
             decisions_payload,
             flagged_payload,
+            dispatches,
         )
 
     async def _build_assignment_row(

@@ -19,6 +19,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
+from kohaku.projects.dispatcher import ProjectsDispatcher
 from kohaku.projects.invalidation import ObservedDirectInput, ProjectsInvalidationCoordinator
 from kohaku.projects.memory_guard import ProjectMemoryGuard
 from kohaku.projects.models import (
@@ -585,6 +586,7 @@ class ProjectsMutationService:
         session_reader: SessionSnapshotReader | None = None,
         invalidation_coordinator: ProjectsInvalidationCoordinator | None = None,
         default_workspace: Path | str | None = None,
+        dispatcher: ProjectsDispatcher | None = None,
         reuse_policy: ReusePolicy | None = None,
     ) -> None:
         self._store = store
@@ -598,6 +600,7 @@ class ProjectsMutationService:
         self._session_reader = session_reader
         self._invalidation = invalidation_coordinator
         self._default_workspace = default_workspace
+        self.dispatcher = dispatcher
         self._reuse_policy = reuse_policy or ReusePolicy(store)
 
     def _notify_work_changed(
@@ -2360,6 +2363,10 @@ class ProjectsMutationService:
 
         response = await self._store.run_write(_tx)
         if not response["replayed"]:
+            if self.dispatcher is not None:
+                await self.dispatcher.flag_post_authorization_corrections(
+                    cleaned_proj, response["decision_subject"], response["decision_revision"]
+                )
             self._notify_work_changed(project_id=cleaned_proj)
         return response
 

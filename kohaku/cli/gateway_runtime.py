@@ -51,6 +51,7 @@ from kohaku.projects.context_provider import (
     build_projects_runtime_context_provider,
     is_home_assistant_context,
 )
+from kohaku.projects.gateway_dispatch import GatewayDispatch
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.presentations import PresentationStore
 from kohaku.projects.reporting_tool import (
@@ -605,6 +606,7 @@ def _run_gateway(
     session_processes: SessionProcesses | None = None
     process_observer: _ProcessBusObserver | None = None
     work_store: WorkStore | None = None
+    dispatch_runtime: GatewayDispatch | None = None
     projects_projection: ProjectsReadProjection | None = None
     projects_mutations: ProjectsMutationService | None = None
     projects_unavailable_detail: str | None = None
@@ -612,6 +614,7 @@ def _run_gateway(
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
+        nonlocal dispatch_runtime
         nonlocal work_store, projects_projection, projects_mutations, projects_unavailable_detail, projects_invalidator
         if gateway_agent is None or gateway_mcp is None or recovery is None or session_processes is None:
             raise RuntimeError("gateway foreground coordinators are unavailable")
@@ -643,8 +646,13 @@ def _run_gateway(
                 store_identity=owner_store_id,
                 home_session_key_provider=_home_session_key,
             )
+            assert exec_sessions is not None
+            dispatch_runtime = GatewayDispatch(
+                work_store, agent, config, exec_sessions, projects_invalidator
+            )
             projects_projection = ProjectsReadProjection(
                 work_store,
+                dispatcher=dispatch_runtime.dispatcher,
                 source_reader=session_manager,
                 run_state_reader=agent.run_control,
                 approvals_reader=agent,
@@ -655,6 +663,7 @@ def _run_gateway(
             )
             projects_mutations = ProjectsMutationService(
                 work_store,
+                dispatcher=dispatch_runtime.dispatcher,
                 shared_artifacts=shared_artifacts,
                 memory_guard=memory_guard,
                 source_reader=session_manager,
@@ -909,6 +918,8 @@ def _run_gateway(
                 http_handler = getattr(ws_gateway, "http", None)
                 try:
                     await work_store.initialize()
+                    if dispatch_runtime is not None:
+                        await dispatch_runtime.start()
                     if http_handler is not None:
                         http_handler.projects_mutations = projects_mutations
                     def _home_key() -> str | None:
@@ -1134,6 +1145,8 @@ def _run_gateway(
             primary_error = exc
             raise
         finally:
+            if dispatch_runtime is not None:
+                await dispatch_runtime.close()
             if token_warmup_task is not None and not token_warmup_task.done():
                 token_warmup_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):
