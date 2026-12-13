@@ -166,6 +166,8 @@ function isMobileChatApiPath(path: string): boolean {
     path === "/api/commands"
     || path === "/api/webui/sidebar-state"
     || path === "/api/generated-assets"
+    || path === "/api/projects/overview"
+    || /^\/api\/projects\/[^/]+$/.test(path)
     || /^\/api\/sessions\/[^/]+\/(file-preview|generated-assets|artifacts|automations)$/.test(path)
     || /^\/api\/sessions\/[^/]+\/processes(?:\/[^/]+\/output)?$/.test(path)
   );

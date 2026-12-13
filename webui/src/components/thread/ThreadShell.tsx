@@ -896,6 +896,9 @@ interface ThreadShellProps {
   settingsSnapshot?: SettingsPayload | null;
   onOpenModelSettings?: () => void;
   skills?: SkillSummary[];
+  homeMode?: boolean;
+  liveWorkStrip?: ReactNode;
+  emptyDraftKey?: string | null;
 }
 
 function toModelBadgeLabel(modelName: string | null): string | null {
@@ -1208,6 +1211,9 @@ export function ThreadShell({
   settingsSnapshot = null,
   onOpenModelSettings,
   skills = [],
+  homeMode = false,
+  liveWorkStrip = null,
+  emptyDraftKey = null,
 }: ThreadShellProps) {
   const { t } = useTranslation();
   const chatId = session?.chatId ?? null;
@@ -3401,19 +3407,21 @@ export function ThreadShell({
       setBooting(true);
       const snapshot = loadComposerDraft({
         namespace: draftNamespace,
-        key: NEW_CHAT_DRAFT_KEY,
+        key: emptyDraftKey ?? NEW_CHAT_DRAFT_KEY,
         persist: false,
       });
       pendingFirstRef.current = { content, images, options };
       setPendingFirstTargetChatId(null);
       setFullSetupError(null);
-      const startFull = draftAccessMode === "full"
+      const startFull = !homeMode
+        && draftAccessMode === "full"
         && !temporaryChatEnabled
         && !temporary
         && (!isMobileRuntimeActive() || mobileOwnerCapability());
-      const createOptions = activeHarness === "claude_sdk" || reasoningEffort || startFull
+      const effectiveHarness = homeMode ? "native" : activeHarness;
+      const createOptions = effectiveHarness === "claude_sdk" || reasoningEffort || startFull
         ? {
-            ...(activeHarness === "claude_sdk" ? { harness: activeHarness } : {}),
+            ...(effectiveHarness === "claude_sdk" ? { harness: effectiveHarness } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
             ...(startFull ? { fullAccess: true } : {}),
           }
@@ -3471,7 +3479,7 @@ export function ThreadShell({
       setPendingFirstTargetChatId(newId);
       return true;
     },
-    [activeHarness, activeModelPreset, booting, client, draftAccessMode, draftNamespace, localModelPreset, onCreateChat, reasoningEffort, t, temporary, temporaryChatEnabled, workspaceScope],
+    [activeHarness, activeModelPreset, booting, client, draftAccessMode, draftNamespace, emptyDraftKey, homeMode, localModelPreset, onCreateChat, reasoningEffort, t, temporary, temporaryChatEnabled, workspaceScope],
   );
 
   const awaitNextTurnSettings = useCallback(async (): Promise<void> => {
@@ -4058,7 +4066,7 @@ export function ThreadShell({
         </>
       )}
       <ThreadComposer
-        aboveInput={!session && !historyKey && !openingConversation
+        aboveInput={!session && !historyKey && !openingConversation && !homeMode
           && (!isMobileRuntimeActive() || mobileOwnerCapability()) ? (
           <HarnessControl
             value={activeHarness}
@@ -4068,6 +4076,7 @@ export function ThreadShell({
             onChange={setDraftHarness}
           />
         ) : null}
+        homeMode={homeMode}
         onSend={session || historyKey ? handleThreadSend : handleWelcomeSend}
         onJoinQueuedAttempt={session || historyKey ? joinQueuedAttempt : undefined}
         onConsumeQueuedAttempt={session || historyKey ? consumeQueuedAttempt : undefined}
@@ -4097,9 +4106,9 @@ export function ThreadShell({
             : false
         }
         stopPending={session || historyKey ? stopPending : false}
-        draftAccessMode={draftAccessMode}
+        draftAccessMode={homeMode ? "restricted" : draftAccessMode}
         onDraftAccessModeChange={
-          session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
+          homeMode || session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
             ? undefined
             : (mode) => {
                 setFullSetupError(null);
@@ -4194,7 +4203,7 @@ export function ThreadShell({
         onInitialDraftConsumed={
           session || historyKey
             ? () => {
-                clearComposerDraftsForSession(draftNamespace, NEW_CHAT_DRAFT_KEY);
+                clearComposerDraftsForSession(draftNamespace, emptyDraftKey ?? NEW_CHAT_DRAFT_KEY);
                 setPendingFullDraft((current) => (
                   current?.chatId === chatId ? null : current
                 ));
@@ -4202,7 +4211,7 @@ export function ThreadShell({
             : undefined
         }
         pendingQueueKey={(session || historyKey) && !temporary ? chatId : null}
-        draftKey={session || historyKey ? (historyKey ?? chatId) : null}
+        draftKey={session || historyKey ? (historyKey ?? chatId) : emptyDraftKey}
         draftNamespace={draftNamespace}
         draftRevoked={Boolean((session || historyKey) && historyAccessDenied)}
         draftIncarnation={session || historyKey ? sessionIncarnation : null}
@@ -4698,6 +4707,7 @@ export function ThreadShell({
             onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
           />
         ) : null}
+        {liveWorkStrip}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}

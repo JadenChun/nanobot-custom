@@ -78,7 +78,11 @@
     "automations": "Tự động hóa",
     "skills": {
       "title": "Kỹ năng"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "Dự án",
+    "chatsHeading": "Trò chuyện",
+    "newManualChat": "Cuộc trò chuyện mới"
   },
   "settings": {
     "backToChat": "Quay lại chat",
@@ -99,7 +103,7 @@
       "channels": "Kênh",
       "runtime": "Hệ thống",
       "advanced": "Bảo mật",
-      "folders": "Thư mục",
+      "folders": "Thư mục & Không gian làm việc",
       "cliApps": "Ứng dụng CLI",
       "mcp": "MCP",
       "apps": "Ứng dụng",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "Mặc định chỉ đọc",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "Thư mục",
+      "title": "Thư mục & Không gian làm việc",
       "description": "Quy tắc Sandbox đã lưu kiểm soát việc ghi. Bản đồ hỗ trợ điều hướng. Quyền truy cập đầy đủ dùng quyền thông thường của tài khoản hệ điều hành.",
       "refresh": "Làm mới thư mục",
       "add": "Thêm thư mục",

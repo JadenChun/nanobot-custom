@@ -318,6 +318,7 @@ interface ThreadComposerProps {
   /** Access mode the new chat will start in; only offered before the chat exists. */
   draftAccessMode?: WorkspaceAccessMode;
   onDraftAccessModeChange?: (mode: WorkspaceAccessMode) => void;
+  homeMode?: boolean;
   initialDraft?: string | null;
   onInitialDraftConsumed?: () => void;
   pendingQueueKey?: string | null;
@@ -1182,6 +1183,7 @@ export function ThreadComposer({
   onRetryWorkspaceRestricted,
   draftAccessMode,
   onDraftAccessModeChange,
+  homeMode = false,
   initialDraft = null,
   onInitialDraftConsumed,
   pendingQueueKey = null,
@@ -2980,7 +2982,19 @@ export function ThreadComposer({
   const showAboveInput = Boolean(aboveInput) && !voiceRecorder.isRecording && !composerChromeHidden;
   const showContextRow = showContextControls || showAboveInput;
 
-  const accessControl = workspaceScope && !workspaceControlsHidden ? (
+  const accessControl = homeMode && !workspaceControlsHidden ? (
+    <span
+      data-testid="home-sandbox-indicator"
+      className={cn(
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-control px-1.5 font-medium text-muted-foreground",
+        isHero ? "h-8 text-[12px]" : "h-9 text-[12.5px]",
+      )}
+      title={t("thread.composer.workspace.default", { defaultValue: "Sandbox" })}
+    >
+      <Shield className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span>{t("thread.composer.workspace.default", { defaultValue: "Sandbox" })}</span>
+    </span>
+  ) : workspaceScope && !workspaceControlsHidden ? (
     <WorkspacePermissionV2Control
       enabled={workspaces?.controls.permission_v2 === true}
       permissions={workspacePermissions}
@@ -3017,7 +3031,7 @@ export function ThreadComposer({
       needsSetup={modelNeedsSetup}
       attentionRequest={modelSetupAttentionRequest}
       fallbackModelName={fallbackModelName}
-      isHero={mobileComposer ? false : isHero}
+      isHero={homeMode ? true : (mobileComposer ? false : isHero)}
       onClick={modelNeedsSetup ? onModelBadgeClick : undefined}
     />
   ) : null;

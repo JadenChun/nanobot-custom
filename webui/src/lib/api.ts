@@ -73,6 +73,10 @@ import type {
   WorkspaceScopePayload,
   UIFileDiff,
 } from "./types";
+import type {
+  ProjectDetailResponse,
+  ProjectsOverviewResponse,
+} from "./projects-types";
 import { fetchWithTimeout } from "./http";
 
 const API_READ_TIMEOUT_MS = 20_000;
@@ -2368,4 +2372,58 @@ export async function approveFolderProposal(transport: WebUIMutationTransport, p
     throw new ApiError(502, "Invalid folder approval response");
   }
   return { workspace_access_request: request, workspace_scope: scope };
+}
+
+export interface FetchProjectsOverviewOptions {
+  limit?: number;
+  cursor?: string | null;
+  includeArchived?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function fetchProjectsOverview(
+  token: string,
+  options: FetchProjectsOverviewOptions = {},
+): Promise<ProjectsOverviewResponse> {
+  const params = new URLSearchParams();
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(Math.max(1, Math.min(100, Math.floor(options.limit)))));
+  }
+  if (typeof options.cursor === "string" && options.cursor.trim()) {
+    params.set("cursor", options.cursor.trim());
+  }
+  if (options.includeArchived !== undefined) {
+    params.set("include_archived", options.includeArchived ? "true" : "false");
+  }
+  const query = params.toString();
+  return request<ProjectsOverviewResponse>(
+    query ? `/api/projects/overview?${query}` : "/api/projects/overview",
+    token,
+    options.signal ? { signal: options.signal } : undefined,
+    API_READ_TIMEOUT_MS,
+  );
+}
+
+export interface FetchProjectDetailOptions {
+  includeHistory?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function fetchProjectDetail(
+  token: string,
+  projectId: string,
+  options: FetchProjectDetailOptions = {},
+): Promise<ProjectDetailResponse> {
+  const params = new URLSearchParams();
+  if (options.includeHistory !== undefined) {
+    params.set("include_history", options.includeHistory ? "true" : "false");
+  }
+  const query = params.toString();
+  const basePath = `/api/projects/${encodeURIComponent(projectId)}`;
+  return request<ProjectDetailResponse>(
+    query ? `${basePath}?${query}` : basePath,
+    token,
+    options.signal ? { signal: options.signal } : undefined,
+    API_READ_TIMEOUT_MS,
+  );
 }

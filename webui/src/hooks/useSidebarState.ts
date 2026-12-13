@@ -13,6 +13,7 @@ const DEFAULT_SIDEBAR_STATE: SidebarStatePayload = {
   project_name_overrides: {},
   tags_by_key: {},
   collapsed_groups: {},
+  home_session_key: null,
   view: {
     density: "comfortable",
     show_previews: false,
@@ -93,6 +94,10 @@ function normalizeSidebarState(raw: unknown): SidebarStatePayload {
     project_name_overrides: stringMap(value.project_name_overrides),
     tags_by_key: tagsMap(value.tags_by_key),
     collapsed_groups: boolMap(value.collapsed_groups),
+    home_session_key:
+      typeof value.home_session_key === "string" && value.home_session_key.trim()
+        ? value.home_session_key.trim()
+        : null,
     view: {
       density,
       show_previews: Boolean(view.show_previews),
@@ -124,6 +129,10 @@ function pruneMissingSessions(
     session_order: filterKeys(state.session_order),
     title_overrides: filterMap(state.title_overrides),
     tags_by_key: filterMap(state.tags_by_key),
+    home_session_key:
+      state.home_session_key && valid.has(state.home_session_key)
+        ? state.home_session_key
+        : null,
   };
 }
 

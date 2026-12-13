@@ -78,7 +78,11 @@
     "automations": "自动任务",
     "skills": {
       "title": "技能"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "项目",
+    "chatsHeading": "对话",
+    "newManualChat": "新对话"
   },
   "settings": {
     "backToChat": "返回聊天",
@@ -101,7 +105,7 @@
       "mcp": "MCP",
       "runtime": "系统",
       "advanced": "安全",
-      "folders": "文件夹",
+      "folders": "文件夹与工作区",
       "apps": "应用",
       "automations": "自动任务",
       "skills": "技能"
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "默认只读",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "文件夹",
+      "title": "文件夹与工作区",
       "description": "保存的沙箱规则控制写入。目录索引用于快速导航。完整访问使用操作系统帐户的正常权限。",
       "refresh": "刷新文件夹",
       "add": "添加文件夹",

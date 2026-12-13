@@ -78,7 +78,11 @@
     "automations": "Automações",
     "skills": {
       "title": "Habilidades"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "Projetos",
+    "chatsHeading": "Conversas",
+    "newManualChat": "Nova conversa"
   },
   "settings": {
     "backToChat": "Voltar para a conversa",
@@ -101,7 +105,7 @@
       "mcp": "MCP",
       "runtime": "Sistema",
       "advanced": "Segurança",
-      "folders": "Pastas",
+      "folders": "Pastas e espaços de trabalho",
       "apps": "Aplicativos",
       "automations": "Automações",
       "skills": "Habilidades"
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "Somente leitura por padrão",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "Pastas",
+      "title": "Pastas e espaços de trabalho",
       "description": "As regras Sandbox salvas controlam a gravação. O mapa facilita a navegação. O acesso completo usa as permissões normais da sua conta do sistema.",
       "refresh": "Atualizar pastas",
       "add": "Adicionar pasta",
