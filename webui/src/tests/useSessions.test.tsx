@@ -890,6 +890,76 @@ describe("useSessions", () => {
     expect(result.current.stopTargetSnapshotAvailable).toBe(true);
   });
 
+  it("preserves working_direction and explicit null from history and rejects malformed direction without breaking controls", async () => {
+    vi.mocked(api.fetchWebuiThread).mockResolvedValue({
+      schemaVersion: 3,
+      sessionKey: "websocket:dir-history",
+      active_turn_id: "turn-dir",
+      has_pending_tool_calls: false,
+      run_state: {
+        state: "running",
+        turn_id: "turn-dir",
+        run_id: "run-dir",
+        source_incarnation: "inc-dir",
+        started_at: 1_700_000_000,
+        can_stop: true,
+        can_steer: false,
+        working_direction: "Reviewing proposal v1.2.3",
+        direction_sequence: 4,
+      },
+      messages: [],
+    });
+
+    const { result } = renderHook(() => useSessionHistory("websocket:dir-history"), {
+      wrapper: wrap(fakeClient()),
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.runState?.working_direction).toBe("Reviewing proposal v1.2.3");
+    expect(result.current.runState?.direction_sequence).toBe(4);
+
+    // Stale controls refresh must not regress direction_sequence.
+    vi.mocked(api.fetchWebuiThreadControls).mockResolvedValue({
+      sessionKey: "websocket:dir-history",
+      run_state: {
+        state: "running",
+        turn_id: "turn-dir",
+        run_id: "run-dir",
+        source_incarnation: "inc-dir",
+        started_at: 1_700_000_000,
+        can_stop: true,
+        can_steer: false,
+        working_direction: "Older direction",
+        direction_sequence: 2,
+      },
+    } as Awaited<ReturnType<typeof api.fetchWebuiThreadControls>>);
+    await act(async () => {
+      await result.current.refreshLiveControls();
+    });
+    expect(result.current.runState?.working_direction).toBe("Reviewing proposal v1.2.3");
+    expect(result.current.runState?.direction_sequence).toBe(4);
+
+    // Newer explicit null clears working_direction; malformed direction leaves controls intact.
+    vi.mocked(api.fetchWebuiThreadControls).mockResolvedValue({
+      sessionKey: "websocket:dir-history",
+      run_state: {
+        state: "running",
+        turn_id: "turn-dir",
+        run_id: "run-dir",
+        source_incarnation: "inc-dir",
+        started_at: 1_700_000_000,
+        can_stop: true,
+        can_steer: true,
+        working_direction: null,
+        direction_sequence: 5,
+      },
+    } as Awaited<ReturnType<typeof api.fetchWebuiThreadControls>>);
+    await act(async () => {
+      await result.current.refreshLiveControls();
+    });
+    expect(result.current.runState?.working_direction).toBeNull();
+    expect(result.current.runState?.can_steer).toBe(true);
+  });
+
   it("does not reload history when only the auth token rotates", async () => {
     const tokenSource = { current: "tok-old" };
     vi.mocked(api.fetchWebuiThread).mockResolvedValue({

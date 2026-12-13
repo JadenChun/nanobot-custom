@@ -135,7 +135,7 @@ import type {
   WorkspacesPayload,
 } from "@/lib/types";
 import { projectWebuiThreadMessages } from "@/lib/thread-display-compat";
-import { LivePlanContext } from "@/components/thread/live-plan-context";
+import { LivePlanContext, LiveRunStateContext } from "@/components/thread/live-plan-context";
 import { useClient } from "@/providers/ClientProvider";
 
 type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" | "turnId">;
@@ -4703,6 +4703,7 @@ export function ThreadShell({
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}
           >
             <LivePlanContext.Provider value={viewingHistoricalWindow ? null : livePlan}>
+              <LiveRunStateContext.Provider value={viewingHistoricalWindow ? null : runState}>
               <ThreadViewport
                 ref={viewportRef}
                 messages={viewportMessages}
@@ -4760,6 +4761,7 @@ export function ThreadShell({
                 delegatedStatusAvailable={delegatedStatusAvailable}
                 onQuoteSelection={session ? handleQuoteSelection : undefined}
               />
+              </LiveRunStateContext.Provider>
             </LivePlanContext.Provider>
           </FilePreviewAvailabilityProvider>
           {composerActive ? (

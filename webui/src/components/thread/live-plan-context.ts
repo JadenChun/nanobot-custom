@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-import type { GoalPlanStep } from "@/lib/types";
+import type { GoalPlanStep, RunState } from "@/lib/types";
 
 /**
  * The agent's current plan for this chat, from the latest `goal_state` snapshot.
@@ -12,4 +12,15 @@ export const LivePlanContext = createContext<readonly GoalPlanStep[] | null>(nul
 
 export function useLivePlan(): readonly GoalPlanStep[] | null {
   return useContext(LivePlanContext);
+}
+
+/**
+ * Live server-authoritative run state for the current main chat.
+ *
+ * Provided around the main thread only so child transcripts never inherit it.
+ */
+export const LiveRunStateContext = createContext<RunState | null | undefined>(undefined);
+
+export function useLiveRunState(): RunState | null | undefined {
+  return useContext(LiveRunStateContext);
 }

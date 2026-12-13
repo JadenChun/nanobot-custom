@@ -133,6 +133,8 @@ export interface RunState {
   started_at: number | null;
   can_stop: boolean;
   can_steer: boolean;
+  working_direction?: string | null;
+  direction_sequence?: number;
 }
 
 export interface DelegatedChildPayload {

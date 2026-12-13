@@ -114,6 +114,21 @@ class GoalStateChanged(AgentEvent):
 
 
 @dataclass(frozen=True)
+class PlanStateChanged(AgentEvent):
+    """A session's committed plan checklist changed or was cleared."""
+
+    context: RuntimeEventContext
+    items: tuple[dict[str, str], ...] = ()
+    cleared: bool = False
+    goal_id: str | None = None
+    store_identity: str | None = None
+    incarnation: str | None = None
+    generation: int | None = None
+    turn_id: str | None = None
+    run_id: str | None = None
+
+
+@dataclass(frozen=True)
 class ProcessStateChanged(AgentEvent):
     """A managed process or its continuation changed state."""
 

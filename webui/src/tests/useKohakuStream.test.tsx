@@ -5124,6 +5124,77 @@ describe("useKohakuStream", () => {
     expect(result.current.runState).toEqual(activeRun);
   });
 
+  it("updates working_direction monotonically, clears on explicit null, and ignores stale sequence", () => {
+    const fake = fakeClient();
+    const chatId = "chat-direction-seq";
+    const baseRun: RunState = {
+      state: "running",
+      turn_id: "turn-dir",
+      run_id: "run-dir",
+      source_incarnation: "inc-dir",
+      started_at: 1_700_000_500,
+      can_stop: true,
+      can_steer: false,
+    };
+
+    const { result } = renderHook(
+      () => useKohakuStream(chatId, EMPTY_MESSAGES, false, undefined, chatId),
+      { wrapper: wrap(fake.client) },
+    );
+
+    act(() => fake.emit(chatId, {
+      event: "run_state",
+      chat_id: chatId,
+      run_state: {
+        ...baseRun,
+        working_direction: "Checking the RM 22,000.00 ceiling",
+        direction_sequence: 2,
+      },
+    }));
+    expect(result.current.runState?.working_direction).toBe("Checking the RM 22,000.00 ceiling");
+    expect(result.current.runState?.can_steer).toBe(false);
+
+    // Older sequence for the same run must be discarded.
+    act(() => fake.emit(chatId, {
+      event: "run_state",
+      chat_id: chatId,
+      run_state: {
+        ...baseRun,
+        working_direction: "Stale earlier direction",
+        direction_sequence: 1,
+      },
+    }));
+    expect(result.current.runState?.working_direction).toBe("Checking the RM 22,000.00 ceiling");
+    expect(result.current.runState?.direction_sequence).toBe(2);
+
+    // Explicit null with a newer sequence clears the direction.
+    act(() => fake.emit(chatId, {
+      event: "run_state",
+      chat_id: chatId,
+      run_state: {
+        ...baseRun,
+        working_direction: null,
+        direction_sequence: 3,
+      },
+    }));
+    expect(result.current.runState?.working_direction).toBeNull();
+    expect(result.current.runState?.direction_sequence).toBe(3);
+
+    // Reconnect attached frame with an older sequence keeps newer direction state.
+    act(() => fake.emit(chatId, {
+      event: "attached",
+      chat_id: chatId,
+      run_state: {
+        ...baseRun,
+        working_direction: "Stale reconnect direction",
+        direction_sequence: 1,
+      },
+      stop_target: null,
+    }));
+    expect(result.current.runState?.working_direction).toBeNull();
+    expect(result.current.runState?.direction_sequence).toBe(3);
+  });
+
 });
 
 describe("live/replay projection before canonical-event revision migration", () => {
