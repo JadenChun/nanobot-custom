@@ -3466,6 +3466,11 @@ class SessionManager:
         with self._jsonl_store.locked_session_files() as sessions_dir:
             yield sessions_dir
 
+    @property
+    def routed_backend(self) -> JsonlSessionStore:
+        """Shared destination ledger. Per-key admission still requires a canonical source."""
+        return self._jsonl_store
+
     def source_backend(self, key: str) -> JsonlSessionStore | None:
         """Select strict execution only for explicitly converted default-store sessions."""
         if self._store is not self._jsonl_store:

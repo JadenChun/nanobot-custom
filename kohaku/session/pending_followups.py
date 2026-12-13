@@ -18,6 +18,7 @@ from kohaku.session.persistence_metadata import SOURCE_PENDING_FOLLOWUPS_METADAT
 if TYPE_CHECKING:
     from kohaku.session.source_store import SourceState
 
+ROUTED_STEER_SENDER = "routed:owner"
 BACKGROUND_RESULT_INBOUND_METADATA_KEY = "background_child_result"
 MAX_BACKGROUND_RESULT_CHARS = 16000
 
@@ -707,7 +708,8 @@ def decode_pending_followups(
     """Restore WebUI rows for recovery without replaying child tool intents."""
     messages: list[InboundMessage] = []
     for record in parse_pending_followup_records(value):
-        if record.child_followup is not None:
+        # Exact-run guidance has its own durable receipt. A later run cannot consume it.
+        if record.child_followup is not None or record.sender_id == ROUTED_STEER_SENDER:
             continue
         if record.background_result is not None:
             intent = record.background_result

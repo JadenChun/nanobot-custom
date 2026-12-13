@@ -18,6 +18,7 @@ from kohaku.projects.checkout_overlap import Writer, WriterInventory, assess_che
 from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
 from kohaku.projects.models import SourceOrigin, utc_now
 from kohaku.projects.projection import ModelLocality
+from kohaku.projects.protocols import SavedSourceReader
 from kohaku.projects.receipts import (
     canonical_payload_digest,
     get_receipt_by_operation_id_in_tx,
@@ -25,6 +26,11 @@ from kohaku.projects.receipts import (
 )
 from kohaku.projects.store import WorkStore, WorkStoreError
 from kohaku.session.input_attempt import InputAttemptSource
+from kohaku.session.routed_queue import (
+    CapacityExceededError,
+    DestinationRoutedQueue,
+    PreReleaseDecision,
+)
 
 RoutedInputMode = Literal["start", "steer", "next_turn"]
 RoutedInputStatus = Literal[
@@ -38,14 +44,6 @@ class DispatchCapabilities:
     start: bool = False
     steer: bool = False
     next_turn: bool = False
-
-
-@dataclass(frozen=True)
-class PreReleaseDecision:
-    allowed: bool
-    status: Literal["authorized", "held", "rejected", "unconfirmed"]
-    reason: str | None = None
-    review_flagged: bool = False
 
 
 class RoutedInputRecord(Protocol):
@@ -221,7 +219,9 @@ def _payload(row: sqlite3.Row, replayed: bool = False) -> DispatchStatusPayload:
         hold_reason=row["hold_reason"],
         review_flagged=bool(row["review_flagged"]),
         destination_label=metadata["destination_label"],
-        model_label=f"{binding['preset']} ({binding['locality'].title()})" if binding else None,
+        model_label=f"{binding['preset']} ({binding['locality'].title()})"
+        if binding
+        else "Session model",
         overlap_warning=metadata["overlap_warning"],
         receipt=json.loads(row["destination_receipt_json"] or "null"),
     )
@@ -347,10 +347,12 @@ class ProjectsDispatcher:
     def __init__(
         self,
         store: WorkStore,
-        queue: DestinationQueueProtocol,
+        queue: DestinationQueueProtocol | DestinationRoutedQueue,
         *,
         capabilities: DispatchCapabilities = DispatchCapabilities(),
-        writers: Callable[[], WriterInventory],
+        writers: Callable[[], WriterInventory | Awaitable[WriterInventory]],
+        source_reader: SavedSourceReader | None = None,
+        on_queued: Callable[[str], None] | None = None,
         config: Config | None = None,
         gate_timeout: float = 10.0,
         active_model: Callable[[str, str], ResolvedModelChoice | None] | None = None,
@@ -359,6 +361,8 @@ class ProjectsDispatcher:
         self.queue = queue
         self.capabilities = capabilities
         self.writers = writers
+        self.source_reader = source_reader
+        self.on_queued = on_queued
         self.config = config
         self.gate_timeout = gate_timeout
         self.active_model = active_model
@@ -370,6 +374,8 @@ class ProjectsDispatcher:
             raise DispatchError("steer_unavailable")
         if req.mode == "next_turn" and not req.predecessor_turn_id:
             raise DispatchError("origin_mismatch")
+        if not req.instruction.strip():
+            raise ValueError("An instruction is required")
         binding = req.model_binding
         if binding is None and req.requested_locality is None:
             return
@@ -394,19 +400,27 @@ class ProjectsDispatcher:
     def _check_steer_binding(self, req: DispatchRequest) -> None:
         if req.mode == "steer" and req.model_binding:
             assert req.target_run_id
-            if (
-                not self.active_model
-                or self.active_model(req.expected_origin.session_key, req.target_run_id)
-                != req.model_binding
-            ):
+            if not self.active_model or _wire_binding(
+                self.active_model(req.expected_origin.session_key, req.target_run_id)
+            ) != _wire_binding(req.model_binding):
                 raise DispatchError("model_binding_changed", "Held · active model changed")
 
-    def _overlap(self, req: DispatchRequest, siblings: set[str]) -> str | None:
-        inventory = self.writers()
+    async def _overlap(self, req: DispatchRequest, siblings: set[str]) -> str | None:
+        if self.source_reader:
+            meta = self.source_reader.read_saved_source_metadata(req.expected_origin.session_key)
+            if (
+                not meta
+                or not req.expected_origin.same_origin(meta.state)
+                or meta.recovery_required
+            ):
+                raise DispatchError("origin_mismatch")
+        snapshot = self.writers()
+        inventory = snapshot if isinstance(snapshot, WriterInventory) else await snapshot
         writers = [
             Writer(key, inventory.assignments.get(key), "assignment") for key in sorted(siblings)
         ]
-        assessment = assess_checkout_overlap(
+        assessment = await asyncio.to_thread(
+            assess_checkout_overlap,
             inventory.assignments.get(req.assignment_id),
             [*writers, *inventory.others],
             allow_manual_overlap_override=req.allow_manual_overlap_override,
@@ -451,7 +465,7 @@ class ProjectsDispatcher:
             return _siblings(c, req.assignment_id)
 
         siblings = await self.store.run_read(inspect)
-        warning = await asyncio.to_thread(self._overlap, req, siblings)
+        warning = await self._overlap(req, siblings)
 
         def reserve(c: sqlite3.Connection) -> DispatchStatusPayload | None:
             prior = replay(c)
@@ -568,9 +582,7 @@ class ProjectsDispatcher:
             await self._merge(action, None)
             raise
         except Exception as exc:
-            # WP-11 is optional until the queue lands. Only a definitive
-            # capacity refusal proves no reservation was admitted.
-            if type(exc).__name__ == "CapacityExceededError":
+            if isinstance(exc, CapacityExceededError):
                 await self.store.run_write(
                     lambda c: _set(c, action, "rejected", "capacity_exceeded")
                 )
@@ -578,6 +590,8 @@ class ProjectsDispatcher:
             await self._merge(action, None)
             raise
         result = await self._merge(action, record)
+        if result["status"] == "queued" and self.on_queued:
+            self.on_queued(origin.session_key)
         if result["status"] == "rejected":
             code = {
                 "busy": "worker_busy",
@@ -667,7 +681,7 @@ class ProjectsDispatcher:
         blocked = None
         try:
             self._check_steer_binding(req)
-            await asyncio.to_thread(self._overlap, req, siblings)
+            await self._overlap(req, siblings)
         except DispatchError as exc:
             blocked = str(exc)
 
@@ -745,6 +759,21 @@ class ProjectsDispatcher:
             return _view(c, action)
 
         return await self.store.run_write(merge)
+
+    async def hold_abandoned_reservations(self) -> None:
+        """Startup only. No claim was committed, so no submission was possible."""
+
+        def hold(c: sqlite3.Connection) -> None:
+            c.execute(
+                """UPDATE dispatch_attempts SET status='held', hold_reason=?,
+                updated_at=? WHERE status='pending_claim'""",
+                ("Held · interrupted before claim", utc_now().isoformat()),
+            )
+
+        await self.store.run_write(hold)
+
+    async def record_destination(self, record: RoutedInputRecord) -> None:
+        await self._merge(record.action_id, record)
 
     @_translate_store_errors
     async def reconcile_all_pending(self) -> list[DispatchStatusPayload]:

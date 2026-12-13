@@ -51,6 +51,7 @@ from kohaku.cron.service import (
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.projects.dispatcher import DispatchError
 from kohaku.projects.model_routing import (
     ModelRoutingError,
     superagent_model_routing_payload,
@@ -406,6 +407,8 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
+    "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
 }
 
@@ -419,6 +422,8 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
+    "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
 }
 _PROJECTS_MUTATION_PATHS = frozenset(_PROJECTS_MUTATION_ACTION_PATHS.values())
@@ -3687,6 +3692,8 @@ class GatewayHTTPHandler:
 
     @staticmethod
     def _map_projects_mutation_error(exc: Exception) -> tuple[int, dict[str, Any]]:
+        if isinstance(exc, DispatchError):
+            return exc.status_code, {"error": exc.code, "detail": str(exc), "details": {}}
         if isinstance(exc, ProjectsMutationError):
             return exc.status_code, {
                 "error": exc.error_code,
@@ -3857,7 +3864,24 @@ class GatewayHTTPHandler:
         service = self.projects_mutations
         try:
             operation_id = self._req_str(payload, "operation_id")
-            if action == "projects.project.create":
+            if action in {"projects.dispatch.confirm", "projects.dispatch.withdraw"}:
+                dispatcher = service.dispatcher
+                if dispatcher is None:
+                    raise DispatchError("projects_unavailable")
+                # Both clients represent the same owner, including for capacity and withdrawal.
+                if action == "projects.dispatch.confirm":
+                    if "actor_id" in payload:
+                        raise ValueError("actor_id is server assigned")
+                    result = await dispatcher.confirm_dispatch(
+                        **{**payload, "operation_id": operation_id}
+                    )
+                else:
+                    result = await dispatcher.withdraw_dispatch(
+                        operation_id=operation_id,
+                        project_id=self._req_str(payload, "project_id"),
+                        action_id=self._req_str(payload, "action_id"),
+                    )
+            elif action == "projects.project.create":
                 raw_refs = payload.get("workspace_refs")
                 workspace_refs: list[str] = []
                 if raw_refs is not None:
@@ -4228,7 +4252,9 @@ class GatewayHTTPHandler:
                 owner_authorized=True,
             )
             return {"status_code": status_code, **body}
-        envelope_id = str(getattr(envelope, "request_id", "") or "").strip()
+        envelope_id = str(
+            getattr(envelope, "request_id", None) or getattr(envelope, "id", "")
+        ).strip()
         if envelope_id:
             body_op_id = payload.get("operation_id")
             if body_op_id is not None:

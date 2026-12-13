@@ -255,6 +255,7 @@ from kohaku.session.model_selection import (
     reasoning_effort_from_metadata,
 )
 from kohaku.session.pending_followups import (
+    ROUTED_STEER_SENDER,
     PendingFollowupRecord,
     PendingFollowupStopError,
     copy_pending_followup_proof,
@@ -362,6 +363,7 @@ class TurnContext:
     delivery: TurnDelivery
     one_action_model_binding: OneActionModelBinding | None = field(default=None, kw_only=True)
     routed_turn: bool = field(default=False, kw_only=True)
+    routed_committed: Callable[[], None] | None = field(default=None, kw_only=True)
     original_user_text: str | None = None
     session: Session | None = None
 
@@ -1044,6 +1046,8 @@ class AgentLoop:
         self._pending_queues: dict[str, asyncio.Queue[InboundMessage]] = {}
         self._source_activity_admissions: dict[str, _SourceActivityAdmission] = {}
         self._pending_republish: dict[str, list[InboundMessage]] = {}
+        self.on_turn_settled: Callable[[str, str | None, bool], None] | None = None
+        self.on_followups_consumed: Callable[[str, tuple[str, ...]], None] | None = None
         self._stopped_pending_followup_ids: dict[str, set[str]] = {}
         self._bus_cleanup_tasks: dict[str, set[asyncio.Future[Any]]] = {}
         self._preserve_inflight_turns_on_shutdown = False
@@ -5853,7 +5857,7 @@ class AgentLoop:
                 run_for_task is not None and run_for_task.cancel_requested
             )
             for index, item in enumerate(items):
-                if pending_child_followup(item) is not None:
+                if pending_child_followup(item) is not None or item.sender_id == ROUTED_STEER_SENDER:
                     continue
                 if pending_followup_id(item) in self._stopped_pending_followup_ids.get(key, set()):
                     continue
@@ -7106,6 +7110,8 @@ class AgentLoop:
     async def execute_turn(self, request: TurnRequest, *, _tools: ToolRegistry | None = None,
                            one_action_model_binding: OneActionModelBinding | None = None,
                            routed_turn: bool = False,
+                           routed_committed: Callable[[], None] | None = None,
+                           routed_event_count: int | None = None,
                            _options: _TurnExecutionOptions | None = None) -> TurnResult:
         """Admit one serialized canonical turn into the upstream stage pipeline."""
         if not isinstance(cast(object, request), TurnRequest):
@@ -7247,6 +7253,8 @@ class AgentLoop:
             )
 
             def acknowledge_followup_request(identifiers: tuple[str, ...]) -> None:
+                if self.on_followups_consumed is not None and identifiers:
+                    self.on_followups_consumed(key, identifiers)
                 activity_admission = self._source_activity_admissions.get(key)
                 if activity_admission is not None:
                     activity_admission.acknowledge_followup_request(identifiers)
@@ -7448,6 +7456,13 @@ class AgentLoop:
                     delegated_full_root_key=options.delegated_full_root_key,
                     expected_source_state=expected_source_state,
                 ) as source_admission:
+                    if routed_turn:
+                        owner = context.execution_owner
+                        if owner is None or (
+                            routed_event_count is not None
+                            and len(owner.read_snapshot().events) != routed_event_count
+                        ):
+                            raise ValueError("Routed turn lost its session position")
                     if source_admission is not None:
                         # Historical admission is not a live run or completion claim.
                         if options.inbound is not None:
@@ -7467,6 +7482,7 @@ class AgentLoop:
                     )
                     is_maintenance_command = (
                         request.source not in (TurnSource.CRON, TurnSource.HEARTBEAT)
+                        and not routed_turn
                         and raw_command in {"/compact", "/model", "/new"}
                     )
                     turn_id_raw = request.metadata.get(WEBUI_TURN_METADATA_KEY)
@@ -7682,6 +7698,7 @@ class AgentLoop:
                                         session=admitted_session,
                                         one_action_model_binding=one_action_model_binding,
                                         routed_turn=routed_turn,
+                                        routed_committed=routed_committed,
                                         delivery=io.delivery, pending_queue=io.pending_queue,
                                         tools=effective_tools, hooks=list(request.hooks),
                                         on_progress=request.callbacks.on_progress, on_stream=request.callbacks.on_stream,
@@ -7915,7 +7932,11 @@ class AgentLoop:
                     mailbox = active_run_handle.steer_mailbox
                     if mailbox is not None and self._pending_queues.get(key) is mailbox:
                         self._pending_queues.pop(key, None)
-                    self.run_control.unregister(key, active_run_handle)
+                    current = self.run_control.unregister(key, active_run_handle)
+                    if self.on_turn_settled is not None:
+                        clean = bool(current and not active_run_handle.cancel_requested
+                                     and result and result.status == RunStatus.COMPLETED)
+                        self.on_turn_settled(key, active_run_handle.turn_id, clean)
                     await self._publish_run_state_for_key(key)
             assert result is not None
             callback = (
@@ -8012,6 +8033,7 @@ class AgentLoop:
         live_events: EventSink | None = None,
         one_action_model_binding: OneActionModelBinding | None = None,
         routed_turn: bool = False,
+        routed_committed: Callable[[], None] | None = None,
     ) -> TurnContext:
         """Process a single inbound message and return the response."""
         kind = TurnKind.USER if msg.is_user_input else TurnKind.SYSTEM
@@ -8039,7 +8061,7 @@ class AgentLoop:
             session_key=key,
             turn_id=f"{key}:{time.time_ns()}",
             one_action_model_binding=one_action_model_binding,
-            routed_turn=routed_turn,
+            routed_turn=routed_turn, routed_committed=routed_committed,
             runtime=runtime,
             kind=kind,
             delivery=delivery,
@@ -8425,6 +8447,8 @@ class AgentLoop:
             self.sessions.save(session)
 
     async def _dispatch_command(self, ctx: TurnContext) -> bool:
+        if ctx.routed_turn:
+            return False
         request = ctx.run_context.request if ctx.run_context is not None else None
         if request is not None and request.source in (TurnSource.CRON, TurnSource.HEARTBEAT):
             return False
@@ -8629,6 +8653,9 @@ class AgentLoop:
                         ctx.source_metadata_base.pop(key, None)
         runtime = ctx.runtime or self.runtime_for_session(session)
         ctx.runtime = runtime
+        handle = self.run_control.active_run(ctx.session_key)
+        if handle is not None and handle.run_id == ctx.run_context.run_id:
+            handle.runtime = runtime
         if ctx.on_runtime_admitted is not None:
             await ctx.on_runtime_admitted(runtime)
         ctx.pending_summary = None
@@ -8639,6 +8666,8 @@ class AgentLoop:
             ctx.msg, session, runtime_context_blocks=ctx.runtime_context_blocks,
             run_id=ctx.run_context.run_id, trace_owner=ctx)
         if ctx.kind is TurnKind.USER and ctx.input_persisted_early:
+            if ctx.routed_committed:
+                ctx.routed_committed()
             admission = ctx.run_context.input_attempt_admission
             await ctx.delivery.input_committed(
                 input_attempt_proof=admission.proof if admission is not None else None,

@@ -1066,9 +1066,18 @@ class SuperAgentModelRoutingConfig(Base):
         return value
 
 
+class DispatchConfig(Base):
+    """Independently opt into owner-confirmed delivery to existing sessions."""
+
+    start: StrictBool = False
+    steer: StrictBool = False
+    next_turn: StrictBool = False
+
+
 class SuperAgentConfig(Base):
     """SuperAgent settings configuration."""
 
+    dispatch: DispatchConfig = Field(default_factory=DispatchConfig)
     model_routing: SuperAgentModelRoutingConfig = Field(
         default_factory=SuperAgentModelRoutingConfig,
         validation_alias=AliasChoices("modelRouting", "model_routing"),

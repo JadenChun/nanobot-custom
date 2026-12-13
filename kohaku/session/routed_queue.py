@@ -67,6 +67,7 @@ class RoutedInputRecord(BaseModel):
     followup_id: str | None = None
     admitted_turn_id: str | None = None
     hold_reason: str | None = None
+    authorized_event_count: int | None = None
     review_flagged: bool = False
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -106,7 +107,11 @@ class DestinationRoutedQueue:
         max_pending_per_session: int = 4,
         active_steer: Callable[[str], tuple[str, str] | None] | None = None,
         deliver_steer: Delivery | None = None,
+        wake_turn: Callable[[RoutedInputRecord], None] | None = None,
+        direct_pending: Callable[[RoutedInputRecord], bool] | None = None,
     ) -> None:
+        self.direct_pending = direct_pending
+        self.wake_turn = wake_turn
         self.backend = backend
         # Managed source inventories reject new top-level names. Keep this private
         # ledger beside the execution locks, outside the per-session lock filenames.
@@ -405,6 +410,13 @@ class DestinationRoutedQueue:
             ):
                 return "steer_unavailable"
             return None
+        if (
+            metadata.get("pending_user_turn")
+            or metadata.get("pending_user_followups")
+            or metadata.get("source_pending_followups")
+            or (self.direct_pending and self.direct_pending(row))
+        ):
+            return "busy" if row.mode == "start" else "direct_input"
         if lease or any(
             r.action_id != row.action_id
             and r.mode != "steer"
@@ -425,7 +437,18 @@ class DestinationRoutedQueue:
                 return "unclean_predecessor"
         return None
 
+    def mark_uncertain(self, row: RoutedInputRecord) -> RoutedInputRecord:
+        return self._transition(row, "unconfirmed", "delivery_interrupted")
+
     async def _authorize(self, row: RoutedInputRecord, gate: PreReleaseGate) -> RoutedInputRecord:
+        result = await self._gate_under_guard(row, gate)
+        if result.status == "authorized" and result.mode != "steer" and self.wake_turn:
+            self.wake_turn(result)
+        return result
+
+    async def _gate_under_guard(
+        self, row: RoutedInputRecord, gate: PreReleaseGate
+    ) -> RoutedInputRecord:
         refusal: RoutedInputStatus = "held" if row.mode == "next_turn" else "rejected"
         guard = (
             nullcontext()
@@ -447,9 +470,13 @@ class DestinationRoutedQueue:
                 with self.backend.locked_session_files():
                     if reason := self._blocked(row):
                         return self._transition(row, refusal, reason)
+                    snapshot = self._snapshot(row)
+                    if not snapshot:
+                        return self._transition(row, refusal, "origin_changed")
                     return self._transition(
                         row,
                         "authorized",
+                        authorized_event_count=len(snapshot.events),
                         review_flagged=decision.review_flagged,
                         admitted_turn_id=row.target_turn_id if row.mode == "steer" else uuid4().hex,
                     )

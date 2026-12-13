@@ -6,13 +6,16 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from loguru import logger
 
 from kohaku.agent.run_direction import RunDirectionOrigin, RunDirectionTracker
 from kohaku.bus.events import InboundMessage
 from kohaku.bus.outbound_events import RunLifecycleState, RunState
+
+if TYPE_CHECKING:
+    from kohaku.utils.llm_runtime import LLMRuntime
 
 RunStateSnapshot = RunState
 _RUN_STOP_FIELDS = frozenset({"chat_id", "source_incarnation", "turn_id", "run_id"})
@@ -154,6 +157,7 @@ class ActiveRunHandle:
     can_steer: bool = False
     steer_admission: asyncio.Lock = field(default_factory=asyncio.Lock)
     origin: RunDirectionOrigin | None = None
+    runtime: LLMRuntime | None = None
 
 
 class SessionRunController:
@@ -199,6 +203,9 @@ class SessionRunController:
             return False
         self._active.pop(session_key, None)
         return True
+
+    def active_keys(self) -> tuple[str, ...]:
+        return tuple(self._active)
 
     def active_run(self, session_key: str) -> ActiveRunHandle | None:
         handle = self._active.get(session_key)
