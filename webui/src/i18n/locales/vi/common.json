@@ -1991,5 +1991,118 @@
       "decline": "Từ chối",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "Đã cũ"
+    },
+    "actions": {
+      "openChat": "Mở cuộc trò chuyện",
+      "refresh": "Làm mới",
+      "retry": "Thử lại"
+    },
+    "approval": {
+      "separateLabel": "Phê duyệt thực thi · {{project}}"
+    },
+    "create": {
+      "toggle": "Dự án mới",
+      "nameLabel": "Tên dự án",
+      "namePlaceholder": "vd. Đề xuất Acme",
+      "purposeLabel": "Mục đích (tùy chọn)",
+      "purposePlaceholder": "Tóm tắt ngắn gọn kết quả của dự án",
+      "workspaceRefsLabel": "Đường dẫn không gian làm việc (tùy chọn, ngăn cách bằng dấu phẩy)",
+      "submit": "Tạo dự án",
+      "failed": "Không thể tạo dự án."
+    },
+    "question": {
+      "cardAria": "Câu hỏi công việc: {{title}}",
+      "forRecipient": "Cho {{recipient}}",
+      "savedFallback": "Đã lưu quyết định: {{value}}",
+      "savedDispatched": "Đã lưu và gửi đi.",
+      "saveOnlyNotice": "Chỉ lưu · không có gì được gửi tự động.",
+      "saveFailed": "Không thể lưu quyết định. Vui lòng thử lại.",
+      "alreadyResolvedValue": "Đã giải quyết: {{value}} (rev {{revision}})",
+      "alreadyResolved": "Câu hỏi này đã được giải quyết.",
+      "alreadyResolvedHint": "Dùng Sửa quyết định để cập nhật giá trị đã lưu.",
+      "directInputConflictTitle": "Có nội dung nhập trực tiếp mới trong cuộc trò chuyện liên kết sau câu hỏi này",
+      "directInputConflictHint": "Hãy xem lại tin nhắn bên dưới trước khi lưu. Nội dung nhập trực tiếp không bao giờ tự động chuyển tiếp.",
+      "confirmMeaningAndSave": "Xác nhận ý nghĩa & lưu",
+      "markUnrelatedAndSave": "Đánh dấu không liên quan & lưu",
+      "directInputObserved": "Nội dung nhập trực tiếp gần đây:",
+      "customAnswer": "Câu trả lời tùy chỉnh",
+      "addReason": "Thêm lý do",
+      "reasonPlaceholder": "Lý do (tùy chọn)",
+      "customAnswerLabel": "Câu trả lời quyết định",
+      "customAnswerPlaceholder": "Nhập giá trị quyết định…",
+      "saveDecision": "Lưu quyết định"
+    },
+    "decisions": {
+      "heading": "Quyết định",
+      "correctAction": "Sửa quyết định",
+      "correctFailed": "Không thể cập nhật quyết định.",
+      "newValueLabel": "Giá trị mới",
+      "newValuePlaceholder": "Giá trị quyết định mới",
+      "reasonLabel": "Lý do",
+      "reasonPlaceholder": "Lý do chỉnh sửa",
+      "saveCorrection": "Lưu chỉnh sửa"
+    },
+    "flaggedResults": {
+      "heading": "Kết quả cần xem lại",
+      "badge": "Cần xem lại"
+    },
+    "outcomes": {
+      "new": "Kết quả mới",
+      "objectiveLabel": "Mục tiêu kết quả",
+      "objectivePlaceholder": "vd. Chuẩn bị phần chi phí",
+      "criteriaLabel": "Tiêu chí nghiệm thu (tùy chọn)",
+      "criteriaPlaceholder": "Đã xác nhận so sánh phí hỗ trợ và trần ngân sách",
+      "createSubmit": "Tạo kết quả",
+      "created": "Đã tạo kết quả.",
+      "createFailed": "Không thể tạo kết quả.",
+      "updated": "Đã cập nhật kết quả.",
+      "updateFailed": "Không thể cập nhật kết quả.",
+      "accept": "Chấp nhận",
+      "hold": "Tạm giữ",
+      "resume": "Tiếp tục",
+      "cancel": "Hủy",
+      "reopen": "Mở lại"
+    },
+    "assignments": {
+      "linkChat": "Liên kết cuộc trò chuyện",
+      "roleLabel": "Vai trò",
+      "outcomeLabel": "Kết quả (tùy chọn)",
+      "projectLevel": "Toàn dự án",
+      "sessionKeyLabel": "Khóa phiên trò chuyện",
+      "pickExistingChat": "Chọn cuộc trò chuyện hiện có",
+      "pickChatOption": "Chọn cuộc trò chuyện hoặc nhập khóa bên dưới…",
+      "attachSubmit": "Liên kết cuộc trò chuyện",
+      "attached": "Đã liên kết cuộc trò chuyện với vai trò {{role}}.",
+      "attachFailed": "Không thể liên kết cuộc trò chuyện.",
+      "reuseDeniedTitle": "Không thể liên kết cuộc trò chuyện này ({{reason}})",
+      "startNewChat": "Bắt đầu cuộc trò chuyện mới",
+      "originReset": "Đã đặt lại (/new)",
+      "reconnectAction": "Kết nối lại cuộc trò chuyện này",
+      "reconnectBanner": "Cuộc trò chuyện này đã được đặt lại (/new). Kết nối lại để tiếp tục theo dõi dự án.",
+      "reconnected": "Đã kết nối lại {{role}} với cuộc trò chuyện mới.",
+      "reconnectFailed": "Không thể kết nối lại cuộc trò chuyện.",
+      "endLink": "Ngắt liên kết",
+      "ended": "Đã ngắt liên kết cho {{role}}.",
+      "endFailed": "Không thể ngắt liên kết."
+    },
+    "artifacts": {
+      "heading": "Ảnh chụp được chia sẻ",
+      "shareToggle": "Chia sẻ ảnh chụp",
+      "targetLabel": "Phiên nhận",
+      "sourceSessionLabel": "Khóa phiên nguồn",
+      "sourcePathLabel": "Đường dẫn tệp nguồn",
+      "labelInput": "Nhãn (tùy chọn)",
+      "shareSubmit": "Chia sẻ ảnh chụp",
+      "shared": "Đã chia sẻ ảnh chụp: {{label}}.",
+      "shareFailed": "Không thể chia sẻ ảnh chụp.",
+      "recipient": "Người nhận: {{assignment}}",
+      "revokeAction": "Thu hồi",
+      "revoked": "Đã thu hồi ảnh chụp {{label}}.",
+      "revokeFailed": "Không thể thu hồi ảnh chụp."
+    }
   }
 }

@@ -16,8 +16,9 @@ import { useTranslation } from "react-i18next";
 import { channelUiPresentation } from "@/channel-plugins/registry";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Sidebar } from "@/components/Sidebar";
-import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
+import { HomeView } from "@/components/home/HomeView";
 import { ProjectsView } from "@/components/projects/ProjectsView";
+import { collectProjectSessions } from "@/components/projects/project-format";
 import type { SidebarDeleteItem } from "@/components/ChatList";
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 import { ThreadShell } from "@/components/thread/ThreadShell";
@@ -62,6 +63,7 @@ import { deriveTitle } from "@/lib/format";
 import { KohakuClient } from "@/lib/kohaku-client";
 import { ClientProvider, useClient } from "@/providers/ClientProvider";
 import type {
+  ApprovalDecisionPayload,
   BootstrapResponse,
   ChatSummary,
   ChatHarness,
@@ -73,6 +75,12 @@ import type {
   WorkspaceScopePayload,
   WorkspacesPayload,
 } from "@/lib/types";
+import type {
+  ApprovalTargetPayload,
+  AttentionItemPayload,
+  ProjectOverviewPayload,
+  SourceOriginPayload,
+} from "@/lib/projects-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -1382,9 +1390,14 @@ function Shell({
       (activeKey === null && landingMode === "home")
       || (homeSessionKey !== null && activeKey === homeSessionKey)
     );
+  const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
   const projectsOverview = useProjectsOverview({
-    enabled: view === "projects" || isHome,
+    enabled: view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive),
   });
+  const [focusDecisionJump, setFocusDecisionJump] = useState<{
+    projectId: string;
+    decisionEntryId: string;
+  } | null>(null);
 
   useEffect(() => {
     if (
@@ -2285,6 +2298,101 @@ function Shell({
     void projectsOverview.loadProjectDetail(projectId);
   }, [projectsOverview]);
 
+  const onProjectsMutated = useCallback((projectId?: string) => {
+    void projectsOverview.refresh({ force: true });
+    if (projectId && (expandedProjectIds.has(projectId) || projectsOverview.detailsByProjectId[projectId])) {
+      void projectsOverview.loadProjectDetail(projectId, { force: true });
+    }
+  }, [expandedProjectIds, projectsOverview]);
+
+  const onJumpToProjectDecision = useCallback((decisionEntryId: string, projectId: string) => {
+    setFocusDecisionJump({ projectId, decisionEntryId });
+    setExpandedProjectIds((current) => {
+      if (current.has(projectId)) return current;
+      const next = new Set(current);
+      next.add(projectId);
+      return next;
+    });
+    void projectsOverview.loadProjectDetail(projectId, { force: true });
+    onOpenProjects();
+  }, [onOpenProjects, projectsOverview]);
+
+  const onStartNewChatFromProject = useCallback((project: ProjectOverviewPayload) => {
+    const firstRef = project.workspace_refs[0]?.trim() ?? "";
+    if (firstRef) {
+      onNewChatInProject(firstRef, project.name);
+      return;
+    }
+    onNewManualChat();
+  }, [onNewChatInProject, onNewManualChat]);
+
+  const onApproveRuntimeApprovalFromProjects = useCallback(async (
+    target: ApprovalTargetPayload,
+    decision: ApprovalDecisionPayload["decision"],
+  ) => {
+    const controlChatId = target.control_session_key.startsWith("websocket:")
+      ? target.control_session_key.slice("websocket:".length)
+      : target.control_session_key;
+    if (!controlChatId) return;
+    await client.sendLiveApprovalDecision(controlChatId, {
+      approval_id: target.approval_id,
+      decision,
+      session_key: target.session_key,
+      ...(target.session_incarnation ? { session_incarnation: target.session_incarnation } : {}),
+      ...(target.run_id ? { run_id: target.run_id } : {}),
+      ...(target.turn_id ? { turn_id: target.turn_id } : {}),
+      ...(target.effect_id ? { effect_id: target.effect_id } : {}),
+      ...(target.generation != null ? { generation: target.generation } : {}),
+    });
+    void projectsOverview.refresh({ force: true });
+  }, [client, projectsOverview]);
+
+  const linkedChatContext = useMemo<{
+    workQuestion: AttentionItemPayload | null;
+    reconnect: {
+      projectId: string;
+      projectName: string;
+      assignmentId: string;
+      assignmentRevision: number;
+      role: string;
+      newOrigin: SourceOriginPayload;
+    } | null;
+  }>(() => {
+    if (isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
+      return { workQuestion: null, reconnect: null };
+    }
+    for (const project of projectsOverview.overview.projects) {
+      for (const row of collectProjectSessions(project)) {
+        const matches = row.session_key === activeKey
+          || (activeChatId !== null && row.chat_id === activeChatId);
+        if (!matches) continue;
+        const openQuestion = row.open_question
+          ?? row.attention.open_questions.find(
+            (q) => Boolean(q.question_entry_id && typeof q.question_revision === "number"),
+          )
+          ?? project.attention_items.find(
+            (item) =>
+              item.kind === "question"
+              && item.assignment_id === row.assignment_id
+              && Boolean(item.question_entry_id && typeof item.question_revision === "number"),
+          )
+          ?? null;
+        const reconnect = row.can_reconnect === true && row.current_live_origin
+          ? {
+              projectId: project.id,
+              projectName: project.name,
+              assignmentId: row.assignment_id,
+              assignmentRevision: row.assignment_revision ?? 1,
+              role: row.role,
+              newOrigin: row.current_live_origin,
+            }
+          : null;
+        return { workQuestion: openQuestion, reconnect };
+      }
+    }
+    return { workQuestion: null, reconnect: null };
+  }, [activeChatId, activeKey, isHome, projectsOverview.overview, temporaryChatActive]);
+
   const onSettingsSectionChange = useCallback(
     (section: SettingsSectionKey) => {
       navigate({
@@ -2902,17 +3010,27 @@ function Shell({
                 homeMode={isHome}
                 emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
                 liveWorkStrip={isHome ? (
-                  <LiveWorkStrip
+                  <HomeView
                     overview={projectsOverview.overview}
                     isStale={projectsOverview.isStale}
                     staleReason={projectsOverview.staleReason}
                     unavailable={projectsOverview.unavailable}
                     accessRevoked={projectsOverview.accessRevoked}
+                    transport={projectsOwnerAllowed ? client : null}
+                    mutationsEnabled={projectsOwnerAllowed}
                     onOpenProjects={onOpenProjects}
                     onOpenChat={onSelectChat}
                     onRefresh={() => void projectsOverview.refresh({ force: true })}
+                    onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
+                    onJumpToDecision={onJumpToProjectDecision}
                   />
                 ) : null}
+                linkedWorkQuestion={linkedChatContext.workQuestion}
+                linkedAssignmentReconnect={linkedChatContext.reconnect}
+                onProjectsMutated={() => onProjectsMutated()}
+                onJumpToProjectDecision={onJumpToProjectDecision}
+                projectsStale={projectsOverview.isStale}
+                projectsMutationsEnabled={projectsOwnerAllowed}
                 onForkChat={temporaryChatActive ? undefined : onForkChat}
                 onTurnEnd={onTurnEnd}
                 theme={theme}
@@ -2980,6 +3098,16 @@ function Shell({
                     setProjectsRestoreFocusId(null);
                   }}
                   active={view === "projects"}
+                  transport={projectsOwnerAllowed ? client : null}
+                  mutationsEnabled={projectsOwnerAllowed}
+                  availableSessions={sessions}
+                  onMutated={onProjectsMutated}
+                  onStartNewChat={onStartNewChatFromProject}
+                  onApproveRuntimeApproval={
+                    projectsOwnerAllowed ? onApproveRuntimeApprovalFromProjects : undefined
+                  }
+                  focusDecisionJump={focusDecisionJump}
+                  onClearFocusDecisionJump={() => setFocusDecisionJump(null)}
                 />
               </div>
             ) : null}

@@ -1991,5 +1991,118 @@
       "decline": "拒絕",
       "commandHelp": "命令遵守沙箱檔案規則，程式及其子程序無法寫入唯讀資料夾。"
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "已過期"
+    },
+    "actions": {
+      "openChat": "開啟對話",
+      "refresh": "重新整理",
+      "retry": "重試"
+    },
+    "approval": {
+      "separateLabel": "執行時期核准 · {{project}}"
+    },
+    "create": {
+      "toggle": "新增專案",
+      "nameLabel": "專案名稱",
+      "namePlaceholder": "例如：Acme 提案",
+      "purposeLabel": "目的（選填）",
+      "purposePlaceholder": "簡述此專案的交付內容",
+      "workspaceRefsLabel": "工作區路徑（選填，以逗號分隔）",
+      "submit": "建立專案",
+      "failed": "無法建立專案。"
+    },
+    "question": {
+      "cardAria": "工作問題：{{title}}",
+      "forRecipient": "用於 {{recipient}}",
+      "savedFallback": "已儲存決定：{{value}}",
+      "savedDispatched": "已儲存並派送。",
+      "saveOnlyNotice": "僅儲存 · 未自動傳送任何訊息。",
+      "saveFailed": "無法儲存決定，請再試一次。",
+      "alreadyResolvedValue": "已解決：{{value}}（版本 {{revision}}）",
+      "alreadyResolved": "此問題已解決。",
+      "alreadyResolvedHint": "請使用「修正決定」更新已儲存的值。",
+      "directInputConflictTitle": "此問題提出後，關聯對話中出現了新的直接輸入",
+      "directInputConflictHint": "儲存前請先檢視以下訊息。直接輸入的內容絕不會自動轉發。",
+      "confirmMeaningAndSave": "確認含義並儲存",
+      "markUnrelatedAndSave": "標記為無關並儲存",
+      "directInputObserved": "最近的直接對話輸入：",
+      "customAnswer": "自訂回答",
+      "addReason": "新增原因",
+      "reasonPlaceholder": "原因（選填）",
+      "customAnswerLabel": "決定內容",
+      "customAnswerPlaceholder": "輸入決定值…",
+      "saveDecision": "儲存決定"
+    },
+    "decisions": {
+      "heading": "已做決定",
+      "correctAction": "修正決定",
+      "correctFailed": "無法更新決定。",
+      "newValueLabel": "新值",
+      "newValuePlaceholder": "新的決定值",
+      "reasonLabel": "原因",
+      "reasonPlaceholder": "修正原因",
+      "saveCorrection": "儲存修正"
+    },
+    "flaggedResults": {
+      "heading": "需要覆核的結果",
+      "badge": "需要覆核"
+    },
+    "outcomes": {
+      "new": "新增目標",
+      "objectiveLabel": "目標說明",
+      "objectivePlaceholder": "例如：準備成本章節",
+      "criteriaLabel": "驗收條件（選填）",
+      "criteriaPlaceholder": "已確認支援費用比較與預算上限",
+      "createSubmit": "建立目標",
+      "created": "目標已建立。",
+      "createFailed": "無法建立目標。",
+      "updated": "目標已更新。",
+      "updateFailed": "無法更新目標。",
+      "accept": "接受",
+      "hold": "暫停",
+      "resume": "繼續",
+      "cancel": "取消",
+      "reopen": "重新開啟"
+    },
+    "assignments": {
+      "linkChat": "連結對話",
+      "roleLabel": "角色",
+      "outcomeLabel": "所屬目標（選填）",
+      "projectLevel": "整個專案",
+      "sessionKeyLabel": "對話工作階段鍵",
+      "pickExistingChat": "選擇現有對話",
+      "pickChatOption": "選擇現有對話或在下方輸入鍵值…",
+      "attachSubmit": "連結對話",
+      "attached": "已將對話連結為 {{role}}。",
+      "attachFailed": "無法連結對話。",
+      "reuseDeniedTitle": "無法連結此對話（{{reason}}）",
+      "startNewChat": "開始新對話",
+      "originReset": "對話已重設 (/new)",
+      "reconnectAction": "重新連線此對話",
+      "reconnectBanner": "此對話已重設 (/new)。重新連線以繼續專案追蹤。",
+      "reconnected": "已將 {{role}} 重新連線至重設後的對話。",
+      "reconnectFailed": "無法重新連線對話。",
+      "endLink": "結束連結",
+      "ended": "已結束 {{role}} 的連結。",
+      "endFailed": "無法結束連結。"
+    },
+    "artifacts": {
+      "heading": "共用快照",
+      "shareToggle": "共用快照",
+      "targetLabel": "接收工作階段",
+      "sourceSessionLabel": "來源工作階段鍵",
+      "sourcePathLabel": "來源檔案路徑",
+      "labelInput": "標籤（選填）",
+      "shareSubmit": "共用快照",
+      "shared": "已共用快照：{{label}}。",
+      "shareFailed": "無法共用快照。",
+      "recipient": "接收方：{{assignment}}",
+      "revokeAction": "撤銷",
+      "revoked": "已撤銷快照 {{label}}。",
+      "revokeFailed": "無法撤銷快照。"
+    }
   }
 }

@@ -1991,5 +1991,118 @@
       "decline": "Recusar",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "Desatualizado"
+    },
+    "actions": {
+      "openChat": "Abrir conversa",
+      "refresh": "Atualizar",
+      "retry": "Tentar novamente"
+    },
+    "approval": {
+      "separateLabel": "Aprovação de execução · {{project}}"
+    },
+    "create": {
+      "toggle": "Novo projeto",
+      "nameLabel": "Nome do projeto",
+      "namePlaceholder": "ex. Proposta Acme",
+      "purposeLabel": "Objetivo (opcional)",
+      "purposePlaceholder": "Resumo curto do que este projeto entrega",
+      "workspaceRefsLabel": "Caminhos do espaço de trabalho (opcional, separados por vírgula)",
+      "submit": "Criar projeto",
+      "failed": "Não foi possível criar o projeto."
+    },
+    "question": {
+      "cardAria": "Pergunta de trabalho: {{title}}",
+      "forRecipient": "Para {{recipient}}",
+      "savedFallback": "Decisão salva: {{value}}",
+      "savedDispatched": "Salvo e enviado.",
+      "saveOnlyNotice": "Apenas salvo · nada foi enviado automaticamente.",
+      "saveFailed": "Não foi possível salvar a decisão. Tente novamente.",
+      "alreadyResolvedValue": "Já resolvida: {{value}} (rev {{revision}})",
+      "alreadyResolved": "Esta pergunta já foi resolvida.",
+      "alreadyResolvedHint": "Use Corrigir decisão para atualizar o valor salvo.",
+      "directInputConflictTitle": "Uma nova entrada direta apareceu na conversa vinculada após esta pergunta",
+      "directInputConflictHint": "Revise a mensagem abaixo antes de salvar. A entrada direta nunca é encaminhada automaticamente.",
+      "confirmMeaningAndSave": "Confirmar sentido e salvar",
+      "markUnrelatedAndSave": "Marcar sem relação e salvar",
+      "directInputObserved": "Entrada direta recente na conversa:",
+      "customAnswer": "Resposta personalizada",
+      "addReason": "Adicionar motivo",
+      "reasonPlaceholder": "Motivo (opcional)",
+      "customAnswerLabel": "Resposta da decisão",
+      "customAnswerPlaceholder": "Digite o valor da decisão…",
+      "saveDecision": "Salvar decisão"
+    },
+    "decisions": {
+      "heading": "Decisões",
+      "correctAction": "Corrigir decisão",
+      "correctFailed": "Não foi possível atualizar a decisão.",
+      "newValueLabel": "Novo valor",
+      "newValuePlaceholder": "Novo valor da decisão",
+      "reasonLabel": "Motivo",
+      "reasonPlaceholder": "Motivo da correção",
+      "saveCorrection": "Salvar correção"
+    },
+    "flaggedResults": {
+      "heading": "Resultados que precisam de revisão",
+      "badge": "Precisa de revisão"
+    },
+    "outcomes": {
+      "new": "Novo resultado",
+      "objectiveLabel": "Objetivo do resultado",
+      "objectivePlaceholder": "ex. Preparar seção de custos",
+      "criteriaLabel": "Critérios de aceitação (opcional)",
+      "criteriaPlaceholder": "Comparação de taxas confirmada e teto de orçamento",
+      "createSubmit": "Criar resultado",
+      "created": "Resultado criado.",
+      "createFailed": "Não foi possível criar o resultado.",
+      "updated": "Resultado atualizado.",
+      "updateFailed": "Não foi possível atualizar o resultado.",
+      "accept": "Aceitar",
+      "hold": "Pausar",
+      "resume": "Retomar",
+      "cancel": "Cancelar",
+      "reopen": "Reabrir"
+    },
+    "assignments": {
+      "linkChat": "Vincular conversa",
+      "roleLabel": "Papel",
+      "outcomeLabel": "Resultado (opcional)",
+      "projectLevel": "Todo o projeto",
+      "sessionKeyLabel": "Chave da sessão",
+      "pickExistingChat": "Escolher conversa existente",
+      "pickChatOption": "Selecione uma conversa ou digite a chave abaixo…",
+      "attachSubmit": "Vincular conversa",
+      "attached": "Conversa vinculada como {{role}}.",
+      "attachFailed": "Não foi possível vincular a conversa.",
+      "reuseDeniedTitle": "Esta conversa não pode ser vinculada ({{reason}})",
+      "startNewChat": "Iniciar uma nova conversa",
+      "originReset": "Conversa reiniciada (/new)",
+      "reconnectAction": "Reconectar esta conversa",
+      "reconnectBanner": "Esta conversa foi reiniciada (/new). Reconecte para retomar o acompanhamento.",
+      "reconnected": "{{role}} reconectado à conversa reiniciada.",
+      "reconnectFailed": "Não foi possível reconectar a conversa.",
+      "endLink": "Encerrar vínculo",
+      "ended": "Vínculo encerrado para {{role}}.",
+      "endFailed": "Não foi possível encerrar o vínculo."
+    },
+    "artifacts": {
+      "heading": "Snapshots compartilhados",
+      "shareToggle": "Compartilhar snapshot",
+      "targetLabel": "Sessão destinatária",
+      "sourceSessionLabel": "Chave da sessão de origem",
+      "sourcePathLabel": "Caminho do arquivo de origem",
+      "labelInput": "Rótulo (opcional)",
+      "shareSubmit": "Compartilhar snapshot",
+      "shared": "Snapshot compartilhado: {{label}}.",
+      "shareFailed": "Não foi possível compartilhar o snapshot.",
+      "recipient": "Destinatário: {{assignment}}",
+      "revokeAction": "Revogar",
+      "revoked": "Snapshot revogado: {{label}}.",
+      "revokeFailed": "Não foi possível revogar o snapshot."
+    }
   }
 }

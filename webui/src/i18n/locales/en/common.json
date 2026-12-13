@@ -1992,5 +1992,118 @@
       "decline": "Decline",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "Stale"
+    },
+    "actions": {
+      "openChat": "Open chat",
+      "refresh": "Refresh",
+      "retry": "Retry"
+    },
+    "approval": {
+      "separateLabel": "Runtime approval · {{project}}"
+    },
+    "create": {
+      "toggle": "New project",
+      "nameLabel": "Project name",
+      "namePlaceholder": "e.g. Acme proposal",
+      "purposeLabel": "Purpose (optional)",
+      "purposePlaceholder": "Short summary of what this project delivers",
+      "workspaceRefsLabel": "Workspace paths (optional, comma-separated)",
+      "submit": "Create project",
+      "failed": "Could not create project."
+    },
+    "question": {
+      "cardAria": "Work question: {{title}}",
+      "forRecipient": "For {{recipient}}",
+      "savedFallback": "Decision saved: {{value}}",
+      "savedDispatched": "Saved and dispatched.",
+      "saveOnlyNotice": "Saved only · nothing was auto-sent.",
+      "saveFailed": "Could not save decision. Try again.",
+      "alreadyResolvedValue": "Already resolved: {{value}} (rev {{revision}})",
+      "alreadyResolved": "This question was already resolved.",
+      "alreadyResolvedHint": "Use Correct decision to update the saved value.",
+      "directInputConflictTitle": "New direct input appeared in the linked chat after this question was asked",
+      "directInputConflictHint": "Review the message below before saving. Direct chat input is never auto-forwarded.",
+      "confirmMeaningAndSave": "Confirm meaning & save",
+      "markUnrelatedAndSave": "Mark unrelated & save",
+      "directInputObserved": "Recent direct chat input:",
+      "customAnswer": "Custom answer",
+      "addReason": "Add reason",
+      "reasonPlaceholder": "Reason (optional)",
+      "customAnswerLabel": "Decision answer",
+      "customAnswerPlaceholder": "Enter decision value…",
+      "saveDecision": "Save decision"
+    },
+    "decisions": {
+      "heading": "Decisions",
+      "correctAction": "Correct decision",
+      "correctFailed": "Could not update decision.",
+      "newValueLabel": "New value",
+      "newValuePlaceholder": "New decision value",
+      "reasonLabel": "Reason",
+      "reasonPlaceholder": "Reason for correction",
+      "saveCorrection": "Save correction"
+    },
+    "flaggedResults": {
+      "heading": "Results needing review",
+      "badge": "Needs review"
+    },
+    "outcomes": {
+      "new": "New outcome",
+      "objectiveLabel": "Outcome objective",
+      "objectivePlaceholder": "e.g. Prepare cost section",
+      "criteriaLabel": "Acceptance criteria (optional)",
+      "criteriaPlaceholder": "Confirmed support fee comparison and budget ceiling",
+      "createSubmit": "Create outcome",
+      "created": "Outcome created.",
+      "createFailed": "Could not create outcome.",
+      "updated": "Outcome updated.",
+      "updateFailed": "Could not update outcome.",
+      "accept": "Accept",
+      "hold": "Hold",
+      "resume": "Resume",
+      "cancel": "Cancel",
+      "reopen": "Reopen"
+    },
+    "assignments": {
+      "linkChat": "Link chat",
+      "roleLabel": "Role",
+      "outcomeLabel": "Outcome (optional)",
+      "projectLevel": "Project-wide",
+      "sessionKeyLabel": "Chat session key",
+      "pickExistingChat": "Choose existing chat",
+      "pickChatOption": "Select an existing chat or type key below…",
+      "attachSubmit": "Link chat",
+      "attached": "Chat linked as {{role}}.",
+      "attachFailed": "Could not link chat.",
+      "reuseDeniedTitle": "This chat cannot be linked ({{reason}})",
+      "startNewChat": "Start a new chat",
+      "originReset": "Chat reset (/new)",
+      "reconnectAction": "Reconnect this chat",
+      "reconnectBanner": "This chat was reset (/new). Reconnect to resume project tracking.",
+      "reconnected": "Reconnected {{role}} to the reset chat.",
+      "reconnectFailed": "Could not reconnect chat.",
+      "endLink": "End link",
+      "ended": "Ended link for {{role}}.",
+      "endFailed": "Could not end link."
+    },
+    "artifacts": {
+      "heading": "Shared snapshots",
+      "shareToggle": "Share snapshot",
+      "targetLabel": "Recipient session",
+      "sourceSessionLabel": "Source session key",
+      "sourcePathLabel": "Source file path",
+      "labelInput": "Label (optional)",
+      "shareSubmit": "Share snapshot",
+      "shared": "Shared snapshot: {{label}}.",
+      "shareFailed": "Could not share snapshot.",
+      "recipient": "Recipient: {{assignment}}",
+      "revokeAction": "Revoke",
+      "revoked": "Revoked snapshot {{label}}.",
+      "revokeFailed": "Could not revoke snapshot."
+    }
   }
 }

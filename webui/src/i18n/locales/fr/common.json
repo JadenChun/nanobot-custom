@@ -1991,5 +1991,118 @@
       "decline": "Refuser",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "Obsolète"
+    },
+    "actions": {
+      "openChat": "Ouvrir la discussion",
+      "refresh": "Actualiser",
+      "retry": "Réessayer"
+    },
+    "approval": {
+      "separateLabel": "Approbation d'exécution · {{project}}"
+    },
+    "create": {
+      "toggle": "Nouveau projet",
+      "nameLabel": "Nom du projet",
+      "namePlaceholder": "ex. Proposition Acme",
+      "purposeLabel": "Objectif (facultatif)",
+      "purposePlaceholder": "Bref résumé de ce que livre ce projet",
+      "workspaceRefsLabel": "Chemins d'espace de travail (facultatif, séparés par des virgules)",
+      "submit": "Créer le projet",
+      "failed": "Impossible de créer le projet."
+    },
+    "question": {
+      "cardAria": "Question de travail : {{title}}",
+      "forRecipient": "Pour {{recipient}}",
+      "savedFallback": "Décision enregistrée : {{value}}",
+      "savedDispatched": "Enregistré et envoyé.",
+      "saveOnlyNotice": "Enregistré uniquement · rien n'a été envoyé automatiquement.",
+      "saveFailed": "Impossible d'enregistrer la décision. Réessayez.",
+      "alreadyResolvedValue": "Déjà résolue : {{value}} (rév. {{revision}})",
+      "alreadyResolved": "Cette question a déjà été résolue.",
+      "alreadyResolvedHint": "Utilisez Corriger la décision pour modifier la valeur enregistrée.",
+      "directInputConflictTitle": "Une nouvelle saisie directe est apparue dans la discussion liée après cette question",
+      "directInputConflictHint": "Vérifiez le message ci-dessous avant d'enregistrer. Les saisies directes ne sont jamais transférées automatiquement.",
+      "confirmMeaningAndSave": "Confirmer le sens et enregistrer",
+      "markUnrelatedAndSave": "Marquer sans rapport et enregistrer",
+      "directInputObserved": "Saisie directe récente dans la discussion :",
+      "customAnswer": "Réponse personnalisée",
+      "addReason": "Ajouter une raison",
+      "reasonPlaceholder": "Raison (facultatif)",
+      "customAnswerLabel": "Réponse de décision",
+      "customAnswerPlaceholder": "Saisir la valeur de décision…",
+      "saveDecision": "Enregistrer la décision"
+    },
+    "decisions": {
+      "heading": "Décisions",
+      "correctAction": "Corriger la décision",
+      "correctFailed": "Impossible de mettre à jour la décision.",
+      "newValueLabel": "Nouvelle valeur",
+      "newValuePlaceholder": "Nouvelle valeur de décision",
+      "reasonLabel": "Raison",
+      "reasonPlaceholder": "Raison de la correction",
+      "saveCorrection": "Enregistrer la correction"
+    },
+    "flaggedResults": {
+      "heading": "Résultats à vérifier",
+      "badge": "À vérifier"
+    },
+    "outcomes": {
+      "new": "Nouvel objectif",
+      "objectiveLabel": "Intitulé de l'objectif",
+      "objectivePlaceholder": "ex. Préparer la section des coûts",
+      "criteriaLabel": "Critères d'acceptation (facultatif)",
+      "criteriaPlaceholder": "Comparatif des frais de support confirmé et plafond budgétaire",
+      "createSubmit": "Créer l'objectif",
+      "created": "Objectif créé.",
+      "createFailed": "Impossible de créer l'objectif.",
+      "updated": "Objectif mis à jour.",
+      "updateFailed": "Impossible de mettre à jour l'objectif.",
+      "accept": "Accepter",
+      "hold": "Mettre en pause",
+      "resume": "Reprendre",
+      "cancel": "Annuler",
+      "reopen": "Rouvrir"
+    },
+    "assignments": {
+      "linkChat": "Lier une discussion",
+      "roleLabel": "Rôle",
+      "outcomeLabel": "Objectif (facultatif)",
+      "projectLevel": "Tout le projet",
+      "sessionKeyLabel": "Clé de session",
+      "pickExistingChat": "Choisir une discussion existante",
+      "pickChatOption": "Sélectionner une discussion ou saisir la clé…",
+      "attachSubmit": "Lier la discussion",
+      "attached": "Discussion liée en tant que {{role}}.",
+      "attachFailed": "Impossible de lier la discussion.",
+      "reuseDeniedTitle": "Cette discussion ne peut pas être liée ({{reason}})",
+      "startNewChat": "Démarrer une nouvelle discussion",
+      "originReset": "Discussion réinitialisée (/new)",
+      "reconnectAction": "Reconnecter cette discussion",
+      "reconnectBanner": "Cette discussion a été réinitialisée (/new). Reconnectez-la pour reprendre le suivi.",
+      "reconnected": "{{role}} reconnecté à la discussion réinitialisée.",
+      "reconnectFailed": "Impossible de reconnecter la discussion.",
+      "endLink": "Terminer le lien",
+      "ended": "Lien terminé pour {{role}}.",
+      "endFailed": "Impossible de terminer le lien."
+    },
+    "artifacts": {
+      "heading": "Instantanés partagés",
+      "shareToggle": "Partager un instantané",
+      "targetLabel": "Session destinataire",
+      "sourceSessionLabel": "Clé de session source",
+      "sourcePathLabel": "Chemin du fichier source",
+      "labelInput": "Libellé (facultatif)",
+      "shareSubmit": "Partager l'instantané",
+      "shared": "Instantané partagé : {{label}}.",
+      "shareFailed": "Impossible de partager l'instantané.",
+      "recipient": "Destinataire : {{assignment}}",
+      "revokeAction": "Révoquer",
+      "revoked": "Instantané révoqué : {{label}}.",
+      "revokeFailed": "Impossible de révoquer l'instantané."
+    }
   }
 }

@@ -1991,5 +1991,118 @@
       "decline": "Tolak",
       "commandHelp": "Commands follow Sandbox file rules. Read-only folders stay read-only for programs and their child processes."
     }
+  },
+  "projects": {
+    "stale": {
+      "badge": "Kedaluwarsa"
+    },
+    "actions": {
+      "openChat": "Buka chat",
+      "refresh": "Segarkan",
+      "retry": "Coba lagi"
+    },
+    "approval": {
+      "separateLabel": "Persetujuan runtime · {{project}}"
+    },
+    "create": {
+      "toggle": "Proyek baru",
+      "nameLabel": "Nama proyek",
+      "namePlaceholder": "mis. Proposal Acme",
+      "purposeLabel": "Tujuan (opsional)",
+      "purposePlaceholder": "Ringkasan singkat hasil proyek ini",
+      "workspaceRefsLabel": "Jalur ruang kerja (opsional, pisahkan dengan koma)",
+      "submit": "Buat proyek",
+      "failed": "Tidak dapat membuat proyek."
+    },
+    "question": {
+      "cardAria": "Pertanyaan kerja: {{title}}",
+      "forRecipient": "Untuk {{recipient}}",
+      "savedFallback": "Keputusan disimpan: {{value}}",
+      "savedDispatched": "Disimpan dan dikirim.",
+      "saveOnlyNotice": "Hanya disimpan · tidak ada yang dikirim otomatis.",
+      "saveFailed": "Tidak dapat menyimpan keputusan. Coba lagi.",
+      "alreadyResolvedValue": "Sudah diselesaikan: {{value}} (rev {{revision}})",
+      "alreadyResolved": "Pertanyaan ini sudah diselesaikan.",
+      "alreadyResolvedHint": "Gunakan Koreksi keputusan untuk memperbarui nilai yang disimpan.",
+      "directInputConflictTitle": "Ada masukan langsung baru di chat tertaut setelah pertanyaan ini diajukan",
+      "directInputConflictHint": "Tinjau pesan di bawah sebelum menyimpan. Masukan chat langsung tidak pernah diteruskan otomatis.",
+      "confirmMeaningAndSave": "Konfirmasi maksud & simpan",
+      "markUnrelatedAndSave": "Tandai tidak terkait & simpan",
+      "directInputObserved": "Masukan chat langsung terbaru:",
+      "customAnswer": "Jawaban kustom",
+      "addReason": "Tambah alasan",
+      "reasonPlaceholder": "Alasan (opsional)",
+      "customAnswerLabel": "Jawaban keputusan",
+      "customAnswerPlaceholder": "Masukkan nilai keputusan…",
+      "saveDecision": "Simpan keputusan"
+    },
+    "decisions": {
+      "heading": "Keputusan",
+      "correctAction": "Koreksi keputusan",
+      "correctFailed": "Tidak dapat memperbarui keputusan.",
+      "newValueLabel": "Nilai baru",
+      "newValuePlaceholder": "Nilai keputusan baru",
+      "reasonLabel": "Alasan",
+      "reasonPlaceholder": "Alasan koreksi",
+      "saveCorrection": "Simpan koreksi"
+    },
+    "flaggedResults": {
+      "heading": "Hasil yang perlu ditinjau",
+      "badge": "Perlu tinjauan"
+    },
+    "outcomes": {
+      "new": "Hasil baru",
+      "objectiveLabel": "Sasaran hasil",
+      "objectivePlaceholder": "mis. Siapkan bagian biaya",
+      "criteriaLabel": "Kriteria penerimaan (opsional)",
+      "criteriaPlaceholder": "Perbandingan biaya dukungan terkonfirmasi dan batas anggaran",
+      "createSubmit": "Buat hasil",
+      "created": "Hasil dibuat.",
+      "createFailed": "Tidak dapat membuat hasil.",
+      "updated": "Hasil diperbarui.",
+      "updateFailed": "Tidak dapat memperbarui hasil.",
+      "accept": "Terima",
+      "hold": "Tahan",
+      "resume": "Lanjutkan",
+      "cancel": "Batalkan",
+      "reopen": "Buka kembali"
+    },
+    "assignments": {
+      "linkChat": "Tautkan chat",
+      "roleLabel": "Peran",
+      "outcomeLabel": "Hasil (opsional)",
+      "projectLevel": "Seluruh proyek",
+      "sessionKeyLabel": "Kunci sesi chat",
+      "pickExistingChat": "Pilih chat yang ada",
+      "pickChatOption": "Pilih chat yang ada atau ketik kunci di bawah…",
+      "attachSubmit": "Tautkan chat",
+      "attached": "Chat ditautkan sebagai {{role}}.",
+      "attachFailed": "Tidak dapat menautkan chat.",
+      "reuseDeniedTitle": "Chat ini tidak dapat ditautkan ({{reason}})",
+      "startNewChat": "Mulai chat baru",
+      "originReset": "Chat direset (/new)",
+      "reconnectAction": "Hubungkan ulang chat ini",
+      "reconnectBanner": "Chat ini telah direset (/new). Hubungkan ulang untuk melanjutkan pelacakan proyek.",
+      "reconnected": "{{role}} dihubungkan ulang ke chat yang direset.",
+      "reconnectFailed": "Tidak dapat menghubungkan ulang chat.",
+      "endLink": "Akhiri tautan",
+      "ended": "Tautan untuk {{role}} diakhiri.",
+      "endFailed": "Tidak dapat mengakhiri tautan."
+    },
+    "artifacts": {
+      "heading": "Snapshot bersama",
+      "shareToggle": "Bagikan snapshot",
+      "targetLabel": "Sesi penerima",
+      "sourceSessionLabel": "Kunci sesi sumber",
+      "sourcePathLabel": "Jalur file sumber",
+      "labelInput": "Label (opsional)",
+      "shareSubmit": "Bagikan snapshot",
+      "shared": "Snapshot dibagikan: {{label}}.",
+      "shareFailed": "Tidak dapat membagikan snapshot.",
+      "recipient": "Penerima: {{assignment}}",
+      "revokeAction": "Cabut",
+      "revoked": "Snapshot dicabut: {{label}}.",
+      "revokeFailed": "Tidak dapat mencabut snapshot."
+    }
   }
 }
