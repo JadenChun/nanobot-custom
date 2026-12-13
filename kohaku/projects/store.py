@@ -31,7 +31,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 _T = TypeVar("_T")
 
@@ -463,11 +463,58 @@ def _migrate_v4(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _migrate_v5(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE launch_reservations (
+            identity TEXT PRIMARY KEY NOT NULL,
+            principal TEXT NOT NULL, installation TEXT NOT NULL, request_id TEXT NOT NULL,
+            payload_digest TEXT NOT NULL, confirmed_json TEXT NOT NULL,
+            project_id TEXT NOT NULL REFERENCES projects(id), outcome_id TEXT,
+            role TEXT NOT NULL, predecessor_id TEXT, predecessor_revision INTEGER,
+            state TEXT NOT NULL CHECK(state IN ('reserved','unknown','allocated','linked')),
+            session_key TEXT UNIQUE, origin_json TEXT, successor_id TEXT UNIQUE,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(principal, installation, request_id),
+            UNIQUE(predecessor_id, predecessor_revision),
+            CHECK((predecessor_id IS NULL) = (predecessor_revision IS NULL)),
+            CHECK(predecessor_revision IS NULL OR predecessor_revision > 0),
+            CHECK((state = 'linked') = (successor_id IS NOT NULL)),
+            CHECK((state IN ('allocated','linked')) = (session_key IS NOT NULL)),
+            CHECK((session_key IS NULL) = (origin_json IS NULL)),
+            FOREIGN KEY(project_id, outcome_id) REFERENCES outcomes(project_id, id),
+            FOREIGN KEY(project_id, predecessor_id) REFERENCES assignments(project_id, id),
+            FOREIGN KEY(project_id, outcome_id, predecessor_id)
+                REFERENCES assignments(project_id, outcome_id, id),
+            FOREIGN KEY(project_id, successor_id) REFERENCES assignments(project_id, id),
+            FOREIGN KEY(project_id, outcome_id, successor_id)
+                REFERENCES assignments(project_id, outcome_id, id)
+        )
+    """)
+    conn.execute("""
+        CREATE UNIQUE INDEX launch_pending_role
+        ON launch_reservations(project_id, ifnull(outcome_id,''), role)
+        WHERE state != 'linked'
+    """)
+    # A dispatch reserved after the hold must not advance to its claim CAS.
+    conn.execute("""
+        CREATE TRIGGER launch_hold_new_delivery AFTER INSERT ON dispatch_attempts
+        WHEN NEW.status = 'pending_claim' AND EXISTS (
+            SELECT 1 FROM launch_reservations
+            WHERE predecessor_id = NEW.assignment_id AND state != 'linked'
+        )
+        BEGIN
+            UPDATE dispatch_attempts SET status='held', hold_reason='replacement_pending'
+            WHERE action_id=NEW.action_id;
+        END
+    """)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
     3: _migrate_v3,
     4: _migrate_v4,
+    5: _migrate_v5,
 }
 
 
