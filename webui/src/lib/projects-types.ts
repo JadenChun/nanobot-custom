@@ -453,3 +453,112 @@ export interface ProjectsInvalidatedEvent {
   reason: ProjectsInvalidationReason;
   project_ids: string[] | null;
 }
+
+export interface RoleModelDefaultPayload {
+  preset: string;
+  reasoning_effort: string | null;
+  description?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  locality: ModelLocality;
+}
+
+export interface AvailableModelPresetPayload {
+  name: string;
+  model: string;
+  provider: string;
+  locality: ModelLocality;
+  supported_reasoning_efforts: string[];
+}
+
+export interface SuperAgentModelRoutingPayload {
+  main_assistant: string;
+  main_assistant_locality: ModelLocality;
+  role_defaults: Record<string, RoleModelDefaultPayload>;
+  available_presets: AvailableModelPresetPayload[];
+}
+
+export interface RoleModelDefaultUpdatePayload {
+  preset: string;
+  reasoning_effort?: string | null;
+  description?: string | null;
+}
+
+export interface UpdateSuperAgentModelRoutingRequest {
+  main_assistant: string;
+  role_defaults: Record<string, RoleModelDefaultUpdatePayload>;
+}
+
+export type WorkProposalMode =
+  | "read_only"
+  | "reuse_idle"
+  | "steer_active"
+  | "queue_next_turn"
+  | "start_fresh"
+  | "confirm_decision"
+  | "clarify";
+
+export type WorkProposalModelScope = "this_action" | "session_default" | "role_default";
+
+export interface WorkProposalEvidencePayload {
+  kind: string;
+  entry_id: string;
+  label: string;
+  verified: boolean;
+}
+
+export interface WorkProposalModelChoicePayload {
+  preset: string;
+  provider: string;
+  model: string;
+  locality: ModelLocality;
+  reasoning_effort: string | null;
+  config_fingerprint: string;
+  scope: WorkProposalModelScope;
+  locality_disclosure: string;
+  matches_requested_locality: boolean;
+}
+
+export interface WorkProposalWorkspaceScopePayload {
+  folder_path: string | null;
+  shared_context_summary: string;
+  grants_new_access: boolean;
+}
+
+export type WorkProposalInc2OwnerAction =
+  | "projects.question.resolve"
+  | "projects.decision.correct"
+  | "projects.outcome.update"
+  | "projects.assignment.attach";
+
+export interface WorkProposalOwnerActionHint {
+  action: WorkProposalInc2OwnerAction | string;
+  label?: string | null;
+  payload?: Record<string, unknown> | null;
+  params?: Record<string, unknown> | null;
+  attention_item?: AttentionItemPayload | null;
+  [key: string]: unknown;
+}
+
+export interface WorkProposalPayload {
+  proposal_id: string;
+  presentation_id: string | null;
+  mode: WorkProposalMode;
+  executable_in_inc3: boolean;
+  project_id: string | null;
+  project_name: string | null;
+  outcome_id: string | null;
+  outcome_objective: string | null;
+  destination_assignment_id: string | null;
+  destination_session_key: string | null;
+  destination_label: string | null;
+  role: string | null;
+  instruction: string | null;
+  source_evidence: WorkProposalEvidencePayload[];
+  model_choice: WorkProposalModelChoicePayload | null;
+  workspace_scope: WorkProposalWorkspaceScopePayload;
+  fit_rationale: string;
+  warnings: string[];
+  clarification_prompt: string | null;
+  owner_action_hint: WorkProposalOwnerActionHint | null;
+}

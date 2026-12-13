@@ -1067,6 +1067,37 @@
       "description": "エージェントの指示、メモリ、スキル、既定の出力を保存します。",
       "summary": "指示、メモリ、スキル",
       "title": "エージェントのホーム"
+    },
+    "modelRouting": {
+      "title": "モデルルーティング",
+      "description": "Kohaku ホームおよび各プロジェクトロールの既定プリセットを選択します。ローカル/クラウドの判定は設定済みプロバイダーとエンドポイントから検証されます。",
+      "mainAssistantTitle": "メインアシスタント (Kohaku)",
+      "mainAssistantHelp": "Kohaku ホームでリクエストを解釈し作業を提案する際に使用されます。",
+      "mainAssistantAria": "メインアシスタントのプリセット",
+      "presetDefaultEffort": "プリセットの既定",
+      "rolePresetAria": "{{role}} のプリセット",
+      "roleEffortAria": "{{role}} の推論レベル",
+      "roleDescriptionAria": "{{role}} の説明ヒント",
+      "roleDescriptionPlaceholder": "このロールを使う場面の短いヒント（任意）",
+      "futureAllocationsOnly": "ロールの既定を変更すると今後の割り当てのみに適用され、既存のセッションは変更されません。",
+      "save": "ルーティングを保存",
+      "savedNotice": "モデルルーティングを保存しました。今後の割り当てに適用されます。",
+      "roles": {
+        "planning": "計画",
+        "coding": "コーディング",
+        "research": "調査",
+        "writing": "執筆"
+      },
+      "locality": {
+        "local": "ローカル",
+        "cloud": "クラウド",
+        "unknown": "不明"
+      },
+      "errors": {
+        "invalidPreset": "選択したモデルプリセットは不明か利用できなくなっています。",
+        "invalidReasoningEffort": "選択した推論レベルはこのプリセットではサポートされていません。",
+        "saveFailed": "モデルルーティング設定を保存できませんでした。"
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "取り消し",
       "revoked": "スナップショットを取り消しました: {{label}}",
       "revokeFailed": "スナップショットを取り消せませんでした。"
+    },
+    "proposal": {
+      "cardAria": "作業提案: {{mode}}",
+      "dismiss": "提案を閉じる",
+      "clarificationTitle": "実行前に確認が必要です",
+      "clarificationFallback": "対象のプロジェクト、送信先、または決定内容を明確にしてください。",
+      "instructionLabel": "提案された指示",
+      "localityDisclosureFallback": "コンテキストは {{locality}} ({{provider}} / {{model}}) に送信されます。",
+      "localityMismatch": "解決されたモデルの配置が指定されたローカル/クラウド制約と一致しません。",
+      "evidenceLabel": "根拠データ",
+      "verified": "検証済み",
+      "unverified": "未検証",
+      "workspaceScopeLabel": "ワークスペース範囲",
+      "noNewFolderAccess": "新しいフォルダアクセス権は付与されません",
+      "accessGrantBlocked": "プレビューではフォルダアクセス変更は許可されません",
+      "noFolderAttached": "フォルダ未添付",
+      "confirmedSaved": "確認して保存しました。",
+      "confirmFailed": "決定を確認できませんでした。もう一度お試しください。",
+      "previewOnlyNotice": "提案プレビュー（Increment 3 では送信無効）",
+      "explicitOwnerConfirmHint": "オーナーの明示的な確認が必要です",
+      "readOnlyNotice": "読み取り専用サマリー",
+      "modes": {
+        "read_only": "読み取り専用",
+        "reuse_idle": "待機セッション再利用",
+        "steer_active": "実行中セッションへ指示",
+        "queue_next_turn": "次のターン",
+        "start_fresh": "新規セッション",
+        "confirm_decision": "決定を確認",
+        "clarify": "要確認"
+      },
+      "locality": {
+        "local": "ローカル",
+        "cloud": "クラウド",
+        "unknown": "不明"
+      },
+      "modelScope": {
+        "this_action": "この操作のみ",
+        "session_default": "セッション既定",
+        "role_default": "ロール既定"
+      },
+      "confirmActions": {
+        "resolveQuestion": "確認して決定を保存",
+        "correctDecision": "確認して決定を訂正",
+        "updateOutcome": "確認して成果を更新",
+        "attachAssignment": "確認してチャットをリンク"
+      }
     }
   }
 }

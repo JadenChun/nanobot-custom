@@ -1067,6 +1067,37 @@
       "description": "Guarda las instrucciones, la memoria, las habilidades y los resultados predeterminados del agente.",
       "summary": "Instrucciones, memoria y habilidades",
       "title": "Carpeta del agente"
+    },
+    "modelRouting": {
+      "title": "Enrutamiento de modelos",
+      "description": "Elige preajustes predeterminados para Kohaku Home y cada rol de proyecto. La localidad se verifica desde el proveedor y el endpoint configurados.",
+      "mainAssistantTitle": "Asistente principal (Kohaku)",
+      "mainAssistantHelp": "Usado por Kohaku Home al interpretar solicitudes y proponer trabajo.",
+      "mainAssistantAria": "Preajuste del asistente principal",
+      "presetDefaultEffort": "Predeterminado del preajuste",
+      "rolePresetAria": "Preajuste para {{role}}",
+      "roleEffortAria": "Esfuerzo de razonamiento para {{role}}",
+      "roleDescriptionAria": "Indicación de descripción para {{role}}",
+      "roleDescriptionPlaceholder": "Indicación breve opcional sobre cuándo usar este rol",
+      "futureAllocationsOnly": "Cambiar los valores predeterminados de rol solo afecta a asignaciones futuras y deja sin cambios las sesiones existentes.",
+      "save": "Guardar enrutamiento",
+      "savedNotice": "Enrutamiento de modelos guardado. Las asignaciones futuras usarán estos valores.",
+      "roles": {
+        "planning": "Planificación",
+        "coding": "Programación",
+        "research": "Investigación",
+        "writing": "Redacción"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Nube",
+        "unknown": "Desconocida"
+      },
+      "errors": {
+        "invalidPreset": "El preajuste de modelo seleccionado es desconocido o ya no está disponible.",
+        "invalidReasoningEffort": "El esfuerzo de razonamiento seleccionado no es compatible con este preajuste.",
+        "saveFailed": "No se pudo guardar la configuración de enrutamiento de modelos."
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "Revocar",
       "revoked": "Instantánea revocada: {{label}}.",
       "revokeFailed": "No se pudo revocar la instantánea."
+    },
+    "proposal": {
+      "cardAria": "Propuesta de trabajo: {{mode}}",
+      "dismiss": "Descartar propuesta",
+      "clarificationTitle": "Se necesita aclaración antes de actuar",
+      "clarificationFallback": "Aclara a qué proyecto, destino o decisión te refieres.",
+      "instructionLabel": "Instrucción propuesta",
+      "localityDisclosureFallback": "El contexto se enviará a {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "La localidad resuelta del modelo no coincide con tu restricción solicitada.",
+      "evidenceLabel": "Evidencia fuente",
+      "verified": "Verificada",
+      "unverified": "No verificada",
+      "workspaceScopeLabel": "Ámbito del espacio de trabajo",
+      "noNewFolderAccess": "No se concede acceso a nuevas carpetas",
+      "accessGrantBlocked": "No se permiten cambios de acceso a carpetas en la vista previa",
+      "noFolderAttached": "Sin carpeta adjunta",
+      "confirmedSaved": "Confirmado y guardado.",
+      "confirmFailed": "No se pudo confirmar la decisión. Inténtalo de nuevo.",
+      "previewOnlyNotice": "Vista previa de sugerencia (envío desactivado en el Incremento 3)",
+      "explicitOwnerConfirmHint": "Requiere confirmación explícita del propietario",
+      "readOnlyNotice": "Resumen de solo lectura",
+      "modes": {
+        "read_only": "Solo lectura",
+        "reuse_idle": "Reutilizar inactiva",
+        "steer_active": "Guiar activa",
+        "queue_next_turn": "Siguiente turno",
+        "start_fresh": "Nueva sesión",
+        "confirm_decision": "Confirmar decisión",
+        "clarify": "Necesita aclaración"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Nube",
+        "unknown": "Desconocida"
+      },
+      "modelScope": {
+        "this_action": "Esta acción",
+        "session_default": "Predeterminado de sesión",
+        "role_default": "Predeterminado de rol"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Confirmar y guardar decisión",
+        "correctDecision": "Confirmar y corregir decisión",
+        "updateOutcome": "Confirmar y actualizar resultado",
+        "attachAssignment": "Confirmar y vincular chat"
+      }
     }
   }
 }

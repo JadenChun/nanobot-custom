@@ -100,8 +100,10 @@ import type {
   RevokeArtifactResponse,
   ShareArtifactRequest,
   ShareArtifactResponse,
+  SuperAgentModelRoutingPayload,
   UpdateOutcomeRequest,
   UpdateOutcomeResponse,
+  UpdateSuperAgentModelRoutingRequest,
 } from "./projects-types";
 import { fetchWithTimeout } from "./http";
 
@@ -2182,6 +2184,20 @@ export async function updateAutoFallback(
   return mutation<SettingsPayload>(transport, "settings.agent.update", {
     auto_fallback: enabled,
   });
+}
+
+export async function updateSuperAgentModelRouting(
+  transport: WebUIMutationTransport,
+  payload: UpdateSuperAgentModelRoutingRequest,
+): Promise<SuperAgentModelRoutingPayload> {
+  return mutation<SuperAgentModelRoutingPayload>(
+    transport,
+    "settings.superagent.model_routing.update",
+    {
+      main_assistant: payload.main_assistant,
+      role_defaults: payload.role_defaults,
+    },
+  );
 }
 
 export async function toggleProviderModel(
