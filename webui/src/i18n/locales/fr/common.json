@@ -78,7 +78,11 @@
     "automations": "Automatisations",
     "skills": {
       "title": "Compétences"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "Projets",
+    "chatsHeading": "Discussions",
+    "newManualChat": "Nouvelle discussion"
   },
   "settings": {
     "backToChat": "Retour au chat",
@@ -99,7 +103,7 @@
       "channels": "Canaux",
       "runtime": "Système",
       "advanced": "Sécurité",
-      "folders": "Dossiers",
+      "folders": "Dossiers et espaces de travail",
       "cliApps": "Applications CLI",
       "mcp": "MCP",
       "apps": "Applications",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "Lecture seule par défaut",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "Dossiers",
+      "title": "Dossiers et espaces de travail",
       "description": "Les règles Sandbox enregistrées contrôlent l’écriture. La carte facilite la navigation. L’accès complet utilise les droits habituels de votre compte système.",
       "refresh": "Actualiser les dossiers",
       "add": "Ajouter un dossier",

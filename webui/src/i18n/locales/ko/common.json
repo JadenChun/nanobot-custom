@@ -78,7 +78,11 @@
     "automations": "자동화",
     "skills": {
       "title": "스킬"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "프로젝트",
+    "chatsHeading": "채팅",
+    "newManualChat": "새 채팅"
   },
   "settings": {
     "backToChat": "채팅으로 돌아가기",
@@ -99,7 +103,7 @@
       "channels": "채널",
       "runtime": "시스템",
       "advanced": "보안",
-      "folders": "폴더",
+      "folders": "폴더 및 작업 공간",
       "cliApps": "CLI 앱",
       "mcp": "MCP",
       "apps": "앱",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "기본 읽기 전용",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "폴더",
+      "title": "폴더 및 작업 공간",
       "description": "저장된 샌드박스 규칙이 쓰기를 제어합니다. 지도는 탐색을 돕습니다. 전체 접근은 OS 계정의 일반 권한을 사용합니다.",
       "refresh": "폴더 새로고침",
       "add": "폴더 추가",

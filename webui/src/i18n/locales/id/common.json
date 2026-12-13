@@ -78,7 +78,11 @@
     "automations": "Otomasi",
     "skills": {
       "title": "Keterampilan"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "Proyek",
+    "chatsHeading": "Obrolan",
+    "newManualChat": "Obrolan baru"
   },
   "settings": {
     "backToChat": "Kembali ke chat",
@@ -99,7 +103,7 @@
       "channels": "Kanal",
       "runtime": "Sistem",
       "advanced": "Keamanan",
-      "folders": "Folder",
+      "folders": "Folder & Ruang kerja",
       "cliApps": "Aplikasi CLI",
       "mcp": "MCP",
       "apps": "Aplikasi",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "Hanya baca secara default",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "Folder",
+      "title": "Folder & Ruang kerja",
       "description": "Aturan Sandbox tersimpan mengatur penulisan. Peta membantu navigasi. Akses penuh memakai izin akun OS biasa.",
       "refresh": "Segarkan folder",
       "add": "Tambah folder",

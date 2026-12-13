@@ -205,7 +205,7 @@ export function FoldersProjectsManager({ workspaces, onRefreshWorkspaces, onPick
 
   return <div className={cn("space-y-4", className)}>
     <div className="flex items-start justify-between gap-3">
-      <div><h3 className="text-sm font-semibold">{text("title", "Folders")}</h3>
+      <div><h3 className="text-sm font-semibold">{text("title", "Folders & Workspaces")}</h3>
         <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">{text("description", "Stored Sandbox rules control writes. Agent map shortcuts help navigation. Full access uses normal OS-account access.")}</p>
       </div>
       <div className="flex shrink-0 gap-2">

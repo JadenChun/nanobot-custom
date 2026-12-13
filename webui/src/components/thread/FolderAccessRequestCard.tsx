@@ -1177,7 +1177,7 @@ function ExistingFolderAccessRequestCard({
                         {
                           value: "always",
                           title: t("workspace.recovery.alwaysAllow", { defaultValue: "Always allow" }),
-                          description: t("workspace.recovery.alwaysAllowDescription", { defaultValue: "Saved for future use. Manage in Folders & projects." }),
+                          description: t("workspace.recovery.alwaysAllowDescription", { defaultValue: "Saved for future use. Manage in Folders & Workspaces." }),
                           disabled: false,
                         },
                       ] as const).map((option) => {
@@ -1280,7 +1280,7 @@ function ExistingFolderAccessRequestCard({
                   {permissionV2Enabled
                     ? duration === "once"
                       ? t("workspace.recovery.allowOnceDescription", { defaultValue: "For this task, including Continue steps. Not saved for future tasks." })
-                      : t("workspace.recovery.alwaysAllowDescription", { defaultValue: "Saved for future use. Manage in Folders & projects." })
+                      : t("workspace.recovery.alwaysAllowDescription", { defaultValue: "Saved for future use. Manage in Folders & Workspaces." })
                     : t("workspace.recovery.persistence", { defaultValue: "Saved folder access applies to normal chats in this Kohaku instance. The folder becomes the current chat's working folder only after you save and use it." })}
                 </p>
                 {error ? <p role="alert" className="text-[11.5px] text-destructive">{error}</p> : null}

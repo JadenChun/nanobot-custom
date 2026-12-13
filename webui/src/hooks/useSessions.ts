@@ -2626,7 +2626,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     historyAccessDenied: state.historyAccessDenied === true,
     sessionIncarnation:
       state.key === key && state.sourceOrigin
-        ? `${state.sourceOrigin.incarnation}:${state.sourceOrigin.generation}`
+        ? `${state.sourceOrigin.store_identity}:${state.sourceOrigin.session_key}:${state.sourceOrigin.incarnation}:${state.sourceOrigin.generation}`
         : null,
     refresh,
     refreshLiveControls,

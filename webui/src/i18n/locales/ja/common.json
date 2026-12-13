@@ -78,7 +78,11 @@
     "automations": "自動タスク",
     "skills": {
       "title": "スキル"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "プロジェクト",
+    "chatsHeading": "チャット",
+    "newManualChat": "新しいチャット"
   },
   "settings": {
     "backToChat": "チャットに戻る",
@@ -99,7 +103,7 @@
       "channels": "チャンネル",
       "runtime": "システム",
       "advanced": "セキュリティ",
-      "folders": "フォルダー",
+      "folders": "フォルダとワークスペース",
       "cliApps": "CLI アプリ",
       "mcp": "MCP",
       "apps": "アプリ",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "既定では読み取り専用",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "フォルダー",
+      "title": "フォルダとワークスペース",
       "description": "保存したサンドボックスのルールで書き込みを制御します。マップは移動を助けます。フルアクセスでは OS アカウントの通常の権限を使います。",
       "refresh": "フォルダーを更新",
       "add": "フォルダーを追加",

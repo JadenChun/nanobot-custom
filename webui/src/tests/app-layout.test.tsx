@@ -591,14 +591,14 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const newTopicButton = within(sidebar).getByRole("button", { name: "New topic" });
+    const newTopicButton = within(sidebar).getByRole("button", { name: "Kohaku" });
 
     expect(newTopicButton).toHaveAttribute("aria-current", "page");
     expect(newTopicButton).not.toHaveClass("bg-sidebar-accent");
     expect(newTopicButton).toHaveClass("transition-[width,padding,color]");
     expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
       "data-active-id",
-      "new-chat",
+      "kohaku-home",
     );
   });
 
@@ -713,7 +713,7 @@ describe("App layout", () => {
     expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
     expect(createChatSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
     expect(discardTemporaryChatSpy).not.toHaveBeenCalled();
     const secondToggle = screen.getByRole("button", { name: "Temporary chat" });
     expect(secondToggle).toHaveAttribute("aria-pressed", "false");
@@ -810,7 +810,7 @@ describe("App layout", () => {
     expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat");
     expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
     const temporaryToggle = screen.getByRole("button", { name: "Temporary chat" });
     expect(temporaryToggle).toHaveClass("h-8", "w-8", "rounded-full");
     expect(within(temporaryToggle).queryByText("Temporary chat")).not.toBeInTheDocument();
@@ -3441,7 +3441,7 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
     await waitFor(() => expect(document.title).toBe("Kohaku"));
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
@@ -3481,7 +3481,7 @@ describe("App layout", () => {
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     expect(within(sidebar).getByText("Q2 roadmap")).toBeInTheDocument();
     expect(within(sidebar).getByText("Travel ideas")).toBeInTheDocument();
-    const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
+    const newChatButton = within(sidebar).getByRole("button", { name: "Kohaku" });
     const searchButton = within(sidebar).getByRole("button", { name: "Search" });
     expect(
       newChatButton.compareDocumentPosition(searchButton) &
@@ -3611,10 +3611,10 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
 
-    const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
+    const newChatButton = within(sidebar).getByRole("button", { name: "Kohaku" });
     expect(newChatButton).toHaveAttribute(
       "title",
-      "New topic (Ctrl+Shift+O)",
+      "Kohaku (Ctrl+Shift+O)",
     );
     expect(newChatButton).toHaveAttribute(
       "aria-keyshortcuts",
@@ -3629,9 +3629,9 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
 
-    expect(within(sidebar).getByRole("button", { name: "New topic" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute(
       "title",
-      "New topic (⌘⇧O)",
+      "Kohaku (⌘⇧O)",
     );
   });
 
@@ -3701,7 +3701,7 @@ describe("App layout", () => {
 
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();
     const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    expect(within(rail).getByRole("button", { name: "New topic" })).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: "Kohaku" })).toBeInTheDocument();
     expect(within(rail).getByRole("button", { name: "Search" })).toBeInTheDocument();
     expect(within(rail).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
     expect(within(rail).queryByText("Existing chat")).not.toBeInTheDocument();
@@ -3710,7 +3710,7 @@ describe("App layout", () => {
     await waitFor(() => expect(sidebarAside.style.width).toBe("232px"));
 
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
     expect(createChatSpy).not.toHaveBeenCalled();
     expect(screen.getByText(HERO_GREETING_PATTERN)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();

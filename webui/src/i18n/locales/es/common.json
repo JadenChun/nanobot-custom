@@ -78,7 +78,11 @@
     "automations": "Automatizaciones",
     "skills": {
       "title": "Habilidades"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "Proyectos",
+    "chatsHeading": "Chats",
+    "newManualChat": "Nuevo chat"
   },
   "settings": {
     "backToChat": "Volver al chat",
@@ -99,7 +103,7 @@
       "channels": "Canales",
       "runtime": "Sistema",
       "advanced": "Seguridad",
-      "folders": "Carpetas",
+      "folders": "Carpetas y espacios de trabajo",
       "cliApps": "Aplicaciones CLI",
       "mcp": "MCP",
       "apps": "Aplicaciones",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "Solo lectura por defecto",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "Carpetas",
+      "title": "Carpetas y espacios de trabajo",
       "description": "Las reglas Sandbox guardadas controlan la escritura. El mapa ayuda a navegar. El acceso completo usa los permisos normales de tu cuenta del sistema.",
       "refresh": "Actualizar carpetas",
       "add": "Añadir carpeta",

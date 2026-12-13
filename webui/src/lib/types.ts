@@ -1,4 +1,5 @@
 import type { ContextCompaction, NotificationEvent, RecoveryState, RetryStatus as WireRetryStatus } from "../../../packages/client-events/notifications";
+import type { ProjectsInvalidatedEvent } from "./projects-types";
 export type { RecoveryState, RecoveryStatus } from "../../../packages/client-events/notifications";
 
 type Role = "user" | "assistant" | "tool" | "system";
@@ -1085,6 +1086,7 @@ export interface SidebarStatePayload {
   project_name_overrides: Record<string, string>;
   tags_by_key: Record<string, string[]>;
   collapsed_groups: Record<string, boolean>;
+  home_session_key?: string | null;
   /** Legacy pane-group state. The gateway still stores and validates it. */
   workbench?: unknown;
   view: SidebarViewState;
@@ -2324,6 +2326,7 @@ export type InboundEvent =
       event: "sidebar_state_updated";
       state: SidebarStatePayload;
     }
+  | ProjectsInvalidatedEvent
   | { event: "settings_updated" }
   | {
       event: "attachment_stored";

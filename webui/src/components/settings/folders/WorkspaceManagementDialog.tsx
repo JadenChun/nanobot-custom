@@ -28,7 +28,7 @@ export function WorkspaceManagementDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[min(88dvh,52rem)] w-[min(calc(100vw-1rem),52rem)] max-w-3xl overflow-y-auto p-4 sm:p-6">
         <DialogHeader className="pr-8 text-left">
-          <DialogTitle>{t("settings.nav.folders", { defaultValue: "Folders & projects" })}</DialogTitle>
+          <DialogTitle>{t("settings.nav.folders", { defaultValue: "Folders & Workspaces" })}</DialogTitle>
           <DialogDescription>
             {t("workspace.management.dialogDescription", { defaultValue: "Choose folders Kohaku may use and the projects it remembers." })}
           </DialogDescription>

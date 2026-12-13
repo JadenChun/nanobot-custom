@@ -78,7 +78,11 @@
     "automations": "自動任務",
     "skills": {
       "title": "技能"
-    }
+    },
+    "kohakuHome": "Kohaku",
+    "projects": "專案",
+    "chatsHeading": "對話",
+    "newManualChat": "新對話"
   },
   "settings": {
     "backToChat": "返回聊天",
@@ -99,7 +103,7 @@
       "channels": "通訊管道",
       "runtime": "系統",
       "advanced": "安全",
-      "folders": "資料夾",
+      "folders": "資料夾與工作區",
       "cliApps": "CLI 應用程式",
       "mcp": "MCP",
       "apps": "應用程式",
@@ -1948,7 +1952,7 @@
       "defaultReadOnly": "預設唯讀",
       "agentWorkspaceWrite": "Read and write · Agent workspace",
       "agentWorkspaceDefault": "Agent workspace default",
-      "title": "資料夾",
+      "title": "資料夾與工作區",
       "description": "儲存的沙箱規則控制寫入。目錄索引用於快速導覽。完整存取使用作業系統帳戶的正常權限。",
       "refresh": "重新整理資料夾",
       "add": "新增資料夾",

@@ -42,7 +42,7 @@ const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: LucideIcon; fal
   { key: "voice", icon: Mic, fallback: "Voice" },
   { key: "browser", icon: Globe2, fallback: "Web" },
   { key: "channels", icon: MessageCircle, fallback: "Channels" },
-  { key: "folders", icon: Folder, fallback: "Folders & projects" },
+  { key: "folders", icon: Folder, fallback: "Folders & Workspaces" },
   { key: "runtime", icon: Server, fallback: "System" },
   { key: "advanced", icon: ShieldCheck, fallback: "Security" },
   { key: "remote_access", icon: Smartphone, fallback: "Remote access" },
