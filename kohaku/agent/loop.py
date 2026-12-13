@@ -164,7 +164,11 @@ from kohaku.command.builtin import USER_SHELL_COMMAND
 from kohaku.command.router import normalize_command_text
 from kohaku.config.schema import AgentDefaults, ModelPresetConfig
 from kohaku.context.compiler import PromptCompiler
-from kohaku.context.memory_pipeline import MemoryPipeline, MemorySearchTool
+from kohaku.context.memory_pipeline import (
+    MemoryEligibilityChecker,
+    MemoryPipeline,
+    MemorySearchTool,
+)
 from kohaku.context.tool_search import ToolSearchTool
 from kohaku.context.tool_surface import ACTIVATED_TOOLS_METADATA, ToolSurface, ToolSurfaceState
 from kohaku.context.types import TurnKind
@@ -845,6 +849,7 @@ class AgentLoop:
         media_root: Path | None = None,
         config_path: Path | None = None,
         exec_session_manager: ExecSessionManager | None = None,
+        memory_eligibility_checker: MemoryEligibilityChecker | None = None,
     ):
         from kohaku.config.paths import get_default_sessions_root
 
@@ -1067,8 +1072,12 @@ class AgentLoop:
             ),
         )
         self.compaction_model = compaction_model
+        self._memory_eligibility_checker = memory_eligibility_checker
         self.memory_pipeline = MemoryPipeline(
-            self.context.memory, threshold=memory_phase2_threshold, max_rollouts=max_rollout_summaries,
+            self.context.memory,
+            threshold=memory_phase2_threshold,
+            max_rollouts=max_rollout_summaries,
+            eligibility_checker=memory_eligibility_checker,
         )
         self._source_compaction_idle_timeout_seconds = source_compaction_idle_timeout_seconds
         self._source_compaction_overall_timeout_seconds = source_compaction_overall_timeout_seconds
@@ -1680,8 +1689,22 @@ class AgentLoop:
         )
         loader = ToolLoader()
         registered = loader.load(ctx, self.tools)
+        search = self.tools.get("memory_search")
+        if isinstance(search, MemorySearchTool) and self._memory_eligibility_checker is not None:
+            search.set_eligibility_checker(self._memory_eligibility_checker)
 
         logger.info("Registered {} tools: {}", len(registered), registered)
+
+    def set_memory_eligibility_checker(
+        self,
+        checker: MemoryEligibilityChecker | None,
+    ) -> None:
+        """Install or replace the memory eligibility callback across pipeline and search."""
+        self._memory_eligibility_checker = checker
+        self.memory_pipeline.set_eligibility_checker(checker)
+        search = self.tools.get("memory_search")
+        if isinstance(search, MemorySearchTool):
+            search.set_eligibility_checker(checker)
 
     async def control_delegated_child(
         self,

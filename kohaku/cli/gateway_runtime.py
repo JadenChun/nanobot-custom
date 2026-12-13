@@ -389,6 +389,7 @@ def _run_gateway(
     )
     from kohaku.llm_usage import record_llm_call
     from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.memory_guard import ProjectMemoryGuard
     from kohaku.projects.projection import ProjectsReadProjection
     from kohaku.projects.store import WorkStore
     from kohaku.providers.factory import (
@@ -411,6 +412,7 @@ def _run_gateway(
         build_webui_fallback_model_observer,
     )
     from kohaku.triggers.local_store import LocalTriggerStore
+    from kohaku.webui.sidebar_state import read_webui_sidebar_state
 
     local_triggers = LocalTriggerStore(config.workspace_path)
 
@@ -459,6 +461,20 @@ def _run_gateway(
             work_store = None
             projects_projection = None
             projects_unavailable_detail = str(exc)
+        agent.set_memory_eligibility_checker(
+            ProjectMemoryGuard(
+                work_store,
+                store_identity=owner_store_id,
+                home_session_key_provider=lambda: (
+                    home_key
+                    if isinstance(
+                        (home_key := read_webui_sidebar_state().get("home_session_key")),
+                        str,
+                    )
+                    else None
+                ),
+            )
+        )
         projects_invalidator = ProjectsInvalidationCoordinator(
             bus=bus,
             work_store=work_store,
@@ -690,6 +706,7 @@ def _run_gateway(
                     await work_store.initialize()
                 except Exception as exc:
                     logger.warning("Projects work store initialization failed: {}", exc)
+                    agent.set_memory_eligibility_checker(ProjectMemoryGuard(None))
                     websocket_channel = channels.get_channel("websocket")
                     ws_gateway = getattr(websocket_channel, "gateway", None)
                     http_handler = getattr(ws_gateway, "http", None)
