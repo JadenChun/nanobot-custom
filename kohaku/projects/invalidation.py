@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import inspect
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from loguru import logger
@@ -19,6 +21,7 @@ from kohaku.bus.outbound_events import (
 from kohaku.bus.queue import MessageBus
 from kohaku.bus.runtime_events import (
     GoalStateChanged,
+    InjectionCommitted,
     PlanStateChanged,
     RuntimeModelChanged,
     SessionTurnPersisted,
@@ -26,8 +29,10 @@ from kohaku.bus.runtime_events import (
     TurnCompleted,
     TurnRunStatusChanged,
     TurnRuntimeAdmitted,
+    UserInputCommitted,
 )
 from kohaku.events import AgentEvent
+from kohaku.projects.models import SourceOriginLike, utc_now
 from kohaku.projects.store import WorkStore
 
 InvalidationReason = Literal[
@@ -53,6 +58,36 @@ _REASON_PRIORITY: dict[InvalidationReason, int] = {
 }
 
 
+_MAX_PREVIEW_CHARS = 200
+
+
+@dataclass(frozen=True, slots=True)
+class ObservedDirectInput:
+    """In-memory boundary record of a committed direct user input or injection."""
+
+    session_key: str
+    event_id: str | None
+    preview: str | None
+    source_revision: int | None
+    store_identity: str | None
+    incarnation: str | None
+    generation: int | None
+    joined: bool
+    kind: Literal["user_input", "injection"]
+    observed_at: datetime
+
+
+def _collapse_preview(text: str | None) -> str | None:
+    if not isinstance(text, str):
+        return None
+    collapsed = " ".join(text.split())
+    if not collapsed:
+        return None
+    if len(collapsed) <= _MAX_PREVIEW_CHARS:
+        return collapsed
+    return collapsed[: _MAX_PREVIEW_CHARS - 1].rstrip() + "…"
+
+
 class ProjectsInvalidationCoordinator:
     """Coalesce runtime, access, and work events into content-free ``projects_invalidated`` hints.
 
@@ -67,11 +102,13 @@ class ProjectsInvalidationCoordinator:
         work_store: WorkStore | None = None,
         emitter: InvalidateEmitter | None = None,
         coalesce_delay_s: float = 0.05,
+        max_direct_inputs_per_session: int = 64,
     ) -> None:
         self._bus = bus
         self._work_store = work_store
         self._emitter = emitter
         self._coalesce_delay_s = max(0.0, coalesce_delay_s)
+        self._max_direct_inputs_per_session = max(1, max_direct_inputs_per_session)
 
         self._unsubscribes: list[Callable[[], None]] = []
         self._pending_reason: InvalidationReason | None = None
@@ -84,6 +121,7 @@ class ProjectsInvalidationCoordinator:
         self._last_run_state: dict[
             str, tuple[str | None, str | None, str | None, int | None]
         ] = {}
+        self._direct_inputs: dict[str, list[ObservedDirectInput]] = {}
 
     def set_emitter(self, emitter: InvalidateEmitter | None) -> None:
         """Install or replace the WebSocket broadcast callback."""
@@ -102,6 +140,8 @@ class ProjectsInvalidationCoordinator:
                     self._bus.subscribe(self._on_turn_persisted, SessionTurnPersisted),
                     self._bus.subscribe(self._on_turn_runtime_admitted, TurnRuntimeAdmitted),
                     self._bus.subscribe(self._on_runtime_model_changed, RuntimeModelChanged),
+                    self._bus.subscribe(self._on_user_input_committed, UserInputCommitted),
+                    self._bus.subscribe(self._on_injection_committed, InjectionCommitted),
                 ]
             )
         return self.close
@@ -226,6 +266,184 @@ class ProjectsInvalidationCoordinator:
     def _on_runtime_model_changed(self, _event: RuntimeModelChanged) -> None:
         self._enqueue(reason="work", global_refresh=True)
 
+    def _record_direct_input(
+        self,
+        *,
+        session_key: str,
+        channel: str,
+        metadata: dict[str, object],
+        event_id: str | None,
+        preview: str | None,
+        store_identity: str | None,
+        incarnation: str | None,
+        generation: int | None,
+        joined: bool,
+        kind: Literal["user_input", "injection"],
+    ) -> None:
+        if channel == "system" and metadata.get("direct_input") is not True:
+            return
+        raw_rev = metadata.get("source_revision")
+        source_revision = raw_rev if type(raw_rev) is int and raw_rev >= 0 else None
+        raw_store = metadata.get("store_identity")
+        resolved_store = (
+            store_identity
+            if store_identity
+            else (raw_store if isinstance(raw_store, str) and raw_store.strip() else None)
+        )
+        raw_inc = metadata.get("incarnation")
+        resolved_inc = (
+            incarnation
+            if incarnation
+            else (raw_inc if isinstance(raw_inc, str) and raw_inc.strip() else None)
+        )
+        raw_gen = metadata.get("generation")
+        resolved_gen = (
+            generation
+            if generation is not None
+            else (raw_gen if type(raw_gen) is int and raw_gen >= 0 else None)
+        )
+        record = ObservedDirectInput(
+            session_key=session_key,
+            event_id=event_id if isinstance(event_id, str) and event_id.strip() else None,
+            preview=_collapse_preview(preview),
+            source_revision=source_revision,
+            store_identity=resolved_store,
+            incarnation=resolved_inc,
+            generation=resolved_gen,
+            joined=joined,
+            kind=kind,
+            observed_at=utc_now(),
+        )
+        items = self._direct_inputs.setdefault(session_key, [])
+        if record.event_id is not None:
+            for idx, existing in enumerate(items):
+                if existing.event_id == record.event_id:
+                    items[idx] = ObservedDirectInput(
+                        session_key=existing.session_key,
+                        event_id=existing.event_id,
+                        preview=existing.preview or record.preview,
+                        source_revision=(
+                            record.source_revision
+                            if record.source_revision is not None
+                            else existing.source_revision
+                        ),
+                        store_identity=existing.store_identity or record.store_identity,
+                        incarnation=existing.incarnation or record.incarnation,
+                        generation=(
+                            existing.generation
+                            if existing.generation is not None
+                            else record.generation
+                        ),
+                        joined=existing.joined or record.joined,
+                        kind=existing.kind,
+                        observed_at=existing.observed_at,
+                    )
+                    return
+        items.append(record)
+        if len(items) > self._max_direct_inputs_per_session:
+            del items[: len(items) - self._max_direct_inputs_per_session]
+
+    def _on_user_input_committed(self, event: UserInputCommitted) -> None:
+        session_key = event.context.session_key
+        if not session_key:
+            return
+        meta = event.context.metadata
+        proof = event.input_attempt_proof
+        event_id: str | None = None
+        store_identity: str | None = None
+        incarnation: str | None = None
+        generation: int | None = None
+        if event.input is not None:
+            event_id = event.input.event_id
+        if proof is not None:
+            if event_id is None:
+                event_id = proof.event_id
+            src = getattr(proof.attempt, "source", None)
+            if src is not None:
+                store_identity = getattr(src, "store_identity", None)
+                incarnation = getattr(src, "incarnation", None)
+                raw_gen = getattr(src, "generation", None)
+                if type(raw_gen) is int and raw_gen >= 0:
+                    generation = raw_gen
+        if event_id is None and isinstance(meta.get("event_id"), str):
+            event_id = str(meta["event_id"])
+        raw_preview = (
+            event.input.content
+            if event.input is not None
+            else (meta.get("preview") if isinstance(meta.get("preview"), str) else None)
+        )
+        self._record_direct_input(
+            session_key=session_key,
+            channel=event.context.channel,
+            metadata=meta,
+            event_id=event_id,
+            preview=raw_preview,
+            store_identity=store_identity,
+            incarnation=incarnation,
+            generation=generation,
+            joined=bool(event.joined),
+            kind="user_input",
+        )
+        self._enqueue(reason="work", session_key=session_key)
+
+    def _on_injection_committed(self, event: InjectionCommitted) -> None:
+        session_key = event.context.session_key
+        if not session_key:
+            return
+        meta = event.context.metadata
+        event_id = (
+            event.input.event_id
+            if event.input is not None
+            else (str(meta["event_id"]) if isinstance(meta.get("event_id"), str) else None)
+        )
+        raw_preview = (
+            event.input.content
+            if event.input is not None
+            else (meta.get("preview") if isinstance(meta.get("preview"), str) else None)
+        )
+        self._record_direct_input(
+            session_key=session_key,
+            channel=event.context.channel,
+            metadata=meta,
+            event_id=event_id,
+            preview=raw_preview,
+            store_identity=None,
+            incarnation=None,
+            generation=None,
+            joined=False,
+            kind="injection",
+        )
+        self._enqueue(reason="work", session_key=session_key)
+
+    def direct_inputs_since(
+        self,
+        session_key: str,
+        *,
+        origin: SourceOriginLike | None = None,
+        since_source_revision: int | None = None,
+        since_created_at: datetime | None = None,
+    ) -> list[ObservedDirectInput]:
+        """Return observed direct inputs on ``session_key`` after the given boundary."""
+        entries = self._direct_inputs.get(session_key)
+        if not entries:
+            return []
+        matched: list[ObservedDirectInput] = []
+        for entry in entries:
+            if origin is not None:
+                if entry.store_identity is not None and entry.store_identity != origin.store_identity:
+                    continue
+                if entry.incarnation is not None and entry.incarnation != origin.incarnation:
+                    continue
+                if entry.generation is not None and entry.generation != origin.generation:
+                    continue
+            if since_source_revision is not None and entry.source_revision is not None:
+                if entry.source_revision <= since_source_revision:
+                    continue
+            elif since_created_at is not None and entry.observed_at < since_created_at:
+                continue
+            matched.append(entry)
+        return matched
+
     def _enqueue(
         self,
         *,
@@ -349,5 +567,6 @@ class ProjectsInvalidationCoordinator:
 __all__ = [
     "InvalidateEmitter",
     "InvalidationReason",
+    "ObservedDirectInput",
     "ProjectsInvalidationCoordinator",
 ]

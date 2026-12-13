@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 34,
+      "row_count": 44,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -202,6 +202,606 @@
             "evidence": [
               "kohaku/projects/projection.py",
               "kohaku/remote/edge.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.project.create",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Create project",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/create"
+          },
+          "ui": {
+            "entry": "Projects view"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.project.create",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner creates project idempotently"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.outcome.create",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Create outcome",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/outcomes/create"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.outcome.create",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner creates outcome idempotently"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.outcome.update",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Update outcome",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/outcomes/update"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.outcome.update",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner updates outcome with revision check"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.assignment.attach",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Attach assignment",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/assignments/attach"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.assignment.attach",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner attaches compatible session passing reuse policy"
+            ],
+            "negative": [
+              "reuse_denied and non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.assignment.end",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "End assignment",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/assignments/end"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.assignment.end",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner ends assignment and revokes artifacts"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.assignment.reconnect",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Reconnect assignment",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/assignments/reconnect"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.assignment.reconnect",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner atomically reconnects reset session with zero transfer"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.question.resolve",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Resolve work question",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/questions/resolve"
+          },
+          "ui": {
+            "entry": "Work question card"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.question.resolve",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner resolves question and records decision atomically"
+            ],
+            "negative": [
+              "direct_input_conflict and non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.decision.correct",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Correct decision",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/decisions/correct"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.decision.correct",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner supersedes decision and selectively flags dependent results"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.artifact.share",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Share artifact",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/artifacts/share"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.artifact.share",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner shares immutable file snapshot with named assignment"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.artifact.revoke",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Revoke shared artifact",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/artifacts/revoke"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.artifact.revoke",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner revokes shared artifact"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
             ]
           },
           "exception": null,

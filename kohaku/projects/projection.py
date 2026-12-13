@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
 from kohaku.projects.models import (
     AssignmentRecord,
     OutcomeDisposition,
@@ -31,6 +32,7 @@ from kohaku.projects.protocols import (
     SavedSourceReader,
     SettledTurnDispositionLike,
 )
+from kohaku.projects.shared_artifacts import ArtifactStatus, SharedArtifactStore
 from kohaku.projects.store import WorkStore
 from kohaku.webui.session_identity import webui_chat_id
 
@@ -103,6 +105,22 @@ class ApprovalTargetPayload(BaseModel):
     child_id: str | None = None
 
 
+class QuestionChoicePayload(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    label: str
+    value: str
+
+
+class InterveningDirectInputPayload(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    current_source_revision: int
+    event_ids: list[str] = Field(default_factory=list)
+    previews: list[str] = Field(default_factory=list)
+
+
 class AttentionItemPayload(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -118,6 +136,14 @@ class AttentionItemPayload(BaseModel):
     prompt: str
     created_at: str | None = None
     approval_target: ApprovalTargetPayload | None = None
+    question_entry_id: str | None = None
+    question_revision: int | None = None
+    question_subject: str | None = None
+    recipient_label: str | None = None
+    amount_or_value: str | None = None
+    choices: list[QuestionChoicePayload] = Field(default_factory=list)
+    allow_custom_answer: bool = False
+    intervening_direct_input: InterveningDirectInputPayload | None = None
 
 
 class SessionLiveActivityPayload(BaseModel):
@@ -170,6 +196,10 @@ class SessionAssignmentRowPayload(BaseModel):
     live_activity: SessionLiveActivityPayload
     progress: SessionProgressPayload
     attention: SessionAttentionPayload
+    assignment_revision: int = 1
+    can_reconnect: bool = False
+    current_live_origin: SourceOriginPayload | None = None
+    open_question: AttentionItemPayload | None = None
 
 
 class OutcomeOverviewPayload(BaseModel):
@@ -184,6 +214,9 @@ class OutcomeOverviewPayload(BaseModel):
     next_action: str | None = None
     revision: int
     sessions: list[SessionAssignmentRowPayload] = Field(default_factory=list)
+    outcome_revision: int = 1
+    readiness_label: str | None = None
+    flagged_review_count: int = 0
 
 
 class ProjectCountsPayload(BaseModel):
@@ -226,6 +259,42 @@ class ProjectsOverviewResponse(BaseModel):
     total_projects: int
 
 
+class DecisionRecordPayload(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entry_id: str
+    subject: str
+    value: str
+    revision: int
+    reason: str | None = None
+    prior_entry_id: str | None = None
+    updated_at: str
+
+
+class FlaggedResultPayload(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entry_id: str
+    assignment_id: str | None = None
+    summary: str
+    stale_reason: str
+    superseded_subject: str
+    used_revision: int
+    current_revision: int
+
+
+class SharedArtifactSummaryPayload(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    target_assignment_id: str
+    label: str
+    byte_size: int
+    media_type: str
+    status: ArtifactStatus
+    created_at: str
+
+
 class ProjectDetailResponse(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -233,6 +302,10 @@ class ProjectDetailResponse(BaseModel):
     freshness: ProjectsFreshnessPolicy
     project: ProjectOverviewPayload
     historical_assignments: list[SessionAssignmentRowPayload] = Field(default_factory=list)
+    decisions: list[DecisionRecordPayload] = Field(default_factory=list)
+    flagged_results: list[FlaggedResultPayload] = Field(default_factory=list)
+    shared_artifacts: list[SharedArtifactSummaryPayload] = Field(default_factory=list)
+    mutations_enabled: bool = False
 
 
 def _collapse_line(text: str, *, max_chars: int = _SNIPPET_MAX_CHARS) -> str:
@@ -471,6 +544,145 @@ def _build_project_summary(
     return _collapse_line(" · ".join(parts), max_chars=_SUMMARY_MAX_CHARS)
 
 
+def _outcome_readiness_label(
+    outcome: Any,
+    *,
+    sessions: Sequence[SessionAssignmentRowPayload],
+    entries: Sequence[WorkEntryRecord],
+    decisions: Sequence[WorkEntryRecord],
+    flagged_review_count: int,
+) -> str | None:
+    if getattr(outcome, "held", False):
+        return "On hold"
+    disposition = getattr(outcome, "disposition", "open")
+    if disposition == "accepted":
+        return "Accepted"
+    if disposition == "cancelled":
+        return "Cancelled"
+    if flagged_review_count > 0:
+        noun = "result needs" if flagged_review_count == 1 else "results need"
+        return f"Decision updated · {flagged_review_count} {noun} review"
+    if any(row.attention.open_questions for row in sessions):
+        return "Waiting for owner decision"
+    if any(
+        e.kind == "question" and e.payload.question_status != "resolved"
+        for e in entries
+    ):
+        return "Waiting for owner decision"
+
+    relevant_decisions = [
+        d for d in decisions if d.outcome_id in {None, outcome.id}
+    ]
+    if any("budget" in (d.subject or "").lower() for d in relevant_decisions):
+        has_comparison = any(
+            (
+                e.kind == "result"
+                and (
+                    "compar" in e.payload.summary.lower()
+                    or "quote" in e.payload.summary.lower()
+                )
+            )
+            or any(
+                "research" in row.role.lower() or "compar" in row.role.lower()
+                for row in sessions
+            )
+            for e in entries
+        )
+        return (
+            "Ready to draft costs"
+            if has_comparison
+            else "Budget saved · waiting for comparison"
+        )
+    return getattr(outcome, "next_action", None)
+
+
+def _parse_decision_ref_item(ref: str) -> tuple[str | None, int | None, str | None]:
+    stripped = ref.strip()
+    if not stripped:
+        return None, None, None
+    if ":" in stripped:
+        subj, raw_rev = stripped.rsplit(":", 1)
+        try:
+            return subj.strip() or None, int(raw_rev.strip()), None
+        except ValueError:
+            pass
+    return None, None, stripped
+
+
+def _extract_decisions_and_flagged(
+    entries: Sequence[WorkEntryRecord],
+) -> tuple[list[DecisionRecordPayload], list[FlaggedResultPayload], dict[str, WorkEntryRecord]]:
+    decisions_by_id: dict[str, WorkEntryRecord] = {}
+    latest_by_subject: dict[str, WorkEntryRecord] = {}
+    for entry in entries:
+        if entry.kind != "decision":
+            continue
+        decisions_by_id[entry.id] = entry
+        subj = entry.subject or "decision"
+        prev = latest_by_subject.get(subj)
+        if prev is None or (entry.revision, entry.created_at, entry.id) > (
+            prev.revision,
+            prev.created_at,
+            prev.id,
+        ):
+            latest_by_subject[subj] = entry
+
+    decisions_payload = [
+        DecisionRecordPayload(
+            entry_id=entry.id,
+            subject=subj,
+            value=entry.payload.summary,
+            revision=entry.revision,
+            reason=entry.payload.rationale,
+            prior_entry_id=entry.prior_entry_id,
+            updated_at=entry.created_at.isoformat(),
+        )
+        for subj, entry in sorted(
+            latest_by_subject.items(),
+            key=lambda item: (item[1].created_at, item[1].id),
+        )
+    ]
+
+    flagged_payload: list[FlaggedResultPayload] = []
+    for entry in entries:
+        if entry.kind not in {"result", "note"} or not entry.payload.needs_review:
+            continue
+        superseded_subject = entry.subject or "decision"
+        used_revision = 1
+        current_revision = 1
+        for ref in entry.payload.decision_refs:
+            ref_subj, ref_rev, ref_id = _parse_decision_ref_item(ref)
+            if ref_id is not None and ref_id in decisions_by_id:
+                linked = decisions_by_id[ref_id]
+                subj = linked.subject or "decision"
+                latest = latest_by_subject.get(subj)
+                superseded_subject = subj
+                used_revision = linked.revision
+                current_revision = latest.revision if latest is not None else linked.revision
+                if current_revision > used_revision:
+                    break
+            elif ref_subj is not None and ref_subj in latest_by_subject:
+                latest = latest_by_subject[ref_subj]
+                superseded_subject = ref_subj
+                used_revision = ref_rev if ref_rev is not None else latest.revision
+                current_revision = latest.revision
+                if current_revision > used_revision:
+                    break
+        flagged_payload.append(
+            FlaggedResultPayload(
+                entry_id=entry.id,
+                assignment_id=entry.assignment_id,
+                summary=entry.payload.summary,
+                stale_reason=(entry.payload.rationale or "").strip() or "Needs owner review",
+                superseded_subject=superseded_subject,
+                used_revision=used_revision,
+                current_revision=current_revision,
+            )
+        )
+
+    return decisions_payload, flagged_payload, latest_by_subject
+
+
 class ProjectsReadProjection:
     """Read-only projection joining ``WorkStore`` records with runtime facts."""
 
@@ -485,6 +697,8 @@ class ProjectsReadProjection:
         config_provider: Callable[[], Config | None] | Config | None = None,
         model_locality_resolver: Callable[[str | None], ModelLocality] | None = None,
         freshness: ProjectsFreshnessPolicy | None = None,
+        invalidation_coordinator: ProjectsInvalidationCoordinator | None = None,
+        mutations_enabled: bool = False,
     ) -> None:
         self._store = store
         self._source_reader = source_reader
@@ -499,6 +713,8 @@ class ProjectsReadProjection:
         self._config_provider = config_provider
         self._model_locality_resolver = model_locality_resolver
         self._freshness = freshness or ProjectsFreshnessPolicy()
+        self._invalidation_coordinator = invalidation_coordinator
+        self._mutations_enabled = mutations_enabled
 
     def _current_config(self) -> Config | None:
         if self._config_provider is None:
@@ -624,14 +840,34 @@ class ProjectsReadProjection:
         project = await self._store.get_project(project_id)
         if project is None:
             return None
-        payload, historical = await self._project_payload(
+        payload, historical, decisions, flagged_results = await self._project_detail_parts(
             project, include_history=include_history
         )
+        artifacts = await SharedArtifactStore(self._store).list_artifacts(
+            project_id=project.id,
+            include_inactive=True,
+        )
+        shared_artifacts = [
+            SharedArtifactSummaryPayload(
+                id=art.id,
+                target_assignment_id=art.target_assignment_id,
+                label=art.label,
+                byte_size=art.byte_size,
+                media_type=art.media_type,
+                status=art.status,
+                created_at=art.created_at.isoformat(),
+            )
+            for art in artifacts
+        ]
         return ProjectDetailResponse(
             observed_at=utc_now().isoformat(),
             freshness=self._freshness,
             project=payload,
             historical_assignments=historical,
+            decisions=decisions,
+            flagged_results=flagged_results,
+            shared_artifacts=shared_artifacts,
+            mutations_enabled=self._mutations_enabled,
         )
 
     async def _project_payload(
@@ -640,6 +876,22 @@ class ProjectsReadProjection:
         *,
         include_history: bool,
     ) -> tuple[ProjectOverviewPayload, list[SessionAssignmentRowPayload]]:
+        payload, historical, _decisions, _flagged = await self._project_detail_parts(
+            project, include_history=include_history
+        )
+        return payload, historical
+
+    async def _project_detail_parts(
+        self,
+        project: ProjectRecord,
+        *,
+        include_history: bool,
+    ) -> tuple[
+        ProjectOverviewPayload,
+        list[SessionAssignmentRowPayload],
+        list[DecisionRecordPayload],
+        list[FlaggedResultPayload],
+    ]:
         outcomes = await self._store.list_outcomes(project_id=project.id)
         assignments = await self._store.list_assignments(
             project_id=project.id,
@@ -715,6 +967,11 @@ class ProjectsReadProjection:
                         ),
                         created_at=entry.created_at.isoformat(),
                         approval_target=None,
+                        question_entry_id=entry.id,
+                        question_revision=entry.revision,
+                        question_subject=entry.subject,
+                        recipient_label=entry.subject,
+                        allow_custom_answer=True,
                     )
                 )
             elif entry.payload.needs_review:
@@ -740,20 +997,49 @@ class ProjectsReadProjection:
                     )
                 )
 
-        outcome_payloads = [
-            OutcomeOverviewPayload(
-                id=outcome.id,
-                project_id=outcome.project_id,
-                objective=outcome.objective,
-                criteria=outcome.criteria,
-                disposition=outcome.disposition,
-                held=outcome.held,
-                next_action=outcome.next_action,
-                revision=outcome.revision,
-                sessions=active_by_outcome[outcome.id],
+        decisions_payload, flagged_payload, _latest_decisions = _extract_decisions_and_flagged(
+            entries
+        )
+        decision_records = [e for e in entries if e.kind == "decision"]
+        outcome_entries_map: dict[str, list[WorkEntryRecord]] = {
+            outcome.id: [] for outcome in outcomes
+        }
+        for entry in entries:
+            if entry.outcome_id in outcome_entries_map:
+                outcome_entries_map[entry.outcome_id].append(entry)
+
+        outcome_payloads: list[OutcomeOverviewPayload] = []
+        for outcome in outcomes:
+            outcome_sessions = active_by_outcome[outcome.id]
+            outcome_entries = outcome_entries_map.get(outcome.id, [])
+            outcome_flagged_count = sum(
+                1
+                for e in outcome_entries
+                if e.kind in {"result", "note"} and e.payload.needs_review
             )
-            for outcome in outcomes
-        ]
+            readiness_label = _outcome_readiness_label(
+                outcome,
+                sessions=outcome_sessions,
+                entries=outcome_entries,
+                decisions=decision_records,
+                flagged_review_count=outcome_flagged_count,
+            )
+            outcome_payloads.append(
+                OutcomeOverviewPayload(
+                    id=outcome.id,
+                    project_id=outcome.project_id,
+                    objective=outcome.objective,
+                    criteria=outcome.criteria,
+                    disposition=outcome.disposition,
+                    held=outcome.held,
+                    next_action=outcome.next_action,
+                    revision=outcome.revision,
+                    sessions=outcome_sessions,
+                    outcome_revision=outcome.revision,
+                    readiness_label=readiness_label,
+                    flagged_review_count=outcome_flagged_count,
+                )
+            )
 
         sorted_attention = sorted(project_attention, key=_attention_sort_key)
         all_active_rows = [
@@ -795,6 +1081,8 @@ class ProjectsReadProjection:
                 project_sessions=project_sessions,
             ),
             historical_assignments,
+            decisions_payload,
+            flagged_payload,
         )
 
     async def _build_assignment_row(
@@ -853,8 +1141,33 @@ class ProjectsReadProjection:
             row_title=row_title,
             chat_id=chat_id,
             origin_status=origin_status,
+            saved_meta=saved_meta,
             matching_entries=matching_entries,
         )
+
+        can_reconnect = False
+        current_live_origin: SourceOriginPayload | None = None
+        if (
+            assignment.active
+            and origin_status == "mismatch"
+            and saved_meta is not None
+        ):
+            live_state = saved_meta.state
+            if (
+                live_state.store_identity == assignment.origin.store_identity
+                and live_state.session_key == assignment.origin.session_key
+                and (
+                    live_state.generation > assignment.origin.generation
+                    or live_state.incarnation != assignment.origin.incarnation
+                )
+            ):
+                can_reconnect = True
+                current_live_origin = SourceOriginPayload(
+                    store_identity=live_state.store_identity,
+                    session_key=live_state.session_key,
+                    incarnation=live_state.incarnation,
+                    generation=live_state.generation,
+                )
 
         row = SessionAssignmentRowPayload(
             assignment_id=assignment.id,
@@ -876,6 +1189,10 @@ class ProjectsReadProjection:
             live_activity=live_activity,
             progress=progress,
             attention=attention,
+            assignment_revision=assignment.revision,
+            can_reconnect=can_reconnect,
+            current_live_origin=current_live_origin,
+            open_question=attention.open_questions[0] if attention.open_questions else None,
         )
         return row, row_attention_items
 
@@ -1075,6 +1392,61 @@ class ProjectsReadProjection:
             evidence_status=evidence_status,
         )
 
+    def _intervening_direct_input_for_question(
+        self,
+        *,
+        assignment: AssignmentRecord,
+        entry: WorkEntryRecord,
+        origin_status: OriginStatus,
+        saved_meta: SavedSourceMetadataLike | None,
+    ) -> InterveningDirectInputPayload | None:
+        if origin_status != "verified" or saved_meta is None:
+            return None
+        session_key = assignment.origin.session_key
+        q_rev = entry.payload.source_revision
+        bus_inputs = (
+            self._invalidation_coordinator.direct_inputs_since(
+                session_key,
+                origin=assignment.origin,
+                since_source_revision=q_rev,
+                since_created_at=entry.created_at,
+            )
+            if self._invalidation_coordinator is not None
+            else []
+        )
+        event_ids: list[str] = []
+        previews: list[str] = []
+        for item in bus_inputs:
+            if item.event_id and item.event_id not in event_ids:
+                event_ids.append(item.event_id)
+            if item.preview:
+                collapsed = _collapse_line(item.preview)
+                if collapsed not in previews:
+                    previews.append(collapsed)
+        raw_meta_inputs = getattr(saved_meta, "intervening_inputs", None)
+        if isinstance(raw_meta_inputs, Sequence) and not isinstance(
+            raw_meta_inputs, (str, bytes)
+        ):
+            for raw_item in cast(Sequence[object], raw_meta_inputs):
+                if not isinstance(raw_item, Mapping):
+                    continue
+                item_map = cast(Mapping[str, Any], raw_item)
+                eid = item_map.get("event_id")
+                prev = item_map.get("preview")
+                if isinstance(eid, str) and eid.strip() and eid.strip() not in event_ids:
+                    event_ids.append(eid.strip())
+                if isinstance(prev, str) and prev.strip():
+                    collapsed = _collapse_line(prev)
+                    if collapsed not in previews:
+                        previews.append(collapsed)
+        if not event_ids and not previews:
+            return None
+        return InterveningDirectInputPayload(
+            current_source_revision=int(saved_meta.state.revision),
+            event_ids=event_ids,
+            previews=previews,
+        )
+
     def _derive_attention(
         self,
         *,
@@ -1083,6 +1455,7 @@ class ProjectsReadProjection:
         row_title: str,
         chat_id: str | None,
         origin_status: OriginStatus,
+        saved_meta: SavedSourceMetadataLike | None,
         matching_entries: Sequence[WorkEntryRecord],
     ) -> tuple[SessionAttentionPayload, list[AttentionItemPayload]]:
         session_key = assignment.origin.session_key
@@ -1119,6 +1492,19 @@ class ProjectsReadProjection:
                         ),
                         created_at=entry.created_at.isoformat(),
                         approval_target=None,
+                        question_entry_id=entry.id,
+                        question_revision=entry.revision,
+                        question_subject=entry.subject,
+                        recipient_label=assignment.role,
+                        allow_custom_answer=True,
+                        intervening_direct_input=(
+                            self._intervening_direct_input_for_question(
+                                assignment=assignment,
+                                entry=entry,
+                                origin_status=origin_status,
+                                saved_meta=saved_meta,
+                            )
+                        ),
                     )
                 )
 
@@ -1249,7 +1635,10 @@ __all__ = [
     "AttentionItemPayload",
     "AttentionKind",
     "DEFAULT_OVERVIEW_LIMIT",
+    "DecisionRecordPayload",
     "EvidenceAvailability",
+    "FlaggedResultPayload",
+    "InterveningDirectInputPayload",
     "LiveActivityState",
     "MAX_OVERVIEW_LIMIT",
     "ModelLocality",
@@ -1261,12 +1650,14 @@ __all__ = [
     "ProjectsFreshnessPolicy",
     "ProjectsOverviewResponse",
     "ProjectsReadProjection",
+    "QuestionChoicePayload",
     "SessionAssignmentRowPayload",
     "SessionAttentionPayload",
     "SessionLiveActivityPayload",
     "SessionMetadataReader",
     "SessionProgressPayload",
     "SettlementCoverageStatus",
+    "SharedArtifactSummaryPayload",
     "SourceOriginPayload",
     "resolve_model_locality_from_config",
 ]
