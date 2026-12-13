@@ -1,3 +1,6 @@
+import { WorkProposalCard } from "./WorkProposalCard";
+import type { WorkProposalPayload } from "@/lib/projects-types";
+import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -63,6 +66,7 @@ import {
 } from "./project-format";
 
 export interface ProjectsViewProps {
+  proposals?: WorkProposalPayload[];
   overview: ProjectsOverviewResponse | null;
   loading: boolean;
   refreshing?: boolean;
@@ -148,6 +152,7 @@ function useStableOperationId() {
 }
 
 export function ProjectsView({
+  proposals,
   overview,
   loading,
   refreshing = false,
@@ -581,12 +586,13 @@ export function ProjectsView({
                   <ProjectRow
                     key={project.id}
                     project={resolvedProject}
+                    proposals={proposals?.filter(p => p.project_id === project.id)}
                     detail={detail}
                     historicalAssignments={detail?.historical_assignments ?? []}
                     detailLoading={detailLoadingId === project.id}
                     detailError={detailErrorsByProjectId[project.id] ?? null}
                     expanded={expandedIds.has(project.id)}
-                    isStale={isStale}
+                    isStale={isStale || unavailable || !active}
                     transport={transport}
                     mutationsEnabled={projectMutationsEnabled}
                     availableSessions={availableSessions}
@@ -599,7 +605,7 @@ export function ProjectsView({
                     onEnsureExpanded={() => ensureProjectExpanded(project.id)}
                     onToggle={() => handleToggleProject(project.id)}
                     onRefresh={onRefresh}
-                    onMutated={() => onMutated?.(project.id)}
+                    onMutated={() => onMutated ? onMutated(project.id) : onRefresh()}
                     onOpenChat={onOpenChat}
                     onStartNewChat={onStartNewChat}
                     onApproveRuntimeApproval={onApproveRuntimeApproval}
@@ -615,6 +621,7 @@ export function ProjectsView({
 }
 
 function ProjectRow({
+  proposals,
   project,
   detail,
   historicalAssignments,
@@ -635,6 +642,7 @@ function ProjectRow({
   onStartNewChat,
   onApproveRuntimeApproval,
 }: {
+  proposals?: WorkProposalPayload[];
   project: ProjectOverviewPayload;
   detail?: ProjectDetailResponse;
   historicalAssignments: SessionAssignmentRowPayload[];
@@ -694,6 +702,7 @@ function ProjectRow({
   }, [focusDecisionId, onClearFocusDecision]);
 
   const activeSessions = useMemo(() => collectProjectSessions(project), [project]);
+  const active = collectDispatches(activeSessions, detail?.active_dispatches);
   const decisions = detail?.decisions ?? [];
   const flaggedResults = detail?.flagged_results ?? [];
   const sharedArtifacts = detail?.shared_artifacts ?? [];
@@ -1005,6 +1014,20 @@ function ProjectRow({
 
       {expanded ? (
         <div className="mt-4 space-y-5 pl-6">
+          {active.map(item => (
+            <DispatchStatusBadge key={item.action_id} dispatch={item}
+              transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading || !!detailError}
+              onRefresh={onMutated} />
+          ))}
+          {proposals?.map(proposal => (
+            <WorkProposalCard key={proposal.proposal_id} proposal={proposal}
+              dispatchCapabilities={activeSessions.find(row =>
+                row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities
+                ?? detail?.dispatch_capabilities}
+              activeDispatches={active} transport={transport} mutationsEnabled={mutationsEnabled}
+              isStale={isStale || detailLoading || !!detailError} onOpenChat={onOpenChat}
+              onRefresh={onMutated} />
+          ))}
           {project.workspace_refs.length > 0 ? (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono text-muted-foreground">
               {project.workspace_refs.map((ref) => (

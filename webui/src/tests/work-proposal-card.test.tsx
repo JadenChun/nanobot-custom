@@ -316,3 +316,122 @@ describe("WorkProposalCard", () => {
     expect(screen.queryByTestId("home-work-proposals")).not.toBeInTheDocument();
   });
 });
+
+describe("confirmed dispatch", () => {
+  afterEach(cleanup);
+  const capabilities = { start: true, steer: false, next_turn: false };
+  const proposal = makeProposal({
+    step_id: "cost", step_revision: 1, assignment_revision: 2,
+    required_inputs: { budget_ceiling: 2 },
+    expected_origin: {
+      session_key: "websocket:acme-drafting", generation: 1, store_identity: "store", incarnation: "inc",
+    },
+  });
+
+  it.each([
+    ["reuse_idle", "start", "Send to Drafting"],
+    ["steer_active", "steer", "Send guidance"],
+    ["queue_next_turn", "next_turn", "Queue next turn"],
+  ] as const)("gates %s independently", (mode, wire, name) => {
+    const requestMutation = vi.fn(() => new Promise<never>(() => {}));
+    const props = {
+      proposal: { ...proposal, mode, target_run_id: "r", target_turn_id: "t", predecessor_turn_id: "p" },
+      transport: { requestMutation },
+    };
+    const view = render(<WorkProposalCard {...props}
+      dispatchCapabilities={{ start: true, steer: true, next_turn: true, [wire]: false }} />);
+    expect(screen.getByTestId("work-proposal-preview-notice")).toBeVisible();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    view.rerender(<WorkProposalCard {...props}
+      dispatchCapabilities={{ start: false, steer: false, next_turn: false, [wire]: true }} />);
+    expect(screen.getByText("Ready")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(screen.getByText("Send pending")).toBeVisible();
+    expect(requestMutation).toHaveBeenCalledWith("projects.dispatch.confirm", expect.objectContaining({
+      mode: wire, expected_origin: proposal.expected_origin, required_inputs: proposal.required_inputs,
+      model_binding: {
+        preset: "strata", provider: "lmstudio", model: "qwen2.5-32b", locality: "local",
+        reasoning_effort: null, config_fingerprint: "sha256:abc",
+      },
+      allow_manual_overlap_override: false,
+    }), expect.any(Number));
+  });
+
+  it("keeps incomplete proposals in preview", () => {
+    render(<WorkProposalCard proposal={makeProposal()} transport={{ requestMutation: vi.fn() }}
+      dispatchCapabilities={capabilities} />);
+    expect(screen.getByTestId("work-proposal-preview-notice")).toBeVisible();
+  });
+
+  it("retries an uncertain send with the original ID and shows the receipt", async () => {
+    const response = {
+      action_id: "act", mode: "start", status: "authorized", destination_label: "Drafting",
+      model_label: "strata (Local)", delivery_label: "Start authorized · awaiting worker",
+    };
+    const requestMutation = vi.fn().mockRejectedValueOnce(new Error("timeout")).mockResolvedValue(response);
+    const callback = vi.fn();
+    render(<WorkProposalCard proposal={proposal} dispatchCapabilities={capabilities}
+      transport={{ requestMutation }} onDispatchConfirmed={callback} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    await screen.findByText("Delivery unconfirmed");
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    await screen.findByText(response.delivery_label);
+    expect(callback).toHaveBeenCalledWith(response);
+    expect(requestMutation.mock.calls[0][1].operation_id).toMatch(/^op_/);
+    expect(requestMutation.mock.calls[0]).toEqual(requestMutation.mock.calls[1]);
+  });
+
+  it.each([
+    ["stale_required_input", "Held · budget changed"],
+    ["duplicate_step_claim", "Another device already claimed this step."],
+    ["worker_busy", "Worker busy"],
+    ["capacity_exceeded", "Delivery capacity reached"],
+    ["checkout_overlap_refused", "Writable checkouts may overlap"],
+  ])("reports %s inline without overriding", async (error, message) => {
+    const requestMutation = vi.fn().mockRejectedValue({ status: 409, error });
+    render(<WorkProposalCard proposal={proposal} dispatchCapabilities={capabilities}
+      transport={{ requestMutation }} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText("Confirm send despite overlap")).toBeNull();
+  });
+
+  it("keeps the operation through disconnect and yields to refreshed status", async () => {
+    const requestMutation = vi.fn().mockRejectedValue(new Error("timeout"));
+    const props = { proposal, dispatchCapabilities: capabilities, transport: { requestMutation } };
+    const view = render(<WorkProposalCard {...props} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    await screen.findByText("Delivery unconfirmed");
+    view.rerender(<WorkProposalCard {...props} transport={null} isStale />);
+    expect(screen.queryByText("Send to Drafting")).toBeNull();
+    view.rerender(<WorkProposalCard {...props} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    await screen.findByText("Delivery unconfirmed");
+    expect(requestMutation.mock.calls[0]).toEqual(requestMutation.mock.calls[1]);
+    view.rerender(<WorkProposalCard {...props} activeDispatches={[{
+      operation_id: requestMutation.mock.calls[0][1].operation_id,
+      action_id: "act", project_id: "proj_acme", assignment_id: "asgn_drafting",
+      session_key: "websocket:acme-drafting", mode: "start", status: "claimed",
+      delivery_label: "Send pending", hold_reason: null, review_flagged: false,
+      destination_label: "Drafting", model_label: "strata (Local)", receipt: null,
+      overlap_warning: null, replayed: false,
+    }]} />);
+    view.rerender(<WorkProposalCard {...props} activeDispatches={[]} />);
+    expect(screen.queryByText("Send to Drafting")).toBeNull();
+    expect(screen.queryByText("Delivery unconfirmed")).toBeNull();
+  });
+
+  it("requires explicit permission and a new intent to override overlap", async () => {
+    const requestMutation = vi.fn().mockRejectedValue({
+      status: 409, error: "checkout_overlap_refused", details: { allow_manual_overlap_override: true },
+    });
+    render(<WorkProposalCard proposal={proposal} dispatchCapabilities={capabilities}
+      transport={{ requestMutation }} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    fireEvent.click(await screen.findByText("Confirm send despite overlap"));
+    await screen.findByRole("alert");
+    const [first, second] = requestMutation.mock.calls;
+    expect(second[1].operation_id).not.toBe(first[1].operation_id);
+    expect(second[1].allow_manual_overlap_override).toBe(true);
+  });
+});

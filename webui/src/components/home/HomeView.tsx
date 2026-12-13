@@ -1,3 +1,5 @@
+import { collectProjectSessions } from "@/components/projects/project-format";
+import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useState } from "react";
 import { CheckCircle2, ShieldAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -59,6 +61,8 @@ export function HomeView({
     receipt: ResolveQuestionResponse;
   } | null>(null);
 
+  const sessions = accessRevoked ? [] : overview?.projects.flatMap(collectProjectSessions) ?? [];
+  const active = collectDispatches(sessions);
   const topAttention = !accessRevoked ? (overview?.top_attention ?? null) : null;
   const isResolvableQuestion = Boolean(
     topAttention
@@ -180,6 +184,13 @@ export function HomeView({
         </div>
       ) : null}
 
+      {active.map(item => (
+        <div key={item.action_id} className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4">
+          <DispatchStatusBadge dispatch={item} transport={mutationsEnabled ? transport : null}
+            isStale={isStale || unavailable} onRefresh={onRefresh} />
+        </div>
+      ))}
+
       {!accessRevoked && proposals && proposals.length > 0 ? (
         <div
           data-testid="home-work-proposals"
@@ -189,9 +200,12 @@ export function HomeView({
             <WorkProposalCard
               key={proposal.proposal_id}
               proposal={proposal}
+              activeDispatches={active}
+              dispatchCapabilities={sessions.find(row => row.project_id === proposal.project_id
+                && row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities}
               transport={transport}
               mutationsEnabled={mutationsEnabled}
-              isStale={isStale}
+              isStale={isStale || unavailable}
               onOpenChat={onOpenChat}
               onConfirmDecision={onConfirmProposal}
               onConfirmed={() => onRefresh?.()}

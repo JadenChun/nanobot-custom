@@ -110,6 +110,8 @@ export interface SessionAttentionPayload {
 }
 
 export interface SessionAssignmentRowPayload {
+  dispatch_capabilities?: DispatchCapabilitiesPayload;
+  active_dispatches?: DispatchStatusPayload[];
   assignment_id: string;
   project_id: string;
   outcome_id: string | null;
@@ -210,6 +212,8 @@ export interface SharedArtifactPayload {
 }
 
 export interface ProjectDetailResponse {
+  dispatch_capabilities?: DispatchCapabilitiesPayload;
+  active_dispatches?: DispatchStatusPayload[];
   observed_at: string;
   freshness: ProjectsFreshnessPolicy;
   project: ProjectOverviewPayload;
@@ -221,6 +225,8 @@ export interface ProjectDetailResponse {
 }
 
 export type ProjectMutationAction =
+  | "projects.dispatch.confirm"
+  | "projects.dispatch.withdraw"
   | "projects.project.create"
   | "projects.outcome.create"
   | "projects.outcome.update"
@@ -233,6 +239,15 @@ export type ProjectMutationAction =
   | "projects.artifact.revoke";
 
 export type ProjectMutationErrorCode =
+  | "duplicate_step_claim"
+  | "stale_required_input"
+  | "checkout_overlap_refused"
+  | "mode_disabled"
+  | "capacity_exceeded"
+  | "origin_mismatch"
+  | "worker_busy"
+  | "steer_unavailable"
+  | "model_binding_changed"
   | "direct_input_conflict"
   | "revision_conflict"
   | "payload_conflict"
@@ -540,7 +555,7 @@ export interface WorkProposalOwnerActionHint {
   [key: string]: unknown;
 }
 
-export interface WorkProposalPayload {
+export interface WorkProposalPayload extends Partial<DispatchContext> {
   proposal_id: string;
   presentation_id: string | null;
   mode: WorkProposalMode;
@@ -561,4 +576,75 @@ export interface WorkProposalPayload {
   warnings: string[];
   clarification_prompt: string | null;
   owner_action_hint: WorkProposalOwnerActionHint | null;
+}
+
+export type DispatchMode = "start" | "steer" | "next_turn";
+export type DispatchCapabilitiesPayload = Record<DispatchMode, boolean>;
+export type DispatchStatus =
+  | "pending_claim" | "claimed" | "queued" | "authorized" | "consumed"
+  | "held" | "rejected" | "unconfirmed" | "withdrawn";
+
+export interface DispatchReceiptPayload {
+  receipt_id: string;
+  admitted_turn_id: string | null;
+  followup_id: string | null;
+}
+
+interface DispatchContext {
+  step_id: string;
+  step_revision: number;
+  assignment_revision: number;
+  required_inputs: Record<string, number>;
+  expected_origin: SourceOriginPayload;
+  target_run_id: string | null;
+  target_turn_id: string | null;
+  predecessor_turn_id: string | null;
+}
+
+export interface ConfirmDispatchRequest extends DispatchContext {
+  operation_id: string;
+  project_id: string;
+  outcome_id: string;
+  assignment_id: string;
+  mode: DispatchMode;
+  instruction: string;
+  model_binding: Pick<WorkProposalModelChoicePayload,
+    "preset" | "provider" | "model" | "locality" | "reasoning_effort" | "config_fingerprint">;
+  allow_manual_overlap_override: boolean;
+}
+
+export interface DispatchStatusPayload {
+  operation_id: string;
+  replayed: boolean;
+  action_id: string;
+  project_id: string;
+  assignment_id: string;
+  session_key: string;
+  mode: DispatchMode;
+  status: DispatchStatus;
+  delivery_label: string;
+  hold_reason: string | null;
+  review_flagged: boolean;
+  destination_label: string;
+  model_label: string;
+  overlap_warning: string | null;
+  receipt: DispatchReceiptPayload | null;
+}
+
+export type ConfirmDispatchResponse = DispatchStatusPayload;
+
+export interface WithdrawDispatchRequest {
+  operation_id: string;
+  project_id: string;
+  action_id: string;
+}
+
+export interface WithdrawDispatchResponse {
+  operation_id: string;
+  replayed: boolean;
+  action_id: string;
+  status: "withdrawn" | "authorized" | "consumed" | "unconfirmed" | "held";
+  withdrawn_before_claim: boolean;
+  reconciliation_requested: boolean;
+  delivery_label: string;
 }
