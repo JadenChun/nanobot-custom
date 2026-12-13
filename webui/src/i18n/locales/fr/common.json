@@ -1067,6 +1067,37 @@
       "description": "Contient les instructions, la mémoire, les compétences et les sorties par défaut de l’agent.",
       "summary": "Instructions, mémoire et compétences",
       "title": "Dossier de l’agent"
+    },
+    "modelRouting": {
+      "title": "Routage des modèles",
+      "description": "Choisissez les préréglages par défaut pour Kohaku Home et chaque rôle de projet. La localité est vérifiée à partir du fournisseur et du point de terminaison configurés.",
+      "mainAssistantTitle": "Assistant principal (Kohaku)",
+      "mainAssistantHelp": "Utilisé par Kohaku Home pour interpréter les demandes et proposer du travail.",
+      "mainAssistantAria": "Préréglage de l'assistant principal",
+      "presetDefaultEffort": "Défaut du préréglage",
+      "rolePresetAria": "Préréglage pour {{role}}",
+      "roleEffortAria": "Effort de raisonnement pour {{role}}",
+      "roleDescriptionAria": "Indication de description pour {{role}}",
+      "roleDescriptionPlaceholder": "Brève indication facultative sur l'usage de ce rôle",
+      "futureAllocationsOnly": "La modification des valeurs par défaut des rôles n'affecte que les allocations futures et laisse les sessions existantes inchangées.",
+      "save": "Enregistrer le routage",
+      "savedNotice": "Routage des modèles enregistré. Les futures allocations utiliseront ces valeurs par défaut.",
+      "roles": {
+        "planning": "Planification",
+        "coding": "Codage",
+        "research": "Recherche",
+        "writing": "Rédaction"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Cloud",
+        "unknown": "Inconnue"
+      },
+      "errors": {
+        "invalidPreset": "Le préréglage de modèle sélectionné est inconnu ou n'est plus disponible.",
+        "invalidReasoningEffort": "L'effort de raisonnement sélectionné n'est pas pris en charge par ce préréglage.",
+        "saveFailed": "Impossible d'enregistrer les paramètres de routage des modèles."
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "Révoquer",
       "revoked": "Instantané révoqué : {{label}}.",
       "revokeFailed": "Impossible de révoquer l'instantané."
+    },
+    "proposal": {
+      "cardAria": "Proposition de travail : {{mode}}",
+      "dismiss": "Ignorer la proposition",
+      "clarificationTitle": "Clarification requise avant d'agir",
+      "clarificationFallback": "Veuillez préciser le projet, la cible ou la décision concernée.",
+      "instructionLabel": "Instruction proposée",
+      "localityDisclosureFallback": "Le contexte sera envoyé vers {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "La localité résolue du modèle ne correspond pas à la contrainte demandée.",
+      "evidenceLabel": "Preuves sources",
+      "verified": "Vérifiée",
+      "unverified": "Non vérifiée",
+      "workspaceScopeLabel": "Périmètre de l'espace de travail",
+      "noNewFolderAccess": "Aucun nouvel accès dossier accordé",
+      "accessGrantBlocked": "Modification d'accès dossier non autorisée en aperçu",
+      "noFolderAttached": "Aucun dossier joint",
+      "confirmedSaved": "Confirmé et enregistré.",
+      "confirmFailed": "Impossible de confirmer la décision. Réessayez.",
+      "previewOnlyNotice": "Aperçu de suggestion (envoi désactivé dans l'Incrément 3)",
+      "explicitOwnerConfirmHint": "Nécessite une confirmation explicite du propriétaire",
+      "readOnlyNotice": "Résumé en lecture seule",
+      "modes": {
+        "read_only": "Lecture seule",
+        "reuse_idle": "Réutiliser inactive",
+        "steer_active": "Guider active",
+        "queue_next_turn": "Tour suivant",
+        "start_fresh": "Nouvelle session",
+        "confirm_decision": "Confirmer la décision",
+        "clarify": "Clarification requise"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Cloud",
+        "unknown": "Inconnue"
+      },
+      "modelScope": {
+        "this_action": "Cette action",
+        "session_default": "Défaut de session",
+        "role_default": "Défaut de rôle"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Confirmer et enregistrer la décision",
+        "correctDecision": "Confirmer et corriger la décision",
+        "updateOutcome": "Confirmer et mettre à jour le résultat",
+        "attachAssignment": "Confirmer et lier le chat"
+      }
     }
   }
 }

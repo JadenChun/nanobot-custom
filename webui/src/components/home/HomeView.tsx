@@ -3,10 +3,15 @@ import { CheckCircle2, ShieldAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
+import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
 import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import type { WebUIMutationTransport } from "@/lib/api";
-import type { ProjectsOverviewResponse, ResolveQuestionResponse } from "@/lib/projects-types";
+import type {
+  ProjectsOverviewResponse,
+  ResolveQuestionResponse,
+  WorkProposalPayload,
+} from "@/lib/projects-types";
 
 export interface HomeViewProps {
   overview: ProjectsOverviewResponse | null;
@@ -21,6 +26,9 @@ export interface HomeViewProps {
   onRefresh?: () => void;
   onQuestionResolved?: (receipt: ResolveQuestionResponse) => void;
   onJumpToDecision?: (decisionEntryId: string, projectId: string) => void;
+  proposals?: WorkProposalPayload[];
+  onConfirmProposal?: (proposal: WorkProposalPayload) => Promise<unknown> | void;
+  onDismissProposal?: (proposalId: string) => void;
 }
 
 /**
@@ -41,6 +49,9 @@ export function HomeView({
   onRefresh,
   onQuestionResolved,
   onJumpToDecision,
+  proposals,
+  onConfirmProposal,
+  onDismissProposal,
 }: HomeViewProps) {
   const { t } = useTranslation();
   const [recentReceipt, setRecentReceipt] = useState<{
@@ -166,6 +177,28 @@ export function HomeView({
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </div>
+        </div>
+      ) : null}
+
+      {!accessRevoked && proposals && proposals.length > 0 ? (
+        <div
+          data-testid="home-work-proposals"
+          className="mx-auto w-full max-w-[49.5rem] space-y-2 px-3 pt-1.5 sm:px-4"
+        >
+          {proposals.map((proposal) => (
+            <WorkProposalCard
+              key={proposal.proposal_id}
+              proposal={proposal}
+              transport={transport}
+              mutationsEnabled={mutationsEnabled}
+              isStale={isStale}
+              onOpenChat={onOpenChat}
+              onConfirmDecision={onConfirmProposal}
+              onConfirmed={() => onRefresh?.()}
+              onDismiss={onDismissProposal}
+              onRefresh={onRefresh}
+            />
+          ))}
         </div>
       ) : null}
     </div>

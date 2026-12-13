@@ -1,5 +1,5 @@
 import type { ContextCompaction, NotificationEvent, RecoveryState, RetryStatus as WireRetryStatus } from "../../../packages/client-events/notifications";
-import type { ProjectsInvalidatedEvent } from "./projects-types";
+import type { ProjectsInvalidatedEvent, SuperAgentModelRoutingPayload } from "./projects-types";
 export type { RecoveryState, RecoveryStatus } from "../../../packages/client-events/notifications";
 
 type Role = "user" | "assistant" | "tool" | "system";
@@ -1251,6 +1251,7 @@ export interface SettingsPayload {
   model_configuration_migratable?: boolean;
   created_model_preset?: string;
   created_provider?: string;
+  superagent_model_routing?: SuperAgentModelRoutingPayload;
   providers: Array<{
     name: string;
     label: string;

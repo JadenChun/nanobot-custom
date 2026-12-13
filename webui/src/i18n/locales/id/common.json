@@ -1067,6 +1067,37 @@
       "description": "Menyimpan instruksi, memori, keterampilan, dan keluaran bawaan agen.",
       "summary": "Instruksi, memori, dan keterampilan",
       "title": "Direktori utama agen"
+    },
+    "modelRouting": {
+      "title": "Perutean model",
+      "description": "Pilih preset default untuk Kohaku Home dan setiap peran proyek. Lokalitas diverifikasi dari penyedia dan endpoint yang dikonfigurasi.",
+      "mainAssistantTitle": "Asisten utama (Kohaku)",
+      "mainAssistantHelp": "Digunakan oleh Kohaku Home saat menafsirkan permintaan dan mengusulkan pekerjaan.",
+      "mainAssistantAria": "Preset asisten utama",
+      "presetDefaultEffort": "Default preset",
+      "rolePresetAria": "Preset untuk {{role}}",
+      "roleEffortAria": "Upaya penalaran untuk {{role}}",
+      "roleDescriptionAria": "Petunjuk deskripsi untuk {{role}}",
+      "roleDescriptionPlaceholder": "Petunjuk singkat opsional kapan menggunakan peran ini",
+      "futureAllocationsOnly": "Mengubah default peran hanya memengaruhi alokasi mendatang dan membiarkan sesi yang ada tidak berubah.",
+      "save": "Simpan perutean",
+      "savedNotice": "Perutean model disimpan. Alokasi mendatang akan menggunakan default ini.",
+      "roles": {
+        "planning": "Perencanaan",
+        "coding": "Pengkodean",
+        "research": "Riset",
+        "writing": "Penulisan"
+      },
+      "locality": {
+        "local": "Lokal",
+        "cloud": "Cloud",
+        "unknown": "Tidak diketahui"
+      },
+      "errors": {
+        "invalidPreset": "Preset model yang dipilih tidak dikenal atau tidak lagi tersedia.",
+        "invalidReasoningEffort": "Upaya penalaran yang dipilih tidak didukung oleh preset ini.",
+        "saveFailed": "Tidak dapat menyimpan pengaturan perutean model."
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "Cabut",
       "revoked": "Snapshot dicabut: {{label}}.",
       "revokeFailed": "Tidak dapat mencabut snapshot."
+    },
+    "proposal": {
+      "cardAria": "Usulan kerja: {{mode}}",
+      "dismiss": "Tutup usulan",
+      "clarificationTitle": "Perlu klarifikasi sebelum mengambil tindakan",
+      "clarificationFallback": "Harap jelaskan proyek, tujuan, atau keputusan yang Anda maksud.",
+      "instructionLabel": "Instruksi yang diusulkan",
+      "localityDisclosureFallback": "Konteks akan dikirim ke {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "Lokalitas model yang diselesaikan tidak cocok dengan batasan lokalitas yang diminta.",
+      "evidenceLabel": "Bukti sumber",
+      "verified": "Terverifikasi",
+      "unverified": "Belum terverifikasi",
+      "workspaceScopeLabel": "Cakupan ruang kerja",
+      "noNewFolderAccess": "Tidak ada akses folder baru yang diberikan",
+      "accessGrantBlocked": "Perubahan akses folder tidak diizinkan dalam pratinjau",
+      "noFolderAttached": "Tidak ada folder terlampir",
+      "confirmedSaved": "Dikonfirmasi dan disimpan.",
+      "confirmFailed": "Tidak dapat mengonfirmasi keputusan. Coba lagi.",
+      "previewOnlyNotice": "Pratinjau saran (pengiriman dinonaktifkan di Increment 3)",
+      "explicitOwnerConfirmHint": "Memerlukan konfirmasi pemilik secara eksplisit",
+      "readOnlyNotice": "Ringkasan hanya-baca",
+      "modes": {
+        "read_only": "Hanya baca",
+        "reuse_idle": "Gunakan ulang sesi diam",
+        "steer_active": "Arahkan sesi aktif",
+        "queue_next_turn": "Giliran berikutnya",
+        "start_fresh": "Sesi baru",
+        "confirm_decision": "Konfirmasi keputusan",
+        "clarify": "Perlu klarifikasi"
+      },
+      "locality": {
+        "local": "Lokal",
+        "cloud": "Cloud",
+        "unknown": "Tidak diketahui"
+      },
+      "modelScope": {
+        "this_action": "Tindakan ini",
+        "session_default": "Default sesi",
+        "role_default": "Default peran"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Konfirmasi & simpan keputusan",
+        "correctDecision": "Konfirmasi & koreksi keputusan",
+        "updateOutcome": "Konfirmasi & perbarui hasil",
+        "attachAssignment": "Konfirmasi & tautkan obrolan"
+      }
     }
   }
 }

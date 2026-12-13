@@ -1067,6 +1067,37 @@
       "description": "存储代理指令、记忆、技能和默认输出。",
       "summary": "指令、记忆和技能",
       "title": "代理主目录"
+    },
+    "modelRouting": {
+      "title": "模型路由",
+      "description": "为 Kohaku 首页和各个项目角色选择默认预设。本地/云端属性将根据实际配置的提供商与端点进行验证。",
+      "mainAssistantTitle": "主助手 (Kohaku)",
+      "mainAssistantHelp": "Kohaku 首页在理解请求并提出工作建议时使用。",
+      "mainAssistantAria": "主助手预设",
+      "presetDefaultEffort": "预设默认值",
+      "rolePresetAria": "{{role}} 预设",
+      "roleEffortAria": "{{role}} 推理强度",
+      "roleDescriptionAria": "{{role}} 说明提示",
+      "roleDescriptionPlaceholder": "可选短提示：何时使用此角色",
+      "futureAllocationsOnly": "更改角色默认值仅影响未来新分配，现有会话保持不变。",
+      "save": "保存路由",
+      "savedNotice": "模型路由已保存，未来分配将使用这些默认设置。",
+      "roles": {
+        "planning": "规划",
+        "coding": "编码",
+        "research": "研究",
+        "writing": "写作"
+      },
+      "locality": {
+        "local": "本地",
+        "cloud": "云端",
+        "unknown": "未知"
+      },
+      "errors": {
+        "invalidPreset": "所选模型预设未知或已不可用。",
+        "invalidReasoningEffort": "此预设不支持所选的推理强度。",
+        "saveFailed": "无法保存模型路由设置。"
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "撤销",
       "revoked": "已撤销快照 {{label}}。",
       "revokeFailed": "无法撤销快照。"
+    },
+    "proposal": {
+      "cardAria": "工作建议：{{mode}}",
+      "dismiss": "关闭建议",
+      "clarificationTitle": "执行前需要进一步澄清",
+      "clarificationFallback": "请明确说明您指的是哪个项目、目标会话或决策。",
+      "instructionLabel": "建议指令",
+      "localityDisclosureFallback": "上下文将发送至 {{locality}}（{{provider}} / {{model}}）。",
+      "localityMismatch": "解析出的模型运行位置与您请求的本地/云端约束不匹配。",
+      "evidenceLabel": "来源依据",
+      "verified": "已验证",
+      "unverified": "未验证",
+      "workspaceScopeLabel": "工作区范围",
+      "noNewFolderAccess": "未授予新的文件夹访问权限",
+      "accessGrantBlocked": "预览模式下不允许更改文件夹访问权限",
+      "noFolderAttached": "未附加文件夹",
+      "confirmedSaved": "已确认并保存。",
+      "confirmFailed": "无法确认决策，请重试。",
+      "previewOnlyNotice": "建议预览（Increment 3 中已禁用发送）",
+      "explicitOwnerConfirmHint": "需要所有者显式确认",
+      "readOnlyNotice": "只读摘要",
+      "modes": {
+        "read_only": "只读",
+        "reuse_idle": "复用空闲会话",
+        "steer_active": "引导进行中会话",
+        "queue_next_turn": "下一轮执行",
+        "start_fresh": "新建会话",
+        "confirm_decision": "确认决策",
+        "clarify": "需要澄清"
+      },
+      "locality": {
+        "local": "本地",
+        "cloud": "云端",
+        "unknown": "未知"
+      },
+      "modelScope": {
+        "this_action": "仅本次操作",
+        "session_default": "会话默认",
+        "role_default": "角色默认"
+      },
+      "confirmActions": {
+        "resolveQuestion": "确认并保存决策",
+        "correctDecision": "确认并更正决策",
+        "updateOutcome": "确认并更新结果",
+        "attachAssignment": "确认并关联会话"
+      }
     }
   }
 }

@@ -21,6 +21,7 @@ import {
   SettingsStatusMessage,
   StatusPill,
 } from "@/components/settings/shared/SettingsControls";
+import { ModelRoutingSection } from "@/components/settings/models/ModelRoutingSection";
 import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import {
@@ -668,6 +669,9 @@ export function ModelsSettings({
           </SettingsRow>
         </SettingsGroup>
       </section>
+      {settings.superagent_model_routing ? (
+        <ModelRoutingSection routing={settings.superagent_model_routing} />
+      ) : null}
     </div>
   );
 }

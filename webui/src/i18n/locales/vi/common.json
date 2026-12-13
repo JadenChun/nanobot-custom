@@ -1067,6 +1067,37 @@
       "description": "Lưu hướng dẫn, bộ nhớ, kỹ năng và đầu ra mặc định của tác nhân.",
       "summary": "Hướng dẫn, bộ nhớ và kỹ năng",
       "title": "Thư mục của tác nhân"
+    },
+    "modelRouting": {
+      "title": "Định tuyến mô hình",
+      "description": "Chọn preset mặc định cho Kohaku Home và từng vai trò dự án. Tính cục bộ được xác minh từ nhà cung cấp và điểm cuối đã cấu hình.",
+      "mainAssistantTitle": "Trợ lý chính (Kohaku)",
+      "mainAssistantHelp": "Được Kohaku Home sử dụng khi diễn giải yêu cầu và đề xuất công việc.",
+      "mainAssistantAria": "Preset trợ lý chính",
+      "presetDefaultEffort": "Mặc định của preset",
+      "rolePresetAria": "Preset cho {{role}}",
+      "roleEffortAria": "Mức suy luận cho {{role}}",
+      "roleDescriptionAria": "Gợi ý mô tả cho {{role}}",
+      "roleDescriptionPlaceholder": "Gợi ý ngắn tùy chọn về khi nào nên dùng vai trò này",
+      "futureAllocationsOnly": "Thay đổi mặc định của vai trò chỉ áp dụng cho các phân bổ sau này và giữ nguyên các phiên hiện có.",
+      "save": "Lưu định tuyến",
+      "savedNotice": "Đã lưu định tuyến mô hình. Các phân bổ sau này sẽ dùng mặc định này.",
+      "roles": {
+        "planning": "Lập kế hoạch",
+        "coding": "Lập trình",
+        "research": "Nghiên cứu",
+        "writing": "Viết lách"
+      },
+      "locality": {
+        "local": "Cục bộ",
+        "cloud": "Đám mây",
+        "unknown": "Không rõ"
+      },
+      "errors": {
+        "invalidPreset": "Preset mô hình đã chọn không hợp lệ hoặc không còn khả dụng.",
+        "invalidReasoningEffort": "Mức suy luận đã chọn không được preset này hỗ trợ.",
+        "saveFailed": "Không thể lưu cài đặt định tuyến mô hình."
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "Thu hồi",
       "revoked": "Đã thu hồi ảnh chụp {{label}}.",
       "revokeFailed": "Không thể thu hồi ảnh chụp."
+    },
+    "proposal": {
+      "cardAria": "Đề xuất công việc: {{mode}}",
+      "dismiss": "Bỏ qua đề xuất",
+      "clarificationTitle": "Cần làm rõ trước khi thực hiện",
+      "clarificationFallback": "Vui lòng làm rõ dự án, đích đến hoặc quyết định bạn muốn nói tới.",
+      "instructionLabel": "Hướng dẫn đề xuất",
+      "localityDisclosureFallback": "Ngữ cảnh sẽ được gửi tới {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "Vị trí mô hình đã phân giải không khớp với ràng buộc vị trí bạn yêu cầu.",
+      "evidenceLabel": "Bằng chứng nguồn",
+      "verified": "Đã xác minh",
+      "unverified": "Chưa xác minh",
+      "workspaceScopeLabel": "Phạm vi không gian làm việc",
+      "noNewFolderAccess": "Không cấp quyền truy cập thư mục mới",
+      "accessGrantBlocked": "Không cho phép thay đổi quyền thư mục trong bản xem trước",
+      "noFolderAttached": "Không có thư mục đính kèm",
+      "confirmedSaved": "Đã xác nhận và lưu.",
+      "confirmFailed": "Không thể xác nhận quyết định. Vui lòng thử lại.",
+      "previewOnlyNotice": "Xem trước đề xuất (tính năng gửi bị tắt ở Increment 3)",
+      "explicitOwnerConfirmHint": "Yêu cầu xác nhận rõ ràng từ chủ sở hữu",
+      "readOnlyNotice": "Tóm tắt chỉ đọc",
+      "modes": {
+        "read_only": "Chỉ đọc",
+        "reuse_idle": "Dùng lại phiên rảnh",
+        "steer_active": "Điều hướng phiên đang chạy",
+        "queue_next_turn": "Lượt tiếp theo",
+        "start_fresh": "Phiên mới",
+        "confirm_decision": "Xác nhận quyết định",
+        "clarify": "Cần làm rõ"
+      },
+      "locality": {
+        "local": "Cục bộ",
+        "cloud": "Đám mây",
+        "unknown": "Không rõ"
+      },
+      "modelScope": {
+        "this_action": "Hành động này",
+        "session_default": "Mặc định phiên",
+        "role_default": "Mặc định vai trò"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Xác nhận & lưu quyết định",
+        "correctDecision": "Xác nhận & sửa quyết định",
+        "updateOutcome": "Xác nhận & cập nhật kết quả",
+        "attachAssignment": "Xác nhận & liên kết trò chuyện"
+      }
     }
   }
 }

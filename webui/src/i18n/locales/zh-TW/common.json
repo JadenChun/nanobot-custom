@@ -1067,6 +1067,37 @@
       "description": "儲存代理指示、記憶、技能與預設輸出。",
       "summary": "指示、記憶與技能",
       "title": "代理主目錄"
+    },
+    "modelRouting": {
+      "title": "模型路由",
+      "description": "為 Kohaku 首頁與各專案角色選擇預設配置。本機／雲端屬性將依據實際設定的供應商與端點驗證。",
+      "mainAssistantTitle": "主助手 (Kohaku)",
+      "mainAssistantHelp": "Kohaku 首頁在解析請求與提出工作建議時使用。",
+      "mainAssistantAria": "主助手預設",
+      "presetDefaultEffort": "預設組預設值",
+      "rolePresetAria": "{{role}} 預設",
+      "roleEffortAria": "{{role}} 推理強度",
+      "roleDescriptionAria": "{{role}} 說明提示",
+      "roleDescriptionPlaceholder": "選填簡短提示：何時使用此角色",
+      "futureAllocationsOnly": "變更角色預設僅影響未來新指派，現有工作階段維持不變。",
+      "save": "儲存路由",
+      "savedNotice": "已儲存模型路由，未來指派將套用這些預設值。",
+      "roles": {
+        "planning": "規劃",
+        "coding": "程式設計",
+        "research": "研究",
+        "writing": "撰寫"
+      },
+      "locality": {
+        "local": "本機",
+        "cloud": "雲端",
+        "unknown": "未知"
+      },
+      "errors": {
+        "invalidPreset": "所選模型預設未知或已無法使用。",
+        "invalidReasoningEffort": "此預設不支援所選的推理強度。",
+        "saveFailed": "無法儲存模型路由設定。"
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "撤銷",
       "revoked": "已撤銷快照 {{label}}。",
       "revokeFailed": "無法撤銷快照。"
+    },
+    "proposal": {
+      "cardAria": "工作建議：{{mode}}",
+      "dismiss": "關閉建議",
+      "clarificationTitle": "執行前需要進一步釐清",
+      "clarificationFallback": "請明確說明您指的是哪個專案、目標或決策。",
+      "instructionLabel": "建議指令",
+      "localityDisclosureFallback": "內容將傳送至 {{locality}}（{{provider}} / {{model}}）。",
+      "localityMismatch": "解析出的模型位置與您要求的本機／雲端限制不符。",
+      "evidenceLabel": "來源依據",
+      "verified": "已驗證",
+      "unverified": "未驗證",
+      "workspaceScopeLabel": "工作區範圍",
+      "noNewFolderAccess": "未授與新的資料夾存取權",
+      "accessGrantBlocked": "預覽模式不允許變更資料夾存取權",
+      "noFolderAttached": "未附加資料夾",
+      "confirmedSaved": "已確認並儲存。",
+      "confirmFailed": "無法確認決策，請再試一次。",
+      "previewOnlyNotice": "建議預覽（Increment 3 中已停用傳送）",
+      "explicitOwnerConfirmHint": "需要擁有者明確確認",
+      "readOnlyNotice": "唯讀摘要",
+      "modes": {
+        "read_only": "唯讀",
+        "reuse_idle": "重用閒置工作階段",
+        "steer_active": "引導進行中工作階段",
+        "queue_next_turn": "下一輪執行",
+        "start_fresh": "新增工作階段",
+        "confirm_decision": "確認決策",
+        "clarify": "需要釐清"
+      },
+      "locality": {
+        "local": "本機",
+        "cloud": "雲端",
+        "unknown": "未知"
+      },
+      "modelScope": {
+        "this_action": "僅此操作",
+        "session_default": "工作階段預設",
+        "role_default": "角色預設"
+      },
+      "confirmActions": {
+        "resolveQuestion": "確認並儲存決策",
+        "correctDecision": "確認並更正決策",
+        "updateOutcome": "確認並更新結果",
+        "attachAssignment": "確認並連結對話"
+      }
     }
   }
 }

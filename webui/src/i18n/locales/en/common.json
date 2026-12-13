@@ -1067,6 +1067,37 @@
       "description": "Stores agent instructions, memory, skills, and default outputs.",
       "change": "Change agent home",
       "changeHint": "Update agents.defaults.workspace in the configuration file shown above, then restart Kohaku. Existing agent files are not moved automatically."
+    },
+    "modelRouting": {
+      "title": "Model routing",
+      "description": "Choose default presets for Kohaku Home and each project role. Locality is verified from the configured provider and endpoint.",
+      "mainAssistantTitle": "Main assistant (Kohaku)",
+      "mainAssistantHelp": "Used by Kohaku Home when interpreting requests and proposing work.",
+      "mainAssistantAria": "Main assistant preset",
+      "presetDefaultEffort": "Preset default",
+      "rolePresetAria": "Preset for {{role}}",
+      "roleEffortAria": "Reasoning effort for {{role}}",
+      "roleDescriptionAria": "Description hint for {{role}}",
+      "roleDescriptionPlaceholder": "Optional short hint for when to use this role",
+      "futureAllocationsOnly": "Changing role defaults affects future allocations only and leaves existing sessions unchanged.",
+      "save": "Save routing",
+      "savedNotice": "Model routing saved. Future allocations will use these defaults.",
+      "roles": {
+        "planning": "Planning",
+        "coding": "Coding",
+        "research": "Research",
+        "writing": "Writing"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Cloud",
+        "unknown": "Unknown"
+      },
+      "errors": {
+        "invalidPreset": "Selected model preset is unknown or no longer available.",
+        "invalidReasoningEffort": "Selected reasoning effort is not supported by this preset.",
+        "saveFailed": "Could not save model routing settings."
+      }
     }
   },
   "chat": {
@@ -2104,6 +2135,52 @@
       "revokeAction": "Revoke",
       "revoked": "Revoked snapshot {{label}}.",
       "revokeFailed": "Could not revoke snapshot."
+    },
+    "proposal": {
+      "cardAria": "Work proposal: {{mode}}",
+      "dismiss": "Dismiss proposal",
+      "clarificationTitle": "Clarification needed before taking action",
+      "clarificationFallback": "Please clarify which project, target, or decision you mean.",
+      "instructionLabel": "Proposed instruction",
+      "localityDisclosureFallback": "Context will be sent to {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "Resolved model locality does not match your requested locality constraint.",
+      "evidenceLabel": "Source evidence",
+      "verified": "Verified",
+      "unverified": "Unverified",
+      "workspaceScopeLabel": "Workspace scope",
+      "noNewFolderAccess": "No new folder access granted",
+      "accessGrantBlocked": "Folder access change not allowed in preview",
+      "noFolderAttached": "No folder attached",
+      "confirmedSaved": "Confirmed and saved.",
+      "confirmFailed": "Could not confirm decision. Try again.",
+      "previewOnlyNotice": "Suggestion preview (sending disabled in Increment 3)",
+      "explicitOwnerConfirmHint": "Requires explicit owner confirmation",
+      "readOnlyNotice": "Read-only summary",
+      "modes": {
+        "read_only": "Read-only",
+        "reuse_idle": "Reuse idle",
+        "steer_active": "Steer active",
+        "queue_next_turn": "Next turn",
+        "start_fresh": "New session",
+        "confirm_decision": "Confirm decision",
+        "clarify": "Needs clarification"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Cloud",
+        "unknown": "Unknown"
+      },
+      "modelScope": {
+        "this_action": "This action",
+        "session_default": "Session default",
+        "role_default": "Role default"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Confirm & save decision",
+        "correctDecision": "Confirm & correct decision",
+        "updateOutcome": "Confirm & update outcome",
+        "attachAssignment": "Confirm & link chat"
+      }
     }
   }
 }

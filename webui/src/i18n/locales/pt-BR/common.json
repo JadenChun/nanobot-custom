@@ -1067,6 +1067,37 @@
       "description": "Armazena instruções, memória, habilidades e saídas padrão do agente.",
       "summary": "Instruções, memória e habilidades",
       "title": "Pasta do agente"
+    },
+    "modelRouting": {
+      "title": "Roteamento de modelos",
+      "description": "Escolha predefinições padrão para a Kohaku Home e cada função de projeto. A localidade é verificada a partir do provedor e endpoint configurados.",
+      "mainAssistantTitle": "Assistente principal (Kohaku)",
+      "mainAssistantHelp": "Usado pela Kohaku Home ao interpretar pedidos e propor trabalho.",
+      "mainAssistantAria": "Predefinição do assistente principal",
+      "presetDefaultEffort": "Padrão da predefinição",
+      "rolePresetAria": "Predefinição para {{role}}",
+      "roleEffortAria": "Esforço de raciocínio para {{role}}",
+      "roleDescriptionAria": "Dica de descrição para {{role}}",
+      "roleDescriptionPlaceholder": "Dica curta opcional de quando usar esta função",
+      "futureAllocationsOnly": "Alterar os padrões de função afeta apenas alocações futuras e mantém as sessões existentes inalteradas.",
+      "save": "Salvar roteamento",
+      "savedNotice": "Roteamento de modelos salvo. Alocações futuras usarão estes padrões.",
+      "roles": {
+        "planning": "Planejamento",
+        "coding": "Programação",
+        "research": "Pesquisa",
+        "writing": "Redação"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Nuvem",
+        "unknown": "Desconhecida"
+      },
+      "errors": {
+        "invalidPreset": "A predefinição de modelo selecionada é desconhecida ou não está mais disponível.",
+        "invalidReasoningEffort": "O esforço de raciocínio selecionado não é compatível com esta predefinição.",
+        "saveFailed": "Não foi possível salvar as configurações de roteamento de modelos."
+      }
     }
   },
   "chat": {
@@ -2103,6 +2134,52 @@
       "revokeAction": "Revogar",
       "revoked": "Snapshot revogado: {{label}}.",
       "revokeFailed": "Não foi possível revogar o snapshot."
+    },
+    "proposal": {
+      "cardAria": "Proposta de trabalho: {{mode}}",
+      "dismiss": "Dispensar proposta",
+      "clarificationTitle": "Esclarecimento necessário antes de agir",
+      "clarificationFallback": "Esclareça qual projeto, destino ou decisão você quer dizer.",
+      "instructionLabel": "Instrução proposta",
+      "localityDisclosureFallback": "O contexto será enviado para {{locality}} ({{provider}} / {{model}}).",
+      "localityMismatch": "A localidade resolvida do modelo não corresponde à restrição solicitada.",
+      "evidenceLabel": "Evidências de origem",
+      "verified": "Verificada",
+      "unverified": "Não verificada",
+      "workspaceScopeLabel": "Escopo do espaço de trabalho",
+      "noNewFolderAccess": "Nenhum novo acesso a pastas concedido",
+      "accessGrantBlocked": "Alteração de acesso a pastas não permitida na pré-visualização",
+      "noFolderAttached": "Nenhuma pasta anexada",
+      "confirmedSaved": "Confirmado e salvo.",
+      "confirmFailed": "Não foi possível confirmar a decisão. Tente novamente.",
+      "previewOnlyNotice": "Pré-visualização de sugestão (envio desativado no Incremento 3)",
+      "explicitOwnerConfirmHint": "Requer confirmação explícita do proprietário",
+      "readOnlyNotice": "Resumo somente leitura",
+      "modes": {
+        "read_only": "Somente leitura",
+        "reuse_idle": "Reutilizar ociosa",
+        "steer_active": "Orientar ativa",
+        "queue_next_turn": "Próximo turno",
+        "start_fresh": "Nova sessão",
+        "confirm_decision": "Confirmar decisão",
+        "clarify": "Precisa de esclarecimento"
+      },
+      "locality": {
+        "local": "Local",
+        "cloud": "Nuvem",
+        "unknown": "Desconhecida"
+      },
+      "modelScope": {
+        "this_action": "Esta ação",
+        "session_default": "Padrão da sessão",
+        "role_default": "Padrão da função"
+      },
+      "confirmActions": {
+        "resolveQuestion": "Confirmar e salvar decisão",
+        "correctDecision": "Confirmar e corrigir decisão",
+        "updateOutcome": "Confirmar e atualizar resultado",
+        "attachAssignment": "Confirmar e vincular chat"
+      }
     }
   }
 }
