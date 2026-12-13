@@ -31,7 +31,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 _T = TypeVar("_T")
 
@@ -395,10 +395,79 @@ def _migrate_v3(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+_V4_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS dispatch_attempts (
+        action_id TEXT PRIMARY KEY CHECK (length(trim(action_id)) > 0),
+        operation_id TEXT NOT NULL CHECK (length(trim(operation_id)) > 0),
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+        outcome_id TEXT NULL,
+        step_id TEXT NOT NULL CHECK (length(trim(step_id)) > 0),
+        step_revision INTEGER NOT NULL CHECK (step_revision >= 1),
+        assignment_id TEXT NOT NULL CHECK (length(trim(assignment_id)) > 0),
+        assignment_revision INTEGER NOT NULL CHECK (assignment_revision >= 1),
+        mode TEXT NOT NULL CHECK (mode IN ('start', 'steer', 'next_turn')),
+        actor_kind TEXT NOT NULL CHECK (length(trim(actor_kind)) > 0),
+        actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+        source_store_identity TEXT NOT NULL CHECK (length(trim(source_store_identity)) > 0),
+        source_session_key TEXT NOT NULL CHECK (length(trim(source_session_key)) > 0),
+        source_incarnation TEXT NOT NULL CHECK (length(trim(source_incarnation)) > 0),
+        source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+        target_run_id TEXT NULL,
+        target_turn_id TEXT NULL,
+        predecessor_turn_id TEXT NULL,
+        payload_digest TEXT NOT NULL CHECK (length(trim(payload_digest)) > 0),
+        instruction TEXT NOT NULL CHECK (length(trim(instruction)) > 0),
+        required_inputs_json TEXT NOT NULL DEFAULT '{}',
+        model_binding_json TEXT NULL,
+        status TEXT NOT NULL CHECK (
+            status IN (
+                'pending_claim',
+                'claimed',
+                'queued',
+                'authorized',
+                'consumed',
+                'held',
+                'rejected',
+                'unconfirmed',
+                'withdrawn'
+            )
+        ),
+        hold_reason TEXT NULL,
+        review_flagged INTEGER NOT NULL DEFAULT 0 CHECK (review_flagged IN (0, 1)),
+        destination_receipt_json TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id, assignment_id)
+            REFERENCES assignments(project_id, id) ON DELETE RESTRICT
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_dispatch_attempts_step_claim
+        ON dispatch_attempts(project_id, step_id, step_revision)
+        WHERE status NOT IN ('withdrawn', 'rejected')
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_dispatch_attempts_operation_id
+        ON dispatch_attempts(operation_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_dispatch_attempts_assignment_status
+        ON dispatch_attempts(project_id, assignment_id, status, created_at)
+    """,
+)
+
+
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    for statement in _V4_STATEMENTS:
+        conn.execute(statement)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
     3: _migrate_v3,
+    4: _migrate_v4,
 }
 
 

@@ -271,6 +271,7 @@ async def test_schema_v2_creates_inc2_tables_and_supports_run_helpers(
         "shared_artifacts",
         "memory_exclusions",
         "delivered_presentations",
+        "dispatch_attempts",
     }.issubset(tables)
 
     def _insert_exclusion(conn: sqlite3.Connection) -> int:
