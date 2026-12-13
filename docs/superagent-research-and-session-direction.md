@@ -1,10 +1,30 @@
 # SuperAgent research and future agent-managed sessions
 
+**Current proposal.** Start with the [consolidated architecture](architecture/superagent.md).
+The original research and dated observations remain below.
+
 Date: **2026-11-03** (Asia/Kuala_Lumpur).
 Source-reference update: **2026-11-04**; user-supplied article text archived and reviewed.
 Status: **research findings and future direction; implementation deferred**.
 Nanobot source baseline: `a90191a41b025884e76ce029b98a5d5349171f2e`.
 DeepSeek prototype snapshot: `8c32a9dc5d72c033816c6a8110b37f40cf94fba4`.
+
+**2026-12-12 update for Kohaku.** See the [Orca Bots and T3 Code comparison](superagent-orca-t3code.md)
+for how a single assistant can find existing work, start independent sessions and
+handle follow-ups. The November findings below retain their original baseline.
+The [A3 extension contract](architecture/a3/future-harness-extension.md) preserves
+ordinary subagent behavior inside each working session.
+
+**Project tracking and routing proposal.** The [project and session design](superagent-projects-and-routing.md)
+extends the single conversation with a project view across sessions, structured
+progress records and rules for creating, reusing, queuing and steering work.
+
+**Architecture follow-up.** See [what Kohaku needs to remember about work](architecture/work-tracking.md)
+for the recommended first implementation and the trade-offs behind it.
+
+**2026-12-13 update.** [How the main assistant uses the project map](superagent-projects-and-routing.md#how-the-main-assistant-uses-the-project-map)
+traces project questions and instructions across four sessions, including
+replies to older updates after the active conversation changes.
 
 ## Decision and current priority
 
