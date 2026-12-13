@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import json
 import os
@@ -30,7 +31,13 @@ from kohaku.agent.context_governance import (
 )
 from kohaku.agent.hook import AgentHook, AgentHookContext, AgentRunHookContext
 from kohaku.agent.policy import ToolPolicy
-from kohaku.agent.tools.base import CONTEXT_REPO_EXEC_DENIAL_PREFIXES, ToolDenialKind
+from kohaku.agent.tools.base import CONTEXT_REPO_EXEC_DENIAL_PREFIXES, Tool, ToolDenialKind
+from kohaku.agent.tools.context import (
+    ContextAware,
+    ToolExecutionIdentity,
+    current_request_context,
+    request_context,
+)
 from kohaku.agent.tools.execution import (
     KnownToolResult,
     ToolResultCallback,
@@ -311,6 +318,105 @@ def _prompt_budget_error_response(
         error_kind="context_length",
         error_should_retry=False,
     )
+
+
+def _tool_execution_identity(source_identity: object) -> ToolExecutionIdentity | None:
+    if source_identity is None:
+        return None
+    execution_id = getattr(source_identity, "execution_id", None)
+    event_id = getattr(source_identity, "event_id", None)
+    ordinal = getattr(source_identity, "ordinal", None)
+    run_id = getattr(source_identity, "run_id", None)
+    stream_id = getattr(source_identity, "stream_id", None)
+    tool_call_id = getattr(source_identity, "tool_call_id", None)
+    tool_name = getattr(source_identity, "tool_name", None)
+    if (
+        not isinstance(execution_id, str)
+        or not isinstance(event_id, str)
+        or isinstance(ordinal, bool)
+        or not isinstance(ordinal, int)
+        or not isinstance(run_id, str)
+        or not isinstance(stream_id, str)
+        or not isinstance(tool_call_id, str)
+        or not isinstance(tool_name, str)
+    ):
+        return None
+    return ToolExecutionIdentity(
+        execution_id=execution_id,
+        event_id=event_id,
+        ordinal=ordinal,
+        run_id=run_id,
+        stream_id=stream_id,
+        tool_call_id=tool_call_id,
+        tool_name=tool_name,
+    )
+
+
+class _ToolExecutionContextProxy:
+    """Bind each dispatched tool call's writer identity onto ``RequestContext``."""
+
+    def __init__(
+        self,
+        inner: ToolRegistry,
+        pending_identity: contextvars.ContextVar[ToolExecutionIdentity | None],
+    ) -> None:
+        self._inner = inner
+        self._pending_identity = pending_identity
+
+    def _consume_pending_identity(self) -> ToolExecutionIdentity | None:
+        identity = self._pending_identity.get()
+        self._pending_identity.set(None)
+        return identity
+
+    async def execute_prepared(
+        self,
+        tool: Tool,
+        params: dict[str, Any],
+        context: Any = None,
+    ) -> Any:
+        identity = self._consume_pending_identity()
+        outer_ctx = current_request_context()
+        if identity is not None and outer_ctx is not None:
+            bound_ctx = replace(outer_ctx, tool_execution=identity)
+            context_aware_tool = tool if isinstance(tool, ContextAware) else None
+            if context_aware_tool is not None:
+                context_aware_tool.set_context(bound_ctx)
+            try:
+                with request_context(bound_ctx):
+                    return await self._inner.execute_prepared(tool, params, context)
+            finally:
+                if context_aware_tool is not None:
+                    context_aware_tool.set_context(outer_ctx)
+        return await self._inner.execute_prepared(tool, params, context)
+
+    async def execute(
+        self,
+        name: str,
+        params: Any,
+        context: Any = None,
+        *,
+        execution_context: Any = None,
+    ) -> Any:
+        identity = self._consume_pending_identity()
+        outer_ctx = current_request_context()
+        if identity is not None and outer_ctx is not None:
+            bound_ctx = replace(outer_ctx, tool_execution=identity)
+            with request_context(bound_ctx):
+                return await self._inner.execute(
+                    name,
+                    params,
+                    context,
+                    execution_context=execution_context,
+                )
+        return await self._inner.execute(
+            name,
+            params,
+            context,
+            execution_context=execution_context,
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 @dataclass(slots=True)
@@ -1234,9 +1340,42 @@ class AgentRunner:
                 )
                 if turn_context is not None:
                     turn_context.active_tool_bindings = recorded_response.tools
+                source_exec_identities = (
+                    source_writer.bind_tool_executions(recorded_response.source_event_id)
+                    if source_writer is not None
+                    and recorded_response.source_event_id is not None
+                    else None
+                )
+                execution_identities: tuple[ToolExecutionIdentity | None, ...] = (
+                    tuple(_tool_execution_identity(item) for item in source_exec_identities)
+                    if source_exec_identities is not None
+                    else ()
+                )
+                pending_tool_identity: contextvars.ContextVar[ToolExecutionIdentity | None] = (
+                    contextvars.ContextVar("runner_pending_tool_execution_identity", default=None)
+                )
+                tools_for_execution: ToolRegistry = (
+                    cast(
+                        ToolRegistry,
+                        _ToolExecutionContextProxy(recorded_response.tools, pending_tool_identity),
+                    )
+                    if any(item is not None for item in execution_identities)
+                    else recorded_response.tools
+                )
+
+                def dispatch_tool(ordinal: int, safe_to_settle: bool) -> None:
+                    assert source_writer is not None
+                    source_writer.mark_tool_dispatched(ordinal, safe_to_settle)
+                    identity = (
+                        execution_identities[ordinal]
+                        if 0 <= ordinal < len(execution_identities)
+                        else None
+                    )
+                    pending_tool_identity.set(identity)
+
                 try:
                     results, new_events = await execute_tool_calls(
-                        recorded_response.tools,
+                        tools_for_execution,
                         response.tool_calls,
                         concurrent=spec.concurrent_tools,
                         external_lookup_counts=external_lookup_counts,
@@ -1251,11 +1390,11 @@ class AgentRunner:
                                               else spec.tool_result_callback),
                         tool_intent_bindings=tool_intent_bindings,
                         tool_dispatch_callback=(
-                            source_writer.mark_tool_dispatched
-                            if source_writer is not None else None
+                            dispatch_tool if source_writer is not None else None
                         ),
                     )
                 finally:
+                    pending_tool_identity.set(None)
                     if turn_context is not None:
                         turn_context.active_tool_bindings = previous_bindings
                 # Failing cancellation cleanup can surface as an ordinary tool
