@@ -345,7 +345,16 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
             assert active
             args.update(target_run_id=active.run_id, target_turn_id=active.turn_id)
         prefs = loop.set_next_turn_model_preset(KEY, "direct")
-        result = await runtime.dispatcher.confirm_dispatch(operation_id="live", **args)
+        # Desktop and Mobile confirm the same revision with distinct operation IDs.
+        results = await asyncio.gather(
+            *(
+                runtime.dispatcher.confirm_dispatch(operation_id=device, **args)
+                for device in ("desktop", "mobile")
+            ),
+            return_exceptions=True,
+        )
+        assert [r.code for r in results if isinstance(r, DispatchError)] == ["duplicate_step_claim"]
+        (result,) = (r for r in results if not isinstance(r, BaseException))
         assert result["status"] in ("authorized", "queued")
         await asyncio.wait_for(entered.wait(), 5)
         assert prefs and read_preferences(dest, KEY) == prefs
