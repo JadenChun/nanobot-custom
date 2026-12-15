@@ -2150,7 +2150,18 @@
       "review": "检查",
       "confirm": "确认创建",
       "idle": "仅授权此文件夹。不转移历史记录或审批。需另行启动工作。",
-      "done": "已创建。尚未开始工作。"
+      "done": "已创建。尚未开始工作。",
+      "abandon": "放弃启动",
+      "discard": "丢弃",
+      "abandoned": "已放弃",
+      "failed": "失败",
+      "checkStatus": "检查创建状态",
+      "confirmExit": "确认退出",
+      "abandonHint": "放弃此次启动？之后出现的会话将保留为普通聊天。",
+      "discardHint": "丢弃此预览？仅会删除预留的空目录。",
+      "confirmAbandon": "确认放弃",
+      "confirmDiscard": "确认丢弃",
+      "exitDone": "请求已关闭。"
     },
     "dispatch": {
       "ready": "就绪",

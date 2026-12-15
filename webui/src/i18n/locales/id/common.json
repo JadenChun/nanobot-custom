@@ -2150,7 +2150,18 @@
       "review": "Tinjau",
       "confirm": "Konfirmasi pembuatan",
       "idle": "Hanya folder ini yang diizinkan. Riwayat dan persetujuan tidak dipindahkan. Mulai pekerjaan secara terpisah.",
-      "done": "Berhasil dibuat. Pekerjaan belum dimulai."
+      "done": "Berhasil dibuat. Pekerjaan belum dimulai.",
+      "abandon": "Batalkan peluncuran",
+      "discard": "Buang",
+      "abandoned": "Dibatalkan",
+      "failed": "Gagal",
+      "checkStatus": "Periksa status pembuatan",
+      "confirmExit": "Konfirmasi keluar",
+      "abandonHint": "Batalkan peluncuran ini? Sesi yang muncul nanti akan tetap menjadi percakapan biasa.",
+      "discardHint": "Buang pratinjau ini? Hanya direktori kosong yang dicadangkan yang akan dihapus.",
+      "confirmAbandon": "Konfirmasi pembatalan",
+      "confirmDiscard": "Konfirmasi pembuangan",
+      "exitDone": "Permintaan ditutup."
     },
     "dispatch": {
       "ready": "Siap",

@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 141
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 141
+    assert len(registry.operations) == 143
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 143
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -170,3 +170,13 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
             assert spec.replay in {"submit", "none"}
         if spec.kind == "read":
             assert spec.max_response_bytes is not None and spec.max_response_bytes > 0
+
+
+def test_creation_exits_are_owner_scoped_and_bounded() -> None:
+    registry = load_registry()
+    for action in ("projects.launch.abandon", "projects.worktree.discard"):
+        spec = owner_operation(registry, action)
+        assert spec.enabled and spec.replay == "submit" and spec.max_request_bytes == 65536
+        assert spec.path == "/api/" + action.replace(".", "/")
+        assert mobile_frame_allowed(("owner", "chat.write"), {"type": "webui_request", "action": action})
+        assert not mobile_frame_allowed(("chat.write",), {"type": "webui_request", "action": action})

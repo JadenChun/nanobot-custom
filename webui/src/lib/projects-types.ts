@@ -229,6 +229,8 @@ export type ProjectMutationAction =
   | "projects.creation.preview"
   | "projects.creation.confirm"
   | "projects.creation.reconcile"
+  | "projects.launch.abandon"
+  | "projects.worktree.discard"
   | "projects.dispatch.confirm"
   | "projects.dispatch.withdraw"
   | "projects.project.create"
@@ -254,6 +256,7 @@ export type ProjectMutationErrorCode =
   | "model_binding_changed"
   | "direct_input_conflict"
   | "revision_conflict"
+  | "launch_held"
   | "payload_conflict"
   | "reuse_denied"
   | "already_resolved"
@@ -656,7 +659,8 @@ export interface WithdrawDispatchResponse {
 export interface CreationItem {
   preview_id: string;
   digest: string;
-  state: "preview" | "pending" | "ready";
+  state: "preview" | "pending" | "ready" | "failed" | "discarded";
+  failure_reason?: string | null;
   kind: "session" | "worktree";
   workspace: string;
   destination?: string;
@@ -670,7 +674,7 @@ export interface CreationItem {
   effort?: string;
   replaces?: string | null;
   outcome_id?: string | null;
-  allocation?: "reserved" | "allocated" | "unknown" | "linked" | null;
+  allocation?: "reserved" | "allocated" | "unknown" | "linked" | "abandoned" | null;
   session_key?: string | null;
 }
 

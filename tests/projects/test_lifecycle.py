@@ -355,3 +355,130 @@ async def test_fail_closed_before_allocation(tmp_path: Path, reason: str) -> Non
 
 if __name__ == "__main__":
     asyncio.run(crash(Path(sys.argv[1]), sys.argv[2]))
+
+
+@pytest.mark.parametrize("state", ["reserved", "unknown"])
+async def test_abandon_frees_both_slots_and_ignores_project_changes(
+    tmp_path: Path, state: str,
+) -> None:
+    svc = service(tmp_path)
+    req = await setup_launch(tmp_path, svc)
+    await svc.reserve(OWNER, req)
+    if state == "unknown":
+        await svc.store.run_write(lambda c: c.execute(
+            "UPDATE launch_reservations SET state='unknown'"
+        ).rowcount)
+    await svc.store.update_project("p", expected_revision=2, archived=True)
+
+    def deny(*_: object):
+        raise PermissionError("authorization refused")
+
+    svc.authorize = deny
+    result = await svc.abandon(OWNER, req.request_id)
+    assert result.state == "abandoned"
+    assert await svc.abandon(OWNER, req.request_id) == result
+    assert not await svc.pending(OWNER)
+    prior = await svc.lookup(OWNER, req.request_id)
+    assert prior and prior[1] == result
+    await svc.store.update_project("p", expected_revision=3, archived=False)
+    reopened = service(tmp_path)
+    replacement = req.model_copy(update={"request_id": "new-confirmation"})
+    assert (await reopened.reserve(OWNER, replacement)).state == "reserved"
+    assert len(await svc.store.list_assignments(active_only=True)) == 1
+
+
+async def test_abandon_refuses_linked_and_wrong_identity(tmp_path: Path) -> None:
+    svc = service(tmp_path)
+    req = await setup_launch(tmp_path, svc)
+    await svc.launch(OWNER, req)
+    with pytest.raises(LaunchHeldError):
+        await svc.abandon(OWNER, req.request_id)
+    with pytest.raises(LaunchHeldError):
+        await svc.abandon(LaunchOwner(principal="owner", installation="other"), req.request_id)
+
+
+async def test_abandon_fences_an_inflight_allocation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = service(tmp_path)
+    req = await setup_launch(tmp_path, svc)
+    allocate = svc.allocator.allocate
+
+    def late(chat: SandboxChat) -> SourceSnapshot:
+        # The owner's exit commits while the allocation worker is in flight.
+        asyncio.run(svc.abandon(OWNER, req.request_id))
+        return allocate(chat)
+
+    monkeypatch.setattr(svc.allocator, "allocate", late)
+    result = await svc.launch(OWNER, req)
+    assert result.state == "abandoned" and result.origin is None
+    assert (await svc.reconcile(OWNER, req.request_id)).state == "abandoned"
+    assert len(await svc.store.list_assignments()) == 1
+    found = svc.allocator.sessions
+    assert found.read_existing_canonical_source("websocket:" + result.identity)
+    old = await svc.store.get_assignment("a")
+    assert old and old.active
+
+
+@pytest.mark.parametrize("branch", ["absent", "found", "read_error", "lookup_error"])
+async def test_startup_launch_lookup_only(
+    tmp_path: Path, branch: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    svc = service(tmp_path)
+    req = await setup_launch(tmp_path, svc)
+    await svc.reserve(OWNER, req)
+    chat = svc._chat(OWNER, req, None)
+    if branch in ("found", "lookup_error"):
+        svc.allocator.allocate(chat)
+    await svc.store.run_write(lambda c: c.execute(
+        "UPDATE launch_reservations SET state='unknown'"
+    ).rowcount)
+
+    def fail(*_: object, **__: object):
+        raise OSError("probe unavailable")
+
+    monkeypatch.setattr(svc.allocator, "allocate", fail)
+    if branch == "read_error":
+        monkeypatch.setattr(svc.allocator.sessions, "read_existing_canonical_source", fail)
+    elif branch == "lookup_error":
+        monkeypatch.setattr(svc.allocator, "lookup", fail)
+    await svc.sweep_unknown()
+    prior = await svc.lookup(OWNER, req.request_id)
+    assert prior
+    expected = {"absent": "abandoned", "found": "linked"}.get(branch, "unknown")
+    assert prior[1].state == expected
+    assert len(await svc.store.list_assignments()) == (2 if branch == "found" else 1)
+
+
+async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 6)
+        svc = service(tmp_path)
+        req = await setup_launch(tmp_path, svc)
+        await svc.reserve(OWNER, req)
+        await svc.store.run_write(lambda c: c.execute(
+            """INSERT INTO creation_previews VALUES ('tree','p',2,'worktree','digest','{}','pending',1)"""
+        ).rowcount)
+        before = await svc.store.run_read(lambda c: tuple(c.execute(
+            "SELECT * FROM launch_reservations"
+        ).fetchone()))
+    reopened = service(tmp_path)
+    assert await reopened.store.initialize() == 7
+    await reopened.store.run_write(schema._migrate_v7)
+    assert await reopened.store.run_read(lambda c: tuple(c.execute(
+        "SELECT * FROM launch_reservations"
+    ).fetchone())) == before
+    preview = await reopened.store.run_read(lambda c: c.execute(
+        "SELECT * FROM creation_previews"
+    ).fetchone())
+    assert preview["state"] == "pending" and preview["failure_reason"] is None
+    await reopened.store.run_write(lambda c: c.execute(
+        "UPDATE creation_previews SET state='failed',failure_reason='receipt_missing'"
+    ).rowcount)
+    await reopened.abandon(OWNER, req.request_id)
+    assert (await reopened.reserve(OWNER, req.model_copy(update={"request_id": "new"}))).state == "reserved"
+    assert not await reopened.store.run_read(lambda c: c.execute("PRAGMA foreign_key_check").fetchall())
+
+
+def test_v7_rewrite_refuses_drifted_ddl() -> None:
+    assert schema._rewrite_ddl("CHECK(a IN ('x'))", ("'x'", "'x','y'")) == "CHECK(a IN ('x','y'))"
+    with pytest.raises(RuntimeError, match="unexpected DDL"):
+        schema._rewrite_ddl("CHECK(a IN ('z'))", ("'x'", "'x','y'"))

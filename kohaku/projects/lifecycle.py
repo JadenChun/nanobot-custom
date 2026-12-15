@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 from kohaku.config.schema import Config
@@ -70,7 +71,7 @@ class LaunchRequest(_Frozen):
 @dataclass(frozen=True)
 class LaunchReceipt:
     identity: str
-    state: Literal["reserved", "unknown", "allocated", "linked"]
+    state: Literal["reserved", "unknown", "allocated", "linked", "abandoned"]
     origin: SourceOrigin | None
     successor_id: str | None
 
@@ -82,7 +83,7 @@ class LaunchHeldError(RuntimeError):
 def _receipt(row: sqlite3.Row) -> LaunchReceipt:
     origin = row["origin_json"]
     state = row["state"]
-    if state not in ("reserved", "unknown", "allocated", "linked"):
+    if state not in ("reserved", "unknown", "allocated", "linked", "abandoned"):
         raise LaunchHeldError("invalid launch state")
     return LaunchReceipt(
         str(row["identity"]), state,
@@ -200,7 +201,7 @@ class SessionLifecycle:
         ids = await self.store.run_read(lambda c: [
             str(row[0]) for row in c.execute(
                 """SELECT request_id FROM launch_reservations
-                   WHERE principal=? AND installation=? AND state!='linked'
+                   WHERE principal=? AND installation=? AND state NOT IN ('linked','abandoned')
                    ORDER BY created_at,identity""", (owner.principal, owner.installation),
             )
         ])
@@ -210,9 +211,65 @@ class SessionLifecycle:
                 item = await self.lookup(owner, request_id)
             except PermissionError:
                 continue
-            if item and item[1].state != "linked":
+            if item and item[1].state not in ("linked", "abandoned"):
                 result.append(item)
         return result
+
+    async def abandon(self, owner: LaunchOwner, request_id: str) -> LaunchReceipt:
+        """Owner exit: identity/digest CAS, independent of current project or grants."""
+        prior = await self.lookup(owner, request_id)
+        if prior is None:
+            raise LaunchHeldError("launch unavailable")
+        req, receipt = prior
+        digest = canonical_payload_digest(req.model_dump(mode="json"))
+
+        def write(c: sqlite3.Connection) -> LaunchReceipt:
+            row = c.execute(
+                "SELECT * FROM launch_reservations WHERE identity=? AND payload_digest=?",
+                (receipt.identity, digest),
+            ).fetchone()
+            if row is None:
+                raise LaunchHeldError("reservation changed")
+            current = _receipt(row)
+            if current.state == "abandoned":
+                return current
+            if current != receipt or current.state not in ("reserved", "unknown"):
+                raise LaunchHeldError("launch cannot be abandoned")
+            c.execute(
+                """UPDATE launch_reservations SET state='abandoned',updated_at=?
+                   WHERE identity=? AND payload_digest=? AND state=?""",
+                (utc_now().isoformat(), receipt.identity, digest, current.state),
+            )
+            return LaunchReceipt(receipt.identity, "abandoned", None, None)
+
+        return await self.store.run_write(write)
+
+    async def sweep_unknown(self, request_id: str | None = None) -> None:
+        """Startup is lookup-only. Each failed probe leaves its reservation intact."""
+        rows = await self.store.run_read(lambda c: c.execute(
+            """SELECT * FROM launch_reservations WHERE state='unknown'
+               AND (? IS NULL OR request_id=?)""", (request_id, request_id),
+        ).fetchall())
+        for row in rows:
+            try:
+                owner = LaunchOwner(principal=row["principal"], installation=row["installation"])
+                req = LaunchRequest.model_validate_json(row["confirmed_json"])
+                prior = await self.lookup(owner, req.request_id)
+                if prior is None or prior[1].state != "unknown":
+                    continue
+                # The allocator raises for both absent and unverifiable sources.
+                # Establish definite absence with a canonical read first; existing
+                # sources still require the allocator's intent/incarnation check.
+                found = await asyncio.to_thread(
+                    self.allocator.sessions.read_existing_canonical_source,
+                    "websocket:" + prior[1].identity, header_only=True,
+                )
+                if found is None:
+                    await self.abandon(owner, req.request_id)
+                else:
+                    await asyncio.to_thread(self._run, owner, req, prior[1])
+            except Exception:
+                logger.warning("Launch startup lookup requires owner review")
 
     def _chat(
         self, owner: LaunchOwner, req: LaunchRequest, origin: SourceOrigin | None,
@@ -446,6 +503,10 @@ class SessionLifecycle:
                 row = c.execute(
                     "SELECT * FROM launch_reservations WHERE identity=?", (receipt.identity,),
                 ).fetchone()
+                if row and row["state"] == "abandoned":
+                    # An allocation already in flight may publish after the exit.
+                    # Its chat stays ordinary; no assignment may adopt it.
+                    return _receipt(row)
                 if not row or _receipt(row).origin != origin:
                     raise LaunchHeldError("allocated origin changed")
                 return _receipt(row)
@@ -467,7 +528,7 @@ class SessionLifecycle:
 
     async def launch(self, owner: LaunchOwner, req: LaunchRequest) -> LaunchReceipt:
         receipt = await self.reserve(owner, req)
-        if receipt.state == "linked":
+        if receipt.state in ("linked", "abandoned"):
             return receipt
         try:
             return await asyncio.to_thread(self._run, owner, req, receipt)

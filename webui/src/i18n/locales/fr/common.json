@@ -2150,7 +2150,18 @@
       "review": "Vérifier",
       "confirm": "Confirmer la création",
       "idle": "Seul ce dossier est autorisé. Aucun historique ni accord ne sera transféré. Le travail démarre séparément.",
-      "done": "Création réussie. Aucun travail lancé."
+      "done": "Création réussie. Aucun travail lancé.",
+      "abandon": "Abandonner le lancement",
+      "discard": "Supprimer",
+      "abandoned": "Abandonné",
+      "failed": "Échec",
+      "checkStatus": "Vérifier l’état de création",
+      "confirmExit": "Confirmer la sortie",
+      "abandonHint": "Abandonner ce lancement ? Toute session apparaissant plus tard restera une conversation ordinaire.",
+      "discardHint": "Supprimer cet aperçu ? Seul son dossier réservé vide sera supprimé.",
+      "confirmAbandon": "Confirmer l’abandon",
+      "confirmDiscard": "Confirmer la suppression",
+      "exitDone": "Demande clôturée."
     },
     "dispatch": {
       "ready": "Prêt",

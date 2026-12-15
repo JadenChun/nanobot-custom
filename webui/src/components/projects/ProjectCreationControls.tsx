@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { projectCreation, type WebUIMutationTransport } from "@/lib/api";
+import { parseProjectMutationError, projectCreation, type WebUIMutationTransport } from "@/lib/api";
 import type { CreationItem, ProjectCreationOptions, ProjectOverviewPayload } from "@/lib/projects-types";
 import { dispatchButton } from "./DispatchStatusBadge";
 
@@ -20,7 +20,8 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   const [replaceId, setReplaceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState("");
+  const [exit, setExit] = useState<{ item: CreationItem; step: "abandon" | "discard" } | null>(null);
   const sessions = [...project.project_sessions, ...project.outcomes.flatMap(o => o.sessions)];
   const old = sessions.find(s => s.assignment_id === replaceId);
   const trees = options.items.filter(item => item.kind === "worktree" && item.state === "ready");
@@ -29,26 +30,31 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   function reset(next: typeof mode = null) {
     setMode(next);
     setPreview(null);
+    setExit(null);
     setReplaceId("");
     setError("");
-    setDone(false);
+    setDone("");
   }
 
-  async function send(step: "preview" | "confirm" | "reconcile", data: Record<string, unknown>) {
-    if (disabled) return;
+  async function send(step: "preview" | "confirm" | "reconcile" | "abandon" | "discard", data: Record<string, unknown>) {
+    const ownerExit = step === "abandon" || step === "discard";
+    if (ownerExit ? busy : disabled) return;
     setBusy(true);
     setError("");
-    setDone(false);
+    setDone("");
     try {
       const result = await projectCreation(transport, step, { project_id: project.id, ...data });
       if (step === "preview") setPreview(result);
       else {
         reset();
-        setDone(true);
+        setDone(t(ownerExit ? "projects.creation.exitDone" : "projects.creation.done"));
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t("projects.dispatch.failed"));
+      setError(parseProjectMutationError(reason)?.code === "launch_held"
+        ? t("projects.creation.checkStatus")
+        : reason instanceof Error ? reason.message : t("projects.dispatch.failed"));
       setPreview(null);
+      setExit(null);
     } finally {
       setBusy(false);
       if (step !== "preview") onRefresh();
@@ -76,8 +82,16 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
 
   function receipt(item: CreationItem) {
     const pending = item.state === "pending";
+    const abandoned = item.allocation === "abandoned";
+    const failed = item.state === "failed";
+    const canAbandon = item.kind === "session"
+      && (item.allocation === "reserved" || item.allocation === "unknown");
+    const canDiscard = item.kind === "worktree" && (pending || failed);
     return <div key={item.preview_id} className="space-y-2 break-words rounded-md border border-border p-3">
-      {pending && <p role="status" className="font-medium">
+      {(abandoned || failed) && <p role="status" className="font-medium">
+        {t(abandoned ? "projects.creation.abandoned" : "projects.creation.failed")}
+      </p>}
+      {pending && !abandoned && <p role="status" className="font-medium">
         {item.allocation === "allocated" ? t("projects.creation.allocated") : t("projects.creation.pending")}
       </p>}
       {item.kind === "worktree" ? <>
@@ -94,15 +108,19 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
         <p className="break-all">Sandbox · {item.workspace}</p>
         <p>{[item.preset, item.model, item.effort].filter(Boolean).join(" · ")}</p>
         {item.replaces && <p className="break-all">{t("projects.creation.replace")} · {item.replaces}</p>}
-        {!pending && <p>{t("projects.creation.idle")}</p>}
+        {item.state === "preview" && <p>{t("projects.creation.idle")}</p>}
       </>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={dispatchButton} disabled={disabled}
+        {!abandoned && !failed && <button type="button" className={dispatchButton} disabled={disabled}
           onClick={() => void send(pending ? "reconcile" : "confirm", {
             preview_id: item.preview_id, digest: item.digest,
           })}>
           {pending ? t("projects.dispatch.reconcile") : t("projects.creation.confirm")}
-        </button>
+        </button>}
+        {(canAbandon || canDiscard) && <button type="button" className={dispatchButton} disabled={busy}
+          onClick={() => setExit({ item, step: canAbandon ? "abandon" : "discard" })}>
+          {t(canAbandon ? "projects.creation.abandon" : "projects.creation.discard")}
+        </button>}
         {item.session_key && <button type="button" className={dispatchButton}
           onClick={() => onOpenChat(item.session_key!)}>{t("projects.actions.openChat")}</button>}
       </div>
@@ -110,7 +128,18 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   }
 
   return <div className="min-w-0 space-y-2 text-xs">
-    {options.items.filter(item => item.state === "pending").map(receipt)}
+    {options.items.filter(item => item.state === "pending" || item.state === "failed").map(receipt)}
+    {exit && <div role="group" aria-label={t("projects.creation.confirmExit")} className="space-y-2 rounded-md border border-border p-3">
+      <p>{t(exit.step === "abandon" ? "projects.creation.abandonHint" : "projects.creation.discardHint")}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={dispatchButton} disabled={busy} onClick={() => void send(exit.step, {
+          preview_id: exit.item.preview_id, digest: exit.item.digest,
+        })}>{t(exit.step === "abandon" ? "projects.creation.confirmAbandon" : "projects.creation.confirmDiscard")}</button>
+        <button type="button" className={dispatchButton} disabled={busy} onClick={() => setExit(null)}>
+          {t("projects.outcomes.cancel")}
+        </button>
+      </div>
+    </div>}
     {!mode ? <div className="flex flex-wrap gap-2">
       {(["session", "worktree"] as const).map(kind =>
         <button key={kind} type="button" className={dispatchButton} disabled={disabled}
@@ -161,6 +190,6 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
       </button>
     </>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
-    {done && <p role="status">{t("projects.creation.done")}</p>}
+    {done && <p role="status">{done}</p>}
   </div>;
 }

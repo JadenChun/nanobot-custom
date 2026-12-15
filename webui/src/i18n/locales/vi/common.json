@@ -2150,7 +2150,18 @@
       "review": "Xem lại",
       "confirm": "Xác nhận tạo",
       "idle": "Chỉ cho phép thư mục này. Không chuyển lịch sử hay phê duyệt. Công việc sẽ bắt đầu riêng.",
-      "done": "Đã tạo. Chưa bắt đầu công việc."
+      "done": "Đã tạo. Chưa bắt đầu công việc.",
+      "abandon": "Hủy khởi chạy",
+      "discard": "Loại bỏ",
+      "abandoned": "Đã hủy",
+      "failed": "Thất bại",
+      "checkStatus": "Kiểm tra trạng thái tạo",
+      "confirmExit": "Xác nhận kết thúc",
+      "abandonHint": "Hủy lần khởi chạy này? Mọi phiên xuất hiện sau đó sẽ vẫn là cuộc trò chuyện thông thường.",
+      "discardHint": "Loại bỏ bản xem trước này? Chỉ thư mục trống đã dành sẵn mới bị xóa.",
+      "confirmAbandon": "Xác nhận hủy",
+      "confirmDiscard": "Xác nhận loại bỏ",
+      "exitDone": "Đã đóng yêu cầu."
     },
     "dispatch": {
       "ready": "Sẵn sàng",

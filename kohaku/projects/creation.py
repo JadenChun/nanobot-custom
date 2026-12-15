@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from kohaku.projects.checkout_overlap import Writer
@@ -25,8 +26,10 @@ from kohaku.projects.receipts import OperationPayloadConflictError, canonical_pa
 from kohaku.projects.worktree import (
     WorktreePreview,
     create_worktree,
+    discard_worktree,
     preview_worktree,
     reconcile_worktree,
+    worktree_receipt_exists,
 )
 from kohaku.security.workspace_access import WorkspaceScope, validate_workspace_scope_payload
 from kohaku.session.allocation import SessionAllocator
@@ -198,7 +201,7 @@ class ProjectCreation:
         if not changed:
             raise LaunchHeldError("Confirmation expired or already submitted")
 
-    async def _launch(self, preview: _Preview, recover: bool) -> None:
+    async def _lifecycle(self, preview: _Preview) -> SessionLifecycle:
         req = preview.request
         assert req
         runtime = self.runtime
@@ -242,11 +245,19 @@ class ProjectCreation:
             authorize=authorize,
             settled=settled,
         )
+        return lifecycle
+
+    async def _launch(self, preview: _Preview, recover: bool) -> None:
+        lifecycle = await self._lifecycle(preview)
+        req = preview.request
+        assert req
         if not recover:
             await lifecycle.reserve(
                 self.owner, req, claim_preview=lambda c: self._claim(c, preview)
             )
-        await lifecycle.reconcile(self.owner, req.request_id)
+        result = await lifecycle.reconcile(self.owner, req.request_id)
+        if result.state != "linked":
+            raise LaunchHeldError("Launch abandoned")
 
     async def _create_tree(self, preview: _Preview) -> None:
         tree = preview.tree
@@ -284,31 +295,137 @@ class ProjectCreation:
             raise LaunchHeldError("No pending confirmation")
         if not recover and row["state"] != "preview":
             raise LaunchHeldError("Already submitted. Reconcile the existing request.")
-        if tree:
-            if recover:
-                await asyncio.to_thread(
-                    reconcile_worktree,
-                    tree,
-                    actor_id=self.owner.installation,
-                    confirmed_digest=tree.digest,
-                )
+        try:
+            if tree:
+                if recover:
+                    await asyncio.to_thread(
+                        reconcile_worktree, tree, actor_id=self.owner.installation,
+                        confirmed_digest=tree.digest,
+                    )
+                else:
+                    await self._create_tree(preview)
             else:
-                await self._create_tree(preview)
-        else:
-            if preview.draft.checkout_id:
-                await self._checkout(project, preview.draft.checkout_id)
-            await self._launch(preview, recover)
-        await self.store.run_write(
-            lambda c: (
-                c.execute(
-                    "UPDATE creation_previews SET state='ready' WHERE id=?",
-                    (body.preview_id,),
-                ).rowcount
+                if preview.draft.checkout_id:
+                    await self._checkout(project, preview.draft.checkout_id)
+                await self._launch(preview, recover)
+            await self.store.run_write(lambda c: c.execute(
+                """UPDATE creation_previews SET state='ready' WHERE id=? AND digest=?
+                   AND state='pending'""", (body.preview_id, body.digest),
+            ).rowcount)
+            result = await self._row(project.id, body.preview_id)
+            assert result
+            return result
+        except BaseException:
+            if tree:
+                # Exception text can contain paths or secrets. Persist a reason code.
+                await asyncio.shield(self._fail_preview(row, "creation_interrupted"))
+            raise
+
+    async def _fail_preview(self, row: sqlite3.Row, reason: str) -> None:
+        await self.store.run_write(lambda c: c.execute(
+            """UPDATE creation_previews SET state='failed',failure_reason=?
+               WHERE id=? AND project_id=? AND digest=? AND state='pending'""",
+            (reason, row["id"], row["project_id"], row["digest"]),
+        ).rowcount)
+
+    async def _exit(self, action: str, body: _Confirmation) -> dict[str, Any]:
+        row = await self._row(body.project_id, body.preview_id)
+        if not row or row["digest"] != body.digest:
+            raise OperationPayloadConflictError("Confirmation mismatch")
+        preview = _Preview.model_validate_json(row["preview"])
+        if preview.digest != body.digest or preview.draft.project_id != body.project_id:
+            raise OperationPayloadConflictError("Preview identity changed")
+        # Exits use the original confirmed identity, never current authorization,
+        # project revision, directory availability or model configuration.
+        if action == "projects.launch.abandon":
+            req = preview.request
+            if req is None:
+                raise LaunchHeldError("No launch reservation")
+
+            def refuse(*_: object) -> WorkspaceScope:
+                raise PermissionError("Exit does not authorize a launch")
+
+            lifecycle = SessionLifecycle(
+                self.store, SessionAllocator(self.sessions), config=lambda: self.runtime.config,
+                visible=lambda owner, request, origin: owner == self.owner and request == req,
+                authorize=refuse,
+                settled=lambda _: False,
             )
-        )
-        result = await self._row(project.id, body.preview_id)
-        assert result
-        return result
+            result = await lifecycle.abandon(self.owner, req.request_id)
+            return dict(self._view(row), allocation=result.state, operation_id=body.operation_id)
+        if preview.tree is None or row["state"] not in ("pending", "failed", "discarded"):
+            raise LaunchHeldError("Preview cannot be discarded")
+        if row["state"] != "discarded":
+            await asyncio.to_thread(
+                discard_worktree, preview.tree, actor_id=self.owner.installation,
+                confirmed_digest=preview.tree.digest,
+            )
+            await self.store.run_write(lambda c: c.execute(
+                """UPDATE creation_previews SET state='discarded' WHERE id=? AND digest=?
+                   AND state IN ('pending','failed')""", (body.preview_id, body.digest),
+            ).rowcount)
+        return dict(self._view(row), state="discarded", operation_id=body.operation_id)
+
+    async def startup_sweep(self) -> None:
+        """Observe interrupted effects, never allocate a chat or create a worktree."""
+        launches = await self.store.run_read(lambda c: c.execute(
+            """SELECT l.*,p.preview FROM launch_reservations l
+               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id=l.project_id
+               WHERE l.state='unknown'"""
+        ).fetchall())
+        for row in launches:
+            try:
+                if row["preview"]:
+                    lifecycle = await self._lifecycle(_Preview.model_validate_json(row["preview"]))
+                else:
+                    # A missing confirmation cannot authorize a link. Definite
+                    # absence still frees the reservation; a found chat stays held.
+                    def refuse(*_: object) -> WorkspaceScope:
+                        raise LaunchHeldError("Confirmation unavailable")
+
+                    lifecycle = SessionLifecycle(
+                        self.store, SessionAllocator(self.sessions), config=lambda: self.runtime.config,
+                        visible=lambda owner, request, origin: True, authorize=refuse, settled=lambda _: False,
+                    )
+                await lifecycle.sweep_unknown(str(row["request_id"]))
+                await self.store.run_write(lambda c: c.execute(
+                    """UPDATE creation_previews SET state='ready'
+                       WHERE id=? AND project_id=? AND kind='session' AND state='pending'
+                       AND EXISTS (SELECT 1 FROM launch_reservations WHERE identity=? AND state='linked')""",
+                    (row["request_id"], row["project_id"], row["identity"]),
+                ).rowcount)
+            except Exception:
+                logger.warning("Launch startup recovery requires owner review")
+        rows = await self.store.run_read(lambda c: c.execute(
+            "SELECT * FROM creation_previews WHERE kind='worktree' AND state='pending'"
+        ).fetchall())
+        for row in rows:
+            try:
+                tree = _Preview.model_validate_json(row["preview"]).tree
+                assert tree
+                exists = await asyncio.to_thread(worktree_receipt_exists, tree)
+                if not exists:
+                    await self._fail_preview(row, "receipt_missing")
+                    continue
+                try:
+                    await asyncio.to_thread(
+                        reconcile_worktree, tree, actor_id=self.owner.installation,
+                        confirmed_digest=tree.digest,
+                    )
+                except Exception:
+                    await self._fail_preview(row, "worktree_unverified")
+                    # Fails closed for nonempty, replaced or out-of-root directories.
+                    await asyncio.to_thread(
+                        discard_worktree, tree, actor_id=self.owner.installation,
+                        confirmed_digest=tree.digest,
+                    )
+                else:
+                    await self.store.run_write(lambda c: c.execute(
+                        """UPDATE creation_previews SET state='ready' WHERE id=? AND digest=?
+                           AND state='pending'""", (row["id"], row["digest"]),
+                    ).rowcount)
+            except Exception:
+                logger.warning("Worktree startup recovery requires owner review")
 
     @staticmethod
     def _view(row: sqlite3.Row) -> dict[str, Any]:
@@ -317,6 +434,7 @@ class ProjectCreation:
             preview_id=row["id"],
             digest=row["digest"],
             state=row["state"],
+            failure_reason=row["failure_reason"],
             kind=row["kind"],
             workspace=p.draft.workspace,
         )
@@ -342,21 +460,21 @@ class ProjectCreation:
 
     async def detail(self, project_id: str) -> dict[str, Any]:
         project = await self.store.get_project(project_id)
-        if not project or project.archived:
+        if not project:
             return dict(roots=[], presets=[], items=[])
         rows = await self.store.run_read(
             lambda c: c.execute(
                 """SELECT p.*,l.state AS allocation,l.session_key FROM creation_previews p
                LEFT JOIN launch_reservations l ON p.id=l.request_id AND l.installation=?
                AND l.principal='owner' WHERE p.project_id=? AND
-               (p.state='pending' OR (p.state='ready' AND p.kind='worktree'
+               (p.state IN ('pending','failed') OR (p.state='ready' AND p.kind='worktree'
                AND p.project_revision=?)) ORDER BY p.created_at DESC""",
                 (self.owner.installation, project_id, project.revision),
             ).fetchall()
         )
         return dict(
-            roots=self._roots(project),
-            presets=sorted({"default", *self.runtime.config.model_presets}),
+            roots=[] if project.archived else self._roots(project),
+            presets=[] if project.archived else sorted({"default", *self.runtime.config.model_presets}),
             items=[
                 dict(self._view(r), allocation=r["allocation"], session_key=r["session_key"])
                 for r in rows
@@ -368,10 +486,18 @@ class ProjectCreation:
             "projects.creation.preview",
             "projects.creation.confirm",
             "projects.creation.reconcile",
+            "projects.launch.abandon",
+            "projects.worktree.discard",
         }:
             raise ValueError("Unknown creation action")
         draft = _Draft.model_validate(payload) if action == "projects.creation.preview" else None
         body = draft or _Confirmation.model_validate(payload)
+        if action in {"projects.launch.abandon", "projects.worktree.discard"}:
+            assert isinstance(body, _Confirmation)
+            try:
+                return await self._exit(action, body)
+            finally:
+                self.runtime.invalidator.notify_work_changed(project_id=body.project_id)
         project = await self.store.get_project(body.project_id)
         if not project or project.archived:
             raise LaunchHeldError("Project unavailable")

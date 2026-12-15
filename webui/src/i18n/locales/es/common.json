@@ -2150,7 +2150,18 @@
       "review": "Revisar",
       "confirm": "Confirmar creación",
       "idle": "Solo se autoriza esta carpeta. No se transfieren el historial ni los permisos. El trabajo se inicia aparte.",
-      "done": "Creación completada. No se inició el trabajo."
+      "done": "Creación completada. No se inició el trabajo.",
+      "abandon": "Abandonar inicio",
+      "discard": "Descartar",
+      "abandoned": "Abandonado",
+      "failed": "Fallido",
+      "checkStatus": "Comprobar estado de creación",
+      "confirmExit": "Confirmar salida",
+      "abandonHint": "¿Abandonar este inicio? Cualquier sesión que aparezca después seguirá siendo un chat normal.",
+      "discardHint": "¿Descartar esta vista previa? Solo se eliminará su directorio reservado si está vacío.",
+      "confirmAbandon": "Confirmar abandono",
+      "confirmDiscard": "Confirmar descarte",
+      "exitDone": "Solicitud cerrada."
     },
     "dispatch": {
       "ready": "Listo",

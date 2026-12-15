@@ -2151,7 +2151,18 @@
       "review": "Review",
       "confirm": "Confirm creation",
       "idle": "Only this folder is authorized. No history or approvals transfer. Work starts separately.",
-      "done": "Created. No work started."
+      "done": "Created. No work started.",
+      "abandon": "Abandon launch",
+      "discard": "Discard",
+      "abandoned": "Abandoned",
+      "failed": "Failed",
+      "checkStatus": "Check creation status",
+      "confirmExit": "Confirm exit",
+      "abandonHint": "Abandon this launch? Any session that appears later will remain an ordinary chat.",
+      "discardHint": "Discard this preview? Only its empty reserved directory will be removed.",
+      "confirmAbandon": "Confirm abandon",
+      "confirmDiscard": "Confirm discard",
+      "exitDone": "Request closed."
     },
     "dispatch": {
       "ready": "Ready",

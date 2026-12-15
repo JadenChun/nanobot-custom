@@ -64,3 +64,80 @@ it("requires separate folder authorization after creating a checkout", async () 
   });
   expect(requestMutation).toHaveBeenCalledTimes(1);
 });
+
+it.each(["reserved", "unknown"] as const)("confirms abandonment of a %s launch even on a stale archived project", async allocation => {
+  const item: CreationItem = { ...view, kind: "session", state: "pending", allocation, title: "Draft" };
+  const requestMutation = vi.fn().mockResolvedValue({ ...item, allocation: "abandoned" });
+  const refresh = vi.fn();
+  const props = { project: { ...project, archived: true }, options: { ...options, items: [item] },
+    transport: { requestMutation }, onOpenChat: vi.fn(), onRefresh: refresh, stale: true };
+  const page = render(<ProjectCreationControls {...props} />);
+  const abandon = screen.getByRole("button", { name: "Abandon launch" });
+  expect(abandon).toBeEnabled();
+  expect(abandon).toHaveClass("min-h-11", "min-w-11");
+  fireEvent.click(abandon);
+  expect(requestMutation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(requestMutation).not.toHaveBeenCalled();
+  fireEvent.click(abandon);
+  fireEvent.click(screen.getByRole("button", { name: "Confirm abandon" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(requestMutation).toHaveBeenCalledOnce();
+  expect(requestMutation).toHaveBeenCalledWith("projects.launch.abandon", {
+    project_id: "p", preview_id: "tree", digest: "abc", operation_id: expect.any(String),
+  }, expect.any(Number));
+  page.rerender(<ProjectCreationControls {...props} options={{ ...options, items: [{ ...item, allocation: "abandoned" }] }} />);
+  expect(screen.getByText("Abandoned")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Abandon launch" })).not.toBeInTheDocument();
+  expect(requestMutation).toHaveBeenCalledOnce();
+});
+
+it.each(["pending", "failed"] as const)("confirms discard of a %s preview, then refreshes", async state => {
+  const item = { ...view, state };
+  const requestMutation = vi.fn().mockResolvedValue({ ...item, state: "discarded" });
+  const refresh = vi.fn();
+  render(<ProjectCreationControls project={{ ...project, archived: true }} options={{ ...options, items: [item] }}
+    transport={{ requestMutation }} onOpenChat={vi.fn()} onRefresh={refresh} stale />);
+  if (state === "failed") expect(screen.getByText("Failed")).toBeInTheDocument();
+  const discard = screen.getByRole("button", { name: "Discard" });
+  expect(discard).toBeEnabled();
+  expect(discard).toHaveClass("min-h-11", "min-w-11");
+  fireEvent.click(discard);
+  expect(requestMutation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm discard" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(requestMutation).toHaveBeenCalledOnce();
+  expect(requestMutation).toHaveBeenCalledWith("projects.worktree.discard", {
+    project_id: "p", preview_id: "tree", digest: "abc", operation_id: expect.any(String),
+  }, expect.any(Number));
+});
+
+it("shows creation-status guidance for launch_held and never retries automatically", async () => {
+  const { ProjectMutationError } = await import("@/lib/api");
+  const requestMutation = vi.fn().mockRejectedValue(new ProjectMutationError(409, "launch_held", "internal hold reason"));
+  const refresh = vi.fn();
+  const item: CreationItem = { ...view, kind: "session", state: "pending", allocation: "unknown" };
+  const props = { project, options: { ...options, items: [item] }, transport: { requestMutation },
+    onOpenChat: vi.fn(), onRefresh: refresh, stale: false };
+  const page = render(<ProjectCreationControls {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Reconcile" }));
+  await screen.findByText("Check creation status");
+  expect(refresh).toHaveBeenCalledOnce();
+  page.rerender(<ProjectCreationControls {...props} />);
+  fireEvent(window, new Event("focus"));
+  expect(requestMutation).toHaveBeenCalledOnce();
+});
+
+it("translates every recovery string in all ten locales", async () => {
+  const { resources } = await import("@/i18n");
+  const keys = ["abandon", "discard", "abandoned", "failed", "checkStatus", "confirmExit", "abandonHint",
+    "discardHint", "confirmAbandon", "confirmDiscard", "exitDone"] as const;
+  expect(Object.keys(resources)).toHaveLength(10);
+  for (const [locale, resource] of Object.entries(resources)) {
+    for (const key of keys) {
+      const value = resource.common.projects.creation[key];
+      expect(value.trim(), `${locale}.${key}`).not.toBe("");
+      if (locale !== "en") expect(value, `${locale}.${key}`).not.toBe(resources.en.common.projects.creation[key]);
+    }
+  }
+});

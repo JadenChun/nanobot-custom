@@ -928,6 +928,126 @@
           "notes": ""
         },
         {
+          "id": "chat.projects.launch.abandon",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Abandon launch",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_creation_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/launch/abandon"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.launch.abandon",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner abandon launch"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.worktree.discard",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Discard worktree preview",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_creation_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/worktree/discard"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.worktree.discard",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner discard worktree preview"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
           "id": "chat.projects.creation.preview",
           "category": "chat",
           "feature": "Projects",

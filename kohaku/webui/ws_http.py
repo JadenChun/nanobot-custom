@@ -413,6 +413,8 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.creation.reconcile": "/api/projects/creation/reconcile",
     "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
+    "projects.launch.abandon": "/api/projects/launch/abandon",
+    "projects.worktree.discard": "/api/projects/worktree/discard",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
 }
 
@@ -431,6 +433,8 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.creation.reconcile": "/api/projects/creation/reconcile",
     "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
+    "projects.launch.abandon": "/api/projects/launch/abandon",
+    "projects.worktree.discard": "/api/projects/worktree/discard",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
 }
 _PROJECTS_MUTATION_PATHS = frozenset(_PROJECTS_MUTATION_ACTION_PATHS.values())
@@ -3701,7 +3705,7 @@ class GatewayHTTPHandler:
     @staticmethod
     def _map_projects_mutation_error(exc: Exception) -> tuple[int, dict[str, Any]]:
         if isinstance(exc, LaunchHeldError):
-            return 409, {"error": "revision_conflict", "detail": str(exc), "details": {}}
+            return 409, {"error": "launch_held", "detail": str(exc), "details": {}}
         if isinstance(exc, DispatchError):
             return exc.status_code, {"error": exc.code, "detail": str(exc), "details": {}}
         if isinstance(exc, ProjectsMutationError):
@@ -3874,7 +3878,9 @@ class GatewayHTTPHandler:
         service = self.projects_mutations
         try:
             operation_id = self._req_str(payload, "operation_id")
-            if action.startswith("projects.creation."):
+            if action.startswith("projects.creation.") or action in {
+                "projects.launch.abandon", "projects.worktree.discard",
+            }:
                 if service.creation is None:
                     raise DispatchError("projects_unavailable")
                 return 200, await service.creation.execute(action, payload)
@@ -4509,7 +4515,7 @@ class GatewayHTTPHandler:
                 owner_read = getattr(request, "_projects_mobile_read_owner", True) and (
                     identity is None or getattr(identity, "is_owner", False)
                 )
-                if creation and owner_read and not detail.project.archived:
+                if creation and owner_read:
                     detail_payload["creation"] = await creation.detail(project_id)
             return _http_json_response(
                 detail_payload,

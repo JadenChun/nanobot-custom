@@ -77,6 +77,12 @@ class GatewayDispatch:
         # returned never woke anything, so it is held rather than ambiguous.
         await self.dispatcher.hold_abandoned_reservations()
         self.queue.hold_interrupted_gates()
+        from kohaku.projects.creation import ProjectCreation
+
+        try:
+            await ProjectCreation(self).startup_sweep()
+        except Exception:
+            logger.warning("Projects creation startup sweep requires owner review")
         pending = await self.dispatcher.reconcile_all_pending()
         for item in pending:
             key = item["session_key"]

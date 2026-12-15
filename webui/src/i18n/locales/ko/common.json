@@ -2150,7 +2150,18 @@
       "review": "검토",
       "confirm": "생성 확인",
       "idle": "이 폴더만 허용됩니다. 기록과 승인은 이전되지 않습니다. 작업은 별도로 시작합니다.",
-      "done": "생성했습니다. 작업은 시작하지 않았습니다."
+      "done": "생성했습니다. 작업은 시작하지 않았습니다.",
+      "abandon": "시작 포기",
+      "discard": "버리기",
+      "abandoned": "포기됨",
+      "failed": "실패",
+      "checkStatus": "생성 상태 확인",
+      "confirmExit": "종료 확인",
+      "abandonHint": "이 시작을 포기할까요? 나중에 나타나는 세션은 일반 채팅으로 유지됩니다.",
+      "discardHint": "이 미리보기를 버릴까요? 예약된 디렉터리가 비어 있을 때만 삭제됩니다.",
+      "confirmAbandon": "포기 확인",
+      "confirmDiscard": "버리기 확인",
+      "exitDone": "요청이 종료되었습니다."
     },
     "dispatch": {
       "ready": "준비됨",

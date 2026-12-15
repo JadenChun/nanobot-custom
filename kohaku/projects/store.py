@@ -32,7 +32,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 _T = TypeVar("_T")
 
@@ -596,6 +596,75 @@ def _migrate_v6(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX creation_project ON creation_previews(project_id,state,kind)")
 
 
+def _rewrite_ddl(sql: str, *replacements: tuple[str, str]) -> str:
+    """Apply each replacement once; refuse to migrate if the stored DDL drifted."""
+    for old, new in replacements:
+        if old not in sql:
+            raise RuntimeError(f"Projects schema v7 migration: unexpected DDL, missing {old!r}")
+        sql = sql.replace(old, new, 1)
+    return sql
+
+
+def _migrate_v7(conn: sqlite3.Connection) -> None:
+    # SQLite CHECKs and the inline predecessor UNIQUE require a table rebuild.
+    # Nothing references either table; preserve all rows and foreign keys inside
+    # the caller's migration transaction. Checking the schema makes this repeatable.
+    conn.execute("DROP TRIGGER IF EXISTS launch_hold_new_delivery")
+    launch_sql = str(conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='launch_reservations'"
+    ).fetchone()[0])
+    if "'abandoned'" not in launch_sql:
+        conn.execute(_rewrite_ddl(
+            launch_sql,
+            ("CREATE TABLE launch_reservations", "CREATE TABLE launch_reservations_v7"),
+            ("'reserved','unknown','allocated','linked'",
+             "'reserved','unknown','allocated','linked','abandoned'"),
+            ("UNIQUE(predecessor_id, predecessor_revision),", ""),
+        ))
+        conn.execute("INSERT INTO launch_reservations_v7 SELECT * FROM launch_reservations")
+        conn.execute("DROP TABLE launch_reservations")
+        conn.execute("ALTER TABLE launch_reservations_v7 RENAME TO launch_reservations")
+    conn.execute("DROP INDEX IF EXISTS launch_pending_role")
+    conn.execute("""
+        CREATE UNIQUE INDEX launch_pending_role
+        ON launch_reservations(project_id, ifnull(outcome_id,''), role)
+        WHERE state NOT IN ('linked','abandoned')
+    """)
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS launch_predecessor
+        ON launch_reservations(predecessor_id, predecessor_revision)
+        WHERE state != 'abandoned'
+    """)
+    conn.execute("""
+        CREATE TRIGGER launch_hold_new_delivery AFTER INSERT ON dispatch_attempts
+        WHEN NEW.status = 'pending_claim' AND EXISTS (
+            SELECT 1 FROM launch_reservations
+            WHERE predecessor_id = NEW.assignment_id AND state NOT IN ('linked','abandoned')
+        )
+        BEGIN
+            UPDATE dispatch_attempts SET status='held', hold_reason='replacement_pending'
+            WHERE action_id=NEW.action_id;
+        END
+    """)
+    preview_sql = str(conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='creation_previews'"
+    ).fetchone()[0])
+    if "'failed'" not in preview_sql:
+        conn.execute(_rewrite_ddl(
+            preview_sql,
+            ("CREATE TABLE creation_previews", "CREATE TABLE creation_previews_v7"),
+            ("'preview','pending','ready'", "'preview','pending','ready','failed','discarded'"),
+        ))
+        conn.execute("INSERT INTO creation_previews_v7 SELECT * FROM creation_previews")
+        conn.execute("DROP TABLE creation_previews")
+        conn.execute("ALTER TABLE creation_previews_v7 RENAME TO creation_previews")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(creation_previews)")}
+    if "failure_reason" not in columns:
+        conn.execute("ALTER TABLE creation_previews ADD COLUMN failure_reason TEXT")
+    conn.execute("""CREATE INDEX IF NOT EXISTS creation_project
+                    ON creation_previews(project_id,state,kind)""")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -603,6 +672,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     4: _migrate_v4,
     5: _migrate_v5,
     6: _migrate_v6,
+    7: _migrate_v7,
 }
 
 

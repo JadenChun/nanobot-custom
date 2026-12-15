@@ -1044,6 +1044,46 @@
       }
     },
     {
+      "id": "projects.launch.abandon",
+      "inventory_row": "chat.projects.launch.abandon",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/launch/abandon",
+      "action": "projects.launch.abandon",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "projects.worktree.discard",
+      "inventory_row": "chat.projects.worktree.discard",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/worktree/discard",
+      "action": "projects.worktree.discard",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "projects.creation.preview",
       "inventory_row": "chat.projects.creation.preview",
       "category": "chat",

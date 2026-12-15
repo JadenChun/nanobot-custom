@@ -2150,7 +2150,18 @@
       "review": "檢閱",
       "confirm": "確認建立",
       "idle": "僅授權此資料夾。不移轉歷史紀錄或核准。需另行啟動工作。",
-      "done": "已建立。尚未開始工作。"
+      "done": "已建立。尚未開始工作。",
+      "abandon": "放棄啟動",
+      "discard": "捨棄",
+      "abandoned": "已放棄",
+      "failed": "失敗",
+      "checkStatus": "檢查建立狀態",
+      "confirmExit": "確認退出",
+      "abandonHint": "放棄此次啟動？之後出現的工作階段將保留為一般聊天。",
+      "discardHint": "捨棄此預覽？僅會刪除預留的空目錄。",
+      "confirmAbandon": "確認放棄",
+      "confirmDiscard": "確認捨棄",
+      "exitDone": "請求已關閉。"
     },
     "dispatch": {
       "ready": "就緒",

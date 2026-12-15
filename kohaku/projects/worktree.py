@@ -11,9 +11,12 @@ import json
 import os
 import secrets
 import subprocess
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from filelock import FileLock, Timeout
 
 from kohaku.projects.checkout_overlap import Writer, assess_checkout_overlap
 
@@ -164,7 +167,70 @@ def _receipt(preview: WorktreePreview) -> Path:
     return preview.common_dir / f"kohaku-worktree-{preview.digest}"
 
 
+@contextmanager
+def worktree_guard(preview: WorktreePreview) -> Generator[None]:
+    """Serialize effects and owner exits, including the claim/receipt crash gap."""
+    source, destination, common, identity, _ = _inspect(
+        preview.source_path, preview.destination_path
+    )
+    if (source, destination, common, identity) != (
+        preview.source, preview.destination, preview.common_dir, preview.identity
+    ):
+        raise WorktreeError("Checkout identity changed")
+    lock = _receipt(preview).with_suffix(".lock")
+    if lock.is_symlink():
+        raise WorktreeError("Unsafe worktree lock")
+    try:
+        with FileLock(str(lock), timeout=0, mode=0o600):
+            yield
+    except Timeout as exc:
+        raise WorktreeError("Worktree operation in progress") from exc
+
+
+def worktree_receipt_exists(preview: WorktreePreview) -> bool:
+    receipt = _receipt(preview)
+    if receipt.is_symlink():
+        raise WorktreeError("Unsafe worktree receipt")
+    return receipt.is_file()
+
+
+def discard_worktree(preview: WorktreePreview, *, actor_id: str, confirmed_digest: str) -> None:
+    """Remove only our unchanged empty reservation. Never remove Git worktrees."""
+    _authorize(preview, actor_id, confirmed_digest)
+    with worktree_guard(preview):
+        destination = preview.destination
+        # The recorded parent is the worktree root; guard verifies its identity.
+        if (destination.parent != preview.destination_path.parent.resolve(strict=True)
+                or destination.is_symlink()):
+            raise WorktreeError("Destination outside reserved root")
+        if not destination.exists():
+            return
+        receipt = _receipt(preview)
+        if worktree_receipt_exists(preview):
+            reserved = receipt.read_text(encoding="ascii").removesuffix(" failed")
+            if reserved and reserved != _identity(destination):
+                raise WorktreeError("Cannot prove destination ownership")
+        # A crash may precede writing the receipt. The confirmed destination and
+        # unchanged parent bound cleanup even then; rmdir preserves all contents.
+        try:
+            destination.rmdir()
+        except OSError as exc:
+            raise WorktreeError("Only an empty reserved directory can be discarded") from exc
+
+
 def create_worktree(
+    preview: WorktreePreview, *, actor_id: str, confirmed_digest: str, writers: WriterSnapshot,
+    claim_preview: Callable[[], None] | None = None,
+) -> VerifiedWorktree:
+    _authorize(preview, actor_id, confirmed_digest)
+    with worktree_guard(preview):
+        return _create_worktree(
+            preview, actor_id=actor_id, confirmed_digest=confirmed_digest,
+            writers=writers, claim_preview=claim_preview,
+        )
+
+
+def _create_worktree(
     preview: WorktreePreview, *, actor_id: str, confirmed_digest: str, writers: WriterSnapshot,
     claim_preview: Callable[[], None] | None = None,
 ) -> VerifiedWorktree:

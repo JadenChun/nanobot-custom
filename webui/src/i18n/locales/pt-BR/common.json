@@ -2150,7 +2150,18 @@
       "review": "Revisar",
       "confirm": "Confirmar criação",
       "idle": "Apenas esta pasta é autorizada. Histórico e aprovações não são transferidos. O trabalho começa separadamente.",
-      "done": "Criação concluída. Nenhum trabalho iniciado."
+      "done": "Criação concluída. Nenhum trabalho iniciado.",
+      "abandon": "Abandonar início",
+      "discard": "Descartar",
+      "abandoned": "Abandonado",
+      "failed": "Falhou",
+      "checkStatus": "Verificar status da criação",
+      "confirmExit": "Confirmar saída",
+      "abandonHint": "Abandonar este início? Qualquer sessão que aparecer depois continuará como uma conversa comum.",
+      "discardHint": "Descartar esta prévia? Apenas o diretório reservado vazio será removido.",
+      "confirmAbandon": "Confirmar abandono",
+      "confirmDiscard": "Confirmar descarte",
+      "exitDone": "Solicitação encerrada."
     },
     "dispatch": {
       "ready": "Pronto",
