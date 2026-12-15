@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import signal
 import sqlite3
@@ -62,8 +61,13 @@ from kohaku.projects.reporting_tool import (
 )
 from kohaku.projects.shared_artifacts import SharedArtifactStore
 from kohaku.projects.store import WorkStoreError, memory_exclusion_markers_path, work_db_path
+from kohaku.projects.store_identity import (
+    OrphanMemoryExclusions,
+    prepare_gateway_store_identity,
+)
 from kohaku.runtime_errors import has_owned_work_error
 from kohaku.security.network import is_loopback_host
+from kohaku.session.store_identity import sessions_store_identity
 from kohaku.utils.helpers import sync_workspace_templates
 from kohaku.webui.build import BuildMode
 from kohaku.webui.dev import WebUIDevError, WebUIDevServer
@@ -612,6 +616,7 @@ def _run_gateway(
     projects_mutations: ProjectsMutationService | None = None
     projects_unavailable_detail: str | None = None
     projects_invalidator: ProjectsInvalidationCoordinator | None = None
+    projects_identity_notice: str | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
@@ -625,9 +630,8 @@ def _run_gateway(
             composition.preflight.runtime_data_root
             or session_manager.sessions_root.parent
         )
-        owner_store_id = hashlib.sha256(
-            str(session_manager.sessions_dir.resolve()).encode()
-        ).hexdigest()
+        owner_store_id = sessions_store_identity(session_manager.sessions_dir)
+        orphan_exclusions = OrphanMemoryExclusions(runtime_data_root, owner_store_id)
 
         def _home_session_key() -> str | None:
             home_key = read_webui_sidebar_state().get("home_session_key")
@@ -647,14 +651,15 @@ def _run_gateway(
                 store_identity=owner_store_id,
                 home_session_key_provider=_home_session_key,
                 markers_path=markers_path,
+                orphan_exclusions=orphan_exclusions,
             )
 
-        if not superagent_enabled:
+        if not superagent_enabled or projects_identity_notice is not None:
             work_store = None
             projects_projection = None
             projects_mutations = None
             projects_invalidator = None
-            projects_unavailable_detail = "Projects is turned off."
+            projects_unavailable_detail = projects_identity_notice or "Projects is turned off."
             if markers_path.exists():
                 memory_guard = _fallback_memory_guard()
             elif projects_db_path.exists():
@@ -664,9 +669,10 @@ def _run_gateway(
                     store_identity=owner_store_id,
                     home_session_key_provider=_home_session_key,
                     markers_path=markers_path,
+                    orphan_exclusions=orphan_exclusions,
                 )
             else:
-                memory_guard = None
+                memory_guard = _fallback_memory_guard()
             agent.set_memory_eligibility_checker(memory_guard)
             return _build_channel_manager(config, bus, session_manager, cron_service, agent)
 
@@ -683,6 +689,7 @@ def _run_gateway(
                 work_store,
                 store_identity=owner_store_id,
                 home_session_key_provider=_home_session_key,
+                orphan_exclusions=orphan_exclusions,
             )
             assert exec_sessions is not None
             dispatch_runtime = GatewayDispatch(
@@ -858,7 +865,13 @@ def _run_gateway(
     )
 
     async def run() -> bool:
-        nonlocal dispatch_runtime
+        nonlocal dispatch_runtime, projects_identity_notice
+        # Authority acquisition builds canonical SavedSourceProofs through backend.source.
+        # Adopt from validated preflight witnesses before that first identity reader.
+        projects_identity_notice = prepare_gateway_store_identity(
+            config.workspace_path.expanduser().resolve(), sessions_root.expanduser().resolve(),
+            config.runtime_data_dir or sessions_root.parent,
+        )
         handle = await composition.acquire()
         agent = handle.agent
         idle_compaction = config.agents.defaults.idle_compaction

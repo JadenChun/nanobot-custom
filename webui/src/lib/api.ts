@@ -195,6 +195,10 @@ async function request<T>(
         if (payload && typeof payload === "object") {
           const error = (payload as { error?: unknown }).error;
           if (typeof error === "string" && error.trim()) message = error.trim();
+          const detail = (payload as { detail?: unknown }).detail;
+          if (error === "projects_unavailable" && typeof detail === "string" && detail.trim()) {
+            message = detail.trim();
+          }
         }
       } catch {
         // Preserve non-JSON error bodies exactly as returned by the gateway.

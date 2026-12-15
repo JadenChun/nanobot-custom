@@ -69,6 +69,7 @@ from kohaku.session.source import (
     validate_event_ids,
     validate_execution_links,
 )
+from kohaku.session.store_identity import sessions_store_identity
 from kohaku.workspace_access_recovery import (
     WorkspaceAccessRecord,
     WorkspaceAccessSourceBinding,
@@ -634,7 +635,7 @@ class SourceSessionStore:
         ):
             raise SourceValidationError('Invalid configured artifact store binding')
         self._artifact_store = artifact_store
-        self._store_identity = hashlib.sha256(str(backend.sessions_dir.resolve()).encode()).hexdigest()
+        self._store_identity = sessions_store_identity(backend.sessions_dir)
 
     @staticmethod
     def publish_execution_lease(

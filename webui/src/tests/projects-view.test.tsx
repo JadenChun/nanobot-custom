@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import { ProjectsView } from "@/components/projects/ProjectsView";
-import { ApiError, type WebUIMutationTransport } from "@/lib/api";
+import { ApiError, fetchProjectsOverview, type WebUIMutationTransport } from "@/lib/api";
 import { fetchWithTimeout } from "@/lib/http";
 import {
   installMobileRuntime,
@@ -499,6 +499,24 @@ describe("ProjectsView", () => {
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-research", "session:asg_research");
   });
 
+  it.each([false, true])("shows the owner store notice with cached overview=%s", (cached) => {
+    const notice = "Multiple previous stores need owner review. Global memory remains excluded.";
+    render(
+      <ProjectsView
+        overview={cached ? sampleOverview() : null}
+        loading={false}
+        unavailable
+        isStale
+        error={notice}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("projects-unavailable-detail")).toHaveTextContent(notice);
+    if (cached) expect(screen.getByTestId("project-row-proj_acme")).toBeInTheDocument();
+    else expect(screen.getByTestId("projects-unavailable")).toBeInTheDocument();
+  });
+
   it("evicts all project rows when access is revoked", () => {
     render(
       <ProjectsView
@@ -627,6 +645,20 @@ describe("Projects Mobile read bridge", () => {
 
     const unavailRes = await fetchWithTimeout("/api/projects/proj_503");
     expect(unavailRes.status).toBe(503);
+  });
+
+  it("preserves the owner store notice through the existing mobile read bridge", async () => {
+    const detail = "Multiple previous stores need owner review. Global memory remains excluded.";
+    const path = "/mobile/v1/api?path=" + encodeURIComponent("/api/projects/overview");
+    installBridge({
+      [path]: {
+        requestId: 1,
+        status: 503,
+        headers: {},
+        bodyBase64: encode({ error: "projects_unavailable", detail }),
+      },
+    });
+    await expect(fetchProjectsOverview("token")).rejects.toMatchObject({ status: 503, message: detail });
   });
 
   it("uses standard dispatch for owner mobile reads when negotiated", async () => {

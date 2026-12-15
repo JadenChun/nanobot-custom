@@ -91,6 +91,8 @@ def probe(monkeypatch, *, fault=None):
             return storage_key
 
     backend = Backend()
+    # This operand-order probe uses a fake backend, including its identity storage.
+    monkeypatch.setattr(source_store, "sessions_store_identity", lambda _directory: "store")
     source = SourceSessionStore(backend)
     snapshot = SourceSnapshot(SourceState("store", KEY, "incarnation", 1, 0, None, ""), {}, [], None)
     original_copy = source_store.deepcopy

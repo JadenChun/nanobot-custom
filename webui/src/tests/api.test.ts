@@ -15,6 +15,7 @@ import {
   deleteSession,
   discoverRepositories,
   fetchFilePreview,
+  fetchProjectsOverview,
   fetchFilePreviewAvailability,
   fetchAutomations,
   fetchApiService,
@@ -103,6 +104,27 @@ describe("webui API helpers", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("preserves the Projects owner notice from an unavailable overview", async () => {
+    const detail = "Multiple previous stores need owner review. Global memory remains excluded.";
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: "projects_unavailable", detail }),
+    } as Response);
+    await expect(fetchProjectsOverview("token")).rejects.toMatchObject({ status: 503, message: detail });
+  });
+
+  it.each([undefined, "", { unexpected: true }])("keeps the unavailable code when detail is unusable: %s", async (detail) => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: "projects_unavailable", detail }),
+    } as Response);
+    await expect(fetchProjectsOverview("token")).rejects.toMatchObject({
+      status: 503, message: "projects_unavailable",
+    });
   });
 
   it("sends exact workspace grant and repository mutation wire payloads", async () => {

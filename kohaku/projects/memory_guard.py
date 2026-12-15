@@ -17,6 +17,7 @@ from kohaku.projects.store import (
     WorkStoreError,
     read_memory_exclusion_markers,
 )
+from kohaku.projects.store_identity import OrphanMemoryExclusions
 
 MemoryExclusionReason = Literal["project_linked", "home_session", "manual_exclusion"]
 _VALID_EXCLUSION_REASONS = frozenset({"project_linked", "home_session", "manual_exclusion"})
@@ -52,8 +53,10 @@ class ProjectMemoryGuard:
         store_identity: str | None = None,
         home_session_key_provider: Callable[[], str | None] | None = None,
         markers_path: Path | None = None,
+        orphan_exclusions: OrphanMemoryExclusions | None = None,
     ) -> None:
         self._work_store = work_store
+        self._orphan_exclusions = orphan_exclusions
         self._store_identity = store_identity
         self._home_session_key_provider = home_session_key_provider
         self._markers_path = (
@@ -111,6 +114,9 @@ class ProjectMemoryGuard:
             return False
         is_home, home_check_failed = self._is_home_session(session_key)
         if home_check_failed or is_home:
+            return False
+        if (self._orphan_exclusions is not None
+                and not self._orphan_exclusions.is_session_memory_eligible(session_key)):
             return False
         if self._work_store is None:
             return self._marker_eligible(session_key)

@@ -447,6 +447,16 @@ export function ProjectsView({
             ) : null}
           </div>
 
+          {!accessRevoked && unavailable && error && error !== "projects_unavailable" ? (
+            <p
+              role="status"
+              data-testid="projects-unavailable-detail"
+              className="mb-4 break-words text-[13px] text-muted-foreground"
+            >
+              {error}
+            </p>
+          ) : null}
+
           {createProjectOpen && effectiveMutationsEnabled && !accessRevoked ? (
             <form
               onSubmit={handleCreateProject}
