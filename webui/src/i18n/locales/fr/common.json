@@ -2200,6 +2200,7 @@
       "payload_conflict": "Conflit avec une opération précédente."
     },
     "proposal": {
+      "staleNotice": "Cette proposition est obsolète. Actualisez, puis demandez une nouvelle proposition à l’accueil.",
       "cardAria": "Proposition de travail : {{mode}}",
       "dismiss": "Ignorer la proposition",
       "clarificationTitle": "Clarification requise avant d'agir",

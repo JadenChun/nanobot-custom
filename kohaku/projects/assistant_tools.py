@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from kohaku.agent.tools.base import Tool, ToolResult
 from kohaku.agent.tools.context import RequestContext, current_request_context
@@ -125,6 +125,21 @@ class ProposalOwnerActionHint(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class _ProposalDispatchContext(BaseModel):
+    """One complete, gateway-read dispatch snapshot; never model arguments."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    step_id: str
+    step_revision: PositiveInt
+    assignment_revision: PositiveInt
+    required_inputs: dict[str, PositiveInt]
+    expected_origin: SourceOrigin
+    target_run_id: str | None = None
+    target_turn_id: str | None = None
+    predecessor_turn_id: str | None = None
+
+
 class WorkProposalPayload(BaseModel):
     """Frozen Section 3 suggest-only work proposal payload."""
 
@@ -150,6 +165,14 @@ class WorkProposalPayload(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     clarification_prompt: str | None = None
     owner_action_hint: ProposalOwnerActionHint | None = None
+    step_id: str | None = None
+    step_revision: PositiveInt | None = None
+    assignment_revision: PositiveInt | None = None
+    required_inputs: dict[str, PositiveInt] | None = None
+    expected_origin: SourceOrigin | None = None
+    target_run_id: str | None = None
+    target_turn_id: str | None = None
+    predecessor_turn_id: str | None = None
 
 
 def _col_str(row: sqlite3.Row, key: str) -> str:
@@ -1812,6 +1835,98 @@ class ProposeWorkActionTool(Tool):
             owner_action_hint=None,
         )
 
+    async def _read_dispatch_context(
+        self,
+        *,
+        proposal_id: str,
+        mode: ProposalMode,
+        project_id: str | None,
+        outcome_id: str | None,
+        assignment_id: str | None,
+        session_key: str | None,
+    ) -> _ProposalDispatchContext | None:
+        if (not project_id or not outcome_id or not assignment_id or not session_key
+                or self._source_reader is None or self._run_state_reader is None):
+            return None
+
+        def read(c: sqlite3.Connection) -> _ProposalDispatchContext | None:
+            row = c.execute(
+                """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
+                    a.incarnation, a.generation
+                FROM assignments a JOIN projects p ON p.id=a.project_id
+                JOIN outcomes o ON o.project_id=p.id AND o.id=?
+                WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
+                AND NOT p.archived AND o.disposition='open' AND NOT o.held
+                AND (a.outcome_id IS NULL OR a.outcome_id=o.id)""",
+                (outcome_id, assignment_id, project_id, session_key),
+            ).fetchone()
+            if row is None:
+                return None
+            # A Home proposal is an ad hoc send: the proposed action is its own
+            # logical step (implementation plan, "bind the distinct proposed
+            # action as its own logical step"). Devices confirming this proposal
+            # share one claim; a delivered dispatch never blocks later proposals
+            # for the same outcome.
+            # Guard every current project decision: confirm checks the same
+            # project-wide max revision by subject, including corrected decisions.
+            inputs = c.execute(
+                """SELECT subject, max(revision) AS revision FROM work_entries
+                WHERE project_id=? AND kind='decision' AND subject IS NOT NULL
+                GROUP BY subject""",
+                (project_id,),
+            ).fetchall()
+            return _ProposalDispatchContext(
+                step_id=proposal_id,
+                step_revision=1,
+                assignment_revision=_col_int(row, "assignment_revision"),
+                required_inputs={_col_str(r, "subject"): _col_int(r, "revision") for r in inputs},
+                expected_origin=SourceOrigin(
+                    store_identity=_col_str(row, "store_identity"),
+                    session_key=_col_str(row, "session_key"),
+                    incarnation=_col_str(row, "incarnation"),
+                    generation=_col_int(row, "generation"),
+                ),
+            )
+
+        try:
+            context = await self._store.run_read(read)
+            meta = self._source_reader.read_saved_source_metadata(session_key)
+            run = self._run_state_reader.snapshot(session_key)
+            if (context is None or meta is None or meta.recovery_required
+                    or not context.expected_origin.same_origin(meta.state)):
+                return None
+            if run is not None and (
+                run.get("source_incarnation") != meta.state.incarnation
+                or run.get("state") not in {"running", "waiting_approval"}
+            ):
+                return None
+            if mode == "reuse_idle":
+                return context if run is None and not meta.has_execution_lease else None
+            if run is not None:
+                turn_id = _opt_str(run.get("turn_id"))
+                run_id = _opt_str(run.get("run_id"))
+                if not turn_id or not run_id:
+                    return None
+                if mode == "steer_active":
+                    if run.get("state") != "running" or run.get("can_steer") is not True:
+                        return None
+                    return context.model_copy(update={
+                        "target_run_id": run_id, "target_turn_id": turn_id,
+                    })
+                return context.model_copy(update={"predecessor_turn_id": turn_id})
+            if mode == "queue_next_turn" and not meta.has_execution_lease:
+                settled = meta.last_settled_turn
+                if (settled is not None and settled.turn_id
+                        and context.expected_origin.same_origin(settled)
+                        and settled.source_revision <= meta.state.revision
+                        and settled.disposition == "completed"):
+                    return context.model_copy(update={"predecessor_turn_id": settled.turn_id})
+        except Exception:
+            # Readers are optional runtime boundaries. Failed reads must leave a
+            # preview, never a partial or guessed dispatch request.
+            return None
+        return None
+
     async def _finalize(
         self,
         *,
@@ -1845,6 +1960,18 @@ class ProposeWorkActionTool(Tool):
             and owner_action_hint is not None
             and owner_action_hint.action in EXECUTABLE_INC3_OWNER_ACTIONS
         )
+
+        dispatch_context = None
+        if mode in {"reuse_idle", "steer_active", "queue_next_turn"}:
+            if instruction and model_choice and model_choice.scope == "this_action":
+                dispatch_context = await self._read_dispatch_context(
+                    proposal_id=proposal_id, mode=mode, project_id=project_id, outcome_id=outcome_id,
+                    assignment_id=dest_assignment_id, session_key=dest_session_key,
+                )
+            if dispatch_context is None:
+                warnings = [*warnings, (
+                    "Dispatch context could not be verified. Refresh and ask Home for a new proposal."
+                )]
 
         presentation_id: str | None = None
         if (
@@ -1904,6 +2031,7 @@ class ProposeWorkActionTool(Tool):
             warnings=warnings,
             clarification_prompt=clarification_prompt,
             owner_action_hint=owner_action_hint,
+            **(dispatch_context.model_dump() if dispatch_context is not None else {}),
         )
 
 

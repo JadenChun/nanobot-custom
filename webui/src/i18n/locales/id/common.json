@@ -2200,6 +2200,7 @@
       "payload_conflict": "Konflik dengan operasi sebelumnya."
     },
     "proposal": {
+      "staleNotice": "Usulan ini sudah kedaluwarsa. Muat ulang, lalu minta usulan baru di Beranda.",
       "cardAria": "Usulan kerja: {{mode}}",
       "dismiss": "Tutup usulan",
       "clarificationTitle": "Perlu klarifikasi sebelum mengambil tindakan",

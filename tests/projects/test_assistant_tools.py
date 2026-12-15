@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from kohaku.agent.tools.context import RequestContext, request_context
 from kohaku.agent.tools.registry import ToolRegistry
@@ -578,3 +580,176 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
         )
         assert ordinal_expired.mode == "clarify"
         assert "presentation_expired" in ordinal_expired.warnings
+
+
+_DISPATCH_FIELDS = {
+    "step_id", "step_revision", "assignment_revision", "required_inputs", "expected_origin",
+    "target_run_id", "target_turn_id", "predecessor_turn_id",
+}
+
+
+async def _dispatch_proposal(env: Any, mode: str, **overrides: Any) -> WorkProposalPayload:
+    tool = ProposeWorkActionTool(
+        work_store=env["store"], projection=env["projection"], home_session_key="websocket:home",
+        config_provider=env["cfg"], source_reader=env["source_reader"],
+        run_state_reader=env["run_state_reader"], approvals_reader=env["approvals_reader"],
+    )
+    args: dict[str, Any] = dict(
+        user_intent="Continue the draft", mode=mode, project_id=env["acme"].id,
+        outcome_id=env["out_acme"].id, destination_assignment_id=env["asgn_draft"].id,
+        instruction="Continue the draft", record_presentation=False,
+    )
+    args.update(overrides)
+    with request_context(RequestContext(
+        channel="websocket", chat_id="home", session_key="websocket:home",
+        source_state=env["home_origin"],
+    )):
+        return WorkProposalPayload.model_validate_json(await tool.execute(**args))
+
+
+@pytest.mark.parametrize("mode", ["reuse_idle", "steer_active", "queue_next_turn"])
+async def test_dispatch_context_reads_store_and_session_and_round_trips(
+    tmp_path: Path, mode: str,
+) -> None:
+    from kohaku.projects.checkout_overlap import WriterInventory
+    from kohaku.projects.dispatcher import DispatchCapabilities, ProjectsDispatcher
+    from kohaku.projects.model_routing import ResolvedModelChoice
+    from tests.projects.test_dispatcher import Queue
+
+    env: Any = await _seed_environment(tmp_path)
+    key = env["draft_origin"].session_key
+    if mode != "reuse_idle":
+        env["run_state_reader"].states[key] = {
+            "state": "running", "source_incarnation": "inc-draft",
+            "run_id": "run-current", "turn_id": "turn-current", "can_steer": True,
+        }
+    # Corrections must use the latest project-wide subject revision, even when
+    # the model cites old evidence or supplies fake dispatch fields directly.
+    await env["store"].append_work_entry(
+        project_id=env["acme"].id, kind="decision", subject="budget", revision=2,
+        actor_kind="owner", actor_id="owner", payload=WorkEntryPayload(summary="New budget"),
+    )
+    await env["store"].update_outcome(
+        env["out_acme"].id, expected_revision=1, next_action="Continue draft",
+    )
+    proposal = await _dispatch_proposal(
+        env, mode, step_id="forged-step", step_revision=999, assignment_revision=999,
+        required_inputs={"fake": 999}, expected_origin={"session_key": "websocket:fake"},
+        target_run_id="forged-run", target_turn_id="forged-turn", predecessor_turn_id="forged-prev",
+        evidence_ids=[env["dec_budget"].id],
+    )
+    assert proposal.mode == mode
+    # The proposed action is its own step; a later proposal for the same
+    # outcome gets a distinct claim key and is never blocked by this one.
+    assert proposal.step_id == proposal.proposal_id
+    assert proposal.step_revision == 1
+    later = await _dispatch_proposal(env, mode, evidence_ids=[env["dec_budget"].id])
+    assert later.step_id == later.proposal_id != proposal.step_id
+    assert proposal.assignment_revision == env["asgn_draft"].revision
+    assert proposal.required_inputs == {"budget": 2}
+    assert proposal.expected_origin == env["draft_origin"]
+    assert proposal.target_run_id == ("run-current" if mode == "steer_active" else None)
+    assert proposal.target_turn_id == ("turn-current" if mode == "steer_active" else None)
+    assert proposal.predecessor_turn_id == ("turn-current" if mode == "queue_next_turn" else None)
+    assert proposal.model_choice is not None
+
+    draft_path, research_path = tmp_path / "draft", tmp_path / "research"
+    draft_path.mkdir()
+    research_path.mkdir()
+    binding = ResolvedModelChoice.model_validate(proposal.model_choice.model_dump())
+    dispatcher = ProjectsDispatcher(
+        env["store"], Queue(tmp_path / "queue"),
+        capabilities=DispatchCapabilities(True, True, True),
+        source_reader=env["source_reader"], config=env["cfg"], active_model=lambda *_: binding,
+        writers=lambda: WriterInventory({
+            env["asgn_draft"].id: draft_path, env["asgn_research"].id: research_path,
+        }),
+    )
+    response = await dispatcher.confirm_dispatch(
+        operation_id="op-proposal", project_id=proposal.project_id, outcome_id=proposal.outcome_id,
+        assignment_id=proposal.destination_assignment_id, instruction=proposal.instruction,
+        mode={"reuse_idle": "start", "steer_active": "steer", "queue_next_turn": "next_turn"}[mode],
+        model_binding=binding, **proposal.model_dump(include=_DISPATCH_FIELDS),
+    )
+    assert response["status"] == {
+        "reuse_idle": "authorized", "steer_active": "consumed", "queue_next_turn": "queued",
+    }[mode]
+
+
+async def test_next_turn_dispatch_context_uses_verified_settled_turn(tmp_path: Path) -> None:
+    env: Any = await _seed_environment(tmp_path)
+    key = env["draft_origin"].session_key
+    meta = env["source_reader"].items[key]
+    settled = _FakeSettledTurn(
+        store_identity=meta.state.store_identity, session_key=key, incarnation="inc-draft",
+        generation=0, turn_id="turn-settled", run_id="run-settled", source_revision=1,
+        event_count=2, settled_at="2026-12-13T12:00:00Z",
+    )
+    env["source_reader"].items[key] = replace(meta, last_settled_turn=settled)
+    proposal = await _dispatch_proposal(env, "queue_next_turn")
+    assert proposal.predecessor_turn_id == "turn-settled"
+    assert proposal.target_turn_id is None
+    assert proposal.expected_origin == env["draft_origin"]
+
+
+@pytest.mark.parametrize("problem", [
+    "no_outcome", "no_predecessor", "wrong_settled_origin", "future_settled_revision",
+    "stopped_predecessor", "execution_lease", "run_origin_mismatch", "missing_turn",
+    "missing_run", "stopping", "steer_disabled", "recovery", "missing_source", "reader_error",
+])
+async def test_unresolved_dispatch_context_is_all_none_with_warning(
+    tmp_path: Path, problem: str,
+) -> None:
+    env: Any = await _seed_environment(tmp_path)
+    key = env["draft_origin"].session_key
+    mode = "queue_next_turn"
+    args: dict[str, Any] = {}
+    meta = env["source_reader"].items[key]
+    if problem == "no_outcome":
+        args["outcome_id"] = None
+    elif problem in {"wrong_settled_origin", "future_settled_revision", "stopped_predecessor"}:
+        settled = _FakeSettledTurn(
+            store_identity=meta.state.store_identity, session_key=key,
+            incarnation="wrong" if problem == "wrong_settled_origin" else "inc-draft",
+            generation=0, turn_id="turn-settled", run_id="run-settled",
+            source_revision=99 if problem == "future_settled_revision" else 1,
+            event_count=2, settled_at="2026-12-13T12:00:00Z",
+            disposition="stopped" if problem == "stopped_predecessor" else "completed",
+        )
+        env["source_reader"].items[key] = replace(meta, last_settled_turn=settled)
+    elif problem == "execution_lease":
+        env["source_reader"].items[key] = replace(meta, has_execution_lease=True)
+    elif problem == "recovery":
+        env["source_reader"].items[key] = replace(meta, recovery_required=True)
+    elif problem == "missing_source":
+        del env["source_reader"].items[key]
+    elif problem == "reader_error":
+        def fail(_key: str) -> None:
+            raise OSError("reader unavailable")
+        env["run_state_reader"].snapshot = fail
+    elif problem != "no_predecessor":
+        mode = "steer_active" if problem == "steer_disabled" else mode
+        env["run_state_reader"].states[key] = {
+            "state": "stopping" if problem == "stopping" else "running",
+            "source_incarnation": "wrong" if problem == "run_origin_mismatch" else "inc-draft",
+            "turn_id": None if problem == "missing_turn" else "turn-current",
+            "run_id": None if problem == "missing_run" else "run-current", "can_steer": False,
+        }
+    proposal = await _dispatch_proposal(env, mode, **args)
+    assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
+    if proposal.mode != "clarify":
+        assert any("Dispatch context could not be verified" in warning for warning in proposal.warnings)
+
+
+@pytest.mark.parametrize("mode", ["read_only", "clarify", "start_fresh", "confirm_decision"])
+async def test_non_dispatch_proposals_and_legacy_payloads_have_no_dispatch_fields(
+    tmp_path: Path, mode: str,
+) -> None:
+    env: Any = await _seed_environment(tmp_path)
+    args: dict[str, Any] = {}
+    if mode == "confirm_decision":
+        args = {"question_entry_id": env["question_entry"].id, "decision_value": "Net 30"}
+    proposal = await _dispatch_proposal(env, mode, **args)
+    assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
+    legacy = WorkProposalPayload.model_validate_json(proposal.model_dump_json(exclude=_DISPATCH_FIELDS))
+    assert legacy == proposal

@@ -1,3 +1,4 @@
+import { isWorkProposalStale } from "@/lib/workProposals";
 import { collectProjectSessions } from "@/components/projects/project-format";
 import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useState } from "react";
@@ -205,7 +206,8 @@ export function HomeView({
                 && row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities}
               transport={transport}
               mutationsEnabled={mutationsEnabled}
-              isStale={isStale || unavailable}
+              isStale={isStale || unavailable || isWorkProposalStale(proposal,
+                overview?.projects.find(project => project.id === proposal.project_id))}
               onOpenChat={onOpenChat}
               onConfirmDecision={onConfirmProposal}
               onConfirmed={() => onRefresh?.()}

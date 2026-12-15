@@ -2200,6 +2200,7 @@
       "payload_conflict": "與先前的操作衝突。"
     },
     "proposal": {
+      "staleNotice": "此提案已過期。請重新整理，然後在首頁請求新提案。",
       "cardAria": "工作建議：{{mode}}",
       "dismiss": "關閉建議",
       "clarificationTitle": "執行前需要進一步釐清",

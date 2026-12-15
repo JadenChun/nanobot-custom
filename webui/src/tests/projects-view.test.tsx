@@ -13,8 +13,8 @@ import {
   type MobileHttpResponse,
   type MobileRuntime,
 } from "@/lib/mobile-runtime";
-import type { ProjectDetailResponse, ProjectsOverviewResponse } from "@/lib/projects-types";
-import type { ChatSummary, ConnectionStatus, SidebarStatePayload, WorkspaceScopePayload } from "@/lib/types";
+import type { ProjectDetailResponse, ProjectsOverviewResponse, WorkProposalPayload } from "@/lib/projects-types";
+import type { ChatSummary, ConnectionStatus, SidebarStatePayload, UIMessage, WorkspaceScopePayload } from "@/lib/types";
 
 const appConnectSpy = vi.fn();
 const appCreateChatSpy = vi.fn();
@@ -24,6 +24,8 @@ const appSetSidebarStateSpy = vi.fn();
 const appRequestMutationSpy = vi.fn();
 let appMockSessions: ChatSummary[] = [];
 let appSidebarState: SidebarStatePayload | Record<string, unknown> = {};
+let appHomeMessages: UIMessage[] = [];
+let appProposalOverview: ProjectsOverviewResponse | null = null;
 
 vi.mock("@/hooks/useSessions", async (importOriginal) => {
   const React = await import("react");
@@ -654,6 +656,8 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
   beforeEach(() => {
     appMockSessions = [];
     appSidebarState = {};
+    appHomeMessages = [];
+    appProposalOverview = null;
     appConnectSpy.mockReset();
     appCreateChatSpy.mockReset();
     appDeleteChatSpy.mockReset();
@@ -671,7 +675,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
         });
       }
       if (url.startsWith("/api/projects/overview")) {
-        return new Response(JSON.stringify(sampleOverview()), {
+        return new Response(JSON.stringify(appProposalOverview ?? sampleOverview()), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -742,7 +746,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
           view: "history",
           schemaVersion: 3,
           sessionKey: "websocket:home-1",
-          messages: [],
+          messages: (url.indexOf(encodeURIComponent("websocket:home-1")) >= 0) ? appHomeMessages : [],
         }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
@@ -752,6 +756,139 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  function seedHomeProposal(): WorkProposalPayload {
+    appSidebarState = { home_session_key: "websocket:home-1" };
+    appMockSessions = [{
+      key: "websocket:home-1", channel: "websocket", chatId: "home-1",
+      title: "Kohaku Home", preview: "", createdAt: "2026-12-13T11:00:00Z",
+      updatedAt: "2026-12-13T11:00:00Z",
+    }];
+    const overview = sampleOverview();
+    overview.top_attention = null;
+    const project = overview.projects[0];
+    const outcome = project.outcomes[0];
+    const assignment = outcome.sessions.find(row => row.assignment_id === "asg_drafting")!;
+    assignment.assignment_revision = 2;
+    assignment.dispatch_capabilities = { start: true, steer: true, next_turn: true };
+    const proposal: WorkProposalPayload = {
+      proposal_id: "prop_from_home", presentation_id: null, mode: "reuse_idle", executable_in_inc3: false,
+      project_id: project.id, project_name: project.name, outcome_id: outcome.id,
+      outcome_objective: outcome.objective, destination_assignment_id: assignment.assignment_id,
+      destination_session_key: assignment.session_key, destination_label: "Drafting", role: "writing",
+      instruction: "Draft the cost section", source_evidence: [], model_choice: {
+        preset: "strata", provider: "lm_studio", model: "qwen", locality: "local",
+        reasoning_effort: null, config_fingerprint: "fingerprint", scope: "this_action",
+        locality_disclosure: "Local model", matches_requested_locality: true,
+      },
+      workspace_scope: { folder_path: null, shared_context_summary: "Project decisions", grants_new_access: false },
+      fit_rationale: "Idle worker", warnings: [], clarification_prompt: null, owner_action_hint: null,
+      step_id: "prop_from_home", step_revision: 1, assignment_revision: 2,
+      required_inputs: { budget_ceiling: 2 }, expected_origin: assignment.origin,
+      target_run_id: null, target_turn_id: null, predecessor_turn_id: null,
+    };
+    appProposalOverview = overview;
+    appHomeMessages = [{
+      id: "tool-proposal", role: "tool", kind: "trace", content: "Proposed work", createdAt: 1,
+      toolEvents: [{ call_id: "call-proposal", name: "propose_work_action", phase: "end", result: JSON.stringify(proposal) }],
+    }];
+    return proposal;
+  }
+
+  it("renders a confirmable card from the saved Home tool result and refreshes after a single owner dispatch", async () => {
+    const proposal = seedHomeProposal();
+    appRequestMutationSpy.mockResolvedValue({
+      operation_id: "op-confirmed", action_id: "act-confirmed", project_id: proposal.project_id,
+      assignment_id: proposal.destination_assignment_id, session_key: proposal.destination_session_key,
+      mode: "start", status: "authorized", replayed: false,
+      delivery_label: "Start authorized · awaiting worker", hold_reason: null, review_flagged: false,
+      destination_label: "Drafting", model_label: "strata (Local)", overlap_warning: null,
+      receipt: { receipt_id: "r", admitted_turn_id: null, followup_id: null },
+    });
+    render(<App />);
+    const home = await screen.findByTestId("home-work-proposals");
+    const confirm = await within(home).findByRole("button", { name: "Send to Drafting" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
+    const readsBefore = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/api/projects/overview")).length;
+    fireEvent.click(confirm);
+    await within(home).findByText("Start authorized · awaiting worker");
+    expect(appRequestMutationSpy).toHaveBeenCalledTimes(1);
+    expect(appRequestMutationSpy).toHaveBeenCalledWith("projects.dispatch.confirm", expect.objectContaining({
+      operation_id: expect.stringMatching(/^op_/), step_id: proposal.step_id,
+      step_revision: proposal.step_revision, assignment_revision: 2, expected_origin: proposal.expected_origin,
+    }), expect.any(Number));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/api/projects/overview")).length).toBeGreaterThan(readsBefore));
+    act(() => window.dispatchEvent(new Event("focus")));
+    act(() => window.dispatchEvent(new Event("nanobot-native-resume")));
+    expect(appRequestMutationSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Home proposal under its project and shares dismiss across Projects and Home", async () => {
+    seedHomeProposal();
+    render(<App />);
+    await screen.findByTestId("home-work-proposals");
+    const sidebar = await screen.findByRole("navigation", { name: "Sidebar navigation" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Projects" }));
+    const row = await screen.findByTestId("project-row-proj_acme");
+    fireEvent.click(within(row).getByRole("button", { name: /Acme/ }));
+    const projectCard = await within(row).findByTestId("work-proposal-card-prop_from_home");
+    expect(projectCard).toHaveTextContent("Draft the cost section");
+    expect(within(screen.getByTestId("project-row-proj_kohaku")).queryByTestId("work-proposal-card-prop_from_home")).toBeNull();
+    fireEvent.click(within(projectCard).getByRole("button", { name: "Dismiss proposal" }));
+    expect(within(row).queryByTestId("work-proposal-card-prop_from_home")).toBeNull();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    await waitFor(() => expect(screen.queryByTestId("home-work-proposals")).toBeNull());
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["outcome", "assignment"])("uses the current overview to mark a stale %s even when cached project details still match", revision => {
+    const proposal = seedHomeProposal();
+    const overview = appProposalOverview!;
+    const detail: ProjectDetailResponse = {
+      observed_at: overview.observed_at, freshness: overview.freshness,
+      project: structuredClone(overview.projects[0]), historical_assignments: [], mutations_enabled: true,
+    };
+    if (revision === "outcome") overview.projects[0].outcomes[0].held = true;
+    else overview.projects[0].outcomes[0].sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
+    render(<ProjectsView overview={overview} proposals={[proposal]} loading={false} isStale={false}
+      detailsByProjectId={{ proj_acme: detail }} expandedProjectIds={new Set(["proj_acme"])}
+      transport={{ requestMutation: appRequestMutationSpy }} mutationsEnabled
+      onRefresh={vi.fn()} onOpenChat={vi.fn()} />);
+    const card = screen.getByTestId("work-proposal-card-prop_from_home");
+    expect(within(card).getByTestId("work-proposal-stale")).toBeVisible();
+    const confirm = within(card).getByRole("button", { name: "Send to Drafting" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
+  });
+
+  it("loads saved Home proposals using the existing history read when Projects opens directly", async () => {
+    seedHomeProposal();
+    window.history.replaceState(null, "", "/#/projects");
+    render(<App />);
+    const row = await screen.findByTestId("project-row-proj_acme");
+    fireEvent.click(within(row).getByRole("button", { name: /Acme/ }));
+    expect(await within(row).findByTestId("work-proposal-card-prop_from_home")).toHaveTextContent("Draft the cost section");
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).indexOf("websocket%3Ahome-1/webui-thread") >= 0)).toBe(true);
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
+  });
+
+  it.each(["outcome", "assignment"])("disables a proposal with a stale %s and refresh never confirms it", async revision => {
+    seedHomeProposal();
+    const outcome = appProposalOverview!.projects[0].outcomes[0];
+    if (revision === "outcome") outcome.held = true;
+    else outcome.sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
+    render(<App />);
+    const home = await screen.findByTestId("home-work-proposals");
+    expect(await within(home).findByTestId("work-proposal-stale")).toHaveTextContent("ask Home for a new proposal");
+    const confirm = within(home).getByRole("button", { name: "Send to Drafting" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    fireEvent.click(within(home).getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(confirm).toBeDisabled());
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
   });
 
   it("never creates a session when viewing Home or Projects, lazily allocates Home once on first input in Sandbox, and keeps Chats + separate", async () => {

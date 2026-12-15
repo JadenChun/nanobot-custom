@@ -419,6 +419,16 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
+      {isStale ? (
+        <div role="status" data-testid="work-proposal-stale"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3 text-xs">
+          <span>{t("projects.proposal.staleNotice")}</span>
+          {onRefresh ? <button type="button" className={dispatchButton} onClick={onRefresh}>
+            {t("projects.actions.refresh")}
+          </button> : null}
+        </div>
+      ) : null}
+
       {/* Exact proposed instruction */}
       {proposal.instruction?.trim() ? (
         <div

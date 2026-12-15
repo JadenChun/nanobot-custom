@@ -96,7 +96,9 @@ import {
 import type {
   AttentionItemPayload,
   SourceOriginPayload,
+  WorkProposalPayload,
 } from "@/lib/projects-types";
+import { extractWorkProposals } from "@/lib/workProposals";
 import {
   CLI_APPS_CHANGED_EVENT,
   installedCliAppsFromPayload,
@@ -906,6 +908,7 @@ interface ThreadShellProps {
   skills?: SkillSummary[];
   homeMode?: boolean;
   liveWorkStrip?: ReactNode;
+  onHomeProposals?: (sessionKey: string, proposals: WorkProposalPayload[]) => void;
   emptyDraftKey?: string | null;
   linkedWorkQuestion?: AttentionItemPayload | null;
   linkedAssignmentReconnect?: {
@@ -1234,6 +1237,7 @@ export function ThreadShell({
   skills = [],
   homeMode = false,
   liveWorkStrip = null,
+  onHomeProposals,
   emptyDraftKey = null,
   linkedWorkQuestion = null,
   linkedAssignmentReconnect = null,
@@ -3439,7 +3443,10 @@ export function ThreadShell({
       return;
     }
     messageCacheRef.current.set(chatId, displayMessages);
-  }, [chatId, displayMessages, historyAccessDenied, loading]);
+    if (homeMode && historyKey) {
+      onHomeProposals?.(historyKey, extractWorkProposals(displayMessages, historyKey, historyKey));
+    }
+  }, [chatId, displayMessages, historyAccessDenied, historyKey, homeMode, loading, onHomeProposals]);
 
   // The landing composer queues the first message while `new_chat` is in flight.
   // Only the chat created for that send may consume it; selecting another chat

@@ -2200,6 +2200,7 @@
       "payload_conflict": "Xung đột với thao tác trước."
     },
     "proposal": {
+      "staleNotice": "Đề xuất này đã cũ. Hãy làm mới rồi yêu cầu đề xuất mới ở Trang chủ.",
       "cardAria": "Đề xuất công việc: {{mode}}",
       "dismiss": "Bỏ qua đề xuất",
       "clarificationTitle": "Cần làm rõ trước khi thực hiện",

@@ -1,3 +1,4 @@
+import { isWorkProposalStale } from "@/lib/workProposals";
 import { ProjectCreationControls } from "./ProjectCreationControls";
 import { WorkProposalCard } from "./WorkProposalCard";
 import type { WorkProposalPayload } from "@/lib/projects-types";
@@ -68,6 +69,7 @@ import {
 
 export interface ProjectsViewProps {
   proposals?: WorkProposalPayload[];
+  onDismissProposal?: (proposalId: string) => void;
   overview: ProjectsOverviewResponse | null;
   loading: boolean;
   refreshing?: boolean;
@@ -154,6 +156,7 @@ function useStableOperationId() {
 
 export function ProjectsView({
   proposals,
+  onDismissProposal,
   overview,
   loading,
   refreshing = false,
@@ -587,7 +590,9 @@ export function ProjectsView({
                   <ProjectRow
                     key={project.id}
                     project={resolvedProject}
+                    proposalOverview={project}
                     proposals={proposals?.filter(p => p.project_id === project.id)}
+                    onDismissProposal={onDismissProposal}
                     detail={detail}
                     historicalAssignments={detail?.historical_assignments ?? []}
                     detailLoading={detailLoadingId === project.id}
@@ -623,6 +628,8 @@ export function ProjectsView({
 
 function ProjectRow({
   proposals,
+  proposalOverview,
+  onDismissProposal,
   project,
   detail,
   historicalAssignments,
@@ -644,7 +651,9 @@ function ProjectRow({
   onApproveRuntimeApproval,
 }: {
   proposals?: WorkProposalPayload[];
+  onDismissProposal?: (proposalId: string) => void;
   project: ProjectOverviewPayload;
+  proposalOverview: ProjectOverviewPayload;
   detail?: ProjectDetailResponse;
   historicalAssignments: SessionAssignmentRowPayload[];
   detailLoading: boolean;
@@ -1031,7 +1040,9 @@ function ProjectRow({
                 row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities
                 ?? detail?.dispatch_capabilities}
               activeDispatches={active} transport={transport} mutationsEnabled={mutationsEnabled}
-              isStale={isStale || detailLoading || !!detailError} onOpenChat={onOpenChat}
+              isStale={isStale || detailLoading || !!detailError || isWorkProposalStale(proposal, proposalOverview)
+                || isWorkProposalStale(proposal, project)}
+              onOpenChat={onOpenChat} onDismiss={onDismissProposal}
               onRefresh={onMutated} />
           ))}
           {project.workspace_refs.length > 0 ? (

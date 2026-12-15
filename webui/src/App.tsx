@@ -80,6 +80,7 @@ import type {
   AttentionItemPayload,
   ProjectOverviewPayload,
   SourceOriginPayload,
+  WorkProposalPayload,
 } from "@/lib/projects-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -88,6 +89,7 @@ import {
   fetchPairingRequests,
   fetchSettings,
   fetchWorkspaces,
+  fetchWebuiThread,
   prepareNewChatFullAccess,
   runPairingAction,
   setWorkspaceAccessMode,
@@ -100,6 +102,7 @@ import {
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { extractWorkProposals } from "@/lib/workProposals";
 import { sessionMarkdownLink } from "@/lib/session-link";
 import {
   createTemporaryChatSession,
@@ -1406,7 +1409,56 @@ function Shell({
       (activeKey === null && landingMode === "home")
       || (homeSessionKey !== null && activeKey === homeSessionKey)
     );
+  const [homeProposalState, setHomeProposalState] = useState<{
+    sessionKey: string; proposals: WorkProposalPayload[];
+  } | null>(null);
+  const [dismissedHomeProposals, setDismissedHomeProposals] = useState<ReadonlySet<string>>(new Set());
+  const onHomeProposals = useCallback((sessionKey: string, proposals: WorkProposalPayload[]) => {
+    if (sessionKey !== homeSessionKey) return;
+    setHomeProposalState(current => (
+      current?.sessionKey === sessionKey && JSON.stringify(current.proposals) === JSON.stringify(proposals)
+        ? current : { sessionKey, proposals }
+    ));
+  }, [homeSessionKey]);
+  const onDismissProposal = useCallback((proposalId: string) => {
+    setDismissedHomeProposals(current => new Set([...current, `${homeSessionKey}\0${proposalId}`]));
+  }, [homeSessionKey]);
+  const homeProposals = useMemo(() => (
+    homeProposalState?.sessionKey === homeSessionKey
+      ? homeProposalState.proposals.filter(p => !dismissedHomeProposals.has(`${homeSessionKey}\0${p.proposal_id}`))
+      : []
+  ), [dismissedHomeProposals, homeProposalState, homeSessionKey]);
   const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
+  useEffect(() => {
+    if (!superAgent || view !== "projects" || !homeSessionKey || !projectsOwnerAllowed) return;
+    const controller = new AbortController();
+    let version = 0;
+    const readHome = async () => {
+      const readVersion = ++version;
+      try {
+        const thread = await fetchWebuiThread(getToken(), homeSessionKey, {
+          limit: 40, direction: "latest", signal: controller.signal,
+        });
+        if (controller.signal.aborted || readVersion !== version) return;
+        if (thread?.sessionKey === homeSessionKey && Array.isArray(thread.messages)) {
+          onHomeProposals(homeSessionKey, extractWorkProposals(thread.messages, thread.sessionKey, homeSessionKey));
+        }
+      } catch {
+        // An unavailable Home read cannot create or replay a dispatch intent.
+      }
+    };
+    const onReturn = () => { if (document.visibilityState !== "hidden") void readHome(); };
+    void readHome();
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("nanobot-native-resume", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("nanobot-native-resume", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [getToken, homeSessionKey, onHomeProposals, projectsOwnerAllowed, superAgent, view]);
   const projectsOverview = useProjectsOverview({
     expandedIds: view === "projects" ? expandedProjectIds : undefined,
     enabled: superAgent
@@ -3030,9 +3082,12 @@ function Shell({
                       : onCreateChat
                 }
                 homeMode={isHome}
+                onHomeProposals={superAgent ? onHomeProposals : undefined}
                 emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
                 liveWorkStrip={isHome ? (
                   <HomeView
+                    proposals={homeProposals}
+                    onDismissProposal={onDismissProposal}
                     overview={projectsOverview.overview}
                     isStale={projectsOverview.isStale}
                     staleReason={projectsOverview.staleReason}
@@ -3088,6 +3143,8 @@ function Shell({
                 )}
               >
                 <ProjectsView
+                  proposals={homeProposals}
+                  onDismissProposal={onDismissProposal}
                   overview={projectsOverview.overview}
                   loading={projectsOverview.loading}
                   refreshing={projectsOverview.refreshing}

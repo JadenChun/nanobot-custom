@@ -562,7 +562,9 @@ export interface WorkProposalOwnerActionHint {
   [key: string]: unknown;
 }
 
-export interface WorkProposalPayload extends Partial<DispatchContext> {
+export interface WorkProposalPayload extends Partial<{
+  [K in keyof DispatchContext]: DispatchContext[K] | null;
+}> {
   proposal_id: string;
   presentation_id: string | null;
   mode: WorkProposalMode;

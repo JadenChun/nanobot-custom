@@ -2201,6 +2201,7 @@
       "payload_conflict": "Request conflicts with a previous operation."
     },
     "proposal": {
+      "staleNotice": "This proposal is out of date. Refresh, then ask Home for a new proposal.",
       "cardAria": "Work proposal: {{mode}}",
       "dismiss": "Dismiss proposal",
       "clarificationTitle": "Clarification needed before taking action",

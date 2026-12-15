@@ -2200,6 +2200,7 @@
       "payload_conflict": "以前の操作と競合しています。"
     },
     "proposal": {
+      "staleNotice": "この提案は古くなっています。更新してから、ホームで新しい提案を依頼してください。",
       "cardAria": "作業提案: {{mode}}",
       "dismiss": "提案を閉じる",
       "clarificationTitle": "実行前に確認が必要です",

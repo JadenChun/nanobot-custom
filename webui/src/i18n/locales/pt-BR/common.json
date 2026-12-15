@@ -2200,6 +2200,7 @@
       "payload_conflict": "Conflito com operação anterior."
     },
     "proposal": {
+      "staleNotice": "Esta proposta está desatualizada. Atualize e peça uma nova proposta no Início.",
       "cardAria": "Proposta de trabalho: {{mode}}",
       "dismiss": "Dispensar proposta",
       "clarificationTitle": "Esclarecimento necessário antes de agir",

@@ -2200,6 +2200,7 @@
       "payload_conflict": "이전 작업과 충돌합니다."
     },
     "proposal": {
+      "staleNotice": "이 제안은 오래되었습니다. 새로 고친 후 홈에서 새 제안을 요청하세요.",
       "cardAria": "작업 제안: {{mode}}",
       "dismiss": "제안 닫기",
       "clarificationTitle": "실행 전에 명확한 확인이 필요합니다",
