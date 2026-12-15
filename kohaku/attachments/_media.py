@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import stat
 import threading
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import NoReturn, cast
 
 _LIMIT = 64 * 1024 * 1024
+_MAX_DECLARED_ROOTS = 1024
 _MAX_RECORDS = 100_000
 _LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
@@ -324,6 +326,7 @@ class MediaCustody:
         self.root = media_root
         self.state = media_root / ".retention"
         self.registry = self.state / "roots.json"
+        self.overflow = self.state / "declarations-overflow.json"
         self._live_fences: set[MediaFence] = set()
         self._maintenance_evidence: dict[MediaFence, MediaReferenceEvidence] = {}
 
@@ -354,12 +357,16 @@ class MediaCustody:
             mutex.release()
 
     def declarations(self) -> tuple[dict[str, object], bytes]:
+        return self._read_registry(allow_oversized=False)
+
+    def _read_registry(self, *, allow_oversized: bool) -> tuple[dict[str, object], bytes]:
         raw = read_bytes(self.registry)
         value = object_json(raw)
         if (set(value) != {"version", "generation", "roots"} or type(value["version"]) is not int
                 or value["version"] != 1 or type(value["generation"]) is not int
                 or value["generation"] < 1 or not isinstance(value["roots"], list)
-                or not value["roots"] or len(cast(list[object], value["roots"])) > 1024):
+                or not value["roots"]
+                or (not allow_oversized and len(cast(list[object], value["roots"])) > _MAX_DECLARED_ROOTS)):
             raise MediaRetentionError("invalid media root declaration")
         seen: set[tuple[str, str]] = set()
         for item in cast(list[object], value["roots"]):
@@ -406,24 +413,23 @@ class MediaCustody:
         a relocation already moved away inherits its recorded device group.
         """
         observed: dict[int, int] = {}
-        pairs: list[tuple[dict[str, object], str, list[int], tuple[int, int] | None]] = []
+        pairs: list[list[int]] = []
         for item in cast(list[dict[str, object]], value["roots"]):
             names = ("identity", "workspace_identity") if item["kind"] == "sessions" else ("identity",)
             for name in names:
                 path = Path(cast(str, item["path"] if name == "identity" else item["workspace"]))
                 recorded = cast(list[int], item[name])
                 current = self._resolved_identity(path)
-                pairs.append((item, name, recorded, current))
+                pairs.append(recorded)
                 if current is None or current[1] != recorded[1]:
                     continue
                 device = observed.setdefault(recorded[0], current[0])
                 if device != current[0]:
                     raise MediaRetentionError("declared media root was replaced")
-        for item, name, recorded, current in pairs:
-            device = observed.get(recorded[0])
-            if device is None or (current is not None and current[1] != recorded[1]):
-                continue
-            cast(list[int], item[name])[0] = device
+        # Only matching inodes establish a mapping. Apply it even to missing
+        # or replaced roots for stale checks, never adopting a new inode.
+        for recorded in pairs:
+            recorded[0] = observed.get(recorded[0], recorded[0])
 
     @staticmethod
     def _resolved_identity(path: Path) -> tuple[int, int] | None:
@@ -435,6 +441,99 @@ class MediaCustody:
                 os.close(descriptor)
         except OSError:
             return None
+
+    @staticmethod
+    def _stale_directory(path: Path, device: int, inode: int | None = None) -> bool:
+        """Only ENOENT on the recorded volume, or a known inode change, is proof."""
+        candidate = path
+        try:
+            while True:
+                try:
+                    descriptor = directory_fd(candidate)
+                    break
+                except FileNotFoundError:
+                    if candidate == candidate.parent:
+                        return False
+                    candidate = candidate.parent
+            try:
+                current_device, current_inode = identity(os.fstat(descriptor))
+            finally:
+                os.close(descriptor)
+        except OSError:
+            return False
+        return current_device == device and (
+            candidate != path or (inode is not None and current_inode != inode)
+        )
+
+    def _stale_root(self, row: dict[str, object]) -> bool:
+        if row["kind"] == "session-artifacts":
+            return False
+        for key in ("path", "workspace") if row["kind"] == "sessions" else ("path",):
+            device, inode = cast(list[int], row["identity" if key == "path" else "workspace_identity"])
+            if self._stale_directory(Path(str(row[key])), device, inode):
+                return True
+        return False
+
+    def _update_overflow(self, gate: MediaFence, roots: list[dict[str, object]],
+                         skipped: dict[str, object] | None) -> None:
+        full = skipped is not None or len(roots) > _MAX_DECLARED_ROOTS
+        entries: list[object] = []
+        saturated = False
+        try:
+            marker = object_json(read_bytes(self.overflow))
+        except FileNotFoundError:
+            if not full:
+                return
+        except (OSError, ValueError):
+            # An unreadable marker keeps GC off without blocking startup.
+            saturated = True
+        else:
+            listed, flag = marker.get("skipped"), marker.get("saturated")
+            if set(marker) == {"skipped", "saturated"} and isinstance(listed, list) and type(flag) is bool:
+                entries, saturated = cast(list[object], listed), flag
+            else:
+                saturated = True
+
+        # A skipped path must actually disappear, not just change inode.
+        declared = {(row["kind"], row["path"]) for row in roots}
+        pending: dict[tuple[str, str], int] = {}
+        for entry in entries:
+            parts = cast(list[object], entry) if isinstance(entry, list) else []
+            if (len(parts) != 3 or not isinstance(parts[0], str) or not isinstance(parts[1], str)
+                    or type(parts[2]) is not int or not Path(parts[1]).is_absolute()
+                    or ".." in Path(parts[1]).parts):
+                saturated = True
+                continue
+            kind, path, device = parts[0], parts[1], parts[2]
+            if (kind, path) not in declared and not self._stale_directory(Path(path), device):
+                pending[kind, path] = device
+        if skipped is not None:
+            key = str(skipped["kind"]), str(skipped["path"])
+            if key in pending or len(pending) < _MAX_DECLARED_ROOTS:
+                pending[key] = cast(list[int], skipped["identity"])[0]
+            else:
+                # Never re-enable GC automatically after losing a skipped key.
+                saturated = True
+        gate.require(self)
+        if full or pending or saturated:
+            atomic_write(self.overflow, {
+                "skipped": [[*key, device] for key, device in pending.items()],
+                "saturated": saturated,
+            })
+        else:
+            unlink_generation(self.overflow, generation(self.overflow.lstat()))
+        if full:
+            logging.getLogger(__name__).warning(
+                "Media root registry full (%d roots, limit %d); GC disabled",
+                len(roots), _MAX_DECLARED_ROOTS,
+            )
+
+    def _require_no_overflow(self) -> None:
+        try:
+            self.overflow.lstat()
+        except FileNotFoundError:
+            return
+        raise MediaRetentionError("media root registry full; GC disabled")
 
     def declare(self, kind: str, path: Path, *, sessions_root: Path | None = None,
                 workspace: Path | None = None) -> None:
@@ -460,30 +559,40 @@ class MediaCustody:
         with self.fence(create=True) as gate:
             registry: dict[str, object]
             try:
-                registry, _raw = self.declarations()
+                registry, _raw = self._read_registry(allow_oversized=True)
             except FileNotFoundError:
                 registry = {"version": 1, "generation": 1, "roots": []}
-            roots = cast(list[object], registry["roots"])
-            for existing in roots:
-                if not isinstance(existing, dict):
-                    raise MediaRetentionError("invalid media declaration")
-                declared = cast(dict[str, object], existing)
-                if declared.get("kind") == kind and declared.get("path") == str(path):
-                    if existing != row:
-                        roots = self._relocated_session_roots(roots, declared, row)
-                        registry["roots"] = roots
-                        registry["generation"] = cast(int, registry["generation"]) + 1
-                        gate.require(self)
-                        atomic_write(self.registry, registry)
-                    return
-            gate.require(self)
-            roots.append(row)
-            registry["generation"] = cast(int, registry["generation"]) + 1
-            atomic_write(self.registry, registry)
+            roots = cast(list[dict[str, object]], registry["roots"])
+            prior = next((r for r in roots if r["kind"] == kind and r["path"] == str(path)), None)
+            changed = prior is not None and prior != row
+            if prior is not None and changed:
+                roots = self._relocated_session_roots(roots, prior, row)
+            if len(roots) + int(prior is None) > _MAX_DECLARED_ROOTS:
+                retained = [r for r in roots if r == row or not self._stale_root(r)]
+                changed |= len(retained) != len(roots)
+                roots = retained
+            skipped = None
+            if prior is None:
+                if len(roots) < _MAX_DECLARED_ROOTS:
+                    roots.append(row)
+                    changed = True
+                else:
+                    skipped = row
+            # Publish a refusal before a partial prune can make an oversized
+            # registry readable. Clear one only after the new roots are durable.
+            if skipped is not None:
+                self._update_overflow(gate, roots, skipped)
+            if changed:
+                registry["roots"] = roots
+                registry["generation"] = cast(int, registry["generation"]) + 1
+                gate.require(self)
+                atomic_write(self.registry, registry)
+            if skipped is None:
+                self._update_overflow(gate, roots, None)
 
     @staticmethod
-    def _relocated_session_roots(roots: list[object], prior: dict[str, object],
-                                 current: dict[str, object]) -> list[object]:
+    def _relocated_session_roots(roots: list[dict[str, object]], prior: dict[str, object],
+                                 current: dict[str, object]) -> list[dict[str, object]]:
         """Follow only the source owner's committed, inode-preserving move.
 
         JsonlSessionStore calls declaration after claiming its namespace under
@@ -521,9 +630,8 @@ class MediaCustody:
         if (read_bytes(namespace / ".workspace", limit=4096).decode().strip() != str(workspace)
                 or read_bytes(workspace / ".nanobot" / "workspace-id", limit=128).decode().strip() != namespace.name):
             raise MediaRetentionError("relocated workspace owner binding mismatch")
-        relocated: list[object] = []
-        for raw in roots:
-            declared = cast(dict[str, object], raw)
+        relocated: list[dict[str, object]] = []
+        for declared in roots:
             if declared is prior:
                 relocated.append(current)
             elif declared["kind"] == "memory" and declared["path"] == str(old_workspace / "memory"):
@@ -537,7 +645,7 @@ class MediaCustody:
                 relocated.append({**declared, "path": str(memory)})
             else:
                 relocated.append(declared)
-        keys = [(row["kind"], row["path"]) for row in cast(list[dict[str, object]], relocated)]
+        keys = [(row["kind"], row["path"]) for row in relocated]
         if len(set(keys)) != len(keys):
             raise MediaRetentionError("duplicate relocated media root")
         return relocated
@@ -619,6 +727,7 @@ class MediaCustody:
         from kohaku.attachments._inventory import inventory
 
         require_media_custody()
+        self._require_no_overflow()
         registry, raw = self.declarations()
         roots = cast(list[dict[str, object]], registry["roots"])
         workspaces = sorted({Path(cast(str, row["workspace"])) for row in roots if row["kind"] == "sessions"}
@@ -635,6 +744,7 @@ class MediaCustody:
                 if row["kind"] == "sessions":
                     leading.append(stack.enter_context(_OSLock(Path(cast(str, row["path"])) / ".session-files.lock")))
             gate = stack.enter_context(self.fence(blocking=False))
+            self._require_no_overflow()
             gate.leading = leading
             if read_bytes(self.registry) != raw:
                 raise MediaRetentionError("media root declarations changed")
