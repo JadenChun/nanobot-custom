@@ -22,6 +22,7 @@ describe("DispatchStatusBadge", () => {
     [{ status: "authorized", mode: "start" }, "Start authorized · awaiting worker"],
     [{ status: "consumed", mode: "steer" }, "Guidance applied"],
     [{ status: "unconfirmed" }, "Delivery unconfirmed"],
+    [{ status: "unconfirmed", hold_reason: "receipt_mismatch" }, "Delivery could not be verified"],
     [{ status: "held", hold_reason: "stale_required_input" }, "Held · budget changed"],
     [{ status: "held", hold_reason: "Origin changed" }, "Origin changed"],
     [{ status: "withdrawn" }, "Withdrawn"],
@@ -71,13 +72,13 @@ describe("DispatchStatusBadge", () => {
     },
   );
 
-  it("closes an unconfirmed delivery only as an explicit owner 'not sent' choice", async () => {
+  it.each([null, "receipt_mismatch"])("closes uncertainty (%s) only as an explicit owner choice", async hold_reason => {
     const requestMutation = vi.fn().mockRejectedValueOnce(new Error("timeout"))
       .mockResolvedValueOnce({
         action_id: "act_1", withdrawn_before_claim: false, reconciliation_requested: true,
         status: "withdrawn", delivery_label: "Marked not sent",
       });
-    render(<DispatchStatusBadge dispatch={{ ...queued, status: "unconfirmed" }}
+    render(<DispatchStatusBadge dispatch={{ ...queued, status: "unconfirmed", hold_reason }}
       transport={{ requestMutation }} />);
     expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
     expect(screen.getByText(/It will not be resent\./)).toBeVisible();

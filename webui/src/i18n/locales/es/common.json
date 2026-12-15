@@ -2171,6 +2171,7 @@
       "applied": "Indicaciones aplicadas",
       "consumed": "Procesado",
       "unconfirmed": "Entrega sin confirmar",
+      "receipt_mismatch": "No se pudo verificar la entrega",
       "stale_required_input": "En espera · presupuesto modificado",
       "stopping": "Deteniendo",
       "withdrawn": "Retirado",

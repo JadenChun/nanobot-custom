@@ -38,6 +38,7 @@ async def interrupt(root: Path, mode: str, point: str) -> None:
         assert delivery
         with (root / "effects").open("a") as f:
             f.write(delivery + "\n")
+        crash("source_commit")
         queue.confirm_consumed(KEY, row.action_id, delivery_id=delivery)
         crash("consumption")
 
@@ -56,16 +57,26 @@ async def interrupt(root: Path, mode: str, point: str) -> None:
 
     async def write(*args: Any, **kwargs: Any) -> Any:
         result = await original(*args, **kwargs)
-        rows = await service.list_active_dispatches("p")
-        if rows and rows[0]["status"] == "pending_claim":
+        rows = await store.run_read(lambda c: c.execute(
+            "SELECT status,authorization_possible FROM dispatch_attempts"
+        ).fetchall())
+        if rows and rows[0][0] == "pending_claim":
             crash("reservation")
-        if rows and rows[0]["status"] == "claimed":
+        if rows and rows[0][0] == "claimed" and not rows[0][1]:
             crash("claim")
-        if rows and rows[0]["status"] == "queued":
-            crash("queue")
+        if rows and rows[0][1]:
+            crash("source_grant")
         return result
 
     setattr(store, "run_write", write)
+    enqueue = queue.enqueue_next_turn
+
+    def enqueue_crash(**kwargs: Any):
+        row = enqueue(**kwargs)
+        crash("queue")
+        return row
+
+    setattr(queue, "enqueue_next_turn", enqueue_crash)
     authorize = service.pre_release_gate
 
     async def gate(row: RoutedInputRecord):
@@ -87,7 +98,7 @@ async def interrupt(root: Path, mode: str, point: str) -> None:
 
 
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("point", ("reservation", "claim", "queue", "authorization", "consumption"))
+@pytest.mark.parametrize("point", ("reservation", "claim", "queue", "source_grant", "authorization", "source_commit", "consumption"))
 async def test_restart(tmp_path: Path, mode: str, point: str) -> None:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -124,22 +135,18 @@ async def test_restart(tmp_path: Path, mode: str, point: str) -> None:
     ((action, status),) = await store.run_read(
         lambda c: c.execute("SELECT action_id,status FROM dispatch_attempts").fetchall()
     )
-    assert (
-        status
-        == {
-            "reservation": "held",
-            # No destination receipt: never admitted, so the step claim is released.
-            "claim": "rejected",
-            # A gate that never returned never woke the turn or the steer.
-            "queue": "held",
-            "authorization": "unconfirmed",
-            "consumption": "consumed",
-        }[point]
-    )
-    active = await service.list_active_dispatches("p")
-    assert [row["action_id"] for row in active] == ([] if status == "rejected" else [action])
+    assert status == {"reservation": "held", "claim": "rejected"}.get(point, "claimed")
     from kohaku.projects import SourceOrigin
 
+    projected = await service.confirm_dispatch(
+        operation_id="op", **request(SourceOrigin.from_origin(snapshot.state), mode)
+    )
+    assert projected["status"] == {
+        "reservation": "held", "claim": "rejected", "queue": "held", "source_grant": "held",
+        "authorization": "unconfirmed", "source_commit": "unconfirmed", "consumption": "consumed",
+    }[point]
+    active = await service.list_active_dispatches("p")
+    assert [row["action_id"] for row in active] == ([] if status == "rejected" else [action])
     result = await service.confirm_dispatch(
         operation_id="op", **request(SourceOrigin.from_origin(snapshot.state), mode)
     )
@@ -158,7 +165,7 @@ async def test_restart(tmp_path: Path, mode: str, point: str) -> None:
         is None
     )
     effects = tmp_path / "effects"
-    if point == "consumption":
+    if point in ("source_commit", "consumption"):
         assert effects.read_text().splitlines() == [
             item["receipt"]["followup_id" if mode == "steer" else "admitted_turn_id"]
         ]
@@ -205,7 +212,6 @@ async def test_correction(tmp_path: Path, first: bool) -> None:
         KEY, settled_predecessor="turn_4", pre_release_gate=service.pre_release_gate
     )
     assert row
-    await service.record_destination(row)
     if not first:
         await correct()
     detail = await ProjectsReadProjection(store, dispatcher=service).detail("p")
@@ -370,7 +376,7 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
         )
         assert [r.code for r in results if isinstance(r, DispatchError)] == ["duplicate_step_claim"]
         (result,) = (r for r in results if not isinstance(r, BaseException))
-        assert result["status"] in ("authorized", "queued")
+        assert result["status"] in ("authorized", "queued", "consumed")
         await asyncio.wait_for(entered.wait(), 5)
         assert prefs and read_preferences(dest, KEY) == prefs
         direct = asyncio.create_task(loop.execute_turn(turn("direct"))) if mode == "start" else None
@@ -380,6 +386,7 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
         async with asyncio.timeout(8):
             while runtime.tasks:
                 await asyncio.gather(*runtime.tasks)
+                await asyncio.sleep(0)  # Allow task-discard callbacks to run even for completed tasks.
         (item,) = await runtime.dispatcher.list_active_dispatches("p")
         assert item["status"] == "consumed", item
         if direct is None:

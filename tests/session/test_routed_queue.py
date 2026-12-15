@@ -479,3 +479,31 @@ async def test_stale_copy_transition_updates_the_durable_row(destination):
     assert q.lookup_receipt(key, "s").admitted_turn_id == row.admitted_turn_id
     with pytest.raises(ValueError, match="Unknown routed receipt"):
         q._transition(row.model_copy(update={"receipt_id": "missing"}), "held")
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_late_gate_cannot_replace_authorization_or_wake_twice(destination, allowed):
+    q, args = destination
+    wakes = []
+    q.wake_turn = wakes.append
+
+    async def gate(row):
+        # Another completion has already committed authorization while this gate awaited.
+        q._transition(row, "authorized", admitted_turn_id="winner")
+        return PreReleaseDecision(allowed, "authorized" if allowed else "held", "late refusal")
+
+    row = await q.submit_start(**args, action_id="a", pre_release_gate=gate)
+    assert (row.status, row.admitted_turn_id, row.hold_reason) == ("authorized", "winner", None)
+    assert wakes == []
+    assert q.lookup_receipt(args["session_key"], "a") == row
+
+
+async def test_consumption_cannot_reopen_owner_acknowledged_withdrawal(destination):
+    q, args = destination
+    row = await q.submit_start(**args, action_id="a", pre_release_gate=allow)
+    assert row.admitted_turn_id
+    q.mark_uncertain(row)
+    closed = q.withdraw_action(args["session_key"], "a", acknowledge_uncertain=True)
+    with pytest.raises(ValueError, match="No delivery outstanding"):
+        q.confirm_consumed(args["session_key"], "a", delivery_id=row.admitted_turn_id)
+    assert q.lookup_receipt(args["session_key"], "a") == closed

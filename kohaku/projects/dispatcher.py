@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import wraps
 from typing import Any, Literal, ParamSpec, Protocol, TypeVar
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, PositiveInt, StrictBool
+from loguru import logger
+from pydantic import BaseModel, ConfigDict, PositiveInt, StrictBool, TypeAdapter
 
 from kohaku.config.schema import Config
 from kohaku.projects.checkout_overlap import Writer, WriterInventory, assess_checkout_overlap
@@ -98,6 +99,7 @@ class DestinationQueueProtocol(Protocol):
         instruction: str,
         payload_digest: str,
         pre_release_gate: PreReleaseGate,
+        receipt_id: str | None = None,
         one_action_model_binding: Any = None,
     ) -> RoutedInputRecord: ...
     async def submit_steer(
@@ -110,6 +112,7 @@ class DestinationQueueProtocol(Protocol):
         instruction: str,
         payload_digest: str,
         pre_release_gate: PreReleaseGate,
+        receipt_id: str | None = None,
         target_run_id: str,
         target_turn_id: str,
     ) -> RoutedInputRecord: ...
@@ -123,6 +126,7 @@ class DestinationQueueProtocol(Protocol):
         instruction: str,
         payload_digest: str,
         predecessor_turn_id: str,
+        receipt_id: str | None = None,
         one_action_model_binding: Any = None,
     ) -> RoutedInputRecord: ...
     async def release_next_eligible(
@@ -131,6 +135,7 @@ class DestinationQueueProtocol(Protocol):
     def withdraw_action(
         self, session_key: str, action_id: str, *, acknowledge_uncertain: bool = False
     ) -> RoutedInputRecord | None: ...
+    def snapshot_records(self) -> list[RoutedInputRecord]: ...
     def reconcile_session(self, session_key: str) -> object: ...
     def lookup_receipt(self, session_key: str, action_id: str) -> RoutedInputRecord | None: ...
 
@@ -186,7 +191,7 @@ def _attempt(c: sqlite3.Connection, action: str) -> sqlite3.Row:
     return row
 
 
-def _label(row: sqlite3.Row) -> str:
+def _label(row: dict[str, Any]) -> str:
     status = row["status"]
     if status == "queued":
         predecessor = str(row["predecessor_turn_id"] or "…").replace("turn_", "turn ")
@@ -208,58 +213,127 @@ def _label(row: sqlite3.Row) -> str:
     }[status]
 
 
-def _evidence(record: RoutedInputRecord) -> str:
-    return json.dumps(
-        dict(
-            receipt_id=record.receipt_id,
-            admitted_turn_id=record.admitted_turn_id,
-            followup_id=record.followup_id,
-        )
-    )
-
-
-def _payload(row: sqlite3.Row, replayed: bool = False) -> DispatchStatusPayload:
+def _payload(
+    row: sqlite3.Row, record: RoutedInputRecord | None, *, readable: bool = True,
+    mismatch: bool = False, replayed: bool = False,
+) -> DispatchStatusPayload:
     metadata = json.loads(row["result_json"])
     binding = json.loads(row["model_binding_json"] or "null")
+    status, reason, receipt = row["status"], row["hold_reason"], None
+    # A closed quarantine is a source-only owner exit. Never rewrite its suspect receipt.
+    closed = row["claim_state"] == "released" and status in ("withdrawn", "rejected")
+    if row["receipt_check"] == "quarantined" or mismatch:
+        if not closed:
+            status, reason = "unconfirmed", "receipt_mismatch"
+    elif row["receipt_check"] == "pending" or not readable:
+        status, reason = "unconfirmed", "receipt_mismatch" if mismatch else _RECEIPT_MISSING
+    elif record:
+        status, reason = record.status, record.hold_reason
+        receipt = dict(receipt_id=record.receipt_id, admitted_turn_id=record.admitted_turn_id,
+                       followup_id=record.followup_id)
+    elif (status == "held" and reason != "Held · interrupted before claim") or status == "claimed" or status not in (
+        "pending_claim", "held", "withdrawn", "rejected",
+    ):
+        status, reason = "unconfirmed", _RECEIPT_MISSING
+    label_row = dict(row, status=status, hold_reason=reason)
     return dict(
-        operation_id=row["operation_id"],
-        replayed=replayed,
-        action_id=row["action_id"],
-        project_id=row["project_id"],
-        assignment_id=row["assignment_id"],
-        session_key=row["source_session_key"],
-        mode=row["mode"],
-        status=row["status"],
-        delivery_label=_label(row),
-        hold_reason=row["hold_reason"],
-        review_flagged=bool(row["review_flagged"]),
-        destination_label=metadata["destination_label"],
-        model_label=f"{binding['preset']} ({binding['locality'].title()})"
-        if binding
-        else "Session model",
-        overlap_warning=metadata["overlap_warning"],
-        receipt=json.loads(row["destination_receipt_json"] or "null"),
+        operation_id=row["operation_id"], replayed=replayed, action_id=row["action_id"],
+        project_id=row["project_id"], assignment_id=row["assignment_id"],
+        session_key=row["source_session_key"], mode=row["mode"], status=status,
+        delivery_label=_label(label_row), hold_reason=reason,
+        review_flagged=bool(row["review_flagged"]), destination_label=metadata["destination_label"],
+        model_label=f"{binding['preset']} ({binding['locality'].title()})" if binding else "Session model",
+        overlap_warning=metadata["overlap_warning"], receipt=receipt,
     )
 
 
-_SELECT = "SELECT d.*,r.result_json FROM dispatch_attempts d JOIN operation_receipts r USING(operation_id)"
+DISPATCH_SELECT = "SELECT d.*,r.result_json FROM dispatch_attempts d JOIN operation_receipts r USING(operation_id)"
 
 
-def _view(c: sqlite3.Connection, action: str, replayed: bool = False) -> DispatchStatusPayload:
-    return _payload(c.execute(_SELECT + " WHERE action_id=?", (action,)).fetchone(), replayed)
-
-
-def _set(
-    c: sqlite3.Connection,
-    action: str,
-    status: str,
-    reason: str | None = None,
-    evidence: str | None = None,
-) -> None:
+def _source_hold(c: sqlite3.Connection, action: str, reason: str) -> None:
     c.execute(
-        """UPDATE dispatch_attempts SET status=?,hold_reason=?,updated_at=?,
-        destination_receipt_json=coalesce(?,destination_receipt_json) WHERE action_id=?""",
-        (status, reason, utc_now().isoformat(), evidence, action),
+        """UPDATE dispatch_attempts SET status='held',hold_reason=?,updated_at=?
+        WHERE action_id=? AND claim_state='active' AND status IN ('pending_claim','claimed')""",
+        (reason, utc_now().isoformat(), action),
+    )
+
+
+def _request(row: sqlite3.Row) -> DispatchRequest:
+    meta = json.loads(row["result_json"])
+    return DispatchRequest.model_validate({
+        **{k: row[k] for k in (
+            "operation_id", "project_id", "outcome_id", "step_id", "step_revision",
+            "assignment_id", "assignment_revision", "mode", "instruction", "target_run_id",
+            "target_turn_id", "predecessor_turn_id", "actor_id",
+        )},
+        "expected_origin": {k: row["source_" + k] for k in (
+            "session_key", "incarnation", "generation", "store_identity",
+        )},
+        "model_binding": json.loads(row["model_binding_json"] or "null"),
+        "required_inputs": json.loads(row["required_inputs_json"]),
+        "allow_manual_overlap_override": meta["manual"], "requested_locality": meta["locality"],
+    })
+
+
+def verified_record(
+    row: sqlite3.Row, records: Sequence[RoutedInputRecord], *, legacy: bool = False,
+) -> tuple[RoutedInputRecord | None, bool]:
+    """Validate the complete binding, not just a caller-supplied action or digest."""
+    candidates = [r for r in records if r.action_id == row["action_id"] or (
+        row["receipt_id"] is not None and r.receipt_id == row["receipt_id"]
+    )]
+    try:
+        old = TypeAdapter(dict[str, str | None]).validate_json(
+            row["destination_receipt_json"], strict=True,
+        ) if legacy and row["destination_receipt_json"] else None
+        if old is not None and (not old.get("receipt_id") or not old.keys() <= {
+            "receipt_id", "admitted_turn_id", "followup_id",
+        }):
+            return None, True
+        if not candidates:
+            return None, bool(old)
+        if len(candidates) != 1 or row["status"] == "pending_claim":
+            return None, True
+        record = candidates[0]
+        if sum(r.receipt_id == record.receipt_id for r in records) != 1:
+            return None, True
+        if not record.receipt_id or not _matches(row, record):
+            return None, True
+        if row["receipt_id"] is not None and row["receipt_id"] != record.receipt_id:
+            return None, True
+        if old is not None and any(
+            old.get(k) is not None and old[k] != getattr(record, k)
+            for k in ("receipt_id", "admitted_turn_id", "followup_id")
+        ):
+            return None, True
+        req = _request(row)
+        actual = record.one_action_model_binding
+        if isinstance(actual, BaseModel):
+            actual = actual.model_dump(mode="json")
+        if (req.mode == "steer" and actual is not None) or (
+            req.mode != "steer" and actual != _wire_binding(req.model_binding)
+        ) or (
+            canonical_payload_digest(req) != record.payload_digest
+        ):
+            return None, True
+        return record, False
+    except (ValueError, TypeError, KeyError):
+        return None, True
+
+
+def release_verified_claim(
+    c: sqlite3.Connection, row: sqlite3.Row, record: RoutedInputRecord | None,
+) -> None:
+    if (record is None or record.status not in ("withdrawn", "rejected")
+            or row["receipt_check"] != "verified" or not _matches(row, record)
+            or row["receipt_id"] != record.receipt_id):
+        return
+    c.execute(
+        """UPDATE dispatch_attempts SET claim_state='released',updated_at=?
+        WHERE action_id=? AND claim_state='active' AND receipt_check='verified'
+        AND receipt_id=? AND payload_digest=? AND updated_at=?""",
+        (utc_now().isoformat(), row["action_id"], record.receipt_id,
+         record.payload_digest, row["updated_at"]),
     )
 
 
@@ -356,7 +430,7 @@ _RECEIPT_MISSING = "receipt_missing"
 
 # Same predicate for the explicit correction hook and automatic correction flagging.
 _FLAG = """UPDATE dispatch_attempts SET review_flagged=1,updated_at=?
-    WHERE project_id=? AND status IN ('authorized','consumed','unconfirmed')
+    WHERE project_id=? AND authorization_possible=1
     AND NOT review_flagged AND EXISTS(SELECT 1 FROM json_each(required_inputs_json)
     WHERE key=? AND value<?)"""
 
@@ -461,7 +535,7 @@ class ProjectsDispatcher:
         action = "act_" + uuid4().hex
         origin = req.expected_origin
 
-        def replay(c: sqlite3.Connection) -> DispatchStatusPayload | None:
+        def replay(c: sqlite3.Connection) -> str | None:
             prior = get_receipt_by_operation_id_in_tx(c, req.operation_id)
             if prior is None:
                 return None
@@ -470,11 +544,15 @@ class ProjectsDispatcher:
                 or prior.payload_digest != digest
             ):
                 raise DispatchError("payload_conflict")
-            return _view(c, prior.result["action_id"], True)
+            return str(prior.result["action_id"])
 
         prior = await self.store.run_read(replay)
         if prior:
-            return prior
+            return await self._view(prior, replayed=True)
+        if await self.store.run_read(lambda c: c.execute(
+            "SELECT 1 FROM dispatch_attempts WHERE receipt_check='pending' LIMIT 1",
+        ).fetchone() is not None):
+            raise DispatchError("projects_unavailable", "Dispatch receipts require startup verification")
         self._validate(req)
         self._check_steer_binding(req)
 
@@ -485,7 +563,16 @@ class ProjectsDispatcher:
         siblings = await self.store.run_read(inspect)
         warning = await self._overlap(req, siblings)
 
-        def reserve(c: sqlite3.Connection) -> DispatchStatusPayload | None:
+        # Reconcile only this requested step before attempting the partial-index insert.
+        step_rows = await self.store.run_read(lambda c: c.execute(
+            DISPATCH_SELECT + " WHERE d.project_id=? AND d.step_id=? AND d.step_revision=? AND d.claim_state='active'",
+            (req.project_id, req.step_id, req.step_revision),
+        ).fetchall())
+        if step_rows:
+            await self._resolve(step_rows)
+        receipt_id = uuid4().hex
+
+        def reserve(c: sqlite3.Connection) -> str | None:
             prior = replay(c)
             if prior:
                 return prior
@@ -498,10 +585,9 @@ class ProjectsDispatcher:
                 outcome_id,step_id,step_revision,assignment_id,assignment_revision,mode,actor_kind,
                 actor_id,source_store_identity,source_session_key,source_incarnation,source_generation,
                 target_run_id,target_turn_id,predecessor_turn_id,payload_digest,instruction,
-                required_inputs_json,model_binding_json,status,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,'owner',?,?,?,?,?,?,?,?,?,?,?,?,'pending_claim',?,?)
-                ON CONFLICT(project_id,step_id,step_revision) WHERE status NOT IN ('withdrawn','rejected')
-                DO NOTHING""",
+                required_inputs_json,model_binding_json,status,created_at,updated_at,claim_state,receipt_id,receipt_check)
+                VALUES(?,?,?,?,?,?,?,?,?,'owner',?,?,?,?,?,?,?,?,?,?,?,?,'pending_claim',?,?,'active',?,'verified')
+                ON CONFLICT(project_id,step_id,step_revision) WHERE claim_state = 'active' DO NOTHING""",
                 (
                     action,
                     req.operation_id,
@@ -526,6 +612,7 @@ class ProjectsDispatcher:
                     req.model_binding.model_dump_json() if req.model_binding else None,
                     now,
                     now,
+                    receipt_id,
                 ),
             )
             if not cursor.rowcount:
@@ -551,21 +638,22 @@ class ProjectsDispatcher:
 
         prior = await self.store.run_write(reserve)
         if prior:
-            return prior
+            return await self._view(prior, replayed=True)
 
         def claim(c: sqlite3.Connection) -> bool:
             return bool(
                 c.execute(
                     """UPDATE dispatch_attempts SET status='claimed',updated_at=?
-                WHERE action_id=? AND status='pending_claim'""",
+                WHERE action_id=? AND status='pending_claim' AND claim_state='active' AND receipt_check='verified'""",
                     (utc_now().isoformat(), action),
                 ).rowcount
             )
 
         if not await self.store.run_write(claim):
-            return await self.store.run_read(lambda c: _view(c, action))
+            return await self._view(action)
         args: dict[str, Any] = dict(
             action_id=action,
+            receipt_id=receipt_id,
             session_key=origin.session_key,
             owner_id=req.actor_id,
             source_origin=InputAttemptSource(**origin.model_dump()),
@@ -577,37 +665,38 @@ class ProjectsDispatcher:
         try:
             if req.mode == "next_turn":
                 assert req.predecessor_turn_id
-                record = await asyncio.to_thread(
+                await asyncio.to_thread(
                     self.queue.enqueue_next_turn,
                     **args,
                     predecessor_turn_id=req.predecessor_turn_id,
                 )
             elif req.mode == "start":
-                record = await self.queue.submit_start(
+                await self.queue.submit_start(
                     **args, pre_release_gate=self.pre_release_gate
                 )
             else:
                 assert req.target_run_id and req.target_turn_id
-                record = await self.queue.submit_steer(
+                await self.queue.submit_steer(
                     **args,
                     target_run_id=req.target_run_id,
                     target_turn_id=req.target_turn_id,
                     pre_release_gate=self.pre_release_gate,
                 )
         except (OSError, ValueError):
-            record = None
+            pass
         except asyncio.CancelledError:
-            await self._merge(action, None)
             raise
         except Exception as exc:
             if isinstance(exc, CapacityExceededError):
-                await self.store.run_write(
-                    lambda c: _set(c, action, "rejected", "capacity_exceeded")
-                )
+                await self.store.run_write(lambda c: c.execute(
+                    """UPDATE dispatch_attempts SET status='rejected',hold_reason='capacity_exceeded',
+                    claim_state='released',updated_at=? WHERE action_id=? AND authorization_possible=0
+                    AND status='claimed' AND claim_state='active'""", (utc_now().isoformat(), action),
+                ).rowcount)
                 raise DispatchError("capacity_exceeded") from exc
-            await self._merge(action, None)
             raise
-        result = await self._merge(action, record)
+        # Returned acknowledgements can already be stale. Only the durable snapshot is truth.
+        result = await self._view(action)
         if result["status"] == "queued" and self.on_queued:
             self.on_queued(origin.session_key)
         if result["status"] == "rejected":
@@ -643,7 +732,7 @@ class ProjectsDispatcher:
         def hold(c: sqlite3.Connection) -> None:
             c.execute(
                 """UPDATE dispatch_attempts SET status='held',hold_reason=?,updated_at=?
-                WHERE action_id=? AND status IN ('claimed','queued','authorized')""",
+                WHERE action_id=? AND claim_state='active' AND status='claimed'""",
                 (reason, utc_now().isoformat(), action),
             )
 
@@ -657,57 +746,24 @@ class ProjectsDispatcher:
     async def _authorize(self, record: RoutedInputRecord) -> PreReleaseDecision:
         action = record.action_id
 
+        records, readable = await asyncio.to_thread(self._ledger_snapshot)
+
         def snapshot(c: sqlite3.Connection) -> tuple[DispatchRequest, set[str]]:
-            row = c.execute(_SELECT + " WHERE action_id=?", (action,)).fetchone()
+            row = c.execute(DISPATCH_SELECT + " WHERE action_id=?", (action,)).fetchone()
             if not row:
                 raise DispatchError("origin_mismatch")
-            if not _matches(row, record):
+            current, mismatch = verified_record(row, records)
+            if (not readable or mismatch or current is None or not _matches(row, record)
+                    or row["receipt_id"] != record.receipt_id
+                    or row["receipt_check"] != "verified"
+                    or current.status not in ("queued", "unconfirmed")
+                    or (current.status == "unconfirmed" and current.hold_reason != "gate_pending")
+                    or current.status != record.status or current.hold_reason != record.hold_reason):
                 raise DispatchError("payload_conflict")
-            prior = json.loads(row["destination_receipt_json"] or "{}")
-            if (
-                record.status not in ("queued", "unconfirmed")
-                or not record.receipt_id
-                or (record.status == "unconfirmed" and record.hold_reason != "gate_pending")
-                or prior.get("receipt_id", record.receipt_id) != record.receipt_id
-            ):
-                raise DispatchError("payload_conflict")
-            meta = json.loads(row["result_json"])
-            req = DispatchRequest.model_validate(
-                {
-                    **dict(
-                        (k, row[k])
-                        for k in (
-                            "operation_id",
-                            "project_id",
-                            "outcome_id",
-                            "step_id",
-                            "step_revision",
-                            "assignment_id",
-                            "assignment_revision",
-                            "mode",
-                            "instruction",
-                            "target_run_id",
-                            "target_turn_id",
-                            "predecessor_turn_id",
-                            "actor_id",
-                        )
-                    ),
-                    "expected_origin": {
-                        k: row["source_" + k]
-                        for k in ("session_key", "incarnation", "generation", "store_identity")
-                    },
-                    "model_binding": json.loads(row["model_binding_json"] or "null"),
-                    "required_inputs": json.loads(row["required_inputs_json"]),
-                    "allow_manual_overlap_override": meta["manual"],
-                    "requested_locality": meta["locality"],
-                }
-            )
-            actual = record.one_action_model_binding
-            if isinstance(actual, BaseModel):
-                actual = actual.model_dump(mode="json")
-            if req.mode != "steer" and actual != _wire_binding(req.model_binding):
-                raise DispatchError("payload_conflict")
-            if canonical_payload_digest(req) != record.payload_digest:
+            req = _request(row)
+            # Validate the supplied gate copy as well as the durable destination.
+            supplied, bad = verified_record(row, [record])
+            if bad or supplied is None:
                 raise DispatchError("payload_conflict")
             return req, _siblings(c, req.assignment_id)
 
@@ -715,7 +771,6 @@ class ProjectsDispatcher:
             req, siblings = await self.store.run_read(snapshot)
         except DispatchError as exc:
             if exc.code == "payload_conflict":
-                await self._merge(action, None)
                 return PreReleaseDecision(False, "unconfirmed", "Delivery unconfirmed")
             return PreReleaseDecision(False, "rejected", str(exc))
         blocked = None
@@ -733,14 +788,14 @@ class ProjectsDispatcher:
                 return PreReleaseDecision(
                     False, "held", row["hold_reason"], bool(row["review_flagged"])
                 )
-            if not _matches(row, record) or row["status"] == "consumed":
+            if not _matches(row, record) or row["claim_state"] != "active" or row["receipt_check"] != "verified":
                 return PreReleaseDecision(
                     False, "unconfirmed", row["hold_reason"], bool(row["review_flagged"])
                 )
-            if row["status"] not in ("claimed", "queued"):
+            if row["status"] != "claimed" or row["authorization_possible"]:
                 # Refused here, so the destination never wakes it: hold, never retry.
                 reason = "Held · delivery state changed"
-                _set(c, action, "held", reason)
+                _source_hold(c, action, reason)
                 return PreReleaseDecision(False, "held", reason, bool(row["review_flagged"]))
             try:
                 fresh, active = snapshot(c)
@@ -751,21 +806,14 @@ class ProjectsDispatcher:
                 if siblings != active:
                     raise DispatchError("checkout_overlap_refused", "Held · checkout overlap")
             except DispatchError as exc:
-                _set(c, action, "held", str(exc))
+                _source_hold(c, action, str(exc))
                 return PreReleaseDecision(False, "held", str(exc))
-            # Corrections are written by a separate service, including after
-            # restart. Install the observer before the first authorization so
-            # its flag commits with the new decision even if the host crashes.
-            c.execute("""CREATE TRIGGER IF NOT EXISTS dispatch_review_on_decision
-                AFTER INSERT ON work_entries WHEN NEW.kind='decision'
-                BEGIN
-                    UPDATE dispatch_attempts SET review_flagged=1,updated_at=NEW.created_at
-                    WHERE project_id=NEW.project_id AND NOT review_flagged
-                    AND status IN ('authorized','consumed','unconfirmed')
-                    AND EXISTS(SELECT 1 FROM json_each(required_inputs_json)
-                        WHERE key=NEW.subject AND value<NEW.revision);
-                END""")
-            _set(c, action, "authorized")
+            c.execute(
+                """UPDATE dispatch_attempts SET authorization_possible=1,updated_at=?
+                WHERE action_id=? AND authorization_possible=0 AND status='claimed'
+                AND claim_state='active' AND receipt_check='verified'""",
+                (utc_now().isoformat(), action),
+            )
             return PreReleaseDecision(True, "authorized")
 
         return await self.store.run_write(authorize)
@@ -782,210 +830,233 @@ class ProjectsDispatcher:
             )
         )
 
-    async def _merge(
-        self, action: str, record: RoutedInputRecord | None, *, expected_update: str | None = None
-    ) -> DispatchStatusPayload:
-        def merge(c: sqlite3.Connection) -> DispatchStatusPayload:
-            row = _attempt(c, action)
-            old = row["status"]
-            if old in ("consumed", "withdrawn", "rejected") or (
-                expected_update and row["updated_at"] != expected_update
-            ):
-                return _view(c, action)
-            verified = bool(record and record.receipt_id and _matches(row, record))
-            if old == "held":
-                # A hold never wakes anything. Only a terminal destination receipt
-                # (owner withdrawal or refusal) moves it on.
-                if record and verified and record.status in ("withdrawn", "rejected"):
-                    _set(c, action, record.status, record.hold_reason, _evidence(record))
-                return _view(c, action)
-            if not record:
-                # Lost acknowledgement: only the destination receipt can settle it.
-                _set(c, action, "unconfirmed", _RECEIPT_MISSING)
-            elif not verified:
-                _set(c, action, "unconfirmed")
-            elif record.status == "queued" and record.mode != "next_turn":
-                _set(c, action, "unconfirmed")
-            elif record.status == "queued" and not (
-                old in ("pending_claim", "claimed")
-                or (old == "unconfirmed" and row["hold_reason"] == _RECEIPT_MISSING)
-            ):
-                # Status is monotonic: a late queued receipt never moves a row back
-                # from authorized or destination-reported unconfirmed.
-                return _view(c, action)
-            else:
-                _set(c, action, record.status, record.hold_reason, _evidence(record))
-            return _view(c, action)
+    def _ledger_snapshot(self) -> tuple[list[RoutedInputRecord], bool]:
+        try:
+            return list(self.queue.snapshot_records()), True
+        except (OSError, ValueError):
+            return [], False
 
-        return await self.store.run_write(merge)
+    async def _resolve(
+        self, rows: list[sqlite3.Row], *, replayed: bool = False,
+    ) -> list[DispatchStatusPayload]:
+        records, readable = await asyncio.to_thread(self._ledger_snapshot)
+        joined = [(row, *verified_record(row, records)) for row in rows]
+        if readable:
+            # No session lock is acquired from this SQLite transaction.
+            def release(c: sqlite3.Connection) -> None:
+                for row, record, mismatch in joined:
+                    if mismatch and row["claim_state"] == "active" and row["receipt_check"] != "quarantined":
+                        c.execute("""UPDATE dispatch_attempts SET receipt_check='quarantined',updated_at=?
+                            WHERE action_id=? AND updated_at=? AND claim_state='active'""",
+                            (utc_now().isoformat(), row["action_id"], row["updated_at"]))
+                    elif not mismatch:
+                        release_verified_claim(c, row, record)
+            if any(row["claim_state"] == "active" and (
+                (bad and row["receipt_check"] != "quarantined") or (r and r.status in ("withdrawn", "rejected"))
+            )
+                   for row, r, bad in joined):
+                await self.store.run_write(release)
+        return [_payload(row, record, readable=readable, mismatch=bad, replayed=replayed)
+                for row, record, bad in joined]
+
+    async def _view(self, action: str, *, replayed: bool = False) -> DispatchStatusPayload:
+        rows = await self.store.run_read(lambda c: c.execute(
+            DISPATCH_SELECT + " WHERE d.action_id=?", (action,),
+        ).fetchall())
+        if not rows:
+            raise DispatchError("origin_mismatch")
+        return (await self._resolve(rows, replayed=replayed))[0]
 
     async def hold_abandoned_reservations(self) -> None:
-        """Startup only. No claim was committed, so no submission was possible."""
-
-        def hold(c: sqlite3.Connection) -> None:
-            c.execute(
-                """UPDATE dispatch_attempts SET status='held', hold_reason=?,
-                updated_at=? WHERE status='pending_claim'""",
-                ("Held · interrupted before claim", utc_now().isoformat()),
-            )
-
-        await self.store.run_write(hold)
-
-    async def record_destination(self, record: RoutedInputRecord) -> None:
-        await self._merge(record.action_id, record)
-
-    async def _close_unadmitted(
-        self,
-        action: str,
-        status: str,
-        reason: str | None,
-        *,
-        expected_update: str | None = None,
-    ) -> DispatchStatusPayload:
-        """Close an attempt the destination verifiably holds no receipt for."""
-
-        def close(c: sqlite3.Connection) -> DispatchStatusPayload:
-            row = _attempt(c, action)
-            if row["status"] not in ("consumed", "withdrawn", "rejected") and (
-                not expected_update or row["updated_at"] == expected_update
-            ):
-                _set(c, action, status, reason)
-            return _view(c, action)
-
-        return await self.store.run_write(close)
+        # Kept as a startup entry point; verify unexpected receipts before changing permission.
+        await self.reconcile_all_pending()
 
     @_translate_store_errors
-    async def reconcile_all_pending(self) -> list[DispatchStatusPayload]:
-        """Startup only, before any new confirmation can reach the destination."""
-        rows: list[sqlite3.Row] = await self.store.run_read(
-            lambda c: c.execute("""SELECT * FROM dispatch_attempts
-            WHERE status IN ('claimed','queued','authorized','unconfirmed')""").fetchall()
-        )
-        results: list[DispatchStatusPayload] = []
-        for row in rows:
-            session, action = row["source_session_key"], row["action_id"]
+    async def reconcile_all_pending(
+        self, *, interrupt_delivery: bool = False,
+    ) -> list[DispatchStatusPayload]:
+        """Startup only, under the gateway's existing runtime ownership. Never submit or wake."""
+        rows = await self.store.run_read(lambda c: c.execute(DISPATCH_SELECT).fetchall())
+        def startup_snapshot() -> tuple[list[RoutedInputRecord], bool]:
+            if not interrupt_delivery or not isinstance(self.queue, DestinationRoutedQueue):
+                return self._ledger_snapshot()
+
+            def verify_bindings(records: Sequence[RoutedInputRecord]) -> set[str]:
+                return {
+                    str(record.receipt_id) for row in rows
+                    for record, mismatch in [verified_record(row, records, legacy=True)]
+                    if record and not mismatch and row["receipt_check"] != "quarantined"
+                    and row["status"] != "pending_claim"
+                }
+
             try:
-                await asyncio.to_thread(self.queue.reconcile_session, session)
-                record = await asyncio.to_thread(self.queue.lookup_receipt, session, action)
-                absent = record is None
+                return list(self.queue.interrupt_verified(verify_bindings)), True
             except (OSError, ValueError):
-                record, absent = None, False
-            if (
-                absent
-                and row["status"] in ("claimed", "unconfirmed")
-                and row["destination_receipt_json"] is None
-            ):
-                # The destination ledger (read under its session lock) never admitted
-                # this attempt, so nothing can wake it: release the step claim.
-                results.append(
-                    await self._close_unadmitted(
-                        action,
-                        "rejected",
-                        "Not admitted · interrupted before delivery",
-                        expected_update=row["updated_at"],
+                return [], False
+
+        records, readable = await asyncio.to_thread(startup_snapshot)
+
+        def verify(c: sqlite3.Connection) -> None:
+            now = utc_now().isoformat()
+            for row in rows:
+                record, mismatch = verified_record(row, records, legacy=True)
+                pending = row["receipt_check"] == "pending"
+                released = row["claim_state"] == "released"
+                if not readable:
+                    # Unreadable storage is not absence. Leave the checkpoint pending.
+                    continue
+                if released and (mismatch or (record and record.status == "consumed")):
+                    logger.warning("Historical released dispatch requires owner review: {}", row["action_id"])
+                    c.execute(
+                        """UPDATE dispatch_attempts SET review_flagged=1 WHERE action_id=?""",
+                        (row["action_id"],),
                     )
+                if row["receipt_check"] == "quarantined":
+                    continue
+                unresolved_absence = (
+                    record is None and row["claim_state"] == "active"
+                    and row["status"] in ("pending_claim", "claimed", "held")
+                    and row["hold_reason"] != "Held · interrupted before claim"
                 )
-                continue
-            results.append(await self._merge(action, record, expected_update=row["updated_at"]))
-        return results
+                if pending or unresolved_absence or mismatch:
+                    status, reason = row["status"], row["hold_reason"]
+                    check, claim, pinned = "verified", row["claim_state"], row["receipt_id"]
+                    if mismatch or (status == "pending_claim" and record is not None):
+                        check = "quarantined"
+                    elif record:
+                        pinned = record.receipt_id
+                        # Retain only genuine pre-send source permission refusals.
+                        if not (status == "held" and record.status in ("queued", "held")
+                                and not row["authorization_possible"]):
+                            status, reason = "claimed", None
+                    elif status == "pending_claim":
+                        status, reason = "held", "Held · interrupted before claim"
+                    elif released and status in ("withdrawn", "rejected"):
+                        pass
+                    elif (status == "claimed" and not row["destination_receipt_json"]
+                          and (pending or not row["authorization_possible"])):
+                        status, reason, claim = "rejected", "Not admitted · interrupted before delivery", "released"
+                    elif (status == "held" and not row["destination_receipt_json"]
+                          and reason == "Held · interrupted before claim"):
+                        pass
+                    else:
+                        check = "quarantined"
+                    # Legacy delivery values must be normalised before the status guard fires.
+                    if status not in ("pending_claim", "claimed", "held", "withdrawn", "rejected"):
+                        status, reason = "claimed", None
+                    c.execute(
+                        """UPDATE dispatch_attempts SET status=?,hold_reason=?,claim_state=?,receipt_id=?,
+                        receipt_check=?,destination_receipt_json=CASE WHEN ?='verified' THEN NULL
+                        ELSE destination_receipt_json END,updated_at=? WHERE action_id=? AND updated_at=?""",
+                        (status, reason, claim, pinned, check, check, now, row["action_id"], row["updated_at"]),
+                    )
+                current = c.execute(DISPATCH_SELECT + " WHERE d.action_id=?", (row["action_id"],)).fetchone()
+                if record and not mismatch:
+                    release_verified_claim(c, current, record)
+            # Catch corrections the legacy status-based observer may have missed.
+            c.execute("""UPDATE dispatch_attempts SET review_flagged=1
+                WHERE authorization_possible=1 AND NOT review_flagged AND EXISTS (
+                    SELECT 1 FROM json_each(required_inputs_json) i JOIN work_entries e
+                    ON e.project_id=dispatch_attempts.project_id AND e.kind='decision'
+                    AND e.subject=i.key AND e.revision>i.value)""")
+
+        await self.store.run_write(verify)
+        # Use the same coherent ledger snapshot for the returned startup views.
+        current = await self.store.run_read(lambda c: c.execute(DISPATCH_SELECT).fetchall())
+        return [_payload(row, record, readable=readable, mismatch=bad)
+                for row in current for record, bad in [verified_record(row, records)]]
 
     @_translate_store_errors
     async def withdraw_dispatch(
-        self,
-        *,
-        operation_id: str,
-        project_id: str,
-        action_id: str,
-        actor_id: str = "owner",
-        acknowledge_uncertain: bool = False,
+        self, *, operation_id: str, project_id: str, action_id: str,
+        actor_id: str = "owner", acknowledge_uncertain: bool = False,
     ) -> DispatchStatusPayload:
-        """Withdraw a never-admitted attempt, or close an ambiguous one by owner choice.
-
-        ``acknowledge_uncertain`` records "not delivered, do not resend" for an
-        unconfirmed attempt. It is terminal, releases the session and the step
-        claim, and is never replayed. It cannot cancel an authorized or consumed
-        attempt.
-        """
         parts = [project_id, action_id, actor_id]
         if acknowledge_uncertain:
             parts.append("acknowledge_uncertain")
         digest = canonical_payload_digest(parts)
 
-        def withdraw(c: sqlite3.Connection) -> tuple[bool, bool, str]:
+        def intent(c: sqlite3.Connection) -> tuple[bool, bool, bool]:
             row = _attempt(c, action_id)
             if row["project_id"] != project_id or row["actor_id"] != actor_id:
                 raise DispatchError("origin_mismatch")
             prior = get_receipt_by_operation_id_in_tx(c, operation_id)
             if prior:
-                if (
-                    prior.operation_kind != "projects.dispatch.withdraw"
-                    or prior.payload_digest != digest
-                ):
+                if prior.operation_kind != "projects.dispatch.withdraw" or prior.payload_digest != digest:
                     raise DispatchError("payload_conflict")
-                return True, prior.result["before"], row["source_session_key"]
+                return True, bool(prior.result["before"]), bool(prior.result.get("completed"))
+            quarantined = row["receipt_check"] == "quarantined" or mismatch
+            if quarantined and row["claim_state"] == "active" and not acknowledge_uncertain:
+                raise DispatchError("receipt_mismatch")
             before = row["status"] == "pending_claim"
-            if before:
-                _set(c, action_id, "withdrawn")
-            record_receipt_in_tx(
-                c,
-                operation_id=operation_id,
-                operation_kind="projects.dispatch.withdraw",
-                project_id=project_id,
-                actor_kind="owner",
-                actor_id=actor_id,
-                payload_digest=digest,
-                result={
-                    "before": before,
-                    "action_id": action_id,
-                    "acknowledge_uncertain": acknowledge_uncertain,
-                },
+            source_exit = before or (quarantined and acknowledge_uncertain) or (
+                row["status"] == "held" and row["hold_reason"] == "Held · interrupted before claim"
+                and row["receipt_check"] == "verified" and record is None and readable
             )
-            return False, before, row["source_session_key"]
+            if source_exit:
+                c.execute("""UPDATE dispatch_attempts SET status='withdrawn',hold_reason=?,
+                    claim_state='released',receipt_check=CASE WHEN ? THEN 'quarantined' ELSE receipt_check END,
+                    updated_at=? WHERE action_id=?""",
+                    (MARKED_NOT_SENT if acknowledge_uncertain else None, quarantined,
+                     utc_now().isoformat(), action_id))
+            record_receipt_in_tx(
+                c, operation_id=operation_id, operation_kind="projects.dispatch.withdraw",
+                project_id=project_id, actor_kind="owner", actor_id=actor_id, payload_digest=digest,
+                result=dict(before=before, action_id=action_id, acknowledge_uncertain=acknowledge_uncertain,
+                            completed=source_exit, source_exit=source_exit),
+            )
+            return False, before, source_exit
 
-        replayed, before, session = await self.store.run_write(withdraw)
-        if not before and not replayed:
-            try:
-                record = await asyncio.to_thread(
-                    self.queue.withdraw_action,
-                    session,
-                    action_id,
-                    acknowledge_uncertain=acknowledge_uncertain,
-                )
-                absent = record is None
-            except (OSError, ValueError):
-                record, absent = None, False
-            status = await self.store.run_read(lambda c: str(_attempt(c, action_id)["status"]))
-            if absent and (acknowledge_uncertain or status in ("held", "claimed")):
-                # No destination receipt exists, so nothing can wake this attempt. An
-                # in-flight confirmation that reserves later is refused at its gate.
-                result = await self._close_unadmitted(
-                    action_id,
-                    "withdrawn",
-                    MARKED_NOT_SENT if acknowledge_uncertain else None,
-                )
-            else:
-                result = await self._merge(action_id, record)
-        else:
-            result = await self.store.run_read(lambda c: _view(c, action_id))
-        return dict(
-            operation_id=operation_id,
-            replayed=replayed,
-            action_id=action_id,
-            status=result["status"],
-            withdrawn_before_claim=before,
-            reconciliation_requested=not before,
-            delivery_label=result["delivery_label"],
-        )
+        # Files lock comes first. No await or SQLite->files inversion inside this worker.
+        def exit_sync() -> tuple[bool, bool]:
+            def perform() -> tuple[bool, bool]:
+                nonlocal record, readable, mismatch
+                records, readable = self._ledger_snapshot()
+                row = self.store.run_read_sync(lambda c: c.execute(
+                    DISPATCH_SELECT + " WHERE d.action_id=?", (action_id,),
+                ).fetchone())
+                if row is None:
+                    raise DispatchError("origin_mismatch")
+                record, mismatch = verified_record(row, records)
+                replayed, before, completed = self.store.run_write_sync(intent)
+                if not completed:
+                    if readable and record and not mismatch and row["receipt_check"] == "verified":
+                        self.queue.withdraw_action(row["source_session_key"], action_id,
+                                                   acknowledge_uncertain=acknowledge_uncertain)
+                    elif not readable or mismatch or row["receipt_check"] == "pending":
+                        return replayed, before
+                    # Persist completion of a no-op too; replay may not later cancel new uncertainty.
+                    self.store.run_write_sync(lambda c: c.execute(
+                        "UPDATE operation_receipts SET result_json=json_set(result_json,'$.completed',json('true')) WHERE operation_id=?",
+                        (operation_id,),
+                    ).rowcount)
+                return replayed, before
+            if isinstance(self.queue, DestinationRoutedQueue):
+                with self.queue.backend.locked_session_files():
+                    return perform()
+            return perform()
+
+        record: RoutedInputRecord | None = None
+        readable = False
+        mismatch = False
+        worker = asyncio.create_task(asyncio.to_thread(exit_sync))
+        try:
+            replayed, before = await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # Drain the durable owner exit before allowing cancellation to escape.
+            await worker
+            raise
+        result = await self._view(action_id)
+        return dict(operation_id=operation_id, replayed=replayed, action_id=action_id,
+                    status=result["status"], withdrawn_before_claim=before,
+                    reconciliation_requested=not before, delivery_label=result["delivery_label"])
 
     @_translate_store_errors
     async def list_active_dispatches(self, project_id: str) -> list[DispatchStatusPayload]:
-        return await self.store.run_read(
-            lambda c: [
-                _payload(row)
-                for row in c.execute(
-                    _SELECT
-                    + " WHERE d.project_id=? AND d.status NOT IN ('withdrawn','rejected') ORDER BY d.created_at",
-                    (project_id,),
-                )
-            ]
-        )
+        rows = await self.store.run_read(lambda c: c.execute(
+            DISPATCH_SELECT + " WHERE d.project_id=? AND d.claim_state='active' ORDER BY d.created_at",
+            (project_id,),
+        ).fetchall())
+        if not rows:
+            return []
+        return [item for item in await self._resolve(rows) if item["status"] not in ("withdrawn", "rejected")]

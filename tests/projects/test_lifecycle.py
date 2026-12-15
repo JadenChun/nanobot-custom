@@ -21,7 +21,7 @@ from kohaku.projects.lifecycle import (
 )
 from kohaku.projects.model_routing import resolve_routing_choice
 from kohaku.projects.models import SourceOrigin, WorkEntryPayload
-from kohaku.projects.receipts import OperationPayloadConflictError
+from kohaku.projects.receipts import OperationPayloadConflictError, canonical_payload_digest
 from kohaku.projects.reporting_tool import WorkerReportEligibilityError, commit_worker_report
 from kohaku.projects.store import ActiveAssignmentConflictError, RevisionConflictError, WorkStore
 from kohaku.security.workspace_access import build_workspace_scope
@@ -182,29 +182,23 @@ async def test_competing_replacements(tmp_path: Path) -> None:
         await svc.launch(OWNER, winner)
 
 
-async def test_v4_upgrade_holds_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with monkeypatch.context() as patch:
-        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 4)
-        svc = service(tmp_path)
-        req = await setup_launch(tmp_path, svc)
-        assert req.predecessor
-        args = request(req.predecessor.origin)
-        dispatch = dispatcher(svc.store, svc.queue, "next_turn")
-        await dispatch.confirm_dispatch(operation_id="op", **args)
-        assert await svc.store.schema_version() == 4
-        before = await svc.store.run_read(lambda c: tuple(c.execute("SELECT * FROM dispatch_attempts").fetchone()))
-    reopened = service(tmp_path)
-    assert await reopened.store.initialize() == schema.CURRENT_SCHEMA_VERSION
-    assert await reopened.store.run_read(lambda c: tuple(c.execute("SELECT * FROM dispatch_attempts").fetchone())) == before
-    await reopened.reserve(OWNER, req)
-    await dispatcher(reopened.store, reopened.queue, "next_turn").confirm_dispatch(
+async def test_replacement_fences_source_and_withdraws_verified_delivery(tmp_path: Path) -> None:
+    svc = service(tmp_path)
+    req = await setup_launch(tmp_path, svc)
+    assert req.predecessor
+    args = request(req.predecessor.origin)
+    dispatch = dispatcher(svc.store, svc.queue, "next_turn")
+    result = await dispatch.confirm_dispatch(operation_id="op", **args)
+    await svc.reserve(OWNER, req)
+    await dispatcher(svc.store, svc.queue, "next_turn").confirm_dispatch(
         operation_id="op2", **{**args, "step_id": "other"},
     )
-    await reopened.launch(OWNER, req)
-    assert await reopened.store.run_read(lambda c: [
-        row[0] for row in c.execute("SELECT status FROM dispatch_attempts")
-    ]) == ["held", "held"]
-    assert [r.status for r in reopened.queue.reconcile_session(KEY)] == ["withdrawn"]
+    await svc.launch(OWNER, req)
+    rows = await svc.store.run_read(lambda c: c.execute(
+        "SELECT status,claim_state FROM dispatch_attempts ORDER BY created_at"
+    ).fetchall())
+    assert [tuple(row) for row in rows] == [("held", "released"), ("held", "active")]
+    assert svc.queue.lookup_receipt(KEY, result["action_id"]).status == "withdrawn"
 
 
 async def test_uncertain_never_reallocates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -345,9 +339,8 @@ async def test_fail_closed_before_allocation(tmp_path: Path, reason: str) -> Non
         await dispatcher(svc.store, svc.queue, "next_turn").confirm_dispatch(
             operation_id="op", **request(req.predecessor.origin),
         )
-        await svc.store.run_write(lambda c: c.execute(
-            "UPDATE dispatch_attempts SET status='unconfirmed'",
-        ))
+        row = svc.queue.reconcile_session(KEY)[0]
+        svc.queue._transition(row, "unconfirmed", "delivery_interrupted")
     with pytest.raises(LaunchHeldError):
         await svc.launch(OWNER, req)
     assert len(list(svc.queue.backend.sessions_dir.glob("*.jsonl"))) == 1
@@ -453,16 +446,30 @@ async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: p
         patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 6)
         svc = service(tmp_path)
         req = await setup_launch(tmp_path, svc)
-        await svc.reserve(OWNER, req)
+        assert req.predecessor
+        # Seed v6 data directly: the current lifecycle requires the current schema.
+        await svc.store.run_write(lambda c: c.execute(
+            """INSERT INTO launch_reservations (
+                identity,principal,installation,request_id,payload_digest,confirmed_json,
+                project_id,outcome_id,role,predecessor_id,predecessor_revision,state,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','before','before')""",
+            (svc._identity(OWNER, req.request_id), OWNER.principal, OWNER.installation, req.request_id,
+             canonical_payload_digest(req.model_dump(mode="json")), req.model_dump_json(), req.project_id,
+             req.outcome_id, req.role, req.predecessor.assignment_id, req.predecessor.revision),
+        ).rowcount)
         await svc.store.run_write(lambda c: c.execute(
             """INSERT INTO creation_previews VALUES ('tree','p',2,'worktree','digest','{}','pending',1)"""
         ).rowcount)
         before = await svc.store.run_read(lambda c: tuple(c.execute(
             "SELECT * FROM launch_reservations"
         ).fetchone()))
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 7)
+        v7 = service(tmp_path)
+        assert await v7.store.initialize() == 7
+        await v7.store.run_write(schema._migrate_v7)
     reopened = service(tmp_path)
-    assert await reopened.store.initialize() == 7
-    await reopened.store.run_write(schema._migrate_v7)
+    assert await reopened.store.initialize() == 8
     assert await reopened.store.run_read(lambda c: tuple(c.execute(
         "SELECT * FROM launch_reservations"
     ).fetchone())) == before

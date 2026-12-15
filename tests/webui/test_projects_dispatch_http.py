@@ -111,9 +111,7 @@ async def test_owner_marks_unconfirmed_dispatch_not_sent(tmp_path: Path) -> None
         action_id = json.loads(confirmed.body)["action_id"]
         row = queue.lookup_receipt(KEY, action_id)
         assert row
-        await service.record_destination(
-            queue._transition(row, "unconfirmed", "delivery_interrupted")
-        )
+        queue._transition(row, "unconfirmed", "delivery_interrupted")
         path = "/api/projects/dispatch/withdraw"
         base = dict(project_id="p", action_id=action_id)
         invalid = await http.dispatch(

@@ -2171,6 +2171,7 @@
       "applied": "Panduan diterapkan",
       "consumed": "Diproses",
       "unconfirmed": "Pengiriman belum dikonfirmasi",
+      "receipt_mismatch": "Pengiriman tidak dapat diverifikasi",
       "stale_required_input": "Ditahan · anggaran berubah",
       "stopping": "Menghentikan",
       "withdrawn": "Ditarik",

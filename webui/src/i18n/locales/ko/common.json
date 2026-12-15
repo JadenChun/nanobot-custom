@@ -2171,6 +2171,7 @@
       "applied": "지침 적용됨",
       "consumed": "처리됨",
       "unconfirmed": "전달 미확인",
+      "receipt_mismatch": "전달 여부를 확인할 수 없습니다",
       "stale_required_input": "보류 · 예산 변경",
       "stopping": "중지 중",
       "withdrawn": "철회됨",

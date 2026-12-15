@@ -75,6 +75,9 @@ class Queue:
         row = self.read()
         return row if row.action_id == action_id and row.session_key == session_key else None
 
+    def snapshot_records(self) -> list[Record]:
+        return [self.read()] if self.path.exists() else []
+
     def reconcile_session(self, session_key: str) -> object:
         return None
 
@@ -249,7 +252,8 @@ async def test_restart(dispatcher: ProjectsDispatcher, failure: str, status: str
     assert isinstance(q, Queue)
     q.fail = failure
     args = request("next_turn" if failure == "queue" else "start")
-    assert (await dispatcher.confirm_dispatch(**args))["status"] == "unconfirmed"
+    immediate = (await dispatcher.confirm_dispatch(**args))["status"]
+    assert immediate == ("unconfirmed" if failure == "claim" else status)
     queue = Queue(q.path)
     reopened = ProjectsDispatcher(
         WorkStore(dispatcher.store.db_path, owner_store_id="owner"),
@@ -404,10 +408,10 @@ async def crash_child(path: Path, point: str) -> None:
 @pytest.mark.parametrize(
     "point,local,destination",
     [
-        ("claim", "claimed", "rejected"),
-        ("queue", "claimed", "queued"),
+        ("claim", "unconfirmed", "rejected"),
+        ("queue", "queued", "queued"),
         ("authorization", "authorized", "authorized"),
-        ("consumption", "authorized", "consumed"),
+        ("consumption", "consumed", "consumed"),
     ],
 )
 async def test_process_exit(
@@ -464,7 +468,7 @@ async def test_timeout_after_authorization_commit_is_revoked(
     monkeypatch.setattr(dispatcher.store, "run_write", original)
     stale = replace(row, status="queued", hold_reason=None)
     decision = await dispatcher.pre_release_gate(stale)
-    assert not decision.allowed and decision.status == "held"
+    assert not decision.allowed and decision.status == "unconfirmed"
     (item,) = await dispatcher.list_active_dispatches("p")
     assert item["status"] == "held"
 
@@ -491,7 +495,7 @@ async def test_projects_unavailable_gate_holds(
     assert decision.reason == "Held · Projects unavailable"
     monkeypatch.undo()
     (item,) = await dispatcher.list_active_dispatches("p")
-    assert item["status"] == "held"
+    assert item["status"] == "queued"
 
 
 async def test_late_queued_receipt_never_moves_status_back(
@@ -506,13 +510,11 @@ async def test_late_queued_receipt_never_moves_status_back(
         origin.session_key, pre_release_gate=dispatcher.pre_release_gate
     )
     assert released.status == "authorized"
-    await dispatcher.record_destination(released)
-    await dispatcher.record_destination(stale)
+    assert stale.status == "queued"
     (item,) = await dispatcher.list_active_dispatches("p")
     assert item["status"] == "authorized"
     uncertain = replace(released, status="unconfirmed", hold_reason="delivery_interrupted")
-    await dispatcher.record_destination(uncertain)
-    await dispatcher.record_destination(stale)
+    queue.save(uncertain)
     (item,) = await dispatcher.list_active_dispatches("p")
     assert item["status"] == "unconfirmed" and item["hold_reason"] == "delivery_interrupted"
 
@@ -522,7 +524,7 @@ async def test_owner_marks_unconfirmed_not_sent(dispatcher: ProjectsDispatcher) 
     assert isinstance(q, Queue)
     q.fail = "authorization"
     result = await dispatcher.confirm_dispatch(**request())
-    assert result["status"] == "unconfirmed"
+    assert result["status"] == "authorized"
     q.fail = ""
     q.save(replace(q.read(), status="unconfirmed", hold_reason="delivery_interrupted"))
     action = result["action_id"]
@@ -546,7 +548,10 @@ async def test_owner_marks_unconfirmed_not_sent(dispatcher: ProjectsDispatcher) 
     assert fresh["action_id"] != action and q.calls == 2
 
 
-async def test_owner_withdraws_store_only_hold(dispatcher: ProjectsDispatcher) -> None:
+@pytest.mark.parametrize("legacy_marker", [False, True])
+async def test_owner_withdraws_store_only_hold(
+    dispatcher: ProjectsDispatcher, legacy_marker: bool,
+) -> None:
     """An abandoned reservation has no destination receipt and must not pin the step."""
     original = dispatcher.store.run_write
     calls = 0
@@ -566,7 +571,13 @@ async def test_owner_withdraws_store_only_hold(dispatcher: ProjectsDispatcher) -
     await dispatcher.hold_abandoned_reservations()
     (held,) = await dispatcher.list_active_dispatches("p")
     assert held["status"] == "held"
-    # Withdraw after a claim with no destination receipt also closes it.
+    if legacy_marker:
+        # v8 seeds conservative authorization audit markers for old held rows.
+        await dispatcher.store.run_write(lambda c: c.execute(
+            "UPDATE dispatch_attempts SET authorization_possible=1 WHERE action_id=?",
+            (held["action_id"],),
+        ).rowcount)
+    # A verified interrupted-before-claim hold is absence proof despite the audit marker.
     result = await dispatcher.withdraw_dispatch(
         operation_id="w", project_id="p", action_id=held["action_id"]
     )

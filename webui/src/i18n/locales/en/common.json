@@ -2172,6 +2172,7 @@
       "applied": "Guidance applied",
       "consumed": "Consumed",
       "unconfirmed": "Delivery unconfirmed",
+      "receipt_mismatch": "Delivery could not be verified",
       "stale_required_input": "Held · budget changed",
       "stopping": "Stopping",
       "withdrawn": "Withdrawn",

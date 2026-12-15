@@ -75,22 +75,13 @@ class GatewayDispatch:
         # A previous process cannot still own a live mailbox or a scheduled wake.
         # Never resubmit an authorized attempt from its receipt. A gate that never
         # returned never woke anything, so it is held rather than ambiguous.
-        await self.dispatcher.hold_abandoned_reservations()
-        self.queue.hold_interrupted_gates()
         from kohaku.projects.creation import ProjectCreation
 
         try:
             await ProjectCreation(self).startup_sweep()
         except Exception:
             logger.warning("Projects creation startup sweep requires owner review")
-        pending = await self.dispatcher.reconcile_all_pending()
-        for item in pending:
-            key = item["session_key"]
-            row = self.queue.lookup_receipt(key, item["action_id"])
-            if row and row.status == "authorized":
-                await self.dispatcher.record_destination(self.queue.mark_uncertain(row))
-            elif row and row.status == "queued":
-                await self.settle(key, None, False)
+        await self.dispatcher.reconcile_all_pending(interrupt_delivery=True)
         self.agent.on_turn_settled = lambda key, turn, clean: self.spawn(
             self.settle(key, turn, clean)
         )
@@ -232,17 +223,20 @@ class GatewayDispatch:
         for identifier in identifiers:
             row = self.followups.get(identifier)
             if row and row.session_key == key:
+                # Persistence is synchronous. A failed write keeps the mapping, so
+                # settlement later marks it unconfirmed; delivery is never inferred.
+                # Never raise into the agent loop's acknowledgement callback.
+                try:
+                    consumed = self.queue.confirm_consumed(
+                        key, row.action_id, delivery_id=identifier
+                    )
+                except Exception:
+                    logger.warning("Dispatch consumption not recorded; it stays unconfirmed")
+                    continue
                 del self.followups[identifier]
-                self.spawn(self.consume_followup(row, identifier))
+                self.publish(consumed)
 
-    async def consume_followup(self, row: RoutedInputRecord, identifier: str) -> None:
-        consumed = self.queue.confirm_consumed(
-            row.session_key, row.action_id, delivery_id=identifier
-        )
-        await self.publish(consumed)
-
-    async def publish(self, row: RoutedInputRecord) -> None:
-        await self.dispatcher.record_destination(row)
+    def publish(self, row: RoutedInputRecord) -> None:
         self.invalidator.notify_work_changed(session_key=row.session_key)
 
     async def execute(self, row: RoutedInputRecord) -> None:
@@ -254,7 +248,7 @@ class GatewayDispatch:
             receipt = self.queue.confirm_consumed(
                 key, row.action_id, delivery_id=row.admitted_turn_id
             )
-            self.spawn(self.publish(receipt))
+            self.publish(receipt)
 
         try:
             binding = row.one_action_model_binding
@@ -285,13 +279,13 @@ class GatewayDispatch:
         finally:
             current = self.queue.lookup_receipt(key, row.action_id)
             if current and current.status == "authorized":
-                await self.publish(self.queue.mark_uncertain(current))
+                self.publish(self.queue.mark_uncertain(current))
 
     async def settle(self, key: str, turn: str | None, clean: bool) -> None:
         for identifier, pending in tuple(self.followups.items()):
             if pending.session_key == key and pending.target_turn_id == turn:
                 del self.followups[identifier]
-                await self.publish(self.queue.mark_uncertain(pending))
+                self.publish(self.queue.mark_uncertain(pending))
         row = await self.queue.release_next_eligible(
             key,
             pre_release_gate=self.dispatcher.pre_release_gate,
@@ -299,8 +293,4 @@ class GatewayDispatch:
             stopped=not clean,
         )
         if row:
-            await self.publish(row)
-            if not clean:
-                for other in self.queue.reconcile_session(key):
-                    if other.status == "held" and other.action_id != row.action_id:
-                        await self.dispatcher.record_destination(other)
+            self.publish(row)

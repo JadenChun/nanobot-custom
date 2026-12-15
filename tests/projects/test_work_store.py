@@ -703,3 +703,142 @@ async def test_fixture_seeding_and_cleanup_round_trip(tmp_path: Path) -> None:
     refreshed_outcome = await reopened.get_outcome(outcome.id)
     assert refreshed_outcome is not None
     assert refreshed_outcome.next_entry_id is None
+
+
+@pytest.mark.parametrize("version", [4, 6])
+@pytest.mark.parametrize("status", [
+    "pending_claim", "claimed", "queued", "authorized", "consumed", "held",
+    "rejected", "unconfirmed", "withdrawn",
+])
+@pytest.mark.parametrize("receipt", ["absent", "matching", "malformed"])
+async def test_v8_verifies_every_legacy_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, status: str, receipt: str,
+) -> None:
+    import json
+
+    from kohaku.projects import store as schema
+    from kohaku.projects.dispatcher import DispatchRequest
+    from kohaku.projects.receipts import canonical_payload_digest, record_receipt_in_tx
+    from kohaku.session.input_attempt import InputAttemptSource
+    from kohaku.session.routed_queue import DestinationRoutedQueue, RoutedInputRecord
+    from tests.projects.dispatch_support import backend, dispatcher, link, request, seed
+
+    queue = DestinationRoutedQueue(backend(tmp_path))
+    origin = await seed(queue.backend)
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", version)
+        store = WorkStore(tmp_path / "work.db", owner_store_id=origin.store_identity)
+        await link(store, origin)
+        req = DispatchRequest.model_validate(dict(request(origin), operation_id="op"))
+        digest = canonical_payload_digest(req)
+        row = RoutedInputRecord(
+            action_id="act", owner_id="owner", session_key=origin.session_key,
+            source_origin=InputAttemptSource(**origin.model_dump()), mode="next_turn",
+            instruction=req.instruction, payload_digest=digest, predecessor_turn_id="turn_4",
+            status=status if status not in ("pending_claim", "claimed") else "queued",
+        )
+        evidence = None if receipt == "absent" else "{" if receipt == "malformed" else json.dumps({
+            "receipt_id": row.receipt_id, "admitted_turn_id": None, "followup_id": None,
+        })
+        if receipt != "absent":
+            with queue.backend.locked_session_files():
+                queue._save([row])
+
+        def legacy(c: sqlite3.Connection) -> None:
+            c.execute("""INSERT INTO dispatch_attempts (
+                action_id,operation_id,project_id,outcome_id,step_id,step_revision,
+                assignment_id,assignment_revision,mode,actor_kind,actor_id,
+                source_store_identity,source_session_key,source_incarnation,source_generation,
+                predecessor_turn_id,target_run_id,target_turn_id,payload_digest,instruction,
+                required_inputs_json,status,destination_receipt_json,created_at,updated_at)
+                VALUES ('act','op','p','o','draft',1,'a',1,'next_turn','owner','owner',
+                ?,?,?,?,'turn_4','run','turn',?,?,'{"budget_ceiling":1}',?,?, 'before','before')""",
+                (origin.store_identity, origin.session_key, origin.incarnation, origin.generation,
+                 digest, req.instruction, status, evidence))
+            record_receipt_in_tx(
+                c, operation_id="op", operation_kind="projects.dispatch.confirm", actor_kind="owner",
+                actor_id="owner", project_id="p", origin=origin, payload_digest=digest,
+                result=dict(action_id="act", destination_label="Drafting", overlap_warning=None,
+                            manual=False, locality=None),
+            )
+
+        await store.run_write(legacy)
+    reopened = WorkStore(store.db_path, owner_store_id=origin.store_identity)
+    assert await reopened.initialize() == 8
+    bootstrap = await reopened.run_read(lambda c: c.execute("SELECT * FROM dispatch_attempts").fetchone())
+    assert bootstrap["receipt_check"] == "pending"
+    assert bootstrap["authorization_possible"] == (0 if status == "pending_claim" and receipt == "absent" else 1)
+    assert bootstrap["claim_state"] == ("released" if status in ("withdrawn", "rejected") else "active")
+    service = dispatcher(reopened, queue, "next_turn")
+    (view,) = await service.reconcile_all_pending()
+    saved = await reopened.run_read(lambda c: dict(c.execute("SELECT * FROM dispatch_attempts").fetchone()))
+    quarantined = receipt == "malformed" or (receipt == "matching" and status == "pending_claim") or (
+        receipt == "absent" and status in ("queued", "authorized", "consumed", "held", "unconfirmed")
+    )
+    assert saved["receipt_check"] == ("quarantined" if quarantined else "verified")
+    assert saved["status"] in ("pending_claim", "claimed", "held", "withdrawn", "rejected")
+    if quarantined and saved["claim_state"] == "active":
+        assert (view["status"], view["hold_reason"]) == ("unconfirmed", "receipt_mismatch")
+    if not quarantined:
+        assert saved["destination_receipt_json"] is None
+    if status in ("withdrawn", "rejected"):
+        assert saved["claim_state"] == "released"
+    await service.reconcile_all_pending()
+    assert await reopened.run_read(lambda c: dict(c.execute("SELECT * FROM dispatch_attempts").fetchone())) == saved
+    # The original CHECK remains; new delivery-status writes are refused by guards.
+    with pytest.raises(sqlite3.IntegrityError, match="claim phase"):
+        await reopened.run_write(lambda c: c.execute("UPDATE dispatch_attempts SET status='consumed'").rowcount)
+    ddl = await reopened.run_read(lambda c: str(c.execute(
+        "SELECT sql FROM sqlite_master WHERE name='dispatch_attempts'"
+    ).fetchone()[0]))
+    assert "'consumed'" in ddl
+    launch_ddl = await reopened.run_read(lambda c: str(c.execute(
+        "SELECT sql FROM sqlite_master WHERE name='launch_hold_new_delivery'"
+    ).fetchone()[0]))
+    assert "'abandoned'" in launch_ddl and "claim_state='active'" in launch_ddl
+
+
+async def test_v8_partial_claim_index_preserves_historical_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from kohaku.projects import store as schema
+
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 6)
+        store = WorkStore(tmp_path / "work.db", owner_store_id="store-alpha")
+        await store.create_project(name="Project", project_id="p")
+        await store.link_session(origin=_origin(), project_id="p", role="Drafting", assignment_id="a")
+
+        def insert(c: sqlite3.Connection) -> None:
+            for n, phase in enumerate(("withdrawn", "rejected", "withdrawn", "consumed")):
+                c.execute("""INSERT INTO dispatch_attempts (
+                    action_id,operation_id,project_id,step_id,step_revision,assignment_id,
+                    assignment_revision,mode,actor_kind,actor_id,source_store_identity,
+                    source_session_key,source_incarnation,source_generation,payload_digest,
+                    instruction,status,created_at,updated_at)
+                    VALUES (?,?,'p','same',1,'a',1,'start','owner','owner','store-alpha',
+                    'webui:chat-1','inc-1',0,'d','instruction',?,'before','before')""",
+                    (f"act{n}", f"op{n}", phase))
+        await store.run_write(insert)
+    reopened = WorkStore(store.db_path, owner_store_id="store-alpha")
+    assert await reopened.initialize() == 8
+    assert await reopened.run_read(lambda c: [tuple(r) for r in c.execute(
+        "SELECT claim_state,count(*) FROM dispatch_attempts GROUP BY claim_state ORDER BY claim_state"
+    )]) == [("active", 1), ("released", 3)]
+
+    def upsert(c: sqlite3.Connection) -> None:
+        columns = [str(r[1]) for r in c.execute("PRAGMA table_info(dispatch_attempts)")]
+        values = dict(c.execute("SELECT * FROM dispatch_attempts WHERE action_id='act3'").fetchone())
+        values.update(action_id="new", operation_id="new", status="claimed")
+        sql = (f"INSERT INTO dispatch_attempts ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)}) "
+               "ON CONFLICT(project_id,step_id,step_revision) WHERE claim_state = 'active' DO NOTHING")
+        assert c.execute(sql, [values[k] for k in columns]).rowcount == 0
+        c.execute("UPDATE dispatch_attempts SET claim_state='released' WHERE action_id='act3'")
+        assert c.execute(sql, [values[k] for k in columns]).rowcount == 1
+        values.update(action_id="guard", operation_id="guard", step_id="guard", status="authorized")
+        with pytest.raises(sqlite3.IntegrityError, match="claim phase"):
+            c.execute(sql, [values[k] for k in columns])
+        values.update(action_id="operation-conflict", operation_id="new", step_id="other", status="claimed")
+        with pytest.raises(sqlite3.IntegrityError, match="operation_id"):
+            c.execute(sql, [values[k] for k in columns])
+    await reopened.run_write(upsert)

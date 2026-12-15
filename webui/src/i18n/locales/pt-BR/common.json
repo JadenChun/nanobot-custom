@@ -2171,6 +2171,7 @@
       "applied": "Orientação aplicada",
       "consumed": "Processado",
       "unconfirmed": "Entrega não confirmada",
+      "receipt_mismatch": "Não foi possível verificar a entrega",
       "stale_required_input": "Em espera · orçamento alterado",
       "stopping": "Parando",
       "withdrawn": "Retirado",

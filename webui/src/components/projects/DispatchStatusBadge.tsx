@@ -52,7 +52,8 @@ function statusLabel(
         ? t("projects.dispatch.marked_not_sent", { defaultValue: "Marked not sent" })
         : t("projects.dispatch.withdrawn");
     case "rejected": return t("projects.dispatch.rejected");
-    case "unconfirmed": return t("projects.dispatch.unconfirmed");
+    case "unconfirmed": return t(item.hold_reason === "receipt_mismatch"
+      ? "projects.dispatch.receipt_mismatch" : "projects.dispatch.unconfirmed");
   }
 }
 

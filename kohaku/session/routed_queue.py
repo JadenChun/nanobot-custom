@@ -156,6 +156,39 @@ class DestinationRoutedQueue:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def snapshot_records(self) -> list[RoutedInputRecord]:
+        """One coherent delivery snapshot, with no admission or wake side effects."""
+        with self.backend.locked_session_files():
+            return self._read()
+
+    def interrupt_verified(
+        self, verify: Callable[[list[RoutedInputRecord]], set[str]],
+    ) -> list[RoutedInputRecord]:
+        """One startup snapshot/save. The owner selects verified receipt bindings.
+
+        The callback is synchronous and receives immutable records. It must not
+        await or open a SQLite write transaction. Suspect evidence is preserved.
+        """
+        with self.backend.locked_session_files():
+            rows = self._read()
+            verified = verify(rows)
+            result: list[RoutedInputRecord] = []
+            for row in rows:
+                status, reason = row.status, row.hold_reason
+                if row.receipt_id in verified:
+                    if status == "authorized":
+                        status, reason = "unconfirmed", "delivery_interrupted"
+                    elif status == "queued" or (status == "unconfirmed" and reason == "gate_pending"):
+                        status, reason = "held", "gate_interrupted"
+                if (status, reason) != (row.status, row.hold_reason):
+                    row = row.model_copy(update={
+                        "status": status, "hold_reason": reason, "updated_at": datetime.now(UTC),
+                    })
+                result.append(row)
+            if result != rows:
+                self._save(result)
+            return result
+
     def reconcile_session(self, session_key: str) -> list[RoutedInputRecord]:
         with self.backend.locked_session_files():
             return [r for r in self._read() if r.session_key == session_key]
@@ -170,6 +203,7 @@ class DestinationRoutedQueue:
         old: RoutedInputRecord,
         status: RoutedInputStatus,
         reason: str | None = None,
+        expected_gate: RoutedInputRecord | None = None,
         **updates: object,
     ) -> RoutedInputRecord:
         with self.backend.locked_session_files():
@@ -182,6 +216,12 @@ class DestinationRoutedQueue:
             # A synchronous mailbox consumer or an owner withdrawal can win while
             # delivery or the gate is awaiting; terminal destination truth stands.
             if current.status in _terminal:
+                return current
+            if expected_gate is not None and (
+                current != expected_gate
+                or current.status != "unconfirmed"
+                or current.hold_reason != "gate_pending"
+            ):
                 return current
             rows[i] = current.model_copy(
                 update=dict(
@@ -309,11 +349,13 @@ class DestinationRoutedQueue:
         payload_digest: str,
         predecessor_turn_id: str,
         one_action_model_binding: OneActionModelBinding | None = None,
+        receipt_id: str | None = None,
     ) -> RoutedInputRecord:
         if not predecessor_turn_id:
             raise ValueError("Missing predecessor")
         return self._reserve(
             RoutedInputRecord(
+                receipt_id=receipt_id or uuid4().hex,
                 mode="next_turn",
                 action_id=action_id,
                 session_key=session_key,
@@ -337,9 +379,11 @@ class DestinationRoutedQueue:
         payload_digest: str,
         pre_release_gate: PreReleaseGate,
         one_action_model_binding: OneActionModelBinding | None = None,
+        receipt_id: str | None = None,
     ) -> RoutedInputRecord:
         row, new = self._reserve(
             RoutedInputRecord(
+                receipt_id=receipt_id or uuid4().hex,
                 mode="start",
                 action_id=action_id,
                 session_key=session_key,
@@ -365,9 +409,11 @@ class DestinationRoutedQueue:
         target_run_id: str,
         target_turn_id: str,
         followup_id: str | None = None,
+        receipt_id: str | None = None,
     ) -> RoutedInputRecord:
         row, new = self._reserve(
             RoutedInputRecord(
+                receipt_id=receipt_id or uuid4().hex,
                 mode="steer",
                 action_id=action_id,
                 session_key=session_key,
@@ -490,8 +536,6 @@ class DestinationRoutedQueue:
 
     async def _authorize(self, row: RoutedInputRecord, gate: PreReleaseGate) -> RoutedInputRecord:
         result = await self._gate_under_guard(row, gate)
-        if result.status == "authorized" and result.mode != "steer" and self.wake_turn:
-            self.wake_turn(result)
         return result
 
     async def _gate_under_guard(
@@ -506,32 +550,39 @@ class DestinationRoutedQueue:
         try:
             with guard:
                 if reason := self._blocked(row):
-                    return self._transition(row, refusal, reason)
+                    return self._transition(row, refusal, reason, expected_gate=row)
                 try:
                     decision = await gate(row)
                 except BaseException:
                     # The turn is woken only after the authorized transition below.
-                    self._transition(row, "held", "gate_interrupted")
+                    self._transition(row, "held", "gate_interrupted", expected_gate=row)
                     raise
                 if not decision.allowed or decision.status != "authorized":
                     return self._transition(
                         row,
                         "held" if decision.status == "authorized" else decision.status,
                         decision.reason,
+                        expected_gate=row,
                         review_flagged=decision.review_flagged,
                     )
                 with self.backend.locked_session_files():
                     if reason := self._blocked(row):
-                        return self._transition(row, refusal, reason)
+                        return self._transition(row, refusal, reason, expected_gate=row)
                     snapshot = self._snapshot(row)
                     if not snapshot:
-                        return self._transition(row, refusal, "origin_changed")
-                    return self._transition(
+                        return self._transition(row, refusal, "origin_changed", expected_gate=row)
+                    delivery_id = row.target_turn_id if row.mode == "steer" else uuid4().hex
+                    result = self._transition(
                         row,
                         "authorized",
+                        expected_gate=row,
                         authorized_event_count=len(snapshot.events),
                         review_flagged=decision.review_flagged,
-                        admitted_turn_id=row.target_turn_id if row.mode == "steer" else uuid4().hex,
+                        admitted_turn_id=delivery_id,
                     )
+                if (result.status == "authorized" and result.mode != "steer"
+                        and result.admitted_turn_id == delivery_id and self.wake_turn):
+                    self.wake_turn(result)
+                return result
         except ExecutionBusyError:
-            return self._transition(row, refusal, "busy")
+            return self._transition(row, refusal, "busy", expected_gate=row)

@@ -32,7 +32,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 8
 
 _T = TypeVar("_T")
 
@@ -665,6 +665,86 @@ def _migrate_v7(conn: sqlite3.Connection) -> None:
                     ON creation_previews(project_id,state,kind)""")
 
 
+def _migrate_v8(conn: sqlite3.Connection) -> None:
+    # SQL-only bootstrap. The gateway verifies legacy bindings before attaching mutations.
+    conn.execute("""
+        ALTER TABLE dispatch_attempts ADD COLUMN claim_state TEXT NOT NULL DEFAULT 'active'
+          CHECK (claim_state IN ('active','released'));
+    """)
+    conn.execute("""
+        ALTER TABLE dispatch_attempts ADD COLUMN receipt_id TEXT NULL
+          CHECK (receipt_id IS NULL OR length(trim(receipt_id)) > 0);
+    """)
+    conn.execute("""
+        ALTER TABLE dispatch_attempts ADD COLUMN authorization_possible INTEGER NOT NULL DEFAULT 0
+          CHECK (authorization_possible IN (0,1));
+    """)
+    conn.execute("""
+        ALTER TABLE dispatch_attempts ADD COLUMN receipt_check TEXT NOT NULL DEFAULT 'pending'
+          CHECK (receipt_check IN ('pending','verified','quarantined'));
+    """)
+    conn.execute("""
+        UPDATE dispatch_attempts SET
+          claim_state=CASE WHEN status IN ('withdrawn','rejected') THEN 'released' ELSE 'active' END,
+          authorization_possible=CASE
+            WHEN status='pending_claim' AND destination_receipt_json IS NULL THEN 0 ELSE 1 END;
+    """)
+    conn.execute("""
+        DROP INDEX idx_dispatch_attempts_step_claim;
+    """)
+    conn.execute("""
+        CREATE UNIQUE INDEX idx_dispatch_attempts_step_claim
+          ON dispatch_attempts(project_id,step_id,step_revision) WHERE claim_state = 'active';
+    """)
+    conn.execute("""
+        DROP INDEX idx_dispatch_attempts_assignment_status;
+    """)
+    conn.execute("""
+        CREATE INDEX idx_dispatch_attempts_assignment_claim
+          ON dispatch_attempts(project_id,assignment_id,claim_state,created_at);
+    """)
+    conn.execute("""
+        CREATE INDEX idx_dispatch_attempts_receipt_check ON dispatch_attempts(receipt_check);
+    """)
+    conn.execute("""
+        DROP TRIGGER IF EXISTS dispatch_review_on_decision;
+    """)
+    conn.execute("""
+        CREATE TRIGGER dispatch_review_on_decision AFTER INSERT ON work_entries
+        WHEN NEW.kind='decision'
+        BEGIN
+          UPDATE dispatch_attempts SET review_flagged=1,updated_at=NEW.created_at
+          WHERE project_id=NEW.project_id AND authorization_possible=1 AND NOT review_flagged
+            AND EXISTS(SELECT 1 FROM json_each(required_inputs_json)
+                       WHERE key=NEW.subject AND value<NEW.revision);
+        END;
+    """)
+    conn.execute("""
+        DROP TRIGGER IF EXISTS launch_hold_new_delivery;
+    """)
+    conn.execute("""
+        CREATE TRIGGER launch_hold_new_delivery AFTER INSERT ON dispatch_attempts
+        WHEN NEW.status='pending_claim' AND NEW.claim_state='active' AND EXISTS (
+          SELECT 1 FROM launch_reservations WHERE predecessor_id=NEW.assignment_id
+            AND state NOT IN ('linked','abandoned')
+        )
+        BEGIN
+          UPDATE dispatch_attempts SET status='held',hold_reason='replacement_pending'
+          WHERE action_id=NEW.action_id;
+        END;
+    """)
+    conn.execute("""
+        CREATE TRIGGER dispatch_source_status_insert BEFORE INSERT ON dispatch_attempts
+        WHEN NEW.status NOT IN ('pending_claim','claimed','held','withdrawn','rejected')
+        BEGIN SELECT RAISE(ABORT,'dispatch source status must be a claim phase'); END;
+    """)
+    conn.execute("""
+        CREATE TRIGGER dispatch_source_status_update BEFORE UPDATE OF status ON dispatch_attempts
+        WHEN NEW.status NOT IN ('pending_claim','claimed','held','withdrawn','rejected')
+        BEGIN SELECT RAISE(ABORT,'dispatch source status must be a claim phase'); END;
+    """)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -673,6 +753,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     5: _migrate_v5,
     6: _migrate_v6,
     7: _migrate_v7,
+    8: _migrate_v8,
 }
 
 

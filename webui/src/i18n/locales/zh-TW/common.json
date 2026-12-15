@@ -2171,6 +2171,7 @@
       "applied": "指引已套用",
       "consumed": "已處理",
       "unconfirmed": "傳送未確認",
+      "receipt_mismatch": "無法驗證傳送情況",
       "stale_required_input": "已暫停 · 預算已變更",
       "stopping": "正在停止",
       "withdrawn": "已撤回",

@@ -15,6 +15,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
 from kohaku.config.schema import Config
+from kohaku.projects.dispatcher import DISPATCH_SELECT, release_verified_claim, verified_record
 from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
 from kohaku.projects.models import SourceOrigin, utc_now
 from kohaku.projects.receipts import OperationPayloadConflictError, canonical_payload_digest
@@ -331,7 +332,8 @@ class SessionLifecycle:
                 c.execute(
                     """UPDATE dispatch_attempts SET status='held',
                        hold_reason='replacement_pending',updated_at=? WHERE assignment_id=?
-                       AND status IN ('pending_claim','claimed','queued')""",
+                       AND claim_state='active' AND authorization_possible=0
+                       AND status IN ('pending_claim','claimed')""",
                     (now, old.assignment_id),
                 )
             return LaunchReceipt(chat.identity, "reserved", None, None)
@@ -364,20 +366,40 @@ class SessionLifecycle:
             raise LaunchHeldError("writer or admission unresolved")
         return source[1]
 
-    def _check_queue(
-        self, c: sqlite3.Connection, origin: SourceOrigin, old: Predecessor | None,
-    ) -> None:
-        for record in self.queue.reconcile_session(origin.session_key):
-            if record.status in ("authorized", "unconfirmed"):
+    def _check_queue(self, origin: SourceOrigin, old: Predecessor | None) -> set[str]:
+        # Caller already holds session-files. Read/withdraw BEFORE opening a SQL write.
+        records = self.queue.snapshot_records()
+        attempts = self.store.run_read_sync(lambda c: c.execute(
+            DISPATCH_SELECT + " WHERE d.source_session_key=? AND d.claim_state='active'",
+            (origin.session_key,),
+        ).fetchall())
+        consumed: set[str] = set()
+        by_action = {row["action_id"]: row for row in attempts}
+        for row in attempts:
+            record, mismatch = verified_record(row, records)
+            if mismatch or row["receipt_check"] != "verified":
+                raise LaunchHeldError("dispatch binding unresolved")
+            if record is None and (row["status"] != "held" or row["authorization_possible"]):
+                raise LaunchHeldError("dispatch admission unresolved")
+            if record and record.status == "consumed":
+                consumed.add(str(row["action_id"]))
+            elif record and record.status in ("withdrawn", "rejected"):
+                terminal_attempt, terminal_record = row, record
+                self.store.run_write_sync(lambda c: release_verified_claim(c, terminal_attempt, terminal_record))
+        for record in records:
+            if record.session_key != origin.session_key or record.status in ("consumed", "withdrawn", "rejected"):
+                continue
+            row = by_action.get(record.action_id)
+            if (row is None or not old or row["assignment_id"] != old.assignment_id
+                    or row["status"] != "held" or row["hold_reason"] != "replacement_pending"
+                    or record.status not in ("queued", "held")):
                 raise LaunchHeldError("destination admission unresolved")
-            if record.status == "queued":
-                if not old or not c.execute(
-                    """SELECT 1 FROM dispatch_attempts WHERE assignment_id=? AND action_id=?
-                       AND status='held' AND payload_digest=?""",
-                    (old.assignment_id, record.action_id, record.payload_digest),
-                ).fetchone():
-                    raise LaunchHeldError("unrelated queued input")
-                self.queue.withdraw_action(origin.session_key, record.action_id)
+            # Full binding was verified above. Source permission is fenced before ledger withdrawal.
+            withdrawn = self.queue.withdraw_action(origin.session_key, record.action_id)
+            attempt = row
+            self.store.run_write_sync(lambda c: release_verified_claim(c, attempt, withdrawn))
+
+        return consumed
 
     def _advance(
         self, owner: LaunchOwner, req: LaunchRequest, chat: SandboxChat,
@@ -408,6 +430,10 @@ class SessionLifecycle:
                     or read_preferences(backend, chat.key) is not None):
                 raise LaunchHeldError("allocated session no longer fresh")
 
+        consumed: set[str] = self._check_queue(old.origin, old) if old else set()
+        if receipt.origin:
+            self._check_queue(receipt.origin, None)
+
         def commit(c: sqlite3.Connection) -> LaunchReceipt:
             row = c.execute(
                 "SELECT * FROM launch_reservations WHERE identity=?", (chat.identity,),
@@ -420,18 +446,20 @@ class SessionLifecycle:
                     return current
                 raise LaunchHeldError("launch in progress")
             _check_work(c, req, self.allocator.sessions.workspace)
-            if old and c.execute(
-                """SELECT 1 FROM dispatch_attempts WHERE assignment_id=?
-                   AND status IN ('pending_claim','claimed','queued','authorized','unconfirmed')""",
-                (old.assignment_id,),
-            ).fetchone():
-                raise LaunchHeldError("dispatch admission unresolved")
+            # launch_hold_new_delivery fences new source attempts while files remain locked.
+            if old:
+                for attempt in c.execute(
+                    "SELECT * FROM dispatch_attempts WHERE assignment_id=? AND claim_state='active'",
+                    (old.assignment_id,),
+                ):
+                    if attempt["receipt_check"] != "verified" or (
+                        attempt["action_id"] not in consumed and (
+                            attempt["status"] != "held" or attempt["authorization_possible"]
+                        )
+                    ):
+                        raise LaunchHeldError("dispatch admission unresolved")
             if self._chat(owner, req, receipt.origin) != chat:
                 raise LaunchHeldError("authorization changed")
-            if old:
-                self._check_queue(c, old.origin, old)
-            if receipt.origin:
-                self._check_queue(c, receipt.origin, None)
             now = utc_now().isoformat()
             if not new:
                 c.execute(
