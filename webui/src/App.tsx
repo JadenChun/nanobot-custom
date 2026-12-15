@@ -2403,18 +2403,21 @@ function Shell({
     const controlChatId = target.control_session_key.startsWith("websocket:")
       ? target.control_session_key.slice("websocket:".length)
       : target.control_session_key;
-    if (!controlChatId) return;
-    await client.sendLiveApprovalDecision(controlChatId, {
-      approval_id: target.approval_id,
-      decision,
-      session_key: target.session_key,
-      ...(target.session_incarnation ? { session_incarnation: target.session_incarnation } : {}),
-      ...(target.run_id ? { run_id: target.run_id } : {}),
-      ...(target.turn_id ? { turn_id: target.turn_id } : {}),
-      ...(target.effect_id ? { effect_id: target.effect_id } : {}),
-      ...(target.generation != null ? { generation: target.generation } : {}),
-    });
-    void projectsOverview.refresh({ force: true });
+    try {
+      if (!controlChatId) throw new Error("Approval has no control chat");
+      await client.sendLiveApprovalDecision(controlChatId, {
+        approval_id: target.approval_id,
+        decision,
+        session_key: target.session_key,
+        ...(target.session_incarnation ? { session_incarnation: target.session_incarnation } : {}),
+        ...(target.run_id ? { run_id: target.run_id } : {}),
+        ...(target.turn_id ? { turn_id: target.turn_id } : {}),
+        ...(target.effect_id ? { effect_id: target.effect_id } : {}),
+        ...(target.generation != null ? { generation: target.generation } : {}),
+      });
+    } finally {
+      void projectsOverview.refresh({ force: true });
+    }
   }, [client, projectsOverview]);
 
   const linkedChatContext = useMemo<{

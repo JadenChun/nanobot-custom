@@ -983,41 +983,15 @@ function ProjectRow({
               );
             }
             if (item.kind === "approval" && item.approval_target?.approval_id && onApproveRuntimeApproval) {
-              const target = item.approval_target;
               return (
-                <div
-                  key={item.id}
-                  data-testid={`attention-item-${item.id}`}
-                  className="space-y-2"
-                >
-                  <ApprovalRequestCard
-                    summary={target.summary}
-                    command={target.command}
-                    approvalId={target.approval_id}
-                    contextLabel={`${item.project_name} · ${item.title || target.session_key}`}
-                    busy={isStale}
-                    saveExclusionCommand={target.save_exclusion_command ?? undefined}
-                    onApprove={() => void onApproveRuntimeApproval(target, "approve")}
-                    onApproveAndSave={
-                      target.save_exclusion_command
-                        ? () => void onApproveRuntimeApproval(target, "approve_and_save")
-                        : undefined
-                    }
-                    onCancel={() => void onApproveRuntimeApproval(target, "deny")}
-                  />
-                  {item.session_key ? (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        data-focus-id={`attention:${item.id}`}
-                        onClick={() => onOpenChat(item.session_key!, `attention:${item.id}`)}
-                        className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50"
-                      >
-                        Open chat
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
+                <RuntimeApprovalAttentionCard
+                  key={`${item.id}:${item.approval_target.approval_id}`}
+                  item={item}
+                  target={item.approval_target}
+                  isStale={isStale}
+                  onApprove={onApproveRuntimeApproval}
+                  onOpenChat={onOpenChat}
+                />
               );
             }
             return (
@@ -1799,6 +1773,93 @@ function DecisionRow({
             </button>
           </div>
         </form>
+      ) : null}
+    </div>
+  );
+}
+
+function RuntimeApprovalAttentionCard({
+  item,
+  target,
+  isStale,
+  onApprove,
+  onOpenChat,
+}: {
+  item: AttentionItemPayload;
+  target: ApprovalTargetPayload;
+  isStale: boolean;
+  onApprove: NonNullable<ProjectsViewProps["onApproveRuntimeApproval"]>;
+  onOpenChat: ProjectsViewProps["onOpenChat"];
+}) {
+  const { t } = useTranslation();
+  const [errorKey, setErrorKey] = useState<
+    "sendFailed" | "missingControlChat" | "noLongerPending" | null
+  >(null);
+  const [resetSignal, setResetSignal] = useState(0);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const submit = async (decision: ApprovalDecisionPayload["decision"]) => {
+    setErrorKey(null);
+    try {
+      await onApprove(target, decision);
+    } catch (error) {
+      // A forced overview refresh may have removed this item during the send.
+      if (!mountedRef.current) return;
+      const controlChatId = target.control_session_key.replace(/^websocket:/, "");
+      const failure = error !== null && typeof error === "object" ? error : null;
+      const status = failure && "status" in failure ? failure.status : undefined;
+      const message = failure && "message" in failure ? failure.message : undefined;
+      const outcome = failure && "outcome" in failure ? failure.outcome : undefined;
+      const stale = status === 409 || [message, outcome].some(
+        (value) => typeof value === "string"
+          && /approval_stale|invalid_approval_decision/.test(value),
+      );
+      setErrorKey(!controlChatId ? "missingControlChat" : stale ? "noLongerPending" : "sendFailed");
+      setResetSignal((current) => current + 1);
+    }
+  };
+
+  return (
+    <div
+      data-testid={`attention-item-${item.id}`}
+      className="min-w-0 space-y-2 [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:whitespace-normal"
+    >
+      <ApprovalRequestCard
+        summary={target.summary}
+        command={target.command}
+        approvalId={target.approval_id}
+        contextLabel={`${item.project_name} · ${item.title || target.session_key}`}
+        busy={isStale}
+        resetSignal={resetSignal}
+        saveExclusionCommand={target.save_exclusion_command ?? undefined}
+        onApprove={() => void submit("approve")}
+        onApproveAndSave={target.save_exclusion_command ? () => void submit("approve_and_save") : undefined}
+        onCancel={() => void submit("deny")}
+      />
+      {errorKey ? (
+        <p
+          role="alert"
+          data-testid={`attention-approval-error-${item.id}`}
+          className="text-xs text-destructive [overflow-wrap:anywhere]"
+        >
+          {t(`projects.approval.${errorKey}`)}
+        </p>
+      ) : null}
+      {item.session_key ? (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-focus-id={`attention:${item.id}`}
+            onClick={() => onOpenChat(item.session_key!, `attention:${item.id}`)}
+            className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50"
+          >
+            {t("projects.actions.openChat")}
+          </button>
+        </div>
       ) : null}
     </div>
   );

@@ -20,6 +20,7 @@ const appConnectSpy = vi.fn();
 const appCreateChatSpy = vi.fn();
 const appDeleteChatSpy = vi.fn();
 const appSendMessageSpy = vi.fn();
+const appSendLiveApprovalDecisionSpy = vi.fn();
 const appSetSidebarStateSpy = vi.fn();
 const appRequestMutationSpy = vi.fn();
 let appMockSessions: ChatSummary[] = [];
@@ -120,6 +121,7 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
     hasUnknownMessageSend = () => false;
     getGoalState = () => undefined;
     sendMessage = appSendMessageSpy;
+    sendLiveApprovalDecision = appSendLiveApprovalDecisionSpy;
     newChat = vi.fn();
     newTemporaryChat = vi.fn();
     attach = vi.fn();
@@ -694,6 +696,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     appCreateChatSpy.mockReset();
     appDeleteChatSpy.mockReset();
     appSendMessageSpy.mockReset();
+    appSendLiveApprovalDecisionSpy.mockReset();
     appSetSidebarStateSpy.mockReset().mockImplementation(async (state: SidebarStatePayload) => state);
     appRequestMutationSpy.mockReset();
     window.history.replaceState(null, "", "/");
@@ -827,6 +830,72 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     }];
     return proposal;
   }
+
+  it.each([
+    { label: "missing control chat", controlSessionKey: "", failure: null, missing: true },
+    { label: "empty websocket chat", controlSessionKey: "websocket:", failure: null, missing: true },
+    { label: "send failure", controlSessionKey: "websocket:acme-research", failure: new Error("Connection closed"), missing: false },
+    { label: "success", controlSessionKey: "websocket:acme-research", failure: null, missing: false },
+  ])("refreshes Projects and surfaces approval errors through App after $label", async ({ controlSessionKey, failure, missing }) => {
+    appProposalOverview = sampleOverview();
+    const project = appProposalOverview.projects[0]!;
+    project.attention_items = [{
+      ...project.attention_items[0]!,
+      id: "att_runtime",
+      kind: "approval",
+      approval_target: {
+        approval_id: "apr_app",
+        control_session_key: controlSessionKey,
+        session_key: "websocket:acme-research",
+        session_incarnation: "inc-r1",
+        run_id: "run_r1",
+        turn_id: "turn_r1",
+        effect_id: "eff_1",
+        generation: 1,
+        kind: "native",
+        tool_name: "exec",
+        summary: "Run fee lookup script",
+        command: "python lookup_fees.py",
+        save_exclusion_command: null,
+        child_id: null,
+      },
+    }];
+    appSendLiveApprovalDecisionSpy.mockImplementation(async () => {
+      if (failure) throw failure;
+      project.attention_items = [];
+      return null;
+    });
+    render(<App />);
+    const sidebar = await screen.findByRole("navigation", { name: "Sidebar navigation" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Projects" }));
+    const card = await screen.findByTestId("attention-item-att_runtime");
+    const approve = within(card).getByRole("button", { name: "Approve and continue" });
+    await waitFor(() => expect(approve).toBeEnabled());
+    const overviewReadCount = () => vi.mocked(fetch).mock.calls.filter(
+      ([input]) => String(input).startsWith("/api/projects/overview"),
+    ).length;
+    const readsBefore = overviewReadCount();
+    fireEvent.click(approve);
+
+    if (missing || failure) {
+      expect(await within(card).findByRole("alert")).toHaveTextContent(missing
+        ? "This approval can't be answered from Projects. Open the chat to answer it."
+        : "Couldn't send your decision. Try again, or open the chat to answer it.");
+      await waitFor(() => expect(approve).toBeEnabled());
+    } else {
+      await waitFor(() => expect(screen.queryByTestId("attention-item-att_runtime")).not.toBeInTheDocument());
+      expect(screen.queryByTestId("attention-approval-error-att_runtime")).not.toBeInTheDocument();
+    }
+    await waitFor(() => expect(overviewReadCount()).toBeGreaterThan(readsBefore));
+    expect(appSendLiveApprovalDecisionSpy).toHaveBeenCalledTimes(missing ? 0 : 1);
+    if (!missing) {
+      expect(appSendLiveApprovalDecisionSpy).toHaveBeenCalledWith("acme-research", {
+        approval_id: "apr_app", decision: "approve", session_key: "websocket:acme-research",
+        session_incarnation: "inc-r1", run_id: "run_r1", turn_id: "turn_r1",
+        effect_id: "eff_1", generation: 1,
+      });
+    }
+  });
 
   it("renders a confirmable card from the saved Home tool result and refreshes after a single owner dispatch", async () => {
     const proposal = seedHomeProposal();
@@ -1303,6 +1372,129 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       expect.objectContaining({ approval_id: "apr_research_1" }),
       "approve",
     );
+  });
+
+  function approvalView(
+    onApproveRuntimeApproval: NonNullable<React.ComponentProps<typeof ProjectsView>["onApproveRuntimeApproval"]>,
+    overview = sampleInc2Overview(),
+  ) {
+    return (
+      <ProjectsView
+        overview={overview}
+        loading={false}
+        isStale={false}
+        onRefresh={vi.fn()}
+        onOpenChat={vi.fn()}
+        onApproveRuntimeApproval={onApproveRuntimeApproval}
+      />
+    );
+  }
+
+  it.each([
+    ["Allow once", "approve"],
+    ["Allow & save lookup_fees", "approve_and_save"],
+    ["Deny", "deny"],
+  ])("unlocks all approval buttons after %s fails without replaying the decision", async (label, decision) => {
+    const onApprove = vi.fn().mockRejectedValue(new Error("Connection closed"));
+    const overview = sampleInc2Overview();
+    overview.projects[0]!.attention_items[1]!.approval_target!.save_exclusion_command = "lookup_fees";
+    render(approvalView(onApprove, overview));
+    const card = screen.getByTestId("attention-item-att_approval");
+
+    fireEvent.click(within(card).getByRole("button", { name: label }));
+    const alert = await within(card).findByRole("alert");
+    expect(alert).toHaveAttribute("data-testid", "attention-approval-error-att_approval");
+    expect(alert).toHaveTextContent("Couldn't send your decision. Try again, or open the chat to answer it.");
+    await waitFor(() => {
+      for (const button of within(card).getAllByRole("button")) expect(button).toBeEnabled();
+    });
+    expect(onApprove).toHaveBeenCalledTimes(1);
+    expect(onApprove).toHaveBeenCalledWith(
+      expect.objectContaining({ approval_id: "apr_research_1" }), decision,
+    );
+  });
+
+  it("clears an approval error when retry starts and keeps it cleared after a successful retry", async () => {
+    let finishRetry!: () => void;
+    const onApprove = vi.fn()
+      .mockRejectedValueOnce(new Error("Connection closed"))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishRetry = resolve; }));
+    render(approvalView(onApprove));
+    const card = screen.getByTestId("attention-item-att_approval");
+    const approve = within(card).getByRole("button", { name: "Approve and continue" });
+    fireEvent.click(approve);
+    await within(card).findByRole("alert");
+    await waitFor(() => expect(approve).toBeEnabled());
+
+    fireEvent.click(approve);
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(approve).toBeDisabled();
+    await act(async () => finishRetry());
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(onApprove).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { status: 409, message: "Conflict", outcome: "not_applied" },
+    new Error("approval_stale"),
+    new Error("invalid_approval_decision"),
+    { outcome: "approval_stale" },
+  ])("explains a stale approval rejection without exposing reason codes (%j)", async (error) => {
+    const onApprove = vi.fn().mockRejectedValue(error);
+    render(approvalView(onApprove));
+    const card = screen.getByTestId("attention-item-att_approval");
+    const approve = within(card).getByRole("button", { name: "Approve and continue" });
+    fireEvent.click(approve);
+    expect(await within(card).findByRole("alert")).toHaveTextContent(
+      "This approval is no longer waiting. The list has been refreshed.",
+    );
+    await waitFor(() => expect(approve).toBeEnabled());
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no alert for a successful approval", async () => {
+    const onApprove = vi.fn().mockResolvedValue(undefined);
+    render(approvalView(onApprove));
+    const card = screen.getByTestId("attention-item-att_approval");
+    await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Approve and continue" })));
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps approval errors and reset counters local to each item", async () => {
+    const overview = sampleInc2Overview();
+    const first = overview.projects[0]!.attention_items[1]!;
+    overview.projects[0]!.attention_items.push({
+      ...first,
+      id: "att_other_approval",
+      approval_target: { ...first.approval_target!, approval_id: "apr_other" },
+    });
+    const onApprove = vi.fn().mockRejectedValue(new Error("Connection closed"));
+    render(approvalView(onApprove, overview));
+    const firstCard = screen.getByTestId("attention-item-att_approval");
+    const otherCard = screen.getByTestId("attention-item-att_other_approval");
+    fireEvent.click(within(firstCard).getByRole("button", { name: "Approve and continue" }));
+    await within(firstCard).findByRole("alert");
+    expect(within(otherCard).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(otherCard).getByRole("button", { name: "Approve and continue" })).toBeEnabled();
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late rejection after refresh replaces the approval with a new ID", async () => {
+    let rejectSend!: (error: Error) => void;
+    const onApprove = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectSend = reject; }));
+    const { rerender } = render(approvalView(onApprove));
+    fireEvent.click(within(screen.getByTestId("attention-item-att_approval")).getByRole("button", {
+      name: "Approve and continue",
+    }));
+    const refreshed = sampleInc2Overview();
+    refreshed.projects[0]!.attention_items[1]!.approval_target!.approval_id = "apr_replacement";
+    rerender(approvalView(onApprove, refreshed));
+    await act(async () => rejectSend(new Error("Connection closed")));
+    const card = screen.getByTestId("attention-item-att_approval");
+    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Approve and continue" })).toBeEnabled();
+    expect(onApprove).toHaveBeenCalledTimes(1);
   });
 
   it("supports projects.decision.correct and flags only dependent results/sessions for review", async () => {

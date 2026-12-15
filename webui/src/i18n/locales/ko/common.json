@@ -2033,7 +2033,10 @@
       "retry": "다시 시도"
     },
     "approval": {
-      "separateLabel": "런타임 승인 · {{project}}"
+      "separateLabel": "런타임 승인 · {{project}}",
+      "sendFailed": "Couldn't send your decision. Try again, or open the chat to answer it.",
+      "missingControlChat": "This approval can't be answered from Projects. Open the chat to answer it.",
+      "noLongerPending": "This approval is no longer waiting. The list has been refreshed."
     },
     "create": {
       "toggle": "새 프로젝트",
