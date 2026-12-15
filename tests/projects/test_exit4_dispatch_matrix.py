@@ -121,23 +121,36 @@ async def test_restart(tmp_path: Path, mode: str, point: str) -> None:
     queue = runtime.queue
     service = runtime.dispatcher
     await service.reconcile_all_pending()
-    (item,) = await service.list_active_dispatches("p")
+    ((action, status),) = await store.run_read(
+        lambda c: c.execute("SELECT action_id,status FROM dispatch_attempts").fetchall()
+    )
     assert (
-        item["status"]
+        status
         == {
             "reservation": "held",
-            "claim": "unconfirmed",
-            "queue": "held" if mode == "next_turn" else "unconfirmed",
+            # No destination receipt: never admitted, so the step claim is released.
+            "claim": "rejected",
+            # A gate that never returned never woke the turn or the steer.
+            "queue": "held",
             "authorization": "unconfirmed",
             "consumption": "consumed",
         }[point]
     )
+    active = await service.list_active_dispatches("p")
+    assert [row["action_id"] for row in active] == ([] if status == "rejected" else [action])
     from kohaku.projects import SourceOrigin
 
     result = await service.confirm_dispatch(
         operation_id="op", **request(SourceOrigin.from_origin(snapshot.state), mode)
     )
-    assert result["replayed"] and result["action_id"] == item["action_id"]
+    assert result["replayed"] and result["action_id"] == action
+    item = result
+    if point == "claim" and mode == "next_turn":
+        fresh = await dispatcher(store, queue, mode).confirm_dispatch(
+            operation_id="fresh", **request(SourceOrigin.from_origin(snapshot.state), mode)
+        )
+        assert fresh["status"] == "queued" and fresh["action_id"] != action
+        assert queue.withdraw_action(KEY, fresh["action_id"]).status == "withdrawn"
     assert (
         await queue.release_next_eligible(
             KEY, settled_predecessor="turn_4", pre_release_gate=service.pre_release_gate
@@ -284,6 +297,8 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
     composition = RuntimeComposition.define(config, sessions_root=tmp_path / "sessions")
     handle = await composition.acquire()
     loop = handle.agent
+    # The gateway enables Projects observation with superagent.enabled.
+    loop.projects_observation_enabled = True
 
     def load(name: str) -> ProviderSnapshot:
         return ProviderSnapshot(

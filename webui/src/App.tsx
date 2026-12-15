@@ -61,7 +61,7 @@ import {
 import { displayTitle, sortSessions } from "@/lib/chat-groups";
 import { deriveTitle } from "@/lib/format";
 import { KohakuClient } from "@/lib/kohaku-client";
-import { ClientProvider, useClient } from "@/providers/ClientProvider";
+import { ClientProvider, useClient, useSuperAgentEnabled } from "@/providers/ClientProvider";
 import type {
   ApprovalDecisionPayload,
   BootstrapResponse,
@@ -95,6 +95,7 @@ import {
 import {
   createRuntimeHost,
   isNativeRuntime,
+  isSuperAgentEnabled,
   toRuntimeSurface,
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
@@ -117,6 +118,7 @@ type BootState =
       modelName: string | null;
       ingressLimits: BootstrapResponse["limits"] | null;
       runtimeSurface: RuntimeSurface;
+      superAgent: boolean;
     };
 
 const SIDEBAR_STORAGE_KEY = "nanobot-webui.sidebar";
@@ -861,6 +863,7 @@ export default function App() {
               modelName: boot.model_name ?? current.modelName,
               ingressLimits: boot.limits ?? current.ingressLimits,
               runtimeSurface,
+              superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
             }
           : current,
       );
@@ -912,6 +915,7 @@ export default function App() {
             modelName: boot.model_name ?? null,
             ingressLimits: boot.limits ?? null,
             runtimeSurface,
+            superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
           });
         } catch (e) {
           if (cancelled) return;
@@ -1051,6 +1055,7 @@ export default function App() {
       token={state.token}
       modelName={state.modelName}
       ingressLimits={state.ingressLimits}
+      superAgent={state.superAgent}
     >
       <Shell
         runtimeSurface={state.runtimeSurface}
@@ -1075,6 +1080,7 @@ function Shell({
 }) {
   const { t, i18n } = useTranslation();
   const { client, getToken } = useClient();
+  const superAgent = useSuperAgentEnabled();
   const { theme, toggle } = useTheme();
   const {
     sessions,
@@ -1099,7 +1105,9 @@ function Shell({
   );
   const [view, setView] = useState<ShellView>(initialRouteRef.current.view);
   const [landingMode, setLandingMode] = useState<"home" | "manual">(() => (
-    initialRouteRef.current!.view === "chat" && initialRouteRef.current!.activeKey === null
+    superAgent
+    && initialRouteRef.current!.view === "chat"
+    && initialRouteRef.current!.activeKey === null
       ? "home"
       : "manual"
   ));
@@ -1221,13 +1229,20 @@ function Shell({
   );
 
   useEffect(() => {
-    if (view === "projects") {
+    // Projects is SuperAgent-only: a stale #/projects link falls back to chat.
+    if (view === "projects" && !superAgent) {
+      navigate({ view: "chat", activeKey, settingsSection: "overview" }, { replace: true });
+    }
+  }, [activeKey, navigate, superAgent, view]);
+
+  useEffect(() => {
+    if (view === "projects" && superAgent) {
       setHasVisitedProjects(true);
       if (projectsRestoreFocusIdRef.current) {
         setProjectsRestoreFocusId(projectsRestoreFocusIdRef.current);
       }
     }
-  }, [view]);
+  }, [superAgent, view]);
 
   useEffect(() => {
     const applyRoute = () => {
@@ -1383,8 +1398,9 @@ function Shell({
   );
   const activePaneSession = activeSession;
   const activeChatId = activePaneSession?.chatId ?? null;
-  const homeSessionKey = sidebarState.home_session_key ?? null;
-  const isHome = view === "chat"
+  const homeSessionKey = superAgent ? sidebarState.home_session_key ?? null : null;
+  const isHome = superAgent
+    && view === "chat"
     && !temporaryChatRequested
     && (
       (activeKey === null && landingMode === "home")
@@ -1393,7 +1409,8 @@ function Shell({
   const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
   const projectsOverview = useProjectsOverview({
     expandedIds: view === "projects" ? expandedProjectIds : undefined,
-    enabled: view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive),
+    enabled: superAgent
+      && (view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive)),
   });
   const [focusDecisionJump, setFocusDecisionJump] = useState<{
     projectId: string;
@@ -2201,7 +2218,7 @@ function Shell({
         (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey;
       if (commandShiftO && event.key.toLowerCase() === "o") {
         event.preventDefault();
-        onGoHome();
+        onNewChat();
         return;
       }
       const plainCommandK =
@@ -2214,7 +2231,7 @@ function Shell({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onGoHome, onOpenSessionSearch]);
+  }, [onNewChat, onOpenSessionSearch]);
 
   const onSelectSearchResult = useCallback(
     (key: string) => {
@@ -2359,7 +2376,7 @@ function Shell({
       newOrigin: SourceOriginPayload;
     } | null;
   }>(() => {
-    if (isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
+    if (!superAgent || isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
       return { workQuestion: null, reconnect: null };
     }
     for (const project of projectsOverview.overview.projects) {
@@ -2392,7 +2409,7 @@ function Shell({
       }
     }
     return { workQuestion: null, reconnect: null };
-  }, [activeChatId, activeKey, isHome, projectsOverview.overview, temporaryChatActive]);
+  }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent, temporaryChatActive]);
 
   const onSettingsSectionChange = useCallback(
     (section: SettingsSectionKey) => {
@@ -2769,14 +2786,18 @@ function Shell({
     temporarySessions: temporarySessionList,
     activeKey: view === "chat" ? activeKey : null,
     loading,
-    newChatActive: view === "chat" && activeKey === null && landingMode === "manual",
-    homeActive: isHome,
-    projectsActive: view === "projects",
-    projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
+    newChatActive: view === "chat" && activeKey === null && !isHome,
     onNewChat,
-    onGoHome,
-    onNewManualChat,
-    onOpenProjects,
+    ...(superAgent
+      ? {
+          homeActive: isHome,
+          projectsActive: view === "projects",
+          projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
+          onGoHome,
+          onNewManualChat,
+          onOpenProjects,
+        }
+      : {}),
     onSelect: onSelectSidebarItem,
     onCloseTemporaryChat,
     onRequestDelete,
@@ -3059,7 +3080,7 @@ function Shell({
                 skills={skills}
               />
             </div>
-            {hasVisitedProjects ? (
+            {superAgent && hasVisitedProjects ? (
               <div
                 className={cn(
                   "absolute inset-0 flex flex-col",

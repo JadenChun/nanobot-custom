@@ -5,12 +5,18 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Literal, cast
 
 from loguru import logger
 
 from kohaku.projects.models import SourceOriginLike, WorkEntryPayload, utc_now
-from kohaku.projects.store import WorkStore, WorkStoreError
+from kohaku.projects.store import (
+    MemoryExclusionMarkersError,
+    WorkStore,
+    WorkStoreError,
+    read_memory_exclusion_markers,
+)
 
 MemoryExclusionReason = Literal["project_linked", "home_session", "manual_exclusion"]
 _VALID_EXCLUSION_REASONS = frozenset({"project_linked", "home_session", "manual_exclusion"})
@@ -31,7 +37,13 @@ def _new_exclusion_id() -> str:
 
 
 class ProjectMemoryGuard:
-    """Fail-closed eligibility guard backed by ``WorkStore`` assignments and exclusions."""
+    """Eligibility guard backed by ``WorkStore`` assignments and exclusions.
+
+    When the store is missing or unreadable, the guard falls back to the marker
+    file that every work-store write updates before it commits. Sessions named
+    there stay excluded; ordinary chats that were never linked keep global
+    memory. Only an untrustworthy marker file fails closed for every session.
+    """
 
     def __init__(
         self,
@@ -39,10 +51,31 @@ class ProjectMemoryGuard:
         *,
         store_identity: str | None = None,
         home_session_key_provider: Callable[[], str | None] | None = None,
+        markers_path: Path | None = None,
     ) -> None:
         self._work_store = work_store
         self._store_identity = store_identity
         self._home_session_key_provider = home_session_key_provider
+        self._markers_path = (
+            markers_path
+            if markers_path is not None
+            else (work_store.memory_markers_path if work_store is not None else None)
+        )
+
+    def _marker_eligible(self, session_key: str) -> bool:
+        """Decide eligibility without the database, using the marker file."""
+        if self._markers_path is None:
+            return False
+        try:
+            markers = read_memory_exclusion_markers(self._markers_path)
+        except MemoryExclusionMarkersError as exc:
+            logger.warning("Memory exclusion markers unusable; failing closed: {}", exc)
+            return False
+        if markers is None:
+            # No marker file: eligible only if no work store was ever created
+            # here. A store from before markers existed cannot be verified.
+            return not (self._markers_path.parent / "work.db").exists()
+        return session_key not in markers
 
     def _is_home_session(self, session_key: str) -> tuple[bool, bool]:
         """Return ``(is_home, check_failed)`` so provider errors fail closed."""
@@ -69,19 +102,18 @@ class ProjectMemoryGuard:
         """Return whether ``session_key`` may enter rollout extraction, Dream, or search.
 
         Excludes any session with an active or historical (``active = 0``) assignment
-        or a matching row in ``memory_exclusions`` (including Home). Fails closed
-        (``False``) when ``WorkStore`` is missing or raises.
+        or a matching row in ``memory_exclusions`` (including Home). When the store
+        is missing or raises, decides from the marker file instead.
         """
         if not isinstance(cast(object, session_key), str) or not session_key.strip():
             return False
         if isinstance(generation, bool) or (generation is not None and generation < 0):
             return False
-        if self._work_store is None:
-            return False
-
         is_home, home_check_failed = self._is_home_session(session_key)
         if home_check_failed or is_home:
             return False
+        if self._work_store is None:
+            return self._marker_eligible(session_key)
 
         def _check(conn: sqlite3.Connection) -> bool:
             if store_identity is not None:
@@ -141,12 +173,13 @@ class ProjectMemoryGuard:
 
         try:
             return self._work_store.run_read_sync(_check)
-        except (WorkStoreError, sqlite3.Error, OSError, ValueError) as exc:
-            logger.warning("WorkStore memory eligibility check failed closed for {}: {}", session_key, exc)
-            return False
         except Exception as exc:
-            logger.warning("Unexpected memory eligibility error for {}: {}", session_key, exc)
-            return False
+            logger.warning(
+                "WorkStore memory eligibility check failed for {}; using markers: {}",
+                session_key,
+                exc,
+            )
+            return self._marker_eligible(session_key)
 
     def is_prompt_context_eligible(
         self,

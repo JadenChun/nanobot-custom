@@ -1018,12 +1018,7 @@ class SourceSessionStore:
             _WRITE_PUBLICATION_OVERRIDE.reset(token)
 
     @staticmethod
-    def settle_execution_close(
-        backend: JsonlSessionStore,
-        owner: ExecutionOwner,
-        *,
-        close_interrupted: bool = False,
-    ) -> None:
+    def settle_execution_close(backend: JsonlSessionStore, owner: ExecutionOwner) -> None:
         """Settle one real drained owner; never accept arbitrary source records."""
         from kohaku.session import execution_owner
 
@@ -1040,7 +1035,7 @@ class SourceSessionStore:
             header["metadata"].pop("execution_lease", None)
             header["revision"] += 1
             settlement = execution_owner.ExecutionOwner.resolve_close_settlement(
-                owner, close_interrupted=close_interrupted, unresolved=unresolved,
+                owner, unresolved=unresolved,
             )
             if settlement is not None:
                 disposition, turn_id = settlement

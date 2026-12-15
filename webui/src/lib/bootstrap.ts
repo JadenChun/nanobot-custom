@@ -63,6 +63,16 @@ export function consumeUrlBootstrapSecret(): string {
   return secret;
 }
 
+function handshakeAdvertisesSuperAgent(handshake: unknown): boolean {
+  if (typeof handshake !== "object" || handshake === null) return false;
+  const capabilities = (handshake as { capabilities?: unknown }).capabilities;
+  return (
+    typeof capabilities === "object"
+    && capabilities !== null
+    && (capabilities as Record<string, unknown>).superagent === true
+  );
+}
+
 /**
  * Fetch a short-lived token + the WebSocket path from the gateway's
  * ``/webui/bootstrap`` endpoint.
@@ -74,7 +84,7 @@ export async function fetchBootstrap(
 ): Promise<BootstrapResponse> {
   const mobile = getMobileRuntime();
   if (mobile) {
-    await mobile.handshake();
+    const handshake: unknown = await mobile.handshake();
     return {
       ws_path: "/mobile/v1/ws",
       runtime_surface: "native",
@@ -83,6 +93,8 @@ export async function fetchBootstrap(
         can_open_logs: false,
         can_pick_folder: false,
         can_restart_engine: false,
+        // The paired gateway advertises its SuperAgent switch in the handshake.
+        superagent: handshakeAdvertisesSuperAgent(handshake),
       },
       model_name: null,
     };

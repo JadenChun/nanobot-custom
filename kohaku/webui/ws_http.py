@@ -3890,10 +3890,14 @@ class GatewayHTTPHandler:
                         **{**payload, "operation_id": operation_id}
                     )
                 else:
+                    acknowledge = payload.get("acknowledge_uncertain", False)
+                    if not isinstance(acknowledge, bool):
+                        raise ValueError("acknowledge_uncertain must be a boolean")
                     result = await dispatcher.withdraw_dispatch(
                         operation_id=operation_id,
                         project_id=self._req_str(payload, "project_id"),
                         action_id=self._req_str(payload, "action_id"),
+                        acknowledge_uncertain=acknowledge,
                     )
             elif action == "projects.project.create":
                 raw_refs = payload.get("workspace_refs")

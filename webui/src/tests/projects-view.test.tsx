@@ -75,6 +75,14 @@ vi.mock("@/lib/bootstrap", () => ({
     api_token: "api-tok",
     ws_path: "/",
     expires_in: 300,
+    // Home and Projects are behind the SuperAgent master switch.
+    runtime_capabilities: {
+      can_restart_engine: false,
+      can_pick_folder: false,
+      can_open_logs: false,
+      can_export_diagnostics: false,
+      superagent: true,
+    },
   }),
   deriveWsUrl: vi.fn(() => "ws://test"),
   consumeUrlBootstrapSecret: vi.fn(() => ""),
@@ -811,11 +819,17 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const lastSidebarSave = appSetSidebarStateSpy.mock.calls.at(-1)?.[0] as SidebarStatePayload | undefined;
     expect(lastSidebarSave?.home_session_key).toBe("websocket:home-1");
 
-    // Pressing Cmd/Ctrl+Shift+O returns to Home conversation (websocket:home-1).
+    // The Kohaku nav item returns to the Home conversation (websocket:home-1).
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
+
+    // Cmd/Ctrl+Shift+O stays "new chat" even with SuperAgent enabled.
     act(() => {
       fireEvent.keyDown(window, { key: "O", shiftKey: true, metaKey: true });
     });
-    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
+    await waitFor(() => expect(window.location.hash).toBe("#/new"));
+    expect(within(sidebar).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
+    expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
   });
 
   it("reopens archived Home via Kohaku button and never inherits a worker folder or Full access", async () => {

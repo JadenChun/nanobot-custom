@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -12,7 +13,7 @@ import uuid
 from collections.abc import Callable, Generator, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from pydantic import TypeAdapter
 
@@ -100,6 +101,76 @@ def work_db_path(runtime_data_root: Path | str, owner_store_id: str) -> Path:
     """
     validated_owner = validate_owner_store_id(owner_store_id)
     return Path(runtime_data_root).expanduser() / "projects" / validated_owner / "work.db"
+
+
+MEMORY_EXCLUSION_MARKERS_NAME = "memory-excluded-sessions.json"
+_MEMORY_MARKERS_VERSION = 1
+_MEMORY_MARKERS_SQL = (
+    "SELECT session_key FROM assignments UNION SELECT session_key FROM memory_exclusions"
+)
+
+
+class MemoryExclusionMarkersError(RuntimeError):
+    """The memory exclusion marker file exists but cannot be trusted."""
+
+
+def memory_exclusion_markers_path(db_path: Path | str) -> Path:
+    """Return the marker file kept beside ``work.db``."""
+    return Path(db_path).expanduser().parent / MEMORY_EXCLUSION_MARKERS_NAME
+
+
+def read_memory_exclusion_markers(path: Path | str) -> frozenset[str] | None:
+    """Return session keys ever linked to Projects, or ``None`` when no file exists.
+
+    The file lets memory isolation work without opening ``work.db``. It only
+    grows: every write transaction adds its linked keys before it commits.
+    """
+    try:
+        raw = Path(path).read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise MemoryExclusionMarkersError(f"marker file unreadable: {exc}") from exc
+    try:
+        value: object = json.loads(raw)
+    except ValueError as exc:
+        raise MemoryExclusionMarkersError("marker file is not valid JSON") from exc
+    if not isinstance(value, dict):
+        raise MemoryExclusionMarkersError("marker file has an invalid shape")
+    data = cast(dict[str, object], value)
+    keys = data.get("session_keys")
+    if data.get("version") != _MEMORY_MARKERS_VERSION or not isinstance(keys, list):
+        raise MemoryExclusionMarkersError("marker file has an invalid shape")
+    result: set[str] = set()
+    for key in cast(list[object], keys):
+        if not isinstance(key, str):
+            raise MemoryExclusionMarkersError("marker file has an invalid key")
+        result.add(key)
+    return frozenset(result)
+
+
+def _write_memory_exclusion_markers(path: Path, keys: frozenset[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(
+        {"version": _MEMORY_MARKERS_VERSION, "session_keys": sorted(keys)},
+        separators=(",", ":"),
+    ).encode()
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def _new_id(prefix: str) -> str:
@@ -674,8 +745,11 @@ class WorkStore:
     def __init__(self, db_path: Path | str, *, owner_store_id: str) -> None:
         self.db_path = Path(db_path).expanduser()
         self.owner_store_id = validate_owner_store_id(owner_store_id)
+        self.memory_markers_path = memory_exclusion_markers_path(self.db_path)
         self._init_lock = threading.RLock()
         self._initialized = False
+        self._markers_lock = threading.Lock()
+        self._marker_keys: frozenset[str] | None = None
 
     @classmethod
     def for_runtime(
@@ -710,6 +784,10 @@ class WorkStore:
         conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         try:
             yield conn
+            if write:
+                # Record linked sessions before the link can commit, so memory
+                # isolation never depends on this database staying readable.
+                self._sync_memory_markers_in_tx(conn)
         except BaseException:
             with contextlib.suppress(sqlite3.Error):
                 conn.execute("ROLLBACK")
@@ -717,7 +795,35 @@ class WorkStore:
         else:
             conn.execute("COMMIT")
 
+    def _sync_memory_markers_in_tx(self, conn: sqlite3.Connection) -> None:
+        try:
+            rows = conn.execute(_MEMORY_MARKERS_SQL).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return
+            raise
+        keys = frozenset(str(row[0]) for row in rows)
+        with self._markers_lock:
+            if self._marker_keys is not None and keys <= self._marker_keys:
+                return
+            try:
+                existing = read_memory_exclusion_markers(self.memory_markers_path)
+            except MemoryExclusionMarkersError:
+                # The database is authoritative while it is readable.
+                existing = None
+            merged = keys | (existing or frozenset())
+            if existing is None or not keys <= existing:
+                _write_memory_exclusion_markers(self.memory_markers_path, merged)
+            self._marker_keys = merged
+
     def _initialize_sync(self) -> int:
+        with self._init_lock:
+            version = self._migrate_sync()
+            # Only after COMMIT: a failed commit must leave initialization pending.
+            self._initialized = True
+            return version
+
+    def _migrate_sync(self) -> int:
         with self._init_lock:
             with contextlib.closing(self._connect(create_parent=True)) as conn:
                 with self._transaction(conn, write=True):
@@ -752,7 +858,6 @@ class WorkStore:
                             "VALUES (1, ?, ?, ?)",
                             (CURRENT_SCHEMA_VERSION, self.owner_store_id, now_iso),
                         )
-                        self._initialized = True
                         return CURRENT_SCHEMA_VERSION
 
                     meta_rows = conn.execute(
@@ -787,7 +892,6 @@ class WorkStore:
                             "WHERE singleton_id = 1",
                             (CURRENT_SCHEMA_VERSION, now_iso),
                         )
-                    self._initialized = True
                     return CURRENT_SCHEMA_VERSION
 
     def _ensure_initialized_sync(self) -> None:

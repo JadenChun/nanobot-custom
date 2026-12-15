@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from kohaku.agent.loop import AgentLoop
 from kohaku.agent.turn import DeliveryTarget, RunStatus, TurnRequest
 from kohaku.bus.events import InboundMessage
 from kohaku.bus.runtime_events import TurnCompleted
@@ -47,6 +48,12 @@ from tests.migration.test_local_runtime_activation import (
 from tests.session.test_source_store import candidate
 
 KEY = "websocket:settled-turn"
+
+
+@pytest.fixture(autouse=True)
+def _projects_observation_enabled(monkeypatch):
+    """The loop records settled root turns only when the gateway enables Projects."""
+    monkeypatch.setattr(AgentLoop, "projects_observation_enabled", True)
 
 
 @asynccontextmanager

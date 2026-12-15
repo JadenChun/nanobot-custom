@@ -8,8 +8,12 @@ import {
 import type {
   DispatchStatusPayload,
   SessionAssignmentRowPayload,
+  WithdrawDispatchRequest,
   WithdrawDispatchResponse,
 } from "@/lib/projects-types";
+
+// An unconfirmed attempt is closed only by the owner's explicit "not sent" choice.
+type WithdrawRequest = WithdrawDispatchRequest & { acknowledge_uncertain?: boolean };
 
 export function collectDispatches(
   sessions: SessionAssignmentRowPayload[],
@@ -43,7 +47,10 @@ function statusLabel(
       return item.hold_reason === "stale_required_input" || item.delivery_label === "Held · budget changed"
         ? t("projects.dispatch.stale_required_input")
         : item.hold_reason || t("projects.dispatch.held");
-    case "withdrawn": return t("projects.dispatch.withdrawn");
+    case "withdrawn":
+      return item.delivery_label === "Marked not sent"
+        ? t("projects.dispatch.marked_not_sent", { defaultValue: "Marked not sent" })
+        : t("projects.dispatch.withdrawn");
     case "rejected": return t("projects.dispatch.rejected");
     case "unconfirmed": return t("projects.dispatch.unconfirmed");
   }
@@ -69,9 +76,10 @@ function Delivery({ dispatch, transport, isStale, onRefresh }: BadgeProps) {
   const [failed, setFailed] = useState(false);
   const operation = useRef<string | null>(null);
   const item = result ? { ...dispatch, status: result.status, delivery_label: result.delivery_label } : dispatch;
-  const reconcile = item.status === "unconfirmed";
+  // Unconfirmed may have been received; held and queued provably never ran.
+  const markNotSent = item.status === "unconfirmed";
   const actionable = item.delivery_label !== "Stopping" && !result?.reconciliation_requested
-    && (reconcile || ["queued", "pending_claim", "claimed"].includes(item.status));
+    && (markNotSent || ["queued", "held", "pending_claim", "claimed"].includes(item.status));
 
   async function withdraw() {
     if (!transport || isStale || busy || !actionable) return;
@@ -79,11 +87,13 @@ function Delivery({ dispatch, transport, isStale, onRefresh }: BadgeProps) {
     setFailed(false);
     operation.current ??= createProjectOperationId();
     try {
-      const response = await withdrawProjectDispatch(transport, {
+      const request: WithdrawRequest = {
         operation_id: operation.current,
         action_id: dispatch.action_id,
         project_id: dispatch.project_id,
-      });
+        ...(markNotSent ? { acknowledge_uncertain: true } : {}),
+      };
+      const response = await withdrawProjectDispatch(transport, request);
       setResult(response);
       operation.current = null;
     } catch {
@@ -102,12 +112,20 @@ function Delivery({ dispatch, transport, isStale, onRefresh }: BadgeProps) {
         <p className="font-medium">{statusLabel(item, t)}</p>
         {item.overlap_warning && <p>{item.overlap_warning}</p>}
         {result?.withdrawn_before_claim && <p>{t("projects.dispatch.before")}</p>}
-        {result?.reconciliation_requested && <p>{t("projects.dispatch.requested")}</p>}
+        {transport && actionable && markNotSent && (
+          <p>{t("projects.dispatch.mark_not_sent_hint", {
+            defaultValue: "Delivery could not be confirmed. Marking it as not sent frees this session. It will not be resent.",
+          })}</p>
+        )}
+        {result?.reconciliation_requested && result.status !== "withdrawn"
+          && <p>{t("projects.dispatch.requested")}</p>}
         {failed && <p role="alert">{t("projects.dispatch.failed")}</p>}
       </div>
       {transport && actionable && (
         <button type="button" className={dispatchButton} disabled={isStale || busy} onClick={withdraw}>
-          {reconcile ? t("projects.dispatch.reconcile") : t("projects.dispatch.withdraw")}
+          {markNotSent
+            ? t("projects.dispatch.mark_not_sent", { defaultValue: "Mark as not sent" })
+            : t("projects.dispatch.withdraw")}
         </button>
       )}
     </div>

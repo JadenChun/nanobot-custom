@@ -1140,6 +1140,8 @@ export interface RuntimeCapabilities {
   can_pick_folder: boolean;
   can_open_logs: boolean;
   can_export_diagnostics: boolean;
+  /** SuperAgent master switch (config ``superagent.enabled``); missing means off. */
+  superagent?: boolean;
 }
 
 interface ProviderModelInfo {

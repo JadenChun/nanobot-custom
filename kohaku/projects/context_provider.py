@@ -562,10 +562,27 @@ def build_projects_runtime_context_provider(
     async def _build_home_block(
         request_ctx: RequestContext,
     ) -> RuntimeContextBlock | None:
+        config = _current_config()
+        dispatch = config.superagent.dispatch if config is not None else None
+        enabled_modes = [
+            mode
+            for mode, on in (
+                ("start", dispatch.start if dispatch else False),
+                ("steer", dispatch.steer if dispatch else False),
+                ("next_turn", dispatch.next_turn if dispatch else False),
+            )
+            if on
+        ]
+        policy = (
+            "Execution_Policy: propose_then_owner_confirms (routed send modes enabled: "
+            f"{', '.join(enabled_modes)}; nothing is sent until the owner confirms the card)."
+            if enabled_modes
+            else "Execution_Policy: suggest_only (routed sends are turned off; only "
+            "owner-confirmed actions may change work state)."
+        )
         lines: list[str] = [
             "Projects_Role: owner_home",
-            "Execution_Policy: suggest_only (Inc 3: routed sends are disabled; "
-            "only owner-confirmed Inc 2 actions may change work state).",
+            policy,
             "Permitted_Actions: lookup_project_work (read-only), propose_work_action (suggest-only), "
             "owner actions via confirmation [projects.question.resolve, projects.decision.correct, "
             "projects.outcome.update, projects.assignment.attach].",

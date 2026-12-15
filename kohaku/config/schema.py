@@ -1075,8 +1075,16 @@ class DispatchConfig(Base):
 
 
 class SuperAgentConfig(Base):
-    """SuperAgent settings configuration."""
+    """SuperAgent settings configuration.
 
+    ``enabled`` is the master switch and is on by default: SuperAgent is the
+    normal gateway mode. Setting it false is the rollback path; the gateway then
+    builds no Projects store, tools, context provider or dispatch runtime, and
+    the WebUI keeps its ordinary chat landing. Changing it requires a gateway
+    restart.
+    """
+
+    enabled: StrictBool = True
     dispatch: DispatchConfig = Field(default_factory=DispatchConfig)
     model_routing: SuperAgentModelRoutingConfig = Field(
         default_factory=SuperAgentModelRoutingConfig,

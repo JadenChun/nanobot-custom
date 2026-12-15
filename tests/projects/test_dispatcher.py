@@ -78,10 +78,14 @@ class Queue:
     def reconcile_session(self, session_key: str) -> object:
         return None
 
-    def withdraw_action(self, session_key: str, action_id: str) -> Record | None:
+    def withdraw_action(
+        self, session_key: str, action_id: str, *, acknowledge_uncertain: bool = False
+    ) -> Record | None:
         row = self.lookup_receipt(session_key, action_id)
-        if row and row.status == "queued":
+        if row and row.status in ("queued", "held"):
             return self.save(replace(row, status="withdrawn"))
+        if row and row.status == "unconfirmed" and acknowledge_uncertain:
+            return self.save(replace(row, status="withdrawn", hold_reason="marked_not_sent"))
         return row
 
     def reserve(self, mode: RoutedInputMode, args: dict[str, Any]) -> Record:
@@ -232,7 +236,9 @@ async def test_modes(dispatcher: ProjectsDispatcher, mode: str, label: str) -> N
 @pytest.mark.parametrize(
     "failure,status",
     [
-        ("claim", "unconfirmed"),
+        # No destination receipt exists, so it was never admitted: release the claim.
+        ("claim", "rejected"),
+        # A lost acknowledgement adopts the destination's queued receipt.
         ("queue", "queued"),
         ("authorization", "authorized"),
         ("consumption", "consumed"),
@@ -354,7 +360,9 @@ async def test_gate_rechecks(dispatcher: ProjectsDispatcher, change: str, tmp_pa
 async def test_timeout_during_gate(dispatcher: ProjectsDispatcher) -> None:
     dispatcher.gate_timeout = 0
     result = await dispatcher.confirm_dispatch(**request())
-    assert result["status"] == "unconfirmed"
+    # The destination never woke the turn, so this is a reviewable hold.
+    assert result["status"] == "held"
+    assert result["hold_reason"] == "Held · authorization timed out"
     assert (await dispatcher.confirm_dispatch(**request()))["replayed"]
 
 
@@ -396,7 +404,7 @@ async def crash_child(path: Path, point: str) -> None:
 @pytest.mark.parametrize(
     "point,local,destination",
     [
-        ("claim", "claimed", "unconfirmed"),
+        ("claim", "claimed", "rejected"),
         ("queue", "claimed", "queued"),
         ("authorization", "authorized", "authorized"),
         ("consumption", "authorized", "consumed"),
@@ -429,3 +437,138 @@ async def test_process_exit(
         await startup.confirm_dispatch(**request("next_turn" if point == "queue" else "start"))
     )["replayed"]
     assert queue.calls == 0
+
+
+async def test_timeout_after_authorization_commit_is_revoked(
+    dispatcher: ProjectsDispatcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The authorization thread commits after the gate gave up: hold, never release."""
+    await dispatcher.confirm_dispatch(**request("next_turn"))
+    original = dispatcher.store.run_write
+
+    async def slow_commit(fn: Any) -> Any:
+        result = await original(fn)
+        if getattr(fn, "__name__", "") == "authorize":
+            await asyncio.sleep(5)
+        return result
+
+    monkeypatch.setattr(dispatcher.store, "run_write", slow_commit)
+    dispatcher.gate_timeout = 0.05
+    row = await dispatcher.queue.release_next_eligible(
+        origin.session_key, pre_release_gate=dispatcher.pre_release_gate
+    )
+    assert row.status == "held" and row.hold_reason == "Held · authorization timed out"
+    (item,) = await dispatcher.list_active_dispatches("p")
+    assert item["status"] == "held"
+    # A second gate pass on the same attempt cannot authorize it again.
+    monkeypatch.setattr(dispatcher.store, "run_write", original)
+    stale = replace(row, status="queued", hold_reason=None)
+    decision = await dispatcher.pre_release_gate(stale)
+    assert not decision.allowed and decision.status == "held"
+    (item,) = await dispatcher.list_active_dispatches("p")
+    assert item["status"] == "held"
+
+
+@pytest.mark.parametrize("error", ["sqlite", "store"])
+async def test_projects_unavailable_gate_holds(
+    dispatcher: ProjectsDispatcher, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    import sqlite3
+
+    from kohaku.projects.store import WorkStoreError
+
+    await dispatcher.confirm_dispatch(**request("next_turn"))
+    queue = dispatcher.queue
+    assert isinstance(queue, Queue)
+    record = queue.read()
+
+    async def broken(fn: Any) -> Any:
+        raise sqlite3.OperationalError("locked") if error == "sqlite" else WorkStoreError("x")
+
+    monkeypatch.setattr(dispatcher.store, "run_read", broken)
+    decision = await dispatcher.pre_release_gate(record)
+    assert (decision.allowed, decision.status) == (False, "held")
+    assert decision.reason == "Held · Projects unavailable"
+    monkeypatch.undo()
+    (item,) = await dispatcher.list_active_dispatches("p")
+    assert item["status"] == "held"
+
+
+async def test_late_queued_receipt_never_moves_status_back(
+    dispatcher: ProjectsDispatcher,
+) -> None:
+    result = await dispatcher.confirm_dispatch(**request("next_turn"))
+    assert result["status"] == "queued"
+    queue = dispatcher.queue
+    assert isinstance(queue, Queue)
+    stale = queue.read()
+    released = await queue.release_next_eligible(
+        origin.session_key, pre_release_gate=dispatcher.pre_release_gate
+    )
+    assert released.status == "authorized"
+    await dispatcher.record_destination(released)
+    await dispatcher.record_destination(stale)
+    (item,) = await dispatcher.list_active_dispatches("p")
+    assert item["status"] == "authorized"
+    uncertain = replace(released, status="unconfirmed", hold_reason="delivery_interrupted")
+    await dispatcher.record_destination(uncertain)
+    await dispatcher.record_destination(stale)
+    (item,) = await dispatcher.list_active_dispatches("p")
+    assert item["status"] == "unconfirmed" and item["hold_reason"] == "delivery_interrupted"
+
+
+async def test_owner_marks_unconfirmed_not_sent(dispatcher: ProjectsDispatcher) -> None:
+    q = dispatcher.queue
+    assert isinstance(q, Queue)
+    q.fail = "authorization"
+    result = await dispatcher.confirm_dispatch(**request())
+    assert result["status"] == "unconfirmed"
+    q.fail = ""
+    q.save(replace(q.read(), status="unconfirmed", hold_reason="delivery_interrupted"))
+    action = result["action_id"]
+
+    async def withdraw(op: str, ack: bool) -> dict[str, Any]:
+        return await dispatcher.withdraw_dispatch(
+            operation_id=op, project_id="p", action_id=action, acknowledge_uncertain=ack
+        )
+
+    plain = await withdraw("plain", False)
+    assert plain["status"] == "unconfirmed" and plain["reconciliation_requested"]
+    marked = await withdraw("ack", True)
+    assert marked["status"] == "withdrawn" and marked["delivery_label"] == "Marked not sent"
+    assert q.read().status == "withdrawn" and q.read().hold_reason == "marked_not_sent"
+    assert (await withdraw("ack", True))["replayed"]
+    with pytest.raises(DispatchError, match="payload_conflict"):
+        await withdraw("ack", False)
+    assert await dispatcher.list_active_dispatches("p") == []
+    # The step claim is released: a fresh confirmation may claim the same step.
+    fresh = await dispatcher.confirm_dispatch(**request(op="fresh"))
+    assert fresh["action_id"] != action and q.calls == 2
+
+
+async def test_owner_withdraws_store_only_hold(dispatcher: ProjectsDispatcher) -> None:
+    """An abandoned reservation has no destination receipt and must not pin the step."""
+    original = dispatcher.store.run_write
+    calls = 0
+
+    async def crash_after_reservation(fn: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        result = await original(fn)
+        if calls == 1:
+            raise asyncio.CancelledError
+        return result
+
+    setattr(dispatcher.store, "run_write", crash_after_reservation)
+    with pytest.raises(asyncio.CancelledError):
+        await dispatcher.confirm_dispatch(**request())
+    setattr(dispatcher.store, "run_write", original)
+    await dispatcher.hold_abandoned_reservations()
+    (held,) = await dispatcher.list_active_dispatches("p")
+    assert held["status"] == "held"
+    # Withdraw after a claim with no destination receipt also closes it.
+    result = await dispatcher.withdraw_dispatch(
+        operation_id="w", project_id="p", action_id=held["action_id"]
+    )
+    assert result["status"] == "withdrawn"
+    assert await dispatcher.list_active_dispatches("p") == []

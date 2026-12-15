@@ -8,7 +8,36 @@ import {
   unitKeysForDisplay,
 } from "@/components/thread/ThreadMessages";
 import { preloadMarkdownText } from "@/components/MarkdownText";
-import type { UIMessage } from "@/lib/types";
+import { LiveRunStateContext } from "@/components/thread/live-plan-context";
+import type { RunState, UIMessage } from "@/lib/types";
+import type { ReactNode } from "react";
+
+/**
+ * Supplies the gateway's sanitized `working_direction` the way ThreadShell does.
+ * The working header never derives a direction from raw notes on the client.
+ */
+function serverDirection(initial: string | null = null) {
+  const current = { direction: initial };
+  const runState: Omit<RunState, "working_direction"> = {
+    state: "running",
+    turn_id: null,
+    run_id: "run-live",
+    source_incarnation: "inc-live",
+    started_at: null,
+    can_stop: true,
+    can_steer: true,
+  };
+  return {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <LiveRunStateContext.Provider value={{ ...runState, working_direction: current.direction }}>
+        {children}
+      </LiveRunStateContext.Provider>
+    ),
+    set(direction: string | null) {
+      current.direction = direction;
+    },
+  };
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -57,19 +86,23 @@ describe("ThreadMessages", () => {
       { id: "write", role: "assistant", content: "Writing", turnId, createdAt: startedAt + 34_000 },
     ];
     vi.setSystemTime(startedAt + 7_000);
+    const live = serverDirection();
     const { rerender } = render(
       <ThreadMessages messages={messages.slice(0, 2)} isStreaming activeTurnId={turnId} />,
+      { wrapper: live.wrapper },
     );
     // Before the first activity row the pending fold already says "Working", so
     // the request never looks idle while it is processing.
     expect(screen.getByRole("status", { name: /^Working(?: · |$)/ })).toBeInTheDocument();
 
     act(() => { vi.advanceTimersByTime(10_000); });
+    live.set("Planning");
     rerender(<ThreadMessages messages={messages.slice(0, 3)} isStreaming activeTurnId={turnId} />);
-    // The agent's progress note becomes the live direction beside the timer.
+    // The server's direction for the progress note shows beside the timer.
     expect(screen.getByRole("button", { name: /^Planning · \d+s$/ })).toHaveAttribute("aria-expanded", "true");
 
     act(() => { vi.advanceTimersByTime(10_000); });
+    live.set("Checking");
     rerender(<ThreadMessages messages={messages.slice(0, 5)} isStreaming activeTurnId={turnId} />);
     expect(screen.getAllByRole("button", { name: /^Checking · \d+s$/ })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: /^Planning/ })).toBeNull();
@@ -79,7 +112,8 @@ describe("ThreadMessages", () => {
 
     act(() => { vi.advanceTimersByTime(10_000); });
     rerender(<ThreadMessages messages={messages} isStreaming activeTurnId={turnId} />);
-    const tailStatus = screen.getByRole("status", { name: /^Working(?: · |$)/ });
+    // The server keeps its last direction until it publishes another one.
+    const tailStatus = screen.getByRole("status", { name: /^Checking(?: · |$)/ });
     expect(screen.queryByRole("button", { name: /^(?:Working|Checking)(?: · |$)/ })).toBeNull();
     expect(screen.getByText("Writing").compareDocumentPosition(tailStatus) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -91,6 +125,7 @@ describe("ThreadMessages", () => {
     expect(screen.getByRole("button", { name: "Worked for 42s" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Working(?: · |$)/ })).toBeNull();
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();
+    expect(screen.queryByRole("status", { name: /^Checking(?: · |$)/ })).toBeNull();
   });
 
   it("shows one historical duration for each completed run", () => {
@@ -1991,6 +2026,7 @@ describe("ThreadMessages", () => {
     };
 
     const mcpPresets = [{ name: "comfy", display_name: "ComfyUI" }];
+    const live = serverDirection();
     const { rerender } = render(
       <ThreadMessages
         messages={[prompt, inspectTrace, intermediate]}
@@ -1999,6 +2035,7 @@ describe("ThreadMessages", () => {
         runStartedAt={startedAt / 1000}
         mcpPresets={mcpPresets}
       />,
+      { wrapper: live.wrapper },
     );
 
     // Phase 2: after intermediate commentary and before the ComfyUI tool trace
@@ -2013,6 +2050,7 @@ describe("ThreadMessages", () => {
 
     // Phase 3: the tool starts, moving the note into the fold above its progress.
     act(() => { vi.advanceTimersByTime(143_000); });
+    live.set("Rendering style probes now");
     rerender(
       <ThreadMessages
         messages={[prompt, inspectTrace, intermediate, comfyTrace]}
@@ -2023,7 +2061,7 @@ describe("ThreadMessages", () => {
       />,
     );
 
-    // The note's last sentence is the direction; the running step stays in the rows below.
+    // The server's direction (the note's last sentence) heads the fold; the running step stays below.
     const liveComfyFold = screen.getByRole("button", { name: "Rendering style probes now · 3m 8s" });
     expect(liveComfyFold).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();

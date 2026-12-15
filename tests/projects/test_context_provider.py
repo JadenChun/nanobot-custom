@@ -172,6 +172,41 @@ async def test_home_context_is_turn_only_escaped_bounded_and_hides_archived(tmp_
     assert "Model_Hints:" in block.content
     assert "lookup_project_work" in block.content
     assert "propose_work_action" in block.content
+    # The policy line reflects live dispatch settings, not an increment label.
+    assert "routed sends are turned off" in block.content
+    assert "Inc 3" not in block.content
+
+
+async def test_home_policy_line_names_enabled_dispatch_modes(tmp_path: Path) -> None:
+    store_id = hashlib.sha256(str(tmp_path.resolve()).encode()).hexdigest()
+    store = WorkStore.for_runtime(tmp_path, owner_store_id=store_id)
+    await store.initialize()
+    await store.create_project(name="Acme Proposal", purpose="Deliver Q4")
+
+    config = _config(tmp_path)
+    config.superagent.dispatch.start = True
+    config.superagent.dispatch.next_turn = True
+
+    provider = build_projects_runtime_context_provider(
+        work_store=store,
+        projection=ProjectsReadProjection(store, config_provider=lambda: config),
+        home_session_key_provider=lambda: "websocket:home",
+        config_provider=lambda: config,
+    )
+    block = await provider(
+        RequestContext(
+            channel="websocket",
+            chat_id="home",
+            session_key="websocket:home",
+            original_user_text="Continue Acme Proposal",
+            source_state=_origin(store_id, "websocket:home"),  # type: ignore[arg-type]
+        )
+    )
+    assert block is not None
+    assert "propose_then_owner_confirms" in block.content
+    assert "routed send modes enabled: start, next_turn;" in block.content
+    assert "steer" not in block.content.split("routed send modes enabled:")[1].split(";")[0]
+    assert "suggest_only" not in block.content
 
 
 async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leakage(

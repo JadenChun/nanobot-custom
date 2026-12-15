@@ -591,14 +591,14 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const newTopicButton = within(sidebar).getByRole("button", { name: "Kohaku" });
+    const newTopicButton = within(sidebar).getByRole("button", { name: "New topic" });
 
     expect(newTopicButton).toHaveAttribute("aria-current", "page");
     expect(newTopicButton).not.toHaveClass("bg-sidebar-accent");
     expect(newTopicButton).toHaveClass("transition-[width,padding,color]");
     expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
       "data-active-id",
-      "kohaku-home",
+      "new-chat",
     );
   });
 
@@ -713,7 +713,7 @@ describe("App layout", () => {
     expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
     expect(createChatSpy).not.toHaveBeenCalled();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
     expect(discardTemporaryChatSpy).not.toHaveBeenCalled();
     const secondToggle = screen.getByRole("button", { name: "Temporary chat" });
     expect(secondToggle).toHaveAttribute("aria-pressed", "false");
@@ -810,7 +810,7 @@ describe("App layout", () => {
     expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat");
     expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
     const temporaryToggle = screen.getByRole("button", { name: "Temporary chat" });
     expect(temporaryToggle).toHaveClass("h-8", "w-8", "rounded-full");
     expect(within(temporaryToggle).queryByText("Temporary chat")).not.toBeInTheDocument();
@@ -3441,7 +3441,7 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
     await waitFor(() => expect(document.title).toBe("Kohaku"));
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
@@ -3481,7 +3481,7 @@ describe("App layout", () => {
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     expect(within(sidebar).getByText("Q2 roadmap")).toBeInTheDocument();
     expect(within(sidebar).getByText("Travel ideas")).toBeInTheDocument();
-    const newChatButton = within(sidebar).getByRole("button", { name: "Kohaku" });
+    const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
     const searchButton = within(sidebar).getByRole("button", { name: "Search" });
     expect(
       newChatButton.compareDocumentPosition(searchButton) &
@@ -3611,10 +3611,10 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
 
-    const newChatButton = within(sidebar).getByRole("button", { name: "Kohaku" });
+    const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
     expect(newChatButton).toHaveAttribute(
       "title",
-      "Kohaku (Ctrl+Shift+O)",
+      "New topic (Ctrl+Shift+O)",
     );
     expect(newChatButton).toHaveAttribute(
       "aria-keyshortcuts",
@@ -3629,9 +3629,9 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
 
-    expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("button", { name: "New topic" })).toHaveAttribute(
       "title",
-      "Kohaku (⌘⇧O)",
+      "New topic (⌘⇧O)",
     );
   });
 
@@ -3701,7 +3701,7 @@ describe("App layout", () => {
 
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();
     const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    expect(within(rail).getByRole("button", { name: "Kohaku" })).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: "New topic" })).toBeInTheDocument();
     expect(within(rail).getByRole("button", { name: "Search" })).toBeInTheDocument();
     expect(within(rail).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
     expect(within(rail).queryByText("Existing chat")).not.toBeInTheDocument();
@@ -3710,7 +3710,7 @@ describe("App layout", () => {
     await waitFor(() => expect(sidebarAside.style.width).toBe("232px"));
 
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
     expect(createChatSpy).not.toHaveBeenCalled();
     expect(screen.getByText(HERO_GREETING_PATTERN)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();
@@ -3813,5 +3813,166 @@ describe("App layout", () => {
         }).visibilityState;
       }
     }
+  });
+
+  describe("SuperAgent master switch", () => {
+    const existingChat = {
+      key: "websocket:chat-a",
+      channel: "websocket" as const,
+      chatId: "chat-a",
+      createdAt: "2026-04-16T10:00:00Z",
+      updatedAt: "2026-04-16T10:00:00Z",
+      preview: "Existing chat",
+    };
+    const projectsRequests = () => vi.mocked(fetch).mock.calls.filter(
+      ([input]) => String(input).startsWith("/api/projects"),
+    );
+    const enableSuperAgent = () => {
+      vi.mocked(fetchBootstrap).mockResolvedValue({
+        token: "tok",
+        api_token: "api-tok",
+        ws_path: "/",
+        expires_in: 300,
+        runtime_capabilities: {
+          can_restart_engine: false,
+          can_pick_folder: false,
+          can_open_logs: false,
+          can_export_diagnostics: false,
+          superagent: true,
+        },
+      });
+    };
+    const stubDesktopMatchMedia = () => {
+      vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("900px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })));
+    };
+
+    it("keeps Home, Projects and projects polling off when the capability is missing", async () => {
+      mockSessions = [existingChat];
+      // A gateway/Mobile bootstrap that lists capabilities without `superagent`.
+      vi.mocked(fetchBootstrap).mockResolvedValue({
+        token: "tok",
+        api_token: "api-tok",
+        ws_path: "/",
+        expires_in: 300,
+        runtime_capabilities: {
+          can_restart_engine: false,
+          can_pick_folder: false,
+          can_open_logs: false,
+          can_export_diagnostics: false,
+        },
+      });
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+
+      // The empty route is an ordinary new chat, not Kohaku Home.
+      expect(window.location.hash).not.toMatch(/^#\/chat\//);
+      const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
+      expect(newChatButton).toHaveAttribute("aria-current", "page");
+      expect(newChatButton).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+O Control+Shift+O");
+      expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
+        "data-active-id",
+        "new-chat",
+      );
+      expect(within(sidebar).queryByRole("button", { name: "Kohaku" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByRole("button", { name: "Projects" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
+
+      // Opening an ordinary chat does not look up linked project context either.
+      fireEvent.click(within(sidebar).getByText("Existing chat"));
+      await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Achat-a"));
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      fireEvent.keyDown(window, { key: "O", shiftKey: true, ctrlKey: true });
+      expect(window.location.hash).toBe("#/new");
+      expect(projectsRequests()).toHaveLength(0);
+      expect(setSidebarStateSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ home_session_key: expect.any(String) }),
+        expect.anything(),
+      );
+    });
+
+    it("sends a stale Projects link back to chat when the capability is off", async () => {
+      window.history.replaceState(null, "", "/#/projects");
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+
+      await waitFor(() => expect(window.location.hash).not.toBe("#/projects"));
+      expect(screen.queryByTestId("projects-view")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Message input")).toBeInTheDocument();
+      expect(projectsRequests()).toHaveLength(0);
+    });
+
+    it("keeps the collapsed rail New chat control when SuperAgent is enabled", async () => {
+      enableSuperAgent();
+      mockSessions = [existingChat];
+      stubDesktopMatchMedia();
+
+      const { container } = render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+
+      const homeButton = within(sidebar).getByRole("button", { name: "Kohaku" });
+      expect(homeButton).toHaveAttribute("aria-current", "page");
+      expect(within(sidebar).getByRole("button", { name: "Projects" })).toBeInTheDocument();
+      expect(within(sidebar).getByTestId("sidebar-new-manual-chat")).toHaveAttribute(
+        "aria-keyshortcuts",
+        "Meta+Shift+O Control+Shift+O",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+      const sidebarAside = container.querySelector('aside[data-testid="host-sidebar-flow"]') as HTMLElement;
+      await waitFor(() => expect(sidebarAside.style.width).toBe("56px"));
+
+      const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
+      expect(within(rail).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
+      const railNewChat = within(rail).getByRole("button", { name: "New chat" });
+      const railSearch = within(rail).getByRole("button", { name: "Search" });
+      expect(railNewChat).toHaveAttribute("title", "New chat (Ctrl+Shift+O)");
+      expect(railNewChat).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+O Control+Shift+O");
+      expect(railNewChat).toHaveClass("touch-target", "h-8", "w-9");
+      expect(railSearch).toHaveClass("touch-target", "h-8", "w-9");
+
+      fireEvent.click(railNewChat);
+      await waitFor(() => expect(window.location.hash).toBe("#/new"));
+      expect(within(rail).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
+      expect(within(rail).getByRole("button", { name: "New chat" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
+    });
+
+    it("keeps Cmd/Ctrl+Shift+O as new chat when SuperAgent is enabled", async () => {
+      enableSuperAgent();
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
+      expect(await screen.findByTestId("home-sandbox-indicator")).toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: "O", shiftKey: true, metaKey: true });
+
+      await waitFor(() => expect(window.location.hash).toBe("#/new"));
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
+      await waitFor(() =>
+        expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument(),
+      );
+      expect(projectsRequests().length).toBeGreaterThan(0);
+    });
   });
 });

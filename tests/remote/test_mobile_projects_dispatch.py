@@ -87,6 +87,26 @@ async def test_edge_race(tmp_path: Path) -> None:
         assert (await submit("req_confirm2", body))["response"]["operation_id"] == "req_confirm2"
         assert (await submit("req_confirm2", body))["result"]["decision"] == "replayed"
         assert len(queue.reconcile_session(KEY)) == 2
+        # Mobile reaches the same owner exit for an ambiguous delivery.
+        second = next(r for r in queue.reconcile_session(KEY) if r.action_id != row.action_id)
+        await service.record_destination(
+            queue._transition(second, "unconfirmed", "delivery_interrupted")
+        )
+        uncertain = {"project_id": "p", "action_id": second.action_id}
+        acknowledged = dict(uncertain, acknowledge_uncertain=True)
+        assert (await submit("req_ack_denied", acknowledged, "withdraw", authorized=False))[
+            "error"
+        ] == "owner_required"
+        plain = await submit("req_plain", uncertain, "withdraw")
+        assert plain["response"]["status"] == "unconfirmed"
+        marked = await submit("req_ack", acknowledged, "withdraw")
+        assert marked["response"]["status"] == "withdrawn"
+        assert marked["response"]["delivery_label"] == "Marked not sent"
+        assert (await submit("req_ack", acknowledged, "withdraw"))["result"][
+            "decision"
+        ] == "replayed"
+        closed = queue.lookup_receipt(KEY, second.action_id)
+        assert closed and closed.status == "withdrawn" and closed.hold_reason == "marked_not_sent"
         mobile.projects_mutations = None
         unavailable = await submit("req_unavailable", body)
         assert unavailable["status_code"] == 503 and unavailable["error"] == "projects_unavailable"

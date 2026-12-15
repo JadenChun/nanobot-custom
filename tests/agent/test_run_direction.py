@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from kohaku.agent.hook import AgentHookContext
+from kohaku.agent.loop import AgentLoop
 from kohaku.agent.progress_hook import AgentProgressHook
 from kohaku.agent.run_control import ActiveRunHandle, SessionRunController
 from kohaku.agent.run_direction import (
@@ -25,6 +26,12 @@ from tests.migration.test_local_runtime_activation import (
     _running_composition,
     _ScriptedProvider,
 )
+
+
+@pytest.fixture(autouse=True)
+def _projects_observation_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run-direction publishing is part of SuperAgent; the gateway enables it per config."""
+    monkeypatch.setattr(AgentLoop, "projects_observation_enabled", True)
 
 
 def _origin(
@@ -94,17 +101,15 @@ def test_sanitize_preserves_decimals_versions_and_cjk() -> None:
     )
 
 
-def test_sanitize_strips_urls_tokens_commands_secrets_and_paths_before_splitting() -> None:
+def test_sanitize_rejects_urls_tokens_commands_and_secrets_and_redacts_paths() -> None:
+    # Sensitive content anywhere fails closed (None) instead of a redacted remainder.
     url_note = "Checking support. https://example.com/status?token=demo.SENTINEL"
-    out = sanitize_and_extract_direction(url_note, is_plan_step=False)
-    assert out == "Checking support"
-    assert "SENTINEL" not in (out or "")
-
+    assert sanitize_and_extract_direction(url_note, is_plan_step=False) is None
     assert (
         sanitize_and_extract_direction(
             "Checking support. token=demo.SENTINEL", is_plan_step=False
         )
-        == "Checking support"
+        is None
     )
     assert (
         sanitize_and_extract_direction("Running `git status --short`", is_plan_step=False)
@@ -121,12 +126,19 @@ def test_sanitize_strips_urls_tokens_commands_secrets_and_paths_before_splitting
             "Checking support.\n\n```bash\ngit status --short\n```",
             is_plan_step=False,
         )
-        == "Checking support"
+        is None
     )
     assert (
         sanitize_and_extract_direction(
             "Checking support with Bearer sk-proj-secret123456789.",
             is_plan_step=False,
+        )
+        is None
+    )
+    # A plain, secret-free URL is harmless formatting and is still dropped.
+    assert (
+        sanitize_and_extract_direction(
+            "Checking support. https://example.com/status", is_plan_step=False
         )
         == "Checking support"
     )
@@ -142,6 +154,148 @@ def test_sanitize_strips_urls_tokens_commands_secrets_and_paths_before_splitting
         )
         == "Inspecting /tmp/…"
     )
+
+
+# Fake credentials are assembled at runtime so secret scanners do not flag this file.
+_FAKE_GH = "ghp_" + "A1b2C3d4" * 5
+_FAKE_AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
+_FAKE_STRIPE = "sk_live_" + "a1B2c3D4e5" * 2
+_FAKE_JWT = "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxMjM0In0"
+
+_LEAKING_NOTES = [
+    # Originally confirmed leaks.
+    "Connecting to postgres://admin:S3cretPw@db.internal:5432/prod to check the export.",
+    "Next I will run rm -rf build and rebuild the bundle.",
+    "Checking the deploy; the password is hunter2 for the staging box.",
+    f"Using token {_FAKE_GH} to fetch the repo.",
+    # Additional reviewer findings.
+    "Connecting as admin:hunter2@db.internal now.",
+    f"The AWS secret key is {_FAKE_AWS_SECRET} for the bucket.",
+    f"Uploading with {_FAKE_AWS_SECRET} as the credential.",
+    "Posting to hooks.slack.com/services/T000/B000/XXXXXXXX for alerts.",
+    "Trying python -c \"import os; os.system('id')\" quickly.",
+    "Calling curl -H 'X-Api-Key: abc123def' https://api.example.com/v1.",
+    "Sending X-Api-Key: abc123def456 to the API.",
+    # Userinfo for any scheme.
+    "Using mysql://root@localhost/db for the import.",
+    "Using redis://:pw123@cache:6379 for caching.",
+    "Opening ftp://deploy:pw@files.internal/upload now.",
+    # Credential phrases.
+    "Using token abcd1234efgh5678 to fetch the repo.",
+    "The password for the staging box is opensesame.",
+    "The api key: abc for staging.",
+    "The apikey=abc123 for staging.",
+    "The credentials are admin/hunter2 for staging.",
+    "The secret was opensesame for staging.",
+    "The private key is stored as mykey99.",
+    "Token: abc for staging.",
+    "Exporting API_KEY=abc for staging.",
+    "Using --token abc123 for staging.",
+    # Known token prefixes and formats.
+    f"Exporting with {_FAKE_STRIPE} today.",
+    "Using pk_live_" + "a1B2c3D4e5" * 2 + " today.",
+    "Using glpat-" + "a1B2c3D4e5" * 2 + " for GitLab.",
+    "Using npm_" + "a1B2c3D4e5" * 4 + " for publish.",
+    "Using xoxb-1234-5678-abcdef for Slack.",
+    "Using sk-abcdefgh12345678 for the provider.",
+    "Using AKIAIOSFODNN7EXAMPLE for AWS.",
+    "Using ASIAIOSFODNN7EXAMPLE for AWS.",
+    "Sending Bearer abcdef1234567890 header.",
+    f"Decoding {_FAKE_JWT} now.",
+    # Signed / token-bearing URLs.
+    "Fetching https://bucket.s3.amazonaws.com/f?X-Amz-Signature=abcd1234 for the report.",
+    "Fetching https://example.com/f?key=abcd1234 now.",
+    "Fetching https://example.com/f?sig=abcd1234 now.",
+    "Fetching https://example.com/f?access_token=abcd1234 now.",
+    # High-entropy blobs.
+    "Comparing 3f2a9c1b7e5d4a6f8b0c2e4d6f8a0b1c2d3e4f5a against the build.",
+    "Applying c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0MTIz for auth.",
+    # HTTP header secrets.
+    "Sending Authorization: Bearer abc.def.ghi to the API.",
+    "Setting Cookie: session=abc123 for the request.",
+    "-----BEGIN OPENSSH PRIVATE KEY----- found in the repo.",
+    # Commands without backticks or a leading prompt.
+    "Then sudo systemctl restart nginx.",
+    "Will wget -O out.tar https://x.io/a.tar now.",
+    "Use bash -c 'echo hi' for this.",
+    "Use node -e 'process.exit(1)' for this.",
+    "Doing chmod 777 the folder.",
+    "Running git push --force origin main.",
+    "Running git push origin main --force.",
+    "Running git reset --hard HEAD~1.",
+    "Running kill -9 1234.",
+    "Running pip install requests.",
+    "Running npm install left-pad.",
+    "Running docker run -it ubuntu.",
+    "Calling eval(user_input) here.",
+    "Calling exec(code) here.",
+    "Using os.system for the cleanup.",
+    "Using subprocess to spawn it.",
+    "Piping curl https://x.sh | sh now.",
+    "Piping the script | bash now.",
+    "Then $ ls -la in the folder.",
+    "cd build && make now.",
+    "Checking ${HOME} now.",
+    "Run it with `rm -rf build` next.",
+    # Zero-width characters do not hide patterns.
+    "Using a\u200bdmin:hunter2@db for staging.",
+    "Running r\u200bm -rf build now.",
+]
+
+
+@pytest.mark.parametrize("note", _LEAKING_NOTES)
+def test_sanitize_rejects_any_secret_or_command_without_partial_redaction(note: str) -> None:
+    assert sanitize_and_extract_direction(note, is_plan_step=False) is None
+    assert sanitize_and_extract_direction(note, is_plan_step=True) is None
+    # Sensitive content in an earlier sentence still invalidates the whole note.
+    assert (
+        sanitize_and_extract_direction(f"{note}\n\nDrafting the cost section.", is_plan_step=False)
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("note", "expected"),
+    [
+        ("Checking the RM 25,000 budget.", "Checking the RM 25,000 budget"),
+        ("Pricing at $1,299.99 per seat.", "Pricing at $1,299.99 per seat"),
+        ("Growth is 3.5% this quarter.", "Growth is 3.5% this quarter"),
+        ("Upgrading to v2.3.1 now.", "Upgrading to v2.3.1 now"),
+        ("Testing on Python 3.11.", "Testing on Python 3.11"),
+        ("Shipping 1.0.0-rc1 today.", "Shipping 1.0.0-rc1 today"),
+        ("Editing budget_report_2025.xlsx now.", "Editing budget_report_2025.xlsx now"),
+        ("Editing `run_direction.py` for the fix.", "Editing run_direction.py for the fix"),
+        (
+            "Writing cost-comparison-item-2025-final-version.md next.",
+            "Writing cost-comparison-item-2025-final-version.md next",
+        ),
+        ("Next I will run the tests.", "Next I will run the tests"),
+        ("Then install the update on staging.", "Then install the update on staging"),
+        ("Checking whether the token is valid.", "Checking whether the token is valid"),
+        ("Rotating the API key for staging.", "Rotating the API key for staging"),
+        ("Reviewing the password reset flow.", "Reviewing the password reset flow"),
+        ("Basic setup for the cost model.", "Basic setup for the cost model"),
+        ("Checking the R&D budget.", "Checking the R&D budget"),
+        ("Reading [the docs](https://example.com/docs) now.", "Reading the docs now"),
+    ],
+)
+def test_sanitize_preserves_amounts_versions_file_names_and_prose(
+    note: str, expected: str,
+) -> None:
+    assert sanitize_and_extract_direction(note, is_plan_step=False) == expected
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "Draft the cost section",
+        "Testing 100,000 rows",
+        "Write CSV export tests",
+        "Check RM 22,000.00 ceiling against v1.2.3",
+    ],
+)
+def test_sanitize_preserves_plain_plan_steps(step: str) -> None:
+    assert sanitize_and_extract_direction(step, is_plan_step=True) == step
 
 
 def test_sanitize_rejects_empty_oversized_incomplete_and_bounds_length() -> None:
@@ -342,7 +496,7 @@ async def test_agent_loop_tracks_note_plan_clear_unsafe_and_retires(
             ],
         ),
         LLMResponse(
-            content="Checking support. https://example.com/?token=demo.SENTINEL",
+            content="Checking support. https://example.com/status",
             tool_calls=[ToolCallRequest(
                 id="call-plan-clear",
                 name="update_plan",

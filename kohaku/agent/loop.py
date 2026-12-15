@@ -747,6 +747,21 @@ class AgentLoop:
     5. Sends responses back
     """
 
+    # Class-level defaults keep loops built without ``__init__`` (tests, partial
+    # fixtures) on the ordinary chat path.
+    #
+    # ``projects_observation_enabled`` gates the SuperAgent Projects observation
+    # surface: run state for non-steerable roots, per-run note/plan direction
+    # tracking and the direction fields on run snapshots, the unregistered
+    # model-picker run, and durable settled-turn summaries.  The gateway enables
+    # it only when ``superagent.enabled`` is configured; with it off, published
+    # run lifecycle events match the pre-SuperAgent runtime exactly.
+    projects_observation_enabled: bool = False
+    on_turn_settled: Callable[[str, str | None, bool], None] | None = None
+    on_followups_consumed: Callable[[str, tuple[str, ...]], None] | None = None
+    _memory_eligibility_checker: MemoryEligibilityChecker | None = None
+    _plan_state_unsubscribe: Callable[[], None] | None = None
+
     @property
     def tool_names(self) -> list[str]:
         return self.tools.tool_names
@@ -1046,8 +1061,8 @@ class AgentLoop:
         self._pending_queues: dict[str, asyncio.Queue[InboundMessage]] = {}
         self._source_activity_admissions: dict[str, _SourceActivityAdmission] = {}
         self._pending_republish: dict[str, list[InboundMessage]] = {}
-        self.on_turn_settled: Callable[[str, str | None, bool], None] | None = None
-        self.on_followups_consumed: Callable[[str, tuple[str, ...]], None] | None = None
+        self.on_turn_settled = None
+        self.on_followups_consumed = None
         self._stopped_pending_followup_ids: dict[str, set[str]] = {}
         self._bus_cleanup_tasks: dict[str, set[asyncio.Future[Any]]] = {}
         self._preserve_inflight_turns_on_shutdown = False
@@ -2582,13 +2597,22 @@ class AgentLoop:
 
     def run_state_for_key(self, key: str) -> RunStateSnapshot | None:
         """Return the same-process lifecycle state for one admitted root run."""
-        return self.run_control.snapshot(key)
+        if self.projects_observation_enabled:
+            # Projects observation also reports non-steerable roots (cron,
+            # heartbeat, /compact, SDK) so a project view sees every run.
+            return self.run_control.snapshot(key)
+        handle = self.run_control.active_run(key)
+        return self.run_control.snapshot(key) if handle is not None and handle.steer_mailbox is not None else None
 
     async def _publish_run_state_for_key(self, key: str) -> None:
         """Publish the current run identity or an idle state to the WebUI bus."""
         chat_id = webui_chat_id(key)
         if chat_id is None:
             return
+        if not self.projects_observation_enabled:
+            handle = self.run_control.active_run(key)
+            if handle is not None and handle.steer_mailbox is None:
+                return
         try:
             await self.bus.publish_event(
                 RunStateEvent(run_state=self.run_state_for_key(key)),
@@ -4194,13 +4218,16 @@ class AgentLoop:
 
     def _on_session_deleted(self, key: str) -> None:
         self._file_state_store.discard(key)
-        self.run_control.retire_session(key)
+        if self.projects_observation_enabled:
+            self.run_control.retire_session(key)
 
     def discard_session_file_state(self, key: str) -> None:
         """Forget ephemeral file-read and settled-process state for a reset or removed session."""
         self._file_state_store.discard(key)
         self._exec_session_manager.clear_settled_history(key)
-        self.run_control.retire_session(key)
+        # Run directions are tracked only under Projects observation.
+        if self.projects_observation_enabled:
+            self.run_control.retire_session(key)
 
     def _effective_session_key(self, msg: InboundMessage) -> str:
         """Return the session key used for task routing and mid-turn injections."""
@@ -7370,11 +7397,15 @@ class AgentLoop:
                     if isinstance(scope_value, dict)
                     else None
                 )
-                if not model_control:
+                observe_projects = self.projects_observation_enabled
+                # With Projects observation every registered root publishes run
+                # state, so the picker's model-control run stays unregistered.
+                # Otherwise it registers as before: non-steerable and unpublished.
+                if not (model_control and observe_projects):
                     task = cast(asyncio.Task[object] | None, root_task)
                     steerable = (
                         options.admission_scope is not None and turn_id is not None
-                        and source_incarnation is not None
+                        and source_incarnation is not None and not model_control
                         and command.split(maxsplit=1)[:1] != ["/compact"]
                     )
                     admit_steer = partial(self._admit_run_steer, key, run_id) if steerable else None
@@ -7392,7 +7423,9 @@ class AgentLoop:
                             turn_id=turn_id,
                             run_id=run_id,
                         )
-                        if source_state is not None
+                        # The origin binds direction tracking (public notes,
+                        # plan updates, snapshot direction fields) to this run.
+                        if source_state is not None and observe_projects
                         else None
                     )
                     source_metadata_dict = (
@@ -7480,11 +7513,13 @@ class AgentLoop:
                                           stop_reason="input_attempt_joined")
                     if context.source_writer is not None:
                         record.metadata["source_stream_id"] = context.source_writer.stream_id
-                    raw_command = (
-                        normalize_command_text(request.content).strip().split(maxsplit=1)[0].lower()
-                        if request.content
-                        else ""
+                    raw_command = next(
+                        iter(normalize_command_text(request.content or "").lower().split(maxsplit=1)),
+                        "",
                     )
+                    # Settled-turn summaries feed Projects observation only; without it
+                    # the root owner closes exactly as before.
+                    track_root_turn = self.projects_observation_enabled or routed_turn
                     is_maintenance_command = (
                         request.source not in (TurnSource.CRON, TurnSource.HEARTBEAT)
                         and not routed_turn
@@ -7696,7 +7731,11 @@ class AgentLoop:
                                         PolicyToolView(self.tools, lambda tool: tool.name in requested_tools)
                                         if (requested_tools := request.tool_names) is not None else self.tools)
                                     io.message = msg
-                                    if context.source_writer is not None and not is_maintenance_command:
+                                    if (
+                                        track_root_turn
+                                        and context.source_writer is not None
+                                        and not is_maintenance_command
+                                    ):
                                         context.source_writer.begin_root_turn(turn_id=settled_turn_id)
                                         root_turn_begun = True
                                     stage = await self._process_turn(msg, session_key=key, run_context=context,
@@ -7941,8 +7980,14 @@ class AgentLoop:
                     if self.on_turn_settled is not None:
                         clean = bool(current and not active_run_handle.cancel_requested
                                      and result and result.status == RunStatus.COMPLETED)
-                        self.on_turn_settled(key, active_run_handle.turn_id, clean)
-                    await self._publish_run_state_for_key(key)
+                        try:
+                            self.on_turn_settled(key, active_run_handle.turn_id, clean)
+                        except Exception:
+                            logger.exception("Turn settlement observer failed for {}", key)
+                    # Without Projects observation only steerable roots announced
+                    # themselves, so only they publish the closing idle state.
+                    if mailbox is not None or self.projects_observation_enabled:
+                        await self._publish_run_state_for_key(key)
             assert result is not None
             callback = (
                 request.callbacks.on_error if result.error else request.callbacks.on_complete

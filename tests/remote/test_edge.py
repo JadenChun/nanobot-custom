@@ -198,7 +198,24 @@ async def test_edge_handshake_read_media_scopes_and_unknown_routes(edge_setup) -
     assert payload["principal"] == "mobile:install-0001"
     assert payload["socket_epoch"] == 7
     assert payload["capabilities"]["chat"] is True
+    # No provider wired: SuperAgent is reported off.
+    assert payload["capabilities"]["superagent"] is False
     assert payload["limits"]["max_attachment_bytes"] == 24 * 1024 * 1024
+
+    switch = {"on": True}
+
+    def _superagent() -> bool:
+        if switch["on"] is None:
+            raise RuntimeError("capability lookup failed")
+        return bool(switch["on"])
+
+    edge.superagent_provider = _superagent
+    for value, expected in ((True, True), (False, False), (None, False)):
+        switch["on"] = value
+        shake = await edge.handle(None, request("/mobile/v1/handshake", pair.access_token))
+        assert shake is not None and shake.status_code == 200
+        assert body(shake)["capabilities"]["superagent"] is expected
+    edge.superagent_provider = None
 
     read = await edge.handle(None, request("/mobile/v1/read?cursor=next", pair.access_token))
     assert read is not None and read.status_code == 200

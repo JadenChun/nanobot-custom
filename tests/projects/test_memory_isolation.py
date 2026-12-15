@@ -430,29 +430,36 @@ async def test_prompt_context_eligibility_blocks_cross_project_cached_decisions(
     ) is False
 
 
-async def test_fail_closed_on_work_store_failure_preserves_ordinary_direct_chat(
+async def test_work_store_failure_keeps_linked_sessions_excluded_and_ordinary_memory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = _make_config(tmp_path, monkeypatch)
     provider = _OfflineIsolationProvider()
     loop = AgentLoop.from_config(config, tool_registry=ToolRegistry(), provider=provider)
     try:
-        broken_store = WorkStore.for_runtime(tmp_path / "broken", owner_store_id="owner-broken")
+        store = WorkStore.for_runtime(tmp_path / "broken", owner_store_id="owner-broken")
+        await store.initialize()
+        await ProjectMemoryGuard(store).mark_session_excluded(
+            session_key="cli:linked", reason="project_linked"
+        )
 
         def _raise_read(_fn: object) -> object:
             raise OSError("work.db unavailable")
 
-        monkeypatch.setattr(broken_store, "run_read_sync", _raise_read)
-        guard = ProjectMemoryGuard(broken_store)
+        monkeypatch.setattr(store, "run_read_sync", _raise_read)
+        guard = ProjectMemoryGuard(store)
         loop.set_memory_eligibility_checker(guard)
 
-        assert guard.is_session_memory_eligible("cli:ordinary") is False
-        assert guard.is_prompt_context_eligible("cli:ordinary") is False
+        # The marker file written before the link committed still excludes
+        # the linked session; ordinary chats keep global memory.
+        assert guard.is_session_memory_eligible("cli:linked") is False
+        assert guard.is_session_memory_eligible("cli:ordinary") is True
+        # Without any marker location the guard cannot tell, so it fails closed.
         assert ProjectMemoryGuard(None).is_session_memory_eligible("cli:ordinary") is False
 
-        ordinary = Session(key="cli:ordinary")
-        ordinary.add_message("user", "Remember this general tip.")
-        assert loop.memory_pipeline.capture_rollout(ordinary) is None
+        linked = Session(key="cli:linked")
+        linked.add_message("user", "Remember the Acme budget.")
+        assert loop.memory_pipeline.capture_rollout(linked) is None
 
         policy = ResourceAccessPolicy(workspace=config.workspace_path, restrict_to_workspace=True)
         search_tool = MemorySearchTool(
@@ -462,9 +469,15 @@ async def test_fail_closed_on_work_store_failure_preserves_ordinary_direct_chat(
             eligibility_checker=guard,
         )
         _seed_canonical_exchange(loop, "cli:ordinary-search", _ORDINARY_PHRASE)
-        assert json.loads(await search_tool.execute(_ORDINARY_PHRASE, scope="sessions")) == []
+        _seed_canonical_exchange(loop, "cli:linked", _ACME_PHRASE)
+        assert json.loads(await search_tool.execute(_ORDINARY_PHRASE, scope="sessions")) != []
+        assert json.loads(await search_tool.execute(_ACME_PHRASE, scope="sessions")) == []
 
-        # Ordinary direct chat continues normally even when WorkStore fails closed
+        # An untrustworthy marker file fails closed for every session.
+        store.memory_markers_path.write_text("{not json")
+        assert guard.is_session_memory_eligible("cli:ordinary") is False
+
+        # Ordinary direct chat continues normally while Projects is unavailable.
         direct = await loop.execute_turn(
             TurnRequest(content="Say hello directly.", session_key="cli:direct-chat")
         )

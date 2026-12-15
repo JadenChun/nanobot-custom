@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -37,10 +38,6 @@ _URL_RE = re.compile(
     r"(?:https?|wss?|ftp|file)://[^\s<>\"')\]}]+",
     re.IGNORECASE,
 )
-_BEARER_BASIC_RE = re.compile(
-    r"\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+",
-    re.IGNORECASE,
-)
 _QUERY_SECRET_RE = re.compile(
     r"[?&](?:api_?key|access_?token|auth_?token|refresh_?token|id_?token|token|secret|password|passwd|auth|signature|sig|key)=[^\s&#]+",
     re.IGNORECASE,
@@ -63,6 +60,212 @@ _TOKEN_PREFIX_RE = re.compile(
 _PEM_BLOCK_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)",
 )
+
+# --- Fail-closed sensitive-content detection ----------------------------------------------
+# Any match below makes the whole candidate unsafe: the direction becomes unavailable
+# (None) instead of emitting a partially redacted remainder, which can still leak
+# fragments of a secret or a command.
+
+_URL_USERINFO_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/?#@]+@", re.IGNORECASE)
+_BARE_USERINFO_RE = re.compile(
+    r"(?<![\w:/.%+-])[\w.%+-]+:[^\s:@/]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*",
+)
+_EXTRA_TOKEN_PREFIX_RE = re.compile(
+    r"(?:\b(?:glpat|gldt|glrt|glsoat)-[A-Za-z0-9_-]{12,}"
+    r"|\bnpm_[A-Za-z0-9]{16,}"
+    r"|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}"
+    r"|\bsk-[A-Za-z0-9_-]{8,}"
+    r"|\bxox[abprs]-[A-Za-z0-9-]{6,}"
+    r"|\bgh[pousr]_[A-Za-z0-9]{8,}"
+    r"|\bgithub_pat_[A-Za-z0-9_]{8,}"
+    r"|\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{12,}"
+    r"|\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,})"
+)
+_WEBHOOK_PATH_RE = re.compile(
+    r"(?:hooks\.slack\.com/(?:services|workflows|triggers)/"
+    r"|discord(?:app)?\.com/api/webhooks/"
+    r"|\.webhook\.office\.com/)\S*",
+    re.IGNORECASE,
+)
+_EXTRA_QUERY_SECRET_RE = re.compile(
+    r"[?&](?:x-amz-[a-z-]+|x-goog-[a-z-]+|client_?secret|code|session_?id|sid|jwt)=[^\s&#]+",
+    re.IGNORECASE,
+)
+_HTTP_HEADER_SECRET_RE = re.compile(
+    r"\b(?:proxy-)?authorization\s*:|\bx-[a-z-]*(?:api-?key|token|auth|secret|signature)[a-z-]*\s*:"
+    r"|\b(?:set-)?cookie\s*:\s*\S",
+    re.IGNORECASE,
+)
+_PRIVATE_KEY_MARKER_RE = re.compile(r"-----BEGIN|\bPRIVATE KEY-----|\bssh-(?:rsa|ed25519)\s+AAAA")
+_AUTH_SCHEME_RE = re.compile(r"\b(?:Bearer|Basic|Token)\s+[\"']?([A-Za-z0-9._~+/=-]{8,})", re.IGNORECASE)
+
+_CRED_WORD = (
+    r"(?:pass(?:word|wd|phrase)|pwd|client[\s_-]?secret|secret(?:[\s_-]?(?:access[\s_-]?)?key)?"
+    r"|(?:api|access|auth|refresh|bearer|session|private|signing|encryption)[\s_-]?(?:key|token)"
+    r"|apikey|token|credentials?|creds)"
+)
+_CRED_ASSIGN_RE = re.compile(rf"\b{_CRED_WORD}\b[\"']?\s*(?:[:=]|=>)\s*\S", re.IGNORECASE)
+_CRED_WORD_RE = re.compile(rf"\b{_CRED_WORD}\b", re.IGNORECASE)
+_CRED_WINDOW_WORDS = 6
+_CRED_IS_CONNECTORS = frozenset({"is", "was", "are", "were", "equals", "=", ":"})
+_CRED_AS_CONNECTORS = frozenset({"as", "to", "into", "with", "using"})
+# Words that commonly follow "the token is ..." without revealing a value.
+_CRED_STATE_WORDS = frozenset({
+    "a", "an", "the", "not", "no", "now", "still", "already", "being", "also",
+    "valid", "invalid", "expired", "expiring", "missing", "absent", "present", "set", "unset",
+    "empty", "correct", "incorrect", "wrong", "right", "required", "optional", "needed",
+    "configured", "stored", "saved", "cached", "rotated", "revoked", "redacted", "hidden",
+    "masked", "encrypted", "used", "unused", "available", "unavailable", "accepted",
+    "rejected", "denied", "ok", "okay", "fine", "good", "bad", "too", "in", "on", "at", "from",
+    "for", "to", "under", "inside", "outside", "only", "never", "always", "probably", "likely",
+    "loaded", "read", "provided", "supplied", "generated", "refreshed", "renewed", "scoped",
+    "limited", "restricted", "safe", "unsafe", "leaked", "exposed", "compromised", "out",
+    "pending", "ready", "working", "broken", "stale", "fresh", "new", "old",
+})
+
+_BLOB_RUN_RE = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
+_HEX_RUN_RE = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+_AWS_SECRET_RE = re.compile(r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])")
+
+# Command heuristic: flag text that *looks like* a shell/inline command, i.e. a command
+# word followed by flags, a target, or code — not ordinary English such as "run the tests"
+# or "install the update". Each entry anchors on syntax prose rarely uses (a leading "-"
+# flag, "-c"/"-e" code switches, "pip install <pkg>", pipes into a shell, chained "&&",
+# command substitution, or language-level process APIs).
+_COMMAND_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\brm\s+-{1,2}[A-Za-z]"),
+    re.compile(r"\b(?:sudo|doas)\s+\S", re.IGNORECASE),
+    re.compile(r"\b(?:curl|wget|httpie|http)\s+(?:-{1,2}[A-Za-z]|[\"']?https?://)", re.IGNORECASE),
+    re.compile(
+        r"\b(?:python[23]?(?:\.\d+)?|node|deno|bun|ruby|perl|php|bash|sh|zsh|ksh|dash|fish"
+        r"|pwsh|powershell|osascript)\s+-{1,2}(?:c|e|m|command|eval|exec)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:bash|sh|zsh|python[23]?|node|ruby|perl)\s+[\w./~-]+\.(?:sh|py|js|mjs|rb|pl)\b"),
+    re.compile(r"\bch(?:mod|own|grp)\s+(?:-\w+\s+)?\S"),
+    re.compile(r"\bgit\s+push\b[^\n.;]*?(?:--force\b|--force-with-lease\b|\s-f\b|\s\+\S)"),
+    re.compile(r"\bgit\s+(?:reset\s+--hard|clean\s+-\w|checkout\s+--\s|branch\s+-D\b)"),
+    re.compile(r"\bgit\s+[a-z][a-z-]*\s+-{1,2}[A-Za-z]"),
+    re.compile(r"\b(?:kill|pkill|killall)\s+-\w+"),
+    re.compile(r"\b(?:pip[23]?|pipx|uv\s+pip|poetry|conda|brew|apt(?:-get)?|yum|dnf|gem|cargo)"
+               r"\s+(?:install|uninstall|remove|add)\s+\S"),
+    re.compile(r"\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|remove|uninstall|ci|run|exec|x"
+               r"|publish|link)\b"),
+    re.compile(r"\b(?:npx|bunx|pnpx)\s+\S"),
+    re.compile(r"\b(?:docker|podman)\s+(?:run|exec|rm|rmi|build|push|pull|compose|kill|stop|cp)\b"),
+    re.compile(r"\bkubectl\s+[a-z]+"),
+    re.compile(r"\b(?:eval|exec|execfile|compile|__import__)\s*\("),
+    re.compile(r"\bos\.(?:system|popen|exec\w*|spawn\w*)\b|\bsubprocess\b|\bchild_process\b"),
+    re.compile(r"\|\s*(?:sudo\s+)?(?:ba|z|k|da|fi)?sh\b|\|\s*(?:python[23]?|node|perl|ruby)\b"),
+    re.compile(r"\S\s*&&\s*\S|\$\([^)]*\)|\$\{[A-Za-z_]"),
+    re.compile(r"\b(?:export|setx)\s+[A-Za-z_][A-Za-z0-9_]*="),
+    re.compile(r"\bdd\s+if=|\bmkfs(?:\.\w+)?\s|:\(\)\s*\{|>\s*/dev/(?:sd|disk|nvme)"),
+    re.compile(r"\b(?:nc|ncat|netcat|ssh|scp|rsync)\s+(?:-\w|\S+@\S)"),
+    re.compile(r"\$[A-Z_][A-Z0-9_]{2,}\b"),
+    re.compile(r"(?:^|[\s;:(])\$\s+[a-z][\w.-]*(?:\s|$)", re.MULTILINE),
+    re.compile(
+        r"\b(?:ls|cat|grep|rg|find|sed|awk|tar|unzip|zip|mv|cp|ln|mkdir|touch|head|tail|xargs"
+        r"|make|go|cargo|pytest|ruff|uv|uvx|psql|mysql|sqlite3|ssh-keygen|openssl|gpg"
+        r"|systemctl|launchctl|crontab|truncate|shred)\s+-{1,2}[A-Za-z]"
+    ),
+)
+
+_INLINE_CODE_SAFE_RE = re.compile(r"[\w.~/-]{1,80}")
+_FORMAT_CHAR_RE = re.compile(r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+
+_SENSITIVE_RES: tuple[re.Pattern[str], ...] = (
+    _PEM_BLOCK_RE,
+    _PRIVATE_KEY_MARKER_RE,
+    _URL_USERINFO_RE,
+    _BARE_USERINFO_RE,
+    _TOKEN_PREFIX_RE,
+    _EXTRA_TOKEN_PREFIX_RE,
+    _WEBHOOK_PATH_RE,
+    _QUERY_SECRET_RE,
+    _EXTRA_QUERY_SECRET_RE,
+    _CLI_SECRET_FLAG_RE,
+    _ENV_SECRET_RE,
+    _HEADER_SECRET_RE,
+    _HTTP_HEADER_SECRET_RE,
+    _CRED_ASSIGN_RE,
+    _HEX_RUN_RE,
+)
+
+
+class _UnsafeDirectionError(Exception):
+    """Internal signal that a candidate must be rejected mid-substitution."""
+
+
+def _looks_like_secret_value(value: str) -> bool:
+    """Heuristic for an opaque credential value (not an English word or a plain number)."""
+    value = value.strip("\"'.,;:!?)]}")
+    if len(value) < 6:
+        return False
+    has_alpha = any(ch.isalpha() for ch in value)
+    has_digit = any(ch.isdigit() for ch in value)
+    if has_alpha and has_digit:
+        return True
+    if len(value) >= 12 and any(ch.isupper() for ch in value[1:]) and any(
+        ch.islower() for ch in value
+    ):
+        return True
+    return len(value) >= 24 and has_alpha
+
+
+def _credential_value_follows(rest: str) -> bool:
+    """Inspect the words after a credential keyword ("the password for prod is hunter2")."""
+    words = [word.strip("\"'.,;!?()[]{}") for word in rest.split()[:_CRED_WINDOW_WORDS]]
+    words = [word for word in words if word]
+    for index, word in enumerate(words):
+        lowered = word.lower()
+        nxt = words[index + 1] if index + 1 < len(words) else None
+        if index == 0 and _looks_like_secret_value(word):
+            return True
+        if lowered in _CRED_IS_CONNECTORS and nxt is not None:
+            if nxt.lower() not in _CRED_STATE_WORDS:
+                return True
+        if lowered in _CRED_AS_CONNECTORS and nxt is not None and _looks_like_secret_value(nxt):
+            return True
+    return False
+
+
+def _is_secret_blob(run: str) -> bool:
+    """True for long high-entropy-looking runs; False for slugs, identifiers, and paths."""
+    segments = [seg for seg in re.split(r"[-_/.]", run) if seg]
+    for seg in segments:
+        has_upper = any(ch.isupper() for ch in seg)
+        has_lower = any(ch.islower() for ch in seg)
+        has_digit = any(ch.isdigit() for ch in seg)
+        classes = has_upper + has_lower + has_digit
+        if len(seg) >= 20 and has_digit and classes >= 2:
+            return True
+        if len(seg) >= 16 and classes == 3:
+            return True
+    return bool(("+" in run or run.endswith("=")) and any(ch.isdigit() for ch in run))
+
+
+def _contains_sensitive(text: str) -> bool:
+    """Return True if *text* contains any secret-like value or command-like text."""
+    scan = _FORMAT_CHAR_RE.sub("", unicodedata.normalize("NFKC", text))
+    if any(pattern.search(scan) for pattern in _SENSITIVE_RES):
+        return True
+    if any(pattern.search(scan) for pattern in _COMMAND_RES):
+        return True
+    for match in _AUTH_SCHEME_RE.finditer(scan):
+        if _looks_like_secret_value(match.group(1)):
+            return True
+    for match in _CRED_WORD_RE.finditer(scan):
+        if _credential_value_follows(scan[match.end():]):
+            return True
+    for match in _AWS_SECRET_RE.finditer(scan):
+        candidate = match.group(0)
+        if (
+            any(ch.isupper() for ch in candidate)
+            and any(ch.islower() for ch in candidate)
+            and any(ch.isdigit() for ch in candidate)
+        ):
+            return True
+    return any(_is_secret_blob(match.group(0)) for match in _BLOB_RUN_RE.finditer(scan))
 _HOME_MAC_RE = re.compile(r"/Users/[^/\s\"']+")
 _HOME_LINUX_RE = re.compile(r"/home/[^/\s\"']+")
 _HOME_WIN_RE = re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"']+")
@@ -242,32 +445,42 @@ def sanitize_and_extract_direction(
     if len(_FENCE_TILDE_RE.findall(text)) % 2 != 0:
         return None
 
-    stripped_sensitive = False
+    # Code blocks and shell prompt lines are commands by construction; a backtick parity
+    # mismatch means the boundaries are unknown. All are unsafe, never partially stripped.
+    if _FENCE_BACKTICK_BLOCK_RE.search(text) or _FENCE_TILDE_BLOCK_RE.search(text):
+        return None
+    if text.count("`") % 2 != 0 or _SHELL_PROMPT_LINE_RE.search(text):
+        return None
+    # Fail closed: any secret-like value or command-like text anywhere in the candidate
+    # makes the whole direction unavailable instead of emitting a redacted remainder.
+    if _contains_sensitive(text):
+        return None
 
-    def _omit(pattern: re.Pattern[str], source: str, repl: str = " ") -> str:
-        nonlocal stripped_sensitive
-        updated, count = pattern.subn(repl, source)
+    stripped_content = False
+
+    def _omit(pattern: re.Pattern[str], source: str) -> str:
+        nonlocal stripped_content
+        updated, count = pattern.subn(" ", source)
         if count:
-            stripped_sensitive = True
+            stripped_content = True
         return updated
 
-    text = _omit(_FENCE_BACKTICK_BLOCK_RE, text)
-    text = _omit(_FENCE_TILDE_BLOCK_RE, text)
+    def _unwrap_inline_code(match: re.Match[str]) -> str:
+        # Inline code is only kept when it is a bare identifier, file name, or path.
+        inner = match.group(0)[1:-1].strip()
+        if not _INLINE_CODE_SAFE_RE.fullmatch(inner):
+            raise _UnsafeDirectionError
+        return inner
 
-    if text.count("`") % 2 != 0:
+    try:
+        text = _INLINE_CODE_RE.sub(_unwrap_inline_code, text)
+    except _UnsafeDirectionError:
         return None
-    text = _omit(_INLINE_CODE_RE, text)
-    text = _omit(_SHELL_PROMPT_LINE_RE, text)
-    text = _omit(_PEM_BLOCK_RE, text)
+    # Harmless formatting only: images and plain (already secret-screened) URLs are dropped,
+    # link labels are kept.
     text = _omit(_IMAGE_MD_RE, text)
     text = _LINK_MD_RE.sub(r"\1", text)
     text = _omit(_URL_RE, text)
-    text = _omit(_BEARER_BASIC_RE, text)
-    text = _omit(_QUERY_SECRET_RE, text)
-    text = _omit(_CLI_SECRET_FLAG_RE, text)
-    text = _omit(_ENV_SECRET_RE, text, r"\1 ")
-    text = _omit(_HEADER_SECRET_RE, text)
-    text = _omit(_TOKEN_PREFIX_RE, text)
 
     text = _HOME_MAC_RE.sub("~", text)
     text = _HOME_LINUX_RE.sub("~", text)
@@ -304,9 +517,9 @@ def sanitize_and_extract_direction(
     extracted = _TRAILING_PUNCT_RE.sub("", extracted).strip()
     if len(extracted) >= 2 and extracted[0] == extracted[-1] and extracted[0] in {"'", '"'}:
         extracted = extracted[1:-1].strip()
-    if stripped_sensitive:
+    if stripped_content:
         extracted = _strip_dangling_connectors(extracted)
-    if not _is_meaningful_direction(extracted, stripped_sensitive=stripped_sensitive):
+    if not _is_meaningful_direction(extracted, stripped_sensitive=stripped_content):
         return None
     return _truncate_middle(extracted, max_chars)
 

@@ -61,7 +61,7 @@ from kohaku.projects.reporting_tool import (
     is_reporting_tool_eligible_in_tx,
 )
 from kohaku.projects.shared_artifacts import SharedArtifactStore
-from kohaku.projects.store import WorkStoreError
+from kohaku.projects.store import WorkStoreError, memory_exclusion_markers_path, work_db_path
 from kohaku.runtime_errors import has_owned_work_error
 from kohaku.security.network import is_loopback_host
 from kohaku.utils.helpers import sync_workspace_templates
@@ -633,6 +633,43 @@ def _run_gateway(
             home_key = read_webui_sidebar_state().get("home_session_key")
             return home_key if isinstance(home_key, str) else None
 
+        superagent_enabled = config.superagent.enabled
+        agent.projects_observation_enabled = superagent_enabled
+        projects_db_path = work_db_path(runtime_data_root, owner_store_id)
+        markers_path = memory_exclusion_markers_path(projects_db_path)
+        memory_guard: ProjectMemoryGuard | None
+
+        def _fallback_memory_guard() -> ProjectMemoryGuard:
+            # Without a readable store, keep only sessions once linked to
+            # Projects out of global memory; ordinary chats keep it.
+            return ProjectMemoryGuard(
+                None,
+                store_identity=owner_store_id,
+                home_session_key_provider=_home_session_key,
+                markers_path=markers_path,
+            )
+
+        if not superagent_enabled:
+            work_store = None
+            projects_projection = None
+            projects_mutations = None
+            projects_invalidator = None
+            projects_unavailable_detail = "Projects is turned off."
+            if markers_path.exists():
+                memory_guard = _fallback_memory_guard()
+            elif projects_db_path.exists():
+                # A store from before marker files: read it for isolation only.
+                memory_guard = ProjectMemoryGuard(
+                    WorkStore(projects_db_path, owner_store_id=owner_store_id),
+                    store_identity=owner_store_id,
+                    home_session_key_provider=_home_session_key,
+                    markers_path=markers_path,
+                )
+            else:
+                memory_guard = None
+            agent.set_memory_eligibility_checker(memory_guard)
+            return _build_channel_manager(config, bus, session_manager, cron_service, agent)
+
         try:
             work_store = WorkStore.for_runtime(
                 runtime_data_root, owner_store_id=owner_store_id
@@ -682,16 +719,18 @@ def _run_gateway(
             projects_projection = None
             projects_mutations = None
             projects_unavailable_detail = str(exc)
-            memory_guard = ProjectMemoryGuard(
-                None,
-                store_identity=owner_store_id,
-                home_session_key_provider=_home_session_key,
-            )
+            memory_guard = _fallback_memory_guard()
             projects_invalidator = ProjectsInvalidationCoordinator(
                 bus=bus,
                 work_store=None,
             )
         agent.set_memory_eligibility_checker(memory_guard)
+        return _build_channel_manager(config, bus, session_manager, cron_service, agent)
+
+    def _build_channel_manager(config: Config, bus: MessageBus,
+                               session_manager: SessionManager, cron_service: CronService,
+                               agent: AgentLoop) -> ChannelManager:
+        assert gateway_mcp is not None and recovery is not None and session_processes is not None
 
         def update_skill_state(disabled_skills: set[str]) -> None:
             config.agents.defaults.disabled_skills = sorted(disabled_skills)
@@ -705,14 +744,17 @@ def _run_gateway(
             cron_service=cron_service,
             local_trigger_store=local_triggers,
             webui_runtime_model_name=lambda: agent.model.strip() or None,
-            webui_refresh_runtime_config=_webui_refresh_notification(gateway_agent.refresh_runtime_config),
+            webui_refresh_runtime_config=_webui_refresh_notification(agent.refresh_runtime_config),
             webui_cron_pending_job_ids=lambda key: (
                 agent.pending_cron_job_ids_for_session(key)
                 | agent.pending_local_trigger_ids_for_session(key)
             ),
             webui_static_dist=webui_static_dist,
             webui_runtime_surface=webui_runtime_surface,
-            webui_runtime_capabilities=webui_runtime_capabilities,
+            webui_runtime_capabilities={
+                **(webui_runtime_capabilities or {}),
+                "superagent": config.superagent.enabled,
+            },
             webui_mcp_runtime_status=gateway_mcp.runtime_status,
             webui_mcp_reload=gateway_mcp.reload,
             webui_skill_state_action=update_skill_state,
@@ -816,6 +858,7 @@ def _run_gateway(
     )
 
     async def run() -> bool:
+        nonlocal dispatch_runtime
         handle = await composition.acquire()
         agent = handle.agent
         idle_compaction = config.agents.defaults.idle_compaction
@@ -918,16 +961,17 @@ def _run_gateway(
                 websocket_channel = channels.get_channel("websocket")
                 ws_gateway = getattr(websocket_channel, "gateway", None)
                 http_handler = getattr(ws_gateway, "http", None)
+
+                def _home_key() -> str | None:
+                    hk = read_webui_sidebar_state().get("home_session_key")
+                    return hk if isinstance(hk, str) else None
+
                 try:
                     await work_store.initialize()
                     if dispatch_runtime is not None:
                         await dispatch_runtime.start()
                     if http_handler is not None:
                         http_handler.projects_mutations = projects_mutations
-                    def _home_key() -> str | None:
-                        hk = read_webui_sidebar_state().get("home_session_key")
-                        return hk if isinstance(hk, str) else None
-
                     attach_reporting_tool(
                         agent.tools,
                         work_store,
@@ -959,7 +1003,17 @@ def _run_gateway(
                         )
                 except Exception as exc:
                     logger.warning("Projects work store initialization failed: {}", exc)
-                    agent.set_memory_eligibility_checker(ProjectMemoryGuard(None))
+                    agent.set_memory_eligibility_checker(ProjectMemoryGuard(
+                        None,
+                        store_identity=work_store.owner_store_id,
+                        home_session_key_provider=_home_key,
+                        markers_path=work_store.memory_markers_path,
+                    ))
+                    if dispatch_runtime is not None:
+                        # Do not leave routed delivery running behind an
+                        # unavailable Projects surface.
+                        await dispatch_runtime.close()
+                        dispatch_runtime = None
                     if http_handler is not None:
                         http_handler.projects_projection = None
                         http_handler.projects_mutations = None

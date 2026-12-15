@@ -78,6 +78,9 @@ class ExecutionOwner:
         self._root_turn_started = False
         self._root_turn_id: str | None = None
         self._root_turn_settlement: tuple[SettledTurnDisposition, str | None] | None = None
+        # Set by aclose() only; settlement reads it from the verified owner so the
+        # close command keeps accepting nothing but (backend, owner).
+        self._close_interrupted = False
 
     def __reduce__(self) -> NoReturn:
         raise TypeError("Execution ownership cannot be serialized")
@@ -243,7 +246,6 @@ class ExecutionOwner:
     def resolve_close_settlement(
         owner: ExecutionOwner,
         *,
-        close_interrupted: bool,
         unresolved: bool,
     ) -> tuple[SettledTurnDisposition, str | None] | None:
         """Derive the actual close-time root settlement, or None for non-root owners."""
@@ -254,7 +256,7 @@ class ExecutionOwner:
             turn_id = owner._root_turn_id
         else:
             disposition, turn_id = owner._root_turn_settlement
-        if close_interrupted:
+        if owner._close_interrupted:
             disposition = "interrupted"
         elif unresolved and disposition in {"completed", "stopped"}:
             disposition = "interrupted"
@@ -273,11 +275,8 @@ class ExecutionOwner:
                 interrupted = True
             from kohaku.session.source_store import SourceSessionStore
 
-            SourceSessionStore.settle_execution_close(
-                self._backend,
-                self,
-                close_interrupted=interrupted,
-            )
+            self._close_interrupted = interrupted
+            SourceSessionStore.settle_execution_close(self._backend, self)
         finally:
             self._active = False
             self._lock.release()

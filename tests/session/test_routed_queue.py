@@ -347,14 +347,17 @@ async def test_gate_interruption_never_replays(destination):
     with pytest.raises(asyncio.CancelledError):
         await q.release_next_eligible(key, pre_release_gate=interrupted, settled_predecessor="turn")
     reopened = DestinationRoutedQueue(q.backend)
-    assert reopened.lookup_receipt(key, "a").status == "unconfirmed"
-    assert reopened.withdraw_action(key, "a").status == "unconfirmed"
+    # The turn wakes only after authorization, so an interrupted gate is a hold.
+    held = reopened.lookup_receipt(key, "a")
+    assert held.status == "held" and held.hold_reason == "gate_interrupted"
+    assert not held.admitted_turn_id
     assert (
         await reopened.release_next_eligible(
             key, pre_release_gate=allow, settled_predecessor="turn"
         )
         is None
     )
+    assert reopened.withdraw_action(key, "a").status == "withdrawn"
 
 
 async def test_changed_steer_target_during_gate(destination):
@@ -382,3 +385,97 @@ async def test_changed_steer_target_during_gate(destination):
     assert row.status == "rejected" and row.mode == "steer"
     assert row.followup_id
     assert q.reconcile_session(key) == [row]
+
+
+async def test_held_rows_are_withdrawable_and_free_capacity(destination):
+    """Confirm next_turn, then Stop, four times: the owner can still free the session."""
+    q, args = destination
+    key = args["session_key"]
+    for action in ("h0", "h1", "h2", "h3"):
+        enqueue(q, args, action)
+        held = await q.release_next_eligible(key, pre_release_gate=allow, stopped=True)
+        assert held.status == "held" and held.hold_reason == "stopped"
+    with pytest.raises(CapacityExceededError, match="session"):
+        enqueue(q, args, "h4")
+    withdrawn = q.withdraw_action(key, "h0")
+    assert withdrawn.status == "withdrawn" and not withdrawn.admitted_turn_id
+    assert enqueue(q, args, "h4").status == "queued"
+
+
+async def test_unconfirmed_needs_explicit_owner_acknowledgement(destination):
+    q, args = destination
+    key = args["session_key"]
+    woken = []
+    q.wake_turn = woken.append
+    first = await q.submit_start(**args, action_id="a", pre_release_gate=allow)
+    assert first.status == "authorized" and woken == [first]
+    # Authorized is never cancelled by a withdrawal or an acknowledgement.
+    assert q.withdraw_action(key, "a", acknowledge_uncertain=True).status == "authorized"
+    uncertain = q.mark_uncertain(first)
+    assert uncertain.status == "unconfirmed"
+    blocked = await q.submit_start(**args, action_id="b", pre_release_gate=allow)
+    assert blocked.status == "rejected" and blocked.hold_reason == "busy"
+    assert q.withdraw_action(key, "a").status == "unconfirmed"
+    closed = q.withdraw_action(key, "a", acknowledge_uncertain=True)
+    assert closed.status == "withdrawn" and closed.hold_reason == "marked_not_sent"
+    assert q.withdraw_action(key, "a", acknowledge_uncertain=True) == closed
+    with pytest.raises(ValueError):
+        q.confirm_consumed(key, "a", delivery_id=first.admitted_turn_id)
+    third = await q.submit_start(**args, action_id="c", pre_release_gate=allow)
+    assert third.status == "authorized" and [r.action_id for r in woken] == ["a", "c"]
+
+
+async def test_acknowledgement_wins_over_a_gate_still_running(destination):
+    q, args = destination
+    key = args["session_key"]
+    woken = []
+    q.wake_turn = woken.append
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow(row):
+        entered.set()
+        await finish.wait()
+        return await allow(row)
+
+    task = asyncio.create_task(q.submit_start(**args, action_id="a", pre_release_gate=slow))
+    await asyncio.wait_for(entered.wait(), 2)
+    assert q.withdraw_action(key, "a").status == "unconfirmed"
+    assert q.withdraw_action(key, "a", acknowledge_uncertain=True).status == "withdrawn"
+    finish.set()
+    result = await task
+    assert result.status == "withdrawn" and not result.admitted_turn_id and woken == []
+
+
+async def test_stale_copy_transition_updates_the_durable_row(destination):
+    q, args = destination
+    key = args["session_key"]
+    q.active_steer = lambda key: ("run", "turn")
+
+    async def refuse(row):
+        return False
+
+    q.deliver_steer = refuse
+    async with acquire_execution(q.backend, key, run_id="run") as owner:
+        owner.begin_root_turn(turn_id="turn")
+        seen = []
+
+        async def capture(row):
+            decision = await allow(row)
+            seen.append(row)
+            return decision
+
+        row = await q.submit_steer(
+            **args,
+            action_id="s",
+            target_run_id="run",
+            target_turn_id="turn",
+            pre_release_gate=capture,
+        )
+    assert row.status == "unconfirmed" and row.hold_reason == "delivery_uncertain"
+    authorized = row.model_copy(update={"status": "authorized", "hold_reason": None})
+    # A settlement holding the stale authorized copy neither raises nor rewrites.
+    assert q.mark_uncertain(authorized) == row
+    assert q._transition(seen[0], "held", "late").followup_id == row.followup_id
+    assert q.lookup_receipt(key, "s").admitted_turn_id == row.admitted_turn_id
+    with pytest.raises(ValueError, match="Unknown routed receipt"):
+        q._transition(row.model_copy(update={"receipt_id": "missing"}), "held")

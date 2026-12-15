@@ -43,27 +43,55 @@ describe("DispatchStatusBadge", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it.each(["pending_claim", "queued", "claimed", "unconfirmed"] as const)(
+  it.each(["pending_claim", "queued", "claimed", "held"] as const)(
     "retries withdrawal for %s with one operation ID", async status => {
       const before = status === "pending_claim" || status === "queued";
+      const after = status === "claimed" ? "unconfirmed" : "withdrawn";
       const requestMutation = vi.fn().mockRejectedValueOnce(new Error("timeout"))
         .mockResolvedValueOnce({
           action_id: "act_1", withdrawn_before_claim: before, reconciliation_requested: !before,
-          status: before ? "withdrawn" : "unconfirmed",
-          delivery_label: before ? "Withdrawn" : "Delivery unconfirmed",
+          status: after, delivery_label: after === "withdrawn" ? "Withdrawn" : "Delivery unconfirmed",
         });
-      render(<DispatchStatusBadge dispatch={{ ...queued, status }} transport={{ requestMutation }} />);
-      const button = screen.getByRole("button", { name: status === "unconfirmed" ? "Reconcile" : "Withdraw" });
+      render(<DispatchStatusBadge dispatch={{ ...queued, status, hold_reason: status === "held" ? "stopped" : null }}
+        transport={{ requestMutation }} />);
+      const button = screen.getByRole("button", { name: "Withdraw" });
+      expect(screen.queryByText(/will not be resent/)).toBeNull();
       fireEvent.click(button);
       await screen.findByRole("alert");
       fireEvent.click(button);
-      await screen.findByText(before ? "Withdrawn before claim" : "Reconciliation requested");
+      if (before) await screen.findByText("Withdrawn before claim");
+      else if (after === "unconfirmed") await screen.findByText("Reconciliation requested");
+      else await screen.findByText("Withdrawn");
       expect(requestMutation).toHaveBeenCalledWith("projects.dispatch.withdraw", {
         action_id: "act_1", project_id: "p", operation_id: expect.stringMatching(/^op_/),
       }, expect.any(Number));
       expect(requestMutation.mock.calls[0]).toEqual(requestMutation.mock.calls[1]);
       expect(screen.queryByRole("button")).toBeNull();
-      if (!before) expect(screen.queryByText("Withdrawn")).toBeNull();
+      if (after === "unconfirmed") expect(screen.queryByText("Withdrawn")).toBeNull();
     },
   );
+
+  it("closes an unconfirmed delivery only as an explicit owner 'not sent' choice", async () => {
+    const requestMutation = vi.fn().mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({
+        action_id: "act_1", withdrawn_before_claim: false, reconciliation_requested: true,
+        status: "withdrawn", delivery_label: "Marked not sent",
+      });
+    render(<DispatchStatusBadge dispatch={{ ...queued, status: "unconfirmed" }}
+      transport={{ requestMutation }} />);
+    expect(screen.queryByRole("button", { name: "Reconcile" })).toBeNull();
+    expect(screen.getByText(/It will not be resent\./)).toBeVisible();
+    const button = screen.getByRole("button", { name: "Mark as not sent" });
+    fireEvent.click(button);
+    await screen.findByRole("alert");
+    fireEvent.click(button);
+    await screen.findByText("Marked not sent");
+    expect(requestMutation).toHaveBeenCalledWith("projects.dispatch.withdraw", {
+      action_id: "act_1", project_id: "p", operation_id: expect.stringMatching(/^op_/),
+      acknowledge_uncertain: true,
+    }, expect.any(Number));
+    expect(requestMutation.mock.calls[0]).toEqual(requestMutation.mock.calls[1]);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Reconciliation requested")).toBeNull();
+  });
 });

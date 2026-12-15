@@ -262,6 +262,10 @@ export function AgentActivityCluster({
   const plan = isTurnStreaming && showTurnDuration && livePlan && livePlan.length > 0
     ? livePlan
     : null;
+  // A SuperAgent gateway sends its sanitized `working_direction` (null when it
+  // withholds unsafe text); the header then shows only that, never raw notes.
+  // A gateway without SuperAgent sends no such field, and the header keeps the
+  // ordinary chat behaviour of summarizing the turn's own notes and plan.
   const liveDirection = useMemo(() => {
     if (!isTurnStreaming || !showTurnDuration) return undefined;
     if (effectiveRunState && "working_direction" in effectiveRunState) {

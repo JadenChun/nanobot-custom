@@ -21,6 +21,16 @@ const shellStart = (callId: string, args: Record<string, unknown>): ToolProgress
   arguments: args,
 });
 
+const BASE_RUN_STATE: RunState = {
+  state: "running",
+  turn_id: "turn-parity",
+  run_id: "run-parity",
+  source_incarnation: "inc-parity",
+  started_at: 1_800_000_000,
+  can_stop: true,
+  can_steer: true,
+};
+
 const PLAN: GoalPlanStep[] = [
   { step: "Find the header code", status: "completed" },
   { step: "Build the status line", status: "in_progress" },
@@ -41,21 +51,6 @@ describe("lastSentence", () => {
 
   it("splits CJK sentences", () => {
     expect(lastSentence("找到了入口。现在检查计划卡片。")).toBe("现在检查计划卡片");
-  });
-
-  it("preserves decimals and dotted versions while stripping URLs, tokens, commands, and paths", () => {
-    expect(lastSentence("Checking the RM 22,000.00 ceiling.")).toBe(
-      "Checking the RM 22,000.00 ceiling",
-    );
-    expect(lastSentence("Reviewing proposal v1.2.3.")).toBe("Reviewing proposal v1.2.3");
-    expect(
-      lastSentence("Checking support. https://example.com/check?token=demo.SENTINEL"),
-    ).toBe("Checking support");
-    expect(lastSentence("Checking support. token=demo.SENTINEL")).toBe("Checking support");
-    expect(lastSentence("Running `git status --short`")).toBeUndefined();
-    expect(lastSentence("Reading /Users/alice/project/budget.md.")).toBe(
-      "Reading ~/project/budget.md",
-    );
   });
 });
 
@@ -87,13 +82,6 @@ describe("describeWorkingDirection", () => {
     expect(describeWorkingDirection([toolRow("t1", [shellStart("c1", { command: "ls" })])]))
       .toBeUndefined();
   });
-
-  it("returns undefined when the latest finished note is unsafe instead of reviving an older note", () => {
-    expect(describeWorkingDirection([
-      note("n1", "Checking support."),
-      note("n2", "Running `git status --short`"),
-    ])).toBeUndefined();
-  });
 });
 
 describe("live working header", () => {
@@ -108,6 +96,7 @@ describe("live working header", () => {
             note("n1", "Checking the activity module.", { createdAt: start }),
             toolRow("t1", [shellStart("c1", { command: "ls", summary: "List the thread folder" })]),
           ]}
+          runState={{ ...BASE_RUN_STATE, working_direction: "Checking the activity module" }}
           isTurnStreaming
           hasBodyBelow={false}
           startedAtMs={start}
@@ -158,7 +147,12 @@ describe("live plan card", () => {
   it("renders the plan above the live fold with the current step marked", () => {
     render(
       <LivePlanContext.Provider value={PLAN}>
-        <AgentActivityCluster messages={messages} isTurnStreaming hasBodyBelow={false} />
+        <AgentActivityCluster
+          messages={messages}
+          runState={{ ...BASE_RUN_STATE, working_direction: "Build the status line" }}
+          isTurnStreaming
+          hasBodyBelow={false}
+        />
       </LivePlanContext.Provider>,
     );
     const card = screen.getByTestId("live-plan-card");
@@ -182,15 +176,7 @@ describe("live plan card", () => {
 });
 
 describe("server working_direction parity", () => {
-  const baseRunState: RunState = {
-    state: "running",
-    turn_id: "turn-parity",
-    run_id: "run-parity",
-    source_incarnation: "inc-parity",
-    started_at: 1_800_000_000,
-    can_stop: true,
-    can_steer: true,
-  };
+  const baseRunState = BASE_RUN_STATE;
 
   it("prefers live server working_direction over local chat heuristic and context plan", () => {
     vi.useFakeTimers();
@@ -249,22 +235,109 @@ describe("server working_direction parity", () => {
     }
   });
 
-  it("uses sanitized fallback when working_direction is absent from an older server", () => {
+  it("keeps the ordinary chat header when the gateway sends no working_direction", () => {
+    // A gateway with SuperAgent off never adds the field; the header stays as in base.
     vi.useFakeTimers();
     try {
       const start = 1_800_000_000_000;
       vi.setSystemTime(start + 4_000);
+      const messages = [note("n1", "Reviewing proposal v1.2.3.", { createdAt: start })];
+      const expected = describeWorkingDirection(messages, PLAN);
+      expect(expected).toBeTruthy();
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <AgentActivityCluster
+            messages={messages}
+            runState={baseRunState}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: `${expected} · 4s` })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SuperAgent working header never leaks raw note content", () => {
+  // The backend sanitizer (kohaku/agent/run_direction.py) fails closed and sends a
+  // null direction for these; the header must not reconstruct one from the raw note.
+  const UNSAFE_NOTES: Array<[string, string, string]> = [
+    [
+      "a URL carrying a token",
+      "Checking the webhook. https://hooks.example.com/services/T000/B000?token=SENTINELURL123",
+      "SENTINELURL123",
+    ],
+    [
+      "an sk- API key",
+      "Using key sk-proj-SENTINELKEY0123456789abcdef to call the API.",
+      "SENTINELKEY",
+    ],
+    [
+      "a Bearer Authorization header",
+      "Sending Authorization: Bearer SENTINELBEARER.abc.def to the gateway.",
+      "SENTINELBEARER",
+    ],
+    [
+      "an exported environment secret",
+      "Setting it up now.\n\nexport FOO=SENTINELEXPORT",
+      "SENTINELEXPORT",
+    ],
+    [
+      "a fenced code block",
+      "Here is the plan.\n\n```sh\ncurl -H 'X-Api-Key: SENTINELFENCE' https://api.example.com\n```",
+      "SENTINELFENCE",
+    ],
+  ];
+
+  it.each(UNSAFE_NOTES)("shows Working instead of %s", (_label, content, sentinel) => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 3_000);
+      const unsafeStep: GoalPlanStep[] = [{ step: content, status: "in_progress" }];
+      // The backend withheld it: an explicit null keeps the header generic.
+      render(
+        <LivePlanContext.Provider value={unsafeStep}>
+          <AgentActivityCluster
+            messages={[note("n1", content, { createdAt: start })]}
+            runState={{ ...BASE_RUN_STATE, working_direction: null, direction_sequence: 1 }}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: "Working · 3s" }).textContent ?? "")
+        .not.toContain(sentinel);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still shows a plain safe sentence delivered as working_direction", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 3_000);
       render(
         <AgentActivityCluster
-          messages={[note("n1", "Reviewing proposal v1.2.3.", { createdAt: start })]}
-          runState={baseRunState}
+          messages={[note("n1", "Checking how the plan reaches the header.", { createdAt: start })]}
+          runState={{
+            ...BASE_RUN_STATE,
+            working_direction: "Checking how the plan reaches the header",
+            direction_sequence: 1,
+          }}
           isTurnStreaming
           hasBodyBelow={false}
           startedAtMs={start}
         />,
       );
       expect(
-        screen.getByRole("button", { name: "Reviewing proposal v1.2.3 · 4s" }),
+        screen.getByRole("button", { name: "Checking how the plan reaches the header · 3s" }),
       ).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

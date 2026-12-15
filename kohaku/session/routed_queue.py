@@ -1,8 +1,10 @@
 """Destination receipts. No client, helper queue or dispatch database is required.
 
 Session files lock serializes capacity and receipt CAS across processes. Never
-await under that lock. An interrupted gate leaves an unconfirmed reservation,
-never an automatically replayable instruction.
+await under that lock. A refused or interrupted gate never woke the turn, so it
+leaves a held reservation. Held and queued rows are owner-withdrawable; an
+ambiguous unconfirmed row ends only by explicit owner acknowledgement. Nothing
+here is ever replayed automatically.
 """
 
 from __future__ import annotations
@@ -81,7 +83,11 @@ class RoutedInputRecord(BaseModel):
 PreReleaseGate = Callable[[RoutedInputRecord], Awaitable[PreReleaseDecision]]
 Delivery = Callable[[RoutedInputRecord], Awaitable[bool]]
 _records = TypeAdapter(list[RoutedInputRecord])
+# Held rows stay counted until the owner withdraws them; they are never released.
 _pending = {"queued", "authorized", "unconfirmed", "held"}
+_terminal = {"consumed", "withdrawn", "rejected"}
+# Destination hold_reason for an owner-acknowledged "not delivered, do not resend".
+MARKED_NOT_SENT = "marked_not_sent"
 
 
 class CapacityExceededError(RuntimeError):
@@ -168,12 +174,16 @@ class DestinationRoutedQueue:
     ) -> RoutedInputRecord:
         with self.backend.locked_session_files():
             rows = self._read()
-            # A synchronous mailbox consumer can win while delivery is awaiting an ack.
-            current = next(r for r in rows if r.receipt_id == old.receipt_id)
-            if current.status == "consumed":
+            # Callers may hold a stale copy; always update the durable row in place.
+            i = next((n for n, r in enumerate(rows) if r.receipt_id == old.receipt_id), None)
+            if i is None:
+                raise ValueError("Unknown routed receipt")
+            current = rows[i]
+            # A synchronous mailbox consumer or an owner withdrawal can win while
+            # delivery or the gate is awaiting; terminal destination truth stands.
+            if current.status in _terminal:
                 return current
-            i = rows.index(old)
-            rows[i] = old.model_copy(
+            rows[i] = current.model_copy(
                 update=dict(
                     status=status, hold_reason=reason, updated_at=datetime.now(UTC), **updates
                 )
@@ -181,12 +191,43 @@ class DestinationRoutedQueue:
             self._save(rows)
             return rows[i]
 
-    def withdraw_action(self, session_key: str, action_id: str) -> RoutedInputRecord | None:
+    def withdraw_action(
+        self, session_key: str, action_id: str, *, acknowledge_uncertain: bool = False
+    ) -> RoutedInputRecord | None:
+        """Withdraw rows that provably never woke a turn.
+
+        ``queued`` and ``held`` rows were never admitted. An ``unconfirmed`` row is
+        ambiguous; only an explicit owner acknowledgement closes it as "not
+        delivered, do not resend". It is never replayed. Anything else returns the
+        current receipt for reconciliation.
+        """
         with self.backend.locked_session_files():
             row = self.lookup_receipt(session_key, action_id)
-            if row and row.status == "queued":
+            if row and row.status in ("queued", "held"):
                 return self._transition(row, "withdrawn")
+            if row and row.status == "unconfirmed" and acknowledge_uncertain:
+                return self._transition(row, "withdrawn", MARKED_NOT_SENT)
             return row
+
+    def hold_interrupted_gates(self) -> list[RoutedInputRecord]:
+        """Startup only: a gate that never returned never woke its turn or steer."""
+        with self.backend.locked_session_files():
+            rows = self._read()
+            changed: list[RoutedInputRecord] = []
+            now = datetime.now(UTC)
+            for i, row in enumerate(rows):
+                if row.status == "unconfirmed" and row.hold_reason == "gate_pending":
+                    rows[i] = row.model_copy(
+                        update={
+                            "status": "held",
+                            "hold_reason": "gate_interrupted",
+                            "updated_at": now,
+                        }
+                    )
+                    changed.append(rows[i])
+            if changed:
+                self._save(rows)
+            return changed
 
     def confirm_consumed(
         self, session_key: str, action_id: str, *, delivery_id: str
@@ -438,7 +479,14 @@ class DestinationRoutedQueue:
         return None
 
     def mark_uncertain(self, row: RoutedInputRecord) -> RoutedInputRecord:
-        return self._transition(row, "unconfirmed", "delivery_interrupted")
+        """Only an authorized row can become ambiguous; others keep their truth."""
+        with self.backend.locked_session_files():
+            current = self.lookup_receipt(row.session_key, row.action_id)
+            if current is None or current.receipt_id != row.receipt_id:
+                raise ValueError("Unknown routed receipt")
+            if current.status != "authorized":
+                return current
+            return self._transition(current, "unconfirmed", "delivery_interrupted")
 
     async def _authorize(self, row: RoutedInputRecord, gate: PreReleaseGate) -> RoutedInputRecord:
         result = await self._gate_under_guard(row, gate)
@@ -459,7 +507,12 @@ class DestinationRoutedQueue:
             with guard:
                 if reason := self._blocked(row):
                     return self._transition(row, refusal, reason)
-                decision = await gate(row)
+                try:
+                    decision = await gate(row)
+                except BaseException:
+                    # The turn is woken only after the authorized transition below.
+                    self._transition(row, "held", "gate_interrupted")
+                    raise
                 if not decision.allowed or decision.status != "authorized":
                     return self._transition(
                         row,

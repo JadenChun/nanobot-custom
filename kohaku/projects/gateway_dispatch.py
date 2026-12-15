@@ -73,8 +73,10 @@ class GatewayDispatch:
 
     async def start(self) -> None:
         # A previous process cannot still own a live mailbox or a scheduled wake.
-        # Never resubmit an authorized attempt from its receipt.
+        # Never resubmit an authorized attempt from its receipt. A gate that never
+        # returned never woke anything, so it is held rather than ambiguous.
         await self.dispatcher.hold_abandoned_reservations()
+        self.queue.hold_interrupted_gates()
         pending = await self.dispatcher.reconcile_all_pending()
         for item in pending:
             key = item["session_key"]
@@ -203,14 +205,22 @@ class GatewayDispatch:
         )
         restore_pending_followup_id(msg, row.followup_id)
         self.followups[row.followup_id] = row
-        return await self.agent.run_control.enqueue_steer(
-            row.session_key,
-            msg,
-            turn_id=row.target_turn_id,
-            exact_target=RunStopTarget(
-                chat, row.source_origin.incarnation, row.target_turn_id, row.target_run_id
-            ),
-        )
+        accepted = False
+        try:
+            accepted = await self.agent.run_control.enqueue_steer(
+                row.session_key,
+                msg,
+                turn_id=row.target_turn_id,
+                exact_target=RunStopTarget(
+                    chat, row.source_origin.incarnation, row.target_turn_id, row.target_run_id
+                ),
+            )
+        finally:
+            if accepted is not True:
+                # The queue records this attempt as unconfirmed; settlement must not
+                # act on the stale authorized copy.
+                self.followups.pop(row.followup_id, None)
+        return accepted
 
     def followups_consumed(self, key: str, identifiers: tuple[str, ...]) -> None:
         for identifier in identifiers:

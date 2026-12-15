@@ -27,6 +27,7 @@ from kohaku.projects.receipts import (
 from kohaku.projects.store import WorkStore, WorkStoreError
 from kohaku.session.input_attempt import InputAttemptSource
 from kohaku.session.routed_queue import (
+    MARKED_NOT_SENT,
     CapacityExceededError,
     DestinationRoutedQueue,
     PreReleaseDecision,
@@ -127,7 +128,9 @@ class DestinationQueueProtocol(Protocol):
     async def release_next_eligible(
         self, session_key: str, *, pre_release_gate: PreReleaseGate
     ) -> RoutedInputRecord | None: ...
-    def withdraw_action(self, session_key: str, action_id: str) -> RoutedInputRecord | None: ...
+    def withdraw_action(
+        self, session_key: str, action_id: str, *, acknowledge_uncertain: bool = False
+    ) -> RoutedInputRecord | None: ...
     def reconcile_session(self, session_key: str) -> object: ...
     def lookup_receipt(self, session_key: str, action_id: str) -> RoutedInputRecord | None: ...
 
@@ -192,6 +195,8 @@ def _label(row: sqlite3.Row) -> str:
         return "Send pending"
     if status == "consumed":
         return "Guidance applied" if row["mode"] == "steer" else "Started"
+    if status == "withdrawn" and row["hold_reason"] == MARKED_NOT_SENT:
+        return "Marked not sent"
     return {
         "pending_claim": "Ready",
         "claimed": "Send pending",
@@ -201,6 +206,16 @@ def _label(row: sqlite3.Row) -> str:
         "withdrawn": "Withdrawn",
         "rejected": "Rejected",
     }[status]
+
+
+def _evidence(record: RoutedInputRecord) -> str:
+    return json.dumps(
+        dict(
+            receipt_id=record.receipt_id,
+            admitted_turn_id=record.admitted_turn_id,
+            followup_id=record.followup_id,
+        )
+    )
 
 
 def _payload(row: sqlite3.Row, replayed: bool = False) -> DispatchStatusPayload:
@@ -335,6 +350,9 @@ def _matches(row: sqlite3.Row, record: RoutedInputRecord) -> bool:
         )
     )
 
+
+# Local placeholder written when no destination record was returned at all.
+_RECEIPT_MISSING = "receipt_missing"
 
 # Same predicate for the explicit correction hook and automatic correction flagging.
 _FLAG = """UPDATE dispatch_attempts SET review_flagged=1,updated_at=?
@@ -603,16 +621,38 @@ class ProjectsDispatcher:
         return result
 
     async def pre_release_gate(self, record: RoutedInputRecord) -> PreReleaseDecision:
+        # A refused or failed gate means the destination never woke the turn: hold
+        # it. An authorization that committed after the timeout is revoked here,
+        # so it can only be released again through a fresh owner confirmation.
         try:
             async with asyncio.timeout(self.gate_timeout):
                 return await self._authorize(record)
         except (WorkStoreError, sqlite3.Error):
-            return PreReleaseDecision(False, "unconfirmed", "Projects unavailable")
-        except (OSError, asyncio.CancelledError) as exc:
-            await self._merge(record.action_id, None)
-            if isinstance(exc, asyncio.CancelledError):
-                raise
-            return PreReleaseDecision(False, "unconfirmed", "Delivery unconfirmed")
+            reason = "Held · Projects unavailable"
+            await self._hold_failed_gate(record.action_id, reason)
+            return PreReleaseDecision(False, "held", reason)
+        except asyncio.CancelledError:
+            await self._hold_failed_gate(record.action_id, "Held · authorization interrupted")
+            raise
+        except OSError:
+            reason = "Held · authorization timed out"
+            await self._hold_failed_gate(record.action_id, reason)
+            return PreReleaseDecision(False, "held", reason)
+
+    async def _hold_failed_gate(self, action: str, reason: str) -> None:
+        def hold(c: sqlite3.Connection) -> None:
+            c.execute(
+                """UPDATE dispatch_attempts SET status='held',hold_reason=?,updated_at=?
+                WHERE action_id=? AND status IN ('claimed','queued','authorized')""",
+                (reason, utc_now().isoformat(), action),
+            )
+
+        # Serialized behind any authorization still committing in its thread. If
+        # Projects stays unavailable, startup reconciliation adopts the held receipt.
+        try:
+            await self.store.run_write(hold)
+        except (WorkStoreError, sqlite3.Error, OSError):
+            pass
 
     async def _authorize(self, record: RoutedInputRecord) -> PreReleaseDecision:
         action = record.action_id
@@ -687,10 +727,21 @@ class ProjectsDispatcher:
 
         def authorize(c: sqlite3.Connection) -> PreReleaseDecision:
             row = _attempt(c, action)
-            if row["status"] not in ("claimed", "queued") or not _matches(row, record):
+            if _matches(row, record) and row["status"] in ("withdrawn", "rejected"):
+                return PreReleaseDecision(False, "rejected", row["hold_reason"] or "Withdrawn")
+            if _matches(row, record) and row["status"] == "held":
+                return PreReleaseDecision(
+                    False, "held", row["hold_reason"], bool(row["review_flagged"])
+                )
+            if not _matches(row, record) or row["status"] == "consumed":
                 return PreReleaseDecision(
                     False, "unconfirmed", row["hold_reason"], bool(row["review_flagged"])
                 )
+            if row["status"] not in ("claimed", "queued"):
+                # Refused here, so the destination never wakes it: hold, never retry.
+                reason = "Held · delivery state changed"
+                _set(c, action, "held", reason)
+                return PreReleaseDecision(False, "held", reason, bool(row["review_flagged"]))
             try:
                 fresh, active = snapshot(c)
                 _check(c, fresh)
@@ -737,25 +788,33 @@ class ProjectsDispatcher:
         def merge(c: sqlite3.Connection) -> DispatchStatusPayload:
             row = _attempt(c, action)
             old = row["status"]
-            if old in ("consumed", "withdrawn", "held", "rejected") or (
+            if old in ("consumed", "withdrawn", "rejected") or (
                 expected_update and row["updated_at"] != expected_update
             ):
                 return _view(c, action)
-            if not record or not _matches(row, record) or not record.receipt_id:
+            verified = bool(record and record.receipt_id and _matches(row, record))
+            if old == "held":
+                # A hold never wakes anything. Only a terminal destination receipt
+                # (owner withdrawal or refusal) moves it on.
+                if record and verified and record.status in ("withdrawn", "rejected"):
+                    _set(c, action, record.status, record.hold_reason, _evidence(record))
+                return _view(c, action)
+            if not record:
+                # Lost acknowledgement: only the destination receipt can settle it.
+                _set(c, action, "unconfirmed", _RECEIPT_MISSING)
+            elif not verified:
                 _set(c, action, "unconfirmed")
             elif record.status == "queued" and record.mode != "next_turn":
                 _set(c, action, "unconfirmed")
-            elif record.status == "queued" and old == "authorized":
+            elif record.status == "queued" and not (
+                old in ("pending_claim", "claimed")
+                or (old == "unconfirmed" and row["hold_reason"] == _RECEIPT_MISSING)
+            ):
+                # Status is monotonic: a late queued receipt never moves a row back
+                # from authorized or destination-reported unconfirmed.
                 return _view(c, action)
             else:
-                evidence = json.dumps(
-                    dict(
-                        receipt_id=record.receipt_id,
-                        admitted_turn_id=record.admitted_turn_id,
-                        followup_id=record.followup_id,
-                    )
-                )
-                _set(c, action, record.status, record.hold_reason, evidence)
+                _set(c, action, record.status, record.hold_reason, _evidence(record))
             return _view(c, action)
 
         return await self.store.run_write(merge)
@@ -775,8 +834,29 @@ class ProjectsDispatcher:
     async def record_destination(self, record: RoutedInputRecord) -> None:
         await self._merge(record.action_id, record)
 
+    async def _close_unadmitted(
+        self,
+        action: str,
+        status: str,
+        reason: str | None,
+        *,
+        expected_update: str | None = None,
+    ) -> DispatchStatusPayload:
+        """Close an attempt the destination verifiably holds no receipt for."""
+
+        def close(c: sqlite3.Connection) -> DispatchStatusPayload:
+            row = _attempt(c, action)
+            if row["status"] not in ("consumed", "withdrawn", "rejected") and (
+                not expected_update or row["updated_at"] == expected_update
+            ):
+                _set(c, action, status, reason)
+            return _view(c, action)
+
+        return await self.store.run_write(close)
+
     @_translate_store_errors
     async def reconcile_all_pending(self) -> list[DispatchStatusPayload]:
+        """Startup only, before any new confirmation can reach the destination."""
         rows: list[sqlite3.Row] = await self.store.run_read(
             lambda c: c.execute("""SELECT * FROM dispatch_attempts
             WHERE status IN ('claimed','queued','authorized','unconfirmed')""").fetchall()
@@ -787,16 +867,49 @@ class ProjectsDispatcher:
             try:
                 await asyncio.to_thread(self.queue.reconcile_session, session)
                 record = await asyncio.to_thread(self.queue.lookup_receipt, session, action)
+                absent = record is None
             except (OSError, ValueError):
-                record = None
+                record, absent = None, False
+            if (
+                absent
+                and row["status"] in ("claimed", "unconfirmed")
+                and row["destination_receipt_json"] is None
+            ):
+                # The destination ledger (read under its session lock) never admitted
+                # this attempt, so nothing can wake it: release the step claim.
+                results.append(
+                    await self._close_unadmitted(
+                        action,
+                        "rejected",
+                        "Not admitted · interrupted before delivery",
+                        expected_update=row["updated_at"],
+                    )
+                )
+                continue
             results.append(await self._merge(action, record, expected_update=row["updated_at"]))
         return results
 
     @_translate_store_errors
     async def withdraw_dispatch(
-        self, *, operation_id: str, project_id: str, action_id: str, actor_id: str = "owner"
+        self,
+        *,
+        operation_id: str,
+        project_id: str,
+        action_id: str,
+        actor_id: str = "owner",
+        acknowledge_uncertain: bool = False,
     ) -> DispatchStatusPayload:
-        digest = canonical_payload_digest([project_id, action_id, actor_id])
+        """Withdraw a never-admitted attempt, or close an ambiguous one by owner choice.
+
+        ``acknowledge_uncertain`` records "not delivered, do not resend" for an
+        unconfirmed attempt. It is terminal, releases the session and the step
+        claim, and is never replayed. It cannot cancel an authorized or consumed
+        attempt.
+        """
+        parts = [project_id, action_id, actor_id]
+        if acknowledge_uncertain:
+            parts.append("acknowledge_uncertain")
+        digest = canonical_payload_digest(parts)
 
         def withdraw(c: sqlite3.Connection) -> tuple[bool, bool, str]:
             row = _attempt(c, action_id)
@@ -821,17 +934,37 @@ class ProjectsDispatcher:
                 actor_kind="owner",
                 actor_id=actor_id,
                 payload_digest=digest,
-                result={"before": before, "action_id": action_id},
+                result={
+                    "before": before,
+                    "action_id": action_id,
+                    "acknowledge_uncertain": acknowledge_uncertain,
+                },
             )
             return False, before, row["source_session_key"]
 
         replayed, before, session = await self.store.run_write(withdraw)
         if not before and not replayed:
             try:
-                record = await asyncio.to_thread(self.queue.withdraw_action, session, action_id)
+                record = await asyncio.to_thread(
+                    self.queue.withdraw_action,
+                    session,
+                    action_id,
+                    acknowledge_uncertain=acknowledge_uncertain,
+                )
+                absent = record is None
             except (OSError, ValueError):
-                record = None
-            result = await self._merge(action_id, record)
+                record, absent = None, False
+            status = await self.store.run_read(lambda c: str(_attempt(c, action_id)["status"]))
+            if absent and (acknowledge_uncertain or status in ("held", "claimed")):
+                # No destination receipt exists, so nothing can wake this attempt. An
+                # in-flight confirmation that reserves later is refused at its gate.
+                result = await self._close_unadmitted(
+                    action_id,
+                    "withdrawn",
+                    MARKED_NOT_SENT if acknowledge_uncertain else None,
+                )
+            else:
+                result = await self._merge(action_id, record)
         else:
             result = await self.store.run_read(lambda c: _view(c, action_id))
         return dict(

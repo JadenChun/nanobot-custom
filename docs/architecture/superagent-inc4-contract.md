@@ -129,13 +129,27 @@ Response (`200 OK`):
 }
 ```
 
+- `queued` and `held` attempts are always withdrawable. Held attempts count toward
+  destination capacity until the owner withdraws them; they are never released
+  automatically.
+- Optional `"acknowledge_uncertain": true` (owner only; must be a JSON boolean, else
+  `400`) closes an `unconfirmed` attempt as **not delivered, do not resend**. The
+  attempt becomes `withdrawn` with the destination reason `marked_not_sent` and the
+  label **`Marked not sent`**. This frees the session and the step claim, and the
+  attempt is never replayed. It has no effect on `authorized` or `consumed`. The flag
+  is part of the operation digest, so reusing an `operation_id` with a different flag
+  value returns `payload_conflict`.
+
 ### Delivery Status Display Labels (WebUI & Projection)
 - Pre-send: **`Ready`**
 - After owner clicks confirm (in-flight): **`Send pending`**
 - On durable `queued` receipt: **`Queued after…`** (only with durable receipt!)
 - On `authorized` (`start` before worker start confirmed): **`Start authorized · awaiting worker`**
 - On `consumed` (`steer`): **`Guidance applied`** (ONLY on verified consumption!)
-- On `unconfirmed`: **`Delivery unconfirmed`**
+- On `unconfirmed`: **`Delivery unconfirmed`**, with the owner action **`Mark as not sent`**
+- On a failed or interrupted pre-release gate: **`Held · Projects unavailable`**,
+  **`Held · authorization timed out`** or **`Held · authorization interrupted`**
+- On restart with no destination receipt: **`Not admitted · interrupted before delivery`** (`rejected`)
 - On `held` with stale input: **`Held · budget changed`** (or specific hold reason)
 - On active Stop: **`Stopping`** until confirmed; stale Projects controls NEVER simulate Stop.
 

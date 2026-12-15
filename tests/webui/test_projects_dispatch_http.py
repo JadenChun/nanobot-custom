@@ -7,7 +7,7 @@ import pytest
 
 from kohaku.projects import DispatchError, ProjectsMutationService
 from kohaku.session.routed_queue import DestinationRoutedQueue
-from tests.projects.dispatch_support import dispatcher, link, request, seed
+from tests.projects.dispatch_support import KEY, dispatcher, link, request, seed
 from tests.webui.test_projects_mutations_http import _post_req, _setup_http, _ws_connection
 
 
@@ -91,6 +91,52 @@ async def test_error_contract(tmp_path: Path, code: str, monkeypatch: pytest.Mon
         )
         assert result.status_code == (503 if code == "projects_unavailable" else 409)
         assert json.loads(result.body) == {"error": code, "detail": code, "details": {}}
+    finally:
+        if lease.close:
+            await lease.close()
+
+
+async def test_owner_marks_unconfirmed_dispatch_not_sent(tmp_path: Path) -> None:
+    store, sessions, lease, _, _, _, http, token, _ = await _setup_http(tmp_path)
+    try:
+        queue = DestinationRoutedQueue(sessions.routed_backend)
+        origin = await seed(queue.backend)
+        await link(store, origin)
+        service = dispatcher(store, queue, "next_turn")
+        http.projects_mutations = ProjectsMutationService(store, dispatcher=service)
+        conn = _ws_connection()
+        confirmed = await http.dispatch_webui_mutation(
+            conn, "projects.dispatch.confirm", dict(request(origin), operation_id="confirm")
+        )
+        action_id = json.loads(confirmed.body)["action_id"]
+        row = queue.lookup_receipt(KEY, action_id)
+        assert row
+        await service.record_destination(
+            queue._transition(row, "unconfirmed", "delivery_interrupted")
+        )
+        path = "/api/projects/dispatch/withdraw"
+        base = dict(project_id="p", action_id=action_id)
+        invalid = await http.dispatch(
+            None,
+            _post_req(path, token, dict(base, operation_id="bad", acknowledge_uncertain="yes")),
+        )
+        assert invalid and invalid.status_code == 400
+        plain = await http.dispatch(None, _post_req(path, token, dict(base, operation_id="plain")))
+        assert plain and json.loads(plain.body)["status"] == "unconfirmed"
+        body = dict(base, operation_id="ack", acknowledge_uncertain=True)
+        marked = await http.dispatch(None, _post_req(path, token, body))
+        assert marked and marked.status_code == 200
+        payload = json.loads(marked.body)
+        assert payload["status"] == "withdrawn" and payload["delivery_label"] == "Marked not sent"
+        replay = await http.dispatch_webui_mutation(conn, "projects.dispatch.withdraw", body)
+        assert json.loads(replay.body) == {**payload, "replayed": True}
+        conflict = await http.dispatch_webui_mutation(
+            conn, "projects.dispatch.withdraw", dict(body, acknowledge_uncertain=False)
+        )
+        assert json.loads(conflict.body)["error"] == "payload_conflict"
+        receipt = queue.lookup_receipt(KEY, action_id)
+        assert receipt and receipt.status == "withdrawn"
+        assert receipt.hold_reason == "marked_not_sent"
     finally:
         if lease.close:
             await lease.close()

@@ -294,7 +294,7 @@ describe("SettingsView -> Models -> Model routing integration", () => {
     );
     requestMutationMock.mockResolvedValueOnce(updatedRouting);
 
-    renderSettingsView({ initialSection: "models", initialSettings: initial });
+    renderSettingsView({ initialSection: "models", initialSettings: initial, superAgent: true });
 
     const section = await screen.findByTestId("model-routing-section");
     expect(within(section).getByText("Model routing")).toBeInTheDocument();
@@ -312,5 +312,27 @@ describe("SettingsView -> Models -> Model routing integration", () => {
       ),
     );
     expect(await within(section).findByTestId("model-routing-saved")).toBeInTheDocument();
+  });
+
+  it("hides Model routing when the SuperAgent capability is off, even if routing is present", async () => {
+    const initial: SettingsPayload = {
+      ...settingsPayload(),
+      superagent_model_routing: makeModelRoutingPayload(),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/settings") return jsonResponse(initial);
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+
+    renderSettingsView({ initialSection: "models", initialSettings: initial });
+
+    // The Models section has rendered (routing would follow Automatic fallback).
+    expect(await screen.findByText("Automatic fallback")).toBeInTheDocument();
+    expect(screen.queryByTestId("model-routing-section")).not.toBeInTheDocument();
+    expect(screen.queryByText("Model routing")).not.toBeInTheDocument();
   });
 });

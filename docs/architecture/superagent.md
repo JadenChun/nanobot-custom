@@ -5,7 +5,19 @@
 Use this document for design decisions and implementation order. The linked
 studies contain alternatives, code references and experiments. The
 [A3 extension contract](a3/future-harness-extension.md) still governs
-execution, permissions and subagents. No runtime changes are enabled.
+execution, permissions and subagents.
+
+**Turning it off.** SuperAgent is the default gateway mode. The whole feature
+sits behind `superagent.enabled` in `~/.kohaku/config.json`, which is on by
+default; set it to `false` and restart the gateway to roll back. While it is off, the gateway builds no Projects store, tools, context
+provider or dispatch runtime, the agent loop publishes the same run events as
+before, and the WebUI shows its ordinary chat landing (the
+`runtime_capabilities.superagent` flag tells clients which mode they are in).
+Routed sends are a separate opt-in, one mode at a time, under
+`superagent.dispatch.start`, `.steer` and `.next_turn`. Sessions already linked
+to a project stay out of ordinary memory, Dream and search even when the work
+store is off or unreadable: the store keeps `memory-excluded-sessions.json`
+beside `work.db`, and the memory guard falls back to that file.
 
 **Give the user one main assistant and direct access to every working
 session.** Add one work module to the gateway. The assistant and Projects

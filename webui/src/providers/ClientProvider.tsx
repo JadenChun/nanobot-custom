@@ -16,6 +16,8 @@ interface ClientContextValue {
   getToken: () => string;
   modelName: string | null;
   ingressLimits: WebUIIngressLimits | null;
+  /** Gateway ``runtime_capabilities.superagent``: Projects / Kohaku Home UI. */
+  superAgent: boolean;
 }
 
 const ClientContext = createContext<ClientContextValue | null>(null);
@@ -25,20 +27,22 @@ export function ClientProvider({
   token,
   modelName = null,
   ingressLimits = null,
+  superAgent = false,
   children,
 }: {
   client: KohakuClient;
   token: string;
   modelName?: string | null;
   ingressLimits?: WebUIIngressLimits | null;
+  superAgent?: boolean;
   children: ReactNode;
 }) {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const getToken = useCallback(() => tokenRef.current, []);
   const value = useMemo(
-    () => ({ client, token, getToken, modelName, ingressLimits }),
-    [client, getToken, ingressLimits, modelName, token],
+    () => ({ client, token, getToken, modelName, ingressLimits, superAgent }),
+    [client, getToken, ingressLimits, modelName, superAgent, token],
   );
 
   return (
@@ -51,6 +55,14 @@ export function ClientProvider({
 /** Like ``useClient`` but returns null outside a provider (isolated components and tests). */
 export function useOptionalClient(): ClientContextValue | null {
   return useContext(ClientContext);
+}
+
+/**
+ * Whether the gateway enabled SuperAgent (Projects, Kohaku Home, model routing).
+ * Off outside a provider and whenever the capability is missing (e.g. Mobile).
+ */
+export function useSuperAgentEnabled(): boolean {
+  return useContext(ClientContext)?.superAgent === true;
 }
 
 export function useClient(): ClientContextValue {
