@@ -149,6 +149,7 @@ class MemoryState:
     last_phase2_at: str | None = None
     pending_provenance: dict[str, dict[str, object]] = field(default_factory=dict)
     rollout_provenance: dict[str, dict[str, object]] = field(default_factory=dict)
+    quarantined_rollouts: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -245,13 +246,17 @@ class MemoryPipeline:
             for key, value in cast(dict[object, object], raw_revisions).items():
                 if isinstance(key, str) and type(value) is int and value >= 0:
                     revisions[key] = value
-        raw_pending = row.get("pending_rollouts")
-        if isinstance(raw_pending, dict):
-            for key, value in cast(dict[object, object], raw_pending).items():
-                if isinstance(key, str) and isinstance(value, str) and re.fullmatch(
-                    r"[0-9]{8}-[a-z0-9-]+\.md", value
-                ):
-                    pending[key] = value
+        quarantined: dict[str, str] = {}
+        for field_name, queue in (
+            ("pending_rollouts", pending), ("quarantined_rollouts", quarantined),
+        ):
+            raw_queue = row.get(field_name)
+            if isinstance(raw_queue, dict):
+                for key, value in cast(dict[object, object], raw_queue).items():
+                    if isinstance(key, str) and isinstance(value, str) and re.fullmatch(
+                        r"[0-9]{8}-[a-z0-9-]+\.md", value
+                    ):
+                        queue[key] = value
         digests: dict[str, str] = {}
         raw_digests = row.get("processed_digests")
         if isinstance(raw_digests, dict):
@@ -268,10 +273,44 @@ class MemoryPipeline:
             at if isinstance(at, str) else None,
             pending_prov,
             rollout_prov,
+            quarantined,
         )
 
     def _save(self, state: MemoryState) -> None:
         atomic_memory_text(self.state_path, json.dumps(asdict(state), ensure_ascii=False, sort_keys=True))
+
+    def _reconcile_queue(self, state: MemoryState) -> bool:
+        """Move rollouts as eligibility changes; the caller holds the workspace memory lock."""
+        if self.eligibility_checker is None:
+            return False
+
+        def eligible(key: str, filename: str) -> bool:
+            prov = state.pending_provenance.get(key) or state.rollout_provenance.get(filename)
+            if prov is None:
+                return False
+            session_key = prov.get("session_key")
+            incarnation = prov.get("incarnation")
+            generation = prov.get("generation")
+            return _check_session_eligibility(
+                self.eligibility_checker,
+                session_key if isinstance(session_key, str) else None,
+                incarnation=incarnation if isinstance(incarnation, str) else None,
+                generation=generation if type(generation) is int else None,
+            )
+
+        changed = False
+        quarantined = dict(state.quarantined_rollouts)
+        for key, filename in list(state.pending_rollouts.items()):
+            if not eligible(key, filename):
+                state.quarantined_rollouts[key] = state.pending_rollouts.pop(key)
+                changed = True
+        for key, filename in quarantined.items():
+            if eligible(key, filename):
+                state.quarantined_rollouts.pop(key)
+                if (self.rollout_path / filename).is_file():
+                    state.pending_rollouts[key] = filename
+                changed = True
+        return changed
 
     def capture_rollout(self, session: Session) -> Rollout | None:
         if not session.policy.persist or session.key.startswith(_PRIVATE_PREFIXES):
@@ -340,7 +379,10 @@ class MemoryPipeline:
             if not self._is_rollout_eligible(rollout):
                 return 0
             state = self._state()
+            reconciled = self._reconcile_queue(state)
             if state.processed_revisions.get(rollout.stamp, -1) >= rollout.revision:
+                if reconciled:
+                    self._save(state)
                 return len(state.pending_rollouts)
             state.processed_revisions[rollout.stamp] = rollout.revision
             state.processed_digests[rollout.stamp] = rollout.digest
@@ -370,36 +412,18 @@ class MemoryPipeline:
     def _prepare(self) -> tuple[dict[str, str], str, str] | None:
         with open_workspace_memory_lock(self.workspace):
             state = self._state()
+            if self._reconcile_queue(state):
+                self._save(state)
             if not state.pending_rollouts:
                 return None
-            if self.eligibility_checker is None:
-                pending = dict(state.pending_rollouts)
-            else:
-                pending = {}
-                for rollout_key, filename in state.pending_rollouts.items():
-                    prov = state.pending_provenance.get(rollout_key) or state.rollout_provenance.get(filename)
-                    if prov is None:
-                        continue
-                    session_key = prov.get("session_key")
-                    incarnation = prov.get("incarnation")
-                    generation = prov.get("generation")
-                    if _check_session_eligibility(
-                        self.eligibility_checker,
-                        session_key if isinstance(session_key, str) else None,
-                        incarnation=incarnation if isinstance(incarnation, str) else None,
-                        generation=generation if type(generation) is int else None,
-                    ):
-                        pending[rollout_key] = filename
-            if not pending:
-                return None
+            pending = dict(state.pending_rollouts)
             raw = _read_text(self.raw_path) if self.raw_path.is_file() else ""
-            if pending != state.pending_rollouts:
-                markers = list(_ROLLOUT_MARKER.finditer(raw))
-                raw = "".join(
-                    raw[marker.start():markers[index + 1].start() if index + 1 < len(markers) else len(raw)]
-                    for index, marker in enumerate(markers)
-                    if marker[1] in pending
-                )
+            markers = list(_ROLLOUT_MARKER.finditer(raw))
+            raw = "".join(
+                raw[marker.start():markers[index + 1].start() if index + 1 < len(markers) else len(raw)]
+                for index, marker in enumerate(markers)
+                if marker[1] in pending
+            )
         files = "\n".join(f"- memory/rollout_summaries/{name}" for name in pending.values())
         prompt = (
             self.store.default_dream_prompt()
@@ -447,7 +471,8 @@ class MemoryPipeline:
             # blocks, but it cannot lose unprocessed rollouts.
             for key in processed:
                 state.pending_rollouts.pop(key, None)
-                state.pending_provenance.pop(key, None)
+                if key not in state.quarantined_rollouts:
+                    state.pending_provenance.pop(key, None)
             state.last_phase2_at = datetime.now(timezone.utc).isoformat()
             self._save(state)
             raw = self.raw_path.read_text(encoding="utf-8") if self.raw_path.is_file() else ""
@@ -455,12 +480,13 @@ class MemoryPipeline:
             remaining = [
                 raw[marker.start():markers[index + 1].start() if index + 1 < len(markers) else len(raw)]
                 for index, marker in enumerate(markers)
-                if marker[1] in state.pending_rollouts
+                if marker[1] in state.pending_rollouts or marker[1] in state.quarantined_rollouts
             ]
             atomic_memory_text(self.raw_path, "".join(remaining))
             retained = sorted(self.rollout_path.glob("*.md"), reverse=True)
+            protected_files = set(state.pending_rollouts.values()) | set(state.quarantined_rollouts.values())
             for path in retained[self.max_rollouts:]:
-                if path.name not in state.pending_rollouts.values():
+                if path.name not in protected_files:
                     state.rollout_provenance.pop(path.name, None)
                     path.unlink()
             self._save(state)
