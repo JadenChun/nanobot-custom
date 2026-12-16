@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import sqlite3
 import stat
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, TypeVar
 
 import pytest
 
+import kohaku.projects.mutations as mutations
 from kohaku.projects.models import SourceOrigin, WorkEntryPayload, utc_now
+from kohaku.projects.mutations import ProjectsMutationService
+from kohaku.projects.receipts import (
+    OperationPayloadConflictError,
+    OperationReceipt,
+    get_receipt_by_operation_id,
+)
 from kohaku.projects.shared_artifacts import (
     SharedArtifactAccessError,
     SharedArtifactIntegrityError,
@@ -390,3 +403,308 @@ async def test_revocation_on_unlink_reset_and_expired_cleanup(tmp_path: Path) ->
     assert not Path(rec3.snapshot_path).exists()
     got3 = await artifacts.get_artifact(rec3.id)
     assert got3 is not None and got3.status == "expired"
+
+
+@dataclass(frozen=True)
+class _ShareSetup:
+    store: WorkStore
+    artifacts: SharedArtifactStore
+    service: ProjectsMutationService
+    project_id: str
+    assignment_id: str
+    source: SourceOrigin
+    target: SourceOrigin
+    source_file: Path
+
+    async def share(self, *, operation_id: str = "op-share", label: str = "") -> dict[str, Any]:
+        return await self.service.share_artifact(
+            operation_id=operation_id,
+            project_id=self.project_id,
+            target_assignment_id=self.assignment_id,
+            source_session_key=self.source.session_key,
+            source_path=str(self.source_file),
+            label=label or None,
+        )
+
+
+async def _setup_share(tmp_path: Path) -> _ShareSetup:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    await store.initialize()
+    project = await store.create_project(name="Artifact atomicity")
+    source = _origin("webui:source")
+    target = _origin("webui:target")
+    await store.link_session(origin=source, project_id=project.id, role="research")
+    assignment = await store.link_session(origin=target, project_id=project.id, role="drafting")
+    source_file = tmp_path / "source.txt"
+    source_file.write_text("Immutable content", encoding="utf-8")
+    artifacts = SharedArtifactStore(store)
+    return _ShareSetup(
+        store=store,
+        artifacts=artifacts,
+        service=ProjectsMutationService(store, shared_artifacts=artifacts),
+        project_id=project.id,
+        assignment_id=assignment.id,
+        source=source,
+        target=target,
+        source_file=source_file,
+    )
+
+
+async def _artifact_count(store: WorkStore) -> int:
+    return await store.run_read(
+        lambda conn: int(conn.execute("SELECT COUNT(*) FROM shared_artifacts").fetchone()[0])
+    )
+
+
+@pytest.mark.parametrize("fail_receipt", [False, True])
+async def test_share_row_and_receipt_commit_or_rollback_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_receipt: bool
+) -> None:
+    setup = await _setup_share(tmp_path)
+    original_record = mutations.record_receipt_in_tx
+
+    def record_then_fail(*args: Any, **kwargs: Any) -> OperationReceipt:
+        receipt = original_record(*args, **kwargs)
+        if fail_receipt:
+            raise RuntimeError("receipt hook failed after insert")
+        return receipt
+
+    monkeypatch.setattr(mutations, "record_receipt_in_tx", record_then_fail)
+    if fail_receipt:
+        with pytest.raises(RuntimeError, match="receipt hook failed"):
+            await setup.share()
+        assert await _artifact_count(setup.store) == 0
+        assert await get_receipt_by_operation_id(setup.store, "op-share") is None
+        assert list(setup.artifacts.snapshot_root.iterdir()) == []
+    else:
+        response = await setup.share()
+        receipt = await get_receipt_by_operation_id(setup.store, "op-share")
+        assert receipt is not None and receipt.result == response
+        assert await _artifact_count(setup.store) == 1
+        record = await setup.artifacts.get_artifact(response["artifact"]["id"])
+        assert record is not None and record.status == "active"
+        assert Path(record.snapshot_path).is_file()
+
+
+async def test_share_replay_uses_original_artifact_and_rejects_payload_conflict(
+    tmp_path: Path,
+) -> None:
+    setup = await _setup_share(tmp_path)
+    first = await setup.share()
+    # The existing preflight replay works even if the source has gone away.
+    setup.source_file.unlink()
+    replay = await setup.share()
+    assert replay == {**first, "replayed": True}
+    assert await _artifact_count(setup.store) == 1
+    assert len(list(setup.artifacts.snapshot_root.iterdir())) == 1
+    with pytest.raises(OperationPayloadConflictError):
+        await setup.share(label="Different payload")
+
+
+@pytest.mark.parametrize("conflicting_payload", [False, True])
+async def test_concurrent_share_rechecks_receipt_and_discards_redundant_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conflicting_payload: bool
+) -> None:
+    setup = await _setup_share(tmp_path)
+    prepared = threading.Barrier(2)
+    original_write = setup.artifacts._write_readonly_snapshot_sync  # pyright: ignore[reportPrivateUsage]
+
+    def prepare_both(artifact_id: str, data: bytes) -> tuple[Path, str]:
+        result = original_write(artifact_id, data)
+        prepared.wait(timeout=10)
+        return result
+
+    monkeypatch.setattr(setup.artifacts, "_write_readonly_snapshot_sync", prepare_both)
+    results = await asyncio.gather(
+        setup.share(),
+        setup.share(label="Different payload" if conflicting_payload else ""),
+        return_exceptions=True,
+    )
+    bodies = [result for result in results if isinstance(result, dict)]
+    if conflicting_payload:
+        assert len(bodies) == 1
+        assert sum(isinstance(result, OperationPayloadConflictError) for result in results) == 1
+    else:
+        assert len(bodies) == 2
+        assert sorted(body["replayed"] for body in bodies) == [False, True]
+        assert bodies[0]["artifact"] == bodies[1]["artifact"]
+    assert await _artifact_count(setup.store) == 1
+    receipt = await get_receipt_by_operation_id(setup.store, "op-share")
+    assert receipt is not None and receipt.result["artifact"] == bodies[0]["artifact"]
+    assert len(list(setup.artifacts.snapshot_root.iterdir())) == 1
+
+
+_WriteResult = TypeVar("_WriteResult")
+
+
+@pytest.mark.parametrize("fail_worker", [False, True])
+async def test_cancelled_share_waits_for_persist_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_worker: bool
+) -> None:
+    setup = await _setup_share(tmp_path)
+    entered = threading.Event()
+    release = threading.Event()
+    original_write = setup.store.run_write_sync
+
+    def blocked_write(fn: Callable[[sqlite3.Connection], _WriteResult]) -> _WriteResult:
+        def blocked(conn: sqlite3.Connection) -> _WriteResult:
+            result = fn(conn)
+            entered.set()
+            assert release.wait(timeout=10), "persist worker was not released"
+            if fail_worker:
+                raise RuntimeError("persist worker failed")
+            return result
+
+        return original_write(blocked)
+
+    monkeypatch.setattr(setup.store, "run_write_sync", blocked_write)
+    task = asyncio.create_task(setup.share())
+    try:
+        assert await asyncio.to_thread(entered.wait, 10), "persist worker did not start"
+        files = list(setup.artifacts.snapshot_root.iterdir())
+        assert len(files) == 1
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        task.cancel()  # Repeated Stop/cancel requests must not abandon the worker either.
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=10)
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    receipt = await get_receipt_by_operation_id(setup.store, "op-share")
+    if fail_worker:
+        assert receipt is None
+        assert await _artifact_count(setup.store) == 0
+        assert not files[0].exists()
+    else:
+        assert receipt is not None
+        record = await setup.artifacts.get_artifact(receipt.result["artifact"]["id"])
+        assert record is not None and record.status == "active"
+        assert files[0].is_file()
+        content = await setup.artifacts.read_snapshot(record.id, reader_origin=setup.target)
+        assert content.text == "Immutable content"
+
+
+async def test_cancelled_share_waits_for_file_preparation_and_removes_orphan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = await _setup_share(tmp_path)
+    prepared = threading.Event()
+    release = threading.Event()
+    original_write = setup.artifacts._write_readonly_snapshot_sync  # pyright: ignore[reportPrivateUsage]
+
+    def blocked_prepare(artifact_id: str, data: bytes) -> tuple[Path, str]:
+        result = original_write(artifact_id, data)
+        prepared.set()
+        assert release.wait(timeout=10), "preparation worker was not released"
+        return result
+
+    monkeypatch.setattr(setup.artifacts, "_write_readonly_snapshot_sync", blocked_prepare)
+    task = asyncio.create_task(setup.share())
+    try:
+        assert await asyncio.to_thread(prepared.wait, 10), "preparation worker did not start"
+        assert len(list(setup.artifacts.snapshot_root.iterdir())) == 1
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=10)
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert await _artifact_count(setup.store) == 0
+    assert await get_receipt_by_operation_id(setup.store, "op-share") is None
+    assert list(setup.artifacts.snapshot_root.iterdir()) == []
+
+
+async def test_artifact_sweep_removes_only_old_regular_orphans_and_revokes_missing(
+    tmp_path: Path,
+) -> None:
+    setup = await _setup_share(tmp_path)
+    missing = (await setup.share())["artifact"]
+    retained = (await setup.share(operation_id="op-retained"))["artifact"]
+    missing_record = await setup.artifacts.get_artifact(missing["id"])
+    retained_record = await setup.artifacts.get_artifact(retained["id"])
+    assert missing_record is not None and retained_record is not None
+    Path(missing_record.snapshot_path).unlink()
+    root = setup.artifacts.snapshot_root
+    orphan = root / f"art_{'a' * 32}.blob"
+    orphan_tmp = root / f".art_{'b' * 32}.{'c' * 32}.tmp"
+    recent = root / f"art_{'d' * 32}.blob"
+    unrelated = root / "unrelated.txt"
+    directory = root / f"art_{'e' * 32}.blob"
+    directory.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(b"do not touch")
+    symlink = root / f"art_{'f' * 32}.blob"
+    symlink.symlink_to(outside)
+    dangling = root / f"art_{'0' * 32}.blob"
+    dangling.symlink_to(tmp_path / "absent.txt")
+    now = utc_now()
+    old = (now - timedelta(minutes=11)).timestamp()
+    for file in (orphan, orphan_tmp, recent, unrelated):
+        file.write_bytes(b"snapshot")
+    for file in (orphan, orphan_tmp, unrelated, directory, Path(retained_record.snapshot_path)):
+        os.utime(file, (old, old))
+    assert await setup.artifacts.cleanup_expired_and_revoked(now=now) == 2
+    assert not orphan.exists() and not orphan_tmp.exists()
+    assert recent.is_file() and unrelated.is_file() and directory.is_dir()
+    assert symlink.is_symlink() and dangling.is_symlink()
+    assert outside.read_bytes() == b"do not touch"
+    assert Path(retained_record.snapshot_path).is_file()
+    repaired = await setup.artifacts.get_artifact(missing_record.id)
+    assert repaired is not None and repaired.status == "revoked"
+    assert repaired.revoked_reason == "snapshot_missing"
+    with pytest.raises(SharedArtifactAccessError, match="revoked"):
+        await setup.artifacts.read_snapshot(missing_record.id, reader_origin=setup.target)
+    assert await setup.artifacts.cleanup_expired_and_revoked(now=now) == 0
+
+
+async def test_artifact_sweep_preserves_share_prepared_before_row_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = await _setup_share(tmp_path)
+    prepared = threading.Event()
+    release = threading.Event()
+    original_write = setup.artifacts._write_readonly_snapshot_sync  # pyright: ignore[reportPrivateUsage]
+
+    def blocked_prepare(artifact_id: str, data: bytes) -> tuple[Path, str]:
+        result = original_write(artifact_id, data)
+        prepared.set()
+        assert release.wait(timeout=10), "preparation worker was not released"
+        return result
+
+    monkeypatch.setattr(setup.artifacts, "_write_readonly_snapshot_sync", blocked_prepare)
+    task = asyncio.create_task(setup.share())
+    try:
+        assert await asyncio.to_thread(prepared.wait, 10), "preparation worker did not start"
+        assert await setup.artifacts.cleanup_expired_and_revoked() == 0
+        assert len(list(setup.artifacts.snapshot_root.iterdir())) == 1
+        release.set()
+        response = await asyncio.wait_for(task, timeout=10)
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    record = await setup.artifacts.get_artifact(response["artifact"]["id"])
+    assert record is not None and record.status == "active"
+    assert Path(record.snapshot_path).is_file()
+
+
+def test_share_requires_same_work_store_runner(tmp_path: Path) -> None:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    other = WorkStore.for_runtime(tmp_path / "other", owner_store_id="owner-main")
+    with pytest.raises(ValueError, match="same WorkStore runner"):
+        ProjectsMutationService(store, shared_artifacts=SharedArtifactStore(other))

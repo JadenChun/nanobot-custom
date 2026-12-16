@@ -593,6 +593,8 @@ class ProjectsMutationService:
     ) -> None:
         self._store = store
         self._shared_artifacts = shared_artifacts or SharedArtifactStore(store)
+        if self._shared_artifacts.work_store is not store:
+            raise ValueError("Shared artifacts and mutations must use the same WorkStore runner.")
         self._memory_guard = memory_guard or ProjectMemoryGuard(
             store, store_identity=store.owner_store_id
         )
@@ -2501,30 +2503,9 @@ class ProjectsMutationService:
 
         allowed_roots = list(project.workspace_refs) if project.workspace_refs else None
 
-        artifact = await self._shared_artifacts.share_snapshot(
-            project_id=cleaned_proj,
-            target_assignment_id=cleaned_target_asg,
-            source_origin=resolved_src_origin,
-            target_origin=target_asg.origin,
-            source_path=cleaned_path,
-            shared_by_actor_id=cleaned_actor,
-            actor_kind=actor_kind,
-            owner_authorized=owner_authorized,
-            label=cleaned_label or "",
-            media_type=cleaned_media_type,
-            ttl_seconds=float(ttl_seconds) if ttl_seconds is not None else None,
-            allowed_source_roots=allowed_roots,
-            source_workspace=source_workspace,
-            source_reader=self._source_reader,
-        )
-
-        result_body: dict[str, Any] = {
-            "operation_id": cleaned_op,
-            "replayed": False,
-            "artifact": _serialize_artifact(artifact),
-        }
-
-        def _record_tx(conn: sqlite3.Connection) -> dict[str, Any]:
+        def _record_tx(
+            conn: sqlite3.Connection, artifact: SharedArtifactRecord
+        ) -> dict[str, Any]:
             existing = find_replay_receipt_in_tx(
                 conn,
                 operation_id=cleaned_op,
@@ -2536,6 +2517,12 @@ class ProjectsMutationService:
             )
             if existing is not None:
                 return {**existing.result, "operation_id": cleaned_op, "replayed": True}
+
+            result_body: dict[str, Any] = {
+                "operation_id": cleaned_op,
+                "replayed": False,
+                "artifact": _serialize_artifact(artifact),
+            }
             record_receipt_in_tx(
                 conn,
                 operation_id=cleaned_op,
@@ -2551,19 +2538,25 @@ class ProjectsMutationService:
             )
             return result_body
 
-        try:
-            response = await self._store.run_write(_record_tx)
-        except BaseException:
-            await self._shared_artifacts.revoke_artifact(
-                artifact.id, reason="operation_receipt_rollback"
-            )
-            raise
+        response = await self._shared_artifacts.share_snapshot(
+            project_id=cleaned_proj,
+            target_assignment_id=cleaned_target_asg,
+            source_origin=resolved_src_origin,
+            target_origin=target_asg.origin,
+            source_path=cleaned_path,
+            shared_by_actor_id=cleaned_actor,
+            actor_kind=actor_kind,
+            owner_authorized=owner_authorized,
+            label=cleaned_label or "",
+            media_type=cleaned_media_type,
+            ttl_seconds=float(ttl_seconds) if ttl_seconds is not None else None,
+            allowed_source_roots=allowed_roots,
+            source_workspace=source_workspace,
+            source_reader=self._source_reader,
+            record_in_tx=_record_tx,
+        )
 
-        if response["replayed"]:
-            await self._shared_artifacts.revoke_artifact(
-                artifact.id, reason="duplicate_replay_superseded"
-            )
-        else:
+        if not response["replayed"]:
             self._notify_work_changed(
                 project_id=cleaned_proj,
                 session_key=target_asg.origin.session_key,

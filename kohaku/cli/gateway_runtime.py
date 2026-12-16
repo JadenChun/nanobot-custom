@@ -981,6 +981,11 @@ def _run_gateway(
 
                 try:
                     await work_store.initialize()
+                    try:
+                        # Repair crash leftovers; a failed sweep must not disable Projects.
+                        await SharedArtifactStore(work_store).cleanup_expired_and_revoked()
+                    except Exception as exc:
+                        logger.warning("Shared snapshot startup sweep failed: {}", exc)
                     if dispatch_runtime is not None:
                         await dispatch_runtime.start()
                     if http_handler is not None:

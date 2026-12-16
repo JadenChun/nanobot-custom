@@ -6,13 +6,14 @@ import asyncio
 import hashlib
 import mimetypes
 import os
+import re
 import sqlite3
 import stat
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -55,6 +56,29 @@ def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
 ArtifactStatus = Literal["active", "revoked", "expired"]
 DEFAULT_MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
 DEFAULT_SNAPSHOT_TTL_SECONDS = 7 * 24 * 3600.0
+_ORPHAN_GRACE_SECONDS = 10 * 60
+_SNAPSHOT_FILE_NAME = re.compile(r"(?:art_[0-9a-f]{32}\.blob|\.art_[0-9a-f]{32}\.[0-9a-f]{32}\.tmp)")
+_WorkerResult = TypeVar("_WorkerResult")
+
+
+async def _settle_snapshot_worker(
+    worker: asyncio.Task[_WorkerResult],
+) -> tuple[_WorkerResult, asyncio.CancelledError | None]:
+    """Learn the worker's final outcome even if its caller is cancelled repeatedly."""
+    cancellation: asyncio.CancelledError | None = None
+    while not worker.done():
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+        except BaseException:
+            break
+    try:
+        return worker.result(), cancellation
+    except BaseException as exc:
+        if cancellation is not None:
+            raise cancellation from exc
+        raise
 
 
 class SharedArtifactError(WorkStoreError):
@@ -291,6 +315,11 @@ class SharedArtifactStore:
         self._snapshot_root = raw_root
 
     @property
+    def work_store(self) -> WorkStore:
+        """Return the transaction runner used for snapshot rows and receipt hooks."""
+        return self._store
+
+    @property
     def snapshot_root(self) -> Path:
         """Return the controlled directory holding immutable snapshot blobs."""
         return self._snapshot_root
@@ -470,6 +499,7 @@ class SharedArtifactStore:
             )
         return data
 
+    @overload
     async def share_snapshot(
         self,
         *,
@@ -491,8 +521,65 @@ class SharedArtifactStore:
         source_workspace: Path | str | None = None,
         resource_policy: ResourceAccessPolicy | None = None,
         source_reader: SavedSourceReader | None = None,
+        record_in_tx: None = None,
     ) -> SharedArtifactRecord:
-        """Create one immutable read-only snapshot shared with a single active assignment."""
+        ...
+
+    @overload
+    async def share_snapshot(
+        self,
+        *,
+        project_id: str,
+        target_assignment_id: str,
+        source_origin: SourceOriginLike,
+        target_origin: SourceOriginLike,
+        source_path: Path | str,
+        shared_by_actor_id: str,
+        actor_kind: str = "owner",
+        owner_authorized: bool = True,
+        published: bool = True,
+        source_entry_id: str | None = None,
+        label: str = "",
+        media_type: str | None = None,
+        expires_at: datetime | None = None,
+        ttl_seconds: float | None = None,
+        allowed_source_roots: Sequence[Path | str] | None = None,
+        source_workspace: Path | str | None = None,
+        resource_policy: ResourceAccessPolicy | None = None,
+        source_reader: SavedSourceReader | None = None,
+        record_in_tx: Callable[[sqlite3.Connection, SharedArtifactRecord], dict[str, Any]],
+    ) -> dict[str, Any]:
+        ...
+
+    async def share_snapshot(
+        self,
+        *,
+        project_id: str,
+        target_assignment_id: str,
+        source_origin: SourceOriginLike,
+        target_origin: SourceOriginLike,
+        source_path: Path | str,
+        shared_by_actor_id: str,
+        actor_kind: str = "owner",
+        owner_authorized: bool = True,
+        published: bool = True,
+        source_entry_id: str | None = None,
+        label: str = "",
+        media_type: str | None = None,
+        expires_at: datetime | None = None,
+        ttl_seconds: float | None = None,
+        allowed_source_roots: Sequence[Path | str] | None = None,
+        source_workspace: Path | str | None = None,
+        resource_policy: ResourceAccessPolicy | None = None,
+        source_reader: SavedSourceReader | None = None,
+        record_in_tx: Callable[[sqlite3.Connection, SharedArtifactRecord], dict[str, Any]] | None = None,
+    ) -> SharedArtifactRecord | dict[str, Any]:
+        """Create a snapshot, optionally committing its operation receipt in the same transaction.
+
+        The hook runs after the insert. A body with ``replayed=True`` rolls back that
+        insert and discards the new file, returning the original receipt body instead.
+        Cancellation waits for preparation/commit before deciding whether to unlink.
+        """
         if not owner_authorized or actor_kind != "owner":
             raise SharedArtifactAccessError("Only an authorized owner may share snapshots.")
         if not published:
@@ -527,7 +614,7 @@ class SharedArtifactStore:
         else:
             resolved_expires = None
 
-        def _prepare_file() -> tuple[str, Path, str, bytes, str]:
+        def _prepare_file() -> SharedArtifactRecord:
             checked_path = self._validate_source_path(
                 source_path,
                 allowed_source_roots=allowed_source_roots,
@@ -535,40 +622,43 @@ class SharedArtifactStore:
                 resource_policy=resource_policy,
             )
             data = _open_regular_nofollow(checked_path, max_bytes=self._max_byte_size)
-            artifact_id = _new_artifact_id()
-            snapshot_path, digest = self._write_readonly_snapshot_sync(artifact_id, data)
             resolved_media = (
                 media_type.strip()
                 if media_type and media_type.strip()
                 else (mimetypes.guess_type(str(checked_path))[0] or "application/octet-stream")
             )
-            return artifact_id, snapshot_path, digest, data, resolved_media
+            artifact_id = _new_artifact_id()
+            snapshot_path, digest = self._write_readonly_snapshot_sync(artifact_id, data)
+            try:
+                return SharedArtifactRecord(
+                    id=artifact_id,
+                    project_id=project_id,
+                    target_assignment_id=target_assignment_id,
+                    source_origin=validated_source_origin,
+                    target_origin=validated_target_origin,
+                    source_path=str(checked_path.resolve(strict=False)),
+                    snapshot_path=str(snapshot_path),
+                    sha256_digest=digest,
+                    byte_size=len(data),
+                    media_type=resolved_media,
+                    label=label.strip() or Path(source_path).name,
+                    shared_by_actor_id=shared_by_actor_id,
+                    expires_at=resolved_expires,
+                    created_at=now,
+                )
+            except BaseException:
+                snapshot_path.unlink(missing_ok=True)
+                raise
 
-        artifact_id, snapshot_path, digest, data, resolved_media = await asyncio.to_thread(
-            _prepare_file
+        record, cancellation = await _settle_snapshot_worker(
+            asyncio.create_task(asyncio.to_thread(_prepare_file))
         )
+        snapshot_path = Path(record.snapshot_path)
+        if cancellation is not None:
+            snapshot_path.unlink(missing_ok=True)
+            raise cancellation
 
-        record = SharedArtifactRecord(
-            id=artifact_id,
-            project_id=project_id,
-            target_assignment_id=target_assignment_id,
-            source_origin=validated_source_origin,
-            target_origin=validated_target_origin,
-            source_path=str(Path(source_path).expanduser().resolve(strict=False)),
-            snapshot_path=str(snapshot_path),
-            sha256_digest=digest,
-            byte_size=len(data),
-            media_type=resolved_media,
-            label=label.strip() or Path(source_path).name,
-            shared_by_actor_id=shared_by_actor_id,
-            status="active",
-            revoked_reason=None,
-            expires_at=resolved_expires,
-            created_at=now,
-            revoked_at=None,
-        )
-
-        def _persist(conn: sqlite3.Connection) -> SharedArtifactRecord:
+        def _persist(conn: sqlite3.Connection) -> SharedArtifactRecord | dict[str, Any]:
             proj_row = conn.execute(
                 "SELECT archived FROM projects WHERE id = ?", (project_id,)
             ).fetchone()
@@ -612,6 +702,7 @@ class SharedArtifactStore:
                         "Published work entry belongs to a different project."
                     )
 
+            conn.execute("SAVEPOINT snapshot_insert")
             conn.execute(
                 """
                 INSERT INTO shared_artifacts (
@@ -649,13 +740,26 @@ class SharedArtifactStore:
                     None,
                 ),
             )
-            return record
+            result = record_in_tx(conn, record) if record_in_tx is not None else record
+            if isinstance(result, dict) and result.get("replayed") is True:
+                conn.execute("ROLLBACK TO snapshot_insert")
+            conn.execute("RELEASE snapshot_insert")
+            return result
 
         try:
-            return await self._store.run_write(_persist)
+            result, cancellation = await _settle_snapshot_worker(
+                asyncio.create_task(self._store.run_write(_persist))
+            )
         except BaseException:
-            await asyncio.to_thread(snapshot_path.unlink, missing_ok=True)
+            # The runner has finished and rolled back, so no row owns this file.
+            snapshot_path.unlink(missing_ok=True)
             raise
+        if isinstance(result, dict) and result.get("replayed") is True:
+            snapshot_path.unlink(missing_ok=True)
+        if cancellation is not None:
+            # Successful commits retain their file even though the caller is cancelled.
+            raise cancellation
+        return result
 
     async def read_snapshot(
         self,
@@ -944,6 +1048,52 @@ class SharedArtifactStore:
 
         return await self._store.run_write(_revoke)
 
+    def _reconcile_snapshot_files_in_tx(
+        self, conn: sqlite3.Connection, current_time: datetime
+    ) -> int:
+        """Repair crash leftovers while serializing against snapshot row commits."""
+        root = self._ensure_snapshot_root_sync()
+        rows = conn.execute("SELECT * FROM shared_artifacts").fetchall()
+        known_paths: set[str] = set()
+        for row in rows:
+            record = _row_to_artifact(row)
+            path = Path(record.snapshot_path)
+            known_paths.add(str(path))
+            if record.status != "active":
+                continue
+            available = False
+            if ".." not in path.parts and path.parent == root:
+                try:
+                    available = stat.S_ISREG(path.lstat().st_mode)
+                except FileNotFoundError:
+                    pass
+            if not available:
+                conn.execute(
+                    "UPDATE shared_artifacts SET status = 'revoked', "
+                    "revoked_reason = 'snapshot_missing', revoked_at = ? "
+                    "WHERE id = ? AND status = 'active'",
+                    (current_time.isoformat(), record.id),
+                )
+
+        # A share writes its file before acquiring the DB transaction. Give those
+        # files time to be registered; the scan never follows symlinks or descends.
+        cutoff = current_time.timestamp() - _ORPHAN_GRACE_SECONDS
+        deleted = 0
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if not _SNAPSHOT_FILE_NAME.fullmatch(entry.name) or entry.path in known_paths:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISREG(info.st_mode) or info.st_mtime > cutoff:
+                        continue
+                    Path(entry.path).unlink(missing_ok=True)
+                    deleted += 1
+                except FileNotFoundError:
+                    # A cancelled share may already have removed its own file.
+                    continue
+        return deleted
+
     async def cleanup_expired_and_revoked(
         self,
         *,
@@ -952,7 +1102,7 @@ class SharedArtifactStore:
         expired_retention_seconds: float | None = None,
         delete_records: bool = False,
     ) -> int:
-        """Transition expired snapshots and delete revoked/expired files past retention."""
+        """Reconcile crash leftovers, expire snapshots, and purge files past retention."""
         current_time = _normalize_utc(now) if now is not None else utc_now()
         revoked_ret = (
             self._retention.revoked_retention_seconds
@@ -967,7 +1117,8 @@ class SharedArtifactStore:
         if revoked_ret < 0 or expired_ret < 0:
             raise SharedArtifactValidationError("Retention seconds must be non-negative.")
 
-        def _collect(conn: sqlite3.Connection) -> list[SharedArtifactRecord]:
+        def _collect(conn: sqlite3.Connection) -> tuple[list[SharedArtifactRecord], int]:
+            orphan_files_deleted = self._reconcile_snapshot_files_in_tx(conn, current_time)
             active_rows = conn.execute(
                 "SELECT * FROM shared_artifacts WHERE status = 'active' AND expires_at IS NOT NULL"
             ).fetchall()
@@ -1001,9 +1152,9 @@ class SharedArtifactStore:
                     f"DELETE FROM shared_artifacts WHERE id IN ({placeholders})",
                     tuple(ids),
                 )
-            return to_clean
+            return to_clean, orphan_files_deleted
 
-        candidates = await self._store.run_write(_collect)
+        candidates, orphan_files_deleted = await self._store.run_write(_collect)
 
         def _delete_files() -> int:
             if not self._snapshot_root.exists():
@@ -1021,7 +1172,7 @@ class SharedArtifactStore:
                     deleted += 1
             return deleted
 
-        return await asyncio.to_thread(_delete_files)
+        return orphan_files_deleted + await asyncio.to_thread(_delete_files)
 
 
 __all__ = [
