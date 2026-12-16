@@ -1261,6 +1261,7 @@ class ProjectsMutationService:
         actor_kind: str = "owner",
         actor_id: str = "owner",
         owner_authorized: bool = True,
+        reason: Literal["assignment_ended", "session_deleted"] = "assignment_ended",
     ) -> dict[str, Any]:
         cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
         cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
@@ -1273,6 +1274,9 @@ class ProjectsMutationService:
             "assignment_id": cleaned_asg,
             "expected_revision": exp_rev,
         }
+        # Preserve the digest of existing owner-end requests and their replay receipts.
+        if reason != "assignment_ended":
+            canonical_input["reason"] = reason
         payload_digest = canonical_payload_digest(canonical_input)
 
         replayed = await self._check_replay_read(
@@ -1378,7 +1382,7 @@ class ProjectsMutationService:
             revoked_ids = _revoke_assignment_artifacts_in_tx(
                 conn,
                 assignment_id=cleaned_asg,
-                reason="assignment_ended",
+                reason=reason,
                 revoked_at_iso=now.isoformat(),
             )
             result_body: dict[str, Any] = {
@@ -1386,6 +1390,7 @@ class ProjectsMutationService:
                 "replayed": False,
                 "assignment": retired.model_dump(mode="json"),
                 "revoked_artifact_ids": revoked_ids,
+                "reason": reason,
             }
             record_receipt_in_tx(
                 conn,
@@ -1405,7 +1410,7 @@ class ProjectsMutationService:
         response, retired = await self._store.run_write(_tx)
         if not response["replayed"]:
             await self._shared_artifacts.revoke_for_assignment(
-                cleaned_asg, reason="assignment_ended"
+                cleaned_asg, reason=reason
             )
             await self._memory_guard.mark_session_excluded(
                 origin=retired.origin,

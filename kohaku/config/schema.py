@@ -1074,6 +1074,43 @@ class DispatchConfig(Base):
     next_turn: StrictBool = False
 
 
+class SuperAgentRetentionConfig(Base):
+    """Configurable defaults: retain delivered cards for 7 days and sweep every 24 hours.
+
+    Unresolved work, operation receipts, memory exclusions and replay payloads are
+    retained regardless of age. Changes take effect after a gateway restart.
+    """
+
+    delivered_presentations_days: int = Field(
+        default=7,
+        ge=1,
+        strict=True,
+        validation_alias=AliasChoices("deliveredPresentationsDays", "delivered_presentations_days"),
+        serialization_alias="deliveredPresentationsDays",
+    )
+    cleanup_interval_hours: int = Field(
+        default=24,
+        ge=1,
+        strict=True,
+        validation_alias=AliasChoices("cleanupIntervalHours", "cleanup_interval_hours"),
+        serialization_alias="cleanupIntervalHours",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_alias_duplicates(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            data = dict(cast(Mapping[object, object], value))
+            for camel, snake in (
+                ("deliveredPresentationsDays", "delivered_presentations_days"),
+                ("cleanupIntervalHours", "cleanup_interval_hours"),
+            ):
+                if camel in data and snake in data:
+                    raise ValueError(f"Specify only one of {camel!r} or {snake!r}")
+            return data
+        return value
+
+
 class SuperAgentConfig(Base):
     """SuperAgent settings configuration.
 
@@ -1086,6 +1123,7 @@ class SuperAgentConfig(Base):
 
     enabled: StrictBool = True
     dispatch: DispatchConfig = Field(default_factory=DispatchConfig)
+    retention: SuperAgentRetentionConfig = Field(default_factory=SuperAgentRetentionConfig)
     model_routing: SuperAgentModelRoutingConfig = Field(
         default_factory=SuperAgentModelRoutingConfig,
         validation_alias=AliasChoices("modelRouting", "model_routing"),

@@ -19,6 +19,36 @@ to a project stay out of ordinary memory, Dream and search even when the work
 store is off or unreadable: the store keeps `memory-excluded-sessions.json`
 beside `work.db`, and the memory guard falls back to that file.
 
+**Presentation retention.** The gateway sweeps delivered display cards after
+startup recovery and every 24 hours. These are configurable defaults; both values
+must be integers of at least 1, and changes require a gateway restart:
+
+```json
+{
+  "superagent": {
+    "retention": {
+      "deliveredPresentationsDays": 7,
+      "cleanupIntervalHours": 24
+    }
+  }
+}
+```
+
+Cards older than the window can be deleted. Cards tied to open questions, held
+outcomes, active dispatch claims, incomplete launches or unresolved suggestions
+are kept regardless of age or display expiry. Unknown action bindings are kept
+conservatively. The sweep never prunes operation receipts, memory-exclusion
+markers/tombstones, dispatch or launch payloads, or routed receipts: replay still
+verifies their original payload digests. No payload compaction is performed.
+When a session is deleted, Projects asynchronously ends its assignments through
+the usual retirement mutation, revokes the target artifacts with reason
+`session_deleted`, and withdraws queued/held routed input through the existing
+public withdrawal paths. Uncertain delivery remains for owner review. Memory
+exclusions survive deletion. Maintenance stops with the gateway and is inactive
+when SuperAgent is disabled; failures are logged without failing session deletion
+or gateway startup. These sweeps reclaim logical card data, not database file
+space or all historical Projects data.
+
 **Give the user one main assistant and direct access to every working
 session.** Add one work module to the gateway. The assistant and Projects
 read the same work records and live session facts. Only the agent turns

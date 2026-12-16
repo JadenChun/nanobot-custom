@@ -3020,6 +3020,7 @@ class SessionManager:
         self._overflow_cache: WeakValueDictionary[str, Session] = WeakValueDictionary()
         self._max_cached_sessions = SESSION_CACHE_MAX_SIZE
         self._delete_observer: Callable[[str], None] | None = None
+        self._delete_observers: list[Callable[[str], None]] = []
         self._permission_lifecycle_observer: Callable[[
             str, Literal["session_reset", "session_deleted"],
         ], None] | None = None
@@ -3392,8 +3393,28 @@ class SessionManager:
         return self._cached(key)
 
     def set_delete_observer(self, observer: Callable[[str], None]) -> None:
-        """Observe explicit session deletion for process-local state cleanup."""
+        """Set the primary process-local cleanup observer, preserving additional observers."""
         self._delete_observer = observer
+
+    def add_delete_observer(self, observer: Callable[[str], None]) -> None:
+        """Register an independent lifecycle owner without replacing primary cleanup."""
+        if observer not in self._delete_observers:
+            self._delete_observers.append(observer)
+
+    def remove_delete_observer(self, observer: Callable[[str], None]) -> None:
+        """Detach a lifecycle owner on shutdown (idempotent)."""
+        if observer in self._delete_observers:
+            self._delete_observers.remove(observer)
+
+    def _notify_session_deleted(self, key: str) -> None:
+        observers = tuple(self._delete_observers)
+        if self._delete_observer is not None:
+            observers = (self._delete_observer, *observers)
+        for observer in observers:
+            try:
+                observer(key)
+            except Exception:
+                logger.exception("Session deletion observer failed for {}", key)
 
     def set_permission_lifecycle_observer(
         self,
@@ -3899,16 +3920,14 @@ class SessionManager:
                     remove_preferences(self._jsonl_store, key)
                     delete_event_index(self._jsonl_store, key)
                     remove_records_quietly(self._jsonl_store, key)
-            if self._delete_observer is not None:
-                self._delete_observer(key)
+            self._notify_session_deleted(key)
             return deleted
         if self._store is not self._jsonl_store:
             with self._jsonl_store.locked_session_files():
                 pass
         deleted = self._store.delete(key)
         self.invalidate(key)
-        if self._delete_observer is not None:
-            self._delete_observer(key)
+        self._notify_session_deleted(key)
         return deleted
 
     def restore_sessions_to_workspace(self) -> SessionRestoreResult:

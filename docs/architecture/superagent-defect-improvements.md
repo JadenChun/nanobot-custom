@@ -168,6 +168,14 @@ not touch its Projects data (`agent/loop.py:4219`). Only artifact cleanup
   held routed rows, and keeps the exclusion tombstone.
 - Owner controls in Projects settings: export, and purge a project.
 
+**Decision (implementation).** Dispatch-attempt and launch-reservation payloads
+and the routed queue are not compacted. Replay recomputes their payload digests
+from the stored payload (`lifecycle.py` `lookup`, dispatcher receipt
+verification), so clearing them would fail valid retries or weaken that check.
+Their size is bounded by the request field limits from item 8 instead. Delivered
+presentations are swept after 7 days (configurable), and session deletion effects
+are implemented as listed above.
+
 ## 7. Projection cost and polling (P2)
 
 **Re-check.** The full-transcript claim is refuted: cold reads refuse instead of

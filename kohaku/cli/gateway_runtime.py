@@ -59,6 +59,7 @@ from kohaku.projects.reporting_tool import (
     ReportWorkUpdateTool,
     is_reporting_tool_eligible_in_tx,
 )
+from kohaku.projects.retention import ProjectsRetentionRuntime
 from kohaku.projects.shared_artifacts import SharedArtifactStore
 from kohaku.projects.store import WorkStoreError, memory_exclusion_markers_path, work_db_path
 from kohaku.projects.store_identity import (
@@ -887,6 +888,7 @@ def _run_gateway(
         local_trigger_task: asyncio.Task[None] | None = None
         identity_publish_task: asyncio.Task[None] | None = None
         token_warmup_task: asyncio.Task[None] | None = None
+        projects_retention: ProjectsRetentionRuntime | None = None
         shutdown = asyncio.Event()
         processes = None
         cron_gateway = None
@@ -988,6 +990,16 @@ def _run_gateway(
                         logger.warning("Shared snapshot startup sweep failed: {}", exc)
                     if dispatch_runtime is not None:
                         await dispatch_runtime.start()
+                    if dispatch_runtime is not None and projects_mutations is not None:
+                        # Schedule retention after snapshot/creation/dispatch recovery.
+                        # Its task logs failures without disabling Projects or the gateway.
+                        projects_retention = ProjectsRetentionRuntime(
+                            [(work_store, projects_mutations)],
+                            sessions=agent.sessions,
+                            queue=dispatch_runtime.queue,
+                            config=config.superagent,
+                        )
+                        projects_retention.start()
                     if http_handler is not None:
                         http_handler.projects_mutations = projects_mutations
                     attach_reporting_tool(
@@ -1027,6 +1039,9 @@ def _run_gateway(
                         home_session_key_provider=_home_key,
                         markers_path=work_store.memory_markers_path,
                     ))
+                    if projects_retention is not None:
+                        await projects_retention.close()
+                        projects_retention = None
                     if dispatch_runtime is not None:
                         # Do not leave routed delivery running behind an
                         # unavailable Projects surface.
@@ -1219,6 +1234,8 @@ def _run_gateway(
             primary_error = exc
             raise
         finally:
+            if projects_retention is not None:
+                await projects_retention.close()
             if dispatch_runtime is not None:
                 await dispatch_runtime.close()
             if token_warmup_task is not None and not token_warmup_task.done():
