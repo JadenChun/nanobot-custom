@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import { ProjectsView } from "@/components/projects/ProjectsView";
+import { useProjectsOverview } from "@/hooks/useProjectsOverview";
+import { KohakuClient } from "@/lib/kohaku-client";
+import { ClientProvider } from "@/providers/ClientProvider";
 import { ApiError, fetchProjectsOverview, type WebUIMutationTransport } from "@/lib/api";
 import { fetchWithTimeout } from "@/lib/http";
 import {
@@ -533,6 +536,212 @@ describe("ProjectsView", () => {
 
     expect(screen.getByTestId("projects-revoked")).toBeInTheDocument();
     expect(screen.queryByTestId("project-row-proj_acme")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProjectsView detail freshness", () => {
+  let visibilityDescriptor: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-13T11:42:00Z"));
+    visibilityDescriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    if (visibilityDescriptor) Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+    else delete (document as Document & { visibilityState?: DocumentVisibilityState }).visibilityState;
+  });
+
+  function detailResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  }
+
+  function detailFor(overview = sampleOverview()): ProjectDetailResponse {
+    return {
+      project: structuredClone(overview.projects[0]!), observed_at: overview.observed_at,
+      freshness: overview.freshness, historical_assignments: [], mutations_enabled: true,
+      decisions: [{ entry_id: "ent_detail", subject: "budget", value: "25,000", revision: 1,
+        reason: null, prior_entry_id: null, updated_at: overview.observed_at }],
+    };
+  }
+
+  it("uses newer overview names, counts, attention and summary after a cached project is collapsed", () => {
+    const overview = sampleOverview();
+    const detail = detailFor(overview);
+    const fetchedAt = Date.now() - 5_000;
+    const props = {
+      loading: false, isStale: false, detailsByProjectId: { proj_acme: detail },
+      detailFetchedAtByProjectId: { proj_acme: fetchedAt },
+      onRefresh: vi.fn(), onOpenChat: vi.fn(),
+    };
+    const { rerender } = render(<ProjectsView {...props} overview={overview} lastUpdatedAt={fetchedAt}
+      expandedProjectIds={new Set(["proj_acme"])} />);
+    expect(screen.getByText("25,000")).toBeVisible();
+    overview.projects[0] = { ...overview.projects[0]!, name: "Updated project", summary: "New overview summary",
+      counts: { ...overview.projects[0]!.counts, active_runs: 3 }, attention_items: [], outcomes: [], project_sessions: [] };
+    rerender(<ProjectsView {...props} overview={overview} lastUpdatedAt={Date.now()}
+      expandedProjectIds={new Set()} />);
+    const row = screen.getByTestId("project-row-proj_acme");
+    expect(within(row).getByRole("heading", { name: "Updated project" })).toBeVisible();
+    expect(row).toHaveTextContent("3 running");
+    expect(row).toHaveTextContent("New overview summary");
+    expect(within(row).queryByTestId("attention-item-att_budget")).toBeNull();
+    expect(within(row).queryByText(detail.project.summary)).toBeNull();
+    expect(within(row).queryByTestId("project-detail-stale-proj_acme")).toBeNull();
+  });
+
+  it("keeps overview attention controls usable when a cached detail is stale or reloading", () => {
+    const overview = sampleOverview();
+    const detail = detailFor(overview);
+    overview.projects[0]!.attention_items = [{
+      id: "att_approval", kind: "approval", project_id: "proj_acme", project_name: "Acme",
+      outcome_id: "out_cost", assignment_id: "asg_research", session_key: "websocket:acme-research",
+      chat_id: "acme-research", title: "Run tool", prompt: "Approve running shell command",
+      created_at: "2026-12-13T11:05:00Z",
+      approval_target: {
+        approval_id: "apr_research_1", control_session_key: "websocket:acme-research",
+        session_key: "websocket:acme-research", session_incarnation: "inc-r1", run_id: "run_r1",
+        turn_id: "turn_r1", effect_id: "eff_1", generation: 1, kind: "native", tool_name: "exec",
+        summary: "Run fee lookup script", command: "python lookup_fees.py",
+        save_exclusion_command: null, child_id: null,
+      },
+    } as (typeof overview.projects)[number]["attention_items"][number]];
+    const props = {
+      overview, loading: false, isStale: false, lastUpdatedAt: Date.now(),
+      detailsByProjectId: { proj_acme: detail },
+      detailFetchedAtByProjectId: { proj_acme: Date.now() - 120_000 },
+      onApproveRuntimeApproval: vi.fn(), onRefresh: vi.fn(), onOpenChat: vi.fn(),
+    };
+    const approve = () => within(screen.getByTestId("attention-item-att_approval"))
+      .getByRole("button", { name: "Approve and continue" });
+    const { rerender } = render(<ProjectsView {...props} expandedProjectIds={new Set()} />);
+    expect(approve()).toBeEnabled();
+    rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_acme"])}
+      detailLoadingByProjectId={{ proj_acme: true }} />);
+    expect(approve()).toBeEnabled();
+  });
+
+  it("uses detail.project only when its request is at least as new as the overview", () => {
+    const overview = sampleOverview();
+    const detail = detailFor(overview);
+    detail.project.name = "Detailed project name";
+    const props = { overview, loading: false, isStale: false, detailsByProjectId: { proj_acme: detail },
+      lastUpdatedAt: Date.now(), onRefresh: vi.fn(), onOpenChat: vi.fn() };
+    const { rerender } = render(<ProjectsView {...props} detailFetchedAtByProjectId={{ proj_acme: Date.now() }} />);
+    expect(screen.getByRole("heading", { name: "Detailed project name" })).toBeVisible();
+    rerender(<ProjectsView {...props} detailFetchedAtByProjectId={{ proj_acme: Date.now() - 1 }} />);
+    expect(screen.getByRole("heading", { name: "Acme" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Detailed project name" })).toBeNull();
+  });
+
+  it.each([
+    { activeRuns: 1, age: 9_999, stale: false },
+    { activeRuns: 1, age: 10_000, stale: true },
+    { activeRuns: 0, age: 59_999, stale: false },
+    { activeRuns: 0, age: 60_000, stale: true },
+  ])("marks only past-deadline details ($activeRuns active runs, $age ms old)", ({ activeRuns, age, stale }) => {
+    const overview = sampleOverview();
+    overview.projects[0]!.counts.active_runs = activeRuns;
+    render(<ProjectsView overview={overview} loading={false} isStale={false}
+      detailsByProjectId={{ proj_acme: detailFor(overview) }}
+      detailFetchedAtByProjectId={{ proj_acme: Date.now() - age }}
+      expandedProjectIds={new Set(["proj_acme"])}
+      transport={{ requestMutation: vi.fn() }} mutationsEnabled
+      onRefresh={vi.fn()} onOpenChat={vi.fn()} />);
+    const marker = screen.queryByTestId("project-detail-stale-proj_acme");
+    const correct = screen.getByTestId("correct-decision-btn-ent_detail");
+    if (stale) {
+      expect(marker).toHaveAttribute("role", "status");
+      expect(marker).toHaveTextContent("These details may be out of date.");
+      expect(within(marker!).getByRole("button", { name: "Refresh" })).toHaveClass("touch-target", "min-h-11");
+      expect(correct).toBeDisabled();
+    } else {
+      expect(marker).toBeNull();
+      expect(correct).toBeEnabled();
+    }
+  });
+
+  it("does not show a stale marker during the first detail load", () => {
+    render(<ProjectsView overview={sampleOverview()} loading={false} isStale={false}
+      detailLoadingId="proj_acme" expandedProjectIds={new Set(["proj_acme"])}
+      onRefresh={vi.fn()} onOpenChat={vi.fn()} />);
+    expect(screen.getByText("Refreshing project details…")).toBeVisible();
+    expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
+  });
+
+  function DetailsHarness() {
+    const projects = useProjectsOverview({ expandedIds: new Set(["proj_acme"]) });
+    return <ProjectsView {...projects} expandedProjectIds={new Set(["proj_acme"])}
+      onRefresh={() => void projects.refresh({ force: true })}
+      onRefreshProjectDetail={id => void projects.loadProjectDetail(id, { force: true })}
+      onOpenChat={vi.fn()} transport={{ requestMutation: appRequestMutationSpy }} mutationsEnabled />;
+  }
+
+  function renderHarness() {
+    const client = new KohakuClient("ws://test");
+    return render(<DetailsHarness />, { wrapper: ({ children }) => (
+      <ClientProvider client={client} token="tok">{children}</ClientProvider>
+    ) });
+  }
+
+  it("force-refreshes expired details and removes the marker after success", async () => {
+    const overview = sampleOverview();
+    let resolveReload!: (response: Response) => void;
+    const detailRead = vi.fn()
+      .mockImplementationOnce(() => detailResponse(detailFor(overview)))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveReload = resolve; }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview")
+        ? detailResponse(overview) : detailRead()));
+    const { rerender } = renderHarness();
+    await act(async () => {});
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
+    vi.setSystemTime(Date.now() + 10_001);
+    // An overview render is sufficient to re-evaluate detail age, without another detail read.
+    rerender(<DetailsHarness />);
+    const marker = screen.getByTestId("project-detail-stale-proj_acme");
+    fireEvent.click(within(marker).getByRole("button", { name: "Refresh" }));
+    expect(detailRead).toHaveBeenCalledTimes(2);
+    expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    await act(async () => { resolveReload(detailResponse(detailFor(overview))); });
+    expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
+  });
+
+  it("keeps cached decisions after a failed reload, explains staleness without raw codes, and disables mutations", async () => {
+    const overview = sampleOverview();
+    let resolveRetry!: (response: Response) => void;
+    const detailRead = vi.fn()
+      .mockImplementationOnce(() => detailResponse(detailFor(overview)))
+      .mockImplementationOnce(() => detailResponse({ error: "private_detail_read_failure" }, 500))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveRetry = resolve; }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview")
+        ? detailResponse(overview) : detailRead()));
+    renderHarness();
+    await act(async () => {});
+    // Reload fails while the cached detail is still within its freshness deadline.
+    await act(async () => { window.dispatchEvent(new Event("nanobot-native-resume")); });
+    expect(detailRead).toHaveBeenCalledTimes(2);
+    const marker = screen.getByTestId("project-detail-stale-proj_acme");
+    expect(marker).toHaveTextContent("These details may be out of date.");
+    expect(screen.queryByText(/private_detail_read_failure/)).toBeNull();
+    expect(screen.getByText("25,000")).toBeVisible();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    expect(within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "New outcome" })).toBeDisabled();
+    await act(async () => { fireEvent.click(within(marker).getByRole("button", { name: "Refresh" })); });
+    expect(detailRead).toHaveBeenCalledTimes(3);
+    expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    await act(async () => { resolveRetry(detailResponse(detailFor(overview))); });
+    expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
+    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
   });
 });
 

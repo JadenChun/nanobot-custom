@@ -8,6 +8,7 @@ import {
 } from "@/lib/api";
 import type {
   ProjectDetailResponse,
+  ProjectOverviewPayload,
   ProjectsFreshnessPolicy,
   ProjectsInvalidatedEvent,
   ProjectsOverviewResponse,
@@ -42,7 +43,9 @@ export interface UseProjectsOverviewResult {
   lastUpdatedAt: number | null;
   refresh: (options?: { force?: boolean }) => Promise<void>;
   detailsByProjectId: Record<string, ProjectDetailResponse>;
+  detailFetchedAtByProjectId: Record<string, number>;
   detailLoadingId: string | null;
+  detailLoadingByProjectId: Record<string, boolean>;
   detailErrorsByProjectId: Record<string, string>;
   loadProjectDetail: (
     projectId: string,
@@ -64,6 +67,28 @@ function normalizeFreshnessPolicy(
     active_stale_ms: positiveMs(policy?.active_stale_ms, DEFAULT_PROJECTS_FRESHNESS.active_stale_ms),
     idle_stale_ms: positiveMs(policy?.idle_stale_ms, DEFAULT_PROJECTS_FRESHNESS.idle_stale_ms),
   };
+}
+
+export function isProjectDetailStale(
+  detail: ProjectDetailResponse,
+  fetchedAt: number | undefined,
+  project: ProjectOverviewPayload,
+  now = Date.now(),
+): boolean {
+  if (fetchedAt === undefined) return false;
+  const freshness = normalizeFreshnessPolicy(detail.freshness);
+  const staleMs = project.counts.active_runs > 0
+    ? freshness.active_stale_ms
+    : freshness.idle_stale_ms;
+  return now - fetchedAt >= staleMs;
+}
+
+function projectSignature(project: ProjectOverviewPayload): string {
+  return JSON.stringify(project, (_key, value: unknown) => (
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value
+  ));
 }
 
 function isAuthRevocationError(error: unknown): boolean {
@@ -117,7 +142,13 @@ export function useProjectsOverview(
   const [error, setError] = useState<string | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [detailsByProjectId, setDetailsByProjectId] = useState<Record<string, ProjectDetailResponse>>({});
-  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
+  const [detailFetchedAtByProjectId, setDetailFetchedAtByProjectId] = useState<Record<string, number>>({});
+  const [detailLoadingByProjectId, setDetailLoadingByProjectId] = useState<Record<string, boolean>>({});
+  const detailLoadingId = Object.keys(detailLoadingByProjectId).at(-1) ?? null;
+  const detailsRef = useRef<Record<string, ProjectDetailResponse>>({});
+  const detailFetchedAtRef = useRef<Record<string, number>>({});
+  const detailInFlightSeqByIdRef = useRef<Record<string, number>>({});
+  const detailRouteAbsentIdsRef = useRef(new Set<string>());
   const [detailErrorsByProjectId, setDetailErrorsByProjectId] = useState<Record<string, string>>({});
 
   const mountedRef = useRef(true);
@@ -160,16 +191,35 @@ export function useProjectsOverview(
     }
   }, []);
 
+  const evictDetails = useCallback((projectIds?: ReadonlySet<string>) => {
+    const keep = (id: string) => projectIds !== undefined && !projectIds.has(id);
+    // Invalidate pending reads too, so access changes cannot repopulate evicted data.
+    for (const id of Object.keys(detailSeqByIdRef.current)) {
+      if (!keep(id)) {
+        detailSeqByIdRef.current[id] += 1;
+        delete detailInFlightSeqByIdRef.current[id];
+        detailRouteAbsentIdsRef.current.delete(id);
+      }
+    }
+    detailsRef.current = Object.fromEntries(Object.entries(detailsRef.current).filter(([id]) => keep(id)));
+    detailFetchedAtRef.current = Object.fromEntries(Object.entries(detailFetchedAtRef.current).filter(([id]) => keep(id)));
+    setDetailsByProjectId(detailsRef.current);
+    setDetailFetchedAtByProjectId(detailFetchedAtRef.current);
+    setDetailErrorsByProjectId(current => Object.fromEntries(Object.entries(current).filter(([id]) => keep(id))));
+    setDetailLoadingByProjectId(current => Object.fromEntries(Object.entries(current).filter(([id]) => keep(id))));
+  }, []);
+
   const evictAllCached = useCallback((revokedMessage?: string) => {
     clearTimers();
     pendingFollowUpRef.current = false;
+    requestSeqRef.current += 1;
+    inFlightSeqRef.current = null;
+    inFlightPromiseRef.current = null;
     lastSuccessStartedAtRef.current = null;
     overviewRef.current = null;
     accessRevokedRef.current = true;
     setOverview(null);
-    setDetailsByProjectId({});
-    setDetailErrorsByProjectId({});
-    setDetailLoadingId(null);
+    evictDetails();
     setLastUpdatedAt(null);
     setIsStale(false);
     setStaleReason(null);
@@ -178,8 +228,11 @@ export function useProjectsOverview(
     setLoading(false);
     setRefreshing(false);
     if (revokedMessage) setError(revokedMessage);
-  }, [clearTimers]);
+  }, [clearTimers, evictDetails]);
 
+  const refreshDetailsAfterOverviewRef = useRef<(
+    data: ProjectsOverviewResponse, previous: ProjectsOverviewResponse | null,
+  ) => void>(() => {});
   const scheduleDeadlinesRef = useRef<
     (data: ProjectsOverviewResponse | null, options?: { afterFailure?: boolean }) => void
   >(() => {});
@@ -273,15 +326,14 @@ export function useProjectsOverview(
         accessRevokedRef.current = false;
         routeAbsentRef.current = false;
         lastSuccessStartedAtRef.current = startedAt;
+        const previousOverview = overviewRef.current;
         overviewRef.current = data;
 
         const authorizedIds = new Set(data.projects.map((project) => project.id));
-        setDetailsByProjectId((current) => {
-          const entries = Object.entries(current);
-          if (entries.length === 0) return current;
-          const filtered = entries.filter(([projectId]) => authorizedIds.has(projectId));
-          return filtered.length === entries.length ? current : Object.fromEntries(filtered);
-        });
+        const removedIds = new Set(
+          Object.keys(detailSeqByIdRef.current).filter(id => !authorizedIds.has(id)),
+        );
+        if (removedIds.size > 0) evictDetails(removedIds);
 
         setOverview(data);
         setLastUpdatedAt(startedAt);
@@ -305,6 +357,7 @@ export function useProjectsOverview(
           setStaleReason(null);
         }
         scheduleDeadlinesRef.current(data);
+        refreshDetailsAfterOverviewRef.current(data, previousOverview);
       } catch (err) {
         if (!mountedRef.current || seq !== requestSeqRef.current) {
           return;
@@ -367,7 +420,7 @@ export function useProjectsOverview(
       inFlightPromiseRef.current = promise;
     }
     return promise;
-  }, [clearTimers, client, evictAllCached, getToken]);
+  }, [clearTimers, client, evictAllCached, evictDetails, getToken]);
   runOverviewFetchRef.current = runOverviewFetch;
 
   const refresh = useCallback(async (opts?: { force?: boolean }): Promise<void> => {
@@ -384,13 +437,10 @@ export function useProjectsOverview(
   ): Promise<ProjectDetailResponse | null> => {
     const seq = (detailSeqByIdRef.current[projectId] ?? 0) + 1;
     detailSeqByIdRef.current[projectId] = seq;
-    setDetailLoadingId(projectId);
-    setDetailErrorsByProjectId((current) => {
-      if (!(projectId in current)) return current;
-      const next = { ...current };
-      delete next[projectId];
-      return next;
-    });
+    detailInFlightSeqByIdRef.current[projectId] = seq;
+    detailRouteAbsentIdsRef.current.delete(projectId);
+    const startedAt = Date.now();
+    setDetailLoadingByProjectId(current => ({ ...current, [projectId]: true }));
     try {
       const readDetail = typeof client.fetchProjectDetail === "function"
         ? (tok: string, id: string, opts: { includeHistory?: boolean }) =>
@@ -402,7 +452,16 @@ export function useProjectsOverview(
       if (!mountedRef.current || seq !== detailSeqByIdRef.current[projectId]) {
         return null;
       }
-      setDetailsByProjectId((current) => ({ ...current, [projectId]: detail }));
+      detailsRef.current = { ...detailsRef.current, [projectId]: detail };
+      detailFetchedAtRef.current = { ...detailFetchedAtRef.current, [projectId]: startedAt };
+      setDetailsByProjectId(detailsRef.current);
+      setDetailFetchedAtByProjectId(detailFetchedAtRef.current);
+      setDetailErrorsByProjectId((current) => {
+        if (!(projectId in current)) return current;
+        const next = { ...current };
+        delete next[projectId];
+        return next;
+      });
       return detail;
     } catch (err) {
       if (!mountedRef.current || seq !== detailSeqByIdRef.current[projectId]) {
@@ -413,12 +472,8 @@ export function useProjectsOverview(
         return null;
       }
       if (isRouteAbsentError(err)) {
-        setDetailsByProjectId((current) => {
-          if (!(projectId in current)) return current;
-          const next = { ...current };
-          delete next[projectId];
-          return next;
-        });
+        evictDetails(new Set([projectId]));
+        detailRouteAbsentIdsRef.current.add(projectId);
         void runOverviewFetchRef.current();
       } else if (isUnavailableError(err)) {
         setUnavailable(true);
@@ -431,11 +486,18 @@ export function useProjectsOverview(
       }));
       return null;
     } finally {
+      if (detailInFlightSeqByIdRef.current[projectId] === seq) {
+        delete detailInFlightSeqByIdRef.current[projectId];
+      }
       if (mountedRef.current && seq === detailSeqByIdRef.current[projectId]) {
-        setDetailLoadingId((current) => (current === projectId ? null : current));
+        setDetailLoadingByProjectId(current => {
+          const next = { ...current };
+          delete next[projectId];
+          return next;
+        });
       }
     }
-  }, [client, evictAllCached, getToken]);
+  }, [client, evictAllCached, evictDetails, getToken]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -449,7 +511,29 @@ export function useProjectsOverview(
   // Only fetch expanded projects, never replay a confirmation.
   const refreshExpanded = useRef<() => void>(() => {});
   refreshExpanded.current = () => {
-    options.expandedIds?.forEach(id => { void loadProjectDetail(id, { force: true }); });
+    options.expandedIds?.forEach(id => {
+      if (detailInFlightSeqByIdRef.current[id] === undefined) {
+        void loadProjectDetail(id, { force: true });
+      }
+    });
+  };
+  refreshDetailsAfterOverviewRef.current = (data, previous) => {
+    const previousById = new Map(previous?.projects.map(project => [project.id, project]));
+    for (const project of data.projects) {
+      if (!options.expandedIds?.has(project.id)) continue;
+      if (detailInFlightSeqByIdRef.current[project.id] !== undefined) continue;
+      // A missing detail route already requests an overview reconciliation; do not loop.
+      if (detailRouteAbsentIdsRef.current.has(project.id)) continue;
+      const detail = detailsRef.current[project.id];
+      const previousProject = previousById.get(project.id);
+      const changed = previousProject !== undefined
+        && projectSignature(previousProject) !== projectSignature(project);
+      if (!detail || changed || isProjectDetailStale(
+        detail, detailFetchedAtRef.current[project.id], project,
+      )) {
+        void loadProjectDetail(project.id, { force: true });
+      }
+    }
   };
 
   // Trigger refresh on mount, enabled change, visibility restore, token/access change, or filter change.
@@ -536,20 +620,16 @@ export function useProjectsOverview(
       if (event.reason === "access") {
         const targetIds = event.project_ids;
         if (targetIds === null) {
-          setDetailsByProjectId({});
+          evictDetails();
         } else if (targetIds.length > 0) {
-          const targetSet = new Set(targetIds);
-          setDetailsByProjectId((current) => {
-            const entries = Object.entries(current).filter(([id]) => !targetSet.has(id));
-            return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
-          });
+          evictDetails(new Set(targetIds));
         }
       }
       if (!enabledRef.current || !visibleRef.current) return;
       if (event.reason !== "access") refreshExpanded.current();
       void runOverviewFetchRef.current();
     });
-  }, [client, enabled]);
+  }, [client, enabled, evictDetails]);
 
   return {
     overview,
@@ -563,7 +643,9 @@ export function useProjectsOverview(
     lastUpdatedAt,
     refresh,
     detailsByProjectId,
+    detailFetchedAtByProjectId,
     detailLoadingId,
+    detailLoadingByProjectId,
     detailErrorsByProjectId,
     loadProjectDetail,
   };

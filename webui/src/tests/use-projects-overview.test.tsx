@@ -335,6 +335,7 @@ describe("useProjectsOverview", () => {
     expect(result.current.accessRevoked).toBe(true);
     expect(result.current.overview).toBeNull();
     expect(result.current.detailsByProjectId).toEqual({});
+    expect(result.current.detailFetchedAtByProjectId).toEqual({});
   });
 
   it("evicts cached detail when a subsequent filtered overview omits that project", async () => {
@@ -367,6 +368,7 @@ describe("useProjectsOverview", () => {
       await result.current.refresh();
     });
     expect(result.current.detailsByProjectId.proj_acme).toBeUndefined();
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBeUndefined();
   });
 
   it("marks cached overview stale on 503 projects_unavailable and WS disconnect without evicting rows", async () => {
@@ -426,5 +428,214 @@ describe("useProjectsOverview", () => {
     });
     expect(reads()).toBe(3);
     unmount();
+  });
+
+  it("reloads expanded details on timed project changes, but skips unchanged fresh payloads", async () => {
+    let overview = makeOverview({ has_active_runs: true });
+    const detailRead = vi.fn(() => jsonResponse({
+      ...makeDetail(), project: { ...overview.projects[0], summary: "Detail-only enrichment" },
+    }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(overview) : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme"]) }),
+      { wrapper: makeWrapper() });
+    await act(async () => {});
+    const firstFetchedAt = result.current.detailFetchedAtByProjectId.proj_acme;
+    expect(firstFetchedAt).toBe(Date.now());
+    expect(detailRead).toHaveBeenCalledTimes(1);
+
+    // Envelope observation time and object key order do not change the project payload.
+    const project = overview.projects[0]!;
+    overview = { ...overview, observed_at: "2026-12-13T10:00:05Z", projects: [{
+      ...Object.fromEntries(Object.entries(project).reverse()),
+      counts: Object.fromEntries(Object.entries(project.counts).reverse()),
+    } as typeof project] };
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(firstFetchedAt);
+
+    // No project revision change is required: any overview payload change is enough.
+    overview = { ...overview, projects: [{ ...project, summary: "New overview summary" }] };
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(detailRead).toHaveBeenCalledTimes(2);
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(Date.now());
+  });
+
+  it.each([
+    { activeRuns: 1, deadline: 15_000 },
+    { activeRuns: 0, deadline: 45_000 },
+  ])("reloads unchanged details only at their own stale deadline ($activeRuns active runs)", async ({ activeRuns, deadline }) => {
+    const overview = makeOverview({ has_active_runs: true });
+    overview.projects[0]!.counts.active_runs = activeRuns;
+    const detail = makeDetail();
+    // Detail policy is independent of the overview policy (which keeps polling at 5s).
+    detail.freshness = { ...detail.freshness, active_stale_ms: 15_000, idle_stale_ms: 45_000 };
+    const detailRead = vi.fn(() => jsonResponse(detail));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(overview) : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme"]) }),
+      { wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(deadline - 5_000); });
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(detailRead).toHaveBeenCalledTimes(2);
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(Date.now());
+  });
+
+  it("does not reload collapsed cached details even after the overview changes and their deadline expires", async () => {
+    let overview = makeOverview();
+    const detailRead = vi.fn(() => jsonResponse(makeDetail()));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(overview) : detailRead()));
+    const { result, rerender } = renderHook(({ expandedIds }) => useProjectsOverview({ expandedIds }), {
+      initialProps: { expandedIds: new Set(["proj_acme"]) }, wrapper: makeWrapper(),
+    });
+    await act(async () => {});
+    const fetchedAt = result.current.detailFetchedAtByProjectId.proj_acme;
+    rerender({ expandedIds: new Set<string>() });
+    overview = { ...overview, projects: [{ ...overview.projects[0]!, name: "Updated name", revision: 2 }] };
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    expect(result.current.overview?.projects[0]?.name).toBe("Updated name");
+    expect(result.current.detailsByProjectId.proj_acme?.project.name).toBe("Acme");
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(fetchedAt);
+  });
+
+  it("loads expanded projects without cached details after an overview succeeds", async () => {
+    const detailRead = vi.fn(() => jsonResponse(makeDetail()));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(makeOverview()) : detailRead()));
+    const { result, rerender } = renderHook(({ expandedIds }) => useProjectsOverview({ expandedIds }), {
+      initialProps: { expandedIds: new Set<string>() }, wrapper: makeWrapper(),
+    });
+    await act(async () => {});
+    expect(detailRead).not.toHaveBeenCalled();
+    rerender({ expandedIds: new Set(["proj_acme"]) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    expect(result.current.detailsByProjectId.proj_acme).toBeDefined();
+  });
+
+  it("keeps cached detail and its request-start timestamp after a failed reload", async () => {
+    const detailRead = vi.fn()
+      .mockImplementationOnce(() => jsonResponse(makeDetail()))
+      .mockImplementationOnce(() => jsonResponse({ error: "internal_read_failure" }, 500));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(makeOverview()) : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview(), { wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await result.current.loadProjectDetail("proj_acme"); });
+    const fetchedAt = result.current.detailFetchedAtByProjectId.proj_acme;
+    vi.setSystemTime(Date.now() + 1_000);
+    await act(async () => { await result.current.loadProjectDetail("proj_acme", { force: true }); });
+    expect(result.current.detailsByProjectId.proj_acme?.project.name).toBe("Acme");
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(fetchedAt);
+    expect(result.current.detailErrorsByProjectId.proj_acme).toBeTruthy();
+    expect(result.current.detailLoadingByProjectId).toEqual({});
+  });
+
+  it("drops late superseded detail responses and records the accepted request's start time", async () => {
+    const resolvers: Array<(response: Response) => void> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith("/api/projects/overview")) return jsonResponse(makeOverview());
+      return new Promise<Response>(resolve => { resolvers.push(resolve); });
+    }));
+    const { result } = renderHook(() => useProjectsOverview(), { wrapper: makeWrapper() });
+    await act(async () => {});
+    let first!: Promise<ProjectDetailResponse | null>;
+    let second!: Promise<ProjectDetailResponse | null>;
+    act(() => { first = result.current.loadProjectDetail("proj_acme", { force: true }); });
+    vi.setSystemTime(Date.now() + 1_000);
+    const secondStartedAt = Date.now();
+    act(() => { second = result.current.loadProjectDetail("proj_acme", { force: true }); });
+    expect(result.current.detailLoadingByProjectId.proj_acme).toBe(true);
+    vi.setSystemTime(Date.now() + 1_000);
+    const newer = makeDetail();
+    newer.project.summary = "Newest detail";
+    await act(async () => { resolvers[1]!(jsonResponse(newer)); await second; });
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(secondStartedAt);
+    expect(result.current.detailLoadingByProjectId.proj_acme).toBeUndefined();
+    await act(async () => { resolvers[0]!(jsonResponse(makeDetail())); await first; });
+    expect(result.current.detailsByProjectId.proj_acme?.project.summary).toBe("Newest detail");
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBe(secondStartedAt);
+  });
+
+  it("dedupes an overview-triggered reload while the same detail read is in flight", async () => {
+    let resolveDetail!: (response: Response) => void;
+    const detailRead = vi.fn(() => new Promise<Response>(resolve => { resolveDetail = resolve; }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(makeOverview()) : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme"]) }),
+      { wrapper: makeWrapper() });
+    await act(async () => {});
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    await act(async () => { window.dispatchEvent(new Event("nanobot-native-resume")); });
+    expect(detailRead).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveDetail(jsonResponse(makeDetail())); });
+    expect(result.current.detailLoadingByProjectId).toEqual({});
+    expect(result.current.detailsByProjectId.proj_acme).toBeDefined();
+  });
+
+  it.each([null, ["proj_acme"]])("evicts detail timestamps and rejects pending reads on access invalidation (%j)", async projectIds => {
+    let resolveReload!: (response: Response) => void;
+    const detailRead = vi.fn()
+      .mockImplementationOnce(() => jsonResponse(makeDetail()))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { resolveReload = resolve; }));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? jsonResponse(makeOverview()) : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview(), { wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await result.current.loadProjectDetail("proj_acme"); });
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBeDefined();
+    let reload!: Promise<ProjectDetailResponse | null>;
+    act(() => { reload = result.current.loadProjectDetail("proj_acme", { force: true }); });
+    await act(async () => {
+      invalidatedHandlers.forEach(handler => handler({ event: "projects_invalidated", reason: "access", project_ids: projectIds }));
+    });
+    expect(result.current.detailsByProjectId).toEqual({});
+    expect(result.current.detailFetchedAtByProjectId).toEqual({});
+    await act(async () => { resolveReload(jsonResponse(makeDetail())); await reload; });
+    expect(result.current.detailsByProjectId).toEqual({});
+    expect(result.current.detailFetchedAtByProjectId).toEqual({});
+  });
+
+  it("evicts missing detail timestamps without looping on the follow-up overview", async () => {
+    const detailRead = vi.fn()
+      .mockImplementationOnce(() => jsonResponse(makeDetail()))
+      .mockImplementation(() => jsonResponse({ error: "not_found" }, 404));
+    const overviewRead = vi.fn(() => jsonResponse(makeOverview()));
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith("/api/projects/overview") ? overviewRead() : detailRead()));
+    const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme"]) }),
+      { wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await result.current.loadProjectDetail("proj_acme", { force: true }); });
+    expect(result.current.detailsByProjectId.proj_acme).toBeUndefined();
+    expect(result.current.detailFetchedAtByProjectId.proj_acme).toBeUndefined();
+    expect(detailRead).toHaveBeenCalledTimes(2);
+    expect(overviewRead).toHaveBeenCalledTimes(2);
+    expect(result.current.detailLoadingByProjectId).toEqual({});
+  });
+
+  it("tracks loading independently for concurrent expanded detail reads", async () => {
+    const overview = makeOverview();
+    overview.projects.push({ ...overview.projects[0]!, id: "proj_other" });
+    const resolvers: Record<string, (response: Response) => void> = {};
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/projects/overview")) return jsonResponse(overview);
+      const id = url.split("/").at(-1)!;
+      return new Promise<Response>(resolve => { resolvers[id] = resolve; });
+    }));
+    const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme", "proj_other"]) }),
+      { wrapper: makeWrapper() });
+    await act(async () => {});
+    expect(result.current.detailLoadingByProjectId).toEqual({ proj_acme: true, proj_other: true });
+    await act(async () => { resolvers.proj_other!(jsonResponse(makeDetail("proj_other"))); });
+    expect(result.current.detailLoadingByProjectId).toEqual({ proj_acme: true });
+    await act(async () => { resolvers.proj_acme!(jsonResponse(makeDetail())); });
+    expect(result.current.detailLoadingByProjectId).toEqual({});
+    expect(Object.keys(result.current.detailFetchedAtByProjectId).sort()).toEqual(["proj_acme", "proj_other"]);
   });
 });

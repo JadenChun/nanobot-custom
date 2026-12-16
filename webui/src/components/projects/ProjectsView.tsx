@@ -26,7 +26,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { ApprovalRequestCard } from "@/components/thread/ApprovalRequestCard";
-import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
+import { isProjectDetailStale, type ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import {
   attachProjectAssignment,
   correctProjectDecision,
@@ -80,12 +80,15 @@ export interface ProjectsViewProps {
   error?: string | null;
   lastUpdatedAt?: number | null;
   detailsByProjectId?: Record<string, ProjectDetailResponse>;
+  detailFetchedAtByProjectId?: Record<string, number>;
   detailLoadingId?: string | null;
+  detailLoadingByProjectId?: Record<string, boolean>;
   detailErrorsByProjectId?: Record<string, string>;
   expandedProjectIds?: ReadonlySet<string>;
   onToggleProject?: (projectId: string) => void;
   onExpandProject?: (projectId: string) => void;
   onRefresh: () => void;
+  onRefreshProjectDetail?: (projectId: string) => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
   onBack?: () => void;
   onToggleSidebar?: () => void;
@@ -165,13 +168,17 @@ export function ProjectsView({
   unavailable = false,
   accessRevoked = false,
   error = null,
+  lastUpdatedAt = null,
   detailsByProjectId = {},
+  detailFetchedAtByProjectId = {},
   detailLoadingId = null,
+  detailLoadingByProjectId,
   detailErrorsByProjectId = {},
   expandedProjectIds: controlledExpandedIds,
   onToggleProject,
   onExpandProject,
   onRefresh,
+  onRefreshProjectDetail,
   onOpenChat,
   onBack,
   onToggleSidebar,
@@ -592,7 +599,14 @@ export function ProjectsView({
             <div className="divide-y divide-border/70 border-y border-border/70">
               {projects.map((project) => {
                 const detail = detailsByProjectId[project.id];
-                const resolvedProject = detail?.project ?? project;
+                const detailFetchedAt = detailFetchedAtByProjectId[project.id];
+                const resolvedProject = detail && (detailFetchedAt ?? -Infinity) >= (lastUpdatedAt ?? -Infinity)
+                  ? detail.project
+                  : project;
+                const detailStale = Boolean(detail && (
+                  detailErrorsByProjectId[project.id]
+                  || isProjectDetailStale(detail, detailFetchedAt, project)
+                ));
                 const projectMutationsEnabled = Boolean(
                   transport && (detail?.mutations_enabled ?? mutationsEnabled ?? false),
                 );
@@ -605,7 +619,8 @@ export function ProjectsView({
                     onDismissProposal={onDismissProposal}
                     detail={detail}
                     historicalAssignments={detail?.historical_assignments ?? []}
-                    detailLoading={detailLoadingId === project.id}
+                    detailLoading={detailLoadingByProjectId?.[project.id] ?? (detailLoadingId === project.id)}
+                    detailStale={detailStale}
                     detailError={detailErrorsByProjectId[project.id] ?? null}
                     expanded={expandedIds.has(project.id)}
                     isStale={isStale || unavailable || !active}
@@ -621,6 +636,7 @@ export function ProjectsView({
                     onEnsureExpanded={() => ensureProjectExpanded(project.id)}
                     onToggle={() => handleToggleProject(project.id)}
                     onRefresh={onRefresh}
+                    onRefreshDetail={() => onRefreshProjectDetail ? onRefreshProjectDetail(project.id) : onRefresh()}
                     onMutated={() => onMutated ? onMutated(project.id) : onRefresh()}
                     onOpenChat={onOpenChat}
                     onStartNewChat={onStartNewChat}
@@ -644,9 +660,10 @@ function ProjectRow({
   detail,
   historicalAssignments,
   detailLoading,
+  detailStale,
   detailError,
   expanded,
-  isStale,
+  isStale: overviewIsStale,
   transport,
   mutationsEnabled,
   availableSessions,
@@ -655,6 +672,7 @@ function ProjectRow({
   onEnsureExpanded,
   onToggle,
   onRefresh,
+  onRefreshDetail,
   onMutated,
   onOpenChat,
   onStartNewChat,
@@ -667,6 +685,7 @@ function ProjectRow({
   detail?: ProjectDetailResponse;
   historicalAssignments: SessionAssignmentRowPayload[];
   detailLoading: boolean;
+  detailStale: boolean;
   detailError: string | null;
   expanded: boolean;
   isStale: boolean;
@@ -678,6 +697,7 @@ function ProjectRow({
   onEnsureExpanded: () => void;
   onToggle: () => void;
   onRefresh: () => void;
+  onRefreshDetail: () => void;
   onMutated: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
   onStartNewChat?: (project: ProjectOverviewPayload) => void;
@@ -688,6 +708,8 @@ function ProjectRow({
 }) {
   const { t } = useTranslation();
   const getOpId = useStableOperationId();
+  // Attention items come from the overview; everything in the expanded body uses details.
+  const isStale = overviewIsStale || detailStale || !!detailError;
 
   const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -929,7 +951,7 @@ function ProjectRow({
                   Archived
                 </span>
               ) : null}
-              {isStale ? (
+              {overviewIsStale ? (
                 <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                   Stale
                 </span>
@@ -963,7 +985,7 @@ function ProjectRow({
                   key={item.id}
                   item={item}
                   transport={transport}
-                  isStale={isStale}
+                  isStale={overviewIsStale}
                   mutationsEnabled={detail?.mutations_enabled ?? true}
                   testId={`attention-item-${item.id}`}
                   onResolved={(receipt) => {
@@ -988,7 +1010,7 @@ function ProjectRow({
                   key={`${item.id}:${item.approval_target.approval_id}`}
                   item={item}
                   target={item.approval_target}
-                  isStale={isStale}
+                  isStale={overviewIsStale}
                   onApprove={onApproveRuntimeApproval}
                   onOpenChat={onOpenChat}
                 />
@@ -998,7 +1020,7 @@ function ProjectRow({
               <AttentionRow
                 key={item.id}
                 item={item}
-                isStale={isStale}
+                isStale={overviewIsStale}
                 onOpenChat={onOpenChat}
               />
             );
@@ -1011,11 +1033,11 @@ function ProjectRow({
           {mutationsEnabled && transport && detail?.creation ? (
             <ProjectCreationControls project={detail.project} options={detail.creation}
               transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
-              stale={isStale || detailLoading || !!detailError} />
+              stale={isStale || detailLoading} />
           ) : null}
           {active.map(item => (
             <DispatchStatusBadge key={item.action_id} dispatch={item}
-              transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading || !!detailError}
+              transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading}
               onRefresh={onMutated} />
           ))}
           {proposals?.map(proposal => (
@@ -1024,7 +1046,7 @@ function ProjectRow({
                 row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities
                 ?? detail?.dispatch_capabilities}
               activeDispatches={active} transport={transport} mutationsEnabled={mutationsEnabled}
-              isStale={isStale || detailLoading || !!detailError || isWorkProposalStale(proposal, proposalOverview)
+              isStale={isStale || detailLoading || isWorkProposalStale(proposal, proposalOverview)
                 || isWorkProposalStale(proposal, project)}
               onOpenChat={onOpenChat} onDismiss={onDismissProposal}
               onRefresh={onMutated} />
@@ -1045,10 +1067,24 @@ function ProjectRow({
               <span>Refreshing project details…</span>
             </div>
           ) : null}
-          {detailError ? (
-            <p className="text-[12px] text-muted-foreground">
-              Showing cached summary ({detailError}).
-            </p>
+          {(detailStale || detailError) && (detail || !detailLoading) ? (
+            <div
+              role="status"
+              data-testid={`project-detail-stale-${project.id}`}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground"
+            >
+              <p className="min-w-0 break-words">
+                {t("projects.details.stale", { defaultValue: "These details may be out of date." })}
+              </p>
+              <button
+                type="button"
+                onClick={onRefreshDetail}
+                disabled={detailLoading}
+                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+              >
+                {t("projects.actions.refresh", { defaultValue: "Refresh" })}
+              </button>
+            </div>
           ) : null}
 
           {statusNotice ? (

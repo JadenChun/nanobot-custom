@@ -3158,11 +3158,14 @@ function Shell({
                   error={projectsOverview.error}
                   lastUpdatedAt={projectsOverview.lastUpdatedAt}
                   detailsByProjectId={projectsOverview.detailsByProjectId}
+                  detailFetchedAtByProjectId={projectsOverview.detailFetchedAtByProjectId}
+                  detailLoadingByProjectId={projectsOverview.detailLoadingByProjectId}
                   detailLoadingId={projectsOverview.detailLoadingId}
                   detailErrorsByProjectId={projectsOverview.detailErrorsByProjectId}
                   expandedProjectIds={expandedProjectIds}
                   onToggleProject={onToggleProjectExpanded}
                   onExpandProject={onExpandProject}
+                  onRefreshProjectDetail={(projectId) => void projectsOverview.loadProjectDetail(projectId, { force: true })}
                   onRefresh={() => void projectsOverview.refresh({ force: true })}
                   onOpenChat={onOpenChatFromProjects}
                   onBack={onBackFromProjects}

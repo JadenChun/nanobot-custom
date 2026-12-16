@@ -2024,6 +2024,9 @@
     }
   },
   "projects": {
+    "details": {
+      "stale": "These details may be out of date."
+    },
     "stale": {
       "badge": "Desactualizado"
     },
