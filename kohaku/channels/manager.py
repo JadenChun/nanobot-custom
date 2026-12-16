@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from kohaku.agent.turn import ApprovalDecision
     from kohaku.bus.outbound_events import RunState
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
     from kohaku.session.manager import SessionManager
     from kohaku.triggers.local_store import LocalTriggerStore
 
@@ -161,6 +163,9 @@ class ChannelManager:
         webui_list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
         webui_read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
         webui_terminate_session_process: Callable[[str, str], Awaitable[ProcessSnapshot | None]] | None = None,
+        webui_projects_projection: ProjectsReadProjection | None = None,
+        webui_projects_unavailable_detail: str | None = None,
+        webui_projects_invalidator: ProjectsInvalidationCoordinator | None = None,
         config_path: Path | None = None,
     ):
         if config_path is None:
@@ -193,6 +198,9 @@ class ChannelManager:
         self._webui_list_session_processes = webui_list_session_processes
         self._webui_read_session_process_output = webui_read_session_process_output
         self._webui_terminate_session_process = webui_terminate_session_process
+        self._webui_projects_projection = webui_projects_projection
+        self._webui_projects_unavailable_detail = webui_projects_unavailable_detail
+        self._webui_projects_invalidator = webui_projects_invalidator
         self.channels: dict[str, BaseChannel] = {}
         self._channel_owners: dict[str, str] = {}
         self._channel_runtime_specs: dict[str, tuple[str, str]] = {}
@@ -288,6 +296,9 @@ class ChannelManager:
                 recovery_action=self._webui_recovery_action,
                 logger=logger,
                 remote_access=self.config.remote_access,
+                projects_projection=self._webui_projects_projection,
+                projects_unavailable_detail=self._webui_projects_unavailable_detail,
+                projects_invalidator=self._webui_projects_invalidator,
             )
             kwargs["gateway"] = gateway
         channel = cls(section, self.bus, **kwargs)

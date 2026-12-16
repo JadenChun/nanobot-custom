@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MOBILE_PROTOCOL_VERSION = 1
 BRIDGE_VERSION = 1
@@ -177,7 +177,7 @@ class RefreshResponse(BaseModel):
 class MutationEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    request_id: str
+    request_id: str = Field(validation_alias=AliasChoices("request_id", "id"))
     installation_id: str
     principal: str
     action: str
@@ -229,6 +229,8 @@ class MutationOutcome(BaseModel):
     effect_id: str | None = None
     effect_count: int = Field(default=0, ge=0)
     http_status: int = 200
+    # Internal replay delivery data; never add it to the MutationOutcome wire shape.
+    effect_response: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 class PairingChallenge(BaseModel):

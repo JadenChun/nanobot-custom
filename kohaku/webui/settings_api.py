@@ -47,6 +47,10 @@ _RUNTIME_CAPABILITIES = {
     "can_pick_folder": False,
     "can_open_logs": False,
     "can_export_diagnostics": False,
+    # Projects / Kohaku Home master switch. The gateway always overrides this
+    # from config ``superagent.enabled`` (on by default); a backend that does
+    # not say reports it off.
+    "superagent": False,
 }
 _NATIVE_RUNTIME_CAPABILITIES = {
     **_RUNTIME_CAPABILITIES,

@@ -15,7 +15,6 @@ ignored and replaced, never applied to the new origin.
 from __future__ import annotations
 
 import errno
-import hashlib
 import json
 import os
 import stat
@@ -26,6 +25,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+
+from kohaku.session.store_identity import sessions_store_identity
 
 if TYPE_CHECKING:
     from kohaku.session.manager import JsonlSessionStore
@@ -65,8 +66,7 @@ class NextTurnPreferenceError(ValueError):
 
 
 def _identity(backend: JsonlSessionStore) -> str:
-    # Same derivation as SourceSessionStore's content-free store identity.
-    return hashlib.sha256(str(backend.sessions_dir.resolve()).encode()).hexdigest()
+    return sessions_store_identity(backend.sessions_dir)
 
 
 def _directory(backend: JsonlSessionStore) -> Path:

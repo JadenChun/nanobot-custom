@@ -196,9 +196,10 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
 
         updates: dict[str, Any] = {}
         drop: tuple[str, ...] = ()
+        goal_id = current_plan_goal_id(sess.metadata)
         if items:
             updates[PLAN_STATE_KEY] = {
-                "goal_id": current_plan_goal_id(sess.metadata),
+                "goal_id": goal_id,
                 "items": items,
                 "explanation": note,
                 "updated_at": iso_now(),
@@ -214,6 +215,11 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
             updates[GOAL_STATE_KEY] = blob
         self._save_metadata(sess, updates, drop=drop)
         await self._publish_goal_state_changed(sess.metadata)
+        await self._publish_plan_state_changed(
+            items=items,
+            goal_id=goal_id if items else None,
+            cleared=not items,
+        )
 
         if not items:
             return "Plan cleared."

@@ -73,6 +73,42 @@ import type {
   WorkspaceScopePayload,
   UIFileDiff,
 } from "./types";
+import type {
+  AlreadyResolvedDetails,
+  AttachAssignmentRequest,
+  AttachAssignmentResponse,
+  CorrectDecisionRequest,
+  CorrectDecisionResponse,
+  CreateOutcomeRequest,
+  CreateOutcomeResponse,
+  CreateProjectRequest,
+  CreateProjectResponse,
+  DirectInputConflictDetails,
+  EndAssignmentRequest,
+  EndAssignmentResponse,
+  ProjectDetailResponse,
+  ConfirmDispatchRequest,
+  ConfirmDispatchResponse,
+  WithdrawDispatchRequest,
+  WithdrawDispatchResponse,
+  ProjectMutationAction,
+  ProjectMutationErrorCode,
+  ProjectMutationErrorEnvelope,
+  ProjectsOverviewResponse,
+  ReconnectAssignmentRequest,
+  ReconnectAssignmentResponse,
+  ResolveQuestionRequest,
+  ResolveQuestionResponse,
+  ReuseDeniedDetails,
+  RevokeArtifactRequest,
+  RevokeArtifactResponse,
+  ShareArtifactRequest,
+  ShareArtifactResponse,
+  SuperAgentModelRoutingPayload,
+  UpdateOutcomeRequest,
+  UpdateOutcomeResponse,
+  UpdateSuperAgentModelRoutingRequest,
+} from "./projects-types";
 import { fetchWithTimeout } from "./http";
 
 const API_READ_TIMEOUT_MS = 20_000;
@@ -159,6 +195,10 @@ async function request<T>(
         if (payload && typeof payload === "object") {
           const error = (payload as { error?: unknown }).error;
           if (typeof error === "string" && error.trim()) message = error.trim();
+          const detail = (payload as { detail?: unknown }).detail;
+          if (error === "projects_unavailable" && typeof detail === "string" && detail.trim()) {
+            message = detail.trim();
+          }
         }
       } catch {
         // Preserve non-JSON error bodies exactly as returned by the gateway.
@@ -2154,6 +2194,20 @@ export async function updateAutoFallback(
   });
 }
 
+export async function updateSuperAgentModelRouting(
+  transport: WebUIMutationTransport,
+  payload: UpdateSuperAgentModelRoutingRequest,
+): Promise<SuperAgentModelRoutingPayload> {
+  return mutation<SuperAgentModelRoutingPayload>(
+    transport,
+    "settings.superagent.model_routing.update",
+    {
+      main_assistant: payload.main_assistant,
+      role_defaults: payload.role_defaults,
+    },
+  );
+}
+
 export async function toggleProviderModel(
   transport: WebUIMutationTransport,
   update: ProviderModelToggle,
@@ -2368,4 +2422,511 @@ export async function approveFolderProposal(transport: WebUIMutationTransport, p
     throw new ApiError(502, "Invalid folder approval response");
   }
   return { workspace_access_request: request, workspace_scope: scope };
+}
+
+export interface FetchProjectsOverviewOptions {
+  limit?: number;
+  cursor?: string | null;
+  includeArchived?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function fetchProjectsOverview(
+  token: string,
+  options: FetchProjectsOverviewOptions = {},
+): Promise<ProjectsOverviewResponse> {
+  const params = new URLSearchParams();
+  if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(Math.max(1, Math.min(100, Math.floor(options.limit)))));
+  }
+  if (typeof options.cursor === "string" && options.cursor.trim()) {
+    params.set("cursor", options.cursor.trim());
+  }
+  if (options.includeArchived !== undefined) {
+    params.set("include_archived", options.includeArchived ? "true" : "false");
+  }
+  const query = params.toString();
+  return request<ProjectsOverviewResponse>(
+    query ? `/api/projects/overview?${query}` : "/api/projects/overview",
+    token,
+    options.signal ? { signal: options.signal } : undefined,
+    API_READ_TIMEOUT_MS,
+  );
+}
+
+export interface FetchProjectDetailOptions {
+  includeHistory?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function fetchProjectDetail(
+  token: string,
+  projectId: string,
+  options: FetchProjectDetailOptions = {},
+): Promise<ProjectDetailResponse> {
+  const params = new URLSearchParams();
+  if (options.includeHistory !== undefined) {
+    params.set("include_history", options.includeHistory ? "true" : "false");
+  }
+  const query = params.toString();
+  const basePath = `/api/projects/${encodeURIComponent(projectId)}`;
+  return request<ProjectDetailResponse>(
+    query ? `${basePath}?${query}` : basePath,
+    token,
+    options.signal ? { signal: options.signal } : undefined,
+    API_READ_TIMEOUT_MS,
+  );
+}
+
+const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
+  "duplicate_step_claim",
+  "stale_required_input",
+  "checkout_overlap_refused",
+  "mode_disabled",
+  "capacity_exceeded",
+  "origin_mismatch",
+  "worker_busy",
+  "steer_unavailable",
+  "project_busy",
+  "confirmation_mismatch",
+  "model_binding_changed",
+  "direct_input_conflict",
+  "revision_conflict",
+  "launch_held",
+  "worktree_dirty",
+  "worktree_in_use",
+  "worktree_unverified",
+  "payload_conflict",
+  "reuse_denied",
+  "already_resolved",
+  "invalid_request",
+  "not_found",
+  "forbidden",
+  "projects_unavailable",
+]);
+
+/** Structured error returned by Increment 2 owner project mutations. */
+export class ProjectMutationError extends ApiError {
+  code: ProjectMutationErrorCode | string;
+  detail: string;
+  override details: Record<string, unknown>;
+
+  constructor(
+    status: number,
+    code: ProjectMutationErrorCode | string,
+    detail: string,
+    details: Record<string, unknown> = {},
+  ) {
+    super(status, detail || code, details);
+    this.code = code;
+    this.detail = detail || code;
+    this.details = details;
+    this.name = "ProjectMutationError";
+  }
+
+  get directInputConflict(): DirectInputConflictDetails | null {
+    if (this.code !== "direct_input_conflict") return null;
+    const d = this.details;
+    if (
+      typeof d.assignment_id !== "string"
+      || typeof d.session_key !== "string"
+      || typeof d.question_source_revision !== "number"
+      || typeof d.current_source_revision !== "number"
+    ) {
+      return null;
+    }
+    return {
+      assignment_id: d.assignment_id,
+      session_key: d.session_key,
+      question_source_revision: d.question_source_revision,
+      current_source_revision: d.current_source_revision,
+      intervening_event_ids: Array.isArray(d.intervening_event_ids)
+        ? d.intervening_event_ids.filter((item): item is string => typeof item === "string")
+        : [],
+      intervening_previews: Array.isArray(d.intervening_previews)
+        ? d.intervening_previews.filter((item): item is string => typeof item === "string")
+        : [],
+    };
+  }
+
+  get alreadyResolved(): AlreadyResolvedDetails | null {
+    if (this.code !== "already_resolved") return null;
+    const d = this.details;
+    if (typeof d.decision_entry_id !== "string") return null;
+    return {
+      decision_entry_id: d.decision_entry_id,
+      decision_revision: typeof d.decision_revision === "number" ? d.decision_revision : 1,
+      current_value: typeof d.current_value === "string" ? d.current_value : "",
+    };
+  }
+
+  get reuseDenied(): ReuseDeniedDetails | null {
+    if (this.code !== "reuse_denied") return null;
+    const d = this.details;
+    return {
+      reason_code: typeof d.reason_code === "string" ? d.reason_code : "reuse_denied",
+      requires_fresh_session: d.requires_fresh_session !== false,
+    };
+  }
+}
+
+function tryParseJsonRecord(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return isObjectRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function envelopeFromRecord(
+  record: Record<string, unknown>,
+  fallbackStatus: number,
+): ProjectMutationError | null {
+  if (typeof record.error === "string" && record.error.trim()) {
+    const code = record.error.trim();
+    const detail = typeof record.detail === "string" && record.detail.trim()
+      ? record.detail.trim()
+      : code;
+    const details = isObjectRecord(record.details) ? record.details : {};
+    return new ProjectMutationError(fallbackStatus, code, detail, details);
+  }
+  return null;
+}
+
+/**
+ * Parse a structured Increment 2 error envelope (`direct_input_conflict`,
+ * `revision_conflict`, `payload_conflict`, `reuse_denied`, `already_resolved`, etc.)
+ * from `ApiError`, `WebUIMutationError`, or raw error objects.
+ */
+export function parseProjectMutationError(error: unknown): ProjectMutationError | null {
+  if (error instanceof ProjectMutationError) return error;
+
+  const status = (
+    error instanceof ApiError
+      ? error.status
+      : isObjectRecord(error) && typeof error.status === "number"
+        ? error.status
+        : error instanceof Error && "status" in error && typeof (error as { status?: unknown }).status === "number"
+          ? ((error as { status: number }).status)
+          : 500
+  );
+
+  if (error instanceof ApiError && isObjectRecord(error.details)) {
+    const fromDetails = envelopeFromRecord(error.details, status);
+    if (fromDetails) return fromDetails;
+  }
+
+  if (isObjectRecord(error)) {
+    const direct = envelopeFromRecord(error as ProjectMutationErrorEnvelope & Record<string, unknown>, status);
+    if (direct) return direct;
+    if (isObjectRecord(error.details)) {
+      const nested = envelopeFromRecord(error.details, status);
+      if (nested) return nested;
+    }
+  }
+
+  const message = error instanceof Error
+    ? error.message
+    : isObjectRecord(error) && typeof error.message === "string"
+      ? error.message
+      : "";
+
+  if (message) {
+    const parsedJson = tryParseJsonRecord(message);
+    if (parsedJson) {
+      const fromJson = envelopeFromRecord(parsedJson, status);
+      if (fromJson) return fromJson;
+    }
+    const trimmed = message.trim();
+    if (PROJECT_MUTATION_ERROR_CODES.has(trimmed as ProjectMutationErrorCode)) {
+      const details = error instanceof ApiError && isObjectRecord(error.details) ? error.details : {};
+      return new ProjectMutationError(status, trimmed, trimmed, details);
+    }
+  }
+
+  if (status === 503) {
+    return new ProjectMutationError(
+      503,
+      "projects_unavailable",
+      message || "Work tracking is currently unavailable.",
+    );
+  }
+  if (status === 409 && message) {
+    return new ProjectMutationError(409, "revision_conflict", message);
+  }
+  return null;
+}
+
+/** Generate a stable client-side `operation_id` for idempotent owner mutations. */
+export function createProjectOperationId(prefix = "op"): string {
+  const randomUuid = typeof globalThis.crypto?.randomUUID === "function"
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${prefix}_${randomUuid}`;
+}
+
+async function projectMutation<T>(
+  transport: WebUIMutationTransport,
+  action: ProjectMutationAction,
+  payload: Record<string, unknown>,
+  timeoutMs: number = API_MUTATION_TIMEOUT_MS,
+): Promise<T> {
+  const operationId = typeof payload.operation_id === "string" && payload.operation_id.trim()
+    ? payload.operation_id.trim()
+    : createProjectOperationId();
+  try {
+    return await transport.requestMutation<T>(
+      action,
+      { ...payload, operation_id: operationId },
+      timeoutMs,
+    );
+  } catch (reason) {
+    const parsed = parseProjectMutationError(reason);
+    if (parsed) throw parsed;
+    if (reason instanceof ApiError) throw reason;
+    const status = (
+      typeof reason === "object"
+      && reason !== null
+      && "status" in reason
+      && typeof reason.status === "number"
+    ) ? reason.status : 500;
+    const message = reason instanceof Error ? reason.message : "Project mutation failed";
+    throw new ApiError(status, message);
+  }
+}
+
+export async function createProject(
+  transport: WebUIMutationTransport,
+  input: CreateProjectRequest,
+): Promise<CreateProjectResponse> {
+  return projectMutation<CreateProjectResponse>(
+    transport,
+    "projects.project.create",
+    {
+      name: input.name,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+      ...(input.workspace_refs !== undefined ? { workspace_refs: input.workspace_refs } : {}),
+    },
+  );
+}
+
+export async function createProjectOutcome(
+  transport: WebUIMutationTransport,
+  input: CreateOutcomeRequest,
+): Promise<CreateOutcomeResponse> {
+  return projectMutation<CreateOutcomeResponse>(
+    transport,
+    "projects.outcome.create",
+    {
+      project_id: input.project_id,
+      objective: input.objective,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    },
+  );
+}
+
+export async function updateProjectOutcome(
+  transport: WebUIMutationTransport,
+  input: UpdateOutcomeRequest,
+): Promise<UpdateOutcomeResponse> {
+  return projectMutation<UpdateOutcomeResponse>(
+    transport,
+    "projects.outcome.update",
+    {
+      project_id: input.project_id,
+      outcome_id: input.outcome_id,
+      expected_revision: input.expected_revision,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
+      ...(input.held !== undefined ? { held: input.held } : {}),
+      ...(input.next_action !== undefined ? { next_action: input.next_action } : {}),
+    },
+  );
+}
+
+export async function attachProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: AttachAssignmentRequest,
+): Promise<AttachAssignmentResponse> {
+  return projectMutation<AttachAssignmentResponse>(
+    transport,
+    "projects.assignment.attach",
+    {
+      project_id: input.project_id,
+      role: input.role,
+      session_key: input.session_key,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.outcome_id !== undefined ? { outcome_id: input.outcome_id } : {}),
+      ...(input.expected_origin !== undefined ? { expected_origin: input.expected_origin } : {}),
+    },
+  );
+}
+
+export async function endProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: EndAssignmentRequest,
+): Promise<EndAssignmentResponse> {
+  return projectMutation<EndAssignmentResponse>(
+    transport,
+    "projects.assignment.end",
+    {
+      project_id: input.project_id,
+      assignment_id: input.assignment_id,
+      expected_revision: input.expected_revision,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+    },
+  );
+}
+
+export async function reconnectProjectAssignment(
+  transport: WebUIMutationTransport,
+  input: ReconnectAssignmentRequest,
+): Promise<ReconnectAssignmentResponse> {
+  return projectMutation<ReconnectAssignmentResponse>(
+    transport,
+    "projects.assignment.reconnect",
+    {
+      project_id: input.project_id,
+      assignment_id: input.assignment_id,
+      expected_revision: input.expected_revision,
+      new_origin: input.new_origin,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+    },
+  );
+}
+
+export async function resolveProjectQuestion(
+  transport: WebUIMutationTransport,
+  input: ResolveQuestionRequest,
+): Promise<ResolveQuestionResponse> {
+  return projectMutation<ResolveQuestionResponse>(
+    transport,
+    "projects.question.resolve",
+    {
+      project_id: input.project_id,
+      question_entry_id: input.question_entry_id,
+      expected_revision: input.expected_revision,
+      answer_value: input.answer_value,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.selected_option_id !== undefined
+        ? { selected_option_id: input.selected_option_id }
+        : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+      direct_input_resolution: input.direct_input_resolution ?? null,
+    },
+  );
+}
+
+export async function correctProjectDecision(
+  transport: WebUIMutationTransport,
+  input: CorrectDecisionRequest,
+): Promise<CorrectDecisionResponse> {
+  return projectMutation<CorrectDecisionResponse>(
+    transport,
+    "projects.decision.correct",
+    {
+      project_id: input.project_id,
+      decision_entry_id: input.decision_entry_id,
+      expected_revision: input.expected_revision,
+      new_value: input.new_value,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    },
+  );
+}
+
+export async function shareProjectArtifact(
+  transport: WebUIMutationTransport,
+  input: ShareArtifactRequest,
+): Promise<ShareArtifactResponse> {
+  return projectMutation<ShareArtifactResponse>(
+    transport,
+    "projects.artifact.share",
+    {
+      project_id: input.project_id,
+      target_assignment_id: input.target_assignment_id,
+      source_session_key: input.source_session_key,
+      source_path: input.source_path,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.label !== undefined ? { label: input.label } : {}),
+      ...(input.media_type !== undefined ? { media_type: input.media_type } : {}),
+      ...(input.ttl_seconds !== undefined ? { ttl_seconds: input.ttl_seconds } : {}),
+    },
+  );
+}
+
+export async function downloadProjectExport(token: string, projectId: string): Promise<void> {
+  const response = await fetchWithTimeout(
+    `/api/projects/export?project_id=${encodeURIComponent(projectId)}`,
+    { headers: { Authorization: `Bearer ${token}` }, credentials: "same-origin", cache: "no-store" },
+    API_READ_TIMEOUT_MS,
+  );
+  if (!response.ok) {
+    throw new ApiError(response.status, await readApiErrorDetail(response) ?? `HTTP ${response.status}`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `project-${projectId}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Let the browser consume the blob before releasing its URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function purgeProject(
+  transport: WebUIMutationTransport,
+  input: { operation_id: string; project_id: string; confirm_name: string; expected_revision?: number },
+): Promise<{ operation_id: string; project_id: string; purged: boolean; replayed: boolean }> {
+  return projectMutation(transport, "projects.project.purge", input);
+}
+
+export async function revokeProjectArtifact(
+  transport: WebUIMutationTransport,
+  input: RevokeArtifactRequest,
+): Promise<RevokeArtifactResponse> {
+  return projectMutation<RevokeArtifactResponse>(
+    transport,
+    "projects.artifact.revoke",
+    {
+      project_id: input.project_id,
+      artifact_id: input.artifact_id,
+      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
+      ...(input.reason !== undefined ? { reason: input.reason } : {}),
+    },
+  );
+}
+
+// Keep the operation ID on the caller's intent across transport retries.
+export function confirmProjectDispatch(
+  transport: WebUIMutationTransport,
+  payload: ConfirmDispatchRequest,
+): Promise<ConfirmDispatchResponse> {
+  return projectMutation(transport, "projects.dispatch.confirm", { ...payload });
+}
+
+export function withdrawProjectDispatch(
+  transport: WebUIMutationTransport,
+  payload: WithdrawDispatchRequest,
+): Promise<WithdrawDispatchResponse> {
+  return projectMutation(transport, "projects.dispatch.withdraw", { ...payload });
+}
+
+export function projectCreation(
+  transport: WebUIMutationTransport,
+  step: "preview" | "confirm" | "reconcile" | "abandon" | "discard" | "remove",
+  payload: Record<string, unknown>,
+) {
+  const action = step === "abandon" ? "projects.launch.abandon"
+    : step === "remove" ? "projects.worktree.remove"
+    : step === "discard" ? "projects.worktree.discard" : `projects.creation.${step}` as const;
+  return projectMutation<import("./projects-types").CreationItem>(
+    transport, action, payload,
+  );
 }

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from loguru import logger
@@ -30,12 +32,14 @@ class AgentProgressHook(AgentHook):
         streaming: bool = False,
         session_key: str | None = None,
         tool_hint_max_length: int = 40,
+        on_public_note: Callable[[str], Awaitable[None] | None] | None = None,
     ) -> None:
         super().__init__(reraise=True)
         self._publish = events.publish
         self._streaming = streaming
         self._session_key = session_key
         self._tool_hint_max_length = tool_hint_max_length
+        self._on_public_note = on_public_note
         self._stream_buf = ""
         self._think_extractor = IncrementalThinkExtractor()
         self._reasoning_open = False
@@ -168,9 +172,16 @@ class AgentProgressHook(AgentHook):
         await self._publish(ProgressEvent(tool_events=[payload]))
 
     async def before_execute_tools(self, context: AgentHookContext) -> None:
+        thought = self._strip_think(context.response.content if context.response else None)
+        if thought and self._on_public_note is not None:
+            try:
+                outcome = self._on_public_note(thought)
+                if inspect.isawaitable(outcome):
+                    await outcome
+            except Exception:
+                logger.debug("Public note direction observer failed", exc_info=True)
         if self._publish:
             if not self._streaming and not context.streamed_content:
-                thought = self._strip_think(context.response.content if context.response else None)
                 if thought:
                     await self._publish(ProgressEvent(content=thought))
             tool_hint = self._strip_think(self._tool_hint(context.tool_calls))

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -17,7 +17,7 @@ from kohaku.agent.tools.base import Tool, ToolResult, tool_parameters
 from kohaku.agent.tools.context import RequestContext, ToolContext, current_request_context
 from kohaku.agent.tools.schema import StringSchema, tool_parameters_schema
 from kohaku.bus.queue import MessageBus
-from kohaku.bus.runtime_events import GoalStateChanged, RuntimeEventContext
+from kohaku.bus.runtime_events import GoalStateChanged, PlanStateChanged, RuntimeEventContext
 from kohaku.runtime_context import RuntimeContextBlock, wrap_runtime_context_lines
 from kohaku.session.goal_state import (
     GOAL_STATE_KEY,
@@ -168,6 +168,59 @@ class GoalToolsMixin:
             )
         )
 
+    async def _publish_plan_state_changed(
+        self,
+        *,
+        items: Sequence[Mapping[str, str]],
+        goal_id: str | None,
+        cleared: bool,
+    ) -> None:
+        bus = self._bus
+        rc = current_request_context()
+        if bus is None or rc is None:
+            return
+        cid = (rc.chat_id or "").strip()
+        session_key = rc.session_key or (f"{rc.channel}:{cid}" if cid else "")
+        if not session_key:
+            return
+        from kohaku.agent.delegation import current_turn_context
+        from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
+
+        turn = current_turn_context()
+        source_state = rc.source_state
+        if source_state is None and turn is not None:
+            owner = getattr(turn, "execution_owner", None)
+            if owner is not None:
+                try:
+                    source_state = owner.read_snapshot().state
+                except Exception:
+                    source_state = None
+        store_identity = getattr(source_state, "store_identity", None)
+        incarnation = getattr(source_state, "incarnation", None)
+        generation = getattr(source_state, "generation", None)
+        raw_turn_id = (rc.metadata or {}).get(WEBUI_TURN_METADATA_KEY)
+        turn_id = raw_turn_id if isinstance(raw_turn_id, str) and raw_turn_id else None
+        raw_run_id = getattr(turn, "run_id", None) if turn is not None else None
+        run_id = raw_run_id if isinstance(raw_run_id, str) and raw_run_id else None
+        await bus.publish(
+            PlanStateChanged(
+                context=RuntimeEventContext(
+                    channel=rc.channel,
+                    chat_id=cid,
+                    session_key=session_key,
+                    metadata=dict(rc.metadata or {}),
+                ),
+                items=tuple(dict(item) for item in items),
+                cleared=cleared,
+                goal_id=goal_id,
+                store_identity=store_identity if isinstance(store_identity, str) else None,
+                incarnation=incarnation if isinstance(incarnation, str) else None,
+                generation=generation if type(generation) is int else None,
+                turn_id=turn_id,
+                run_id=run_id,
+            )
+        )
+
 
 @tool_parameters(
     tool_parameters_schema(
@@ -293,6 +346,7 @@ class CreateGoalTool(Tool, GoalToolsMixin):
         }
         self._save_goal_state(sess, blob, reset_continuation=True, drop_plan=True)
         await self._publish_goal_state_changed(sess.metadata)
+        await self._publish_plan_state_changed(items=(), goal_id=None, cleared=True)
         extra = f"\nSummary line: {summary}" if summary else ""
         return (
             "Goal recorded. Keep working toward the objective using ordinary tools. "
@@ -411,6 +465,7 @@ class UpdateGoalTool(Tool, GoalToolsMixin):
             }
             self._save_goal_state(sess, blob, reset_continuation=True, drop_plan=True)
             await self._publish_goal_state_changed(sess.metadata)
+            await self._publish_plan_state_changed(items=(), goal_id=None, cleared=True)
             extra = f"\nSummary line: {summary}" if summary else ""
             return "Goal replaced. Continue toward the new objective using ordinary tools." + extra
 
@@ -430,9 +485,12 @@ class UpdateGoalTool(Tool, GoalToolsMixin):
             blob["completed_at"] = ended
         steps = plan_state_items(sess.metadata)
         # A blocked goal keeps its checklist for when work resumes; the others end it.
-        self._save_goal_state(sess, blob, drop_plan=normalized != "block")
+        drop_plan = normalized != "block"
+        self._save_goal_state(sess, blob, drop_plan=drop_plan)
         revoke_goal_mutation_permission()
         await self._publish_goal_state_changed(sess.metadata)
+        if drop_plan:
+            await self._publish_plan_state_changed(items=(), goal_id=None, cleared=True)
 
         tail = (recap or "").strip()
         label = {

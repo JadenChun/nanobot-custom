@@ -12,7 +12,7 @@ import {
   toolTraceLinesFromEvents,
 } from "@/lib/tool-traces";
 import { hasPendingAgentActivity } from "@/lib/activity-timeline";
-import { parseRunState } from "@/lib/run-state";
+import { mergeRunStateSnapshot, parseRunState } from "@/lib/run-state";
 import { normalizeGoalState } from "@/lib/goal-plan";
 import {
   delegatedChildMatchesRoot,
@@ -606,6 +606,22 @@ export function useKohakuStream(
       && source === "attached"
       && pendingStopRunIdentityRef.current === currentIdentity
     ) pendingStopRunIdentityRef.current = null;
+    let nextState: RunState | null = candidate;
+    if (
+      candidate
+      && current
+      && candidateIdentity === currentIdentity
+      && current.direction_sequence !== undefined
+      && candidate.direction_sequence !== undefined
+      && candidate.direction_sequence < current.direction_sequence
+    ) {
+      if (
+        candidate.state === current.state
+        && candidate.can_stop === current.can_stop
+        && candidate.can_steer === current.can_steer
+      ) return;
+      nextState = mergeRunStateSnapshot(current, candidate) ?? candidate;
+    }
     if (candidate && current && candidateIdentity !== currentIdentity) {
       if (
         current.started_at !== null
@@ -626,23 +642,36 @@ export function useKohakuStream(
     }
     if (source !== "history") liveRunStateSeenRef.current = true;
     staleRunStateRefreshPendingRef.current = false;
-    runStateRef.current = candidate;
-    setRunState(candidate);
-    if (candidate === null) {
+    runStateRef.current = nextState;
+    setRunState(nextState);
+    if (nextState === null) {
       setRunStartedAt(null);
       const wasStopping = current?.state === "stopping";
       setIsStreaming(wasStopping);
       if (!wasStopping && !childOwnedWorkRef.current) setStopPending(false);
       return;
     }
-    setRunStartedAt(candidate.started_at);
+    setRunStartedAt(nextState.started_at);
     setIsStreaming(true);
-    stoppedTurnIdRef.current = candidate.state === "stopping" ? candidate.turn_id : null;
-    setStopPending(candidate.state === "stopping");
+    stoppedTurnIdRef.current = nextState.state === "stopping" ? nextState.turn_id : null;
+    setStopPending(nextState.state === "stopping");
   }, []);
 
   useEffect(() => {
-    if (!chatId || liveRunStateSeenRef.current || initialRunStateInput === undefined) return;
+    if (!chatId || initialRunStateInput === undefined) return;
+    if (liveRunStateSeenRef.current) {
+      const current = runStateRef.current;
+      const candidate = parseRunState(initialRunStateInput);
+      const canAdvanceSameRunDirection = Boolean(
+        current
+        && candidate
+        && runIdentity(current) === runIdentity(candidate)
+        && candidate.direction_sequence !== undefined
+        && (current.direction_sequence === undefined
+          || candidate.direction_sequence > current.direction_sequence),
+      );
+      if (!canAdvanceSameRunDirection) return;
+    }
     client.hydrateActiveRun(chatId, initialRunStateInput);
     acceptRunState(initialRunStateInput, "history");
   }, [acceptRunState, chatId, client, initialRunStateInput]);

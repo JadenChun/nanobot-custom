@@ -21,6 +21,8 @@ import {
   SettingsStatusMessage,
   StatusPill,
 } from "@/components/settings/shared/SettingsControls";
+import { ModelRoutingSection } from "@/components/settings/models/ModelRoutingSection";
+import { useSuperAgentEnabled } from "@/providers/ClientProvider";
 import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import {
@@ -139,6 +141,7 @@ export function ModelsSettings({
   onSelectConfiguration: (name: string) => void;
 }) {
   const { t } = useTranslation();
+  const superAgent = useSuperAgentEnabled();
   const tx = (key: string, fallback: string, values?: Record<string, unknown>) =>
     t(key, { defaultValue: fallback, ...(values ?? {}) });
   const [editorOpen, setEditorOpen] = useState(false);
@@ -668,6 +671,9 @@ export function ModelsSettings({
           </SettingsRow>
         </SettingsGroup>
       </section>
+      {superAgent && settings.superagent_model_routing ? (
+        <ModelRoutingSection routing={settings.superagent_model_routing} />
+      ) : null}
     </div>
   );
 }

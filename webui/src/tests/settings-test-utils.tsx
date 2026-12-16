@@ -149,10 +149,15 @@ export function renderSettingsView(
     onBackToChat?: () => void;
     onSettingsChange?: (payload: SettingsPayload) => void;
     onNativeEngineRestart?: () => Promise<string>;
+    superAgent?: boolean;
   } = {},
 ) {
   render(
-    <ClientProvider client={{ requestMutation: requestMutationMock } as never} token="tok">
+    <ClientProvider
+      client={{ requestMutation: requestMutationMock } as never}
+      token="tok"
+      superAgent={options.superAgent}
+    >
       <SettingsView
         theme="light"
         initialSection={options.initialSection ?? "apps"}

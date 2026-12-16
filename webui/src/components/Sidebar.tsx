@@ -8,7 +8,9 @@ import {
   Archive,
   Brain,
   CalendarClock,
+  FolderKanban,
   Menu,
+  Plus,
   Search,
   Settings,
   SquarePen,
@@ -38,7 +40,13 @@ interface SidebarProps {
   activeKey: string | null;
   loading: boolean;
   newChatActive: boolean;
+  homeActive?: boolean;
+  projectsActive?: boolean;
+  projectsBadgeCount?: number;
   onNewChat: () => void;
+  onGoHome?: () => void;
+  onNewManualChat?: () => void;
+  onOpenProjects?: () => void;
   onSelect: (key: string) => void;
   onCloseTemporaryChat?: (key: string) => void;
   onRequestDelete: (key: string, label: string) => void;
@@ -107,8 +115,19 @@ export function Sidebar(props: SidebarProps) {
   const toggleLabel = t("thread.header.toggleSidebar");
   const newChatShortcut = newChatShortcutLabel();
   const activeActionRef = useRef<HTMLButtonElement>(null);
-  const activeActionId = props.newChatActive
-    ? "new-chat"
+  // Home and Projects exist only when SuperAgent is enabled (App passes onGoHome).
+  const homeEnabled = Boolean(props.onGoHome);
+  const homeActive = homeEnabled && Boolean(props.homeActive);
+  const projectsActive = Boolean(props.projectsActive);
+  // With Home enabled, the expanded sidebar offers New chat beside "Chats";
+  // the collapsed rail keeps a full-size New chat button.
+  const showNewChatAction = !homeEnabled || collapsed;
+  const activeActionId = homeActive
+    ? "kohaku-home"
+    : showNewChatAction && props.newChatActive
+      ? "new-chat"
+    : projectsActive
+      ? "projects"
     : props.activeUtility
       ? `utility:${props.activeUtility}`
       : null;
@@ -180,16 +199,52 @@ export function Sidebar(props: SidebarProps) {
           collapsed && "flex w-14 flex-col items-center px-0",
         )}
       >
-        <SidebarActionButton
-          collapsed={collapsed}
-          label={t("sidebar.newChat")}
-          onClick={props.onNewChat}
-          active={props.newChatActive}
-          selectionRef={activeActionRef}
-          icon={<SquarePen className="h-4 w-4" />}
-          shortcut={newChatShortcut}
-          ariaKeyShortcuts="Meta+Shift+O Control+Shift+O"
-        />
+        {props.onGoHome ? (
+          <SidebarActionButton
+            collapsed={collapsed}
+            label={t("sidebar.kohakuHome", { defaultValue: "Kohaku" })}
+            onClick={props.onGoHome}
+            active={homeActive}
+            selectionRef={activeActionRef}
+            icon={(
+              <img
+                src="/brand/kohaku_icon_192.png"
+                alt=""
+                className="h-4 w-4 shrink-0 rounded-sm object-contain"
+                draggable={false}
+              />
+            )}
+          />
+        ) : null}
+        {showNewChatAction ? (
+          <SidebarActionButton
+            collapsed={collapsed}
+            label={homeEnabled
+              ? t("sidebar.newManualChat", { defaultValue: "New chat" })
+              : t("sidebar.newChat")}
+            onClick={props.onNewChat}
+            active={props.newChatActive}
+            selectionRef={activeActionRef}
+            icon={<SquarePen className="h-4 w-4" />}
+            shortcut={newChatShortcut}
+            ariaKeyShortcuts="Meta+Shift+O Control+Shift+O"
+          />
+        ) : null}
+        {props.onOpenProjects ? (
+          <SidebarActionButton
+            collapsed={collapsed}
+            label={t("sidebar.projects", { defaultValue: "Projects" })}
+            onClick={props.onOpenProjects}
+            active={projectsActive}
+            selectionRef={activeActionRef}
+            icon={<FolderKanban className="h-4 w-4" />}
+            badge={
+              !collapsed && (props.projectsBadgeCount ?? 0) > 0
+                ? String(props.projectsBadgeCount)
+                : undefined
+            }
+          />
+        ) : null}
         <SidebarActionButton
           collapsed={collapsed}
           label={t("sidebar.searchAria")}
@@ -242,6 +297,24 @@ export function Sidebar(props: SidebarProps) {
           collapsed && "pointer-events-none opacity-0",
         )}
       >
+        {!collapsed && homeEnabled ? (
+          <div className="flex shrink-0 items-center justify-between px-3 pb-1 pt-2">
+            <span className="text-[11.5px] font-medium text-muted-foreground/75">
+              {t("sidebar.chatsHeading", { defaultValue: "Chats" })}
+            </span>
+            <button
+              type="button"
+              data-testid="sidebar-new-manual-chat"
+              aria-label={t("sidebar.newManualChat", { defaultValue: "New chat" })}
+              aria-keyshortcuts="Meta+Shift+O Control+Shift+O"
+              title={`${t("sidebar.newManualChat", { defaultValue: "New chat" })} (${newChatShortcut})`}
+              onClick={props.onNewManualChat ?? props.onNewChat}
+              className="touch-target inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground/80 transition-colors hover:bg-sidebar-accent/75 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
+        ) : null}
         {!collapsed && (
           <ChatList
             sessions={props.sessions}
@@ -314,6 +387,7 @@ function SidebarActionButton({
   ariaKeyShortcuts,
   onIntent,
   selectionRef,
+  badge,
 }: {
   collapsed: boolean;
   label: string;
@@ -325,6 +399,7 @@ function SidebarActionButton({
   ariaKeyShortcuts?: string;
   onIntent?: () => void;
   selectionRef?: RefObject<HTMLButtonElement>;
+  badge?: string;
 }) {
   const title = shortcut ? `${label} (${shortcut})` : collapsed ? label : undefined;
 
@@ -371,6 +446,11 @@ function SidebarActionButton({
       >
         {label}
       </span>
+      {badge && !collapsed ? (
+        <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          {badge}
+        </span>
+      ) : null}
     </Button>
   );
 }

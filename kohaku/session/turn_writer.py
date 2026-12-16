@@ -34,7 +34,13 @@ from kohaku.session.source import (
     canonical_events,
     new_source_event,
 )
-from kohaku.session.source_store import SourceSessionStore, SourceSnapshot, SourceState
+from kohaku.session.source_store import (
+    SETTLED_TURN_DISPOSITIONS,
+    SettledTurnDisposition,
+    SourceSessionStore,
+    SourceSnapshot,
+    SourceState,
+)
 from kohaku.utils.artifacts import media_artifact_ref
 
 
@@ -96,6 +102,19 @@ class SourceInjectionBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class SourceToolExecutionIdentity:
+    """Writer-minted identity for any declared tool call in a durable batch."""
+
+    event_id: str
+    execution_id: str
+    ordinal: int
+    run_id: str
+    stream_id: str
+    tool_name: str
+    tool_call_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SourceToolIntentBinding:
     """Writer-minted proof for one ordinal in a durable assistant tool batch."""
 
@@ -124,6 +143,9 @@ class SourceTurnWriter:
         ] = {}
         self._tool_intents_by_event: dict[
             str, tuple[SourceToolIntentBinding | None, ...]
+        ] = {}
+        self._tool_executions_by_event: dict[
+            str, tuple[SourceToolExecutionIdentity | None, ...]
         ] = {}
         self._batch_callback: Callable[[KnownToolResult], Awaitable[str]] | None = None
         self._active_tool_batch: tuple[tuple[str, str], ...] = ()
@@ -157,6 +179,37 @@ class SourceTurnWriter:
     def child_stream(self) -> SourceTurnWriter:
         return SourceTurnWriter(self.store, self.owner, run_id=self.run_id,
                                 parent_stream_id=self.stream_id, writes=self._writes)
+
+    def begin_root_turn(self, *, turn_id: str | None = None) -> None:
+        """Mark an admitted root stream as executing a settleable turn."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot begin root turn settlement")
+        self.owner.begin_root_turn(turn_id=turn_id)
+
+    def clear_root_turn(self) -> None:
+        """Clear root-turn tracking when a non-turn command settles without a turn."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot clear root turn settlement")
+        self.owner.clear_root_turn()
+
+    def settle_root_turn(
+        self,
+        disposition: SettledTurnDisposition,
+        *,
+        turn_id: str | None = None,
+    ) -> None:
+        """Carry a trusted root-turn disposition into the owner's closing write."""
+        if self.parent_stream_id is not None:
+            raise SourceValidationError("Child stream cannot settle root turn")
+        if disposition not in SETTLED_TURN_DISPOSITIONS:
+            raise SourceValidationError("Invalid root turn disposition")
+        if turn_id is not None and (not isinstance(cast(object, turn_id), str) or not turn_id.strip()):
+            raise SourceValidationError("Invalid root turn id")
+        if disposition == "completed" and (
+            self._writes.failed or self._writes.storage_failed or self.owner.recovery_required
+        ):
+            raise SourceValidationError("Failed or recovery-required turn cannot settle as completed")
+        self.owner.record_root_turn_settlement(disposition, turn_id=turn_id)
 
     @property
     def committed_events(self) -> list[dict[str, Any]]:
@@ -361,23 +414,39 @@ class SourceTurnWriter:
         self._active_batch_dispatched = set()
         self._active_batch_safe_to_settle = set()
         self._active_batch_completed = set()
+        event_id = str(event["_event_id"])
+        execution_identities: list[SourceToolExecutionIdentity | None] = []
         bindings: list[SourceToolIntentBinding | None] = []
         for ordinal, (call_value, execution_id) in enumerate(zip(declared, ids)):
             if not isinstance(call_value, dict):
+                execution_identities.append(None)
                 bindings.append(None)
                 continue
             # _append validated the full payload as canonical JSON before this view.
             call = cast(dict[str, object], call_value)
             function_value = call.get("function")
             if not isinstance(function_value, dict):
+                execution_identities.append(None)
                 bindings.append(None)
                 continue
             function = cast(dict[str, object], function_value)
             tool_name = function.get("name")
             tool_call_id = call.get("id")
             if not isinstance(tool_name, str) or not tool_name or not isinstance(tool_call_id, str):
+                execution_identities.append(None)
                 bindings.append(None)
                 continue
+            execution_identities.append(
+                SourceToolExecutionIdentity(
+                    event_id=event_id,
+                    execution_id=execution_id,
+                    ordinal=ordinal,
+                    run_id=self.run_id,
+                    stream_id=self.stream_id,
+                    tool_name=tool_name,
+                    tool_call_id=tool_call_id,
+                )
+            )
             if (
                 tool_name not in {"followup_child", "delegate_task"}
                 or self.parent_stream_id is not None
@@ -392,7 +461,7 @@ class SourceTurnWriter:
                     pass
             digest = _intent_arguments_digest(arguments)
             binding = SourceToolIntentBinding(
-                event_id=str(event["_event_id"]),
+                event_id=event_id,
                 execution_id=execution_id,
                 ordinal=ordinal,
                 run_id=self.run_id,
@@ -407,7 +476,8 @@ class SourceTurnWriter:
             for binding in bindings:
                 if binding is not None:
                     self._tool_intent_bindings[id(binding)] = (binding, durable_event)
-        self._tool_intents_by_event[str(event["_event_id"])] = tuple(bindings)
+        self._tool_intents_by_event[event_id] = tuple(bindings)
+        self._tool_executions_by_event[event_id] = tuple(execution_identities)
         async def record(value: KnownToolResult) -> str:
             try:
                 index = value.ordinal
@@ -594,6 +664,20 @@ class SourceTurnWriter:
         if bindings is None or not any(binding is not None for binding in bindings):
             return None
         return bindings
+
+    def bind_tool_executions(
+        self,
+        event_id: str,
+    ) -> tuple[SourceToolExecutionIdentity | None, ...] | None:
+        """Return writer-minted execution identities for declared tool calls in ``event_id``."""
+        if self.failed:
+            raise SourceValidationError(
+                "Tool execution identity is unavailable after source failure"
+            )
+        identities = self._tool_executions_by_event.get(event_id)
+        if identities is None or not any(identity is not None for identity in identities):
+            return None
+        return identities
 
     def owns_tool_intent(self, binding: object) -> bool:
         """Confirm this writer minted the exact binding for the current stream."""

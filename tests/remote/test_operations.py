@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 123
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 123
+    assert len(registry.operations) == 145
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 145
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -94,6 +94,8 @@ def test_enabled_mutations_match_websocket_source_routes() -> None:
             assert spec.path == "/api/sessions/{key}/delete"
         elif action.startswith("settings.channel.connect."):
             assert spec.path.startswith("/api/settings/channels/{channel}/connect/")
+        elif action == "settings.superagent.model_routing.update":
+            assert source.get(action) == spec.path, action
         elif action.startswith("settings."):
             assert spec.path in settings_source, action
         else:
@@ -154,7 +156,13 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
     for spec in registry.operations.values():
         if not spec.enabled:
             continue
-        chat_reads = {"sessions.delegated_children", "sessions.processes", "sessions.process_output"}
+        chat_reads = {
+            "sessions.delegated_children",
+            "sessions.processes",
+            "sessions.process_output",
+            "projects.overview.read",
+            "projects.detail.read",
+        }
         assert spec.scope == ("chat.read" if spec.id in chat_reads else "owner")
         assert spec.timeout_s is not None and spec.timeout_s > 0
         if spec.kind in {"mutation", "attachment"}:
@@ -162,3 +170,19 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
             assert spec.replay in {"submit", "none"}
         if spec.kind == "read":
             assert spec.max_response_bytes is not None and spec.max_response_bytes > 0
+
+
+def test_creation_exits_are_owner_scoped_and_bounded() -> None:
+    registry = load_registry()
+    for action in ("projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove"):
+        spec = owner_operation(registry, action)
+        assert spec.enabled and spec.replay == "submit" and spec.max_request_bytes == 65536
+        assert spec.path == "/api/" + action.replace(".", "/")
+        assert mobile_frame_allowed(("owner", "chat.write"), {"type": "webui_request", "action": action})
+        assert not mobile_frame_allowed(("chat.write",), {"type": "webui_request", "action": action})
+
+
+def test_project_export_is_desktop_only_not_a_detail_template_match() -> None:
+    registry = load_registry()
+    for path in ("/api/projects/export", "/api/projects/export?project_id=p"):
+        assert registry.match_read(path) is None

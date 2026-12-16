@@ -193,4 +193,37 @@ describe("useSidebarState save status", () => {
       "websocket:a": "Saved",
     });
   });
+
+  it("prunes home_session_key when Home session is absent after sessions finish loading", async () => {
+    const setSidebarState = vi.fn().mockImplementation(async (state: SidebarStatePayload) => state);
+    const client = {
+      status: "open" as const,
+      onStatus: () => () => {},
+      onSidebarStateUpdate: () => () => {},
+      setSidebarState,
+    } as unknown as KohakuClient;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        home_session_key: "websocket:home-1",
+      }),
+    }));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <ClientProvider client={client} token="token">
+        {children}
+      </ClientProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ sessions, sessionsLoaded }: { sessions: { key: string }[]; sessionsLoaded: boolean }) =>
+        useSidebarState(sessions as never, sessionsLoaded),
+      { wrapper, initialProps: { sessions: [], sessionsLoaded: false } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.state.home_session_key).toBe("websocket:home-1");
+
+    // Finish loading with no Home session -> prunes home_session_key back to null.
+    rerender({ sessions: [{ key: "websocket:other" }], sessionsLoaded: true });
+    await waitFor(() => expect(result.current.state.home_session_key).toBeNull());
+  });
 });

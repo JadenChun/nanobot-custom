@@ -65,6 +65,20 @@ describe("mobile runtime wiring", () => {
     expect(boot.runtime_surface).toBe("native");
     expect(runtime.handshake).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
+    // A gateway that does not advertise SuperAgent keeps Mobile on ordinary chat.
+    expect(boot.runtime_capabilities?.superagent).toBe(false);
+  });
+
+  it("follows the gateway SuperAgent switch advertised in the handshake", async () => {
+    const runtime = fakeRuntime();
+    runtime.handshake = vi.fn(async () => ({
+      mobile_protocol: 1,
+      capabilities: { chat: true, superagent: true },
+    }));
+    installMobileRuntime(runtime);
+    vi.stubGlobal("fetch", vi.fn());
+    const boot = await fetchBootstrap();
+    expect(boot.runtime_capabilities?.superagent).toBe(true);
   });
 
   it("maps session reads and signed media through the runtime", async () => {

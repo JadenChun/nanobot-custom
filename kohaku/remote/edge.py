@@ -23,7 +23,11 @@ from websockets.http11 import Response
 
 from kohaku.remote.client import OwnerRequestError, OwnerUnavailableError, RemoteAccessClient
 from kohaku.remote.device_proof import decode_proof_base64url
-from kohaku.remote.operations import OperationRegistryError, load_registry
+from kohaku.remote.operations import (
+    OperationRegistryError,
+    load_registry,
+    mobile_mutation_allowed,
+)
 from kohaku.remote.protocol import (
     BRIDGE_VERSION,
     MOBILE_PROTOCOL_VERSION,
@@ -60,6 +64,8 @@ _MOBILE_API_ROUTES: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (re.compile(r"^/api/sessions/[^/]+/processes$"), frozenset()),
     (re.compile(r"^/api/sessions/[^/]+/processes/[^/]+/output$"), frozenset({"max_chars"})),
     (re.compile(r"^/api/webui/sidebar-state$"), frozenset()),
+    (re.compile(r"^/api/projects/overview$"), frozenset({"limit", "cursor", "include_archived"})),
+    (re.compile(r"^/api/projects/[^/]+$"), frozenset({"include_history"})),
 )
 _LOCAL_ROUTES = {
     "/mobile/v1/handshake": "chat.read",
@@ -218,6 +224,8 @@ def _allowed_mobile_api_path(raw_path: str) -> str | None:
     parsed = urlsplit(raw_path)
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return None
+    if parsed.path == "/api/projects/export":
+        return None  # The generic detail pattern must not expose Desktop downloads.
     query = parse_qs(parsed.query, keep_blank_values=True)
     for pattern, allowed_query in _MOBILE_API_ROUTES:
         if pattern.fullmatch(parsed.path):
@@ -254,8 +262,10 @@ class MobileGatewayEdge:
         standard_handler: Callable[
             [AccessIdentity, str, str], Awaitable[tuple[int, dict[str, Any]]]
         ] | None = None,
+        superagent_provider: Callable[[], bool] | None = None,
     ) -> None:
         self.validator = validator
+        self.superagent_provider = superagent_provider
         self.generation_provider = generation_provider
         self.socket_epoch = socket_epoch if socket_epoch is not None else int(time.time())
         self.read_handler = read_handler
@@ -813,6 +823,15 @@ class MobileGatewayEdge:
         self.authorize_target(request, origin if isinstance(origin, str) else "")
         return http_json_response(result)
 
+    def _superagent_enabled(self) -> bool:
+        """Mirror the gateway's SuperAgent switch; any failure reports it off."""
+        if self.superagent_provider is None:
+            return False
+        try:
+            return self.superagent_provider() is True
+        except Exception:
+            return False
+
     def _handshake(self, identity: AccessIdentity) -> dict[str, Any]:
         capabilities = {
             "chat": True,
@@ -822,6 +841,7 @@ class MobileGatewayEdge:
             "owner": identity.is_owner,
             "request_settings_version": 1,
             "standard_dispatch": True,
+            "superagent": self._superagent_enabled(),
         }
         return {
             "mobile_protocol": MOBILE_PROTOCOL_VERSION,
@@ -885,6 +905,20 @@ class MobileGatewayEdge:
                 self.authorize_ws_frame(identity, epoch, "chat.write")
             except EdgeAuthError as exc:
                 return {"ok": False, "error": exc.code}
+            is_projects_mutation = envelope.action.startswith("projects.")
+            if is_projects_mutation:
+                if not mobile_mutation_allowed(identity.scopes, envelope.action):
+                    return {"ok": False, "error": "scope_denied"}
+                if spec.max_request_bytes is not None:
+                    encoded = json.dumps(envelope.payload, ensure_ascii=False).encode("utf-8")
+                    if len(encoded) > spec.max_request_bytes:
+                        return {"ok": False, "error": "request_too_large"}
+                body_op_id = envelope.payload.get("operation_id")
+                if body_op_id is not None and (
+                    not isinstance(body_op_id, str)
+                    or body_op_id.strip() != envelope.request_id
+                ):
+                    return {"ok": False, "error": "operation_id_mismatch"}
 
             async def authorize() -> bool:
                 if self.authorize_operation is not None:
@@ -894,10 +928,17 @@ class MobileGatewayEdge:
             async def apply_effect(item: MutationEnvelope) -> dict[str, Any]:
                 if self.mutation_handler is None:
                     return await _empty_effect(item)
-                return await asyncio.wait_for(
-                    self.mutation_handler(identity, item),
+                effective_item = item
+                if item.action.startswith("projects."):
+                    effective_payload = dict(item.payload)
+                    if effective_payload.get("operation_id") is None:
+                        effective_payload["operation_id"] = item.request_id
+                    effective_item = item.model_copy(update={"payload": effective_payload})
+                result_dict = await asyncio.wait_for(
+                    self.mutation_handler(identity, effective_item),
                     timeout=float(spec.timeout_s or 30),
                 )
+                return result_dict
 
             try:
                 outcome: MutationOutcome = await self.replay_cache.execute(
@@ -909,7 +950,28 @@ class MobileGatewayEdge:
                 )
             except TimeoutError:
                 return {"ok": False, "error": "timeout"}
-            return {"ok": True, "result": outcome.model_dump(mode="json")}
+            effect_response = outcome.effect_response
+            if (
+                is_projects_mutation
+                and effect_response is not None
+                and isinstance(effect_response.get("status_code"), int)
+                and effect_response["status_code"] >= 400
+            ):
+                return {
+                    "ok": False,
+                    "error": effect_response.get("error", "mutation_failed"),
+                    "status_code": effect_response["status_code"],
+                    "detail": effect_response.get("detail"),
+                    "details": effect_response.get("details", {}),
+                    "result": outcome.model_dump(mode="json"),
+                }
+            frame_result: dict[str, Any] = {
+                "ok": True,
+                "result": outcome.model_dump(mode="json"),
+            }
+            if is_projects_mutation and effect_response is not None:
+                frame_result["response"] = effect_response
+            return frame_result
         if frame_type == "logout":
             self.authorize_ws_frame(identity, epoch, "device.self.logout")
             if self.logout_handler is None:

@@ -6,7 +6,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
 
 from kohaku.agent.permission_rules import extract_saveable_sandbox_command
@@ -32,6 +32,54 @@ class PendingTurnApproval:
     arguments_json: str
     reason: str
     save_exclusion_command: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class LiveTurnApproval:
+    """Read-only view of one live unsettled approval waiter."""
+
+    approval_id: str
+    control_session_key: str
+    session_key: str
+    session_incarnation: str
+    run_id: str
+    effect_id: str
+    generation: int
+    tool_name: str
+    summary: str
+    command: str | None = None
+    save_exclusion_command: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AuthoritativeLiveApproval:
+    """Session-generic read-only approval fact from authoritative runtime owners."""
+
+    approval_id: str
+    control_session_key: str
+    session_key: str
+    session_incarnation: str | None
+    run_id: str | None
+    effect_id: str | None
+    generation: int | None
+    summary: str
+    kind: Literal["native", "external_harness", "delegated_child"]
+    turn_id: str | None = None
+    tool_name: str | None = None
+    command: str | None = None
+    save_exclusion_command: str | None = None
+    child_id: str | None = None
+
+
+def _safe_display_command(arguments_json: str) -> str | None:
+    try:
+        raw: object = json.loads(arguments_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    command = cast(dict[object, object], raw).get("command")
+    return command if isinstance(command, str) else None
 
 
 @dataclass(slots=True)
@@ -103,6 +151,38 @@ class TurnApprovalRegistry:
 
     def owns(self, approval_id: str) -> bool:
         return approval_id in self._pending
+
+    def pending_for_session(self, session_key: str) -> tuple[LiveTurnApproval, ...]:
+        """Return read-only views of live unsettled waiters for *session_key*."""
+        if not isinstance(cast(object, session_key), str) or not session_key:
+            return ()
+        results: list[LiveTurnApproval] = []
+        for waiter in tuple(self._pending.values()):
+            if waiter.future.done():
+                continue
+            approval = waiter.approval
+            if waiter.control_session_key != session_key and approval.session_key != session_key:
+                continue
+            try:
+                authorized = bool(waiter.is_authorized())
+            except Exception:
+                authorized = False
+            if not authorized:
+                continue
+            results.append(LiveTurnApproval(
+                approval_id=approval.approval_id,
+                control_session_key=waiter.control_session_key,
+                session_key=approval.session_key,
+                session_incarnation=approval.session_incarnation,
+                run_id=approval.run_id,
+                effect_id=approval.tool_call_id,
+                generation=approval.runtime_generation,
+                tool_name=approval.tool_name,
+                summary=approval.reason,
+                command=_safe_display_command(approval.arguments_json),
+                save_exclusion_command=approval.save_exclusion_command,
+            ))
+        return tuple(results)
 
     def resolve(
         self, decision: ApprovalDecision, *, save_exclusion_command: str | None = None,

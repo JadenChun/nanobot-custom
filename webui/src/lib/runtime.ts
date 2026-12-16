@@ -96,6 +96,13 @@ export function toRuntimeSurface(surface: string | null | undefined): RuntimeSur
   return surface === "native" ? "native" : "browser";
 }
 
+/** Missing or non-true ``superagent`` (older gateways, Mobile bootstrap) means disabled. */
+export function isSuperAgentEnabled(
+  capabilities?: Partial<RuntimeCapabilities> | null,
+): boolean {
+  return capabilities?.superagent === true;
+}
+
 export function createRuntimeHost(
   surface: RuntimeSurface,
   capabilities?: Partial<RuntimeCapabilities> | null,

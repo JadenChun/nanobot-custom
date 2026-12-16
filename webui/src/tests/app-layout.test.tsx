@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
+import type { ProjectsInvalidatedEvent, ProjectsOverviewResponse, SessionAssignmentRowPayload } from "@/lib/projects-types";
 import type {
   ChatSummary,
   ConnectionStatus,
@@ -27,6 +28,7 @@ const discardTemporaryChatSpy = vi.fn();
 const newTemporaryChatSpy = vi.fn<() => Promise<string>>();
 const sendMessageSpy = vi.fn();
 const statusHandlers = new Set<(status: ConnectionStatus) => void>();
+const projectsInvalidatedHandlers = new Set<(event: ProjectsInvalidatedEvent) => void>();
 const runStatusHandlers = new Set<(chatId: string, startedAt: number | null) => void>();
 const sessionUpdateHandlers = new Set<(
   chatId: string,
@@ -256,6 +258,10 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
       statusHandlers.add(handler);
       return () => statusHandlers.delete(handler);
     };
+    onProjectsInvalidated = (handler: (event: ProjectsInvalidatedEvent) => void) => {
+      projectsInvalidatedHandlers.add(handler);
+      return () => projectsInvalidatedHandlers.delete(handler);
+    };
     onRuntimeModelUpdate = () => () => {};
     onError = () => () => {};
     onChat = () => () => {};
@@ -336,6 +342,7 @@ describe("App layout", () => {
     ));
     sendMessageSpy.mockReset();
     statusHandlers.clear();
+    projectsInvalidatedHandlers.clear();
     runStatusHandlers.clear();
     sessionUpdateHandlers.clear();
     sidebarStateUpdateHandlers.clear();
@@ -2985,33 +2992,12 @@ describe("App layout", () => {
     expect(screen.queryByText("AI")).not.toBeInTheDocument();
     expect(screen.getByText("Model presets")).toBeInTheDocument();
     expect(screen.queryByText("Model call order")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "New model preset" }));
-    expect(screen.queryByRole("dialog", { name: "New model preset" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), {
-      target: { value: "Fast writing" },
-    });
-    expect(
-      screen
-        .getAllByRole("button", { name: /OpenAI/ })
-        .some((button) => button.getAttribute("aria-haspopup") === "menu"),
-    ).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Select model" }));
-    await user.click(await screen.findByRole("option", { name: /openai\/gpt-4o-mini/ }));
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
-    fireEvent.click(
-      within(screen.getByTestId("model-call-order-row-primary")).getAllByRole("button")[0],
-    );
-    fireEvent.pointerDown(screen.getByRole("button", { name: /Auto/ }));
-    expect(screen.getAllByTestId("provider-picker-logo-openai").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Auto/ }));
-    const openModelPicker = async () => {
-      const modelButtons = screen.getAllByRole("button", { name: /openai\/gpt-4o/ });
-      await user.click(modelButtons[modelButtons.length - 1]);
-    };
-    await openModelPicker();
-    await user.click(await screen.findByRole("option", { name: /openai\/gpt-4o-mini/ }));
+    // Presets are enabled from the available-models list and edited inline;
+    // settings-models.test.tsx covers that flow. Here, only check the page
+    // lists the configured presets in call order.
+    expect(screen.queryByRole("button", { name: "New model preset" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("model-call-order-row-primary")).toBeInTheDocument();
+    expect(screen.getByTestId("model-call-order-row-deep")).toBeInTheDocument();
     expect(screen.queryByText("Unsaved changes.")).not.toBeInTheDocument();
     expect(screen.getByText("Model providers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add your own model provider" })).toBeInTheDocument();
@@ -3813,5 +3799,241 @@ describe("App layout", () => {
         }).visibilityState;
       }
     }
+  });
+
+  describe("SuperAgent master switch", () => {
+    const existingChat = {
+      key: "websocket:chat-a",
+      channel: "websocket" as const,
+      chatId: "chat-a",
+      createdAt: "2026-04-16T10:00:00Z",
+      updatedAt: "2026-04-16T10:00:00Z",
+      preview: "Existing chat",
+    };
+    const projectsRequests = () => vi.mocked(fetch).mock.calls.filter(
+      ([input]) => String(input).startsWith("/api/projects"),
+    );
+    const enableSuperAgent = () => {
+      vi.mocked(fetchBootstrap).mockResolvedValue({
+        token: "tok",
+        api_token: "api-tok",
+        ws_path: "/",
+        expires_in: 300,
+        runtime_capabilities: {
+          can_restart_engine: false,
+          can_pick_folder: false,
+          can_open_logs: false,
+          can_export_diagnostics: false,
+          superagent: true,
+        },
+      });
+    };
+    const stubDesktopMatchMedia = () => {
+      vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes("900px"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })));
+    };
+
+    function pollingOverview(linked = false, matchChatId = false): ProjectsOverviewResponse {
+      const row: SessionAssignmentRowPayload = {
+        assignment_id: "assignment-1", project_id: "project-1", outcome_id: null,
+        role: "Worker", session_key: matchChatId ? "websocket:other-key" : existingChat.key,
+        chat_id: existingChat.chatId, title: "Worker",
+        origin: { store_identity: "store-1", session_key: existingChat.key, incarnation: "inc-1", generation: 0 },
+        origin_status: "verified", model_preset: null, model_locality: "unknown",
+        live_activity: { state: "idle", direction: null, direction_sequence: null, run_id: null, turn_id: null, started_at: null, can_stop: false },
+        progress: { last_result_summary: null, last_result_at: null, next_action: null, settlement_status: "none", last_settled_at: null, last_settled_disposition: null, evidence_status: "none" },
+        attention: { external_wait: null, open_questions: [], pending_approvals: [], needs_review_reason: null },
+      };
+      return {
+        observed_at: "2026-12-13T10:00:00Z",
+        freshness: { active_refresh_ms: 5_000, idle_refresh_ms: 30_000, active_stale_ms: 10_000, idle_stale_ms: 60_000 },
+        has_active_runs: true, active_run_count: 1, needs_attention_count: 0, top_attention: null,
+        next_cursor: null, total_projects: 1,
+        projects: [{
+          id: "project-1", name: "Project", purpose: "", workspace_refs: [], archived: false,
+          revision: 1, summary: "Working", counts: { open_outcomes: 0, accepted_outcomes: 0, cancelled_outcomes: 0, active_runs: 1, needs_attention: 0 },
+          attention_items: [], project_sessions: linked && !matchChatId ? [row] : [],
+          outcomes: linked && matchChatId ? [{
+            id: "outcome-1", project_id: "project-1", objective: "Work", criteria: "Done",
+            disposition: "open", held: false, next_action: null, revision: 1,
+            sessions: [{ ...row, outcome_id: "outcome-1" }],
+          }] : [],
+        }],
+      };
+    }
+
+    it.each([false, true])("polls a chat only after it becomes linked (chat id match: %s)", async matchChatId => {
+      vi.useFakeTimers();
+      enableSuperAgent();
+      mockSessions = [existingChat];
+      window.history.replaceState(null, "", "/#/chat/websocket%3Achat-a");
+      let overview = pollingOverview();
+      mockFetchRoutes({ "/api/projects/overview?include_archived=false": () => overview });
+      render(<App />);
+      await act(async () => {});
+      expect(projectsRequests()).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(projectsRequests()).toHaveLength(1);
+
+      overview = pollingOverview(true, matchChatId);
+      await act(async () => {
+        projectsInvalidatedHandlers.forEach(handler => handler({
+          event: "projects_invalidated", reason: "assignment", project_ids: ["project-1"],
+        }));
+      });
+      expect(projectsRequests()).toHaveLength(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(projectsRequests()).toHaveLength(3);
+
+      overview = pollingOverview();
+      await act(async () => {
+        projectsInvalidatedHandlers.forEach(handler => handler({
+          event: "projects_invalidated", reason: "assignment", project_ids: ["project-1"],
+        }));
+      });
+      expect(projectsRequests()).toHaveLength(4);
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(projectsRequests()).toHaveLength(4);
+    });
+
+    it.each(["home", "projects"])("keeps timed overview polling on %s", async view => {
+      vi.useFakeTimers();
+      enableSuperAgent();
+      window.history.replaceState(null, "", view === "projects" ? "/#/projects" : "/");
+      mockFetchRoutes({ "/api/projects/overview?include_archived=false": pollingOverview() });
+      render(<App />);
+      await act(async () => {});
+      expect(projectsRequests()).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(projectsRequests()).toHaveLength(2);
+    });
+
+    it("keeps Home, Projects and projects polling off when the capability is missing", async () => {
+      mockSessions = [existingChat];
+      // A gateway/Mobile bootstrap that lists capabilities without `superagent`.
+      vi.mocked(fetchBootstrap).mockResolvedValue({
+        token: "tok",
+        api_token: "api-tok",
+        ws_path: "/",
+        expires_in: 300,
+        runtime_capabilities: {
+          can_restart_engine: false,
+          can_pick_folder: false,
+          can_open_logs: false,
+          can_export_diagnostics: false,
+        },
+      });
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+
+      // The empty route is an ordinary new chat, not Kohaku Home.
+      expect(window.location.hash).not.toMatch(/^#\/chat\//);
+      const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
+      expect(newChatButton).toHaveAttribute("aria-current", "page");
+      expect(newChatButton).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+O Control+Shift+O");
+      expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
+        "data-active-id",
+        "new-chat",
+      );
+      expect(within(sidebar).queryByRole("button", { name: "Kohaku" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByRole("button", { name: "Projects" })).not.toBeInTheDocument();
+      expect(within(sidebar).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
+
+      // Opening an ordinary chat does not look up linked project context either.
+      fireEvent.click(within(sidebar).getByText("Existing chat"));
+      await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Achat-a"));
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      fireEvent.keyDown(window, { key: "O", shiftKey: true, ctrlKey: true });
+      expect(window.location.hash).toBe("#/new");
+      expect(projectsRequests()).toHaveLength(0);
+      expect(setSidebarStateSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ home_session_key: expect.any(String) }),
+        expect.anything(),
+      );
+    });
+
+    it("sends a stale Projects link back to chat when the capability is off", async () => {
+      window.history.replaceState(null, "", "/#/projects");
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+
+      await waitFor(() => expect(window.location.hash).not.toBe("#/projects"));
+      expect(screen.queryByTestId("projects-view")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Message input")).toBeInTheDocument();
+      expect(projectsRequests()).toHaveLength(0);
+    });
+
+    it("keeps the collapsed rail New chat control when SuperAgent is enabled", async () => {
+      enableSuperAgent();
+      mockSessions = [existingChat];
+      stubDesktopMatchMedia();
+
+      const { container } = render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+
+      const homeButton = within(sidebar).getByRole("button", { name: "Kohaku" });
+      expect(homeButton).toHaveAttribute("aria-current", "page");
+      expect(within(sidebar).getByRole("button", { name: "Projects" })).toBeInTheDocument();
+      expect(within(sidebar).getByTestId("sidebar-new-manual-chat")).toHaveAttribute(
+        "aria-keyshortcuts",
+        "Meta+Shift+O Control+Shift+O",
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+      const sidebarAside = container.querySelector('aside[data-testid="host-sidebar-flow"]') as HTMLElement;
+      await waitFor(() => expect(sidebarAside.style.width).toBe("56px"));
+
+      const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
+      expect(within(rail).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
+      const railNewChat = within(rail).getByRole("button", { name: "New chat" });
+      const railSearch = within(rail).getByRole("button", { name: "Search" });
+      expect(railNewChat).toHaveAttribute("title", "New chat (Ctrl+Shift+O)");
+      expect(railNewChat).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+O Control+Shift+O");
+      expect(railNewChat).toHaveClass("touch-target", "h-8", "w-9");
+      expect(railSearch).toHaveClass("touch-target", "h-8", "w-9");
+
+      fireEvent.click(railNewChat);
+      await waitFor(() => expect(window.location.hash).toBe("#/new"));
+      expect(within(rail).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
+      expect(within(rail).getByRole("button", { name: "New chat" })).toHaveAttribute("aria-current", "page");
+      expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
+    });
+
+    it("keeps Cmd/Ctrl+Shift+O as new chat when SuperAgent is enabled", async () => {
+      enableSuperAgent();
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
+      expect(await screen.findByTestId("home-sandbox-indicator")).toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: "O", shiftKey: true, metaKey: true });
+
+      await waitFor(() => expect(window.location.hash).toBe("#/new"));
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
+      await waitFor(() =>
+        expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument(),
+      );
+      expect(projectsRequests().length).toBeGreaterThan(0);
+    });
   });
 });

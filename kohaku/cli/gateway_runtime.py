@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import suppress
@@ -17,6 +18,7 @@ from rich.console import Console
 
 from kohaku import __logo__, __version__
 from kohaku.agent.hook import AgentHook, AgentRunHookContext
+from kohaku.agent.tools.context import current_request_context
 from kohaku.agent.tools.exec_session import ExecSessionManager, ProcessSnapshot
 from kohaku.agent.tools.mcp import MCPProvider
 from kohaku.bus.runtime_events import ProcessStateChanged, RuntimeEventContext
@@ -37,8 +39,36 @@ from kohaku.cli.webui_support import (
 from kohaku.config.paths import get_default_sessions_root, is_default_workspace
 from kohaku.config.schema import Config
 from kohaku.gateway.runtime import GatewayInstance
+from kohaku.projects.assistant_tools import (
+    HOME_ASSISTANT_TOOL_NAMES,
+    LOOKUP_TOOL_NAME,
+    PROPOSE_TOOL_NAME,
+    LookupProjectWorkTool,
+    ProposeWorkActionTool,
+)
+from kohaku.projects.context_provider import (
+    build_projects_runtime_context_provider,
+    is_home_assistant_context,
+)
+from kohaku.projects.creation import ProjectCreation
+from kohaku.projects.gateway_dispatch import GatewayDispatch
+from kohaku.projects.mutations import ProjectsMutationService
+from kohaku.projects.presentations import PresentationStore
+from kohaku.projects.reporting_tool import (
+    REPORTING_TOOL_NAME,
+    ReportWorkUpdateTool,
+    is_reporting_tool_eligible_in_tx,
+)
+from kohaku.projects.retention import ProjectsRetentionRuntime
+from kohaku.projects.shared_artifacts import SharedArtifactStore
+from kohaku.projects.store import WorkStoreError, memory_exclusion_markers_path, work_db_path
+from kohaku.projects.store_identity import (
+    OrphanMemoryExclusions,
+    prepare_gateway_store_identity,
+)
 from kohaku.runtime_errors import has_owned_work_error
 from kohaku.security.network import is_loopback_host
+from kohaku.session.store_identity import sessions_store_identity
 from kohaku.utils.helpers import sync_workspace_templates
 from kohaku.webui.build import BuildMode
 from kohaku.webui.dev import WebUIDevError, WebUIDevServer
@@ -49,6 +79,15 @@ if TYPE_CHECKING:
     from kohaku.agent.turn_delivery import TurnDeliveryFactory
     from kohaku.bus.queue import MessageBus
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.projects.protocols import (
+        ApprovalsReader,
+        RunStateReader,
+        SavedSourceReader,
+    )
+    from kohaku.projects.reuse_policy import SessionSnapshotReader
+    from kohaku.projects.store import WorkStore
     from kohaku.runtime_composition import RuntimeComposition, RuntimeHandle
     from kohaku.session.manager import SessionManager
     from kohaku.session.runtime_authority import SessionAuthority
@@ -346,6 +385,158 @@ async def _close_gateway_runtime(
         raise _gateway_failure_group("gateway shutdown failed", errors)
 
 
+def attach_reporting_tool(
+    tools: ToolRegistry,
+    work_store: WorkStore,
+    *,
+    home_session_key_provider: Callable[[], str | None],
+) -> None:
+    """Register ``report_work_update`` and expose it only to eligible linked workers."""
+    tool = ReportWorkUpdateTool(work_store, home_session_key=home_session_key_provider)
+    if tools.has(REPORTING_TOOL_NAME):
+        tools.replace(tool)
+    else:
+        tools.register(tool)
+
+    if getattr(tools, "_reporting_tool_gated", False):
+        return
+
+    orig_get_definitions = tools.get_definitions
+    orig_live_registrations = cast(
+        Callable[[], dict[str, Any]], getattr(tools, "_live_registrations")
+    )
+    orig_dispatch_error = tools.dispatch_error
+
+    def _is_eligible_now() -> bool:
+        req_ctx = current_request_context()
+        if req_ctx is None:
+            return False
+        home_key = home_session_key_provider()
+        try:
+            return work_store.run_read_sync(
+                lambda conn: is_reporting_tool_eligible_in_tx(
+                    conn, req_ctx, home_session_key=home_key
+                )
+            )
+        except (WorkStoreError, sqlite3.Error, OSError):
+            return False
+
+    def gated_get_definitions() -> list[dict[str, Any]]:
+        defs = orig_get_definitions()
+        if _is_eligible_now():
+            return defs
+        return [
+            schema
+            for schema in defs
+            if tools.schema_name(schema) != REPORTING_TOOL_NAME
+        ]
+
+    def gated_live_registrations() -> dict[str, Any]:
+        regs = orig_live_registrations()
+        if REPORTING_TOOL_NAME not in regs or _is_eligible_now():
+            return regs
+        return {k: v for k, v in regs.items() if k != REPORTING_TOOL_NAME}
+
+    def gated_dispatch_error(name: str) -> str | None:
+        if name == REPORTING_TOOL_NAME and not _is_eligible_now():
+            return (
+                f"Tool '{REPORTING_TOOL_NAME}' is only available to "
+                "actively linked project workers."
+            )
+        return orig_dispatch_error(name)
+
+    tools.get_definitions = gated_get_definitions  # type: ignore[method-assign]
+    setattr(tools, "_live_registrations", gated_live_registrations)
+    tools.dispatch_error = gated_dispatch_error  # type: ignore[method-assign]
+    setattr(tools, "_reporting_tool_gated", True)
+
+
+def attach_home_assistant_tools(
+    tools: ToolRegistry,
+    *,
+    work_store: WorkStore,
+    projection: ProjectsReadProjection,
+    home_session_key_provider: Callable[[], str | None],
+    config_provider: Callable[[], Config | None] | Config | None = None,
+    presentations: PresentationStore | None = None,
+    source_reader: SavedSourceReader | None = None,
+    run_state_reader: RunStateReader | None = None,
+    approvals_reader: ApprovalsReader | None = None,
+    session_reader: SessionSnapshotReader | None = None,
+    default_workspace: Path | str | None = None,
+) -> None:
+    """Register ``lookup_project_work`` and ``propose_work_action`` for Home only."""
+    lookup_tool = LookupProjectWorkTool(
+        work_store=work_store,
+        projection=projection,
+        home_session_key=home_session_key_provider,
+    )
+    propose_tool = ProposeWorkActionTool(
+        work_store=work_store,
+        projection=projection,
+        home_session_key=home_session_key_provider,
+        config_provider=config_provider,
+        presentations=presentations,
+        source_reader=source_reader,
+        run_state_reader=run_state_reader,
+        approvals_reader=approvals_reader,
+        session_reader=session_reader,
+        default_workspace=default_workspace,
+    )
+    for tool_name, tool in ((LOOKUP_TOOL_NAME, lookup_tool), (PROPOSE_TOOL_NAME, propose_tool)):
+        if tools.has(tool_name):
+            tools.replace(tool)
+        else:
+            tools.register(tool)
+
+    if getattr(tools, "_home_assistant_tools_gated", False):
+        return
+
+    orig_get_definitions = tools.get_definitions
+    orig_live_registrations = cast(
+        Callable[[], dict[str, Any]], getattr(tools, "_live_registrations")
+    )
+    orig_dispatch_error = tools.dispatch_error
+
+    def _is_home_now() -> bool:
+        req_ctx = current_request_context()
+        if req_ctx is None:
+            return False
+        try:
+            home_key = home_session_key_provider()
+        except Exception:
+            return False
+        return is_home_assistant_context(req_ctx, home_session_key=home_key)
+
+    def gated_get_definitions() -> list[dict[str, Any]]:
+        defs = orig_get_definitions()
+        if _is_home_now():
+            return defs
+        return [
+            schema
+            for schema in defs
+            if tools.schema_name(schema) not in HOME_ASSISTANT_TOOL_NAMES
+        ]
+
+    def gated_live_registrations() -> dict[str, Any]:
+        regs = orig_live_registrations()
+        if not any(name in regs for name in HOME_ASSISTANT_TOOL_NAMES) or _is_home_now():
+            return regs
+        return {k: v for k, v in regs.items() if k not in HOME_ASSISTANT_TOOL_NAMES}
+
+    def gated_dispatch_error(name: str) -> str | None:
+        if name in HOME_ASSISTANT_TOOL_NAMES and not _is_home_now():
+            return (
+                f"Tool '{name}' is only available to the Kohaku Home main assistant."
+            )
+        return orig_dispatch_error(name)
+
+    tools.get_definitions = gated_get_definitions  # type: ignore[method-assign]
+    setattr(tools, "_live_registrations", gated_live_registrations)
+    tools.dispatch_error = gated_dispatch_error  # type: ignore[method-assign]
+    setattr(tools, "_home_assistant_tools_gated", True)
+
+
 def _run_gateway(
     config: Config,
     *,
@@ -384,6 +575,10 @@ def _run_gateway(
         monitor_gateway_clients,
     )
     from kohaku.llm_usage import record_llm_call
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.memory_guard import ProjectMemoryGuard
+    from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.projects.store import WorkStore
     from kohaku.providers.factory import (
         ProviderSnapshot,
         build_provider_snapshot,
@@ -404,6 +599,7 @@ def _run_gateway(
         build_webui_fallback_model_observer,
     )
     from kohaku.triggers.local_store import LocalTriggerStore
+    from kohaku.webui.sidebar_state import read_webui_sidebar_state
 
     local_triggers = LocalTriggerStore(config.workspace_path)
 
@@ -415,12 +611,134 @@ def _run_gateway(
     exec_sessions: ExecSessionManager | None = None
     session_processes: SessionProcesses | None = None
     process_observer: _ProcessBusObserver | None = None
+    work_store: WorkStore | None = None
+    dispatch_runtime: GatewayDispatch | None = None
+    projects_projection: ProjectsReadProjection | None = None
+    projects_mutations: ProjectsMutationService | None = None
+    projects_unavailable_detail: str | None = None
+    projects_invalidator: ProjectsInvalidationCoordinator | None = None
+    projects_identity_notice: str | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
+        nonlocal dispatch_runtime
+        nonlocal work_store, projects_projection, projects_mutations, projects_unavailable_detail, projects_invalidator
         if gateway_agent is None or gateway_mcp is None or recovery is None or session_processes is None:
             raise RuntimeError("gateway foreground coordinators are unavailable")
         agent = gateway_agent
+
+        runtime_data_root = (
+            composition.preflight.runtime_data_root
+            or session_manager.sessions_root.parent
+        )
+        owner_store_id = sessions_store_identity(session_manager.sessions_dir)
+        orphan_exclusions = OrphanMemoryExclusions(runtime_data_root, owner_store_id)
+
+        def _home_session_key() -> str | None:
+            home_key = read_webui_sidebar_state().get("home_session_key")
+            return home_key if isinstance(home_key, str) else None
+
+        superagent_enabled = config.superagent.enabled
+        agent.projects_observation_enabled = superagent_enabled
+        projects_db_path = work_db_path(runtime_data_root, owner_store_id)
+        markers_path = memory_exclusion_markers_path(projects_db_path)
+        memory_guard: ProjectMemoryGuard | None
+
+        def _fallback_memory_guard() -> ProjectMemoryGuard:
+            # Without a readable store, keep only sessions once linked to
+            # Projects out of global memory; ordinary chats keep it.
+            return ProjectMemoryGuard(
+                None,
+                store_identity=owner_store_id,
+                home_session_key_provider=_home_session_key,
+                markers_path=markers_path,
+                orphan_exclusions=orphan_exclusions,
+            )
+
+        if not superagent_enabled or projects_identity_notice is not None:
+            work_store = None
+            projects_projection = None
+            projects_mutations = None
+            projects_invalidator = None
+            projects_unavailable_detail = projects_identity_notice or "Projects is turned off."
+            if markers_path.exists():
+                memory_guard = _fallback_memory_guard()
+            elif projects_db_path.exists():
+                # A store from before marker files: read it for isolation only.
+                memory_guard = ProjectMemoryGuard(
+                    WorkStore(projects_db_path, owner_store_id=owner_store_id),
+                    store_identity=owner_store_id,
+                    home_session_key_provider=_home_session_key,
+                    markers_path=markers_path,
+                    orphan_exclusions=orphan_exclusions,
+                )
+            else:
+                memory_guard = _fallback_memory_guard()
+            agent.set_memory_eligibility_checker(memory_guard)
+            return _build_channel_manager(config, bus, session_manager, cron_service, agent)
+
+        try:
+            work_store = WorkStore.for_runtime(
+                runtime_data_root, owner_store_id=owner_store_id
+            )
+            projects_invalidator = ProjectsInvalidationCoordinator(
+                bus=bus,
+                work_store=work_store,
+            )
+            shared_artifacts = SharedArtifactStore(work_store)
+            memory_guard = ProjectMemoryGuard(
+                work_store,
+                store_identity=owner_store_id,
+                home_session_key_provider=_home_session_key,
+                orphan_exclusions=orphan_exclusions,
+            )
+            assert exec_sessions is not None
+            dispatch_runtime = GatewayDispatch(
+                work_store, agent, config, exec_sessions, projects_invalidator
+            )
+            projects_projection = ProjectsReadProjection(
+                work_store,
+                dispatcher=dispatch_runtime.dispatcher,
+                source_reader=session_manager,
+                run_state_reader=agent.run_control,
+                approvals_reader=agent,
+                session_metadata_reader=session_manager,
+                config_provider=lambda: config,
+                invalidation_coordinator=projects_invalidator,
+                mutations_enabled=True,
+            )
+            projects_mutations = ProjectsMutationService(
+                work_store,
+                dispatcher=dispatch_runtime.dispatcher,
+                creation=ProjectCreation(dispatch_runtime),
+                shared_artifacts=shared_artifacts,
+                memory_guard=memory_guard,
+                source_reader=session_manager,
+                run_state_reader=agent.run_control,
+                approvals_reader=agent,
+                session_reader=session_manager,
+                invalidation_coordinator=projects_invalidator,
+                default_workspace=config.workspace_path,
+            )
+            projects_unavailable_detail = None
+        except Exception as exc:
+            logger.warning("Projects work store construction failed: {}", exc)
+            work_store = None
+            projects_projection = None
+            projects_mutations = None
+            projects_unavailable_detail = str(exc)
+            memory_guard = _fallback_memory_guard()
+            projects_invalidator = ProjectsInvalidationCoordinator(
+                bus=bus,
+                work_store=None,
+            )
+        agent.set_memory_eligibility_checker(memory_guard)
+        return _build_channel_manager(config, bus, session_manager, cron_service, agent)
+
+    def _build_channel_manager(config: Config, bus: MessageBus,
+                               session_manager: SessionManager, cron_service: CronService,
+                               agent: AgentLoop) -> ChannelManager:
+        assert gateway_mcp is not None and recovery is not None and session_processes is not None
 
         def update_skill_state(disabled_skills: set[str]) -> None:
             config.agents.defaults.disabled_skills = sorted(disabled_skills)
@@ -434,14 +752,17 @@ def _run_gateway(
             cron_service=cron_service,
             local_trigger_store=local_triggers,
             webui_runtime_model_name=lambda: agent.model.strip() or None,
-            webui_refresh_runtime_config=_webui_refresh_notification(gateway_agent.refresh_runtime_config),
+            webui_refresh_runtime_config=_webui_refresh_notification(agent.refresh_runtime_config),
             webui_cron_pending_job_ids=lambda key: (
                 agent.pending_cron_job_ids_for_session(key)
                 | agent.pending_local_trigger_ids_for_session(key)
             ),
             webui_static_dist=webui_static_dist,
             webui_runtime_surface=webui_runtime_surface,
-            webui_runtime_capabilities=webui_runtime_capabilities,
+            webui_runtime_capabilities={
+                **(webui_runtime_capabilities or {}),
+                "superagent": config.superagent.enabled,
+            },
             webui_mcp_runtime_status=gateway_mcp.runtime_status,
             webui_mcp_reload=gateway_mcp.reload,
             webui_skill_state_action=update_skill_state,
@@ -455,6 +776,9 @@ def _run_gateway(
             webui_list_session_processes=session_processes.list,
             webui_read_session_process_output=session_processes.output,
             webui_terminate_session_process=session_processes.terminate,
+            webui_projects_projection=projects_projection,
+            webui_projects_unavailable_detail=projects_unavailable_detail,
+            webui_projects_invalidator=projects_invalidator,
             config_path=Path(config_path),
         )
 
@@ -542,6 +866,13 @@ def _run_gateway(
     )
 
     async def run() -> bool:
+        nonlocal dispatch_runtime, projects_identity_notice
+        # Authority acquisition builds canonical SavedSourceProofs through backend.source.
+        # Adopt from validated preflight witnesses before that first identity reader.
+        projects_identity_notice = prepare_gateway_store_identity(
+            config.workspace_path.expanduser().resolve(), sessions_root.expanduser().resolve(),
+            config.runtime_data_dir or sessions_root.parent,
+        )
         handle = await composition.acquire()
         agent = handle.agent
         idle_compaction = config.agents.defaults.idle_compaction
@@ -557,6 +888,7 @@ def _run_gateway(
         local_trigger_task: asyncio.Task[None] | None = None
         identity_publish_task: asyncio.Task[None] | None = None
         token_warmup_task: asyncio.Task[None] | None = None
+        projects_retention: ProjectsRetentionRuntime | None = None
         shutdown = asyncio.Event()
         processes = None
         cron_gateway = None
@@ -640,6 +972,85 @@ def _run_gateway(
             await handle.mcp.connect()
             assert recovery is not None
             await recovery.scan()
+            if work_store is not None:
+                websocket_channel = channels.get_channel("websocket")
+                ws_gateway = getattr(websocket_channel, "gateway", None)
+                http_handler = getattr(ws_gateway, "http", None)
+
+                def _home_key() -> str | None:
+                    hk = read_webui_sidebar_state().get("home_session_key")
+                    return hk if isinstance(hk, str) else None
+
+                try:
+                    await work_store.initialize()
+                    try:
+                        # Repair crash leftovers; a failed sweep must not disable Projects.
+                        await SharedArtifactStore(work_store).cleanup_expired_and_revoked()
+                    except Exception as exc:
+                        logger.warning("Shared snapshot startup sweep failed: {}", exc)
+                    if dispatch_runtime is not None:
+                        await dispatch_runtime.start()
+                    if dispatch_runtime is not None and projects_mutations is not None:
+                        # Schedule retention after snapshot/creation/dispatch recovery.
+                        # Its task logs failures without disabling Projects or the gateway.
+                        projects_retention = ProjectsRetentionRuntime(
+                            [(work_store, projects_mutations)],
+                            sessions=agent.sessions,
+                            queue=dispatch_runtime.queue,
+                            config=config.superagent,
+                        )
+                        projects_retention.start()
+                    if http_handler is not None:
+                        http_handler.projects_mutations = projects_mutations
+                    attach_reporting_tool(
+                        agent.tools,
+                        work_store,
+                        home_session_key_provider=_home_key,
+                    )
+                    if projects_projection is not None:
+                        presentations = PresentationStore(work_store)
+                        agent.register_runtime_context_provider(
+                            build_projects_runtime_context_provider(
+                                work_store=work_store,
+                                projection=projects_projection,
+                                home_session_key_provider=_home_key,
+                                config_provider=lambda: config,
+                                presentations=presentations,
+                            )
+                        )
+                        attach_home_assistant_tools(
+                            agent.tools,
+                            work_store=work_store,
+                            projection=projects_projection,
+                            home_session_key_provider=_home_key,
+                            config_provider=lambda: config,
+                            presentations=presentations,
+                            source_reader=agent.sessions,
+                            run_state_reader=agent.run_control,
+                            approvals_reader=agent,
+                            session_reader=agent.sessions,
+                            default_workspace=config.workspace_path,
+                        )
+                except Exception as exc:
+                    logger.warning("Projects work store initialization failed: {}", exc)
+                    agent.set_memory_eligibility_checker(ProjectMemoryGuard(
+                        None,
+                        store_identity=work_store.owner_store_id,
+                        home_session_key_provider=_home_key,
+                        markers_path=work_store.memory_markers_path,
+                    ))
+                    if projects_retention is not None:
+                        await projects_retention.close()
+                        projects_retention = None
+                    if dispatch_runtime is not None:
+                        # Do not leave routed delivery running behind an
+                        # unavailable Projects surface.
+                        await dispatch_runtime.close()
+                        dispatch_runtime = None
+                    if http_handler is not None:
+                        http_handler.projects_projection = None
+                        http_handler.projects_mutations = None
+                        http_handler.projects_unavailable_detail = str(exc)
             if config.gateway.cron.enabled:
                 from kohaku.cron.gateway import GatewayCron
 
@@ -676,7 +1087,20 @@ def _run_gateway(
                 schedule_background=schedule_webui,
                 recovery=recovery,
             )
-            disconnect_webui = webui_turns.subscribe()
+            disconnect_webui_turns = webui_turns.subscribe()
+            disconnect_projects = (
+                projects_invalidator.start()
+                if projects_invalidator is not None
+                else (lambda: None)
+            )
+
+            def disconnect_all_webui() -> None:
+                try:
+                    disconnect_projects()
+                finally:
+                    disconnect_webui_turns()
+
+            disconnect_webui = disconnect_all_webui
             console.print(
                 f"{__logo__} Starting kohaku gateway version {__version__} on port {port}..."
             )
@@ -810,6 +1234,10 @@ def _run_gateway(
             primary_error = exc
             raise
         finally:
+            if projects_retention is not None:
+                await projects_retention.close()
+            if dispatch_runtime is not None:
+                await dispatch_runtime.close()
             if token_warmup_task is not None and not token_warmup_task.done():
                 token_warmup_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):

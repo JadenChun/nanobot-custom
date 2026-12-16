@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from loguru import logger
 
+from kohaku.agent.run_direction import RunDirectionOrigin, RunDirectionTracker
 from kohaku.bus.events import InboundMessage
 from kohaku.bus.outbound_events import RunLifecycleState, RunState
+
+if TYPE_CHECKING:
+    from kohaku.utils.llm_runtime import LLMRuntime
 
 RunStateSnapshot = RunState
 _RUN_STOP_FIELDS = frozenset({"chat_id", "source_incarnation", "turn_id", "run_id"})
@@ -152,27 +156,56 @@ class ActiveRunHandle:
     adapter: RunControlAdapter | None = None
     can_steer: bool = False
     steer_admission: asyncio.Lock = field(default_factory=asyncio.Lock)
+    origin: RunDirectionOrigin | None = None
+    runtime: LLMRuntime | None = None
 
 
 class SessionRunController:
     """Own the current control identity for each session key."""
 
-    def __init__(self) -> None:
+    def __init__(self, direction_tracker: RunDirectionTracker | None = None) -> None:
         self._active: dict[str, ActiveRunHandle] = {}
+        self.direction_tracker = direction_tracker or RunDirectionTracker()
 
-    def register(self, session_key: str, handle: ActiveRunHandle) -> None:
+    def register(
+        self,
+        session_key: str,
+        handle: ActiveRunHandle,
+        *,
+        initial_plan_items: Sequence[Mapping[str, str]] | None = None,
+    ) -> None:
         current = self._active.get(session_key)
         if current is not None and current is not handle:
             task = current.active_task
             if task is not None and not task.done():
                 raise RuntimeError("The session already has an active run.")
+            self.direction_tracker.retire_run(
+                session_key,
+                run_id=current.run_id,
+                origin=current.origin,
+            )
         self._active[session_key] = handle
+        if handle.origin is not None:
+            self.direction_tracker.register_run(
+                handle.origin,
+                initial_plan_items=initial_plan_items,
+            )
+        else:
+            self.direction_tracker.retire_session(session_key)
 
     def unregister(self, session_key: str, handle: ActiveRunHandle) -> bool:
+        self.direction_tracker.retire_run(
+            session_key,
+            run_id=handle.run_id,
+            origin=handle.origin,
+        )
         if self._active.get(session_key) is not handle:
             return False
         self._active.pop(session_key, None)
         return True
+
+    def active_keys(self) -> tuple[str, ...]:
+        return tuple(self._active)
 
     def active_run(self, session_key: str) -> ActiveRunHandle | None:
         handle = self._active.get(session_key)
@@ -188,7 +221,7 @@ class SessionRunController:
         if handle is None:
             return None
         active = handle.state in {"running", "waiting_approval"}
-        return {
+        payload: RunStateSnapshot = {
             "state": handle.state,
             "turn_id": handle.turn_id,
             "run_id": handle.run_id,
@@ -201,6 +234,63 @@ class SessionRunController:
             )),
             "can_steer": active and handle.can_steer,
         }
+        if handle.origin is not None:
+            direction = self.direction_tracker.snapshot(
+                session_key,
+                expected_origin=handle.origin,
+            )
+            if direction is not None:
+                payload["working_direction"] = direction.working_direction
+                payload["direction_sequence"] = direction.sequence
+        return payload
+
+    def observe_note(
+        self,
+        session_key: str,
+        origin: RunDirectionOrigin,
+        candidate: str,
+        *,
+        sequence: int | None = None,
+    ) -> RunStateSnapshot | None:
+        """Record a completed public pre-tool note for the active matching run."""
+        handle = self.active_run(session_key)
+        if (
+            handle is None
+            or handle.cancel_requested
+            or handle.state == "stopping"
+            or handle.origin != origin
+        ):
+            return None
+        changed, _ = self.direction_tracker.observe_note(
+            origin, candidate, sequence=sequence,
+        )
+        return self.snapshot(session_key) if changed else None
+
+    def observe_plan(
+        self,
+        session_key: str,
+        origin: RunDirectionOrigin,
+        items: Sequence[Mapping[str, str]],
+        *,
+        sequence: int | None = None,
+    ) -> RunStateSnapshot | None:
+        """Record a committed plan update or clear for the active matching run."""
+        handle = self.active_run(session_key)
+        if (
+            handle is None
+            or handle.cancel_requested
+            or handle.state == "stopping"
+            or handle.origin != origin
+        ):
+            return None
+        changed, _ = self.direction_tracker.observe_plan(
+            origin, items, sequence=sequence,
+        )
+        return self.snapshot(session_key) if changed else None
+
+    def retire_session(self, session_key: str) -> bool:
+        """Retire any tracked direction for *session_key* on reset or deletion."""
+        return self.direction_tracker.retire_session(session_key)
 
     async def request_stop(
         self,

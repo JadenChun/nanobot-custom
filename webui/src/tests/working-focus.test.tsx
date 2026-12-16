@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { describeWorkingDirection, lastSentence } from "@/components/thread/activity/working-focus";
-import { LivePlanContext } from "@/components/thread/live-plan-context";
-import type { GoalPlanStep, ToolProgressEvent, UIMessage } from "@/lib/types";
+import { LivePlanContext, LiveRunStateContext } from "@/components/thread/live-plan-context";
+import type { GoalPlanStep, RunState, ToolProgressEvent, UIMessage } from "@/lib/types";
 
 function note(id: string, content: string, extra: Partial<UIMessage> = {}): UIMessage {
   return { id, role: "assistant", content, activityKind: "model", createdAt: 1, ...extra };
@@ -20,6 +20,16 @@ const shellStart = (callId: string, args: Record<string, unknown>): ToolProgress
   name: "exec",
   arguments: args,
 });
+
+const BASE_RUN_STATE: RunState = {
+  state: "running",
+  turn_id: "turn-parity",
+  run_id: "run-parity",
+  source_incarnation: "inc-parity",
+  started_at: 1_800_000_000,
+  can_stop: true,
+  can_steer: true,
+};
 
 const PLAN: GoalPlanStep[] = [
   { step: "Find the header code", status: "completed" },
@@ -86,6 +96,7 @@ describe("live working header", () => {
             note("n1", "Checking the activity module.", { createdAt: start }),
             toolRow("t1", [shellStart("c1", { command: "ls", summary: "List the thread folder" })]),
           ]}
+          runState={{ ...BASE_RUN_STATE, working_direction: "Checking the activity module" }}
           isTurnStreaming
           hasBodyBelow={false}
           startedAtMs={start}
@@ -136,7 +147,12 @@ describe("live plan card", () => {
   it("renders the plan above the live fold with the current step marked", () => {
     render(
       <LivePlanContext.Provider value={PLAN}>
-        <AgentActivityCluster messages={messages} isTurnStreaming hasBodyBelow={false} />
+        <AgentActivityCluster
+          messages={messages}
+          runState={{ ...BASE_RUN_STATE, working_direction: "Build the status line" }}
+          isTurnStreaming
+          hasBodyBelow={false}
+        />
       </LivePlanContext.Provider>,
     );
     const card = screen.getByTestId("live-plan-card");
@@ -156,5 +172,175 @@ describe("live plan card", () => {
     expect(screen.queryByTestId("live-plan-card")).toBeNull();
     rerender(<AgentActivityCluster messages={messages} isTurnStreaming hasBodyBelow={false} />);
     expect(screen.queryByTestId("live-plan-card")).toBeNull();
+  });
+});
+
+describe("server working_direction parity", () => {
+  const baseRunState = BASE_RUN_STATE;
+
+  it("prefers live server working_direction over local chat heuristic and context plan", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 7_000);
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <LiveRunStateContext.Provider
+            value={{
+              ...baseRunState,
+              working_direction: "Checking the RM 22,000.00 ceiling",
+              direction_sequence: 3,
+            }}
+          >
+            <AgentActivityCluster
+              messages={[note("n1", "Stale client note.", { createdAt: start })]}
+              isTurnStreaming
+              hasBodyBelow={false}
+              startedAtMs={start}
+            />
+          </LiveRunStateContext.Provider>
+        </LivePlanContext.Provider>,
+      );
+      expect(
+        screen.getByRole("button", { name: "Checking the RM 22,000.00 ceiling · 7s" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears direction on explicit null without reconstructing withheld text from chat", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 9_000);
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <AgentActivityCluster
+            messages={[note("n1", "Checking support.", { createdAt: start })]}
+            runState={{
+              ...baseRunState,
+              working_direction: null,
+              direction_sequence: 4,
+            }}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: "Working · 9s" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the ordinary chat header when the gateway sends no working_direction", () => {
+    // A gateway with SuperAgent off never adds the field; the header stays as in base.
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 4_000);
+      const messages = [note("n1", "Reviewing proposal v1.2.3.", { createdAt: start })];
+      const expected = describeWorkingDirection(messages, PLAN);
+      expect(expected).toBeTruthy();
+      render(
+        <LivePlanContext.Provider value={PLAN}>
+          <AgentActivityCluster
+            messages={messages}
+            runState={baseRunState}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: `${expected} · 4s` })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("SuperAgent working header never leaks raw note content", () => {
+  // The backend sanitizer (kohaku/agent/run_direction.py) fails closed and sends a
+  // null direction for these; the header must not reconstruct one from the raw note.
+  const UNSAFE_NOTES: Array<[string, string, string]> = [
+    [
+      "a URL carrying a token",
+      "Checking the webhook. https://hooks.example.com/services/T000/B000?token=SENTINELURL123",
+      "SENTINELURL123",
+    ],
+    [
+      "an sk- API key",
+      "Using key sk-proj-SENTINELKEY0123456789abcdef to call the API.",
+      "SENTINELKEY",
+    ],
+    [
+      "a Bearer Authorization header",
+      "Sending Authorization: Bearer SENTINELBEARER.abc.def to the gateway.",
+      "SENTINELBEARER",
+    ],
+    [
+      "an exported environment secret",
+      "Setting it up now.\n\nexport FOO=SENTINELEXPORT",
+      "SENTINELEXPORT",
+    ],
+    [
+      "a fenced code block",
+      "Here is the plan.\n\n```sh\ncurl -H 'X-Api-Key: SENTINELFENCE' https://api.example.com\n```",
+      "SENTINELFENCE",
+    ],
+  ];
+
+  it.each(UNSAFE_NOTES)("shows Working instead of %s", (_label, content, sentinel) => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 3_000);
+      const unsafeStep: GoalPlanStep[] = [{ step: content, status: "in_progress" }];
+      // The backend withheld it: an explicit null keeps the header generic.
+      render(
+        <LivePlanContext.Provider value={unsafeStep}>
+          <AgentActivityCluster
+            messages={[note("n1", content, { createdAt: start })]}
+            runState={{ ...BASE_RUN_STATE, working_direction: null, direction_sequence: 1 }}
+            isTurnStreaming
+            hasBodyBelow={false}
+            startedAtMs={start}
+          />
+        </LivePlanContext.Provider>,
+      );
+      expect(screen.getByRole("button", { name: "Working · 3s" }).textContent ?? "")
+        .not.toContain(sentinel);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still shows a plain safe sentence delivered as working_direction", () => {
+    vi.useFakeTimers();
+    try {
+      const start = 1_800_000_000_000;
+      vi.setSystemTime(start + 3_000);
+      render(
+        <AgentActivityCluster
+          messages={[note("n1", "Checking how the plan reaches the header.", { createdAt: start })]}
+          runState={{
+            ...BASE_RUN_STATE,
+            working_direction: "Checking how the plan reaches the header",
+            direction_sequence: 1,
+          }}
+          isTurnStreaming
+          hasBodyBelow={false}
+          startedAtMs={start}
+        />,
+      );
+      expect(
+        screen.getByRole("button", { name: "Checking how the plan reaches the header · 3s" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

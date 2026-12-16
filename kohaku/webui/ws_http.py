@@ -16,6 +16,7 @@ import json
 import mimetypes
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -50,6 +51,35 @@ from kohaku.cron.service import (
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.projects.dispatcher import DispatchError
+from kohaku.projects.export import ProjectExportTooLargeError
+from kohaku.projects.lifecycle import LaunchHeldError
+from kohaku.projects.model_routing import (
+    ModelRoutingError,
+    superagent_model_routing_payload,
+    update_model_routing_settings,
+)
+from kohaku.projects.mutations import ProjectsMutationError, ProjectsMutationService
+from kohaku.projects.projection import DEFAULT_OVERVIEW_LIMIT, MAX_OVERVIEW_LIMIT
+from kohaku.projects.receipts import OperationPayloadConflictError
+from kohaku.projects.request_limits import (
+    MAX_SESSION_KEY_CHARS,
+    mutation_payload_error,
+)
+from kohaku.projects.request_limits import ORIGIN_FIELD_LIMITS as _ORIGIN_FIELD_LIMITS
+from kohaku.projects.shared_artifacts import (
+    SharedArtifactAccessError,
+    SharedArtifactValidationError,
+)
+from kohaku.projects.store import (
+    ActiveAssignmentConflictError,
+    CrossProjectReferenceError,
+    RecordNotFoundError,
+    RevisionConflictError,
+    WorkStoreError,
+    WorkStoreInvariantError,
+)
+from kohaku.projects.worktree import WorktreeDirtyError, WorktreeError, WorktreeInUseError
 from kohaku.security.folder_grants import (
     FolderGrantsUnavailableError,
     GrantRevisionConflictError,
@@ -373,9 +403,58 @@ WEBSOCKET_MUTATION_ROUTES = {
     "settings.mcp.oauth_start": "/api/settings/mcp-oauth/start",
     "settings.mcp.oauth_complete": "/api/settings/mcp-oauth/complete",
     "settings.mcp.oauth_cancel": "/api/settings/mcp-oauth/cancel",
+    "settings.superagent.model_routing.update": "/api/settings/superagent/model-routing",
     "desktop.notify": "/api/desktop/notify",
     "file_preview.open": "/api/file-preview/open",
+    "projects.project.create": "/api/projects/create",
+    "projects.outcome.create": "/api/projects/outcomes/create",
+    "projects.outcome.update": "/api/projects/outcomes/update",
+    "projects.assignment.attach": "/api/projects/assignments/attach",
+    "projects.assignment.end": "/api/projects/assignments/end",
+    "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
+    "projects.question.resolve": "/api/projects/questions/resolve",
+    "projects.decision.correct": "/api/projects/decisions/correct",
+    "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.creation.preview": "/api/projects/creation/preview",
+    "projects.creation.confirm": "/api/projects/creation/confirm",
+    "projects.creation.reconcile": "/api/projects/creation/reconcile",
+    "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
+    "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
+    "projects.launch.abandon": "/api/projects/launch/abandon",
+    "projects.worktree.discard": "/api/projects/worktree/discard",
+    "projects.worktree.remove": "/api/projects/worktree/remove",
+    "projects.artifact.revoke": "/api/projects/artifacts/revoke",
+    "projects.project.purge": "/api/projects/purge",
 }
+
+_PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
+    "projects.project.create": "/api/projects/create",
+    "projects.outcome.create": "/api/projects/outcomes/create",
+    "projects.outcome.update": "/api/projects/outcomes/update",
+    "projects.assignment.attach": "/api/projects/assignments/attach",
+    "projects.assignment.end": "/api/projects/assignments/end",
+    "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
+    "projects.question.resolve": "/api/projects/questions/resolve",
+    "projects.decision.correct": "/api/projects/decisions/correct",
+    "projects.artifact.share": "/api/projects/artifacts/share",
+    "projects.creation.preview": "/api/projects/creation/preview",
+    "projects.creation.confirm": "/api/projects/creation/confirm",
+    "projects.creation.reconcile": "/api/projects/creation/reconcile",
+    "projects.dispatch.confirm": "/api/projects/dispatch/confirm",
+    "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
+    "projects.launch.abandon": "/api/projects/launch/abandon",
+    "projects.worktree.discard": "/api/projects/worktree/discard",
+    "projects.worktree.remove": "/api/projects/worktree/remove",
+    "projects.artifact.revoke": "/api/projects/artifacts/revoke",
+    "projects.project.purge": "/api/projects/purge",
+}
+_PROJECTS_MUTATION_PATHS = frozenset(_PROJECTS_MUTATION_ACTION_PATHS.values())
+_PROJECTS_PATH_TO_ACTION = {
+    path: action for action, path in _PROJECTS_MUTATION_ACTION_PATHS.items()
+}
+_SUPERAGENT_MODEL_ROUTING_ACTION = "settings.superagent.model_routing.update"
+_SUPERAGENT_MODEL_ROUTING_PATH = "/api/settings/superagent/model-routing"
+_WEBUI_MUTATION_ACTION_PATHS = WEBSOCKET_MUTATION_ROUTES
 
 _LOCAL_ONLY_WEBUI_MUTATION_PATHS = frozenset({
     "/api/desktop/notify",
@@ -510,6 +589,8 @@ if TYPE_CHECKING:
     from kohaku.bus.queue import MessageBus
     from kohaku.channels.websocket.runtime import WebSocketConfig
     from kohaku.cron.service import CronService
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+    from kohaku.projects.projection import ProjectsReadProjection
     from kohaku.session.workspace_access_recovery import WorkspaceAccessRecoveryOwner
     from kohaku.triggers.local_store import LocalTriggerStore
     from kohaku.webui.settings_services import WebUISettingsServices
@@ -658,6 +739,10 @@ class GatewayHTTPHandler:
         run_state_for_key: Callable[[str], RunState | None] | None = None,
         list_session_processes: Callable[[str], Awaitable[list[ProcessSnapshot]]] | None = None,
         read_session_process_output: Callable[[str, str, int], Awaitable[ProcessOutputSnapshot | None]] | None = None,
+        projects_projection: ProjectsReadProjection | None = None,
+        projects_mutations: ProjectsMutationService | None = None,
+        projects_unavailable_detail: str | None = None,
+        projects_invalidator: ProjectsInvalidationCoordinator | None = None,
         log: Any = logger,
     ) -> None:
         self.config = config
@@ -714,6 +799,10 @@ class GatewayHTTPHandler:
         self.run_state_for_key = run_state_for_key
         self.list_session_processes = list_session_processes
         self.read_session_process_output = read_session_process_output
+        self.projects_projection = projects_projection
+        self.projects_mutations = projects_mutations
+        self.projects_unavailable_detail = projects_unavailable_detail
+        self.projects_invalidator = projects_invalidator
         self.live_approvals_for_key: Callable[[str], list[ExternalApprovalWirePayload]] | None = None
         self._skill_install_lock = asyncio.Lock()
         self._folder_picker_lock = asyncio.Lock()
@@ -817,6 +906,7 @@ class GatewayHTTPHandler:
         setattr(request, "_nanobot_trusted_proxy_authenticated", True)
         if owner and installation_id:
             setattr(request, "_nanobot_owner_installation", installation_id)
+        setattr(request, "_projects_mobile_read_owner", owner)
         response = await self.dispatch(None, request, internal=True)
         if response is None:
             return 404, {"error": "not_found"}
@@ -1037,10 +1127,15 @@ class GatewayHTTPHandler:
 
         try:
             if self._is_webui_mutation_path(got):
-                return _http_error(
-                    405,
-                    "WebUI mutations require an authenticated WebSocket",
+                method = str(getattr(request, "method", "GET") or "GET").upper()
+                direct_post_allowed = (
+                    got in _PROJECTS_MUTATION_PATHS or got == _SUPERAGENT_MODEL_ROUTING_PATH
                 )
+                if not direct_post_allowed or method != "POST":
+                    return _http_error(
+                        405,
+                        "WebUI mutations require an authenticated WebSocket",
+                    )
             response = await self._dispatch_resolved(connection, request, got)
             return response
         finally:
@@ -1249,6 +1344,8 @@ class GatewayHTTPHandler:
             return True
         if re.match(r"^/api/webui/automations/(enable|disable|delete|run|update)$", path):
             return True
+        if path in _PROJECTS_MUTATION_PATHS or path == _SUPERAGENT_MODEL_ROUTING_PATH:
+            return True
         if path in {"/api/webui/recovery/continue", "/api/webui/recovery/dismiss"}:
             return True
         return path in {
@@ -1317,9 +1414,15 @@ class GatewayHTTPHandler:
         if got == "/webui/terminal":
             return self._handle_bootstrap(connection, request, terminal_probe=True)
 
+        # SuperAgent model routing settings update
+        if got == _SUPERAGENT_MODEL_ROUTING_PATH:
+            return await self._handle_superagent_model_routing_update(connection, request)
+
         # Settings routes (delegated)
         response = await self.settings_routes.dispatch(connection, request, got)
         if response is not None:
+            if got == "/api/settings" and response.status_code == 200:
+                return await self._inject_superagent_model_routing(request, response)
             return response
 
         # Recovery routes
@@ -1352,6 +1455,11 @@ class GatewayHTTPHandler:
 
         # Directory browser routes
         response = await self._dispatch_directory_routes(request, got)
+        if response is not None:
+            return response
+
+        # Projects read & owner-mutation routes
+        response = await self._dispatch_projects_routes(connection, request, got)
         if response is not None:
             return response
 
@@ -1614,9 +1722,14 @@ class GatewayHTTPHandler:
 
         m = re.match(r"^/api/sessions/([^/]+)/delete$", got)
         if m:
-            return await asyncio.to_thread(
+            response = await asyncio.to_thread(
                 self._handle_session_delete, request, m.group(1),
             )
+            if response.status_code == 200 and self.projects_invalidator is not None:
+                decoded = _decode_api_key(m.group(1))
+                if decoded is not None:
+                    self.projects_invalidator.notify_work_changed(session_key=decoded)
+            return response
 
         return None
 
@@ -3577,6 +3690,940 @@ class GatewayHTTPHandler:
             except DirectoryBrowserError as exc:
                 return _http_error(exc.status, exc.code)
             return _http_json_response(result)
+        return None
+
+    # -- Projects read routes (Increment 1) ---------------------------------
+
+    @staticmethod
+    def _parse_projects_bool_param(
+        query: dict[str, list[str]],
+        name: str,
+        *,
+        default: bool = False,
+    ) -> bool:
+        values = query.get(name)
+        if values is None:
+            return default
+        if len(values) != 1:
+            raise ValueError(f"duplicate query parameter {name!r}")
+        raw = values[0].strip().lower()
+        if raw == "true":
+            return True
+        if raw == "false":
+            return False
+        raise ValueError(f"{name} must be 'true' or 'false'")
+
+    @staticmethod
+    def _map_projects_mutation_error(
+        exc: Exception, *, action: str,
+    ) -> tuple[int, dict[str, Any]]:
+        if isinstance(exc, WorktreeDirtyError):
+            return 409, {
+                "error": "worktree_dirty", "detail": str(exc),
+                "details": {"path": exc.path, "files": exc.files, "total": exc.total},
+            }
+        if isinstance(exc, WorktreeInUseError):
+            return 409, {"error": "worktree_in_use", "detail": str(exc), "details": {}}
+        if action == "projects.worktree.remove" and isinstance(exc, WorktreeError):
+            return 409, {"error": "worktree_unverified", "detail": str(exc), "details": {}}
+        if isinstance(exc, LaunchHeldError):
+            return 409, {"error": "launch_held", "detail": str(exc), "details": {}}
+        if isinstance(exc, DispatchError):
+            return exc.status_code, {"error": exc.code, "detail": str(exc), "details": {}}
+        if isinstance(exc, ProjectsMutationError):
+            return exc.status_code, {
+                "error": exc.error_code,
+                "detail": exc.detail,
+                "details": exc.details,
+            }
+        if isinstance(exc, OperationPayloadConflictError):
+            return 409, {
+                "error": "payload_conflict",
+                "detail": str(exc),
+                "details": {},
+            }
+        if isinstance(exc, RevisionConflictError):
+            return 409, {
+                "error": "revision_conflict",
+                "detail": str(exc),
+                "details": {},
+            }
+        if isinstance(exc, ActiveAssignmentConflictError):
+            return 409, {
+                "error": "reuse_denied",
+                "detail": str(exc),
+                "details": {
+                    "reason_code": "active_assignment_conflict",
+                    "requires_fresh_session": True,
+                },
+            }
+        if isinstance(exc, RecordNotFoundError):
+            return 404, {
+                "error": "not_found",
+                "detail": str(exc),
+                "details": {},
+            }
+        if isinstance(
+            exc,
+            (
+                CrossProjectReferenceError,
+                WorkStoreInvariantError,
+                SharedArtifactValidationError,
+                ValueError,
+            ),
+        ):
+            return 400, {
+                "error": "invalid_request",
+                "detail": str(exc),
+                "details": {},
+            }
+        if isinstance(exc, SharedArtifactAccessError):
+            return 403, {
+                "error": "forbidden",
+                "detail": str(exc),
+                "details": {},
+            }
+        if isinstance(exc, (WorkStoreError, sqlite3.Error, OSError)):
+            return 503, {
+                "error": "projects_unavailable",
+                "detail": str(exc),
+                "details": {},
+            }
+        raise exc
+
+    @staticmethod
+    def _parse_projects_mutation_payload(
+        request: WsRequest, action: str,
+    ) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
+        ws_payload = _mutation_payload(request)
+        if ws_payload is not None:
+            encoded = json.dumps(ws_payload, ensure_ascii=False).encode("utf-8")
+            if error := mutation_payload_error(action, len(encoded)):
+                return None, error
+            payload = dict(ws_payload)
+        else:
+            raw_body: object = getattr(request, "body", b"") or b""
+            if isinstance(raw_body, (bytes, bytearray)):
+                if error := mutation_payload_error(action, len(raw_body)):
+                    return None, error
+                text = bytes(raw_body).decode("utf-8", errors="replace").strip()
+            elif isinstance(raw_body, str):
+                if error := mutation_payload_error(action, len(raw_body.encode("utf-8"))):
+                    return None, error
+                text = raw_body.strip()
+            else:
+                return None, (
+                    400,
+                    {
+                        "error": "invalid_request",
+                        "detail": "Request body must be a JSON object.",
+                        "details": {},
+                    },
+                )
+            if not text:
+                payload = {}
+            else:
+                try:
+                    decoded = json.loads(text)
+                except json.JSONDecodeError:
+                    return None, (
+                        400,
+                        {
+                            "error": "invalid_request",
+                            "detail": "Malformed JSON body.",
+                            "details": {},
+                        },
+                    )
+                if not isinstance(decoded, dict):
+                    return None, (
+                        400,
+                        {
+                            "error": "invalid_request",
+                            "detail": "Request body must be a JSON object.",
+                            "details": {},
+                        },
+                    )
+                payload = cast(dict[str, Any], decoded)
+
+        header_op_id = _case_insensitive_header(request.headers, "X-Operation-Id")
+        if header_op_id.strip():
+            clean_header_op_id = header_op_id.strip()
+            body_op_id = payload.get("operation_id")
+            if body_op_id is not None:
+                if not isinstance(body_op_id, str) or body_op_id.strip() != clean_header_op_id:
+                    return None, (
+                        400,
+                        {
+                            "error": "invalid_request",
+                            "detail": "X-Operation-Id header does not match body operation_id.",
+                            "details": {},
+                        },
+                    )
+            payload["operation_id"] = clean_header_op_id
+        return payload, None
+
+    @staticmethod
+    def _req_str(payload: dict[str, Any], key: str, *, max_length: int = 128) -> str:
+        val = payload.get(key)
+        if not isinstance(val, str) or not val.strip():
+            raise ValueError(f"{key} must be a non-empty string")
+        if len(val) > max_length:
+            raise ValueError(f"{key} must contain at most {max_length} characters")
+        return val
+
+    @staticmethod
+    def _opt_str(
+        payload: dict[str, Any], key: str, *, max_length: int = 128,
+    ) -> str | None:
+        val = payload.get(key)
+        if val is None:
+            return None
+        if not isinstance(val, str):
+            raise ValueError(f"{key} must be a string or null")
+        if len(val) > max_length:
+            raise ValueError(f"{key} must contain at most {max_length} characters")
+        return val
+
+    @staticmethod
+    def _req_int(payload: dict[str, Any], key: str) -> int:
+        val = payload.get(key)
+        if isinstance(val, bool) or not isinstance(val, int):
+            raise ValueError(f"{key} must be an integer")
+        return val
+
+    async def _execute_projects_mutation_action(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        actor_id: str,
+        owner_authorized: bool,
+    ) -> tuple[int, dict[str, Any]]:
+        if not owner_authorized:
+            return 403, {
+                "error": "forbidden",
+                "detail": "Owner authorization is required.",
+                "details": {},
+            }
+        if self.projects_mutations is None:
+            return 503, {
+                "error": "projects_unavailable",
+                "detail": self.projects_unavailable_detail
+                or "Projects mutation service is unavailable",
+                "details": {},
+            }
+        service = self.projects_mutations
+        try:
+            operation_id = self._req_str(payload, "operation_id")
+            if action.startswith("projects.creation.") or action in {
+                "projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove",
+            }:
+                if service.creation is None:
+                    raise DispatchError("projects_unavailable")
+                return 200, await service.creation.execute(action, payload)
+            if action in {"projects.dispatch.confirm", "projects.dispatch.withdraw"}:
+                dispatcher = service.dispatcher
+                if dispatcher is None:
+                    raise DispatchError("projects_unavailable")
+                # Both clients represent the same owner, including for capacity and withdrawal.
+                if action == "projects.dispatch.confirm":
+                    if "actor_id" in payload:
+                        raise ValueError("actor_id is server assigned")
+                    result = await dispatcher.confirm_dispatch(
+                        **{**payload, "operation_id": operation_id}
+                    )
+                else:
+                    acknowledge = payload.get("acknowledge_uncertain", False)
+                    if not isinstance(acknowledge, bool):
+                        raise ValueError("acknowledge_uncertain must be a boolean")
+                    result = await dispatcher.withdraw_dispatch(
+                        operation_id=operation_id,
+                        project_id=self._req_str(payload, "project_id"),
+                        action_id=self._req_str(payload, "action_id"),
+                        acknowledge_uncertain=acknowledge,
+                    )
+            elif action == "projects.project.create":
+                raw_refs = payload.get("workspace_refs")
+                workspace_refs: list[str] = []
+                if raw_refs is not None:
+                    if not isinstance(raw_refs, list):
+                        raise ValueError("workspace_refs must be a list of strings")
+                    typed_refs = cast(list[object], raw_refs)
+                    if not all(isinstance(item, str) for item in typed_refs):
+                        raise ValueError("workspace_refs must be a list of strings")
+                    workspace_refs = [cast(str, item) for item in typed_refs]
+                    if len(workspace_refs) > 64 or any(len(ref) > 4096 for ref in workspace_refs):
+                        raise ValueError("workspace_refs allows at most 64 paths of 4096 characters")
+                result = await service.create_project(
+                    operation_id=operation_id,
+                    name=self._req_str(payload, "name", max_length=512),
+                    purpose=self._opt_str(payload, "purpose", max_length=16384) or "",
+                    workspace_refs=workspace_refs,
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.outcome.create":
+                result = await service.create_outcome(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    objective=self._req_str(payload, "objective", max_length=4096),
+                    criteria=self._opt_str(payload, "criteria", max_length=16384) or "",
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.outcome.update":
+                outcome_kwargs: dict[str, Any] = {}
+                if "disposition" in payload:
+                    outcome_kwargs["disposition"] = self._opt_str(payload, "disposition")
+                if "held" in payload:
+                    raw_held = payload.get("held")
+                    if not isinstance(raw_held, bool):
+                        raise ValueError("held must be a boolean")
+                    outcome_kwargs["held"] = raw_held
+                if "next_action" in payload:
+                    outcome_kwargs["next_action"] = self._opt_str(payload, "next_action", max_length=4096)
+                result = await service.update_outcome(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    outcome_id=self._req_str(payload, "outcome_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                    **outcome_kwargs,
+                )
+            elif action == "projects.assignment.attach":
+                raw_origin = payload.get("expected_origin")
+                if raw_origin is not None and not isinstance(raw_origin, dict):
+                    raise ValueError("expected_origin must be an object or null")
+                if raw_origin is not None:
+                    for field, maximum in _ORIGIN_FIELD_LIMITS:
+                        self._req_str(cast(dict[str, Any], raw_origin), field, max_length=maximum)
+                result = await service.attach_assignment(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    outcome_id=self._opt_str(payload, "outcome_id"),
+                    role=self._req_str(payload, "role", max_length=512),
+                    session_key=self._req_str(payload, "session_key", max_length=MAX_SESSION_KEY_CHARS),
+                    expected_origin=cast(dict[str, Any] | None, raw_origin),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.assignment.end":
+                result = await service.end_assignment(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    assignment_id=self._req_str(payload, "assignment_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.assignment.reconnect":
+                raw_new_origin = payload.get("new_origin")
+                if not isinstance(raw_new_origin, dict):
+                    raise ValueError("new_origin must be an object")
+                for field, maximum in _ORIGIN_FIELD_LIMITS:
+                    self._req_str(cast(dict[str, Any], raw_new_origin), field, max_length=maximum)
+                result = await service.reconnect_assignment(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    assignment_id=self._req_str(payload, "assignment_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    new_origin=cast(dict[str, Any], raw_new_origin),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.question.resolve":
+                raw_dir = payload.get("direct_input_resolution")
+                if raw_dir is not None and not isinstance(raw_dir, dict):
+                    raise ValueError("direct_input_resolution must be an object or null")
+                result = await service.resolve_question(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    question_entry_id=self._req_str(payload, "question_entry_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    answer_value=self._req_str(payload, "answer_value", max_length=16384),
+                    selected_option_id=self._opt_str(payload, "selected_option_id"),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
+                    direct_input_resolution=cast(dict[str, Any] | None, raw_dir),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.decision.correct":
+                result = await service.correct_decision(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    decision_entry_id=self._req_str(payload, "decision_entry_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    new_value=self._req_str(payload, "new_value", max_length=16384),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.artifact.share":
+                raw_ttl = payload.get("ttl_seconds")
+                if raw_ttl is not None and (
+                    isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float))
+                ):
+                    raise ValueError("ttl_seconds must be a number or null")
+                result = await service.share_artifact(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    target_assignment_id=self._req_str(payload, "target_assignment_id"),
+                    source_session_key=self._req_str(payload, "source_session_key", max_length=MAX_SESSION_KEY_CHARS),
+                    source_path=self._req_str(payload, "source_path", max_length=4096),
+                    label=self._opt_str(payload, "label", max_length=512),
+                    media_type=self._opt_str(payload, "media_type"),
+                    ttl_seconds=float(raw_ttl) if raw_ttl is not None else None,
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.project.purge":
+                result = await service.purge_project(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    confirm_name=self._opt_str(payload, "confirm_name", max_length=512) or "",
+                    expected_revision=(self._req_int(payload, "expected_revision")
+                                       if payload.get("expected_revision") is not None else None),
+                    actor_kind="owner", actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.artifact.revoke":
+                result = await service.revoke_artifact(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    artifact_id=self._req_str(payload, "artifact_id"),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            else:
+                return 404, {
+                    "error": "not_found",
+                    "detail": f"Unknown project mutation action: {action}",
+                    "details": {},
+                }
+        except Exception as exc:
+            status_code, err_body = self._map_projects_mutation_error(exc, action=action)
+            if status_code >= 500:
+                self._log.warning("projects mutation {} failed: {}", action, exc)
+            return status_code, err_body
+
+        if self.projects_invalidator is not None and not result.get("replayed", False):
+            proj_obj = result.get("project")
+            proj_id: object = (
+                cast(dict[str, Any], proj_obj).get("id")
+                if isinstance(proj_obj, dict)
+                else payload.get("project_id")
+            )
+            asg_obj = result.get("assignment")
+            origin_obj = (
+                cast(dict[str, Any], asg_obj).get("origin")
+                if isinstance(asg_obj, dict)
+                else None
+            )
+            sess_key: object = (
+                cast(dict[str, Any], origin_obj).get("session_key")
+                if isinstance(origin_obj, dict)
+                else payload.get("session_key")
+            )
+            self.projects_invalidator.notify_work_changed(
+                project_id=proj_id if isinstance(proj_id, str) else None,
+                session_key=sess_key if isinstance(sess_key, str) else None,
+            )
+        return 200, result
+
+    async def _inject_superagent_model_routing(
+        self,
+        request: WsRequest,
+        response: Response,
+    ) -> Response:
+        try:
+            decoded: Any = json.loads(response.body) if response.body else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return response
+        if not isinstance(decoded, dict):
+            return response
+        payload = dict(cast(dict[str, Any], decoded))
+        cfg = await asyncio.to_thread(self.settings.config.load)
+        payload["superagent_model_routing"] = superagent_model_routing_payload(cfg)
+        return _http_json_response(
+            payload,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+        )
+
+    @staticmethod
+    def _parse_json_mutation_body(
+        request: WsRequest,
+    ) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
+        ws_payload = _mutation_payload(request)
+        if ws_payload is not None:
+            return dict(ws_payload), None
+        raw_body: object = getattr(request, "body", b"") or b""
+        if isinstance(raw_body, (bytes, bytearray)):
+            text = bytes(raw_body).decode("utf-8", errors="replace").strip()
+        elif isinstance(raw_body, str):
+            text = raw_body.strip()
+        else:
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Request body must be a JSON object.",
+                    "details": {},
+                },
+            )
+        if not text:
+            return {}, None
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Malformed JSON body.",
+                    "details": {},
+                },
+            )
+        if not isinstance(decoded, dict):
+            return None, (
+                400,
+                {
+                    "error": "invalid_request",
+                    "detail": "Request body must be a JSON object.",
+                    "details": {},
+                },
+            )
+        return cast(dict[str, Any], decoded), None
+
+    async def _execute_superagent_model_routing_update(
+        self,
+        payload: dict[str, Any],
+        *,
+        owner_authorized: bool,
+    ) -> tuple[int, dict[str, Any]]:
+        if not owner_authorized:
+            return 403, {
+                "error": "forbidden",
+                "detail": "Owner authorization is required.",
+                "details": {},
+            }
+        try:
+            updated = await asyncio.to_thread(
+                self.settings.config.update,
+                lambda cfg: superagent_model_routing_payload(
+                    update_model_routing_settings(cfg, payload)
+                ),
+            )
+        except ModelRoutingError as exc:
+            return 400, {
+                "error": exc.error_code,
+                "detail": str(exc),
+                "details": {},
+            }
+        if self.settings.refresh_runtime_config is not None:
+            self.settings.refresh_runtime_config()
+        return 200, updated
+
+    async def _handle_superagent_model_routing_update(
+        self,
+        connection: Any,
+        request: WsRequest,
+    ) -> Response:
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        is_ws_mutation = bool(getattr(request, _WEBUI_MUTATION_REQUEST_ATTR, False))
+        method = str(getattr(request, "method", "GET") or "GET").upper()
+        if not is_ws_mutation and method != "POST":
+            return _http_error(
+                405,
+                "WebUI mutations require an authenticated WebSocket",
+            )
+        identity = attached_mobile_identity(connection)
+        if identity is not None and not bool(getattr(identity, "is_owner", False)):
+            return _http_json_response(
+                {
+                    "error": "forbidden",
+                    "detail": "Owner authorization is required.",
+                    "details": {},
+                },
+                status=403,
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        payload, parse_error = self._parse_json_mutation_body(request)
+        if parse_error is not None:
+            status_code, err_body = parse_error
+            return _http_json_response(
+                err_body,
+                status=status_code,
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        assert payload is not None
+        status_code, body = await self._execute_superagent_model_routing_update(
+            payload,
+            owner_authorized=True,
+        )
+        return _http_json_response(
+            body,
+            status=status_code,
+            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+            extra_headers=_NO_STORE_HEADERS,
+        )
+
+    async def mobile_projects_mutation(
+        self,
+        identity: Any,
+        envelope: Any,
+    ) -> dict[str, Any]:
+        """Execute a mobile ``MutationEnvelope`` against ``ProjectsMutationService``."""
+        action = str(getattr(envelope, "action", "") or "")
+        if (
+            action not in _PROJECTS_MUTATION_ACTION_PATHS
+            and action != _SUPERAGENT_MODEL_ROUTING_ACTION
+        ):
+            return {
+                "status_code": 404,
+                "error": "not_found",
+                "detail": f"Unknown project mutation action: {action}",
+                "details": {},
+            }
+        is_owner = bool(getattr(identity, "is_owner", False))
+        if not is_owner:
+            return {
+                "status_code": 403,
+                "error": "forbidden",
+                "detail": "Owner authorization is required.",
+                "details": {},
+            }
+        from kohaku.remote.operations import mobile_mutation_allowed
+
+        scopes = tuple(getattr(identity, "scopes", ()) or ())
+        if not mobile_mutation_allowed(scopes, action):
+            return {
+                "status_code": 403,
+                "error": "forbidden",
+                "detail": "Missing required mobile scope.",
+                "details": {},
+            }
+        raw_payload = getattr(envelope, "payload", {})
+        if not isinstance(raw_payload, dict):
+            return {
+                "status_code": 400,
+                "error": "invalid_request",
+                "detail": "Mutation payload must be an object.",
+                "details": {},
+            }
+        payload = dict(cast(dict[str, Any], raw_payload))
+        if action == _SUPERAGENT_MODEL_ROUTING_ACTION:
+            status_code, body = await self._execute_superagent_model_routing_update(
+                payload,
+                owner_authorized=True,
+            )
+            return {"status_code": status_code, **body}
+        envelope_id = str(
+            getattr(envelope, "request_id", None) or getattr(envelope, "id", "")
+        ).strip()
+        if envelope_id:
+            body_op_id = payload.get("operation_id")
+            if body_op_id is not None:
+                if not isinstance(body_op_id, str) or body_op_id.strip() != envelope_id:
+                    return {
+                        "status_code": 400,
+                        "error": "invalid_request",
+                        "detail": "MutationEnvelope.request_id does not match body operation_id.",
+                        "details": {},
+                    }
+            payload["operation_id"] = envelope_id
+
+        actor_id = str(getattr(identity, "installation_id", "") or "owner")
+        status_code, body = await self._execute_projects_mutation_action(
+            action,
+            payload,
+            actor_id=actor_id,
+            owner_authorized=True,
+        )
+        return {"status_code": status_code, **body}
+
+    async def _dispatch_projects_routes(
+        self,
+        connection: Any,
+        request: WsRequest,
+        got: str,
+    ) -> Response | None:
+        if got != "/api/projects" and not got.startswith("/api/projects/"):
+            return None
+
+        mutation_action = _PROJECTS_PATH_TO_ACTION.get(got)
+        if mutation_action is not None:
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            is_ws_mutation = bool(getattr(request, _WEBUI_MUTATION_REQUEST_ATTR, False))
+            method = str(getattr(request, "method", "GET") or "GET").upper()
+            if not is_ws_mutation and method != "POST":
+                return _http_error(
+                    405,
+                    "WebUI mutations require an authenticated WebSocket",
+                )
+            identity = attached_mobile_identity(connection)
+            if identity is not None and not bool(getattr(identity, "is_owner", False)):
+                return _http_json_response(
+                    {
+                        "error": "forbidden",
+                        "detail": "Owner authorization is required.",
+                        "details": {},
+                    },
+                    status=403,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            payload, parse_error = self._parse_projects_mutation_payload(request, mutation_action)
+            if parse_error is not None:
+                status_code, err_body = parse_error
+                return _http_json_response(
+                    err_body,
+                    status=status_code,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            assert payload is not None
+            actor_id = (
+                str(getattr(identity, "installation_id", "") or "").strip()
+                if identity is not None
+                else str(getattr(request, "_nanobot_owner_installation", "") or "").strip()
+            ) or "owner"
+            status_code, result_body = await self._execute_projects_mutation_action(
+                mutation_action,
+                payload,
+                actor_id=actor_id,
+                owner_authorized=True,
+            )
+            return _http_json_response(
+                result_body,
+                status=status_code,
+                accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                extra_headers=_NO_STORE_HEADERS,
+            )
+
+        if got == "/api/projects/export":
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            identity = attached_mobile_identity(connection)
+            if identity is not None:
+                return _http_json_response(
+                    {"error": "local_required", "detail": "Project downloads require Desktop."},
+                    status=403, extra_headers=_NO_STORE_HEADERS,
+                )
+            if str(getattr(request, "method", "GET") or "GET").upper() != "GET":
+                return _http_error(405)
+            query = _parse_query(request.path)
+            project_id = _query_first(query, "project_id") or ""
+            if (set(query) != {"project_id"} or len(query["project_id"]) != 1
+                    or re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", project_id) is None
+                    or project_id in {".", ".."}):
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "A single valid project_id is required."},
+                    status=400, extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {"error": "projects_unavailable"}, status=503, extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                body = await self.projects_projection.export(project_id)
+            except ProjectExportTooLargeError as exc:
+                return _http_json_response(
+                    {"error": "export_too_large", "detail": str(exc)},
+                    status=413, extra_headers=_NO_STORE_HEADERS,
+                )
+            except RecordNotFoundError as exc:
+                return _http_json_response(
+                    {"error": "not_found", "detail": str(exc)},
+                    status=404, extra_headers=_NO_STORE_HEADERS,
+                )
+            except (WorkStoreError, sqlite3.Error, OSError, ValueError) as exc:
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503, extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_response(
+                body, content_type="application/json; charset=utf-8",
+                extra_headers=[*_NO_STORE_HEADERS,
+                               ("Content-Disposition", f'attachment; filename="project-{project_id}.json"')],
+            )
+
+        if got == "/api/projects/overview":
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            query = _parse_query(request.path)
+            if set(query) - {"limit", "cursor", "include_archived"}:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "unexpected query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if any(len(values) != 1 for values in query.values()):
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "duplicate query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            raw_limit = (_query_first(query, "limit") or "").strip()
+            if raw_limit:
+                try:
+                    limit = int(raw_limit)
+                except ValueError:
+                    return _http_json_response(
+                        {"error": "invalid_limit", "detail": "limit must be an integer"},
+                        status=400,
+                        extra_headers=_NO_STORE_HEADERS,
+                    )
+                if limit < 1 or limit > MAX_OVERVIEW_LIMIT:
+                    return _http_json_response(
+                        {
+                            "error": "invalid_limit",
+                            "detail": f"limit must be between 1 and {MAX_OVERVIEW_LIMIT}",
+                        },
+                        status=400,
+                        extra_headers=_NO_STORE_HEADERS,
+                    )
+            else:
+                limit = DEFAULT_OVERVIEW_LIMIT
+            cursor_raw = _query_first(query, "cursor")
+            cursor = cursor_raw.strip() if cursor_raw is not None else None
+            if cursor == "":
+                return _http_json_response(
+                    {"error": "invalid_cursor", "detail": "cursor must not be empty"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                include_archived = self._parse_projects_bool_param(
+                    query, "include_archived", default=False
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {
+                        "error": "projects_unavailable",
+                        "detail": self.projects_unavailable_detail
+                        or "Projects work store is unavailable",
+                    },
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                payload = await self.projects_projection.overview(
+                    limit=limit,
+                    cursor=cursor,
+                    include_archived=include_archived,
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_cursor", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            except (WorkStoreError, sqlite3.Error, OSError) as exc:
+                self._log.warning("projects overview read failed: {}", exc)
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_json_response(
+                payload.model_dump(mode="json"),
+                accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                extra_headers=_NO_STORE_HEADERS,
+            )
+
+        detail_match = re.match(r"^/api/projects/([^/]+)$", got)
+        if detail_match is not None:
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            project_id = unquote(detail_match.group(1))
+            if (
+                not project_id
+                or project_id in {".", ".."}
+                or re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", project_id) is None
+            ):
+                return _http_json_response(
+                    {"error": "invalid_project_id", "detail": "invalid project id"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            query = _parse_query(request.path)
+            if set(query) - {"include_history"}:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "unexpected query parameter"},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                include_history = self._parse_projects_bool_param(
+                    query, "include_history", default=False
+                )
+            except ValueError as exc:
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": str(exc)},
+                    status=400,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {
+                        "error": "projects_unavailable",
+                        "detail": self.projects_unavailable_detail
+                        or "Projects work store is unavailable",
+                    },
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                detail = await self.projects_projection.detail(
+                    project_id, include_history=include_history
+                )
+            except (WorkStoreError, sqlite3.Error, OSError) as exc:
+                self._log.warning("projects detail read failed for {}: {}", project_id, exc)
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            if detail is None:
+                return _http_json_response(
+                    {"error": "project_not_found"},
+                    status=404,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            detail_payload = detail.model_dump(mode="json")
+            if self.projects_mutations is not None:
+                detail_payload["mutations_enabled"] = True
+                identity = attached_mobile_identity(connection)
+                creation = self.projects_mutations.creation
+                owner_read = getattr(request, "_projects_mobile_read_owner", True) and (
+                    identity is None or getattr(identity, "is_owner", False)
+                )
+                if creation and owner_read:
+                    detail_payload["creation"] = await creation.detail(project_id)
+            return _http_json_response(
+                detail_payload,
+                accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                extra_headers=_NO_STORE_HEADERS,
+            )
+
         return None
 
     # -- Misc routes --------------------------------------------------------

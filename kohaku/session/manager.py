@@ -91,6 +91,7 @@ from kohaku.workspace_access_recovery import (
 )
 
 if TYPE_CHECKING:
+    from kohaku.session.allocation import SandboxChat
     from kohaku.session.artifact_operator import CopiedArtifactReadOperations
     from kohaku.session.execution_owner import ExecutionOwner
     from kohaku.session.mode_storage import ManagedNamespaceAccess, PrivateFileVersion
@@ -3019,6 +3020,7 @@ class SessionManager:
         self._overflow_cache: WeakValueDictionary[str, Session] = WeakValueDictionary()
         self._max_cached_sessions = SESSION_CACHE_MAX_SIZE
         self._delete_observer: Callable[[str], None] | None = None
+        self._delete_observers: list[Callable[[str], None]] = []
         self._permission_lifecycle_observer: Callable[[
             str, Literal["session_reset", "session_deleted"],
         ], None] | None = None
@@ -3391,8 +3393,28 @@ class SessionManager:
         return self._cached(key)
 
     def set_delete_observer(self, observer: Callable[[str], None]) -> None:
-        """Observe explicit session deletion for process-local state cleanup."""
+        """Set the primary process-local cleanup observer, preserving additional observers."""
         self._delete_observer = observer
+
+    def add_delete_observer(self, observer: Callable[[str], None]) -> None:
+        """Register an independent lifecycle owner without replacing primary cleanup."""
+        if observer not in self._delete_observers:
+            self._delete_observers.append(observer)
+
+    def remove_delete_observer(self, observer: Callable[[str], None]) -> None:
+        """Detach a lifecycle owner on shutdown (idempotent)."""
+        if observer in self._delete_observers:
+            self._delete_observers.remove(observer)
+
+    def _notify_session_deleted(self, key: str) -> None:
+        observers = tuple(self._delete_observers)
+        if self._delete_observer is not None:
+            observers = (self._delete_observer, *observers)
+        for observer in observers:
+            try:
+                observer(key)
+            except Exception:
+                logger.exception("Session deletion observer failed for {}", key)
 
     def set_permission_lifecycle_observer(
         self,
@@ -3465,6 +3487,11 @@ class SessionManager:
         """Guard exceptional direct access to canonical JSONL files."""
         with self._jsonl_store.locked_session_files() as sessions_dir:
             yield sessions_dir
+
+    @property
+    def routed_backend(self) -> JsonlSessionStore:
+        """Shared destination ledger. Per-key admission still requires a canonical source."""
+        return self._jsonl_store
 
     def source_backend(self, key: str) -> JsonlSessionStore | None:
         """Select strict execution only for explicitly converted default-store sessions."""
@@ -3893,16 +3920,14 @@ class SessionManager:
                     remove_preferences(self._jsonl_store, key)
                     delete_event_index(self._jsonl_store, key)
                     remove_records_quietly(self._jsonl_store, key)
-            if self._delete_observer is not None:
-                self._delete_observer(key)
+            self._notify_session_deleted(key)
             return deleted
         if self._store is not self._jsonl_store:
             with self._jsonl_store.locked_session_files():
                 pass
         deleted = self._store.delete(key)
         self.invalidate(key)
-        if self._delete_observer is not None:
-            self._delete_observer(key)
+        self._notify_session_deleted(key)
         return deleted
 
     def restore_sessions_to_workspace(self) -> SessionRestoreResult:
@@ -4103,6 +4128,24 @@ class SessionManager:
             "incarnation": snapshot.state.incarnation,
             "generation": snapshot.state.generation,
         }
+
+    def create_sandbox_chat(self, chat: "SandboxChat", incarnation: str) -> None:
+        """Install initial settings in the first durable source, without a turn."""
+        if self._store is not self._jsonl_store:
+            raise RuntimeError("allocation requires canonical storage")
+        if self._mode_resolver is not None:
+            self._mode_resolver.ensure_canonical(chat.key, initial_chat=(chat, incarnation))
+            return
+        with self.locked_session_files():
+            if self.read_raw_session_metadata(chat.key) is not None:
+                raise SessionWriteConflict()
+            session = Session(chat.key, metadata=chat.metadata(), incarnation=incarnation)
+            self._jsonl_store.save(session, fsync=True)
+            self._jsonl_store.source.upgrade_source_session(
+                chat.key, expected_revision=session.revision,
+                expected_generation=session.generation, expected_incarnation=incarnation,
+            )
+            self.invalidate(chat.key)
 
     def create_external_chat(self, key: str, workspace_metadata: dict[str, str]) -> None:
         """Create the durable source before acknowledging an external chat."""

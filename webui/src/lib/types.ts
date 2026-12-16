@@ -1,4 +1,5 @@
 import type { ContextCompaction, NotificationEvent, RecoveryState, RetryStatus as WireRetryStatus } from "../../../packages/client-events/notifications";
+import type { ProjectsInvalidatedEvent, SuperAgentModelRoutingPayload } from "./projects-types";
 export type { RecoveryState, RecoveryStatus } from "../../../packages/client-events/notifications";
 
 type Role = "user" | "assistant" | "tool" | "system";
@@ -133,6 +134,8 @@ export interface RunState {
   started_at: number | null;
   can_stop: boolean;
   can_steer: boolean;
+  working_direction?: string | null;
+  direction_sequence?: number;
 }
 
 export interface DelegatedChildPayload {
@@ -1083,6 +1086,7 @@ export interface SidebarStatePayload {
   project_name_overrides: Record<string, string>;
   tags_by_key: Record<string, string[]>;
   collapsed_groups: Record<string, boolean>;
+  home_session_key?: string | null;
   /** Legacy pane-group state. The gateway still stores and validates it. */
   workbench?: unknown;
   view: SidebarViewState;
@@ -1136,6 +1140,8 @@ export interface RuntimeCapabilities {
   can_pick_folder: boolean;
   can_open_logs: boolean;
   can_export_diagnostics: boolean;
+  /** SuperAgent master switch (config ``superagent.enabled``); missing means off. */
+  superagent?: boolean;
 }
 
 interface ProviderModelInfo {
@@ -1247,6 +1253,7 @@ export interface SettingsPayload {
   model_configuration_migratable?: boolean;
   created_model_preset?: string;
   created_provider?: string;
+  superagent_model_routing?: SuperAgentModelRoutingPayload;
   providers: Array<{
     name: string;
     label: string;
@@ -2322,6 +2329,7 @@ export type InboundEvent =
       event: "sidebar_state_updated";
       state: SidebarStatePayload;
     }
+  | ProjectsInvalidatedEvent
   | { event: "settings_updated" }
   | {
       event: "attachment_stored";

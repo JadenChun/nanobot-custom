@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ class AgentTurnHookSpec:
     run_extra_hooks_for_ephemeral: bool = False
     attributes: dict[str, Any] | None = None
     context_usage_hook: AgentHook | None = None
+    on_public_note: Callable[[str], Awaitable[None] | None] | None = None
 
 
 def build_agent_turn_hook(spec: AgentTurnHookSpec) -> AgentHook:
@@ -48,6 +50,7 @@ def build_agent_turn_hook(spec: AgentTurnHookSpec) -> AgentHook:
         streaming=spec.streaming,
         session_key=spec.session_key,
         tool_hint_max_length=spec.tool_hint_max_length,
+        on_public_note=spec.on_public_note,
     )
     hook_chain: list[AgentHook] = []
     if spec.context_usage_hook is not None:

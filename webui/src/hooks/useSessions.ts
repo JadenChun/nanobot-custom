@@ -21,7 +21,7 @@ import {
   parseSourceOrigin,
   parseStopExpectation,
 } from "@/lib/delegated-child-projection";
-import { parseRunState } from "@/lib/run-state";
+import { mergeRunStateSnapshot, parseRunState } from "@/lib/run-state";
 import { deriveTitle } from "@/lib/format";
 import {
   clearCachedSessionPage,
@@ -883,7 +883,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
           ...(body.view === "controls" ? { separateControls: true } : {}),
           stopTarget,
           stopTargetSnapshotAvailable: stopTarget !== null || body.stop_target === null,
-          ...(runState !== undefined ? { runState } : {}),
+          ...(runState !== undefined ? { runState: mergeRunStateSnapshot(prev.runState, runState) } : {}),
           ...(body.workspace_scope !== undefined
             ? { workspaceScope: body.workspace_scope }
             : {}),
@@ -1553,7 +1553,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             activeTurnId: nextActiveTurnId,
             activitySnapshotAvailable,
             runState: threadRunStateSnapshotAvailable
-              ? threadRunState
+              ? mergeRunStateSnapshot(prev.runState, threadRunState)
               : !applyControls && prev.key === key
                 ? prev.runState
                 : undefined,
@@ -2036,7 +2036,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             activeTurnId: typeof body.active_turn_id === "string"
               ? body.active_turn_id
               : prev.activeTurnId,
-            ...(nextRunState !== undefined ? { runState: nextRunState } : {}),
+            ...(nextRunState !== undefined ? { runState: mergeRunStateSnapshot(prev.runState, nextRunState) } : {}),
           } : {}),
         };
       });
@@ -2315,7 +2315,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             activeTurnId: typeof body.active_turn_id === "string"
               ? body.active_turn_id
               : null,
-            ...(runState !== undefined ? { runState } : {}),
+            ...(runState !== undefined ? { runState: mergeRunStateSnapshot(prev.runState, runState) } : {}),
           }
         : prev));
       setPendingReveal({
@@ -2449,7 +2449,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             activeTurnId: typeof body.active_turn_id === "string"
               ? body.active_turn_id
               : null,
-            ...(runState !== undefined ? { runState } : {}),
+            ...(runState !== undefined ? { runState: mergeRunStateSnapshot(prev.runState, runState) } : {}),
           }
         : prev));
       return true;
@@ -2626,7 +2626,7 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
     historyAccessDenied: state.historyAccessDenied === true,
     sessionIncarnation:
       state.key === key && state.sourceOrigin
-        ? `${state.sourceOrigin.incarnation}:${state.sourceOrigin.generation}`
+        ? `${state.sourceOrigin.store_identity}:${state.sourceOrigin.session_key}:${state.sourceOrigin.incarnation}:${state.sourceOrigin.generation}`
         : null,
     refresh,
     refreshLiveControls,

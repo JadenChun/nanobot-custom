@@ -16,6 +16,9 @@ import { useTranslation } from "react-i18next";
 import { channelUiPresentation } from "@/channel-plugins/registry";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Sidebar } from "@/components/Sidebar";
+import { HomeView } from "@/components/home/HomeView";
+import { ProjectsView } from "@/components/projects/ProjectsView";
+import { collectProjectSessions } from "@/components/projects/project-format";
 import type { SidebarDeleteItem } from "@/components/ChatList";
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 import { ThreadShell } from "@/components/thread/ThreadShell";
@@ -27,6 +30,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 
 import { useSessions } from "@/hooks/useSessions";
+import { useProjectsOverview } from "@/hooks/useProjectsOverview";
 import { useDeferredTitleRefresh } from "@/hooks/useDeferredTitleRefresh";
 import { useSidebarState } from "@/hooks/useSidebarState";
 import { SidebarResizeHandle } from "@/components/SidebarResizeHandle";
@@ -57,8 +61,9 @@ import {
 import { displayTitle, sortSessions } from "@/lib/chat-groups";
 import { deriveTitle } from "@/lib/format";
 import { KohakuClient } from "@/lib/kohaku-client";
-import { ClientProvider, useClient } from "@/providers/ClientProvider";
+import { ClientProvider, useClient, useSuperAgentEnabled } from "@/providers/ClientProvider";
 import type {
+  ApprovalDecisionPayload,
   BootstrapResponse,
   ChatSummary,
   ChatHarness,
@@ -70,6 +75,13 @@ import type {
   WorkspaceScopePayload,
   WorkspacesPayload,
 } from "@/lib/types";
+import type {
+  ApprovalTargetPayload,
+  AttentionItemPayload,
+  ProjectOverviewPayload,
+  SourceOriginPayload,
+  WorkProposalPayload,
+} from "@/lib/projects-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -77,6 +89,7 @@ import {
   fetchPairingRequests,
   fetchSettings,
   fetchWorkspaces,
+  fetchWebuiThread,
   prepareNewChatFullAccess,
   runPairingAction,
   setWorkspaceAccessMode,
@@ -84,10 +97,12 @@ import {
 import {
   createRuntimeHost,
   isNativeRuntime,
+  isSuperAgentEnabled,
   toRuntimeSurface,
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { extractWorkProposals } from "@/lib/workProposals";
 import { sessionMarkdownLink } from "@/lib/session-link";
 import {
   createTemporaryChatSession,
@@ -106,6 +121,7 @@ type BootState =
       modelName: string | null;
       ingressLimits: BootstrapResponse["limits"] | null;
       runtimeSurface: RuntimeSurface;
+      superAgent: boolean;
     };
 
 const SIDEBAR_STORAGE_KEY = "nanobot-webui.sidebar";
@@ -114,13 +130,14 @@ const LEGACY_COMPLETED_RUNS_STORAGE_KEY = "nanobot-webui.sidebar.completed-runs.
 const RESTART_STARTED_KEY = "nanobot-webui.restartStartedAt";
 const RESTART_ROUTE_KEY = "nanobot-webui.restartRoute";
 const RESTART_ROUTE_TTL_MS = 5 * 60 * 1000;
+const HOME_EMPTY_DRAFT_KEY = "\u0000kohaku-home";
 const MOBILE_SIDEBAR_WIDTH = `min(${SIDEBAR_SHEET_WIDTH}px, calc(100vw - 0.75rem))`;
 const TOKEN_REFRESH_MARGIN_MS = 30_000;
 const TOKEN_REFRESH_MIN_DELAY_MS = 5_000;
 const PAIRING_POLL_INTERVAL_MS = 5_000;
 const PAIRING_IDLE_POLL_INTERVAL_MS = 15_000;
 const PAIRING_DISMISS_SNOOZE_MS = 30_000;
-type ShellView = "chat" | "settings" | "apps" | "automations" | "skills";
+type ShellView = "chat" | "projects" | "settings" | "apps" | "automations" | "skills";
 type ShellRoute = {
   view: ShellView;
   activeKey: string | null;
@@ -151,6 +168,22 @@ const toastMotionClassName = cn(
   "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2",
   "data-[state=closed]:fill-mode-forwards",
 );
+
+function findLinkedProjectChat(
+  projects: readonly ProjectOverviewPayload[],
+  sessionKey: string | null,
+  chatId: string | null,
+) {
+  if (!sessionKey) return null;
+  for (const project of projects) {
+    for (const row of collectProjectSessions(project)) {
+      if (row.session_key === sessionKey || (chatId !== null && row.chat_id === chatId)) {
+        return { project, row };
+      }
+    }
+  }
+  return null;
+}
 
 function SurfaceLoadingFallback() {
   const { t } = useTranslation();
@@ -239,7 +272,7 @@ function readShellRoute(): ShellRoute {
     ? window.location.hash.slice(1)
     : window.location.hash;
   const hash = maybeRestoreRestartHash(currentHash);
-  if (!hash || hash === "/" || hash === "/new") return defaultShellRoute();
+  if (!hash || hash === "/" || hash === "/new" || hash === "/home") return defaultShellRoute();
 
   const [path, query = ""] = hash.split("?", 2);
   const params = new URLSearchParams(query);
@@ -249,6 +282,9 @@ function readShellRoute(): ShellRoute {
     : "overview";
   const activeKey = params.get("chat")?.trim() || null;
 
+  if (path === "/projects") {
+    return { view: "projects", activeKey, settingsSection: "overview" };
+  }
   if (path === "/settings") {
     return {
       view: shellViewForSettingsSection(settingsSection),
@@ -846,6 +882,7 @@ export default function App() {
               modelName: boot.model_name ?? current.modelName,
               ingressLimits: boot.limits ?? current.ingressLimits,
               runtimeSurface,
+              superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
             }
           : current,
       );
@@ -897,6 +934,7 @@ export default function App() {
             modelName: boot.model_name ?? null,
             ingressLimits: boot.limits ?? null,
             runtimeSurface,
+            superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
           });
         } catch (e) {
           if (cancelled) return;
@@ -1036,6 +1074,7 @@ export default function App() {
       token={state.token}
       modelName={state.modelName}
       ingressLimits={state.ingressLimits}
+      superAgent={state.superAgent}
     >
       <Shell
         runtimeSurface={state.runtimeSurface}
@@ -1060,6 +1099,7 @@ function Shell({
 }) {
   const { t, i18n } = useTranslation();
   const { client, getToken } = useClient();
+  const superAgent = useSuperAgentEnabled();
   const { theme, toggle } = useTheme();
   const {
     sessions,
@@ -1073,15 +1113,34 @@ function Shell({
   } = useSessions();
   const {
     state: sidebarState,
+    loading: sidebarStateLoading,
     update: updateSidebarState,
   } =
-    useSidebarState(sessions, !loading);
+    useSidebarState(sessions, !loading && !sessionsError);
   const initialRouteRef = useRef<ShellRoute | null>(null);
   if (!initialRouteRef.current) initialRouteRef.current = readShellRoute();
   const [activeKey, setActiveKey] = useState<string | null>(
     initialRouteRef.current.activeKey,
   );
   const [view, setView] = useState<ShellView>(initialRouteRef.current.view);
+  const [landingMode, setLandingMode] = useState<"home" | "manual">(() => (
+    superAgent
+    && initialRouteRef.current!.view === "chat"
+    && initialRouteRef.current!.activeKey === null
+      ? "home"
+      : "manual"
+  ));
+  const [homeDraftWorkspaceScope, setHomeDraftWorkspaceScope] =
+    useState<WorkspaceScopePayload | null>(null);
+  const homeAllocatingRef = useRef(false);
+  const [hasVisitedProjects, setHasVisitedProjects] = useState(
+    () => initialRouteRef.current!.view === "projects",
+  );
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(() => new Set());
+  const projectsScrollTopRef = useRef(0);
+  const projectsRestoreFocusIdRef = useRef<string | null>(null);
+  const [projectsRestoreFocusId, setProjectsRestoreFocusId] = useState<string | null>(null);
+  const projectsOriginRouteRef = useRef<ShellRoute | null>(null);
   const [temporarySessions, setTemporarySessions] = useState<Record<string, ChatSummary>>({});
   useTaskNotifications(useCallback((chatId: string) => {
     const key = `websocket:${chatId}`;
@@ -1189,6 +1248,22 @@ function Shell({
   );
 
   useEffect(() => {
+    // Projects is SuperAgent-only: a stale #/projects link falls back to chat.
+    if (view === "projects" && !superAgent) {
+      navigate({ view: "chat", activeKey, settingsSection: "overview" }, { replace: true });
+    }
+  }, [activeKey, navigate, superAgent, view]);
+
+  useEffect(() => {
+    if (view === "projects" && superAgent) {
+      setHasVisitedProjects(true);
+      if (projectsRestoreFocusIdRef.current) {
+        setProjectsRestoreFocusId(projectsRestoreFocusIdRef.current);
+      }
+    }
+  }, [superAgent, view]);
+
+  useEffect(() => {
     const applyRoute = () => {
       const route = readShellRoute();
       setActiveKey(route.activeKey);
@@ -1197,6 +1272,9 @@ function Shell({
       setWorkspaceError(null);
       if (route.view === "chat" && !route.activeKey) {
         setDraftWorkspaceScope(null);
+        setLandingMode("home");
+      } else if (route.view === "chat" && route.activeKey) {
+        setLandingMode(route.activeKey === sidebarState.home_session_key ? "home" : "manual");
       }
     };
     window.addEventListener("hashchange", applyRoute);
@@ -1205,7 +1283,7 @@ function Shell({
       window.removeEventListener("hashchange", applyRoute);
       window.removeEventListener("popstate", applyRoute);
     };
-  }, []);
+  }, [sidebarState.home_session_key]);
 
   useEffect(() => {
     temporarySessionsRef.current = temporarySessions;
@@ -1339,6 +1417,107 @@ function Shell({
   );
   const activePaneSession = activeSession;
   const activeChatId = activePaneSession?.chatId ?? null;
+  const homeSessionKey = superAgent ? sidebarState.home_session_key ?? null : null;
+  const isHome = superAgent
+    && view === "chat"
+    && !temporaryChatRequested
+    && (
+      (activeKey === null && landingMode === "home")
+      || (homeSessionKey !== null && activeKey === homeSessionKey)
+    );
+  const [homeProposalState, setHomeProposalState] = useState<{
+    sessionKey: string; proposals: WorkProposalPayload[];
+  } | null>(null);
+  const [dismissedHomeProposals, setDismissedHomeProposals] = useState<ReadonlySet<string>>(new Set());
+  const onHomeProposals = useCallback((sessionKey: string, proposals: WorkProposalPayload[]) => {
+    if (sessionKey !== homeSessionKey) return;
+    setHomeProposalState(current => (
+      current?.sessionKey === sessionKey && JSON.stringify(current.proposals) === JSON.stringify(proposals)
+        ? current : { sessionKey, proposals }
+    ));
+  }, [homeSessionKey]);
+  const onDismissProposal = useCallback((proposalId: string) => {
+    setDismissedHomeProposals(current => new Set([...current, `${homeSessionKey}\0${proposalId}`]));
+  }, [homeSessionKey]);
+  const homeProposals = useMemo(() => (
+    homeProposalState?.sessionKey === homeSessionKey
+      ? homeProposalState.proposals.filter(p => !dismissedHomeProposals.has(`${homeSessionKey}\0${p.proposal_id}`))
+      : []
+  ), [dismissedHomeProposals, homeProposalState, homeSessionKey]);
+  const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
+  useEffect(() => {
+    if (!superAgent || view !== "projects" || !homeSessionKey || !projectsOwnerAllowed) return;
+    const controller = new AbortController();
+    let version = 0;
+    const readHome = async () => {
+      const readVersion = ++version;
+      try {
+        const thread = await fetchWebuiThread(getToken(), homeSessionKey, {
+          limit: 40, direction: "latest", signal: controller.signal,
+        });
+        if (controller.signal.aborted || readVersion !== version) return;
+        if (thread?.sessionKey === homeSessionKey && Array.isArray(thread.messages)) {
+          onHomeProposals(homeSessionKey, extractWorkProposals(thread.messages, thread.sessionKey, homeSessionKey));
+        }
+      } catch {
+        // An unavailable Home read cannot create or replay a dispatch intent.
+      }
+    };
+    const onReturn = () => { if (document.visibilityState !== "hidden") void readHome(); };
+    void readHome();
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("nanobot-native-resume", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("nanobot-native-resume", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [getToken, homeSessionKey, onHomeProposals, projectsOwnerAllowed, superAgent, view]);
+  const projectsOverview = useProjectsOverview({
+    expandedIds: view === "projects" ? expandedProjectIds : undefined,
+    enabled: superAgent
+      && (view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive)),
+    polling: (overview) => (
+      view === "projects" || isHome
+      || findLinkedProjectChat(overview?.projects ?? [], activeKey, activeChatId) !== null
+        ? "timed" : "invalidation"
+    ),
+  });
+  const [focusDecisionJump, setFocusDecisionJump] = useState<{
+    projectId: string;
+    decisionEntryId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      view !== "chat"
+      || landingMode !== "home"
+      || activeKey !== null
+      || temporaryChatEnabled
+      || sidebarStateLoading
+      || homeAllocatingRef.current
+      || !homeSessionKey
+    ) return;
+    if (loading || sessions.some((session) => session.key === homeSessionKey)) {
+      navigate({
+        view: "chat",
+        activeKey: homeSessionKey,
+        settingsSection: "overview",
+      }, { replace: true });
+    }
+  }, [
+    activeKey,
+    homeSessionKey,
+    landingMode,
+    loading,
+    navigate,
+    sessions,
+    sidebarStateLoading,
+    temporaryChatEnabled,
+    view,
+  ]);
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
     if (!activeChatId) return;
@@ -1355,6 +1534,20 @@ function Shell({
         ? normalizeWorkspaceScope(scopeWithAccessMode(workspaces.default_scope, "restricted"))
         : null;
     }
+    if (isHome) {
+      if (activeChatId) {
+        const raw = workspaceOverrides[activeChatId]
+          ?? activePaneSession?.workspaceScope
+          ?? workspaces?.default_scope
+          ?? null;
+        return raw ? normalizeWorkspaceScope(scopeWithAccessMode(raw, "restricted")) : null;
+      }
+      const raw = homeDraftWorkspaceScope
+        ?? (workspaces?.default_scope
+          ? scopeWithAccessMode(workspaces.default_scope, "restricted")
+          : null);
+      return raw ? normalizeWorkspaceScope(scopeWithAccessMode(raw, "restricted")) : null;
+    }
     if (activeChatId && workspaceOverrides[activeChatId]) {
       return workspaceOverrides[activeChatId];
     }
@@ -1366,6 +1559,8 @@ function Shell({
     activeChatId,
     activePaneSession?.workspaceScope,
     draftWorkspaceScope,
+    homeDraftWorkspaceScope,
+    isHome,
     temporaryChatRequested,
     workspaceOverrides,
     workspaces?.default_scope,
@@ -1435,6 +1630,9 @@ function Shell({
     if (pendingCreatedKey === activeKey) return;
     // A list request that failed cannot prove that a saved chat was deleted.
     if (sessionsError) return;
+    if (activeKey === homeSessionKey) {
+      setLandingMode("home");
+    }
     navigate(
       currentRoute.view === "chat"
         ? defaultShellRoute()
@@ -1444,7 +1642,7 @@ function Shell({
           },
       { replace: true },
     );
-  }, [activeKey, loading, navigate, sessions, sessionsError, temporarySessions]);
+  }, [activeKey, homeSessionKey, loading, navigate, sessions, sessionsError, temporarySessions]);
 
   useEffect(() => {
     return client.onSessionUpdate((chatId, scope, workspaceScope) => {
@@ -1552,6 +1750,10 @@ function Shell({
       return true;
     }
     if (view !== "chat") {
+      if (view === "projects" && projectsOriginRouteRef.current) {
+        navigate(projectsOriginRouteRef.current, { replace: true });
+        return true;
+      }
       navigate({ view: "chat", activeKey, settingsSection: "overview" }, { replace: true });
       return true;
     }
@@ -1580,16 +1782,25 @@ function Shell({
             };
           });
         } else {
+          const effective = isHome
+            ? normalizeWorkspaceScope(scopeWithAccessMode(next, "restricted"))
+            : next;
           // The server owns the session scope. Reflect the selection and apply
           // it as an explicit control mutation before the next message.
-          setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: next }));
-          client.setWorkspaceScope(activeChatId, next);
+          setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: effective }));
+          client.setWorkspaceScope(activeChatId, effective);
         }
+        return;
+      }
+      if (isHome) {
+        setHomeDraftWorkspaceScope(
+          normalizeWorkspaceScope(scopeWithAccessMode(next, "restricted")),
+        );
         return;
       }
       setDraftWorkspaceScope(next);
     },
-    [activeChatId, activeKey, client, temporaryChatActive],
+    [activeChatId, activeKey, client, isHome, temporaryChatActive],
   );
 
   const acknowledgeWorkspaceScope = useCallback((chatId: string, scope: WorkspaceScopePayload) => {
@@ -1659,6 +1870,7 @@ function Shell({
     } catch (e) {
       console.error("Failed to create chat", e);
       if (e instanceof Error && e.message.startsWith("workspace_scope_rejected:")) {
+        setHomeDraftWorkspaceScope(null);
         setDraftWorkspaceScope(workspaces?.default_scope
           ? normalizeWorkspaceScope(workspaces.default_scope)
           : null);
@@ -1675,6 +1887,39 @@ function Shell({
       return null;
     }
   }, [activeWorkspaceScope, acknowledgeWorkspaceScope, client, createChat, deleteChat, getToken, navigate, t, workspaces?.default_scope]);
+
+  const onCreateHomeChat = useCallback(async (
+    workspaceScope?: WorkspaceScopePayload | null,
+    initialMessage?: string,
+    modelPreset?: string | null,
+    options?: { fullAccess?: boolean; harness?: ChatHarness; reasoningEffort?: string | null },
+  ) => {
+    homeAllocatingRef.current = true;
+    try {
+      const restrictedScope = workspaceScope
+        ? normalizeWorkspaceScope(scopeWithAccessMode(workspaceScope, "restricted"))
+        : workspaces?.default_scope
+          ? normalizeWorkspaceScope(scopeWithAccessMode(workspaces.default_scope, "restricted"))
+          : null;
+      const chatId = await onCreateChat(
+        restrictedScope,
+        initialMessage,
+        modelPreset,
+        options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : undefined,
+      );
+      if (chatId) {
+        const key = `websocket:${chatId}`;
+        setLandingMode("home");
+        setHomeDraftWorkspaceScope(null);
+        void updateSidebarState((current) => (
+          current.home_session_key ? current : { ...current, home_session_key: key }
+        ));
+      }
+      return chatId;
+    } finally {
+      homeAllocatingRef.current = false;
+    }
+  }, [onCreateChat, updateSidebarState, workspaces?.default_scope]);
 
   const onCreateTemporaryChat = useCallback(
     async (
@@ -1744,14 +1989,34 @@ function Shell({
     }
   }, [forkChat, navigate, sessions, sidebarState.title_overrides, t]);
 
-  const onNewChat = useCallback(() => {
-    navigate(defaultShellRoute());
+  const onGoHome = useCallback(() => {
+    setLandingMode("home");
     setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(null);
     setWorkspaceError(null);
     setSessionSearchOpen(false);
     setMobileSidebarOpen(false);
+    const targetHomeKey = homeSessionKey && (loading || sessions.some((s) => s.key === homeSessionKey))
+      ? homeSessionKey
+      : null;
+    navigate({
+      view: "chat",
+      activeKey: targetHomeKey,
+      settingsSection: "overview",
+    });
+  }, [homeSessionKey, loading, navigate, sessions]);
+
+  const onNewManualChat = useCallback(() => {
+    setLandingMode("manual");
+    setTemporaryChatEnabled(false);
+    setDraftWorkspaceScope(null);
+    setWorkspaceError(null);
+    setSessionSearchOpen(false);
+    setMobileSidebarOpen(false);
+    navigate(defaultShellRoute());
   }, [navigate]);
+
+  const onNewChat = onNewManualChat;
 
   const onTemporaryChatEnabledChange = useCallback((enabled: boolean) => {
     if (view !== "chat" || activeKey) return;
@@ -1765,9 +2030,10 @@ function Shell({
       const base = workspaces?.default_scope ?? activeWorkspaceScope;
       const trimmed = projectPath.trim();
       if (!base || !trimmed) {
-        onNewChat();
+        onNewManualChat();
         return;
       }
+      setLandingMode("manual");
       setTemporaryChatEnabled(false);
       navigate(defaultShellRoute());
       setDraftWorkspaceScope(normalizeWorkspaceScope({
@@ -1779,7 +2045,7 @@ function Shell({
       setWorkspaceError(null);
       setMobileSidebarOpen(false);
     },
-    [activeWorkspaceScope, navigate, onNewChat, workspaces?.default_scope],
+    [activeWorkspaceScope, navigate, onNewManualChat, workspaces?.default_scope],
   );
 
   const onSelectChat = useCallback(
@@ -1796,6 +2062,11 @@ function Shell({
           return next;
         });
       }
+      if (key === homeSessionKey) {
+        setLandingMode("home");
+      } else {
+        setLandingMode("manual");
+      }
       if (selected?.workspaceScope) {
         setDraftWorkspaceScope(normalizeWorkspaceScope(selected.workspaceScope));
       } else {
@@ -1810,7 +2081,7 @@ function Shell({
       });
       setMobileSidebarOpen(false);
     },
-    [navigate, sessions],
+    [homeSessionKey, navigate, sessions],
   );
 
 
@@ -1985,6 +2256,9 @@ function Shell({
       if (activeKey === key && !sidebarState.archived_keys.includes(key)) {
         const archived = new Set([...sidebarState.archived_keys, key]);
         const next = topicSessions.find((session) => !archived.has(session.key));
+        if (next?.key !== homeSessionKey) {
+          setLandingMode("manual");
+        }
         navigate({
           view: "chat",
           activeKey: next?.key ?? null,
@@ -1992,7 +2266,7 @@ function Shell({
         });
       }
     },
-    [activeKey, navigate, sidebarState.archived_keys, topicSessions, updateSidebarState],
+    [activeKey, homeSessionKey, navigate, sidebarState.archived_keys, topicSessions, updateSidebarState],
   );
 
   const onToggleArchived = useCallback(() => {
@@ -2071,6 +2345,142 @@ function Shell({
     navigate({ view: "skills", activeKey, settingsSection: "skills" });
     setMobileSidebarOpen(false);
   }, [activeKey, navigate]);
+
+  const onOpenProjects = useCallback(() => {
+    if (view !== "projects") {
+      projectsOriginRouteRef.current = {
+        view,
+        activeKey,
+        settingsSection: settingsInitialSection,
+      };
+    }
+    setSessionSearchOpen(false);
+    setMobileSidebarOpen(false);
+    navigate({ view: "projects", activeKey, settingsSection: "overview" });
+  }, [activeKey, navigate, settingsInitialSection, view]);
+
+  const onBackFromProjects = useCallback(() => {
+    setMobileSidebarOpen(false);
+    const origin = projectsOriginRouteRef.current;
+    if (origin && origin.view !== "projects") {
+      navigate(origin);
+      return;
+    }
+    onGoHome();
+  }, [navigate, onGoHome]);
+
+  const onOpenChatFromProjects = useCallback((sessionKey: string, focusId?: string) => {
+    if (focusId) {
+      projectsRestoreFocusIdRef.current = focusId;
+    }
+    onSelectChat(sessionKey);
+  }, [onSelectChat]);
+
+  const onToggleProjectExpanded = useCallback((projectId: string) => {
+    setExpandedProjectIds((current) => {
+      const next = new Set(current);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  }, []);
+
+  const onExpandProject = useCallback((projectId: string) => {
+    void projectsOverview.loadProjectDetail(projectId);
+  }, [projectsOverview]);
+
+  const onProjectsMutated = useCallback((projectId?: string) => {
+    void projectsOverview.refresh({ force: true });
+    if (projectId && (expandedProjectIds.has(projectId) || projectsOverview.detailsByProjectId[projectId])) {
+      void projectsOverview.loadProjectDetail(projectId, { force: true });
+    }
+  }, [expandedProjectIds, projectsOverview]);
+
+  const onJumpToProjectDecision = useCallback((decisionEntryId: string, projectId: string) => {
+    setFocusDecisionJump({ projectId, decisionEntryId });
+    setExpandedProjectIds((current) => {
+      if (current.has(projectId)) return current;
+      const next = new Set(current);
+      next.add(projectId);
+      return next;
+    });
+    void projectsOverview.loadProjectDetail(projectId, { force: true });
+    onOpenProjects();
+  }, [onOpenProjects, projectsOverview]);
+
+  const onStartNewChatFromProject = useCallback((project: ProjectOverviewPayload) => {
+    const firstRef = project.workspace_refs[0]?.trim() ?? "";
+    if (firstRef) {
+      onNewChatInProject(firstRef, project.name);
+      return;
+    }
+    onNewManualChat();
+  }, [onNewChatInProject, onNewManualChat]);
+
+  const onApproveRuntimeApprovalFromProjects = useCallback(async (
+    target: ApprovalTargetPayload,
+    decision: ApprovalDecisionPayload["decision"],
+  ) => {
+    const controlChatId = target.control_session_key.startsWith("websocket:")
+      ? target.control_session_key.slice("websocket:".length)
+      : target.control_session_key;
+    try {
+      if (!controlChatId) throw new Error("Approval has no control chat");
+      await client.sendLiveApprovalDecision(controlChatId, {
+        approval_id: target.approval_id,
+        decision,
+        session_key: target.session_key,
+        ...(target.session_incarnation ? { session_incarnation: target.session_incarnation } : {}),
+        ...(target.run_id ? { run_id: target.run_id } : {}),
+        ...(target.turn_id ? { turn_id: target.turn_id } : {}),
+        ...(target.effect_id ? { effect_id: target.effect_id } : {}),
+        ...(target.generation != null ? { generation: target.generation } : {}),
+      });
+    } finally {
+      void projectsOverview.refresh({ force: true });
+    }
+  }, [client, projectsOverview]);
+
+  const linkedChatContext = useMemo<{
+    workQuestion: AttentionItemPayload | null;
+    reconnect: {
+      projectId: string;
+      projectName: string;
+      assignmentId: string;
+      assignmentRevision: number;
+      role: string;
+      newOrigin: SourceOriginPayload;
+    } | null;
+  }>(() => {
+    if (!superAgent || isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
+      return { workQuestion: null, reconnect: null };
+    }
+    const linked = findLinkedProjectChat(projectsOverview.overview.projects, activeKey, activeChatId);
+    if (!linked) return { workQuestion: null, reconnect: null };
+    const { project, row } = linked;
+    const openQuestion = row.open_question
+      ?? row.attention.open_questions.find(
+        (q) => Boolean(q.question_entry_id && typeof q.question_revision === "number"),
+      )
+      ?? project.attention_items.find(
+        (item) =>
+          item.kind === "question"
+          && item.assignment_id === row.assignment_id
+          && Boolean(item.question_entry_id && typeof item.question_revision === "number"),
+      )
+      ?? null;
+    const reconnect = row.can_reconnect === true && row.current_live_origin
+      ? {
+          projectId: project.id,
+          projectName: project.name,
+          assignmentId: row.assignment_id,
+          assignmentRevision: row.assignment_revision ?? 1,
+          role: row.role,
+          newOrigin: row.current_live_origin,
+        }
+      : null;
+    return { workQuestion: openQuestion, reconnect };
+  }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent, temporaryChatActive]);
 
   const onSettingsSectionChange = useCallback(
     (section: SettingsSectionKey) => {
@@ -2275,18 +2685,38 @@ function Shell({
       for (const item of items) {
         clearComposerDraftsForSession(null, item.key, { deleted: true });
       }
+      const deletedHome = Boolean(homeSessionKey && deletingKeys.has(homeSessionKey));
+      if (deletedHome) {
+        void updateSidebarState((current) => (
+          current.home_session_key === homeSessionKey
+            ? { ...current, home_session_key: null }
+            : current
+        ));
+      }
       setPendingDelete(null);
       if (deletingActive) {
-        navigate({
-          view: "chat",
-          activeKey: fallbackKey,
-          settingsSection: "overview",
-        }, { replace: true });
+        if (deletedHome) {
+          setLandingMode("home");
+          navigate({
+            view: "chat",
+            activeKey: null,
+            settingsSection: "overview",
+          }, { replace: true });
+        } else {
+          if (fallbackKey !== homeSessionKey) {
+            setLandingMode("manual");
+          }
+          navigate({
+            view: "chat",
+            activeKey: fallbackKey,
+            settingsSection: "overview",
+          }, { replace: true });
+        }
       }
     } catch (e) {
       console.error("Failed to delete session", e);
     }
-  }, [pendingDelete, deleteChat, activeKey, navigate, topicSessions]);
+  }, [pendingDelete, deleteChat, activeKey, homeSessionKey, navigate, topicSessions, updateSidebarState]);
 
   const onRequestDeleteMany = useCallback(async (items: SidebarDeleteItem[]) => {
     const uniqueItems = Array.from(new Map(items.map((item) => [item.key, item])).values());
@@ -2405,10 +2835,16 @@ function Shell({
       });
       return;
     }
-    document.title = activeSession
+    if (view === "projects") {
+      document.title = t("app.documentTitle.chat", {
+        title: t("sidebar.projects", { defaultValue: "Projects" }),
+      });
+      return;
+    }
+    document.title = activeSession && !isHome
       ? t("app.documentTitle.chat", { title: headerTitle })
       : t("app.documentTitle.base");
-  }, [activeSession, headerTitle, i18n.resolvedLanguage, t, view]);
+  }, [activeSession, headerTitle, i18n.resolvedLanguage, isHome, t, view]);
 
   const sidebarPinnedKeys = sidebarState.pinned_keys.filter(
     (key) => temporarySessions[key] === undefined,
@@ -2421,8 +2857,18 @@ function Shell({
     temporarySessions: temporarySessionList,
     activeKey: view === "chat" ? activeKey : null,
     loading,
-    newChatActive: view === "chat" && activeKey === null,
+    newChatActive: view === "chat" && activeKey === null && !isHome,
     onNewChat,
+    ...(superAgent
+      ? {
+          homeActive: isHome,
+          projectsActive: view === "projects",
+          projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
+          onGoHome,
+          onNewManualChat,
+          onOpenProjects,
+        }
+      : {}),
     onSelect: onSelectSidebarItem,
     onCloseTemporaryChat,
     onRequestDelete,
@@ -2648,8 +3094,39 @@ function Shell({
                 onToggleSidebar={toggleSidebar}
                 onNewChat={onNewChat}
                 onCreateChat={
-                  temporaryChatEnabled ? onCreateTemporaryChat : onCreateChat
+                  temporaryChatEnabled
+                    ? onCreateTemporaryChat
+                    : isHome
+                      ? onCreateHomeChat
+                      : onCreateChat
                 }
+                homeMode={isHome}
+                onHomeProposals={superAgent ? onHomeProposals : undefined}
+                emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
+                liveWorkStrip={isHome ? (
+                  <HomeView
+                    proposals={homeProposals}
+                    onDismissProposal={onDismissProposal}
+                    overview={projectsOverview.overview}
+                    isStale={projectsOverview.isStale}
+                    staleReason={projectsOverview.staleReason}
+                    unavailable={projectsOverview.unavailable}
+                    accessRevoked={projectsOverview.accessRevoked}
+                    transport={projectsOwnerAllowed ? client : null}
+                    mutationsEnabled={projectsOwnerAllowed}
+                    onOpenProjects={onOpenProjects}
+                    onOpenChat={onSelectChat}
+                    onRefresh={() => void projectsOverview.refresh({ force: true })}
+                    onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
+                    onJumpToDecision={onJumpToProjectDecision}
+                  />
+                ) : null}
+                linkedWorkQuestion={linkedChatContext.workQuestion}
+                linkedAssignmentReconnect={linkedChatContext.reconnect}
+                onProjectsMutated={() => onProjectsMutated()}
+                onJumpToProjectDecision={onJumpToProjectDecision}
+                projectsStale={projectsOverview.isStale}
+                projectsMutationsEnabled={projectsOwnerAllowed}
                 onForkChat={temporaryChatActive ? undefined : onForkChat}
                 onTurnEnd={onTurnEnd}
                 theme={theme}
@@ -2677,7 +3154,65 @@ function Shell({
                 skills={skills}
               />
             </div>
-            {view !== "chat" && (
+            {superAgent && hasVisitedProjects ? (
+              <div
+                className={cn(
+                  "absolute inset-0 flex flex-col",
+                  view !== "projects" && "hidden",
+                )}
+              >
+                <ProjectsView
+                  proposals={homeProposals}
+                  onDismissProposal={onDismissProposal}
+                  overview={projectsOverview.overview}
+                  loading={projectsOverview.loading}
+                  refreshing={projectsOverview.refreshing}
+                  isStale={projectsOverview.isStale}
+                  staleReason={projectsOverview.staleReason}
+                  unavailable={projectsOverview.unavailable}
+                  accessRevoked={projectsOverview.accessRevoked}
+                  error={projectsOverview.error}
+                  lastUpdatedAt={projectsOverview.lastUpdatedAt}
+                  detailsByProjectId={projectsOverview.detailsByProjectId}
+                  detailFetchedAtByProjectId={projectsOverview.detailFetchedAtByProjectId}
+                  detailLoadingByProjectId={projectsOverview.detailLoadingByProjectId}
+                  detailLoadingId={projectsOverview.detailLoadingId}
+                  detailErrorsByProjectId={projectsOverview.detailErrorsByProjectId}
+                  expandedProjectIds={expandedProjectIds}
+                  onToggleProject={onToggleProjectExpanded}
+                  onExpandProject={onExpandProject}
+                  onRefreshProjectDetail={(projectId) => void projectsOverview.loadProjectDetail(projectId, { force: true })}
+                  onRefresh={() => void projectsOverview.refresh({ force: true })}
+                  onOpenChat={onOpenChatFromProjects}
+                  onBack={onBackFromProjects}
+                  onToggleSidebar={toggleSidebar}
+                  hideSidebarToggleForHostChrome
+                  hideSidebarToggle={Boolean(desktopTitleBar)}
+                  hostChromeInset={showHostChrome}
+                  initialScrollTop={projectsScrollTopRef.current}
+                  onScrollPositionChange={(scrollTop) => {
+                    projectsScrollTopRef.current = scrollTop;
+                  }}
+                  restoreFocusId={projectsRestoreFocusId}
+                  onFocusRestored={() => {
+                    projectsRestoreFocusIdRef.current = null;
+                    setProjectsRestoreFocusId(null);
+                  }}
+                  active={view === "projects"}
+                  transport={projectsOwnerAllowed ? client : null}
+                  mutationsEnabled={projectsOwnerAllowed}
+                  availableSessions={sessions}
+                  onMutated={onProjectsMutated}
+                  onStartNewChat={onStartNewChatFromProject}
+                  onApproveRuntimeApproval={
+                    projectsOwnerAllowed ? onApproveRuntimeApprovalFromProjects : undefined
+                  }
+                  focusDecisionJump={focusDecisionJump}
+                  onClearFocusDecisionJump={() => setFocusDecisionJump(null)}
+                />
+              </div>
+            ) : null}
+            {view !== "chat" && view !== "projects" && (
               <div className="absolute inset-0 flex flex-col animate-in fade-in-0 duration-200 ease-out motion-reduce:animate-none">
                 <ErrorBoundary
                   resetKeys={[view, settingsInitialSection]}

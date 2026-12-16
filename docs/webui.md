@@ -333,9 +333,10 @@ MCP presets, or persisted topics. Topics have short, pronounceable handles such 
 from the menu, or drag it from the sidebar, to attach its structured reference.
 Typing the same text without selecting it remains plain text.
 
-The agent can inspect an attached topic with `read_session`. It can discover other
-persisted topics with `list_sessions` and send asynchronous messages with
-`send_session_message`; topic messaging is not limited by workspace scope.
+The agent can inspect an attached topic with `read_session` and discover other
+persisted topics with `list_sessions`. Attaching a topic gives the agent a
+reference to read. It does not forward your message. The default foreground
+tool set excludes `send_session_message`.
 The model badge shows the current model or preset and links to model settings when
 setup is incomplete.
 

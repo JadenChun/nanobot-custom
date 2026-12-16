@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 
 from kohaku.agent.tools.base import Tool, ToolExposure, ToolResult
 from kohaku.context.budget import TokenMeter
@@ -40,6 +40,43 @@ _ASSIGNED_SECRET = re.compile(
 )
 _KEY_BLOCK = re.compile(r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----", re.S)
 _SCOPE = Literal["all", "memory", "rollouts", "sessions", "knowledge"]
+
+
+@runtime_checkable
+class MemoryEligibilityChecker(Protocol):
+    """Structural policy hook deciding whether a session may enter global memory or search."""
+
+    def is_session_memory_eligible(
+        self,
+        session_key: str,
+        *,
+        incarnation: str | None = None,
+        generation: int | None = None,
+    ) -> bool: ...
+
+
+def _check_session_eligibility(
+    checker: MemoryEligibilityChecker | None,
+    session_key: str | None,
+    *,
+    incarnation: str | None = None,
+    generation: int | None = None,
+) -> bool:
+    """Return True only when no checker is installed or the checker permits the session."""
+    if checker is None:
+        return True
+    if not isinstance(session_key, str) or not session_key.strip():
+        return False
+    try:
+        return bool(
+            checker.is_session_memory_eligible(
+                session_key,
+                incarnation=incarnation,
+                generation=generation,
+            )
+        )
+    except Exception:
+        return False
 
 
 def redact_memory_text(text: str) -> str:
@@ -110,6 +147,9 @@ class MemoryState:
     processed_digests: dict[str, str] = field(default_factory=dict)
     pending_rollouts: dict[str, str] = field(default_factory=dict)
     last_phase2_at: str | None = None
+    pending_provenance: dict[str, dict[str, object]] = field(default_factory=dict)
+    rollout_provenance: dict[str, dict[str, object]] = field(default_factory=dict)
+    quarantined_rollouts: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -119,16 +159,47 @@ class Rollout:
     revision: int
     path: str
     evidence: str
+    session_key: str | None = None
+    incarnation: str | None = None
+    generation: int | None = None
 
     @property
     def digest(self) -> str:
         return sha256(self.evidence.encode()).hexdigest()
 
 
+def _parse_provenance_map(raw: object) -> dict[str, dict[str, object]]:
+    parsed: dict[str, dict[str, object]] = {}
+    if not isinstance(raw, dict):
+        return parsed
+    for key, value in cast(dict[object, object], raw).items():
+        if not isinstance(key, str) or not isinstance(value, dict):
+            continue
+        entry = cast(dict[object, object], value)
+        session_key = entry.get("session_key")
+        if not isinstance(session_key, str) or not session_key.strip():
+            continue
+        incarnation = entry.get("incarnation")
+        generation = entry.get("generation")
+        parsed[key] = {
+            "session_key": session_key,
+            "incarnation": incarnation if isinstance(incarnation, str) else None,
+            "generation": generation if type(generation) is int and generation >= 0 else None,
+        }
+    return parsed
+
+
 class MemoryPipeline:
     """Own rollout watermarks and the handoff to the fenced Dream operation."""
 
-    def __init__(self, store: MemoryStore, *, threshold: int = 5, max_rollouts: int = 200) -> None:
+    def __init__(
+        self,
+        store: MemoryStore,
+        *,
+        threshold: int = 5,
+        max_rollouts: int = 200,
+        eligibility_checker: MemoryEligibilityChecker | None = None,
+    ) -> None:
         self.store = store
         self.workspace = store.workspace
         self.root = store.memory_dir
@@ -137,8 +208,21 @@ class MemoryPipeline:
         self.rollout_path = self.root / "rollout_summaries"
         self.threshold = threshold
         self.max_rollouts = max_rollouts
+        self.eligibility_checker = eligibility_checker
         self._extract = asyncio.Lock()
         self._consolidate = asyncio.Lock()
+
+    def set_eligibility_checker(self, checker: MemoryEligibilityChecker | None) -> None:
+        """Install or replace the session memory eligibility checker."""
+        self.eligibility_checker = checker
+
+    def _is_rollout_eligible(self, rollout: Rollout) -> bool:
+        return _check_session_eligibility(
+            self.eligibility_checker,
+            rollout.session_key,
+            incarnation=rollout.incarnation,
+            generation=rollout.generation,
+        )
 
     def _validate_storage(self) -> None:
         if (
@@ -162,13 +246,17 @@ class MemoryPipeline:
             for key, value in cast(dict[object, object], raw_revisions).items():
                 if isinstance(key, str) and type(value) is int and value >= 0:
                     revisions[key] = value
-        raw_pending = row.get("pending_rollouts")
-        if isinstance(raw_pending, dict):
-            for key, value in cast(dict[object, object], raw_pending).items():
-                if isinstance(key, str) and isinstance(value, str) and re.fullmatch(
-                    r"[0-9]{8}-[a-z0-9-]+\.md", value
-                ):
-                    pending[key] = value
+        quarantined: dict[str, str] = {}
+        for field_name, queue in (
+            ("pending_rollouts", pending), ("quarantined_rollouts", quarantined),
+        ):
+            raw_queue = row.get(field_name)
+            if isinstance(raw_queue, dict):
+                for key, value in cast(dict[object, object], raw_queue).items():
+                    if isinstance(key, str) and isinstance(value, str) and re.fullmatch(
+                        r"[0-9]{8}-[a-z0-9-]+\.md", value
+                    ):
+                        queue[key] = value
         digests: dict[str, str] = {}
         raw_digests = row.get("processed_digests")
         if isinstance(raw_digests, dict):
@@ -176,14 +264,63 @@ class MemoryPipeline:
                 if isinstance(key, str) and isinstance(value, str):
                     digests[key] = value
         at = row.get("last_phase2_at")
-        return MemoryState(revisions, digests, pending, at if isinstance(at, str) else None)
+        pending_prov = _parse_provenance_map(row.get("pending_provenance"))
+        rollout_prov = _parse_provenance_map(row.get("rollout_provenance"))
+        return MemoryState(
+            revisions,
+            digests,
+            pending,
+            at if isinstance(at, str) else None,
+            pending_prov,
+            rollout_prov,
+            quarantined,
+        )
 
     def _save(self, state: MemoryState) -> None:
         atomic_memory_text(self.state_path, json.dumps(asdict(state), ensure_ascii=False, sort_keys=True))
 
-    @staticmethod
-    def capture_rollout(session: Session) -> Rollout | None:
+    def _reconcile_queue(self, state: MemoryState) -> bool:
+        """Move rollouts as eligibility changes; the caller holds the workspace memory lock."""
+        if self.eligibility_checker is None:
+            return False
+
+        def eligible(key: str, filename: str) -> bool:
+            prov = state.pending_provenance.get(key) or state.rollout_provenance.get(filename)
+            if prov is None:
+                return False
+            session_key = prov.get("session_key")
+            incarnation = prov.get("incarnation")
+            generation = prov.get("generation")
+            return _check_session_eligibility(
+                self.eligibility_checker,
+                session_key if isinstance(session_key, str) else None,
+                incarnation=incarnation if isinstance(incarnation, str) else None,
+                generation=generation if type(generation) is int else None,
+            )
+
+        changed = False
+        quarantined = dict(state.quarantined_rollouts)
+        for key, filename in list(state.pending_rollouts.items()):
+            if not eligible(key, filename):
+                state.quarantined_rollouts[key] = state.pending_rollouts.pop(key)
+                changed = True
+        for key, filename in quarantined.items():
+            if eligible(key, filename):
+                state.quarantined_rollouts.pop(key)
+                if (self.rollout_path / filename).is_file():
+                    state.pending_rollouts[key] = filename
+                changed = True
+        return changed
+
+    def capture_rollout(self, session: Session) -> Rollout | None:
         if not session.policy.persist or session.key.startswith(_PRIVATE_PREFIXES):
+            return None
+        if not _check_session_eligibility(
+            self.eligibility_checker,
+            session.key,
+            incarnation=session.incarnation,
+            generation=session.generation,
+        ):
             return None
         evidence = _visible_text(session)
         if not evidence or not any(row.startswith("user:") for row in evidence):
@@ -192,9 +329,20 @@ class MemoryPipeline:
         slug = re.sub(r"[^a-z0-9]+", "-", session.key.lower()).strip("-")[:48] or "session"
         key = sha256(f"{stamp}/{session.revision}".encode()).hexdigest()[:24]
         path = f"{session.updated_at:%Y%m%d}-{slug}-{key[:10]}.md"
-        return Rollout(key, stamp, session.revision, path, "\n\n".join(evidence)[-56_000:])
+        return Rollout(
+            key,
+            stamp,
+            session.revision,
+            path,
+            "\n\n".join(evidence)[-56_000:],
+            session_key=session.key,
+            incarnation=session.incarnation,
+            generation=session.generation,
+        )
 
     def _eligible(self, rollout: Rollout) -> bool:
+        if not self._is_rollout_eligible(rollout):
+            return False
         with open_workspace_memory_lock(self.workspace):
             state = self._state()
             # Same evidence at a later revision (e.g. after /compact) is not new evidence.
@@ -228,8 +376,13 @@ class MemoryPipeline:
 
     def _record(self, rollout: Rollout, summary: str) -> int:
         with open_workspace_memory_lock(self.workspace):
+            if not self._is_rollout_eligible(rollout):
+                return 0
             state = self._state()
+            reconciled = self._reconcile_queue(state)
             if state.processed_revisions.get(rollout.stamp, -1) >= rollout.revision:
+                if reconciled:
+                    self._save(state)
                 return len(state.pending_rollouts)
             state.processed_revisions[rollout.stamp] = rollout.revision
             state.processed_digests[rollout.stamp] = rollout.digest
@@ -245,15 +398,32 @@ class MemoryPipeline:
                 bullets = "\n".join(f"- {line.lstrip('- ').strip()}" for line in lines[:30])
                 atomic_memory_text(self.raw_path, f"{prior.rstrip()}\n\n{marker}\n{bullets}\n".lstrip())
             state.pending_rollouts[rollout.key] = rollout.path
+            if rollout.session_key is not None:
+                prov: dict[str, object] = {
+                    "session_key": rollout.session_key,
+                    "incarnation": rollout.incarnation,
+                    "generation": rollout.generation,
+                }
+                state.pending_provenance[rollout.key] = prov
+                state.rollout_provenance[rollout.path] = prov
             self._save(state)
             return len(state.pending_rollouts)
 
     def _prepare(self) -> tuple[dict[str, str], str, str] | None:
         with open_workspace_memory_lock(self.workspace):
-            pending = self._state().pending_rollouts
-            if not pending:
+            state = self._state()
+            if self._reconcile_queue(state):
+                self._save(state)
+            if not state.pending_rollouts:
                 return None
+            pending = dict(state.pending_rollouts)
             raw = _read_text(self.raw_path) if self.raw_path.is_file() else ""
+            markers = list(_ROLLOUT_MARKER.finditer(raw))
+            raw = "".join(
+                raw[marker.start():markers[index + 1].start() if index + 1 < len(markers) else len(raw)]
+                for index, marker in enumerate(markers)
+                if marker[1] in pending
+            )
         files = "\n".join(f"- memory/rollout_summaries/{name}" for name in pending.values())
         prompt = (
             self.store.default_dream_prompt()
@@ -301,6 +471,8 @@ class MemoryPipeline:
             # blocks, but it cannot lose unprocessed rollouts.
             for key in processed:
                 state.pending_rollouts.pop(key, None)
+                if key not in state.quarantined_rollouts:
+                    state.pending_provenance.pop(key, None)
             state.last_phase2_at = datetime.now(timezone.utc).isoformat()
             self._save(state)
             raw = self.raw_path.read_text(encoding="utf-8") if self.raw_path.is_file() else ""
@@ -308,13 +480,16 @@ class MemoryPipeline:
             remaining = [
                 raw[marker.start():markers[index + 1].start() if index + 1 < len(markers) else len(raw)]
                 for index, marker in enumerate(markers)
-                if marker[1] in state.pending_rollouts
+                if marker[1] in state.pending_rollouts or marker[1] in state.quarantined_rollouts
             ]
             atomic_memory_text(self.raw_path, "".join(remaining))
             retained = sorted(self.rollout_path.glob("*.md"), reverse=True)
+            protected_files = set(state.pending_rollouts.values()) | set(state.quarantined_rollouts.values())
             for path in retained[self.max_rollouts:]:
-                if path.name not in state.pending_rollouts.values():
+                if path.name not in protected_files:
+                    state.rollout_provenance.pop(path.name, None)
                     path.unlink()
+            self._save(state)
 
 
 @dataclass(frozen=True)
@@ -330,11 +505,54 @@ class MemorySearchTool(Tool):
 
     exposure = ToolExposure.DIRECT
 
-    def __init__(self, workspace: Path, sessions: SessionManager, policy: ResourceAccessPolicy):
+    def __init__(
+        self,
+        workspace: Path,
+        sessions: SessionManager,
+        policy: ResourceAccessPolicy,
+        *,
+        eligibility_checker: MemoryEligibilityChecker | None = None,
+    ):
         self.workspace = workspace.resolve()
         self.sessions = sessions
         self.policy = policy
+        self.eligibility_checker = eligibility_checker
         self.catalog = RepositoryCatalog.for_workspace(workspace, sessions_root=sessions.sessions_dir)
+
+    def set_eligibility_checker(self, checker: MemoryEligibilityChecker | None) -> None:
+        """Install or replace the session memory eligibility checker."""
+        self.eligibility_checker = checker
+
+    def _session_eligible(self, key: str) -> bool:
+        if self.eligibility_checker is None:
+            return True
+        incarnation: str | None = None
+        generation: int | None = None
+        try:
+            saved_meta = self.sessions.read_saved_source_metadata(key)
+        except Exception:
+            return False
+        if saved_meta is not None:
+            incarnation = saved_meta.state.incarnation
+            generation = saved_meta.state.generation
+        return _check_session_eligibility(
+            self.eligibility_checker,
+            key,
+            incarnation=incarnation,
+            generation=generation,
+        )
+
+    def _rollout_provenance_map(self) -> dict[str, dict[str, object]]:
+        state_path = self.workspace / "memory" / "state.json"
+        if self.eligibility_checker is None or not state_path.is_file() or state_path.is_symlink():
+            return {}
+        try:
+            data: object = json.loads(_read_text(state_path, 2_000_000))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return _parse_provenance_map(cast(dict[object, object], data).get("rollout_provenance"))
 
     @property
     def name(self) -> str:
@@ -392,8 +610,17 @@ class MemorySearchTool(Tool):
                              lambda: _read_text(resolved) if self._allowed(resolved) else "")
 
     def _session_text(self, key: str) -> str:
+        if not self._session_eligible(key):
+            return ""
         session = self.sessions.read_session_snapshot(key)
         if session is None:
+            return ""
+        if not _check_session_eligibility(
+            self.eligibility_checker,
+            session.key,
+            incarnation=session.incarnation,
+            generation=session.generation,
+        ):
             return ""
         rows = _visible_text(session)
         backend = self.sessions.source_backend(key)
@@ -410,7 +637,20 @@ class MemorySearchTool(Tool):
         )):
             yield source
         if scope in ("all", "rollouts"):
+            rollout_prov = self._rollout_provenance_map()
             for path in (memory / "rollout_summaries").glob("*.md"):
+                prov = rollout_prov.get(path.name)
+                if prov is not None:
+                    session_key = prov.get("session_key")
+                    incarnation = prov.get("incarnation")
+                    generation = prov.get("generation")
+                    if not _check_session_eligibility(
+                        self.eligibility_checker,
+                        session_key if isinstance(session_key, str) else None,
+                        incarnation=incarnation if isinstance(incarnation, str) else None,
+                        generation=generation if type(generation) is int else None,
+                    ):
+                        continue
                 if source := self._file("rollouts", path, self.workspace):
                     yield source
         if scope in ("all", "knowledge"):
@@ -427,6 +667,8 @@ class MemorySearchTool(Tool):
             for row in self.sessions.list_sessions():
                 key: object = row.get("key")
                 if not isinstance(key, str) or key.startswith(_PRIVATE_PREFIXES):
+                    continue
+                if not self._session_eligible(key):
                     continue
                 meta = self.sessions.read_session_metadata(key)
                 if meta is None:
@@ -463,6 +705,26 @@ class MemorySearchTool(Tool):
                 if scope in ("all", kind):
                     db.execute("DELETE FROM content WHERE scope=? AND source=?", (kind, key))
                     db.execute("DELETE FROM signatures WHERE scope=? AND source=?", (kind, key))
+            if self.eligibility_checker is not None:
+                rollout_prov = self._rollout_provenance_map()
+                for kind, key in list(indexed):
+                    if kind == "sessions" and not self._session_eligible(key):
+                        db.execute("DELETE FROM content WHERE scope=? AND source=?", (kind, key))
+                        db.execute("DELETE FROM signatures WHERE scope=? AND source=?", (kind, key))
+                    elif kind == "rollouts":
+                        prov = rollout_prov.get(Path(key).name)
+                        if prov is not None:
+                            s_key = prov.get("session_key")
+                            inc = prov.get("incarnation")
+                            gen = prov.get("generation")
+                            if not _check_session_eligibility(
+                                self.eligibility_checker,
+                                s_key if isinstance(s_key, str) else None,
+                                incarnation=inc if isinstance(inc, str) else None,
+                                generation=gen if type(gen) is int else None,
+                            ):
+                                db.execute("DELETE FROM content WHERE scope=? AND source=?", (kind, key))
+                                db.execute("DELETE FROM signatures WHERE scope=? AND source=?", (kind, key))
             for (kind, key), source in sources.items():
                 if indexed.get((kind, key)) == source.signature:
                     continue

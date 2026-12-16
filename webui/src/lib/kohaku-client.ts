@@ -27,8 +27,27 @@ import type {
   NextTurnSettingsAcknowledgement,
   DelegatedChildStreamFrame,
 } from "./types";
+import type {
+  ProjectDetailResponse,
+  ProjectsInvalidatedEvent,
+  ProjectsInvalidationReason,
+  ProjectsOverviewResponse,
+} from "./projects-types";
+import {
+  fetchProjectDetail as apiFetchProjectDetail,
+  fetchProjectsOverview as apiFetchProjectsOverview,
+  type FetchProjectDetailOptions,
+  type FetchProjectsOverviewOptions,
+} from "./api";
+export {
+  fetchProjectDetail,
+  fetchProjectsOverview,
+  type FetchProjectDetailOptions,
+  type FetchProjectsOverviewOptions,
+} from "./api";
 import { createHostWebSocket } from "./runtime";
 import { normalizeGoalState } from "./goal-plan";
+import { mergeRunStateSnapshot, parseRunState } from "./run-state";
 import {
   inputAttemptFingerprint,
   matchingAttemptProof,
@@ -119,6 +138,7 @@ type SessionUpdateHandler = (
   nextTurn?: NextTurnSessionUpdate,
 ) => void;
 type SidebarStateUpdateHandler = (state: SidebarStatePayload) => void;
+type ProjectsInvalidatedHandler = (event: ProjectsInvalidatedEvent) => void;
 /** `null` means the socket reopened: drop tiles, a fresh snapshot follows. */
 type ComputerUseHandler = (event: ComputerUseStateEvent | ComputerUseFrameEvent | null) => void;
 type SettingsUpdatedHandler = () => void;
@@ -282,6 +302,35 @@ interface PendingChatRequest extends PendingRequest<string> {
 }
 
 const SYSTEM_COMMAND_TURN_PREFIX = "webui-system:";
+const PROJECTS_INVALIDATION_REASONS = new Set<ProjectsInvalidationReason>([
+  "run_state",
+  "direction",
+  "plan",
+  "approval",
+  "settlement",
+  "work",
+  "access",
+]);
+
+function normalizeProjectsInvalidatedEvent(raw: unknown): ProjectsInvalidatedEvent | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const candidate = raw as { event?: unknown; reason?: unknown; project_ids?: unknown };
+  if (candidate.event !== "projects_invalidated") return null;
+  if (typeof candidate.reason !== "string" || !PROJECTS_INVALIDATION_REASONS.has(candidate.reason as ProjectsInvalidationReason)) {
+    return null;
+  }
+  let projectIds: string[] | null = null;
+  if (Array.isArray(candidate.project_ids)) {
+    projectIds = candidate.project_ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+  } else if (candidate.project_ids !== null && candidate.project_ids !== undefined) {
+    return null;
+  }
+  return {
+    event: "projects_invalidated",
+    reason: candidate.reason as ProjectsInvalidationReason,
+    project_ids: projectIds,
+  };
+}
 const TURN_REJECTION_DETAILS = new Set([
   "access_denied",
   "attachment_rejected",
@@ -376,6 +425,7 @@ export class KohakuClient {
   private runtimeModelHandlers = new Set<RuntimeModelHandler>();
   private sessionUpdateHandlers = new Set<SessionUpdateHandler>();
   private sidebarStateUpdateHandlers = new Set<SidebarStateUpdateHandler>();
+  private projectsInvalidatedHandlers = new Set<ProjectsInvalidatedHandler>();
   private computerUseHandlers = new Set<ComputerUseHandler>();
   /** Live View subscriptions held by this client; re-sent after every reconnect. */
   private computerUseSubs = { watch: 0, view: 0 };
@@ -539,6 +589,13 @@ export class KohakuClient {
     };
   }
 
+  onProjectsInvalidated(handler: ProjectsInvalidatedHandler): Unsubscribe {
+    this.projectsInvalidatedHandlers.add(handler);
+    return () => {
+      this.projectsInvalidatedHandlers.delete(handler);
+    };
+  }
+
   /** Another client changed app-level settings (presets, providers, skills). */
   onSettingsUpdated(handler: SettingsUpdatedHandler): Unsubscribe {
     this.settingsUpdatedHandlers.add(handler);
@@ -599,31 +656,37 @@ export class KohakuClient {
     state: RunState | null | undefined,
     source: "history" | "live" = "history",
   ): void {
-    if (source === "live" && state !== undefined) {
-      if (state === null) {
+    const normalized = state === undefined ? undefined : parseRunState(state);
+    if (source === "live" && normalized !== undefined) {
+      if (normalized === null) {
         this.latestLiveRunStateByChatId.set(chatId, null);
       } else if (
-        !state.turn_id
-        || !this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(state.turn_id)
+        !normalized.turn_id
+        || !this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(normalized.turn_id)
       ) {
         const previousLive = this.latestLiveRunStateByChatId.get(chatId);
         const olderThanLive = previousLive != null
           && previousLive.started_at !== null
-          && state.started_at !== null
-          && state.started_at < previousLive.started_at;
-        if (!olderThanLive) this.latestLiveRunStateByChatId.set(chatId, state);
+          && normalized.started_at !== null
+          && normalized.started_at < previousLive.started_at;
+        if (!olderThanLive) {
+          this.latestLiveRunStateByChatId.set(
+            chatId,
+            mergeRunStateSnapshot(previousLive, normalized) ?? normalized,
+          );
+        }
       }
     }
-    if (!state?.turn_id) return;
-    const turnId = state.turn_id;
+    if (!normalized?.turn_id) return;
+    const turnId = normalized.turn_id;
     if (this.canonicalCompletedTurnIdsByChatId.get(chatId)?.has(turnId)) return;
     const previous = this.runStartedAtByChatId.get(chatId);
-    if (previous !== undefined && state.started_at !== null && state.started_at < previous) return;
+    if (previous !== undefined && normalized.started_at !== null && normalized.started_at < previous) return;
     if (this.getRunTurnId(chatId) !== turnId) this.advanceRunGeneration(chatId, turnId);
-    if (state.started_at === null) return;
-    this.runStartedAtByTurnKey.set(this.runSendKey(chatId, turnId), state.started_at);
-    this.runStartedAtByChatId.set(chatId, state.started_at);
-    if (previous !== state.started_at) this.emitRunStatus(chatId, state.started_at);
+    if (normalized.started_at === null) return;
+    this.runStartedAtByTurnKey.set(this.runSendKey(chatId, turnId), normalized.started_at);
+    this.runStartedAtByChatId.set(chatId, normalized.started_at);
+    if (previous !== normalized.started_at) this.emitRunStatus(chatId, normalized.started_at);
   }
 
   /** Clear the optimistic run state immediately after the user stops a turn. */
@@ -2171,6 +2234,21 @@ export class KohakuClient {
     );
   }
 
+  fetchProjectsOverview(
+    token: string,
+    options?: FetchProjectsOverviewOptions,
+  ): Promise<ProjectsOverviewResponse> {
+    return apiFetchProjectsOverview(token, options);
+  }
+
+  fetchProjectDetail(
+    token: string,
+    projectId: string,
+    options?: FetchProjectDetailOptions,
+  ): Promise<ProjectDetailResponse> {
+    return apiFetchProjectDetail(token, projectId, options);
+  }
+
   // -- internals ---------------------------------------------------------
 
   private setStatus(status: ConnectionStatus): void {
@@ -2555,6 +2633,11 @@ export class KohakuClient {
       this.emitSidebarStateUpdate(parsed.state);
       return;
     }
+    if (parsed.event === "projects_invalidated") {
+      const normalized = normalizeProjectsInvalidatedEvent(parsed);
+      if (normalized) this.emitProjectsInvalidated(normalized);
+      return;
+    }
 
     if (parsed.event === "error" && parsed.detail === "workspace_scope_rejected") {
       const pendingScope = parsed.chat_id
@@ -2770,6 +2853,16 @@ export class KohakuClient {
   private emitSidebarStateUpdate(state: SidebarStatePayload): void {
     for (const handler of this.sidebarStateUpdateHandlers) {
       handler(state);
+    }
+  }
+
+  private emitProjectsInvalidated(event: ProjectsInvalidatedEvent): void {
+    for (const handler of this.projectsInvalidatedHandlers) {
+      try {
+        handler(event);
+      } catch {
+        // best-effort: a subscriber fault must not stall transport bookkeeping
+      }
     }
   }
 

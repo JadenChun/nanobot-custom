@@ -12,13 +12,13 @@ import json
 import os
 import stat
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generator, Protocol, cast
+from typing import TYPE_CHECKING, Any, Generator, Literal, Protocol, cast
 
 from loguru import logger
 
@@ -52,6 +52,7 @@ from kohaku.session.pending_followups import (
 )
 from kohaku.session.persistence_metadata import (
     DURABLE_METADATA_KEYS,
+    LAST_SETTLED_TURN_METADATA_KEY,
     LEGACY_RECOVERY_KEYS,
     SOURCE_PENDING_FOLLOWUPS_METADATA_KEY,
     accepted_metadata_updates,
@@ -68,6 +69,7 @@ from kohaku.session.source import (
     validate_event_ids,
     validate_execution_links,
 )
+from kohaku.session.store_identity import sessions_store_identity
 from kohaku.workspace_access_recovery import (
     WorkspaceAccessRecord,
     WorkspaceAccessSourceBinding,
@@ -155,6 +157,136 @@ class SourceState:
         )
 
 
+SettledTurnDisposition = Literal["completed", "failed", "stopped", "interrupted"]
+SETTLED_TURN_DISPOSITIONS = frozenset({"completed", "failed", "stopped", "interrupted"})
+_SETTLED_TURN_KEYS = frozenset({
+    "schema_version",
+    "store_identity",
+    "session_key",
+    "incarnation",
+    "generation",
+    "turn_id",
+    "run_id",
+    "source_revision",
+    "event_count",
+    "settled_at",
+    "disposition",
+})
+
+
+@dataclass(frozen=True, slots=True)
+class SettledTurnSummary:
+    """Strictly session-generic durable record of the latest settled root turn."""
+
+    store_identity: str
+    session_key: str
+    incarnation: str
+    generation: int
+    turn_id: str | None
+    run_id: str
+    source_revision: int
+    event_count: int
+    settled_at: str
+    disposition: SettledTurnDisposition
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "store_identity": self.store_identity,
+            "session_key": self.session_key,
+            "incarnation": self.incarnation,
+            "generation": self.generation,
+            "turn_id": self.turn_id,
+            "run_id": self.run_id,
+            "source_revision": self.source_revision,
+            "event_count": self.event_count,
+            "settled_at": self.settled_at,
+            "disposition": self.disposition,
+        }
+
+
+def parse_settled_turn_summary(value: object) -> SettledTurnSummary:
+    """Strictly validate one persisted last_settled_turn payload."""
+    if not isinstance(value, dict):
+        raise SourceValidationError("Invalid settled turn summary")
+    raw = cast(dict[object, object], value)
+    if any(not isinstance(key, str) for key in raw):
+        raise SourceValidationError("Invalid settled turn summary keys")
+    typed_raw = cast(dict[str, object], raw)
+    if frozenset(typed_raw) != _SETTLED_TURN_KEYS:
+        raise SourceValidationError("Invalid settled turn summary keys")
+    if type(typed_raw["schema_version"]) is not int or typed_raw["schema_version"] != 1:
+        raise SourceValidationError("Unsupported settled turn summary schema")
+    store_identity = typed_raw["store_identity"]
+    session_key = typed_raw["session_key"]
+    incarnation = typed_raw["incarnation"]
+    run_id = typed_raw["run_id"]
+    for text in (store_identity, session_key, incarnation, run_id):
+        if not isinstance(text, str) or not text.strip():
+            raise SourceValidationError("Invalid settled turn summary identity")
+    turn_id = typed_raw["turn_id"]
+    if turn_id is not None and (not isinstance(turn_id, str) or not turn_id.strip()):
+        raise SourceValidationError("Invalid settled turn summary turn_id")
+    generation = typed_raw["generation"]
+    source_revision = typed_raw["source_revision"]
+    event_count = typed_raw["event_count"]
+    for count in (generation, source_revision, event_count):
+        if type(count) is not int or count < 0:
+            raise SourceValidationError("Invalid settled turn summary counter")
+    settled_at = typed_raw["settled_at"]
+    if not isinstance(settled_at, str) or not settled_at.strip():
+        raise SourceValidationError("Invalid settled turn summary timestamp")
+    try:
+        parsed_time = datetime.fromisoformat(settled_at)
+    except ValueError:
+        raise SourceValidationError("Invalid settled turn summary timestamp") from None
+    if parsed_time.tzinfo is None or parsed_time.utcoffset() != timedelta(0):
+        raise SourceValidationError("Settled turn timestamp must be UTC")
+    disposition = typed_raw["disposition"]
+    if not isinstance(disposition, str) or disposition not in SETTLED_TURN_DISPOSITIONS:
+        raise SourceValidationError("Invalid settled turn disposition")
+    return SettledTurnSummary(
+        store_identity=cast(str, store_identity),
+        session_key=cast(str, session_key),
+        incarnation=cast(str, incarnation),
+        generation=cast(int, generation),
+        turn_id=turn_id,
+        run_id=cast(str, run_id),
+        source_revision=cast(int, source_revision),
+        event_count=cast(int, event_count),
+        settled_at=settled_at,
+        disposition=cast(SettledTurnDisposition, disposition),
+    )
+
+
+def verified_settled_turn_summary(
+    metadata: Mapping[str, Any],
+    *,
+    state: SourceState,
+    event_count: int,
+) -> SettledTurnSummary | None:
+    """Return last_settled_turn only when schema, origin, revision and order match."""
+    raw = metadata.get(LAST_SETTLED_TURN_METADATA_KEY)
+    if raw is None:
+        return None
+    try:
+        summary = parse_settled_turn_summary(raw)
+    except SourceValidationError:
+        logger.warning("Ignoring malformed last_settled_turn metadata for {}", state.session_key)
+        return None
+    if (
+        summary.store_identity != state.store_identity
+        or summary.session_key != state.session_key
+        or summary.incarnation != state.incarnation
+        or summary.generation != state.generation
+        or summary.source_revision > state.revision
+        or summary.event_count > event_count
+    ):
+        logger.warning("Ignoring mismatched last_settled_turn metadata for {}", state.session_key)
+        return None
+    return summary
+
+
 @dataclass(frozen=True, slots=True)
 class SavedSourceMetadata:
     """Detached browse facts. These neither authorize execution nor contain events."""
@@ -163,6 +295,9 @@ class SavedSourceMetadata:
     webui: bool
     workspace_scope: object
     workspace_scope_present: bool
+    last_settled_turn: SettledTurnSummary | None = None
+    recovery_required: bool = False
+    has_execution_lease: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,7 +635,7 @@ class SourceSessionStore:
         ):
             raise SourceValidationError('Invalid configured artifact store binding')
         self._artifact_store = artifact_store
-        self._store_identity = hashlib.sha256(str(backend.sessions_dir.resolve()).encode()).hexdigest()
+        self._store_identity = sessions_store_identity(backend.sessions_dir)
 
     @staticmethod
     def publish_execution_lease(
@@ -593,11 +728,22 @@ class SourceSessionStore:
         """Project only the validated header facts needed by saved-history readers."""
         _validate_source_header(header, expected_key=expected_key, require_source=True)
         _validate_archive_boundary(header, event_count)
+        state = self._state(header)
         metadata = header["metadata"]
+        lease = metadata.get("execution_lease")
+        recovery_required = (
+            "execution_recovery_required" in metadata
+            or (isinstance(lease, dict) and cast(dict[object, object], lease).get("recovery_required") is True)
+        )
         return SavedSourceMetadata(
-            self._state(header), metadata.get("webui") is True,
+            state, metadata.get("webui") is True,
             deepcopy(cast(object, metadata.get(WORKSPACE_SCOPE_METADATA_KEY))),
             WORKSPACE_SCOPE_METADATA_KEY in metadata,
+            last_settled_turn=verified_settled_turn_summary(
+                metadata, state=state, event_count=event_count,
+            ),
+            recovery_required=recovery_required,
+            has_execution_lease=isinstance(lease, dict),
         )
 
     def _read_unlocked(
@@ -882,10 +1028,30 @@ class SourceSessionStore:
             retained_lease = execution_owner.ExecutionOwner.copy_execution_lease(
                 header["metadata"]["execution_lease"]
             )
-            if owner.recovery_required or execution_owner.validate_execution_links(snapshot.events):
+            unresolved = bool(
+                owner.recovery_required or execution_owner.validate_execution_links(snapshot.events)
+            )
+            if unresolved:
                 header["metadata"]["execution_recovery_required"] = True
             header["metadata"].pop("execution_lease", None)
             header["revision"] += 1
+            settlement = execution_owner.ExecutionOwner.resolve_close_settlement(
+                owner, unresolved=unresolved,
+            )
+            if settlement is not None:
+                disposition, turn_id = settlement
+                header["metadata"][LAST_SETTLED_TURN_METADATA_KEY] = SettledTurnSummary(
+                    store_identity=snapshot.state.store_identity,
+                    session_key=snapshot.state.session_key,
+                    incarnation=snapshot.state.incarnation,
+                    generation=snapshot.state.generation,
+                    turn_id=turn_id,
+                    run_id=str(retained_lease["run_id"]),
+                    source_revision=header["revision"],
+                    event_count=len(snapshot.events),
+                    settled_at=datetime.now(timezone.utc).isoformat(),
+                    disposition=disposition,
+                ).to_dict()
             try:
                 with _publication_override(skip_publication=True):
                     backend.source._write(header, snapshot.events)
@@ -933,6 +1099,7 @@ class SourceSessionStore:
             ):
                 raise SessionWriteConflict()
             upgraded = _upgrade_events(events)
+            header["metadata"].pop(LAST_SETTLED_TURN_METADATA_KEY, None)
             header["metadata"]["source_schema_version"] = 1
             # Upstream model-index summary markers remain source rows, but never
             # become authoritative source checkpoints or projection boundaries.
@@ -1170,6 +1337,7 @@ class SourceSessionStore:
             "context_checkpoint", "artifact_manifest", "_last_summary", "execution_lease",
             "execution_recovery_required", "user_activity_revision",
             "last_user_activity_at", SOURCE_PENDING_FOLLOWUPS_METADATA_KEY,
+            LAST_SETTLED_TURN_METADATA_KEY,
             "workspace_access_request", *LEGACY_RECOVERY_KEYS,
         }:
             header["metadata"].pop(name, None)

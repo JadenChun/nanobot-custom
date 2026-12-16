@@ -56,7 +56,7 @@ import {
 import { WebSearchRun } from "@/components/thread/activity/WebSearchRun";
 import { describeWorkingDirection } from "@/components/thread/activity/working-focus";
 import { LivePlanCard } from "@/components/thread/LivePlanCard";
-import { useLivePlan } from "@/components/thread/live-plan-context";
+import { useLivePlan, useLiveRunState } from "@/components/thread/live-plan-context";
 import { webSearchRunsByTraceLine } from "@/components/thread/activity/web-search-model";
 import {
   formatWorkDuration,
@@ -80,6 +80,7 @@ import type {
   DelegatedChildReference,
   McpPresetInfo,
   RetryStatus,
+  RunState,
   ToolProgressEvent,
   UIFileEdit,
   UIMessage,
@@ -196,6 +197,8 @@ interface AgentActivityClusterProps {
   defaultExpanded?: boolean;
   /** Optional alignment class for the Working / Worked header row. */
   headerClassName?: string;
+  /** Optional server-authoritative run state (overrides LiveRunStateContext when supplied). */
+  runState?: RunState | null;
 }
 
 /**
@@ -219,6 +222,7 @@ export function AgentActivityCluster({
   childJump = null,
   defaultExpanded = false,
   headerClassName,
+  runState: runStateProp,
 }: AgentActivityClusterProps) {
   const { t } = useTranslation();
   const fileEditDisplayMode = useFileEditDisplayMode();
@@ -252,16 +256,23 @@ export function AgentActivityCluster({
   } = countActivity(activityMessages, fileEdits, cliRuns, mcpRuns);
 
   const livePlan = useLivePlan();
+  const contextRunState = useLiveRunState();
+  const effectiveRunState = runStateProp !== undefined ? runStateProp : contextRunState;
   // Only the live fold of the running turn shows the plan; the goal strip keeps it after.
   const plan = isTurnStreaming && showTurnDuration && livePlan && livePlan.length > 0
     ? livePlan
     : null;
-  const liveDirection = useMemo(
-    () => (isTurnStreaming && showTurnDuration
-      ? describeWorkingDirection(activityMessages, plan)
-      : undefined),
-    [activityMessages, isTurnStreaming, plan, showTurnDuration],
-  );
+  // A SuperAgent gateway sends its sanitized `working_direction` (null when it
+  // withholds unsafe text); the header then shows only that, never raw notes.
+  // A gateway without SuperAgent sends no such field, and the header keeps the
+  // ordinary chat behaviour of summarizing the turn's own notes and plan.
+  const liveDirection = useMemo(() => {
+    if (!isTurnStreaming || !showTurnDuration) return undefined;
+    if (effectiveRunState && "working_direction" in effectiveRunState) {
+      return effectiveRunState.working_direction ?? undefined;
+    }
+    return describeWorkingDirection(activityMessages, plan);
+  }, [activityMessages, effectiveRunState, isTurnStreaming, plan, showTurnDuration]);
 
   const [userToggledOuter, setUserToggledOuter] = useState(false);
   const [outerOpenLocal, setOuterOpenLocal] = useState(false);

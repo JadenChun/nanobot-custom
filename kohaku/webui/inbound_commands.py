@@ -30,6 +30,7 @@ from kohaku.bus.events import (
 from kohaku.bus.outbound_events import process_payload
 from kohaku.command.builtin import USER_SHELL_COMMAND, builtin_command_starts_agent_turn
 from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.projects.request_limits import mutation_payload_error
 from kohaku.runtime_context import (
     RUNTIME_CONTEXT_INPUT_META,
     WEBUI_QUOTE_METADATA,
@@ -3058,14 +3059,19 @@ class WebUICommandRouter:
             spec = load_registry().mutations.get(action)
             if spec is not None:
                 timeout_s = float(spec.timeout_s or 30.0)
-                if spec.max_request_bytes is not None:
-                    encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                    if len(encoded) > spec.max_request_bytes:
-                        return WebUIRequestResult(
-                            status=413,
-                            message="request_too_large",
-                            outcome="not_applied",
-                        )
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            error = (
+                mutation_payload_error(action, len(encoded))
+                if action.startswith("projects.")
+                else mutation_payload_error(action, len(encoded), fallback_max_bytes=None)
+            )
+            if error is not None:
+                status, body = error
+                return WebUIRequestResult(
+                    status=status,
+                    message=body["error"],
+                    outcome="not_applied",
+                )
         except Exception:
             pass
         try:

@@ -179,3 +179,31 @@ def find_input_attempt(events: Sequence[Mapping[str, object]], attempt: InputAtt
         found = InputAttemptProof(saved, turn_identity(event.get('_event_id')),
                                   turn_identity(event.get('_run_id')))
     return found
+
+
+@dataclass(frozen=True)
+class RoutedActionEvidence:
+    """Separate namespace so routed receipts cannot join a v1 direct attempt."""
+
+    action_id: str
+    payload_digest: str
+    mode: Literal["start", "steer", "next_turn"]
+    source_origin: InputAttemptSource
+
+    def evidence(self) -> dict[str, object]:
+        return {"action_id": self.action_id, "payload_digest": self.payload_digest,
+                "mode": self.mode, "source_origin": self.source_origin.to_dict()}
+
+    @classmethod
+    def parse_evidence(cls, value: object) -> RoutedActionEvidence:
+        raw = _object(value, {"action_id", "payload_digest", "mode", "source_origin"})
+        mode = raw["mode"]
+        if mode != "start" and mode != "steer" and mode != "next_turn":
+            raise InputAttemptConflictError("Invalid routed mode")
+        digest = raw["payload_digest"]
+        if not isinstance(digest, str):
+            raise InputAttemptConflictError("Invalid routed digest")
+        _hex(digest.removeprefix("sha256:"))
+        return cls(turn_identity(raw["action_id"]), digest,
+                   cast(Literal["start", "steer", "next_turn"], mode),
+                   InputAttemptSource.parse(raw["source_origin"]))

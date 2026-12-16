@@ -13,7 +13,6 @@ without invoking ``load_source_snapshot`` or decoding the full file body.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import secrets
@@ -26,6 +25,7 @@ from kohaku.session.mode_storage import (
     PrivateFileVersion,
     private_file_version,
 )
+from kohaku.session.store_identity import sessions_store_identity
 
 if TYPE_CHECKING:
     from kohaku.session.manager import JsonlSessionStore
@@ -359,9 +359,7 @@ def read_canonical_events_by_ids(
         if header_info is None:
             return {}
         header, body_offset = header_info
-        store_identity = hashlib.sha256(
-            str(backend.sessions_dir.resolve()).encode("utf-8")
-        ).hexdigest()
+        store_identity = sessions_store_identity(backend.sessions_dir)
         if not _header_matches_origin(
             header,
             store_identity=store_identity,
