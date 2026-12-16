@@ -33,6 +33,7 @@ ROUTES = {
     "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
+    "projects.project.purge": "/api/projects/purge",
     "projects.creation.preview": "/api/projects/creation/preview",
     "projects.creation.confirm": "/api/projects/creation/confirm",
     "projects.creation.reconcile": "/api/projects/creation/reconcile",
