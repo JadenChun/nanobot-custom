@@ -2218,7 +2218,14 @@
       "confirmAbandon": "Confirmar abandono",
       "confirmDiscard": "Confirmar descarte",
       "exitDone": "Solicitud cerrada.",
-      "sandbox": "Entorno aislado · {{workspace}}"
+      "sandbox": "Entorno aislado · {{workspace}}",
+      "remove": "Eliminar árbol de trabajo",
+      "removed": "Árbol de trabajo eliminado.",
+      "removeHint": "{{path}} — Se conserva la rama {{branch}}. Los archivos que Git ignora, como los resultados de compilación, se eliminan junto con la carpeta.",
+      "dirtyHint": "Hay archivos sin confirmar en {{path}}. Confírmalos, muévelos o elimínalos y vuelve a intentarlo.",
+      "dirtyMore": "y {{count}} más",
+      "inUse": "Un trabajador o un proceso activo sigue usando este árbol de trabajo. Finaliza su trabajo y vuelve a intentarlo.",
+      "unverified": "No se pudo verificar la identidad del árbol de trabajo. Inspecciona manualmente la carpeta y su registro en Git."
     },
     "dispatch": {
       "ready": "Listo",

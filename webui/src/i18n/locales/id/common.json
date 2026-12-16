@@ -2218,7 +2218,14 @@
       "confirmAbandon": "Konfirmasi pembatalan",
       "confirmDiscard": "Konfirmasi pembuangan",
       "exitDone": "Permintaan ditutup.",
-      "sandbox": "Sandbox · {{workspace}}"
+      "sandbox": "Sandbox · {{workspace}}",
+      "remove": "Hapus worktree",
+      "removed": "Worktree dihapus.",
+      "removeHint": "{{path}} — Branch {{branch}} tetap disimpan. Berkas yang diabaikan Git, seperti hasil build, ikut dihapus bersama folder.",
+      "dirtyHint": "Ada berkas yang belum di-commit di {{path}}. Commit, pindahkan, atau hapus berkas tersebut, lalu coba lagi.",
+      "dirtyMore": "dan {{count}} lainnya",
+      "inUse": "Pekerja atau proses aktif masih menggunakan worktree ini. Akhiri pekerjaannya, lalu coba lagi.",
+      "unverified": "Identitas worktree tidak dapat diverifikasi. Periksa folder dan pendaftarannya di Git secara manual."
     },
     "dispatch": {
       "ready": "Siap",

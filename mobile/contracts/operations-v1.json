@@ -1105,6 +1105,26 @@
       }
     },
     {
+      "id": "projects.worktree.remove",
+      "inventory_row": "chat.projects.worktree.remove",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/worktree/remove",
+      "action": "projects.worktree.remove",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "projects.creation.preview",
       "inventory_row": "chat.projects.creation.preview",
       "category": "chat",

@@ -41,6 +41,7 @@ ROUTES = {
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.launch.abandon": "/api/projects/launch/abandon",
     "projects.worktree.discard": "/api/projects/worktree/discard",
+    "projects.worktree.remove": "/api/projects/worktree/remove",
 }
 
 
@@ -203,7 +204,7 @@ async def test_creation_dispatch_and_legacy_field_limits_return_invalid_request(
         }))
     for action in (
         "projects.creation.confirm", "projects.creation.reconcile",
-        "projects.launch.abandon", "projects.worktree.discard",
+        "projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove",
     ):
         for field in confirmation:
             cases.append((action, confirmation, field, "x" * 129))

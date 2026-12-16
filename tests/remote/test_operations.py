@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 144
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 144
+    assert len(registry.operations) == 145
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 145
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -174,7 +174,7 @@ def test_every_enabled_operation_has_bounds_and_replay_policy() -> None:
 
 def test_creation_exits_are_owner_scoped_and_bounded() -> None:
     registry = load_registry()
-    for action in ("projects.launch.abandon", "projects.worktree.discard"):
+    for action in ("projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove"):
         spec = owner_operation(registry, action)
         assert spec.enabled and spec.replay == "submit" and spec.max_request_bytes == 65536
         assert spec.path == "/api/" + action.replace(".", "/")

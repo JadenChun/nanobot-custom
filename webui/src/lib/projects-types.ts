@@ -231,6 +231,7 @@ export type ProjectMutationAction =
   | "projects.creation.reconcile"
   | "projects.launch.abandon"
   | "projects.worktree.discard"
+  | "projects.worktree.remove"
   | "projects.dispatch.confirm"
   | "projects.dispatch.withdraw"
   | "projects.project.create"
@@ -260,6 +261,9 @@ export type ProjectMutationErrorCode =
   | "direct_input_conflict"
   | "revision_conflict"
   | "launch_held"
+  | "worktree_dirty"
+  | "worktree_in_use"
+  | "worktree_unverified"
   | "payload_conflict"
   | "reuse_denied"
   | "already_resolved"
@@ -662,6 +666,11 @@ export interface WithdrawDispatchResponse {
 }
 
 export interface CreationItem {
+  worktree_path?: string;
+  worktree_branch?: string;
+  worktree_present?: boolean;
+  worktree_removable?: boolean;
+  worktree_launchable?: boolean;
   preview_id: string;
   digest: string;
   state: "preview" | "pending" | "ready" | "failed" | "discarded";

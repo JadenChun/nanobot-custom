@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { parseProjectMutationError, projectCreation, type WebUIMutationTransport } from "@/lib/api";
+import { createProjectOperationId, parseProjectMutationError, projectCreation, type WebUIMutationTransport } from "@/lib/api";
 import type { CreationItem, ProjectCreationOptions, ProjectOverviewPayload } from "@/lib/projects-types";
 import { dispatchButton } from "./DispatchStatusBadge";
+import { ProjectActionConfirm } from "./ProjectActionConfirm";
 
 const field = "mt-1 block min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground";
 
@@ -21,25 +22,34 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  const [removal, setRemoval] = useState<{ item: CreationItem; operationId: string } | null>(null);
+  const removalIds = useRef(new Map<string, string>());
+  const [dirty, setDirty] = useState<{ path: string; files: string[]; total: number } | null>(null);
   const [exit, setExit] = useState<{ item: CreationItem; step: "abandon" | "discard" } | null>(null);
   const sessions = [...project.project_sessions, ...project.outcomes.flatMap(o => o.sessions)];
   const old = sessions.find(s => s.assignment_id === replaceId);
-  const trees = options.items.filter(item => item.kind === "worktree" && item.state === "ready");
+  const trees = options.items.filter(item => item.kind === "worktree" && item.state === "ready"
+    && item.worktree_present !== false);
+  // Older-revision checkouts stay listed for removal but cannot start a launch.
+  const launchTrees = trees.filter(item => item.worktree_launchable !== false);
   const disabled = stale || busy || project.archived;
 
   function reset(next: typeof mode = null) {
     setMode(next);
     setPreview(null);
     setExit(null);
+    setRemoval(null);
+    setDirty(null);
     setReplaceId("");
     setError("");
     setDone("");
   }
 
-  async function send(step: "preview" | "confirm" | "reconcile" | "abandon" | "discard", data: Record<string, unknown>) {
-    const ownerExit = step === "abandon" || step === "discard";
+  async function send(step: "preview" | "confirm" | "reconcile" | "abandon" | "discard" | "remove", data: Record<string, unknown>) {
+    const ownerExit = step === "abandon" || step === "discard" || step === "remove";
     if (ownerExit ? busy : disabled) return;
     setBusy(true);
+    setDirty(null);
     setError("");
     setDone("");
     try {
@@ -47,14 +57,25 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
       if (step === "preview") setPreview(result);
       else {
         reset();
-        setDone(t(ownerExit ? "projects.creation.exitDone" : "projects.creation.done"));
+        setDone(t(step === "remove" ? "projects.creation.removed"
+          : ownerExit ? "projects.creation.exitDone" : "projects.creation.done"));
       }
     } catch (reason) {
-      setError(parseProjectMutationError(reason)?.code === "launch_held"
-        ? t("projects.creation.checkStatus")
-        : reason instanceof Error ? reason.message : t("projects.dispatch.failed"));
+      const parsed = parseProjectMutationError(reason);
+      const details = parsed?.details;
+      if (parsed?.code === "worktree_dirty" && details && typeof details.path === "string"
+        && Array.isArray(details.files) && typeof details.total === "number") {
+        setDirty({ path: details.path, total: details.total,
+          files: details.files.filter((file): file is string => typeof file === "string") });
+      } else {
+        setError(parsed?.code === "launch_held" ? t("projects.creation.checkStatus")
+          : parsed?.code === "worktree_in_use" ? t("projects.creation.inUse")
+          : parsed?.code === "worktree_unverified" ? t("projects.creation.unverified")
+          : reason instanceof Error ? reason.message : t("projects.dispatch.failed"));
+      }
       setPreview(null);
       setExit(null);
+      setRemoval(null);
     } finally {
       setBusy(false);
       if (step !== "preview") onRefresh();
@@ -70,7 +91,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
       void send("preview", { kind: mode, workspace, branch: value("branch") });
     } else if (mode === "session" && (!replaceId || old?.assignment_revision)) {
       void send("preview", {
-        kind: mode, workspace, checkout_id: trees.find(item => item.destination === workspace)?.preview_id,
+        kind: mode, workspace, checkout_id: launchTrees.find(item => item.destination === workspace)?.preview_id,
         role: old?.role ?? value("role"), title: value("title"), preset: value("preset"),
         effort: value("effort") || null, outcome_id: old ? old.outcome_id : value("outcome") || null,
         predecessor: old ? {
@@ -129,6 +150,32 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
 
   return <div className="min-w-0 space-y-2 text-xs">
     {options.items.filter(item => item.state === "pending" || item.state === "failed").map(receipt)}
+    {trees.filter(item => item.worktree_removable).map(item => <div key={item.preview_id}
+      className="min-w-0 space-y-2 rounded-md border border-border p-3 [overflow-wrap:anywhere]">
+      <p>{item.worktree_path}</p>
+      <button type="button" className={dispatchButton} disabled={stale || busy}
+        onClick={() => {
+          setError("");
+          setDirty(null);
+          const key = JSON.stringify([project.id, item.preview_id, item.digest]);
+          const operationId = removalIds.current.get(key) ?? createProjectOperationId("worktree_remove");
+          removalIds.current.set(key, operationId);
+          setRemoval({ item, operationId });
+        }}>{t("projects.creation.remove")}</button>
+    </div>)}
+    <ProjectActionConfirm open={removal !== null} destructive busy={busy}
+      title={t("projects.creation.remove")}
+      description={t("projects.creation.removeHint", {
+        path: removal?.item.worktree_path, branch: removal?.item.worktree_branch,
+      })}
+      confirmLabel={t("projects.creation.remove")} keepLabel={t("projects.outcomes.cancel")}
+      changed={stale || (removal !== null && !options.items.some(item =>
+        item.preview_id === removal.item.preview_id && item.digest === removal.item.digest
+        && item.worktree_removable))}
+      onCancel={() => { if (!busy) setRemoval(null); }}
+      onConfirm={() => { if (removal) void send("remove", {
+        preview_id: removal.item.preview_id, digest: removal.item.digest, operation_id: removal.operationId,
+      }); }} />
     {exit && <div role="group" aria-label={t("projects.creation.confirmExit")} className="space-y-2 rounded-md border border-border p-3">
       <p>{t(exit.step === "abandon" ? "projects.creation.abandonHint" : "projects.creation.discardHint")}</p>
       <div className="flex flex-wrap gap-2">
@@ -150,7 +197,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
           <label className="min-w-0 sm:col-span-2">{t("projects.creation.folder")}
             <select className={field} name="workspace" required>
               {options.roots.map(path => <option key={path}>{path}</option>)}
-              {mode === "session" && trees.map(item =>
+              {mode === "session" && launchTrees.map(item =>
                 <option key={item.preview_id}>{item.destination}</option>)}
             </select>
           </label>
@@ -189,6 +236,11 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
         {t("projects.outcomes.cancel")}
       </button>
     </>}
+    {dirty && <div role="alert" className="min-w-0 space-y-1 text-destructive [overflow-wrap:anywhere]">
+      <p>{t("projects.creation.dirtyHint", { path: dirty.path })}</p>
+      <ul className="list-inside list-disc">{dirty.files.map(file => <li key={file}>{file}</li>)}</ul>
+      {dirty.total > dirty.files.length && <p>{t("projects.creation.dirtyMore", { count: dirty.total - dirty.files.length })}</p>}
+    </div>}
     {error && <p role="alert" className="break-words text-destructive">{error}</p>}
     {done && <p role="status">{done}</p>}
   </div>;

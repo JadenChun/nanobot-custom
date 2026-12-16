@@ -2218,7 +2218,14 @@
       "confirmAbandon": "Confirmer l’abandon",
       "confirmDiscard": "Confirmer la suppression",
       "exitDone": "Demande clôturée.",
-      "sandbox": "Bac à sable · {{workspace}}"
+      "sandbox": "Bac à sable · {{workspace}}",
+      "remove": "Supprimer l’arbre de travail",
+      "removed": "Arbre de travail supprimé.",
+      "removeHint": "{{path}} — La branche {{branch}} est conservée. Les fichiers ignorés par Git, comme les résultats de compilation, sont supprimés avec le dossier.",
+      "dirtyHint": "Des fichiers non validés se trouvent dans {{path}}. Validez-les, déplacez-les ou supprimez-les, puis réessayez.",
+      "dirtyMore": "et {{count}} autres",
+      "inUse": "Un agent ou un processus actif utilise encore cet arbre de travail. Terminez son travail, puis réessayez.",
+      "unverified": "L’identité de l’arbre de travail n’a pas pu être vérifiée. Inspectez manuellement le dossier et son enregistrement Git."
     },
     "dispatch": {
       "ready": "Prêt",

@@ -2219,7 +2219,14 @@
       "confirmAbandon": "Confirm abandon",
       "confirmDiscard": "Confirm discard",
       "exitDone": "Request closed.",
-      "sandbox": "Sandbox · {{workspace}}"
+      "sandbox": "Sandbox · {{workspace}}",
+      "remove": "Remove worktree",
+      "removed": "Worktree removed.",
+      "removeHint": "{{path}} — The branch {{branch}} is kept. Files git ignores, such as build output, are deleted with it.",
+      "dirtyHint": "Uncommitted files in {{path}}. Commit, move or delete them and try again.",
+      "dirtyMore": "and {{count}} more",
+      "inUse": "A worker or active writer still uses this worktree. End its work and try again.",
+      "unverified": "The worktree identity could not be verified. Inspect the folder and Git registration manually."
     },
     "dispatch": {
       "ready": "Ready",

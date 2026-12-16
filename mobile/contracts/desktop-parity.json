@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 53,
+      "row_count": 54,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -1031,6 +1031,66 @@
           "checks": {
             "positive": [
               "owner discard worktree preview"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/creation.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.worktree.remove",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Remove finished worktree",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/projects/test_worktree_remove_service.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/worktree/remove"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.worktree.remove",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner remove finished worktree"
             ],
             "negative": [
               "non-owner denied"

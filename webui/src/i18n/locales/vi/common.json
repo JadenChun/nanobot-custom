@@ -2218,7 +2218,14 @@
       "confirmAbandon": "Xác nhận hủy",
       "confirmDiscard": "Xác nhận loại bỏ",
       "exitDone": "Đã đóng yêu cầu.",
-      "sandbox": "Môi trường cách ly · {{workspace}}"
+      "sandbox": "Môi trường cách ly · {{workspace}}",
+      "remove": "Xóa cây làm việc",
+      "removed": "Đã xóa cây làm việc.",
+      "removeHint": "{{path}} — Nhánh {{branch}} được giữ lại. Các tệp Git bỏ qua, chẳng hạn như đầu ra bản dựng, sẽ bị xóa cùng thư mục.",
+      "dirtyHint": "Có tệp chưa được commit trong {{path}}. Hãy commit, di chuyển hoặc xóa chúng rồi thử lại.",
+      "dirtyMore": "và {{count}} tệp khác",
+      "inUse": "Một tác nhân hoặc tiến trình đang chạy vẫn sử dụng cây làm việc này. Hãy kết thúc công việc rồi thử lại.",
+      "unverified": "Không thể xác minh danh tính cây làm việc. Hãy kiểm tra thủ công thư mục và thông tin đăng ký Git."
     },
     "dispatch": {
       "ready": "Sẵn sàng",

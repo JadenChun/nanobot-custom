@@ -2218,7 +2218,14 @@
       "confirmAbandon": "確認放棄",
       "confirmDiscard": "確認捨棄",
       "exitDone": "請求已關閉。",
-      "sandbox": "沙箱 · {{workspace}}"
+      "sandbox": "沙箱 · {{workspace}}",
+      "remove": "移除工作樹",
+      "removed": "工作樹已移除。",
+      "removeHint": "{{path}} — 分支 {{branch}} 將會保留。Git 忽略的檔案（例如建置產物）會隨資料夾一起刪除。",
+      "dirtyHint": "{{path}} 中有尚未提交的檔案。請提交、移動或刪除這些檔案，然後再試一次。",
+      "dirtyMore": "以及另外 {{count}} 個檔案",
+      "inUse": "仍有工作代理或執行中的程序在使用此工作樹。請結束其工作後再試一次。",
+      "unverified": "無法驗證工作樹的身分。請手動檢查資料夾及其 Git 登錄資訊。"
     },
     "dispatch": {
       "ready": "就緒",

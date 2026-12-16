@@ -15,6 +15,7 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from filelock import FileLock, Timeout
 
@@ -34,6 +35,21 @@ _NOTICE = (
 
 class WorktreeError(ValueError):
     """Refused or unverified operation. Inspect partial state before any new request."""
+
+
+class WorktreeInUseError(WorktreeError):
+    """A launch assignment or a live writer still owns the checkout."""
+
+
+class WorktreeDirtyError(WorktreeError):
+    """Uncommitted paths that must be preserved before removal."""
+
+    def __init__(self, path: Path, files: list[str]):
+        super().__init__("Commit, move or delete uncommitted files before removing the worktree")
+        self.path = str(path)
+        paths = sorted(set(files))
+        self.files = paths[:50]
+        self.total = len(paths)
 
 
 @dataclass(frozen=True)
@@ -216,6 +232,59 @@ def discard_worktree(preview: WorktreePreview, *, actor_id: str, confirmed_diges
             destination.rmdir()
         except OSError as exc:
             raise WorktreeError("Only an empty reserved directory can be discarded") from exc
+
+
+def remove_worktree(
+    preview: WorktreePreview, *, actor_id: str, confirmed_digest: str, writers: WriterSnapshot,
+) -> Literal["removed", "already_removed"]:
+    """Remove our finished, clean linked checkout; keep its branch and committed work."""
+    _authorize(preview, actor_id, confirmed_digest)
+    try:
+        with worktree_guard(preview):
+            source, destination = preview.source, preview.destination
+            inventory = _inventory(source)
+            if not os.path.lexists(destination) and destination not in inventory:
+                return "already_removed"
+            if (destination == source or destination.is_symlink()
+                    or destination.resolve(strict=True) != destination):
+                raise WorktreeError("Destination is not the original linked checkout")
+            receipt = _receipt(preview)
+            if (receipt.is_symlink() or not receipt.is_file()
+                    or receipt.read_text(encoding="ascii") != _identity(destination)):
+                raise WorktreeError("Cannot prove destination ownership from its receipt")
+            fields = inventory.get(destination, [])
+            if (f"branch refs/heads/{preview.branch}" not in fields
+                    or any(field == "locked" or field.startswith("locked ") for field in fields)):
+                raise WorktreeError("Worktree branch or lock does not match the confirmed checkout")
+            admin, linked_common, _ = _checkout(destination)
+            if linked_common != preview.common_dir or admin.parent != preview.common_dir / "worktrees":
+                raise WorktreeError("Destination is not a linked worktree of the original repository")
+            for writer in writers():
+                if writer.kind == "unknown" or not writer.root:
+                    raise WorktreeInUseError("An unverified active writer may use the worktree")
+                root = Path(writer.root).expanduser()
+                if not root.is_absolute():
+                    raise WorktreeInUseError("An active writer has an unverified root")
+                root = root.resolve()
+                if root.is_relative_to(destination) or destination.is_relative_to(root):
+                    raise WorktreeInUseError("An active writer uses the worktree")
+            status = _git(destination, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+            if status:
+                records = iter(status.removesuffix("\0").split("\0"))
+                paths: list[str] = []
+                for record in records:
+                    paths.append(record[3:])
+                    if "R" in record[:2] or "C" in record[:2]:
+                        paths.append(next(records))
+                raise WorktreeDirtyError(destination, paths)
+            _git(source, "worktree", "remove", "--", str(destination))
+            # The guard still holds the .lock file; unlinking a held lock lets a
+            # concurrent caller lock a new inode. Leave it; drop only the receipt.
+            if not receipt.is_symlink() and receipt.is_file():
+                receipt.unlink(missing_ok=True)
+            return "removed"
+    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+        raise WorktreeError("Unable to verify or remove the original worktree") from exc
 
 
 def create_worktree(

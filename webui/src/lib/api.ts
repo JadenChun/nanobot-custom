@@ -2493,6 +2493,9 @@ const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
   "direct_input_conflict",
   "revision_conflict",
   "launch_held",
+  "worktree_dirty",
+  "worktree_in_use",
+  "worktree_unverified",
   "payload_conflict",
   "reuse_denied",
   "already_resolved",
@@ -2917,10 +2920,11 @@ export function withdrawProjectDispatch(
 
 export function projectCreation(
   transport: WebUIMutationTransport,
-  step: "preview" | "confirm" | "reconcile" | "abandon" | "discard",
+  step: "preview" | "confirm" | "reconcile" | "abandon" | "discard" | "remove",
   payload: Record<string, unknown>,
 ) {
   const action = step === "abandon" ? "projects.launch.abandon"
+    : step === "remove" ? "projects.worktree.remove"
     : step === "discard" ? "projects.worktree.discard" : `projects.creation.${step}` as const;
   return projectMutation<import("./projects-types").CreationItem>(
     transport, action, payload,

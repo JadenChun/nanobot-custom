@@ -79,6 +79,7 @@ from kohaku.projects.store import (
     WorkStoreError,
     WorkStoreInvariantError,
 )
+from kohaku.projects.worktree import WorktreeDirtyError, WorktreeError, WorktreeInUseError
 from kohaku.security.folder_grants import (
     FolderGrantsUnavailableError,
     GrantRevisionConflictError,
@@ -421,6 +422,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.launch.abandon": "/api/projects/launch/abandon",
     "projects.worktree.discard": "/api/projects/worktree/discard",
+    "projects.worktree.remove": "/api/projects/worktree/remove",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
     "projects.project.purge": "/api/projects/purge",
 }
@@ -442,6 +444,7 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.dispatch.withdraw": "/api/projects/dispatch/withdraw",
     "projects.launch.abandon": "/api/projects/launch/abandon",
     "projects.worktree.discard": "/api/projects/worktree/discard",
+    "projects.worktree.remove": "/api/projects/worktree/remove",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
     "projects.project.purge": "/api/projects/purge",
 }
@@ -3711,7 +3714,18 @@ class GatewayHTTPHandler:
         raise ValueError(f"{name} must be 'true' or 'false'")
 
     @staticmethod
-    def _map_projects_mutation_error(exc: Exception) -> tuple[int, dict[str, Any]]:
+    def _map_projects_mutation_error(
+        exc: Exception, *, action: str,
+    ) -> tuple[int, dict[str, Any]]:
+        if isinstance(exc, WorktreeDirtyError):
+            return 409, {
+                "error": "worktree_dirty", "detail": str(exc),
+                "details": {"path": exc.path, "files": exc.files, "total": exc.total},
+            }
+        if isinstance(exc, WorktreeInUseError):
+            return 409, {"error": "worktree_in_use", "detail": str(exc), "details": {}}
+        if action == "projects.worktree.remove" and isinstance(exc, WorktreeError):
+            return 409, {"error": "worktree_unverified", "detail": str(exc), "details": {}}
         if isinstance(exc, LaunchHeldError):
             return 409, {"error": "launch_held", "detail": str(exc), "details": {}}
         if isinstance(exc, DispatchError):
@@ -3902,7 +3916,7 @@ class GatewayHTTPHandler:
         try:
             operation_id = self._req_str(payload, "operation_id")
             if action.startswith("projects.creation.") or action in {
-                "projects.launch.abandon", "projects.worktree.discard",
+                "projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove",
             }:
                 if service.creation is None:
                     raise DispatchError("projects_unavailable")
@@ -4099,7 +4113,7 @@ class GatewayHTTPHandler:
                     "details": {},
                 }
         except Exception as exc:
-            status_code, err_body = self._map_projects_mutation_error(exc)
+            status_code, err_body = self._map_projects_mutation_error(exc, action=action)
             if status_code >= 500:
                 self._log.warning("projects mutation {} failed: {}", action, exc)
             return status_code, err_body

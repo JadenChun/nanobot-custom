@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sqlite3
 import subprocess
 import time
@@ -22,14 +23,22 @@ from kohaku.projects.lifecycle import (
 )
 from kohaku.projects.model_routing import resolve_routing_choice
 from kohaku.projects.models import ProjectRecord, SourceOrigin
-from kohaku.projects.receipts import OperationPayloadConflictError, canonical_payload_digest
+from kohaku.projects.receipts import (
+    OperationPayloadConflictError,
+    OperationReceipt,
+    canonical_payload_digest,
+    find_replay_receipt_in_tx,
+    record_receipt_in_tx,
+)
 from kohaku.projects.request_limits import origin_field_error
 from kohaku.projects.worktree import (
+    WorktreeInUseError,
     WorktreePreview,
     create_worktree,
     discard_worktree,
     preview_worktree,
     reconcile_worktree,
+    remove_worktree,
     worktree_receipt_exists,
 )
 from kohaku.security.workspace_access import WorkspaceScope, validate_workspace_scope_payload
@@ -271,9 +280,7 @@ class ProjectCreation:
         if result.state != "linked":
             raise LaunchHeldError("Launch abandoned")
 
-    async def _create_tree(self, preview: _Preview) -> None:
-        tree = preview.tree
-        assert tree
+    async def _writers(self) -> list[Writer]:
         inventory = await self.runtime.writers()
         active = set(self.runtime.agent.run_control.active_keys())
         writers = list(inventory.others)
@@ -282,6 +289,12 @@ class ProjectCreation:
             meta = self.sessions.read_saved_source_metadata(key)
             if key in active or meta is None or meta.has_execution_lease:
                 writers.append(Writer(key, inventory.assignments.get(assignment.id), "assignment"))
+        return writers
+
+    async def _create_tree(self, preview: _Preview) -> None:
+        tree = preview.tree
+        assert tree
+        writers = await self._writers()
         await asyncio.to_thread(
             create_worktree,
             tree,
@@ -340,6 +353,91 @@ class ProjectCreation:
             (reason, row["id"], row["project_id"], row["digest"]),
         ).rowcount)
 
+    @staticmethod
+    def _worktree_in_use(c: sqlite3.Connection, row: sqlite3.Row, tree: WorktreePreview) -> bool:
+        # A tree preview never launches a worker itself. Session drafts select it
+        # through checkout_id; those drafts' operation IDs become request_id.
+        # Include workspace matches so missing/replaced draft links fail closed.
+        launches = c.execute(
+            """SELECT l.*,json_extract(p.preview,'$.draft.checkout_id') AS checkout_id,
+               json_extract(l.confirmed_json,'$.workspace') AS workspace,
+               json_extract(l.confirmed_json,'$.worktree_branch') AS branch
+               FROM launch_reservations l
+               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id=l.project_id
+               WHERE json_extract(p.preview,'$.draft.checkout_id')=?
+                  OR json_extract(l.confirmed_json,'$.workspace')=?
+                  OR (l.request_id=? AND l.project_id=?)""",
+            (row["id"], str(tree.destination), row["id"], row["project_id"]),
+        ).fetchall()
+        missing = c.execute(
+            """SELECT 1 FROM creation_previews p
+               LEFT JOIN launch_reservations l ON l.request_id=p.id AND l.project_id=p.project_id
+               WHERE json_extract(p.preview,'$.draft.checkout_id')=?
+               AND p.state IN ('pending','ready') AND l.identity IS NULL LIMIT 1""",
+            (row["id"],),
+        ).fetchone()
+        if missing:
+            return True
+        for launch in launches:
+            if launch["state"] == "abandoned":
+                continue
+            if (launch["checkout_id"] != row["id"] or launch["workspace"] != str(tree.destination)
+                    or launch["branch"] != tree.branch or launch["state"] != "linked"
+                    or not launch["successor_id"] or not launch["session_key"]):
+                return True
+            successor = c.execute(
+                "SELECT 1 FROM assignments WHERE id=? AND project_id=? AND session_key=?",
+                (launch["successor_id"], launch["project_id"], launch["session_key"]),
+            ).fetchone()
+            if not successor or c.execute(
+                "SELECT 1 FROM assignments WHERE active=1 AND (id=? OR session_key=?) LIMIT 1",
+                (launch["successor_id"], launch["session_key"]),
+            ).fetchone():
+                return True
+        return False
+
+    async def _remove_tree(self, row: sqlite3.Row, body: _Confirmation) -> dict[str, Any]:
+        digest = canonical_payload_digest(body.model_dump())
+
+        def replay(c: sqlite3.Connection) -> OperationReceipt | None:
+            return find_replay_receipt_in_tx(
+                c, operation_id=body.operation_id, operation_kind="projects.worktree.remove",
+                actor_kind="owner", actor_id=self.owner.installation,
+                payload_digest=digest, project_id=body.project_id,
+            )
+
+        receipt = await self.store.run_read(replay)
+        if receipt:
+            return receipt.result
+        preview = _Preview.model_validate_json(row["preview"])
+        tree = preview.tree
+        if tree is None or row["state"] != "ready":
+            raise LaunchHeldError("Only a created worktree can be removed")
+        if await self.store.run_read(lambda c: self._worktree_in_use(c, row, tree)):
+            raise WorktreeInUseError("A worker launch still owns this worktree")
+        writers = await self._writers()
+        # Git may take a while to delete a large checkout. Never hold the store
+        # write lock across it: worker reports would time out on the busy lock.
+        # The guarded removal re-verifies ownership, writers and cleanliness; a
+        # retry after a lost receipt returns "already_removed".
+        result = await asyncio.to_thread(
+            remove_worktree, tree, actor_id=self.owner.installation,
+            confirmed_digest=tree.digest, writers=lambda: writers,
+        )
+        view = dict(self._view(row), worktree=result, operation_id=body.operation_id)
+
+        def record(c: sqlite3.Connection) -> dict[str, Any]:
+            prior = replay(c)
+            if prior:
+                return prior.result
+            return record_receipt_in_tx(
+                c, operation_id=body.operation_id, operation_kind="projects.worktree.remove",
+                actor_kind="owner", actor_id=self.owner.installation,
+                payload_digest=digest, project_id=body.project_id, result=view,
+            ).result
+
+        return await self.store.run_write(record)
+
     async def _exit(self, action: str, body: _Confirmation) -> dict[str, Any]:
         row = await self._row(body.project_id, body.preview_id)
         if not row or row["digest"] != body.digest:
@@ -347,6 +445,8 @@ class ProjectCreation:
         preview = _Preview.model_validate_json(row["preview"])
         if preview.digest != body.digest or preview.draft.project_id != body.project_id:
             raise OperationPayloadConflictError("Preview identity changed")
+        if action == "projects.worktree.remove":
+            return await self._remove_tree(row, body)
         # Exits use the original confirmed identity, never current authorization,
         # project revision, directory availability or model configuration.
         if action == "projects.launch.abandon":
@@ -479,18 +579,31 @@ class ProjectCreation:
                 """SELECT p.*,l.state AS allocation,l.session_key FROM creation_previews p
                LEFT JOIN launch_reservations l ON p.id=l.request_id AND l.installation=?
                AND l.principal='owner' WHERE p.project_id=? AND
-               (p.state IN ('pending','failed') OR (p.state='ready' AND p.kind='worktree'
-               AND p.project_revision=?)) ORDER BY p.created_at DESC""",
-                (self.owner.installation, project_id, project.revision),
+               (p.state IN ('pending','failed') OR (p.state='ready' AND p.kind='worktree'))
+               ORDER BY p.created_at DESC""",
+                (self.owner.installation, project_id),
             ).fetchall()
         )
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(self._view(row), allocation=row["allocation"], session_key=row["session_key"])
+            tree = _Preview.model_validate_json(row["preview"]).tree
+            if row["state"] == "ready" and tree is not None:
+                present = os.path.lexists(tree.destination)
+                in_use = await self.store.run_read(
+                    lambda c, row=row, tree=tree: self._worktree_in_use(c, row, tree)
+                )
+                item.update(
+                    worktree_path=str(tree.destination), worktree_branch=tree.branch,
+                    worktree_present=present, worktree_removable=present and not in_use,
+                    # Launches accept only checkouts confirmed at the current revision.
+                    worktree_launchable=present and row["project_revision"] == project.revision,
+                )
+            items.append(item)
         return dict(
             roots=[] if project.archived else self._roots(project),
             presets=[] if project.archived else sorted({"default", *self.runtime.config.model_presets}),
-            items=[
-                dict(self._view(r), allocation=r["allocation"], session_key=r["session_key"])
-                for r in rows
-            ],
+            items=items,
         )
 
     async def execute(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -500,11 +613,12 @@ class ProjectCreation:
             "projects.creation.reconcile",
             "projects.launch.abandon",
             "projects.worktree.discard",
+            "projects.worktree.remove",
         }:
             raise ValueError("Unknown creation action")
         draft = _Draft.model_validate(payload) if action == "projects.creation.preview" else None
         body = draft or _Confirmation.model_validate(payload)
-        if action in {"projects.launch.abandon", "projects.worktree.discard"}:
+        if action in {"projects.launch.abandon", "projects.worktree.discard", "projects.worktree.remove"}:
             assert isinstance(body, _Confirmation)
             try:
                 return await self._exit(action, body)

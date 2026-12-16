@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
+import pytest
 from websockets.datastructures import Headers
 from websockets.http11 import Request as WsRequest
 
@@ -22,6 +23,7 @@ from kohaku.projects import (
     WorkEntryPayload,
     WorkStore,
 )
+from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.memory_guard import ProjectMemoryGuard
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.shared_artifacts import SharedArtifactStore
@@ -37,6 +39,10 @@ from kohaku.session.manager import SessionManager
 from kohaku.session.runtime_authority import DurableSessionAuthority
 from kohaku.session.turn_writer import SourceTurnWriter
 from kohaku.webui.gateway_services import build_gateway_services
+from tests.projects.test_creation_recovery import confirmation
+from tests.projects.test_creation_recovery import creation as creation
+from tests.projects.test_worktree_remove_service import ready_tree
+from tests.webui.test_projects_mutations_http import _ws_connection
 
 ORIGIN = "https://mobile.tail1234.ts.net"
 
@@ -493,3 +499,45 @@ async def test_mobile_project_purge_owner_contract_replay(tmp_path: Path) -> Non
     finally:
         invalidator.close()
         await lease.close()
+
+
+async def test_mobile_remove_worktree_owner_identity_and_replay(
+    creation: ProjectCreation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = await ready_tree(creation)
+    mutations = ProjectsMutationService(creation.store, creation=creation)
+    _, tokens, _, edge, http = _setup_mobile_edge(
+        tmp_path / "mobile", work_store=creation.store, sessions=creation.sessions, mutations=mutations,
+    )
+    owner_pair = tokens.issue_device(
+        "install-owner", ("chat.read", "chat.write", "owner"),
+        device_fingerprint="a" * 64, device_generation=1, origin=ORIGIN,
+    )
+    guest_pair = tokens.issue_device(
+        "install-guest", ("chat.read", "chat.write"),
+        device_fingerprint="b" * 64, device_generation=1, origin=ORIGIN,
+    )
+    owner = await edge.validator.validate(owner_pair.access_token)
+    guest = await edge.validator.validate(guest_pair.access_token)
+    async def revalidate(_: object) -> bool:
+        return True
+
+    monkeypatch.setattr(http, "mobile_revalidator", revalidate)
+    body = confirmation(item)
+    action = "projects.worktree.remove"
+    denied = await http.dispatch_webui_mutation(_ws_connection(mobile_identity=guest), action, body)
+    assert denied.status_code == 403
+    assert Path(item["destination"]).is_dir()
+    response = await http.dispatch_webui_mutation(_ws_connection(mobile_identity=owner), action, body)
+    assert response.status_code == 200 and json.loads(response.body)["worktree"] == "removed"
+    replay = await http.dispatch_webui_mutation(_ws_connection(mobile_identity=owner), action, body)
+    assert replay.status_code == 200 and json.loads(replay.body) == json.loads(response.body)
+    envelope = _envelope_dict(
+        request_id="remove-envelope", installation_id=owner.installation_id,
+        principal=owner.installation_id, action=action,
+        payload={key: value for key, value in body.items() if key != "operation_id"},
+    )
+    result = await edge.handle_ws_frame(owner, 1, {"type": "mutation", "envelope": envelope})
+    assert result["ok"] and result["response"]["worktree"] == "already_removed"
+    again = await edge.handle_ws_frame(owner, 1, {"type": "mutation", "envelope": envelope})
+    assert again["ok"] and again["result"]["decision"] == "replayed"
