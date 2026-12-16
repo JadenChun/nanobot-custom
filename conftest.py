@@ -16,7 +16,11 @@ from loguru import logger
 
 
 @pytest.fixture(autouse=True)
-def _isolate_active_config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_active_config_path(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Default runtime paths must never resolve into the operator's live home.
 
     Tests can override the public config path themselves. Register the original
@@ -32,6 +36,11 @@ def _isolate_active_config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         "agents": {"defaults": {"workspace": str(tmp_path / "workspace")}},
     }), encoding="utf-8")
     loader.set_config_path(reference)
+    # Code that reads HOME directly (including subprocesses) must not reach the
+    # operator's ~/.kohaku either. pytest owns this directory's cleanup, so no
+    # per-test teardown touches the filesystem while a test's os patches are live.
+    # Numbered, not named after the test: tests assert on environment values.
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
 
 
 @pytest.fixture(autouse=True)
