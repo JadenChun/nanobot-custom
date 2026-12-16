@@ -5,6 +5,10 @@
 #
 # The target defaults to ~/Applications/Kohaku.app. An existing Kohaku app is replaced only
 # with --replace, and is moved aside, never deleted.
+#
+# KOHAKU_SIGN_IDENTITY names an "Apple Development" certificate (name, team code or hash) to
+# sign with, so that macOS keeps permission grants across rebuilds. When unset, the certificate
+# of the app being replaced is reused; without one the build is ad hoc signed.
 set -euo pipefail
 
 die() {
@@ -12,6 +16,11 @@ die() {
   exit 1
 }
 usage="usage: install-macos.sh [--replace] [target.app]"
+
+certificate_of() { # certificate_of <app>: its signing certificate's name, empty if ad hoc
+  codesign -d -r- "$1" 2>/dev/null |
+    sed -n 's/.*certificate leaf\[subject\.CN\] = "\([^"]*\)".*/\1/p'
+}
 
 plist_value() { # plist_value <app> <key>
   plutil -extract "$2" raw -o - "$1/Contents/Info.plist"
@@ -54,11 +63,24 @@ check_target() {
 }
 check_target
 
+identity=${KOHAKU_SIGN_IDENTITY:-}
+if [ -z "$identity" ] && [ -e "$target" ]; then
+  identity=$(certificate_of "$target")
+fi
+
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [ -d node_modules ] || bun install --frozen-lockfile
-bun run dist:dir
+if [ -n "$identity" ]; then
+  # electron-builder looks for Apple Development certificates only in "development" builds.
+  bun run dist:dir -c.mac.type=development "-c.mac.identity=$identity"
+else
+  bun run dist:dir
+fi
 built=$PWD/release/mac-arm64/Kohaku.app
 codesign --verify --deep --strict "$built"
+# electron-builder only warns, and skips signing, when it cannot find the certificate.
+[ -z "$identity" ] || [ -n "$(certificate_of "$built")" ] ||
+  die "the build was not signed with: $identity"
 
 stamp=$(date +%Y%m%d-%H%M%S)
 # Neither name ends in .app, so macOS does not take them for a second Kohaku.
@@ -85,5 +107,10 @@ codesign --verify --deep --strict "$target"
 echo "installed: $target"
 echo "bundle id: $(plist_value "$target" CFBundleIdentifier)"
 echo "version:   $(plist_value "$target" CFBundleShortVersionString)"
-echo "The build is ad hoc signed: macOS may ask for the microphone, Accessibility and Screen"
-echo "Recording again."
+signer=$(certificate_of "$target")
+if [ -n "$signer" ]; then
+  echo "signed by: $signer"
+else
+  echo "The build is ad hoc signed: macOS may ask for the microphone, Accessibility and Screen"
+  echo "Recording again. Set KOHAKU_SIGN_IDENTITY to keep grants across rebuilds."
+fi

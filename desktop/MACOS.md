@@ -45,10 +45,12 @@ macOS attributes the gateway's Accessibility, input-posting and screen permissio
 CDHash. After every rebuild macOS stops honoring the earlier grants: System Settings still shows
 Kohaku as enabled, but input tools fail until you remove the entry and add the app again.
 
-Grant the microphone, Accessibility and Screen Recording again after replacing the earlier
-desktop app too. Stop the gateway (`kohaku gateway stop`) before relaunching: a gateway adopted
-from a previous app keeps that app's identity. Signing with a stable certificate would keep
-grants across rebuilds; it is not configured or tested for this build.
+To avoid this, install with `KOHAKU_SIGN_IDENTITY` set to an Apple Development certificate
+(see [README.md](electron/README.md)).
+
+Grant the microphone, Accessibility and Screen Recording again after replacing an app with a
+different signature. Stop the gateway (`kohaku gateway stop`) before relaunching: a gateway adopted
+from a previous app keeps that app's identity.
 
 ## Electron checklist
 

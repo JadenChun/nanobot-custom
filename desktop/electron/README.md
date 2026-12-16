@@ -14,8 +14,17 @@ bun run install:mac --replace    # the same, over an installed Kohaku
 ```
 
 An absolute `.app` path as the last argument installs there instead. `--replace` moves the old
-app to `<target>.backup-<time>` and prints that path. Quit the running app first. The build is ad
-hoc signed, so macOS may ask for the microphone, Accessibility and Screen Recording again.
+app to `<target>.backup-<time>` and prints that path. Quit the running app first.
+
+To keep macOS permission grants across rebuilds, sign with an Apple Development certificate
+(`security find-identity -v -p codesigning` lists them):
+
+```bash
+KOHAKU_SIGN_IDENTITY="<name, team code or hash>" bun run install:mac --replace
+```
+
+Later `--replace` installs reuse the certificate of the app they replace. Without one the build is
+ad hoc signed, and macOS may ask for the microphone, Accessibility and Screen Recording again.
 
 ## Develop
 
