@@ -2041,15 +2041,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "Refreshing project details…"
     },
     "stale": {
-      "badge": "Stale"
+      "badge": "Stale",
+      "disconnected": "Disconnected",
+      "unavailable": "Store unavailable",
+      "expired": "Needs refresh",
+      "withReason": "Stale · {{reason}}"
     },
     "actions": {
       "openChat": "Open chat",
       "refresh": "Refresh",
-      "retry": "Retry"
+      "retry": "Retry",
+      "back": "Back",
+      "toggleSidebar": "Toggle sidebar",
+      "refreshProjects": "Refresh projects"
     },
     "approval": {
       "separateLabel": "Runtime approval · {{project}}",
@@ -2065,7 +2073,8 @@
       "purposePlaceholder": "Short summary of what this project delivers",
       "workspaceRefsLabel": "Workspace paths (optional, comma-separated)",
       "submit": "Create project",
-      "failed": "Could not create project."
+      "failed": "Could not create project.",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "Work question: {{title}}",
@@ -2097,11 +2106,13 @@
       "newValuePlaceholder": "New decision value",
       "reasonLabel": "Reason",
       "reasonPlaceholder": "Reason for correction",
-      "saveCorrection": "Save correction"
+      "saveCorrection": "Save correction",
+      "revision": "rev {{revision}}"
     },
     "flaggedResults": {
       "heading": "Results needing review",
-      "badge": "Needs review"
+      "badge": "Needs review",
+      "revisions": "{{summary}} — used rev {{used}}, current rev {{current}}"
     },
     "outcomes": {
       "new": "New outcome",
@@ -2119,7 +2130,12 @@
       "resume": "Resume",
       "cancel": "Cancel",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "Reopen"
+      "reopen": "Reopen",
+      "disposition": {
+        "open": "Open",
+        "accepted": "Accepted",
+        "cancelled": "Cancelled"
+      }
     },
     "assignments": {
       "linkChat": "Link chat",
@@ -2141,7 +2157,17 @@
       "reconnectFailed": "Could not reconnect chat.",
       "endLink": "End link",
       "ended": "Ended link for {{role}}.",
-      "endFailed": "Could not end link."
+      "endFailed": "Could not end link.",
+      "rolePlaceholder": "Drafting",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "Started from · {{status}}",
+      "originStatus": {
+        "mismatch": "Chat changed",
+        "missing": "Chat unavailable",
+        "unknown": "Unverified chat",
+        "verified": "Verified chat",
+        "origin_reset": "Chat reset"
+      }
     },
     "artifacts": {
       "heading": "Shared snapshots",
@@ -2156,7 +2182,15 @@
       "recipient": "Recipient: {{assignment}}",
       "revokeAction": "Revoke",
       "revoked": "Revoked snapshot {{label}}.",
-      "revokeFailed": "Could not revoke snapshot."
+      "revokeFailed": "Could not revoke snapshot.",
+      "labelPlaceholder": "Comparison v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "Active",
+        "revoked": "Revoked",
+        "expired": "Expired"
+      }
     },
     "creation": {
       "pending": "Confirmation pending",
@@ -2184,7 +2218,8 @@
       "discardHint": "Discard this preview? Only its empty reserved directory will be removed.",
       "confirmAbandon": "Confirm abandon",
       "confirmDiscard": "Confirm discard",
-      "exitDone": "Request closed."
+      "exitDone": "Request closed.",
+      "sandbox": "Sandbox · {{workspace}}"
     },
     "dispatch": {
       "ready": "Ready",
@@ -2195,13 +2230,13 @@
       "consumed": "Consumed",
       "unconfirmed": "Delivery unconfirmed",
       "receipt_mismatch": "Delivery could not be verified",
-      "stale_required_input": "Held · budget changed",
+      "stale_required_input": "Held · Required information changed",
       "stopping": "Stopping",
       "withdrawn": "Withdrawn",
       "held": "Held",
       "rejected": "Rejected",
       "before": "Withdrawn before claim",
-      "requested": "Reconciliation requested",
+      "requested": "Checking delivery status",
       "failed": "Request failed. Refresh and retry.",
       "reconcile": "Reconcile",
       "withdraw": "Withdraw",
@@ -2220,7 +2255,9 @@
       "origin_mismatch": "Destination changed",
       "steer_unavailable": "Guidance unavailable",
       "model_binding_changed": "Model binding changed",
-      "payload_conflict": "Request conflicts with a previous operation."
+      "payload_conflict": "Request conflicts with a previous operation.",
+      "subjectChanged": "Held · {{subject}} changed",
+      "heldReason": "Held · {{reason}}"
     },
     "proposal": {
       "staleNotice": "This proposal is out of date. Refresh, then ask Home for a new proposal.",
@@ -2268,6 +2305,96 @@
         "updateOutcome": "Confirm & update outcome",
         "attachAssignment": "Confirm & link chat"
       }
+    },
+    "title": "Projects",
+    "archived": "Archived",
+    "loading": "Loading projects…",
+    "empty": "No projects tracked yet.",
+    "sessions": "Project sessions",
+    "revoked": "Access to Projects is unavailable or was revoked. Direct chats remain accessible if authorized.",
+    "unavailable": "Projects unavailable",
+    "loadFailed": "Could not load projects",
+    "unavailableHint": "Work tracking is currently unavailable. Direct chats and Stop controls remain usable.",
+    "activity": {
+      "directionUnavailable": "Running · direction unavailable",
+      "waitingApproval": "Waiting for approval",
+      "stoppingDirection": "Stopping · {{direction}}",
+      "unknown": "Activity unknown",
+      "idle": "Idle",
+      "allIdle": "All idle",
+      "noRuns": "No active runs right now."
+    },
+    "result": {
+      "completed": "Completed",
+      "unconfirmed": "Run ended · result unconfirmed",
+      "unconfirmedSummary": "{{summary}} · Run ended · result unconfirmed",
+      "failed": "Run failed",
+      "failedSummary": "Run failed · {{summary}}",
+      "stopped": "Run stopped",
+      "stoppedSummary": "Run stopped · {{summary}}",
+      "interrupted": "Run interrupted",
+      "interruptedSummary": "Run interrupted · {{summary}}",
+      "unknown": "Result status unknown",
+      "unknownSummary": "{{summary}} · Result status unknown",
+      "none": "No confirmed result yet",
+      "next": "Next: {{action}}",
+      "evidenceUnavailable": "Evidence unavailable"
+    },
+    "attention": {
+      "approval": "Approval",
+      "review": "Review",
+      "question": "Question",
+      "needsYou": "Needs you",
+      "needsKind": "Needs you · {{kind}}",
+      "externalWaitLabel": "External wait:",
+      "externalWait": "External wait: {{reason}}"
+    },
+    "live": {
+      "aria": "Live work",
+      "disconnected": "Disconnected from gateway",
+      "unavailable": "Projects store unavailable",
+      "hide": "Hide live directions",
+      "show": "Show live directions"
+    },
+    "subjects": {
+      "budget": "budget",
+      "model": "model",
+      "workspace": "workspace",
+      "assignment": "assignment",
+      "delivery": "delivery state"
+    },
+    "reasons": {
+      "unavailable": "Unavailable",
+      "requiredInput": "Required information changed",
+      "replacementPending": "Session replacement pending",
+      "sourceUnavailable": "Chat information unavailable",
+      "historyUnverified": "Chat history could not be verified",
+      "pendingApprovals": "Chat is waiting for approval",
+      "mixedHistory": "Chat contains incompatible history",
+      "incompatibleRole": "Chat has a different role",
+      "differentProject": "Chat belongs to another project",
+      "homeSession": "Home chat cannot be reused",
+      "workspaceMismatch": "Workspace access does not match",
+      "projectArchived": "Project is archived",
+      "outcomeClosed": "Outcome is unavailable or closed",
+      "reconnectRequired": "Reconnect this chat first",
+      "authorizationInterrupted": "Authorization was interrupted",
+      "authorizationTimedOut": "Authorization timed out",
+      "interruptedBeforeSend": "Interrupted before sending"
+    },
+    "counts": {
+      "running_one": "{{count}} running",
+      "running_other": "{{count}} running",
+      "needsYou_one": "{{count}} needs you",
+      "needsYou_other": "{{count}} needs you",
+      "projects_one": "{{count}} project",
+      "projects_other": "{{count}} projects",
+      "openOutcomes_one": "{{count}} open outcome",
+      "openOutcomes_other": "{{count}} open outcomes",
+      "pastSessions_one": "Past sessions ({{count}})",
+      "pastSessions_other": "Past sessions ({{count}})",
+      "needsReview_one": "{{count}} needs review",
+      "needsReview_other": "{{count}} needs review"
     }
   }
 }

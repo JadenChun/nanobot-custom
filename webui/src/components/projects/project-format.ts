@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type {
   AttentionItemPayload,
   ModelLocality,
@@ -8,113 +9,94 @@ import type {
   SessionProgressPayload,
 } from "@/lib/projects-types";
 
-export function formatLocalityLabel(locality: ModelLocality): "Local" | "Cloud" | "Unknown" {
-  switch (locality) {
-    case "local":
-      return "Local";
-    case "cloud":
-      return "Cloud";
-    default:
-      return "Unknown";
-  }
+export function formatLocalityLabel(locality: ModelLocality, t: TFunction): string {
+  return t(`projects.proposal.locality.${locality}`);
 }
 
 export function formatModelMetadata(
   modelPreset: string | null,
   locality: ModelLocality,
+  t: TFunction,
 ): string | null {
   const preset = modelPreset?.trim();
-  if (preset) {
-    return `${preset} · ${formatLocalityLabel(locality)}`;
-  }
-  if (locality !== "unknown") {
-    return formatLocalityLabel(locality);
-  }
-  return null;
+  if (preset) return `${preset} · ${formatLocalityLabel(locality, t)}`;
+  return locality !== "unknown" ? formatLocalityLabel(locality, t) : null;
 }
 
 export function formatActivityDirection(
   activity: SessionLiveActivityPayload,
+  t: TFunction,
 ): { text: string; unavailable: boolean } {
   const direction = activity.direction?.trim() || "";
   switch (activity.state) {
     case "running":
       return direction
         ? { text: direction, unavailable: false }
-        : { text: "Running · direction unavailable", unavailable: true };
+        : { text: t("projects.activity.directionUnavailable"), unavailable: true };
     case "waiting_approval":
-      return { text: direction || "Waiting for approval", unavailable: false };
+      return { text: direction || t("projects.activity.waitingApproval"), unavailable: false };
     case "stopping":
       return {
-        text: direction ? `Stopping · ${direction}` : "Stopping",
+        text: direction ? t("projects.activity.stoppingDirection", { direction }) : t("projects.dispatch.stopping"),
         unavailable: false,
       };
     case "unknown":
-      return { text: "Activity unknown", unavailable: true };
+      return { text: t("projects.activity.unknown"), unavailable: true };
     case "idle":
     default:
-      return { text: "Idle", unavailable: false };
+      return { text: t("projects.activity.idle"), unavailable: false };
   }
 }
 
-export function formatSettlementResult(progress: SessionProgressPayload): string {
+export function formatSettlementResult(progress: SessionProgressPayload, t: TFunction): string {
   const summary = progress.last_result_summary?.trim() || "";
   switch (progress.settlement_status) {
     case "covered":
-      return summary || "Completed";
+      return summary || t("projects.result.completed");
     case "unconfirmed":
-      return summary
-        ? `${summary} · Run ended · result unconfirmed`
-        : "Run ended · result unconfirmed";
+      return summary ? t("projects.result.unconfirmedSummary", { summary }) : t("projects.result.unconfirmed");
     case "failed":
-      return summary ? `Run failed · ${summary}` : "Run failed";
     case "stopped":
-      return summary ? `Run stopped · ${summary}` : "Run stopped";
     case "interrupted":
-      return summary ? `Run interrupted · ${summary}` : "Run interrupted";
     case "unknown":
-      return summary ? `${summary} · Result status unknown` : "Result status unknown";
+      return summary
+        ? t(`projects.result.${progress.settlement_status}Summary`, { summary })
+        : t(`projects.result.${progress.settlement_status}`);
     case "none":
     default:
-      return summary || "No confirmed result yet";
+      return summary || t("projects.result.none");
   }
 }
 
-export function formatObservedTimestamp(iso: string | null): string | null {
+export function formatObservedTimestamp(iso: string | null, locale: string, now = new Date()): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  const today = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
   try {
-    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return new Intl.DateTimeFormat(locale, today
+      ? { hour: "2-digit", minute: "2-digit" }
+      : { dateStyle: "short", timeStyle: "short" }).format(date);
   } catch {
     return null;
   }
 }
 
-export function formatStripSummary(overview: ProjectsOverviewResponse): string {
+export function formatStripSummary(overview: ProjectsOverviewResponse, t: TFunction): string {
   const parts: string[] = [];
   if (overview.active_run_count > 0) {
-    parts.push(`${overview.active_run_count} running`);
+    parts.push(t("projects.counts.running", { count: overview.active_run_count }));
   }
   if (overview.needs_attention_count > 0) {
-    parts.push(`${overview.needs_attention_count} needs you`);
+    parts.push(t("projects.counts.needsYou", { count: overview.needs_attention_count }));
   }
-  if (parts.length === 0) {
-    return "All idle";
-  }
-  return parts.join(" · ");
+  return parts.length ? parts.join(" · ") : t("projects.activity.allIdle");
 }
 
-export function formatAttentionKindLabel(kind: AttentionItemPayload["kind"]): string {
-  switch (kind) {
-    case "approval":
-      return "Approval";
-    case "review":
-      return "Review";
-    case "question":
-    default:
-      return "Question";
-  }
+export function formatAttentionKindLabel(kind: AttentionItemPayload["kind"], t: TFunction): string {
+  return t(`projects.attention.${kind}`);
 }
 
 export interface LiveStripRowEntry {

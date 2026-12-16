@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "Actualizando detalles del proyecto…"
     },
     "stale": {
-      "badge": "Desactualizado"
+      "badge": "Desactualizado",
+      "disconnected": "Desconectado",
+      "unavailable": "Almacenamiento no disponible",
+      "expired": "Necesita actualizarse",
+      "withReason": "Desactualizado · {{reason}}"
     },
     "actions": {
       "openChat": "Abrir chat",
       "refresh": "Actualizar",
-      "retry": "Reintentar"
+      "retry": "Reintentar",
+      "back": "Volver",
+      "toggleSidebar": "Mostrar u ocultar barra lateral",
+      "refreshProjects": "Actualizar proyectos"
     },
     "approval": {
       "separateLabel": "Aprobación de ejecución · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "Resumen breve de lo que entrega este proyecto",
       "workspaceRefsLabel": "Rutas del espacio de trabajo (opcional, separadas por comas)",
       "submit": "Crear proyecto",
-      "failed": "No se pudo crear el proyecto."
+      "failed": "No se pudo crear el proyecto.",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "Pregunta de trabajo: {{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "Nuevo valor de decisión",
       "reasonLabel": "Motivo",
       "reasonPlaceholder": "Motivo de la corrección",
-      "saveCorrection": "Guardar corrección"
+      "saveCorrection": "Guardar corrección",
+      "revision": "rev {{revision}}"
     },
     "flaggedResults": {
       "heading": "Resultados que requieren revisión",
-      "badge": "Requiere revisión"
+      "badge": "Requiere revisión",
+      "revisions": "{{summary}} — usó rev {{used}}, rev actual {{current}}"
     },
     "outcomes": {
       "new": "Nuevo resultado",
@@ -2118,7 +2129,12 @@
       "resume": "Reanudar",
       "cancel": "Cancelar",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "Reabrir"
+      "reopen": "Reabrir",
+      "disposition": {
+        "open": "Abierto",
+        "accepted": "Aceptado",
+        "cancelled": "Cancelado"
+      }
     },
     "assignments": {
       "linkChat": "Vincular chat",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "No se pudo reconectar el chat.",
       "endLink": "Terminar vínculo",
       "ended": "Vínculo terminado para {{role}}.",
-      "endFailed": "No se pudo terminar el vínculo."
+      "endFailed": "No se pudo terminar el vínculo.",
+      "rolePlaceholder": "Redacción",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "Iniciado desde · {{status}}",
+      "originStatus": {
+        "mismatch": "El chat cambió",
+        "missing": "Chat no disponible",
+        "unknown": "Chat sin verificar",
+        "verified": "Chat verificado",
+        "origin_reset": "Chat reiniciado"
+      }
     },
     "artifacts": {
       "heading": "Instantáneas compartidas",
@@ -2155,7 +2181,15 @@
       "recipient": "Destinatario: {{assignment}}",
       "revokeAction": "Revocar",
       "revoked": "Instantánea revocada: {{label}}.",
-      "revokeFailed": "No se pudo revocar la instantánea."
+      "revokeFailed": "No se pudo revocar la instantánea.",
+      "labelPlaceholder": "Comparación v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "Activo",
+        "revoked": "Revocado",
+        "expired": "Caducado"
+      }
     },
     "creation": {
       "pending": "Confirmación pendiente",
@@ -2183,7 +2217,8 @@
       "discardHint": "¿Descartar esta vista previa? Solo se eliminará su directorio reservado si está vacío.",
       "confirmAbandon": "Confirmar abandono",
       "confirmDiscard": "Confirmar descarte",
-      "exitDone": "Solicitud cerrada."
+      "exitDone": "Solicitud cerrada.",
+      "sandbox": "Entorno aislado · {{workspace}}"
     },
     "dispatch": {
       "ready": "Listo",
@@ -2194,13 +2229,13 @@
       "consumed": "Procesado",
       "unconfirmed": "Entrega sin confirmar",
       "receipt_mismatch": "No se pudo verificar la entrega",
-      "stale_required_input": "En espera · presupuesto modificado",
+      "stale_required_input": "En espera · La información requerida cambió",
       "stopping": "Deteniendo",
       "withdrawn": "Retirado",
       "held": "En espera",
       "rejected": "Rechazado",
       "before": "Retirado antes de la asignación",
-      "requested": "Conciliación solicitada",
+      "requested": "Comprobando el estado de entrega",
       "failed": "Error de solicitud. Actualiza y reintenta.",
       "reconcile": "Conciliar",
       "withdraw": "Retirar",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "Destino modificado",
       "steer_unavailable": "Indicaciones no disponibles",
       "model_binding_changed": "Configuración del modelo modificada",
-      "payload_conflict": "Conflicto con una operación previa."
+      "payload_conflict": "Conflicto con una operación previa.",
+      "subjectChanged": "En espera · {{subject}} cambió",
+      "heldReason": "En espera · {{reason}}"
     },
     "proposal": {
       "staleNotice": "Esta propuesta está desactualizada. Actualiza y pide una nueva propuesta en Inicio.",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "Confirmar y actualizar resultado",
         "attachAssignment": "Confirmar y vincular chat"
       }
+    },
+    "title": "Proyectos",
+    "archived": "Archivado",
+    "loading": "Cargando proyectos…",
+    "empty": "Aún no hay proyectos en seguimiento.",
+    "sessions": "Sesiones del proyecto",
+    "revoked": "El acceso a Proyectos no está disponible o se ha revocado. Los chats directos siguen accesibles si tienes autorización.",
+    "unavailable": "Proyectos no disponibles",
+    "loadFailed": "No se pudieron cargar los proyectos",
+    "unavailableHint": "El seguimiento del trabajo no está disponible. Los chats directos y los controles para detener siguen disponibles.",
+    "activity": {
+      "directionUnavailable": "En ejecución · dirección no disponible",
+      "waitingApproval": "Esperando aprobación",
+      "stoppingDirection": "Deteniendo · {{direction}}",
+      "unknown": "Actividad desconocida",
+      "idle": "Inactivo",
+      "allIdle": "Todo inactivo",
+      "noRuns": "No hay ejecuciones activas ahora."
+    },
+    "result": {
+      "completed": "Completado",
+      "unconfirmed": "Ejecución finalizada · resultado sin confirmar",
+      "unconfirmedSummary": "{{summary}} · Ejecución finalizada · resultado sin confirmar",
+      "failed": "La ejecución falló",
+      "failedSummary": "La ejecución falló · {{summary}}",
+      "stopped": "Ejecución detenida",
+      "stoppedSummary": "Ejecución detenida · {{summary}}",
+      "interrupted": "Ejecución interrumpida",
+      "interruptedSummary": "Ejecución interrumpida · {{summary}}",
+      "unknown": "Estado del resultado desconocido",
+      "unknownSummary": "{{summary}} · Estado del resultado desconocido",
+      "none": "Aún no hay resultado confirmado",
+      "next": "Siguiente: {{action}}",
+      "evidenceUnavailable": "Evidencia no disponible"
+    },
+    "attention": {
+      "approval": "Aprobación",
+      "review": "Revisión",
+      "question": "Pregunta",
+      "needsYou": "Te necesita",
+      "needsKind": "Te necesita · {{kind}}",
+      "externalWaitLabel": "Espera externa:",
+      "externalWait": "Espera externa: {{reason}}"
+    },
+    "live": {
+      "aria": "Trabajo en curso",
+      "disconnected": "Desconectado de la pasarela",
+      "unavailable": "Almacenamiento de proyectos no disponible",
+      "hide": "Ocultar direcciones en curso",
+      "show": "Mostrar direcciones en curso"
+    },
+    "subjects": {
+      "budget": "el presupuesto",
+      "model": "el modelo",
+      "workspace": "el espacio de trabajo",
+      "assignment": "la asignación",
+      "delivery": "el estado de entrega"
+    },
+    "reasons": {
+      "unavailable": "No disponible",
+      "requiredInput": "La información requerida cambió",
+      "replacementPending": "Sustitución de sesión pendiente",
+      "sourceUnavailable": "Información del chat no disponible",
+      "historyUnverified": "No se pudo verificar el historial del chat",
+      "pendingApprovals": "El chat espera aprobación",
+      "mixedHistory": "El chat contiene historial incompatible",
+      "incompatibleRole": "El chat tiene otro rol",
+      "differentProject": "El chat pertenece a otro proyecto",
+      "homeSession": "El chat de Inicio no se puede reutilizar",
+      "workspaceMismatch": "El acceso al espacio de trabajo no coincide",
+      "projectArchived": "El proyecto está archivado",
+      "outcomeClosed": "El resultado no está disponible o está cerrado",
+      "reconnectRequired": "Vuelve a conectar este chat primero",
+      "authorizationInterrupted": "La autorización se interrumpió",
+      "authorizationTimedOut": "La autorización agotó el tiempo",
+      "interruptedBeforeSend": "Interrumpido antes del envío"
+    },
+    "counts": {
+      "running_one": "{{count}} en ejecución",
+      "running_other": "{{count}} en ejecución",
+      "needsYou_one": "{{count}} te necesita",
+      "needsYou_other": "{{count}} te necesitan",
+      "projects_one": "{{count}} proyecto",
+      "projects_other": "{{count}} proyectos",
+      "openOutcomes_one": "{{count}} resultado abierto",
+      "openOutcomes_other": "{{count}} resultados abiertos",
+      "pastSessions_one": "Sesiones anteriores ({{count}})",
+      "pastSessions_other": "Sesiones anteriores ({{count}})",
+      "needsReview_one": "{{count}} necesita revisión",
+      "needsReview_other": "{{count}} necesitan revisión"
     }
   }
 }

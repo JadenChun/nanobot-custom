@@ -38,10 +38,10 @@ it("keeps a recovered request inert until an explicit reconciliation", async () 
   const props = { project, transport: { requestMutation }, onRefresh: vi.fn(), onOpenChat: vi.fn(),
     options: { ...options, items: [{ ...view, state: "pending" as const }] } };
   const page = render(<ProjectCreationControls {...props} stale />);
-  expect(screen.getByText("Reconcile")).toBeDisabled();
+  expect(screen.getByText("Check creation status")).toBeDisabled();
   page.rerender(<ProjectCreationControls {...props} stale={false} />);
   expect(requestMutation).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Reconcile"));
+  fireEvent.click(screen.getByText("Check creation status"));
   await waitFor(() => expect(props.onRefresh).toHaveBeenCalledOnce());
   expect(requestMutation.mock.calls[0][0]).toBe("projects.creation.reconcile");
 });
@@ -120,7 +120,7 @@ it("shows creation-status guidance for launch_held and never retries automatical
   const props = { project, options: { ...options, items: [item] }, transport: { requestMutation },
     onOpenChat: vi.fn(), onRefresh: refresh, stale: false };
   const page = render(<ProjectCreationControls {...props} />);
-  fireEvent.click(screen.getByRole("button", { name: "Reconcile" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check creation status" }));
   await screen.findByText("Check creation status");
   expect(refresh).toHaveBeenCalledOnce();
   page.rerender(<ProjectCreationControls {...props} />);

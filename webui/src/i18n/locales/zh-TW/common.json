@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "正在重新整理專案詳細資料…"
     },
     "stale": {
-      "badge": "已過期"
+      "badge": "已過期",
+      "disconnected": "已中斷連線",
+      "unavailable": "儲存空間無法使用",
+      "expired": "需要重新整理",
+      "withReason": "已過期 · {{reason}}"
     },
     "actions": {
       "openChat": "開啟對話",
       "refresh": "重新整理",
-      "retry": "重試"
+      "retry": "重試",
+      "back": "返回",
+      "toggleSidebar": "切換側邊欄",
+      "refreshProjects": "重新整理專案"
     },
     "approval": {
       "separateLabel": "執行時期核准 · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "簡述此專案的交付內容",
       "workspaceRefsLabel": "工作區路徑（選填，以逗號分隔）",
       "submit": "建立專案",
-      "failed": "無法建立專案。"
+      "failed": "無法建立專案。",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "工作問題：{{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "新的決定值",
       "reasonLabel": "原因",
       "reasonPlaceholder": "修正原因",
-      "saveCorrection": "儲存修正"
+      "saveCorrection": "儲存修正",
+      "revision": "修訂版 {{revision}}"
     },
     "flaggedResults": {
       "heading": "需要覆核的結果",
-      "badge": "需要覆核"
+      "badge": "需要覆核",
+      "revisions": "{{summary}} — 使用修訂版 {{used}}，目前為 {{current}}"
     },
     "outcomes": {
       "new": "新增目標",
@@ -2118,7 +2129,12 @@
       "resume": "繼續",
       "cancel": "取消",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "重新開啟"
+      "reopen": "重新開啟",
+      "disposition": {
+        "open": "未完成",
+        "accepted": "已接受",
+        "cancelled": "已取消"
+      }
     },
     "assignments": {
       "linkChat": "連結對話",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "無法重新連線對話。",
       "endLink": "結束連結",
       "ended": "已結束 {{role}} 的連結。",
-      "endFailed": "無法結束連結。"
+      "endFailed": "無法結束連結。",
+      "rolePlaceholder": "草擬",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "起始來源 · {{status}}",
+      "originStatus": {
+        "mismatch": "聊天已變更",
+        "missing": "聊天無法使用",
+        "unknown": "聊天未經驗證",
+        "verified": "聊天已驗證",
+        "origin_reset": "聊天已重設"
+      }
     },
     "artifacts": {
       "heading": "共用快照",
@@ -2155,7 +2181,15 @@
       "recipient": "接收方：{{assignment}}",
       "revokeAction": "撤銷",
       "revoked": "已撤銷快照 {{label}}。",
-      "revokeFailed": "無法撤銷快照。"
+      "revokeFailed": "無法撤銷快照。",
+      "labelPlaceholder": "比較 v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "有效",
+        "revoked": "已撤銷",
+        "expired": "已過期"
+      }
     },
     "creation": {
       "pending": "等待確認",
@@ -2183,7 +2217,8 @@
       "discardHint": "捨棄此預覽？僅會刪除預留的空目錄。",
       "confirmAbandon": "確認放棄",
       "confirmDiscard": "確認捨棄",
-      "exitDone": "請求已關閉。"
+      "exitDone": "請求已關閉。",
+      "sandbox": "沙箱 · {{workspace}}"
     },
     "dispatch": {
       "ready": "就緒",
@@ -2194,13 +2229,13 @@
       "consumed": "已處理",
       "unconfirmed": "傳送未確認",
       "receipt_mismatch": "無法驗證傳送情況",
-      "stale_required_input": "已暫停 · 預算已變更",
+      "stale_required_input": "已暫停 · 所需資訊已變更",
       "stopping": "正在停止",
       "withdrawn": "已撤回",
       "held": "已暫停",
       "rejected": "已拒絕",
       "before": "已在領取前撤回",
-      "requested": "已要求核對",
+      "requested": "正在檢查傳送狀態",
       "failed": "要求失敗。請重新整理後重試。",
       "reconcile": "核對",
       "withdraw": "撤回",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "目標已變更",
       "steer_unavailable": "無法傳送指引",
       "model_binding_changed": "模型設定已變更",
-      "payload_conflict": "與先前的操作衝突。"
+      "payload_conflict": "與先前的操作衝突。",
+      "subjectChanged": "已暫停 · {{subject}}已變更",
+      "heldReason": "已暫停 · {{reason}}"
     },
     "proposal": {
       "staleNotice": "此提案已過期。請重新整理，然後在首頁請求新提案。",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "確認並更新結果",
         "attachAssignment": "確認並連結對話"
       }
+    },
+    "title": "專案",
+    "archived": "已封存",
+    "loading": "正在載入專案…",
+    "empty": "尚無追蹤中的專案。",
+    "sessions": "專案工作階段",
+    "revoked": "專案存取無法使用或已撤銷。獲得授權後仍可使用直接聊天。",
+    "unavailable": "專案無法使用",
+    "loadFailed": "無法載入專案",
+    "unavailableHint": "工作追蹤暫時無法使用。仍可使用直接聊天和停止控制。",
+    "activity": {
+      "directionUnavailable": "執行中 · 方向無法取得",
+      "waitingApproval": "等待核准",
+      "stoppingDirection": "正在停止 · {{direction}}",
+      "unknown": "活動狀態不明",
+      "idle": "閒置",
+      "allIdle": "全部閒置",
+      "noRuns": "目前沒有執行中的工作。"
+    },
+    "result": {
+      "completed": "已完成",
+      "unconfirmed": "執行已結束 · 結果未確認",
+      "unconfirmedSummary": "{{summary}} · 執行已結束 · 結果未確認",
+      "failed": "執行失敗",
+      "failedSummary": "執行失敗 · {{summary}}",
+      "stopped": "執行已停止",
+      "stoppedSummary": "執行已停止 · {{summary}}",
+      "interrupted": "執行已中斷",
+      "interruptedSummary": "執行已中斷 · {{summary}}",
+      "unknown": "結果狀態不明",
+      "unknownSummary": "{{summary}} · 結果狀態不明",
+      "none": "尚無已確認的結果",
+      "next": "下一步：{{action}}",
+      "evidenceUnavailable": "證據無法取得"
+    },
+    "attention": {
+      "approval": "核准",
+      "review": "審查",
+      "question": "問題",
+      "needsYou": "需要你處理",
+      "needsKind": "需要你處理 · {{kind}}",
+      "externalWaitLabel": "等待外部回應：",
+      "externalWait": "等待外部回應：{{reason}}"
+    },
+    "live": {
+      "aria": "即時工作",
+      "disconnected": "已與閘道中斷連線",
+      "unavailable": "專案儲存空間無法使用",
+      "hide": "隱藏即時方向",
+      "show": "顯示即時方向"
+    },
+    "subjects": {
+      "budget": "預算",
+      "model": "模型",
+      "workspace": "工作區",
+      "assignment": "指派",
+      "delivery": "傳送狀態"
+    },
+    "reasons": {
+      "unavailable": "無法使用",
+      "requiredInput": "所需資訊已變更",
+      "replacementPending": "等待替換工作階段",
+      "sourceUnavailable": "聊天資訊無法取得",
+      "historyUnverified": "無法驗證聊天記錄",
+      "pendingApprovals": "聊天正在等待核准",
+      "mixedHistory": "聊天包含不相容的記錄",
+      "incompatibleRole": "聊天角色不同",
+      "differentProject": "聊天屬於其他專案",
+      "homeSession": "無法重複使用首頁聊天",
+      "workspaceMismatch": "工作區存取權限不符",
+      "projectArchived": "專案已封存",
+      "outcomeClosed": "成果無法使用或已關閉",
+      "reconnectRequired": "請先重新連線此聊天",
+      "authorizationInterrupted": "授權已中斷",
+      "authorizationTimedOut": "授權逾時",
+      "interruptedBeforeSend": "傳送前已中斷"
+    },
+    "counts": {
+      "running_one": "{{count}} 個執行中",
+      "running_other": "{{count}} 個執行中",
+      "needsYou_one": "{{count}} 個需要你處理",
+      "needsYou_other": "{{count}} 個需要你處理",
+      "projects_one": "{{count}} 個專案",
+      "projects_other": "{{count}} 個專案",
+      "openOutcomes_one": "{{count}} 個未完成成果",
+      "openOutcomes_other": "{{count}} 個未完成成果",
+      "pastSessions_one": "過往工作階段（{{count}}）",
+      "pastSessions_other": "過往工作階段（{{count}}）",
+      "needsReview_one": "{{count}} 個需要審查",
+      "needsReview_other": "{{count}} 個需要審查"
     }
   }
 }

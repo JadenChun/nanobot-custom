@@ -382,7 +382,7 @@ describe("confirmed dispatch", () => {
   });
 
   it.each([
-    ["stale_required_input", "Held · budget changed"],
+    ["stale_required_input", "Held · Required information changed"],
     ["duplicate_step_claim", "Another device already claimed this step."],
     ["worker_busy", "Worker busy"],
     ["capacity_exceeded", "Delivery capacity reached"],
@@ -394,6 +394,19 @@ describe("confirmed dispatch", () => {
     fireEvent.click(screen.getByText("Send to Drafting"));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.queryByText("Confirm send despite overlap")).toBeNull();
+  });
+
+  it.each([
+    ["Held · model changed", "Held · model changed"],
+    ["Held · workspace changed", "Held · workspace changed"],
+    ["Held · secret_subject changed", "Held · Required information changed"],
+  ])("shows a safe changed-subject label from a dispatch error (%s)", async (detail, label) => {
+    const requestMutation = vi.fn().mockRejectedValue({ status: 409, error: "stale_required_input", detail });
+    render(<WorkProposalCard proposal={proposal} dispatchCapabilities={capabilities}
+      transport={{ requestMutation }} />);
+    fireEvent.click(screen.getByText("Send to Drafting"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(label);
+    expect(screen.queryByText(/stale_required_input|secret_subject/)).toBeNull();
   });
 
   it("keeps the operation through disconnect and yields to refreshed status", async () => {

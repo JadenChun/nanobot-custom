@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "プロジェクトの詳細を更新中…"
     },
     "stale": {
-      "badge": "古い情報"
+      "badge": "古い情報",
+      "disconnected": "接続が切れています",
+      "unavailable": "ストアを利用できません",
+      "expired": "更新が必要",
+      "withReason": "古い情報 · {{reason}}"
     },
     "actions": {
       "openChat": "チャットを開く",
       "refresh": "更新",
-      "retry": "再試行"
+      "retry": "再試行",
+      "back": "戻る",
+      "toggleSidebar": "サイドバーを切り替え",
+      "refreshProjects": "プロジェクトを更新"
     },
     "approval": {
       "separateLabel": "実行承認 · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "このプロジェクトの目的を簡潔に入力",
       "workspaceRefsLabel": "ワークスペースパス（任意、カンマ区切り）",
       "submit": "プロジェクトを作成",
-      "failed": "プロジェクトを作成できませんでした。"
+      "failed": "プロジェクトを作成できませんでした。",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "作業質問: {{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "新しい決定値",
       "reasonLabel": "理由",
       "reasonPlaceholder": "訂正の理由",
-      "saveCorrection": "訂正を保存"
+      "saveCorrection": "訂正を保存",
+      "revision": "リビジョン {{revision}}"
     },
     "flaggedResults": {
       "heading": "確認が必要な結果",
-      "badge": "要確認"
+      "badge": "要確認",
+      "revisions": "{{summary}} — 使用リビジョン {{used}}、現在 {{current}}"
     },
     "outcomes": {
       "new": "新しい成果",
@@ -2118,7 +2129,12 @@
       "resume": "再開",
       "cancel": "キャンセル",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "再開する"
+      "reopen": "再開する",
+      "disposition": {
+        "open": "未完了",
+        "accepted": "受け入れ済み",
+        "cancelled": "キャンセル済み"
+      }
     },
     "assignments": {
       "linkChat": "チャットをリンク",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "チャットを再接続できませんでした。",
       "endLink": "リンク解除",
       "ended": "{{role}} のリンクを解除しました。",
-      "endFailed": "リンクを解除できませんでした。"
+      "endFailed": "リンクを解除できませんでした。",
+      "rolePlaceholder": "下書き作成",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "開始元 · {{status}}",
+      "originStatus": {
+        "mismatch": "チャットが変更されました",
+        "missing": "チャットを利用できません",
+        "unknown": "未確認のチャット",
+        "verified": "確認済みのチャット",
+        "origin_reset": "チャットがリセットされました"
+      }
     },
     "artifacts": {
       "heading": "共有スナップショット",
@@ -2155,7 +2181,15 @@
       "recipient": "宛先: {{assignment}}",
       "revokeAction": "取り消し",
       "revoked": "スナップショットを取り消しました: {{label}}",
-      "revokeFailed": "スナップショットを取り消せませんでした。"
+      "revokeFailed": "スナップショットを取り消せませんでした。",
+      "labelPlaceholder": "比較 v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "有効",
+        "revoked": "取り消し済み",
+        "expired": "期限切れ"
+      }
     },
     "creation": {
       "pending": "確認待ち",
@@ -2183,7 +2217,8 @@
       "discardHint": "このプレビューを破棄しますか？予約された空のディレクトリのみが削除されます。",
       "confirmAbandon": "中止を確定",
       "confirmDiscard": "破棄を確定",
-      "exitDone": "リクエストを終了しました。"
+      "exitDone": "リクエストを終了しました。",
+      "sandbox": "サンドボックス · {{workspace}}"
     },
     "dispatch": {
       "ready": "準備完了",
@@ -2194,13 +2229,13 @@
       "consumed": "処理済み",
       "unconfirmed": "配信未確認",
       "receipt_mismatch": "配信を確認できませんでした",
-      "stale_required_input": "保留 · 予算変更",
+      "stale_required_input": "保留 · 必要な情報が変更されました",
       "stopping": "停止中",
       "withdrawn": "撤回済み",
       "held": "保留",
       "rejected": "拒否済み",
       "before": "引き受け前に撤回しました",
-      "requested": "照合を依頼しました",
+      "requested": "配信状況を確認中",
       "failed": "リクエスト失敗。更新して再試行してください。",
       "reconcile": "照合",
       "withdraw": "撤回",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "送信先変更",
       "steer_unavailable": "指示を送信できません",
       "model_binding_changed": "モデル設定変更",
-      "payload_conflict": "以前の操作と競合しています。"
+      "payload_conflict": "以前の操作と競合しています。",
+      "subjectChanged": "保留 · {{subject}}が変更されました",
+      "heldReason": "保留 · {{reason}}"
     },
     "proposal": {
       "staleNotice": "この提案は古くなっています。更新してから、ホームで新しい提案を依頼してください。",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "確認して成果を更新",
         "attachAssignment": "確認してチャットをリンク"
       }
+    },
+    "title": "プロジェクト",
+    "archived": "アーカイブ済み",
+    "loading": "プロジェクトを読み込み中…",
+    "empty": "追跡中のプロジェクトはありません。",
+    "sessions": "プロジェクトのセッション",
+    "revoked": "プロジェクトへのアクセスが利用できないか、取り消されました。権限があれば直接チャットは引き続き利用できます。",
+    "unavailable": "プロジェクトを利用できません",
+    "loadFailed": "プロジェクトを読み込めませんでした",
+    "unavailableHint": "現在、作業の追跡を利用できません。直接チャットと停止操作は引き続き利用できます。",
+    "activity": {
+      "directionUnavailable": "実行中 · 方針を取得できません",
+      "waitingApproval": "承認待ち",
+      "stoppingDirection": "停止中 · {{direction}}",
+      "unknown": "動作状況不明",
+      "idle": "待機中",
+      "allIdle": "すべて待機中",
+      "noRuns": "現在実行中の処理はありません。"
+    },
+    "result": {
+      "completed": "完了",
+      "unconfirmed": "実行終了 · 結果未確認",
+      "unconfirmedSummary": "{{summary}} · 実行終了 · 結果未確認",
+      "failed": "実行失敗",
+      "failedSummary": "実行失敗 · {{summary}}",
+      "stopped": "実行停止",
+      "stoppedSummary": "実行停止 · {{summary}}",
+      "interrupted": "実行中断",
+      "interruptedSummary": "実行中断 · {{summary}}",
+      "unknown": "結果の状態不明",
+      "unknownSummary": "{{summary}} · 結果の状態不明",
+      "none": "確認済みの結果はまだありません",
+      "next": "次へ: {{action}}",
+      "evidenceUnavailable": "根拠を取得できません"
+    },
+    "attention": {
+      "approval": "承認",
+      "review": "確認",
+      "question": "質問",
+      "needsYou": "対応が必要",
+      "needsKind": "対応が必要 · {{kind}}",
+      "externalWaitLabel": "外部の応答待ち:",
+      "externalWait": "外部の応答待ち: {{reason}}"
+    },
+    "live": {
+      "aria": "作業状況",
+      "disconnected": "ゲートウェイとの接続が切れています",
+      "unavailable": "プロジェクトストアを利用できません",
+      "hide": "現在の方針を非表示",
+      "show": "現在の方針を表示"
+    },
+    "subjects": {
+      "budget": "予算",
+      "model": "モデル",
+      "workspace": "ワークスペース",
+      "assignment": "割り当て",
+      "delivery": "配信状態"
+    },
+    "reasons": {
+      "unavailable": "利用できません",
+      "requiredInput": "必要な情報が変更されました",
+      "replacementPending": "セッションの置き換え待ち",
+      "sourceUnavailable": "チャット情報を取得できません",
+      "historyUnverified": "チャット履歴を確認できませんでした",
+      "pendingApprovals": "チャットは承認待ちです",
+      "mixedHistory": "チャットに互換性のない履歴があります",
+      "incompatibleRole": "チャットの役割が異なります",
+      "differentProject": "チャットは別のプロジェクトに属しています",
+      "homeSession": "ホームのチャットは再利用できません",
+      "workspaceMismatch": "ワークスペースのアクセス権が一致しません",
+      "projectArchived": "プロジェクトはアーカイブされています",
+      "outcomeClosed": "成果は利用できないか終了しています",
+      "reconnectRequired": "先にこのチャットを再接続してください",
+      "authorizationInterrupted": "認証が中断されました",
+      "authorizationTimedOut": "認証がタイムアウトしました",
+      "interruptedBeforeSend": "送信前に中断されました"
+    },
+    "counts": {
+      "running_one": "{{count}} 件実行中",
+      "running_other": "{{count}} 件実行中",
+      "needsYou_one": "{{count}} 件要対応",
+      "needsYou_other": "{{count}} 件要対応",
+      "projects_one": "{{count}} 件のプロジェクト",
+      "projects_other": "{{count}} 件のプロジェクト",
+      "openOutcomes_one": "{{count}} 件の未完了の成果",
+      "openOutcomes_other": "{{count}} 件の未完了の成果",
+      "pastSessions_one": "過去のセッション ({{count}})",
+      "pastSessions_other": "過去のセッション ({{count}})",
+      "needsReview_one": "{{count}} 件要確認",
+      "needsReview_other": "{{count}} 件要確認"
     }
   }
 }

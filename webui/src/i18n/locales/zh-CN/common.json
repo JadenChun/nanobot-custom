@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "正在刷新项目详情…"
     },
     "stale": {
-      "badge": "已过期"
+      "badge": "已过期",
+      "disconnected": "已断开连接",
+      "unavailable": "存储不可用",
+      "expired": "需要刷新",
+      "withReason": "已过期 · {{reason}}"
     },
     "actions": {
       "openChat": "打开对话",
       "refresh": "刷新",
-      "retry": "重试"
+      "retry": "重试",
+      "back": "返回",
+      "toggleSidebar": "切换侧边栏",
+      "refreshProjects": "刷新项目"
     },
     "approval": {
       "separateLabel": "运行时审批 · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "简述该项目的交付内容",
       "workspaceRefsLabel": "工作区路径（可选，逗号分隔）",
       "submit": "创建项目",
-      "failed": "无法创建项目。"
+      "failed": "无法创建项目。",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "工作问题：{{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "新的决定值",
       "reasonLabel": "原因",
       "reasonPlaceholder": "修正原因",
-      "saveCorrection": "保存修正"
+      "saveCorrection": "保存修正",
+      "revision": "修订版 {{revision}}"
     },
     "flaggedResults": {
       "heading": "需要复核的结果",
-      "badge": "需要复核"
+      "badge": "需要复核",
+      "revisions": "{{summary}} — 使用修订版 {{used}}，当前为 {{current}}"
     },
     "outcomes": {
       "new": "新建目标",
@@ -2118,7 +2129,12 @@
       "resume": "恢复",
       "cancel": "取消",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "重新打开"
+      "reopen": "重新打开",
+      "disposition": {
+        "open": "未完成",
+        "accepted": "已接受",
+        "cancelled": "已取消"
+      }
     },
     "assignments": {
       "linkChat": "关联对话",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "无法重新连接对话。",
       "endLink": "结束关联",
       "ended": "已结束 {{role}} 的关联。",
-      "endFailed": "无法结束关联。"
+      "endFailed": "无法结束关联。",
+      "rolePlaceholder": "起草",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "起始来源 · {{status}}",
+      "originStatus": {
+        "mismatch": "聊天已更改",
+        "missing": "聊天不可用",
+        "unknown": "聊天未经验证",
+        "verified": "聊天已验证",
+        "origin_reset": "聊天已重置"
+      }
     },
     "artifacts": {
       "heading": "共享快照",
@@ -2155,7 +2181,15 @@
       "recipient": "接收方：{{assignment}}",
       "revokeAction": "撤销",
       "revoked": "已撤销快照 {{label}}。",
-      "revokeFailed": "无法撤销快照。"
+      "revokeFailed": "无法撤销快照。",
+      "labelPlaceholder": "对比 v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "有效",
+        "revoked": "已撤销",
+        "expired": "已过期"
+      }
     },
     "creation": {
       "pending": "等待确认",
@@ -2183,7 +2217,8 @@
       "discardHint": "丢弃此预览？仅会删除预留的空目录。",
       "confirmAbandon": "确认放弃",
       "confirmDiscard": "确认丢弃",
-      "exitDone": "请求已关闭。"
+      "exitDone": "请求已关闭。",
+      "sandbox": "沙箱 · {{workspace}}"
     },
     "dispatch": {
       "ready": "就绪",
@@ -2194,13 +2229,13 @@
       "consumed": "已处理",
       "unconfirmed": "投递未确认",
       "receipt_mismatch": "无法核实投递情况",
-      "stale_required_input": "已暂停 · 预算已更改",
+      "stale_required_input": "已暂停 · 所需信息已更改",
       "stopping": "正在停止",
       "withdrawn": "已撤回",
       "held": "已暂停",
       "rejected": "已拒绝",
       "before": "已在领取前撤回",
-      "requested": "已请求核对",
+      "requested": "正在检查发送状态",
       "failed": "请求失败。请刷新后重试。",
       "reconcile": "核对",
       "withdraw": "撤回",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "目标已更改",
       "steer_unavailable": "无法发送指导",
       "model_binding_changed": "模型配置已更改",
-      "payload_conflict": "与之前的操作冲突。"
+      "payload_conflict": "与之前的操作冲突。",
+      "subjectChanged": "已暂停 · {{subject}}已更改",
+      "heldReason": "已暂停 · {{reason}}"
     },
     "proposal": {
       "staleNotice": "此提案已过期。请刷新，然后在首页请求新提案。",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "确认并更新结果",
         "attachAssignment": "确认并关联会话"
       }
+    },
+    "title": "项目",
+    "archived": "已归档",
+    "loading": "正在加载项目…",
+    "empty": "尚无跟踪的项目。",
+    "sessions": "项目会话",
+    "revoked": "项目访问不可用或已被撤销。获得授权后仍可使用直接聊天。",
+    "unavailable": "项目不可用",
+    "loadFailed": "无法加载项目",
+    "unavailableHint": "工作跟踪暂不可用。仍可使用直接聊天和停止控制。",
+    "activity": {
+      "directionUnavailable": "运行中 · 方向不可用",
+      "waitingApproval": "等待批准",
+      "stoppingDirection": "正在停止 · {{direction}}",
+      "unknown": "活动未知",
+      "idle": "空闲",
+      "allIdle": "全部空闲",
+      "noRuns": "当前没有正在运行的任务。"
+    },
+    "result": {
+      "completed": "已完成",
+      "unconfirmed": "运行已结束 · 结果未确认",
+      "unconfirmedSummary": "{{summary}} · 运行已结束 · 结果未确认",
+      "failed": "运行失败",
+      "failedSummary": "运行失败 · {{summary}}",
+      "stopped": "运行已停止",
+      "stoppedSummary": "运行已停止 · {{summary}}",
+      "interrupted": "运行已中断",
+      "interruptedSummary": "运行已中断 · {{summary}}",
+      "unknown": "结果状态未知",
+      "unknownSummary": "{{summary}} · 结果状态未知",
+      "none": "尚无已确认的结果",
+      "next": "下一步：{{action}}",
+      "evidenceUnavailable": "证据不可用"
+    },
+    "attention": {
+      "approval": "批准",
+      "review": "审核",
+      "question": "问题",
+      "needsYou": "需要你处理",
+      "needsKind": "需要你处理 · {{kind}}",
+      "externalWaitLabel": "等待外部响应：",
+      "externalWait": "等待外部响应：{{reason}}"
+    },
+    "live": {
+      "aria": "实时工作",
+      "disconnected": "已与网关断开连接",
+      "unavailable": "项目存储不可用",
+      "hide": "隐藏实时方向",
+      "show": "显示实时方向"
+    },
+    "subjects": {
+      "budget": "预算",
+      "model": "模型",
+      "workspace": "工作区",
+      "assignment": "分配",
+      "delivery": "发送状态"
+    },
+    "reasons": {
+      "unavailable": "不可用",
+      "requiredInput": "所需信息已更改",
+      "replacementPending": "等待替换会话",
+      "sourceUnavailable": "聊天信息不可用",
+      "historyUnverified": "无法验证聊天记录",
+      "pendingApprovals": "聊天正在等待批准",
+      "mixedHistory": "聊天包含不兼容的记录",
+      "incompatibleRole": "聊天角色不同",
+      "differentProject": "聊天属于其他项目",
+      "homeSession": "无法复用主页聊天",
+      "workspaceMismatch": "工作区访问权限不匹配",
+      "projectArchived": "项目已归档",
+      "outcomeClosed": "成果不可用或已关闭",
+      "reconnectRequired": "请先重新连接此聊天",
+      "authorizationInterrupted": "授权已中断",
+      "authorizationTimedOut": "授权超时",
+      "interruptedBeforeSend": "发送前已中断"
+    },
+    "counts": {
+      "running_one": "{{count}} 个运行中",
+      "running_other": "{{count}} 个运行中",
+      "needsYou_one": "{{count}} 个需要你处理",
+      "needsYou_other": "{{count}} 个需要你处理",
+      "projects_one": "{{count}} 个项目",
+      "projects_other": "{{count}} 个项目",
+      "openOutcomes_one": "{{count}} 个未完成成果",
+      "openOutcomes_other": "{{count}} 个未完成成果",
+      "pastSessions_one": "历史会话（{{count}}）",
+      "pastSessions_other": "历史会话（{{count}}）",
+      "needsReview_one": "{{count}} 个需要审核",
+      "needsReview_other": "{{count}} 个需要审核"
     }
   }
 }

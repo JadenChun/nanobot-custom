@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "Memperbarui detail proyek…"
     },
     "stale": {
-      "badge": "Kedaluwarsa"
+      "badge": "Kedaluwarsa",
+      "disconnected": "Terputus",
+      "unavailable": "Penyimpanan tidak tersedia",
+      "expired": "Perlu diperbarui",
+      "withReason": "Kedaluwarsa · {{reason}}"
     },
     "actions": {
       "openChat": "Buka chat",
       "refresh": "Segarkan",
-      "retry": "Coba lagi"
+      "retry": "Coba lagi",
+      "back": "Kembali",
+      "toggleSidebar": "Tampilkan/sembunyikan bilah samping",
+      "refreshProjects": "Perbarui proyek"
     },
     "approval": {
       "separateLabel": "Persetujuan runtime · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "Ringkasan singkat hasil proyek ini",
       "workspaceRefsLabel": "Jalur ruang kerja (opsional, pisahkan dengan koma)",
       "submit": "Buat proyek",
-      "failed": "Tidak dapat membuat proyek."
+      "failed": "Tidak dapat membuat proyek.",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "Pertanyaan kerja: {{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "Nilai keputusan baru",
       "reasonLabel": "Alasan",
       "reasonPlaceholder": "Alasan koreksi",
-      "saveCorrection": "Simpan koreksi"
+      "saveCorrection": "Simpan koreksi",
+      "revision": "rev {{revision}}"
     },
     "flaggedResults": {
       "heading": "Hasil yang perlu ditinjau",
-      "badge": "Perlu tinjauan"
+      "badge": "Perlu tinjauan",
+      "revisions": "{{summary}} — memakai rev {{used}}, rev saat ini {{current}}"
     },
     "outcomes": {
       "new": "Hasil baru",
@@ -2118,7 +2129,12 @@
       "resume": "Lanjutkan",
       "cancel": "Batalkan",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "Buka kembali"
+      "reopen": "Buka kembali",
+      "disposition": {
+        "open": "Terbuka",
+        "accepted": "Diterima",
+        "cancelled": "Dibatalkan"
+      }
     },
     "assignments": {
       "linkChat": "Tautkan chat",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "Tidak dapat menghubungkan ulang chat.",
       "endLink": "Akhiri tautan",
       "ended": "Tautan untuk {{role}} diakhiri.",
-      "endFailed": "Tidak dapat mengakhiri tautan."
+      "endFailed": "Tidak dapat mengakhiri tautan.",
+      "rolePlaceholder": "Penyusunan",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "Dimulai dari · {{status}}",
+      "originStatus": {
+        "mismatch": "Chat berubah",
+        "missing": "Chat tidak tersedia",
+        "unknown": "Chat belum diverifikasi",
+        "verified": "Chat terverifikasi",
+        "origin_reset": "Chat direset"
+      }
     },
     "artifacts": {
       "heading": "Snapshot bersama",
@@ -2155,7 +2181,15 @@
       "recipient": "Penerima: {{assignment}}",
       "revokeAction": "Cabut",
       "revoked": "Snapshot dicabut: {{label}}.",
-      "revokeFailed": "Tidak dapat mencabut snapshot."
+      "revokeFailed": "Tidak dapat mencabut snapshot.",
+      "labelPlaceholder": "Perbandingan v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "Aktif",
+        "revoked": "Dicabut",
+        "expired": "Kedaluwarsa"
+      }
     },
     "creation": {
       "pending": "Menunggu konfirmasi",
@@ -2183,7 +2217,8 @@
       "discardHint": "Buang pratinjau ini? Hanya direktori kosong yang dicadangkan yang akan dihapus.",
       "confirmAbandon": "Konfirmasi pembatalan",
       "confirmDiscard": "Konfirmasi pembuangan",
-      "exitDone": "Permintaan ditutup."
+      "exitDone": "Permintaan ditutup.",
+      "sandbox": "Sandbox · {{workspace}}"
     },
     "dispatch": {
       "ready": "Siap",
@@ -2194,13 +2229,13 @@
       "consumed": "Diproses",
       "unconfirmed": "Pengiriman belum dikonfirmasi",
       "receipt_mismatch": "Pengiriman tidak dapat diverifikasi",
-      "stale_required_input": "Ditahan · anggaran berubah",
+      "stale_required_input": "Ditahan · Informasi yang diperlukan berubah",
       "stopping": "Menghentikan",
       "withdrawn": "Ditarik",
       "held": "Ditahan",
       "rejected": "Ditolak",
       "before": "Ditarik sebelum diklaim",
-      "requested": "Rekonsiliasi diminta",
+      "requested": "Memeriksa status pengiriman",
       "failed": "Permintaan gagal. Muat ulang dan coba lagi.",
       "reconcile": "Rekonsiliasi",
       "withdraw": "Tarik",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "Tujuan berubah",
       "steer_unavailable": "Panduan tidak tersedia",
       "model_binding_changed": "Konfigurasi model berubah",
-      "payload_conflict": "Konflik dengan operasi sebelumnya."
+      "payload_conflict": "Konflik dengan operasi sebelumnya.",
+      "subjectChanged": "Ditahan · {{subject}} berubah",
+      "heldReason": "Ditahan · {{reason}}"
     },
     "proposal": {
       "staleNotice": "Usulan ini sudah kedaluwarsa. Muat ulang, lalu minta usulan baru di Beranda.",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "Konfirmasi & perbarui hasil",
         "attachAssignment": "Konfirmasi & tautkan obrolan"
       }
+    },
+    "title": "Proyek",
+    "archived": "Diarsipkan",
+    "loading": "Memuat proyek…",
+    "empty": "Belum ada proyek yang dipantau.",
+    "sessions": "Sesi proyek",
+    "revoked": "Akses ke Proyek tidak tersedia atau telah dicabut. Chat langsung tetap dapat diakses jika diizinkan.",
+    "unavailable": "Proyek tidak tersedia",
+    "loadFailed": "Gagal memuat proyek",
+    "unavailableHint": "Pemantauan pekerjaan sedang tidak tersedia. Chat langsung dan kontrol Hentikan tetap dapat digunakan.",
+    "activity": {
+      "directionUnavailable": "Berjalan · arahan tidak tersedia",
+      "waitingApproval": "Menunggu persetujuan",
+      "stoppingDirection": "Menghentikan · {{direction}}",
+      "unknown": "Aktivitas tidak diketahui",
+      "idle": "Tidak aktif",
+      "allIdle": "Semua tidak aktif",
+      "noRuns": "Tidak ada proses yang berjalan saat ini."
+    },
+    "result": {
+      "completed": "Selesai",
+      "unconfirmed": "Proses berakhir · hasil belum dikonfirmasi",
+      "unconfirmedSummary": "{{summary}} · Proses berakhir · hasil belum dikonfirmasi",
+      "failed": "Proses gagal",
+      "failedSummary": "Proses gagal · {{summary}}",
+      "stopped": "Proses dihentikan",
+      "stoppedSummary": "Proses dihentikan · {{summary}}",
+      "interrupted": "Proses terputus",
+      "interruptedSummary": "Proses terputus · {{summary}}",
+      "unknown": "Status hasil tidak diketahui",
+      "unknownSummary": "{{summary}} · Status hasil tidak diketahui",
+      "none": "Belum ada hasil yang dikonfirmasi",
+      "next": "Berikutnya: {{action}}",
+      "evidenceUnavailable": "Bukti tidak tersedia"
+    },
+    "attention": {
+      "approval": "Persetujuan",
+      "review": "Tinjauan",
+      "question": "Pertanyaan",
+      "needsYou": "Perlu Anda",
+      "needsKind": "Perlu Anda · {{kind}}",
+      "externalWaitLabel": "Menunggu pihak luar:",
+      "externalWait": "Menunggu pihak luar: {{reason}}"
+    },
+    "live": {
+      "aria": "Pekerjaan langsung",
+      "disconnected": "Terputus dari gateway",
+      "unavailable": "Penyimpanan proyek tidak tersedia",
+      "hide": "Sembunyikan arahan langsung",
+      "show": "Tampilkan arahan langsung"
+    },
+    "subjects": {
+      "budget": "anggaran",
+      "model": "model",
+      "workspace": "ruang kerja",
+      "assignment": "penugasan",
+      "delivery": "status pengiriman"
+    },
+    "reasons": {
+      "unavailable": "Tidak tersedia",
+      "requiredInput": "Informasi yang diperlukan berubah",
+      "replacementPending": "Penggantian sesi tertunda",
+      "sourceUnavailable": "Informasi chat tidak tersedia",
+      "historyUnverified": "Riwayat chat tidak dapat diverifikasi",
+      "pendingApprovals": "Chat menunggu persetujuan",
+      "mixedHistory": "Chat berisi riwayat yang tidak kompatibel",
+      "incompatibleRole": "Chat memiliki peran berbeda",
+      "differentProject": "Chat milik proyek lain",
+      "homeSession": "Chat Beranda tidak dapat digunakan kembali",
+      "workspaceMismatch": "Akses ruang kerja tidak sesuai",
+      "projectArchived": "Proyek diarsipkan",
+      "outcomeClosed": "Hasil tidak tersedia atau sudah ditutup",
+      "reconnectRequired": "Hubungkan kembali chat ini terlebih dahulu",
+      "authorizationInterrupted": "Otorisasi terputus",
+      "authorizationTimedOut": "Waktu otorisasi habis",
+      "interruptedBeforeSend": "Terputus sebelum pengiriman"
+    },
+    "counts": {
+      "running_one": "{{count}} berjalan",
+      "running_other": "{{count}} berjalan",
+      "needsYou_one": "{{count}} perlu Anda",
+      "needsYou_other": "{{count}} perlu Anda",
+      "projects_one": "{{count}} proyek",
+      "projects_other": "{{count}} proyek",
+      "openOutcomes_one": "{{count}} hasil terbuka",
+      "openOutcomes_other": "{{count}} hasil terbuka",
+      "pastSessions_one": "Sesi sebelumnya ({{count}})",
+      "pastSessions_other": "Sesi sebelumnya ({{count}})",
+      "needsReview_one": "{{count}} perlu ditinjau",
+      "needsReview_other": "{{count}} perlu ditinjau"
     }
   }
 }

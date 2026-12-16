@@ -105,7 +105,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
         <strong>{item.title} · {item.role}</strong>
         <p>{project.outcomes.find(o => o.id === item.outcome_id)?.objective
           ?? item.outcome_id ?? t("projects.assignments.projectLevel")}</p>
-        <p className="break-all">Sandbox · {item.workspace}</p>
+        <p className="break-all">{t("projects.creation.sandbox", { workspace: item.workspace })}</p>
         <p>{[item.preset, item.model, item.effort].filter(Boolean).join(" · ")}</p>
         {item.replaces && <p className="break-all">{t("projects.creation.replace")} · {item.replaces}</p>}
         {item.state === "preview" && <p>{t("projects.creation.idle")}</p>}
@@ -115,7 +115,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
           onClick={() => void send(pending ? "reconcile" : "confirm", {
             preview_id: item.preview_id, digest: item.digest,
           })}>
-          {pending ? t("projects.dispatch.reconcile") : t("projects.creation.confirm")}
+          {pending ? t("projects.creation.checkStatus") : t("projects.creation.confirm")}
         </button>}
         {(canAbandon || canDiscard) && <button type="button" className={dispatchButton} disabled={busy}
           onClick={() => setExit({ item, step: canAbandon ? "abandon" : "discard" })}>

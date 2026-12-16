@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { formatHeldReason } from "./project-reasons";
 import { useTranslation } from "react-i18next";
 import {
   createProjectOperationId,
@@ -44,9 +45,7 @@ function statusLabel(
     case "consumed":
       return item.mode === "steer" ? t("projects.dispatch.applied") : t("projects.dispatch.consumed");
     case "held":
-      return item.hold_reason === "stale_required_input" || item.delivery_label === "Held · budget changed"
-        ? t("projects.dispatch.stale_required_input")
-        : item.hold_reason || t("projects.dispatch.held");
+      return formatHeldReason(item.hold_reason, t);
     case "withdrawn":
       return item.delivery_label === "Marked not sent"
         ? t("projects.dispatch.marked_not_sent", { defaultValue: "Marked not sent" })

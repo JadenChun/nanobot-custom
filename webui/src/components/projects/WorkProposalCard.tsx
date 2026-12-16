@@ -1,3 +1,4 @@
+import { formatHeldReason, formatProjectReason } from "./project-reasons";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -180,6 +181,7 @@ async function executeInc2OwnerHint(
   transport: WebUIMutationTransport,
   hint: WorkProposalOwnerActionHint,
   operationId: string,
+  t: ReturnType<typeof useTranslation>["t"],
 ): Promise<unknown> {
   const params = extractHintParams(hint);
   switch (hint.action) {
@@ -204,7 +206,7 @@ async function executeInc2OwnerHint(
         operation_id: operationId,
       });
     default:
-      throw new Error(`Unsupported owner action: ${String(hint.action)}`);
+      throw new Error(t("projects.reasons.unavailable"));
   }
 }
 
@@ -280,7 +282,7 @@ export function WorkProposalCard({
     try {
       const result = onConfirmDecision
         ? await onConfirmDecision(proposal)
-        : await executeInc2OwnerHint(transport!, hint, stableOperationId());
+        : await executeInc2OwnerHint(transport!, hint, stableOperationId(), t);
       const resultRecord = result && typeof result === "object"
         ? (result as Record<string, unknown>)
         : null;
@@ -781,6 +783,7 @@ function DispatchControl({
   const [pending, setPending] = useState(false);
   const [response, setResponse] = useState<ConfirmDispatchResponse>();
   const [error, setError] = useState<string>();
+  const [heldReason, setHeldReason] = useState<string>();
   const [override, setOverride] = useState(false);
   const operation = useRef<string | null>(null);
   const { preset, locality } = intent.model_binding;
@@ -800,6 +803,7 @@ function DispatchControl({
       const failure = parseProjectMutationError(reason);
       if (failure?.status === 409) {
         setError(failure.code);
+        setHeldReason(/^Held · .+ changed$/.test(failure.detail) ? failure.detail : undefined);
         setOverride(failure.code === "checkout_overlap_refused"
           && !override && failure.details.allow_manual_overlap_override === true);
         operation.current = null;
@@ -835,7 +839,9 @@ function DispatchControl({
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs [overflow-wrap:anywhere]">
       <span>{destination} · {preset} ({formatLocalityLabel(locality, t)})</span>
       {error ? (
-        <span role="alert">{t("projects.dispatch." + error, { defaultValue: t("projects.dispatch.failed") })}</span>
+        <span role="alert">{error === "stale_required_input"
+          ? formatHeldReason(heldReason ?? error, t)
+          : error === "unconfirmed" ? t("projects.dispatch.unconfirmed") : formatProjectReason(error, t)}</span>
       ) : (
         <span role="status">{pending ? t("projects.dispatch.pending") : t("projects.dispatch.ready")}</span>
       )}

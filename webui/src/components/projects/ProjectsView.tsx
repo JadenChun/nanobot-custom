@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+import { formatProjectReason } from "./project-reasons";
 import { isWorkProposalStale } from "@/lib/workProposals";
 import { ProjectCreationControls } from "./ProjectCreationControls";
 import { WorkProposalCard } from "./WorkProposalCard";
@@ -114,15 +116,15 @@ export interface ProjectsViewProps {
   onClearFocusDecisionJump?: () => void;
 }
 
-function staleReasonLabel(reason: ProjectsStaleReason | null | undefined): string {
+function staleReasonLabel(reason: ProjectsStaleReason | null | undefined, t: TFunction): string {
   switch (reason) {
     case "disconnected":
-      return "Disconnected";
+      return t("projects.stale.disconnected");
     case "unavailable":
-      return "Store unavailable";
+      return t("projects.stale.unavailable");
     case "expired":
     default:
-      return "Freshness expired";
+      return t("projects.stale.expired");
   }
 }
 
@@ -133,9 +135,9 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatMutationErrorText(error: unknown, fallback: string): string {
+function formatMutationErrorText(error: unknown, fallback: string, t: TFunction): string {
   const parsed = parseProjectMutationError(error);
-  if (parsed) return parsed.detail;
+  if (parsed) return parsed.detail === parsed.code ? formatProjectReason(parsed.code, t) : parsed.detail;
   if (error instanceof Error && error.message) return error.message;
   return fallback;
 }
@@ -333,6 +335,7 @@ export function ProjectsView({
         formatMutationErrorText(
           err,
           t("projects.create.failed", { defaultValue: "Could not create project." }),
+          t,
         ),
       );
     } finally {
@@ -347,7 +350,7 @@ export function ProjectsView({
 
   return (
     <section
-      aria-label="Projects"
+      aria-label={t("projects.title")}
       data-testid="projects-view"
       className="flex h-full min-h-0 w-full flex-col bg-background text-foreground"
     >
@@ -361,7 +364,7 @@ export function ProjectsView({
           {!hideSidebarToggle && onToggleSidebar ? (
             <button
               type="button"
-              aria-label="Toggle sidebar"
+              aria-label={t("projects.actions.toggleSidebar")}
               onClick={onToggleSidebar}
               className={cn(
                 "touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8",
@@ -378,7 +381,7 @@ export function ProjectsView({
               className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground sm:min-h-8"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-              <span>Back</span>
+              <span>{t("projects.actions.back")}</span>
             </button>
           ) : null}
         </div>
@@ -389,12 +392,12 @@ export function ProjectsView({
               className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
             >
               <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-              <span>Stale · {staleReasonLabel(staleReason)}</span>
+              <span>{t("projects.stale.withReason", { reason: staleReasonLabel(staleReason, t) })}</span>
             </span>
           ) : null}
           <button
             type="button"
-            aria-label="Refresh projects"
+            aria-label={t("projects.actions.refreshProjects")}
             onClick={onRefresh}
             className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8"
           >
@@ -402,7 +405,7 @@ export function ProjectsView({
               className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
               aria-hidden
             />
-            <span className="hidden sm:inline">Refresh</span>
+            <span className="hidden sm:inline">{t("projects.actions.refresh")}</span>
           </button>
         </div>
       </header>
@@ -419,7 +422,7 @@ export function ProjectsView({
           <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
-                Projects
+                {t("projects.title")}
               </h1>
               {overview ? (
                 <p
@@ -429,12 +432,12 @@ export function ProjectsView({
                     isStale ? "text-muted-foreground" : "text-muted-foreground",
                   )}
                 >
-                  {totalCount} {totalCount === 1 ? "project" : "projects"}
+                  {t("projects.counts.projects", { count: totalCount })}
                   {" · "}
-                  {activeRunCount} running
+                  {t("projects.counts.running", { count: activeRunCount })}
                   {" · "}
-                  {needsAttentionCount} needs you
-                  {isStale ? " · Stale" : ""}
+                  {t("projects.counts.needsYou", { count: needsAttentionCount })}
+                  {isStale ? ` · ${t("projects.stale.badge")}` : ""}
                 </p>
               ) : null}
             </div>
@@ -523,7 +526,7 @@ export function ProjectsView({
                   value={newProjectRefs}
                   disabled={creatingProject}
                   onChange={(event) => setNewProjectRefs(event.target.value)}
-                  placeholder="/workspaces/acme"
+                  placeholder={t("projects.create.workspacePlaceholder")}
                   className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
@@ -559,7 +562,7 @@ export function ProjectsView({
               data-testid="projects-revoked"
               className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
             >
-              Access to Projects is unavailable or was revoked. Direct chats remain accessible if authorized.
+              {t("projects.revoked")}
             </div>
           ) : loading && !overview ? (
             <div
@@ -567,7 +570,7 @@ export function ProjectsView({
               className="flex items-center gap-2 border-t border-border/70 py-8 text-[13px] text-muted-foreground"
             >
               <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-              <span>Loading projects…</span>
+              <span>{t("projects.loading")}</span>
             </div>
           ) : !overview && (unavailable || error) ? (
             <div
@@ -576,17 +579,17 @@ export function ProjectsView({
               className="space-y-3 border-t border-border/70 py-8"
             >
               <p className="text-[14px] font-medium text-foreground">
-                {unavailable ? "Projects unavailable" : "Could not load projects"}
+                {t(unavailable ? "projects.unavailable" : "projects.loadFailed")}
               </p>
               <p className="text-[13px] text-muted-foreground">
-                Work tracking is currently unavailable. Direct chats and Stop controls remain usable.
+                {t("projects.unavailableHint")}
               </p>
               <button
                 type="button"
                 onClick={onRefresh}
                 className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-8"
               >
-                Retry
+                {t("projects.actions.retry")}
               </button>
             </div>
           ) : projects.length === 0 ? (
@@ -594,7 +597,7 @@ export function ProjectsView({
               data-testid="projects-empty"
               className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
             >
-              No projects tracked yet.
+              {t("projects.empty")}
             </div>
           ) : (
             <div className="divide-y divide-border/70 border-y border-border/70">
@@ -808,10 +811,10 @@ function ProjectRow({
   }, [flaggedResults]);
 
   const countsLabel = [
-    project.counts.active_runs > 0 ? `${project.counts.active_runs} running` : null,
-    project.counts.needs_attention > 0 ? `${project.counts.needs_attention} needs you` : null,
+    project.counts.active_runs > 0 ? t("projects.counts.running", { count: project.counts.active_runs }) : null,
+    project.counts.needs_attention > 0 ? t("projects.counts.needsYou", { count: project.counts.needs_attention }) : null,
     project.counts.open_outcomes > 0
-      ? `${project.counts.open_outcomes} open ${project.counts.open_outcomes === 1 ? "outcome" : "outcomes"}`
+      ? t("projects.counts.openOutcomes", { count: project.counts.open_outcomes })
       : null,
   ]
     .filter(Boolean)
@@ -845,6 +848,7 @@ function ProjectRow({
         formatMutationErrorText(
           err,
           t("projects.outcomes.createFailed", { defaultValue: "Could not create outcome." }),
+          t,
         ),
       );
     } finally {
@@ -893,6 +897,7 @@ function ProjectRow({
           formatMutationErrorText(
             err,
             t("projects.assignments.attachFailed", { defaultValue: "Could not link chat." }),
+            t,
           ),
         );
       }
@@ -936,6 +941,7 @@ function ProjectRow({
         formatMutationErrorText(
           err,
           t("projects.artifacts.shareFailed", { defaultValue: "Could not share snapshot." }),
+          t,
         ),
       );
     } finally {
@@ -963,6 +969,7 @@ function ProjectRow({
         formatMutationErrorText(
           err,
           t("projects.artifacts.revokeFailed", { defaultValue: "Could not revoke snapshot." }),
+          t,
         ),
       );
     } finally {
@@ -996,12 +1003,12 @@ function ProjectRow({
               </h2>
               {project.archived ? (
                 <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                  Archived
+                  {t("projects.archived")}
                 </span>
               ) : null}
               {overviewIsStale ? (
                 <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  Stale
+                  {t("projects.stale.badge")}
                 </span>
               ) : null}
             </div>
@@ -1112,7 +1119,7 @@ function ProjectRow({
           {detailLoading ? (
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-              <span>Refreshing project details…</span>
+              <span>{t("projects.details.refreshing")}</span>
             </div>
           ) : null}
           {(detailStale || detailError) && (detail || !detailLoading) ? (
@@ -1302,7 +1309,7 @@ function ProjectRow({
                     value={attachRole}
                     disabled={attaching}
                     onChange={(event) => setAttachRole(event.target.value)}
-                    placeholder="Drafting"
+                    placeholder={t("projects.assignments.rolePlaceholder")}
                     className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
                   />
                 </div>
@@ -1371,7 +1378,7 @@ function ProjectRow({
                     setAttachSessionKey(event.target.value);
                     setReuseDenied(null);
                   }}
-                  placeholder="websocket:drafting"
+                  placeholder={t("projects.assignments.sessionPlaceholder")}
                   className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
                 />
               </div>
@@ -1385,7 +1392,7 @@ function ProjectRow({
                   <p className="font-medium text-destructive">
                     {t("projects.assignments.reuseDeniedTitle", {
                       defaultValue: "This chat cannot be linked ({{reason}})",
-                      reason: reuseDenied.details.reason_code,
+                      reason: formatProjectReason(reuseDenied.details.reason_code, t),
                     })}
                   </p>
                   <p className="text-foreground">{reuseDenied.detail}</p>
@@ -1466,7 +1473,7 @@ function ProjectRow({
                     required
                     value={shareSourceSessionKey}
                     onChange={(event) => setShareSourceSessionKey(event.target.value)}
-                    placeholder="websocket:research"
+                    placeholder={t("projects.artifacts.sessionPlaceholder")}
                     className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
                   />
                 </div>
@@ -1485,7 +1492,7 @@ function ProjectRow({
                     required
                     value={shareSourcePath}
                     onChange={(event) => setShareSourcePath(event.target.value)}
-                    placeholder="/workspaces/acme/comparison.md"
+                    placeholder={t("projects.artifacts.pathPlaceholder")}
                     className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
                   />
                 </div>
@@ -1501,7 +1508,7 @@ function ProjectRow({
                     type="text"
                     value={shareLabel}
                     onChange={(event) => setShareLabel(event.target.value)}
-                    placeholder="Comparison v2"
+                    placeholder={t("projects.artifacts.labelPlaceholder")}
                     className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
                   />
                 </div>
@@ -1546,7 +1553,7 @@ function ProjectRow({
                     <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-medium text-foreground">
-                        {result.summary} — used rev {result.used_revision}, current rev {result.current_revision}
+                        {t("projects.flaggedResults.revisions", { summary: result.summary, used: result.used_revision, current: result.current_revision })}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
                         {result.stale_reason} ({result.superseded_subject})
@@ -1610,7 +1617,7 @@ function ProjectRow({
           {project.project_sessions.length > 0 ? (
             <div className="space-y-2">
               <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                Project sessions
+                {t("projects.sessions")}
               </h3>
               <div className="divide-y divide-border/50 border-t border-border/50">
                 {project.project_sessions.map((row) => (
@@ -1649,7 +1656,7 @@ function ProjectRow({
                       <p className="font-medium text-foreground">
                         {artifact.label}{" "}
                         <span className="text-[11px] font-normal text-muted-foreground">
-                          ({formatByteSize(artifact.byte_size)} · {artifact.media_type} · {artifact.status})
+                          ({formatByteSize(artifact.byte_size)} · {artifact.media_type} · {t(`projects.artifacts.status.${artifact.status}`)})
                         </span>
                       </p>
                       <p className="text-[11px] text-muted-foreground">
@@ -1690,7 +1697,7 @@ function ProjectRow({
           {historicalAssignments.length > 0 ? (
             <details className="border-t border-border/50 pt-3">
               <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground hover:text-foreground">
-                Past sessions ({historicalAssignments.length})
+                {t("projects.counts.pastSessions", { count: historicalAssignments.length })}
               </summary>
               <div className="mt-2 divide-y divide-border/50">
                 {historicalAssignments.map((row) => (
@@ -1795,6 +1802,7 @@ function DecisionRow({
         formatMutationErrorText(
           err,
           t("projects.decisions.correctFailed", { defaultValue: "Could not update decision." }),
+          t,
         ),
       );
     } finally {
@@ -1811,7 +1819,7 @@ function DecisionRow({
             <span className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
               {decision.value}
             </span>
-            <span className="text-[11px] text-muted-foreground">rev {decision.revision}</span>
+            <span className="text-[11px] text-muted-foreground">{t("projects.decisions.revision", { revision: decision.revision })}</span>
           </div>
           {decision.reason ? (
             <p className="text-[11px] text-muted-foreground">{decision.reason}</p>
@@ -1990,7 +1998,8 @@ function AttentionRow({
   isStale: boolean;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
 }) {
-  const kindLabel = formatAttentionKindLabel(item.kind);
+  const { t } = useTranslation();
+  const kindLabel = formatAttentionKindLabel(item.kind, t);
   const focusId = `attention:${item.id}`;
   const Icon =
     item.kind === "approval"
@@ -2008,13 +2017,13 @@ function AttentionRow({
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-foreground">
-            <span>Needs you · {kindLabel}</span>
+            <span>{t("projects.attention.needsKind", { kind: kindLabel })}</span>
             {item.title ? (
               <span className="text-muted-foreground">· {item.title}</span>
             ) : null}
             {isStale ? (
               <span className="rounded border border-border/80 px-1 text-[10px] text-muted-foreground">
-                Stale
+                {t("projects.stale.badge")}
               </span>
             ) : null}
           </div>
@@ -2035,7 +2044,7 @@ function AttentionRow({
           onClick={() => onOpenChat(item.session_key!, focusId)}
           className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
         >
-          Open chat
+          {t("projects.actions.openChat")}
         </button>
       ) : null}
     </div>
@@ -2102,6 +2111,7 @@ function OutcomeBlock({
         formatMutationErrorText(
           err,
           t("projects.outcomes.updateFailed", { defaultValue: "Could not update outcome." }),
+          t,
         ),
       );
     } finally {
@@ -2138,20 +2148,20 @@ function OutcomeBlock({
           ) : null}
           {outcome.next_action ? (
             <p className="mt-0.5 break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
-              Next: {outcome.next_action}
+              {t("projects.result.next", { action: outcome.next_action })}
             </p>
           ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className="capitalize">{outcome.disposition}</span>
+          <span className="capitalize">{t(`projects.outcomes.disposition.${outcome.disposition}`)}</span>
           {outcome.held ? (
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px]">
-              Held
+              {t("projects.dispatch.held")}
             </span>
           ) : null}
           {(outcome.flagged_review_count ?? 0) > 0 ? (
             <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-              {outcome.flagged_review_count} needs review
+              {t("projects.counts.needsReview", { count: outcome.flagged_review_count })}
             </span>
           ) : null}
         </div>
@@ -2254,14 +2264,14 @@ function SessionAssignmentRow({
   onMutated?: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const getOpId = useStableOperationId();
   const [busyAction, setBusyAction] = useState<"reconnect" | "end" | null>(null);
 
-  const direction = formatActivityDirection(row.live_activity);
-  const resultText = formatSettlementResult(row.progress);
-  const resultTime = formatObservedTimestamp(row.progress.last_result_at);
-  const modelMeta = formatModelMetadata(row.model_preset, row.model_locality);
+  const direction = formatActivityDirection(row.live_activity, t);
+  const resultText = formatSettlementResult(row.progress, t);
+  const resultTime = formatObservedTimestamp(row.progress.last_result_at, i18n.language);
+  const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
   const focusId = `session:${row.assignment_id}`;
   const isRunning =
     row.live_activity.state === "running"
@@ -2302,6 +2312,7 @@ function SessionAssignmentRow({
           t("projects.assignments.reconnectFailed", {
             defaultValue: "Could not reconnect chat.",
           }),
+          t,
         ),
       );
     } finally {
@@ -2333,6 +2344,7 @@ function SessionAssignmentRow({
         formatMutationErrorText(
           err,
           t("projects.assignments.endFailed", { defaultValue: "Could not end link." }),
+          t,
         ),
       );
     } finally {
@@ -2367,7 +2379,7 @@ function SessionAssignmentRow({
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
               {row.origin_status === "origin_reset" || row.can_reconnect === true
                 ? t("projects.assignments.originReset", { defaultValue: "Chat reset (/new)" })
-                : `Origin ${row.origin_status}`}
+                : t("projects.assignments.startedFrom", { status: t(`projects.assignments.originStatus.${row.origin_status}`) })}
             </span>
           ) : null}
           {flaggedResults.length > 0 ? (
@@ -2380,7 +2392,7 @@ function SessionAssignmentRow({
           ) : null}
           {isStale ? (
             <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              Stale
+              {t("projects.stale.badge")}
             </span>
           ) : null}
         </div>
@@ -2400,10 +2412,10 @@ function SessionAssignmentRow({
           <span>{resultText}</span>
           {resultTime ? <span> · {resultTime}</span> : null}
           {row.progress.next_action ? (
-            <span> · Next: {row.progress.next_action}</span>
+            <span> · {t("projects.result.next", { action: row.progress.next_action })}</span>
           ) : null}
           {row.progress.evidence_status === "unavailable" ? (
-            <span> · Evidence unavailable</span>
+            <span> · {t("projects.result.evidenceUnavailable")}</span>
           ) : null}
         </p>
 
@@ -2415,7 +2427,7 @@ function SessionAssignmentRow({
           >
             <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium text-foreground/80">External wait:</span>{" "}
+              <span className="font-medium text-foreground/80">{t("projects.attention.externalWaitLabel")}</span>{" "}
               {row.attention.external_wait}
             </span>
           </p>
@@ -2429,7 +2441,7 @@ function SessionAssignmentRow({
           >
             <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">Needs you · Question:</span>{" "}
+              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("question", t) })}:</span>{" "}
               {q.prompt || q.title}
             </span>
           </p>
@@ -2443,7 +2455,7 @@ function SessionAssignmentRow({
           >
             <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">Needs you · Approval:</span>{" "}
+              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("approval", t) })}:</span>{" "}
               {approval.summary}
             </span>
           </p>
@@ -2456,7 +2468,7 @@ function SessionAssignmentRow({
           >
             <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">Needs you · Review:</span>{" "}
+              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("review", t) })}:</span>{" "}
               {row.attention.needs_review_reason}
             </span>
           </p>
@@ -2517,7 +2529,7 @@ function SessionAssignmentRow({
           onClick={() => onOpenChat(row.session_key, focusId)}
           className="touch-target inline-flex min-h-11 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
         >
-          Open chat
+          {t("projects.actions.openChat")}
         </button>
       </div>
     </div>

@@ -2090,7 +2090,8 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     fireEvent.click(within(attachForm).getByRole("button", { name: "Link chat" }));
 
     const deniedBanner = await screen.findByTestId("reuse-denied-proj_acme");
-    expect(deniedBanner).toHaveTextContent("mixed_history");
+    expect(deniedBanner).toHaveTextContent("Chat contains incompatible history");
+    expect(deniedBanner).not.toHaveTextContent("mixed_history");
     expect(deniedBanner).toHaveTextContent("Session has unverified or cross-project history.");
     fireEvent.click(within(deniedBanner).getByRole("button", { name: "Start a new chat" }));
     expect(onStartNewChat).toHaveBeenCalledWith(expect.objectContaining({ id: "proj_acme" }));

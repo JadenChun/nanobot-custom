@@ -2040,15 +2040,23 @@
       "keepSnapshot": "Keep snapshot"
     },
     "details": {
-      "stale": "These details may be out of date."
+      "stale": "These details may be out of date.",
+      "refreshing": "Đang làm mới chi tiết dự án…"
     },
     "stale": {
-      "badge": "Đã cũ"
+      "badge": "Đã cũ",
+      "disconnected": "Đã ngắt kết nối",
+      "unavailable": "Kho dữ liệu không khả dụng",
+      "expired": "Cần làm mới",
+      "withReason": "Đã cũ · {{reason}}"
     },
     "actions": {
       "openChat": "Mở cuộc trò chuyện",
       "refresh": "Làm mới",
-      "retry": "Thử lại"
+      "retry": "Thử lại",
+      "back": "Quay lại",
+      "toggleSidebar": "Ẩn/hiện thanh bên",
+      "refreshProjects": "Làm mới dự án"
     },
     "approval": {
       "separateLabel": "Phê duyệt thực thi · {{project}}",
@@ -2064,7 +2072,8 @@
       "purposePlaceholder": "Tóm tắt ngắn gọn kết quả của dự án",
       "workspaceRefsLabel": "Đường dẫn không gian làm việc (tùy chọn, ngăn cách bằng dấu phẩy)",
       "submit": "Tạo dự án",
-      "failed": "Không thể tạo dự án."
+      "failed": "Không thể tạo dự án.",
+      "workspacePlaceholder": "/workspaces/acme"
     },
     "question": {
       "cardAria": "Câu hỏi công việc: {{title}}",
@@ -2096,11 +2105,13 @@
       "newValuePlaceholder": "Giá trị quyết định mới",
       "reasonLabel": "Lý do",
       "reasonPlaceholder": "Lý do chỉnh sửa",
-      "saveCorrection": "Lưu chỉnh sửa"
+      "saveCorrection": "Lưu chỉnh sửa",
+      "revision": "bản {{revision}}"
     },
     "flaggedResults": {
       "heading": "Kết quả cần xem lại",
-      "badge": "Cần xem lại"
+      "badge": "Cần xem lại",
+      "revisions": "{{summary}} — đã dùng bản {{used}}, bản hiện tại {{current}}"
     },
     "outcomes": {
       "new": "Kết quả mới",
@@ -2118,7 +2129,12 @@
       "resume": "Tiếp tục",
       "cancel": "Hủy",
       "cancelOutcome": "Cancel outcome",
-      "reopen": "Mở lại"
+      "reopen": "Mở lại",
+      "disposition": {
+        "open": "Đang mở",
+        "accepted": "Đã chấp nhận",
+        "cancelled": "Đã hủy"
+      }
     },
     "assignments": {
       "linkChat": "Liên kết cuộc trò chuyện",
@@ -2140,7 +2156,17 @@
       "reconnectFailed": "Không thể kết nối lại cuộc trò chuyện.",
       "endLink": "Ngắt liên kết",
       "ended": "Đã ngắt liên kết cho {{role}}.",
-      "endFailed": "Không thể ngắt liên kết."
+      "endFailed": "Không thể ngắt liên kết.",
+      "rolePlaceholder": "Soạn thảo",
+      "sessionPlaceholder": "websocket:drafting",
+      "startedFrom": "Bắt đầu từ · {{status}}",
+      "originStatus": {
+        "mismatch": "Cuộc trò chuyện đã thay đổi",
+        "missing": "Cuộc trò chuyện không khả dụng",
+        "unknown": "Cuộc trò chuyện chưa xác minh",
+        "verified": "Cuộc trò chuyện đã xác minh",
+        "origin_reset": "Cuộc trò chuyện đã đặt lại"
+      }
     },
     "artifacts": {
       "heading": "Ảnh chụp được chia sẻ",
@@ -2155,7 +2181,15 @@
       "recipient": "Người nhận: {{assignment}}",
       "revokeAction": "Thu hồi",
       "revoked": "Đã thu hồi ảnh chụp {{label}}.",
-      "revokeFailed": "Không thể thu hồi ảnh chụp."
+      "revokeFailed": "Không thể thu hồi ảnh chụp.",
+      "labelPlaceholder": "So sánh v2",
+      "sessionPlaceholder": "websocket:research",
+      "pathPlaceholder": "/workspaces/acme/comparison.md",
+      "status": {
+        "active": "Đang hoạt động",
+        "revoked": "Đã thu hồi",
+        "expired": "Đã hết hạn"
+      }
     },
     "creation": {
       "pending": "Chờ xác nhận",
@@ -2183,7 +2217,8 @@
       "discardHint": "Loại bỏ bản xem trước này? Chỉ thư mục trống đã dành sẵn mới bị xóa.",
       "confirmAbandon": "Xác nhận hủy",
       "confirmDiscard": "Xác nhận loại bỏ",
-      "exitDone": "Đã đóng yêu cầu."
+      "exitDone": "Đã đóng yêu cầu.",
+      "sandbox": "Môi trường cách ly · {{workspace}}"
     },
     "dispatch": {
       "ready": "Sẵn sàng",
@@ -2194,13 +2229,13 @@
       "consumed": "Đã xử lý",
       "unconfirmed": "Chưa xác nhận giao",
       "receipt_mismatch": "Không thể xác minh việc giao",
-      "stale_required_input": "Tạm giữ · ngân sách thay đổi",
+      "stale_required_input": "Tạm giữ · Thông tin bắt buộc đã thay đổi",
       "stopping": "Đang dừng",
       "withdrawn": "Đã thu hồi",
       "held": "Tạm giữ",
       "rejected": "Bị từ chối",
       "before": "Đã thu hồi trước khi nhận",
-      "requested": "Đã yêu cầu đối soát",
+      "requested": "Đang kiểm tra trạng thái gửi",
       "failed": "Yêu cầu thất bại. Tải lại và thử lại.",
       "reconcile": "Đối soát",
       "withdraw": "Thu hồi",
@@ -2219,7 +2254,9 @@
       "origin_mismatch": "Đích đã thay đổi",
       "steer_unavailable": "Không thể gửi hướng dẫn",
       "model_binding_changed": "Cấu hình mô hình đã thay đổi",
-      "payload_conflict": "Xung đột với thao tác trước."
+      "payload_conflict": "Xung đột với thao tác trước.",
+      "subjectChanged": "Tạm giữ · {{subject}} đã thay đổi",
+      "heldReason": "Tạm giữ · {{reason}}"
     },
     "proposal": {
       "staleNotice": "Đề xuất này đã cũ. Hãy làm mới rồi yêu cầu đề xuất mới ở Trang chủ.",
@@ -2267,6 +2304,96 @@
         "updateOutcome": "Xác nhận & cập nhật kết quả",
         "attachAssignment": "Xác nhận & liên kết trò chuyện"
       }
+    },
+    "title": "Dự án",
+    "archived": "Đã lưu trữ",
+    "loading": "Đang tải dự án…",
+    "empty": "Chưa có dự án nào được theo dõi.",
+    "sessions": "Phiên của dự án",
+    "revoked": "Quyền truy cập Dự án không khả dụng hoặc đã bị thu hồi. Bạn vẫn có thể truy cập cuộc trò chuyện trực tiếp nếu được phép.",
+    "unavailable": "Dự án không khả dụng",
+    "loadFailed": "Không thể tải dự án",
+    "unavailableHint": "Tính năng theo dõi công việc hiện không khả dụng. Bạn vẫn có thể trò chuyện trực tiếp và dùng nút Dừng.",
+    "activity": {
+      "directionUnavailable": "Đang chạy · chưa rõ hướng xử lý",
+      "waitingApproval": "Đang chờ phê duyệt",
+      "stoppingDirection": "Đang dừng · {{direction}}",
+      "unknown": "Chưa rõ hoạt động",
+      "idle": "Nhàn rỗi",
+      "allIdle": "Tất cả đều nhàn rỗi",
+      "noRuns": "Hiện không có lượt chạy nào."
+    },
+    "result": {
+      "completed": "Đã hoàn thành",
+      "unconfirmed": "Lượt chạy đã kết thúc · kết quả chưa xác nhận",
+      "unconfirmedSummary": "{{summary}} · Lượt chạy đã kết thúc · kết quả chưa xác nhận",
+      "failed": "Lượt chạy thất bại",
+      "failedSummary": "Lượt chạy thất bại · {{summary}}",
+      "stopped": "Lượt chạy đã dừng",
+      "stoppedSummary": "Lượt chạy đã dừng · {{summary}}",
+      "interrupted": "Lượt chạy bị gián đoạn",
+      "interruptedSummary": "Lượt chạy bị gián đoạn · {{summary}}",
+      "unknown": "Chưa rõ trạng thái kết quả",
+      "unknownSummary": "{{summary}} · Chưa rõ trạng thái kết quả",
+      "none": "Chưa có kết quả được xác nhận",
+      "next": "Tiếp theo: {{action}}",
+      "evidenceUnavailable": "Bằng chứng không khả dụng"
+    },
+    "attention": {
+      "approval": "Phê duyệt",
+      "review": "Xem xét",
+      "question": "Câu hỏi",
+      "needsYou": "Cần bạn xử lý",
+      "needsKind": "Cần bạn xử lý · {{kind}}",
+      "externalWaitLabel": "Đang chờ bên ngoài:",
+      "externalWait": "Đang chờ bên ngoài: {{reason}}"
+    },
+    "live": {
+      "aria": "Công việc đang diễn ra",
+      "disconnected": "Đã ngắt kết nối với cổng",
+      "unavailable": "Kho dữ liệu dự án không khả dụng",
+      "hide": "Ẩn hướng xử lý hiện tại",
+      "show": "Hiện hướng xử lý hiện tại"
+    },
+    "subjects": {
+      "budget": "ngân sách",
+      "model": "mô hình",
+      "workspace": "không gian làm việc",
+      "assignment": "phân công",
+      "delivery": "trạng thái gửi"
+    },
+    "reasons": {
+      "unavailable": "Không khả dụng",
+      "requiredInput": "Thông tin bắt buộc đã thay đổi",
+      "replacementPending": "Đang chờ thay thế phiên",
+      "sourceUnavailable": "Thông tin cuộc trò chuyện không khả dụng",
+      "historyUnverified": "Không thể xác minh lịch sử trò chuyện",
+      "pendingApprovals": "Cuộc trò chuyện đang chờ phê duyệt",
+      "mixedHistory": "Cuộc trò chuyện có lịch sử không tương thích",
+      "incompatibleRole": "Cuộc trò chuyện có vai trò khác",
+      "differentProject": "Cuộc trò chuyện thuộc dự án khác",
+      "homeSession": "Không thể sử dụng lại cuộc trò chuyện Trang chủ",
+      "workspaceMismatch": "Quyền truy cập không gian làm việc không khớp",
+      "projectArchived": "Dự án đã được lưu trữ",
+      "outcomeClosed": "Kết quả không khả dụng hoặc đã đóng",
+      "reconnectRequired": "Hãy kết nối lại cuộc trò chuyện này trước",
+      "authorizationInterrupted": "Việc cấp quyền bị gián đoạn",
+      "authorizationTimedOut": "Đã hết thời gian cấp quyền",
+      "interruptedBeforeSend": "Bị gián đoạn trước khi gửi"
+    },
+    "counts": {
+      "running_one": "{{count}} đang chạy",
+      "running_other": "{{count}} đang chạy",
+      "needsYou_one": "{{count}} cần bạn xử lý",
+      "needsYou_other": "{{count}} cần bạn xử lý",
+      "projects_one": "{{count}} dự án",
+      "projects_other": "{{count}} dự án",
+      "openOutcomes_one": "{{count}} kết quả đang mở",
+      "openOutcomes_other": "{{count}} kết quả đang mở",
+      "pastSessions_one": "Phiên trước ({{count}})",
+      "pastSessions_other": "Phiên trước ({{count}})",
+      "needsReview_one": "{{count}} cần xem xét",
+      "needsReview_other": "{{count}} cần xem xét"
     }
   }
 }
