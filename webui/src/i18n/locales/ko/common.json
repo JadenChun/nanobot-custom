@@ -2024,6 +2024,21 @@
     }
   },
   "projects": {
+    "confirm": {
+      "changed": "This changed while you were deciding. Close and check again.",
+      "cancelTitle": "Cancel this outcome?",
+      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
+      "keepOutcome": "Keep outcome",
+      "reopenTitle": "Reopen this outcome?",
+      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
+      "notNow": "Not now",
+      "endTitle": "End this chat's link?",
+      "endDescription": "The chat stays, but it stops reporting to {{project}} as {{role}}. Shared snapshots for this link are also revoked.",
+      "keepLink": "Keep link",
+      "revokeTitle": "Revoke this snapshot?",
+      "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
+      "keepSnapshot": "Keep snapshot"
+    },
     "details": {
       "stale": "These details may be out of date."
     },
@@ -2102,6 +2117,7 @@
       "hold": "보류",
       "resume": "재개",
       "cancel": "취소",
+      "cancelOutcome": "Cancel outcome",
       "reopen": "다시 열기"
     },
     "assignments": {

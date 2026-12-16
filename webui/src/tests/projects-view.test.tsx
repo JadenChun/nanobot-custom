@@ -1517,6 +1517,209 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     };
   }
 
+  const confirmationCases = [
+    {
+      label: "Cancel outcome",
+      title: "Cancel this outcome?",
+      keep: "Keep outcome",
+      testId: "outcome-block-out_cost",
+      action: "projects.outcome.update",
+      payload: { project_id: "proj_acme", outcome_id: "out_cost", expected_revision: 2, disposition: "cancelled" },
+      destructive: true,
+    },
+    {
+      label: "Reopen",
+      title: "Reopen this outcome?",
+      keep: "Not now",
+      testId: "outcome-block-out_cost",
+      action: "projects.outcome.update",
+      payload: { project_id: "proj_acme", outcome_id: "out_cost", expected_revision: 2, disposition: "open" },
+      destructive: false,
+    },
+    {
+      label: "End link",
+      title: "End this chat's link?",
+      keep: "Keep link",
+      testId: "session-row-asg_drafting",
+      action: "projects.assignment.end",
+      payload: { project_id: "proj_acme", assignment_id: "asg_drafting", expected_revision: 3 },
+      destructive: true,
+    },
+    {
+      label: "Revoke",
+      title: "Revoke this snapshot?",
+      keep: "Keep snapshot",
+      testId: "shared-artifact-shart_1",
+      action: "projects.artifact.revoke",
+      payload: { project_id: "proj_acme", artifact_id: "shart_1" },
+      destructive: true,
+    },
+  ];
+
+  function confirmationView(action: typeof confirmationCases[number]) {
+    const overview = sampleInc2Overview();
+    if (action.label === "Reopen") overview.projects[0]!.outcomes[0]!.disposition = "accepted";
+    const detail = sampleInc2Detail(overview);
+    const requestMutation = vi.fn().mockResolvedValue({});
+    const props = {
+      overview,
+      loading: false,
+      isStale: false,
+      detailsByProjectId: { proj_acme: detail },
+      expandedProjectIds: new Set(["proj_acme"]),
+      onToggleProject: vi.fn(),
+      onRefresh: vi.fn(),
+      onOpenChat: vi.fn(),
+      onMutated: vi.fn(),
+      transport: { requestMutation },
+      mutationsEnabled: true,
+    };
+    const view = render(<ProjectsView {...props} />);
+    const open = () => fireEvent.click(within(screen.getByTestId(action.testId)).getByRole("button", { name: action.label }));
+    open();
+    return { ...view, props, detail, requestMutation, open };
+  }
+
+  describe.each(confirmationCases)("$label confirmation", (action) => {
+    it("opens without sending, focuses Keep, and dismisses safely by Keep, Escape or backdrop", async () => {
+      const { requestMutation, open } = confirmationView(action);
+      let dialog = screen.getByRole("alertdialog", { name: action.title });
+      const keep = within(dialog).getByRole("button", { name: action.keep });
+      expect(keep).toHaveFocus();
+      expect(keep).toHaveClass("min-h-11");
+      const confirm = within(dialog).getByRole("button", { name: action.label });
+      expect(confirm).toHaveClass("min-h-11");
+      expect(confirm.classList.contains("bg-destructive")).toBe(action.destructive);
+      if (action.label === "End link") {
+        expect(dialog).toHaveTextContent("Acme as Drafting");
+        expect(dialog).toHaveTextContent("Shared snapshots for this link are also revoked.");
+      }
+      if (action.label === "Revoke") expect(dialog).toHaveTextContent("Comparison v2");
+      expect(requestMutation).not.toHaveBeenCalled();
+      fireEvent.click(keep);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      open();
+      dialog = screen.getByRole("alertdialog");
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      open();
+      fireEvent.pointerDown(document.body);
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      await Promise.resolve();
+      expect(requestMutation).not.toHaveBeenCalled();
+    });
+
+    it("sends the captured payload exactly once even when confirm is clicked twice", async () => {
+      const { requestMutation, props } = confirmationView(action);
+      let resolveMutation!: (value: object) => void;
+      requestMutation.mockImplementation(() => new Promise((resolve) => { resolveMutation = resolve; }));
+      const confirm = within(screen.getByRole("alertdialog")).getByRole("button", { name: action.label });
+      act(() => {
+        confirm.click();
+        confirm.click();
+      });
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      expect(requestMutation).toHaveBeenCalledTimes(1);
+      expect(requestMutation).toHaveBeenCalledWith(action.action, {
+        ...action.payload,
+        operation_id: expect.stringMatching(/^op_proj/),
+      }, expect.any(Number));
+      await act(async () => resolveMutation({}));
+      expect(props.onMutated).toHaveBeenCalledTimes(1);
+      fireEvent.focus(window);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(requestMutation).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks a changed revision or snapshot record until closed and checked again", () => {
+      const { props, detail, rerender, requestMutation } = confirmationView(action);
+      const changedDetail = structuredClone(detail);
+      if (action.label === "End link") {
+        changedDetail.project.outcomes[0]!.sessions[1]!.assignment_revision = 4;
+      } else if (action.label === "Revoke") {
+        changedDetail.shared_artifacts![0]!.created_at = "2026-12-13T11:21:00Z";
+      } else {
+        changedDetail.project.outcomes[0]!.outcome_revision = 3;
+      }
+      rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: changedDetail }} />);
+      let dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
+      expect(dialog).toHaveTextContent("This changed while you were deciding. Close and check again.");
+      fireEvent.click(within(dialog).getByRole("button", { name: action.label }));
+      // Even restoring the old data cannot revive this confirmation.
+      rerender(<ProjectsView {...props} />);
+      dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
+      expect(requestMutation).not.toHaveBeenCalled();
+    });
+
+    it("blocks confirmation if its target disappears", () => {
+      const { props, detail, rerender, requestMutation } = confirmationView(action);
+      const changedDetail = structuredClone(detail);
+      if (action.label === "End link") {
+        changedDetail.project.outcomes[0]!.sessions.splice(1, 1);
+      } else if (action.label === "Revoke") {
+        changedDetail.shared_artifacts = [];
+      } else {
+        changedDetail.project.outcomes = [];
+      }
+      rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: changedDetail }} />);
+      const dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
+      expect(dialog).toHaveTextContent("This changed while you were deciding. Close and check again.");
+      fireEvent.click(within(dialog).getByRole("button", { name: action.label }));
+      expect(requestMutation).not.toHaveBeenCalled();
+    });
+
+    it.each(["stale", "inactive"])("stays blocked after a %s view refreshes or resumes, without replaying", (state) => {
+      const { props, rerender, requestMutation } = confirmationView(action);
+      rerender(<ProjectsView {...props} isStale={state === "stale"} active={state !== "inactive"} />);
+      let dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
+      expect(dialog).toHaveTextContent("This changed while you were deciding. Close and check again.");
+      rerender(<ProjectsView {...props} />);
+      fireEvent.focus(window);
+      fireEvent(document, new Event("visibilitychange"));
+      dialog = screen.getByRole("alertdialog");
+      expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("button", { name: action.label }));
+      expect(requestMutation).not.toHaveBeenCalled();
+    });
+
+    it("keeps mutation errors in the project error path and preserves the operation ID on explicit retry", async () => {
+      const { requestMutation, open } = confirmationView(action);
+      requestMutation.mockRejectedValueOnce(new Error("Could not save this change"));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: action.label }));
+      expect(await screen.findByTestId("project-action-error-proj_acme")).toHaveTextContent("Could not save this change");
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      const firstPayload: unknown = requestMutation.mock.calls[0]![1];
+      fireEvent.focus(window);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(requestMutation).toHaveBeenCalledTimes(1);
+      open();
+      expect(requestMutation).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: action.label }));
+      await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(2));
+      expect(requestMutation.mock.calls[1]![1]).toEqual(firstPayload);
+    });
+  });
+
+  it("groups Accept and Hold separately from the quiet destructive Cancel outcome action", () => {
+    const { open } = confirmationView(confirmationCases[0]!);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep outcome" }));
+    const block = screen.getByTestId("outcome-block-out_cost");
+    const accept = within(block).getByRole("button", { name: "Accept" });
+    const hold = within(block).getByRole("button", { name: "Hold" });
+    const cancel = within(block).getByRole("button", { name: "Cancel outcome" });
+    expect(accept.parentElement).toBe(hold.parentElement);
+    expect(cancel.parentElement).not.toBe(accept.parentElement);
+    expect(cancel.parentElement).toHaveClass("w-full", "sm:ms-auto");
+    expect(cancel).toHaveClass("text-destructive");
+    expect(within(block).queryByRole("button", { name: "Cancel", exact: true })).not.toBeInTheDocument();
+    open();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
   it("renders WorkQuestionCard separately from runtime ApprovalRequestCard and resolves questions with stable operation_id", async () => {
     const onApproveRuntimeApproval = vi.fn();
     const transport: WebUIMutationTransport = {
@@ -1842,6 +2045,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     ));
 
     fireEvent.click(within(draftingRow).getByRole("button", { name: "End link" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End link" }));
     await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
       "projects.assignment.end",
       expect.objectContaining({
@@ -1894,6 +2098,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     // 4. Revoke shared artifact
     const artifactRow = screen.getByTestId("shared-artifact-shart_1");
     fireEvent.click(within(artifactRow).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke" }));
     await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
       "projects.artifact.revoke",
       expect.objectContaining({
@@ -2153,13 +2358,15 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     ));
 
     // Cancel open outcome and Reopen accepted outcome
-    fireEvent.click(within(screen.getByTestId("outcome-block-out_cost")).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(within(screen.getByTestId("outcome-block-out_cost")).getByRole("button", { name: "Cancel outcome" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel outcome" }));
     await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
       "projects.outcome.update",
       expect.objectContaining({ outcome_id: "out_cost", disposition: "cancelled" }),
       expect.any(Number),
     ));
     fireEvent.click(within(screen.getByTestId("outcome-block-out_done")).getByRole("button", { name: "Reopen" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reopen" }));
     await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
       "projects.outcome.update",
       expect.objectContaining({ outcome_id: "out_done", disposition: "open", expected_revision: 4 }),

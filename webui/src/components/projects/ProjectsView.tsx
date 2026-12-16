@@ -58,6 +58,7 @@ import type { ApprovalDecisionPayload, ChatSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useOptionalClient } from "@/providers/ClientProvider";
 import { WorkQuestionCard } from "./WorkQuestionCard";
+import { ProjectActionConfirm } from "./ProjectActionConfirm";
 import {
   collectProjectSessions,
   formatActivityDirection,
@@ -652,6 +653,30 @@ export function ProjectsView({
   );
 }
 
+type ProjectActionTarget =
+  | { kind: "outcome"; id: string; revision: number }
+  | { kind: "assignment"; id: string; revision: number }
+  | { kind: "artifact"; id: string; version: string };
+
+interface PendingProjectAction {
+  projectId: string;
+  target: ProjectActionTarget;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  keepLabel: string;
+  destructive: boolean;
+  onConfirm: () => void;
+}
+
+// Snapshots have no API revision. Compare all exposed record fields instead.
+function artifactVersion(artifact: SharedArtifactPayload): string {
+  return JSON.stringify([
+    artifact.id, artifact.target_assignment_id, artifact.label, artifact.byte_size,
+    artifact.media_type, artifact.status, artifact.created_at,
+  ]);
+}
+
 function ProjectRow({
   proposals,
   proposalOverview,
@@ -733,6 +758,8 @@ function ProjectRow({
   const [shareLabel, setShareLabel] = useState("");
   const [sharingArtifact, setSharingArtifact] = useState(false);
   const [revokingArtifactId, setRevokingArtifactId] = useState<string | null>(null);
+  // Owned by the project so removing an outcome, link or snapshot leaves a safe dialog.
+  const [confirmation, setConfirmation] = useState<PendingProjectAction | null>(null);
 
   const [correctingDecisionId, setCorrectingDecisionId] = useState<string | null>(null);
 
@@ -748,6 +775,27 @@ function ProjectRow({
   const decisions = detail?.decisions ?? [];
   const flaggedResults = detail?.flagged_results ?? [];
   const sharedArtifacts = detail?.shared_artifacts ?? [];
+  const confirmationMatches = (() => {
+    if (!confirmation || confirmation.projectId !== project.id) return false;
+    const target = confirmation.target;
+    switch (target.kind) {
+      case "outcome": {
+        const current = project.outcomes.find((item) => item.id === target.id);
+        return current?.project_id === confirmation.projectId
+          && (current.outcome_revision ?? current.revision) === target.revision;
+      }
+      case "assignment": {
+        const current = activeSessions.find((item) => item.assignment_id === target.id);
+        return current?.project_id === confirmation.projectId
+          && (current.assignment_revision ?? 1) === target.revision;
+      }
+      case "artifact": {
+        const current = sharedArtifacts.find((item) => item.id === target.id);
+        return !!current && current.status === "active" && artifactVersion(current) === target.version;
+      }
+    }
+  })();
+  const confirmationChanged = isStale || !expanded || !confirmationMatches;
   const flaggedByAssignmentId = useMemo(() => {
     const map = new Map<string, FlaggedResultPayload[]>();
     for (const item of flaggedResults) {
@@ -1554,6 +1602,8 @@ function ProjectRow({
               onMutated={onMutated}
               onOpenChat={onOpenChat}
               onApproveRuntimeApproval={onApproveRuntimeApproval}
+              projectName={project.name}
+              onRequestConfirm={setConfirmation}
             />
           ))}
 
@@ -1575,6 +1625,8 @@ function ProjectRow({
                     onError={(message) => setActionError(message)}
                     onMutated={onMutated}
                     onOpenChat={onOpenChat}
+                    projectName={project.name}
+                    onRequestConfirm={setConfirmation}
                   />
                 ))}
               </div>
@@ -1611,7 +1663,16 @@ function ProjectRow({
                       <button
                         type="button"
                         disabled={isStale || revokingArtifactId === artifact.id}
-                        onClick={() => void handleRevokeArtifact(artifact)}
+                        onClick={() => setConfirmation({
+                          projectId: project.id,
+                          target: { kind: "artifact", id: artifact.id, version: artifactVersion(artifact) },
+                          title: t("projects.confirm.revokeTitle"),
+                          description: t("projects.confirm.revokeDescription", { label: artifact.label }),
+                          confirmLabel: t("projects.artifacts.revokeAction"),
+                          keepLabel: t("projects.confirm.keepSnapshot"),
+                          destructive: true,
+                          onConfirm: () => void handleRevokeArtifact(artifact),
+                        })}
                         className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
                       >
                         {revokingArtifactId === artifact.id ? (
@@ -1647,6 +1708,25 @@ function ProjectRow({
             </details>
           ) : null}
         </div>
+      ) : null}
+      {confirmation ? (
+        <ProjectActionConfirm
+          open
+          title={confirmation.title}
+          description={confirmation.description}
+          confirmLabel={confirmation.confirmLabel}
+          keepLabel={confirmation.keepLabel}
+          destructive={confirmation.destructive}
+          changed={confirmationChanged}
+          disabled={!transport || !mutationsEnabled}
+          busy={revokingArtifactId !== null}
+          onCancel={() => setConfirmation(null)}
+          onConfirm={() => {
+            if (confirmationChanged || !transport || !mutationsEnabled) return;
+            setConfirmation(null);
+            confirmation.onConfirm();
+          }}
+        />
       ) : null}
     </article>
   );
@@ -1972,7 +2052,11 @@ function OutcomeBlock({
   onError,
   onMutated,
   onOpenChat,
+  projectName,
+  onRequestConfirm,
 }: {
+  projectName: string;
+  onRequestConfirm: (action: PendingProjectAction) => void;
   outcome: OutcomeOverviewPayload;
   isStale: boolean;
   transport: WebUIMutationTransport | null;
@@ -1996,12 +2080,12 @@ function OutcomeBlock({
   const updateDisposition = async (patch: {
     disposition?: "open" | "accepted" | "cancelled";
     held?: boolean;
-  }) => {
+  }, revision = expectedRevision) => {
     if (!transport || !mutationsEnabled || isStale) return;
     const payload = {
       project_id: outcome.project_id,
       outcome_id: outcome.id,
-      expected_revision: expectedRevision,
+      expected_revision: revision,
       ...patch,
     };
     const operationId = getOpId("projects.outcome.update", payload);
@@ -2023,6 +2107,21 @@ function OutcomeBlock({
     } finally {
       setUpdating(false);
     }
+  };
+
+  const requestDisposition = (disposition: "cancelled" | "open") => {
+    const cancelling = disposition === "cancelled";
+    const revision = expectedRevision;
+    onRequestConfirm({
+      projectId: outcome.project_id,
+      target: { kind: "outcome", id: outcome.id, revision },
+      title: t(cancelling ? "projects.confirm.cancelTitle" : "projects.confirm.reopenTitle"),
+      description: t(cancelling ? "projects.confirm.cancelDescription" : "projects.confirm.reopenDescription"),
+      confirmLabel: t(cancelling ? "projects.outcomes.cancelOutcome" : "projects.outcomes.reopen"),
+      keepLabel: t(cancelling ? "projects.confirm.keepOutcome" : "projects.confirm.notNow"),
+      destructive: cancelling,
+      onConfirm: () => void updateDisposition({ disposition }, revision),
+    });
   };
 
   return (
@@ -2062,38 +2161,42 @@ function OutcomeBlock({
         <div className="flex flex-wrap items-center gap-1.5">
           {outcome.disposition === "open" ? (
             <>
-              <button
-                type="button"
-                disabled={updating || isStale}
-                onClick={() => void updateDisposition({ disposition: "accepted" })}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-              >
-                {t("projects.outcomes.accept", { defaultValue: "Accept" })}
-              </button>
-              <button
-                type="button"
-                disabled={updating || isStale}
-                onClick={() => void updateDisposition({ held: !outcome.held })}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-              >
-                {outcome.held
-                  ? t("projects.outcomes.resume", { defaultValue: "Resume" })
-                  : t("projects.outcomes.hold", { defaultValue: "Hold" })}
-              </button>
-              <button
-                type="button"
-                disabled={updating || isStale}
-                onClick={() => void updateDisposition({ disposition: "cancelled" })}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground disabled:opacity-50"
-              >
-                {t("projects.outcomes.cancel", { defaultValue: "Cancel" })}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={updating || isStale}
+                  onClick={() => void updateDisposition({ disposition: "accepted" })}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+                >
+                  {t("projects.outcomes.accept", { defaultValue: "Accept" })}
+                </button>
+                <button
+                  type="button"
+                  disabled={updating || isStale}
+                  onClick={() => void updateDisposition({ held: !outcome.held })}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+                >
+                  {outcome.held
+                    ? t("projects.outcomes.resume", { defaultValue: "Resume" })
+                    : t("projects.outcomes.hold", { defaultValue: "Hold" })}
+                </button>
+              </div>
+              <div className="flex w-full justify-end sm:ms-auto sm:w-auto sm:ps-4">
+                <button
+                  type="button"
+                  disabled={updating || isStale}
+                  onClick={() => requestDisposition("cancelled")}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  {t("projects.outcomes.cancelOutcome", { defaultValue: "Cancel outcome" })}
+                </button>
+              </div>
             </>
           ) : (
             <button
               type="button"
               disabled={updating || isStale}
-              onClick={() => void updateDisposition({ disposition: "open" })}
+              onClick={() => requestDisposition("open")}
               className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
             >
               {t("projects.outcomes.reopen", { defaultValue: "Reopen" })}
@@ -2116,6 +2219,8 @@ function OutcomeBlock({
               onError={onError}
               onMutated={onMutated}
               onOpenChat={onOpenChat}
+              projectName={projectName}
+              onRequestConfirm={onRequestConfirm}
             />
           ))}
         </div>
@@ -2134,7 +2239,11 @@ function SessionAssignmentRow({
   onError,
   onMutated,
   onOpenChat,
+  projectName,
+  onRequestConfirm,
 }: {
+  projectName?: string;
+  onRequestConfirm?: (action: PendingProjectAction) => void;
   row: SessionAssignmentRowPayload;
   isStale: boolean;
   transport?: WebUIMutationTransport | null;
@@ -2200,12 +2309,12 @@ function SessionAssignmentRow({
     }
   };
 
-  const handleEndLink = async () => {
+  const handleEndLink = async (revision: number) => {
     if (!transport || !mutationsEnabled || isStale) return;
     const payload = {
       project_id: row.project_id,
       assignment_id: row.assignment_id,
-      expected_revision: expectedRevision,
+      expected_revision: revision,
     };
     const operationId = getOpId("projects.assignment.end", payload);
     setBusyAction("end");
@@ -2372,11 +2481,26 @@ function SessionAssignmentRow({
             </span>
           </button>
         ) : null}
-        {mutationsEnabled && transport ? (
+        {mutationsEnabled && transport && onRequestConfirm ? (
           <button
             type="button"
             disabled={isStale || busyAction !== null}
-            onClick={() => void handleEndLink()}
+            onClick={() => {
+              const revision = expectedRevision;
+              onRequestConfirm({
+                projectId: row.project_id,
+                target: { kind: "assignment", id: row.assignment_id, revision },
+                title: t("projects.confirm.endTitle"),
+                description: t("projects.confirm.endDescription", {
+                  project: projectName,
+                  role: row.role,
+                }),
+                confirmLabel: t("projects.assignments.endLink"),
+                keepLabel: t("projects.confirm.keepLink"),
+                destructive: true,
+                onConfirm: () => void handleEndLink(revision),
+              });
+            }}
             className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:opacity-50"
           >
             {busyAction === "end" ? (
