@@ -22,7 +22,6 @@ from kohaku.providers.request_budget import FinalizedRequestBudgetExceeded
 from kohaku.session.execution_owner import acquire_execution
 from kohaku.session.manager import SessionManager
 from kohaku.session.source import (
-    SourceValidationError,
     validate_closed_boundary,
     validate_execution_links,
 )

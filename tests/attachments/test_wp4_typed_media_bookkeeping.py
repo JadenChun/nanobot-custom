@@ -303,6 +303,7 @@ def test_gc_preserves_legacy_session_header_media_and_fails_closed_on_malformed_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import json
+
     from kohaku.attachments._inventory import (
         References,
         extract_canonical_source_references,

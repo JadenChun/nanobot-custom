@@ -15,14 +15,19 @@ from kohaku.agent.tools.execution import KnownToolResult, execute_tool_calls
 from kohaku.agent.tools.filesystem_effect import FilesystemEffectAttempt
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import TurnContext
-from kohaku.providers.base import GenerationSettings, LLMProvider, LLMResponse, LLMUsage, ToolCallRequest
+from kohaku.providers.base import (
+    GenerationSettings,
+    LLMProvider,
+    LLMResponse,
+    LLMUsage,
+    ToolCallRequest,
+)
 from kohaku.session.execution_owner import (
     ExecutionOwnershipError,
     acquire_execution,
     validate_execution_links,
 )
 from kohaku.session.manager import JsonlSessionStore, Session
-from kohaku.session.source import new_source_event
 from kohaku.session.source_projection import RuntimeNode, source_nodes
 from kohaku.session.source_request import SourceTranscript
 from kohaku.session.turn_writer import SourceTurnWriter
@@ -212,7 +217,7 @@ async def test_runner_non_stop_cancel_settles_readonly_cleanly_but_fences_dispat
         )
         async with acquire_execution(backend, session_key, run_id=f"run-{tool_name}") as owner:
             writer = SourceTurnWriter(backend.source, owner, run_id=f"run-{tool_name}")
-            u = writer.append_message({"role": "user", "content": "run probe"})
+            writer.append_message({"role": "user", "content": "run probe"})
             nodes = source_nodes(owner.read_snapshot().events)
             transcript = SourceTranscript((RuntimeNode("sys", {"role": "system", "content": "sys"}), *nodes))
             ctx = TurnContext(
@@ -549,6 +554,7 @@ async def test_unauthorized_workspace_full_reference_does_not_clear_recovery_fen
     tmp_path: Path,
 ) -> None:
     from unittest.mock import MagicMock
+
     from kohaku.agent.loop import AgentLoop, WorkspaceScopeError
     from kohaku.agent.turn import TurnRequest, TurnSource
     from kohaku.security.desktop_permissions import WorkspaceFullAccessReference

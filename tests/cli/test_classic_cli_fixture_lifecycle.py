@@ -302,7 +302,7 @@ def test_classic_cli_preflight_accepts_enabled_idle_compaction(
     )
 
     async def exercise():
-        handle = await graph.acquire()
+        await graph.acquire()
         try:
             assert graph.state is RuntimeState.READY
         finally:

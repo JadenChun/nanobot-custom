@@ -23,7 +23,8 @@ from kohaku.context.budget import TokenMeter
 from kohaku.providers.base import LLMResponse, ToolCallRequest
 from kohaku.providers.openai_compat_provider import OpenAICompatProvider
 from kohaku.providers.registry import find_by_name
-from tests.agent.test_migration_engine import ScriptedProvider, engine_config
+from tests.agent.test_migration_engine import ScriptedProvider
+from tests.agent.test_migration_engine import engine_config as engine_config
 from tests.agent.test_migration_source_engine import upgrade
 
 

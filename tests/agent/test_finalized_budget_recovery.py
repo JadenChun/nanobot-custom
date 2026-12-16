@@ -1445,7 +1445,6 @@ async def test_auxiliary_actual_preflight_overflow_aborts_recovery(store):
     from datetime import datetime, timezone
 
     from kohaku.session.source import prefix_digest
-    from kohaku.session.source_projection import CheckpointNode
 
     async with acquire_execution(store, "test:compact", run_id="aux-overflow") as owner:
         writer = SourceTurnWriter(store.source, owner, run_id="aux-overflow")

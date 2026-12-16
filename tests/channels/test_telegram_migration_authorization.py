@@ -132,7 +132,7 @@ async def test_fast_command_failure_reaps_owned_process(monkeypatch, failure):
     kill = Mock()
     monkeypatch.setattr('kohaku.agent.tools.shell.os.killpg', kill)
     with pytest.raises(type(error)):
-        await channel._try_fast_command(SimpleNamespace(text='/report'))
+        await channel._try_fast_command(SimpleNamespace(text='/report', chat_id=42))
     process.wait.assert_awaited_once()
     if os.name != 'nt':
         kill.assert_called_once()
@@ -154,10 +154,10 @@ async def test_repeated_cancellation_does_not_abandon_fast_command_cleanup(monke
                         AsyncMock(return_value=process))
     clean = AsyncMock(side_effect=cleanup)
     monkeypatch.setattr('kohaku.agent.tools.shell.ExecTool.kill_process_tree', clean)
-    task = asyncio.create_task(channel._try_fast_command(SimpleNamespace(text='/report')))
-    await started.wait()
+    task = asyncio.create_task(channel._try_fast_command(SimpleNamespace(text='/report', chat_id=42)))
+    await asyncio.wait_for(started.wait(), timeout=10)
     task.cancel()
-    await cleaning.wait()
+    await asyncio.wait_for(cleaning.wait(), timeout=10)
     task.cancel()
     await asyncio.sleep(0)
     assert not task.done()
