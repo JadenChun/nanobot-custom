@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from websockets.datastructures import Headers
 from websockets.http11 import Request as WsRequest
 
@@ -661,3 +662,56 @@ async def test_reporting_tool_exposure_gating_in_gateway_runtime(tmp_path: Path)
         invalidator.close()
         if getattr(lease, "close", None) is not None:
             await getattr(lease, "close")()
+
+
+async def test_export_owner_download_bound_and_purge_http_socket_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kohaku.projects import export
+
+    store, _sessions, lease, _bus, invalidator, _inv, http, token, _workspace = await _setup_http(tmp_path)
+    try:
+        project = await store.create_project(name="Export and purge", project_id="export-me")
+        path = f"/api/projects/export?project_id={project.id}"
+        request = WsRequest(path, Headers({"Authorization": f"Bearer {token}"}))
+        denied = await http.dispatch(None, WsRequest(path, Headers()))
+        assert denied is not None and denied.status_code == 401
+        downloaded = await http.dispatch(None, request)
+        assert downloaded is not None and downloaded.status_code == 200
+        assert downloaded.headers["Content-Disposition"] == 'attachment; filename="project-export-me.json"'
+        assert downloaded.headers["Cache-Control"] == "no-store"
+        assert json.loads(bytes(downloaded.body))["tables"]["projects"][0]["name"] == project.name
+        for scopes in (("chat.read", "chat.write"), ("owner", "chat.read", "chat.write")):
+            identity = AccessIdentity(installation_id="mobile", scopes=scopes, expires_at=9999999999.0,
+                                      generation=1, origin="https://mobile.tail1234.ts.net")
+            response = await http.dispatch(_ws_connection(mobile_identity=identity), request)
+            assert response is not None and response.status_code == 403
+        with monkeypatch.context() as patch:
+            patch.setattr(export, "MAX_EXPORT_BYTES", 32)
+            response = await http.dispatch(None, request)
+            assert response is not None and response.status_code == 413
+            assert json.loads(bytes(response.body))["error"] == "export_too_large"
+        payload = {"operation_id": "purge-export", "project_id": project.id, "confirm_name": project.name,
+                   "expected_revision": project.revision}
+        mismatch = await http.dispatch(None, _post_req("/api/projects/purge", token, {**payload, "confirm_name": "wrong"}))
+        assert mismatch is not None and mismatch.status_code == 400
+        assert json.loads(bytes(mismatch.body))["error"] == "confirmation_mismatch"
+        huge = await http.dispatch(None, _post_req("/api/projects/purge", token, {**payload, "extra": "x" * 65536}))
+        assert huge is not None and huge.status_code == 413
+        non_owner = AccessIdentity(installation_id="mobile", scopes=("chat.read", "chat.write"),
+                                   expires_at=9999999999.0, generation=1, origin="https://mobile.tail1234.ts.net")
+        forbidden = await http.dispatch(_ws_connection(mobile_identity=non_owner), _post_req("/api/projects/purge", token, payload))
+        assert forbidden is not None and forbidden.status_code == 403
+        oversized = await http.dispatch_webui_mutation(_ws_connection(), "projects.project.purge",
+                                                       {**payload, "extra": "x" * 65536})
+        assert oversized.status_code == 413
+        assert json.loads(bytes(oversized.body))["error"] == "request_too_large"
+        success = await http.dispatch(None, _post_req("/api/projects/purge", token, payload))
+        assert success is not None and success.status_code == 200
+        assert json.loads(bytes(success.body))["purged"] is True
+        replay = await http.dispatch_webui_mutation(_ws_connection(), "projects.project.purge", payload)
+        assert replay.status_code == 200 and json.loads(bytes(replay.body))["replayed"] is True
+        conflict = await http.dispatch_webui_mutation(_ws_connection(), "projects.project.purge",
+                                                     {**payload, "confirm_name": "wrong"})
+        assert conflict.status_code == 409 and json.loads(bytes(conflict.body))["error"] == "payload_conflict"
+    finally:
+        invalidator.close()
+        await lease.close()

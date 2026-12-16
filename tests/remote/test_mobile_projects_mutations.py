@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 from websockets.datastructures import Headers
 from websockets.http11 import Request as WsRequest
@@ -50,6 +51,7 @@ PROJECT_MUTATION_ACTIONS = (
     "projects.decision.correct",
     "projects.artifact.share",
     "projects.artifact.revoke",
+    "projects.project.purge",
 )
 
 
@@ -434,3 +436,60 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
 
 async def _async_bool(val: bool) -> bool:
     return val
+
+
+async def test_mobile_project_purge_owner_contract_replay(tmp_path: Path) -> None:
+    from tests.webui.test_projects_mutations_http import _setup_http
+
+    store, sessions, lease, _, invalidator, _, _, _, _ = await _setup_http(tmp_path)
+    try:
+        await store.create_project(name="Mobile purge", project_id="p")
+        mutations = ProjectsMutationService(store)
+        _, tokens, _, edge, _ = _setup_mobile_edge(
+            tmp_path, work_store=store, sessions=sessions, mutations=mutations,
+        )
+        async def unexpected_read(_identity: object, _path: str) -> tuple[int, dict[str, Any]]:
+            raise AssertionError("Desktop export must not reach a Mobile read handler")
+
+        edge.api_handler = unexpected_read
+        payload = {"project_id": "p", "confirm_name": "Mobile purge"}
+        for owner in (False, True):
+            pair = tokens.issue_device(
+                "mobile-owner" if owner else "mobile-writer",
+                ("chat.read", "chat.write", "owner") if owner else ("chat.read", "chat.write"),
+                device_fingerprint=("a" if owner else "b") * 64,
+                device_generation=1, origin=ORIGIN,
+            )
+            identity = await edge.validator.validate(pair.access_token)
+            for suffix in ("", "?project_id=p"):
+                download = await edge.handle(None, WsRequest(
+                    "/mobile/v1/api?path=" + quote("/api/projects/export" + suffix, safe=""),
+                    Headers({"Authorization": f"Bearer {pair.access_token}", "Origin": ORIGIN,
+                             "Host": "mobile.tail1234.ts.net"}),
+                ))
+                assert download is not None and download.status_code == 400
+                assert json.loads(bytes(download.body))["error"] == "path_not_allowed"
+            envelope = _envelope_dict(
+                request_id="mobile-purge", installation_id=identity.installation_id,
+                principal=identity.installation_id, action="projects.project.purge", payload=payload,
+            )
+            envelope["id"] = envelope.pop("request_id")
+            frame = {"type": "mutation", "envelope": envelope}
+            result = await edge.handle_ws_frame(identity, 1, frame)
+            if not owner:
+                assert result["error"] == "owner_required"
+                assert await store.get_project("p") is not None
+                continue
+            assert result["ok"] and result["response"]["purged"]
+            assert (await edge.handle_ws_frame(identity, 1, frame))["result"]["decision"] == "replayed"
+            assert await store.get_project("p") is None
+        # Downloads use the existing Desktop-only inventory convention, not a Mobile operation.
+        inventory = json.loads((Path(__file__).resolve().parents[2] / "mobile/contracts/desktop-parity.json").read_text())
+        export_row = next(row for category in inventory["categories"] for row in category["rows"]
+                          if row["id"] == "chat.projects.project.export")
+        assert export_row["native"] is None and export_row["auth"]["local_only"]
+        assert export_row["exception"]
+        assert load_registry().by_id("projects.project.export") is None
+    finally:
+        invalidator.close()
+        await lease.close()

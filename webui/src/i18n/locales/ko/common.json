@@ -2394,6 +2394,20 @@
       "pastSessions_other": "이전 세션 ({{count}})",
       "needsReview_one": "{{count}}개 검토 필요",
       "needsReview_other": "{{count}}개 검토 필요"
+    },
+    "manage": {
+      "title": "관리",
+      "export": "데이터 내보내기",
+      "delete": "프로젝트 삭제…",
+      "deleteTitle": "이 프로젝트를 삭제할까요?",
+      "deleteDescription": "프로젝트, 목표, 작업 기록 및 공유 스냅샷이 삭제됩니다. 채팅과 메모리 제외 항목은 유지되므로 프로젝트 채팅은 전역 메모리에서 계속 제외됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "deleteConfirm": "프로젝트 삭제",
+      "keep": "프로젝트 유지",
+      "typeName": "프로젝트 이름을 정확히 입력하세요: {{name}}",
+      "busy": "삭제하기 전에 활성 연결({{assignments}})을 종료하고, 전송 예약({{claims}})과 대기 또는 보류 작업({{routed}})을 철회하고, 실행 예약({{launches}})을 완료하거나 포기하세요.",
+      "deleteFailed": "프로젝트를 삭제할 수 없습니다.",
+      "exportFailed": "프로젝트를 내보낼 수 없습니다.",
+      "exportTooLarge": "프로젝트가 내보내기 제한인 32 MiB를 초과합니다."
     }
   }
 }

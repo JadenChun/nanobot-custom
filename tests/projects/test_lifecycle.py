@@ -469,7 +469,7 @@ async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: p
         assert await v7.store.initialize() == 7
         await v7.store.run_write(schema._migrate_v7)
     reopened = service(tmp_path)
-    assert await reopened.store.initialize() == 8
+    assert await reopened.store.initialize() == schema.CURRENT_SCHEMA_VERSION
     assert await reopened.store.run_read(lambda c: tuple(c.execute(
         "SELECT * FROM launch_reservations"
     ).fetchone())) == before

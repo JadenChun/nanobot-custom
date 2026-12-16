@@ -20,7 +20,8 @@
     "lifecycle.server_start",
     "lifecycle.service_install",
     "lifecycle.diagnostics",
-    "lifecycle.desktop_notify"
+    "lifecycle.desktop_notify",
+    "chat.projects.project.export"
   ],
   "operations": [
     {
@@ -991,6 +992,26 @@
       "method": "POST",
       "path": "/api/projects/artifacts/revoke",
       "action": "projects.artifact.revoke",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "projects.project.purge",
+      "inventory_row": "chat.projects.project.purge",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/purge",
+      "action": "projects.project.purge",
       "ws_type": "webui_request",
       "scope": "owner",
       "enabled": true,

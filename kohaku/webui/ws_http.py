@@ -52,6 +52,7 @@ from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
 from kohaku.projects.dispatcher import DispatchError
+from kohaku.projects.export import ProjectExportTooLargeError
 from kohaku.projects.lifecycle import LaunchHeldError
 from kohaku.projects.model_routing import (
     ModelRoutingError,
@@ -421,6 +422,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.launch.abandon": "/api/projects/launch/abandon",
     "projects.worktree.discard": "/api/projects/worktree/discard",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
+    "projects.project.purge": "/api/projects/purge",
 }
 
 _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
@@ -441,6 +443,7 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.launch.abandon": "/api/projects/launch/abandon",
     "projects.worktree.discard": "/api/projects/worktree/discard",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
+    "projects.project.purge": "/api/projects/purge",
 }
 _PROJECTS_MUTATION_PATHS = frozenset(_PROJECTS_MUTATION_ACTION_PATHS.values())
 _PROJECTS_PATH_TO_ACTION = {
@@ -4069,6 +4072,16 @@ class GatewayHTTPHandler:
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,
                 )
+            elif action == "projects.project.purge":
+                result = await service.purge_project(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    confirm_name=self._opt_str(payload, "confirm_name", max_length=512) or "",
+                    expected_revision=(self._req_int(payload, "expected_revision")
+                                       if payload.get("expected_revision") is not None else None),
+                    actor_kind="owner", actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
             elif action == "projects.artifact.revoke":
                 result = await service.revoke_artifact(
                     operation_id=operation_id,
@@ -4383,6 +4396,53 @@ class GatewayHTTPHandler:
                 status=status_code,
                 accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
                 extra_headers=_NO_STORE_HEADERS,
+            )
+
+        if got == "/api/projects/export":
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            identity = attached_mobile_identity(connection)
+            if identity is not None:
+                return _http_json_response(
+                    {"error": "local_required", "detail": "Project downloads require Desktop."},
+                    status=403, extra_headers=_NO_STORE_HEADERS,
+                )
+            if str(getattr(request, "method", "GET") or "GET").upper() != "GET":
+                return _http_error(405)
+            query = _parse_query(request.path)
+            project_id = _query_first(query, "project_id") or ""
+            if (set(query) != {"project_id"} or len(query["project_id"]) != 1
+                    or re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", project_id) is None
+                    or project_id in {".", ".."}):
+                return _http_json_response(
+                    {"error": "invalid_query", "detail": "A single valid project_id is required."},
+                    status=400, extra_headers=_NO_STORE_HEADERS,
+                )
+            if self.projects_projection is None:
+                return _http_json_response(
+                    {"error": "projects_unavailable"}, status=503, extra_headers=_NO_STORE_HEADERS,
+                )
+            try:
+                body = await self.projects_projection.export(project_id)
+            except ProjectExportTooLargeError as exc:
+                return _http_json_response(
+                    {"error": "export_too_large", "detail": str(exc)},
+                    status=413, extra_headers=_NO_STORE_HEADERS,
+                )
+            except RecordNotFoundError as exc:
+                return _http_json_response(
+                    {"error": "not_found", "detail": str(exc)},
+                    status=404, extra_headers=_NO_STORE_HEADERS,
+                )
+            except (WorkStoreError, sqlite3.Error, OSError, ValueError) as exc:
+                return _http_json_response(
+                    {"error": "projects_unavailable", "detail": str(exc)},
+                    status=503, extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_response(
+                body, content_type="application/json; charset=utf-8",
+                extra_headers=[*_NO_STORE_HEADERS,
+                               ("Content-Disposition", f'attachment; filename="project-{project_id}.json"')],
             )
 
         if got == "/api/projects/overview":

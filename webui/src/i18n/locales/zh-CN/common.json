@@ -2394,6 +2394,20 @@
       "pastSessions_other": "历史会话（{{count}}）",
       "needsReview_one": "{{count}} 个需要审核",
       "needsReview_other": "{{count}} 个需要审核"
+    },
+    "manage": {
+      "title": "管理",
+      "export": "导出数据",
+      "delete": "删除项目…",
+      "deleteTitle": "删除此项目？",
+      "deleteDescription": "将删除项目、目标、工作记录和共享快照。聊天和记忆排除记录会保留，项目聊天仍不会进入全局记忆。此操作无法撤销。",
+      "deleteConfirm": "删除项目",
+      "keep": "保留项目",
+      "typeName": "请准确输入项目名称：{{name}}",
+      "busy": "删除前，请结束活跃关联（{{assignments}}），撤回调度占用（{{claims}}）以及排队或暂缓的工作（{{routed}}），并完成或放弃启动预留（{{launches}}）。",
+      "deleteFailed": "无法删除项目。",
+      "exportFailed": "无法导出项目。",
+      "exportTooLarge": "此项目超过 32 MiB 的导出限制。"
     }
   }
 }

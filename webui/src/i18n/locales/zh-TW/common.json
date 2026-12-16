@@ -2394,6 +2394,20 @@
       "pastSessions_other": "過往工作階段（{{count}}）",
       "needsReview_one": "{{count}} 個需要審查",
       "needsReview_other": "{{count}} 個需要審查"
+    },
+    "manage": {
+      "title": "管理",
+      "export": "匯出資料",
+      "delete": "刪除專案…",
+      "deleteTitle": "刪除此專案？",
+      "deleteDescription": "將刪除專案、目標、工作紀錄和共享快照。聊天和記憶排除紀錄會保留，專案聊天仍不會進入全域記憶。此操作無法復原。",
+      "deleteConfirm": "刪除專案",
+      "keep": "保留專案",
+      "typeName": "請準確輸入專案名稱：{{name}}",
+      "busy": "刪除前，請結束使用中的關聯（{{assignments}}），撤回調度占用（{{claims}}）及排隊或暫緩的工作（{{routed}}），並完成或放棄啟動預留（{{launches}}）。",
+      "deleteFailed": "無法刪除專案。",
+      "exportFailed": "無法匯出專案。",
+      "exportTooLarge": "此專案超過 32 MiB 的匯出限制。"
     }
   }
 }

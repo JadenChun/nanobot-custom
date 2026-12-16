@@ -32,7 +32,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 _T = TypeVar("_T")
 
@@ -745,6 +745,31 @@ def _migrate_v8(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migrate_v9(conn: sqlite3.Connection) -> None:
+    # Exclusions and dedup receipts outlive a purged project. Keep their original
+    # project_id as a tombstone scope rather than clearing it (which breaks replay).
+    # Neither table is referenced by other tables; preserve every column and index.
+    for table in ("memory_exclusions", "operation_receipts"):
+        ddl = str(conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,),
+        ).fetchone()[0])
+        indexes = [str(row[0]) for row in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+            (table,),
+        )]
+        ddl = _rewrite_ddl(
+            ddl,
+            (f"CREATE TABLE {table}", f"CREATE TABLE {table}_v9"),
+            ("project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT", "project_id TEXT NULL"),
+        )
+        conn.execute(ddl)
+        conn.execute(f"INSERT INTO {table}_v9 SELECT * FROM {table}")
+        conn.execute(f"DROP TABLE {table}")
+        conn.execute(f"ALTER TABLE {table}_v9 RENAME TO {table}")
+        for index in indexes:
+            conn.execute(index)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -754,6 +779,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _migrate_v6,
     7: _migrate_v7,
     8: _migrate_v8,
+    9: _migrate_v9,
 }
 
 

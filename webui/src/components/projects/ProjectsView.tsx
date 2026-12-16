@@ -36,11 +36,14 @@ import {
   createProjectOperationId,
   createProjectOutcome,
   endProjectAssignment,
+  downloadProjectExport,
+  purgeProject,
   parseProjectMutationError,
   reconnectProjectAssignment,
   revokeProjectArtifact,
   shareProjectArtifact,
   updateProjectOutcome,
+  ApiError,
   type WebUIMutationTransport,
 } from "@/lib/api";
 import type {
@@ -58,6 +61,7 @@ import type {
 } from "@/lib/projects-types";
 import type { ApprovalDecisionPayload, ChatSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { getMobileRuntime } from "@/lib/mobile-runtime";
 import { useOptionalClient } from "@/providers/ClientProvider";
 import { WorkQuestionCard } from "./WorkQuestionCard";
 import { ProjectActionConfirm } from "./ProjectActionConfirm";
@@ -657,6 +661,7 @@ export function ProjectsView({
 }
 
 type ProjectActionTarget =
+  | { kind: "project"; id: string; revision: number; name: string }
   | { kind: "outcome"; id: string; revision: number }
   | { kind: "assignment"; id: string; revision: number }
   | { kind: "artifact"; id: string; version: string };
@@ -669,6 +674,7 @@ interface PendingProjectAction {
   confirmLabel: string;
   keepLabel: string;
   destructive: boolean;
+  requiredName?: string;
   onConfirm: () => void;
 }
 
@@ -735,6 +741,10 @@ function ProjectRow({
   ) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  const clientCtx = useOptionalClient();
+  const [exporting, setExporting] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const purgeInFlight = useRef(false);
   const getOpId = useStableOperationId();
   // Attention items come from the overview; everything in the expanded body uses details.
   const isStale = overviewIsStale || detailStale || !!detailError;
@@ -782,6 +792,8 @@ function ProjectRow({
     if (!confirmation || confirmation.projectId !== project.id) return false;
     const target = confirmation.target;
     switch (target.kind) {
+      case "project":
+        return project.id === target.id && project.revision === target.revision && project.name === target.name;
       case "outcome": {
         const current = project.outcomes.find((item) => item.id === target.id);
         return current?.project_id === confirmation.projectId
@@ -819,6 +831,46 @@ function ProjectRow({
   ]
     .filter(Boolean)
     .join(" · ");
+
+  const handleExport = async () => {
+    if (!clientCtx || exporting) return;
+    setExporting(true);
+    setActionError(null);
+    try {
+      await downloadProjectExport(clientCtx.getToken(), project.id);
+    } catch (error) {
+      setActionError(error instanceof ApiError && error.message === "export_too_large"
+        ? t("projects.manage.exportTooLarge")
+        : t("projects.manage.exportFailed"));
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePurge = async () => {
+    if (!transport || !mutationsEnabled || isStale || purgeInFlight.current) return;
+    purgeInFlight.current = true;
+    setPurging(true);
+    setActionError(null);
+    const payload = { project_id: project.id, confirm_name: project.name, expected_revision: project.revision };
+    try {
+      await purgeProject(transport, { ...payload, operation_id: getOpId("projects.project.purge", payload) });
+      onMutated();
+    } catch (error) {
+      const parsed = parseProjectMutationError(error);
+      setActionError(parsed?.code === "project_busy"
+        ? t("projects.manage.busy", {
+          assignments: parsed.details.active_assignments ?? 0,
+          claims: parsed.details.active_dispatch_claims ?? 0,
+          routed: parsed.details.queued_or_held_rows ?? 0,
+          launches: parsed.details.incomplete_launch_reservations ?? 0,
+        })
+        : formatMutationErrorText(error, t("projects.manage.deleteFailed"), t));
+    } finally {
+      purgeInFlight.current = false;
+      setPurging(false);
+    }
+  };
 
   const handleCreateOutcome = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -1085,6 +1137,30 @@ function ProjectRow({
 
       {expanded ? (
         <div className="mt-4 space-y-5 pl-6">
+          {mutationsEnabled && transport ? (
+            <section aria-label={t("projects.manage.title")} className="min-w-0 space-y-2">
+              <h3 className="text-sm font-medium">{t("projects.manage.title")}</h3>
+              <div className="flex flex-wrap gap-2">
+                {!getMobileRuntime() && clientCtx ? (
+                  <button type="button" disabled={exporting || isStale} onClick={() => void handleExport()}
+                    className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-50">
+                    {t("projects.manage.export")}
+                  </button>
+                ) : null}
+                <button type="button" disabled={purging || isStale || detailLoading}
+                  className="min-h-11 rounded-md border border-destructive/40 px-3 text-sm text-destructive disabled:opacity-50"
+                  onClick={() => setConfirmation({
+                    projectId: project.id,
+                    target: { kind: "project", id: project.id, revision: project.revision, name: project.name },
+                    title: t("projects.manage.deleteTitle"), description: t("projects.manage.deleteDescription"),
+                    confirmLabel: t("projects.manage.deleteConfirm"), keepLabel: t("projects.manage.keep"),
+                    destructive: true, requiredName: project.name, onConfirm: () => void handlePurge(),
+                  })}>
+                  {t("projects.manage.delete")}
+                </button>
+              </div>
+            </section>
+          ) : null}
           {mutationsEnabled && transport && detail?.creation ? (
             <ProjectCreationControls project={detail.project} options={detail.creation}
               transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
@@ -1724,9 +1800,10 @@ function ProjectRow({
           confirmLabel={confirmation.confirmLabel}
           keepLabel={confirmation.keepLabel}
           destructive={confirmation.destructive}
+          requiredName={confirmation.requiredName}
           changed={confirmationChanged}
           disabled={!transport || !mutationsEnabled}
-          busy={revokingArtifactId !== null}
+          busy={revokingArtifactId !== null || purging}
           onCancel={() => setConfirmation(null)}
           onConfirm={() => {
             if (confirmationChanged || !transport || !mutationsEnabled) return;

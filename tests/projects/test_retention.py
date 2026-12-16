@@ -70,7 +70,7 @@ async def test_retention_old_delivered_recent_and_unresolved_presentations(tmp_p
     assert counts.presentations_deleted == 1
     assert counts.presentations_kept_unresolved == 4
     assert await card_ids(store) == {"boundary", "recent", "unresolved", "aggregate", "proposal", "unknown-question"}
-    assert await store.schema_version() == CURRENT_SCHEMA_VERSION == 8
+    assert await store.schema_version() == CURRENT_SCHEMA_VERSION
     assert (await sweep_presentations(store, SuperAgentRetentionConfig(), now=NOW)).presentations_deleted == 0
 
 

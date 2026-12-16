@@ -773,6 +773,12 @@ class ProjectsReadProjection:
         )
         self._mutations_enabled = mutations_enabled
 
+    async def export(self, project_id: str) -> bytes:
+        """Return a bounded owner archive without loading session or blob contents."""
+        from kohaku.projects.export import export_project
+
+        return await export_project(self._store, project_id)
+
     def _current_config(self) -> Config | None:
         if self._config_provider is None:
             return None

@@ -2394,6 +2394,20 @@
       "pastSessions_other": "Sessions passées ({{count}})",
       "needsReview_one": "{{count}} requiert une vérification",
       "needsReview_other": "{{count}} requièrent une vérification"
+    },
+    "manage": {
+      "title": "Gérer",
+      "export": "Exporter les données",
+      "delete": "Supprimer le projet…",
+      "deleteTitle": "Supprimer ce projet ?",
+      "deleteDescription": "Le projet, les objectifs, les traces de travail et les instantanés partagés seront supprimés. Les conversations et les exclusions de mémoire sont conservées pour garder les conversations du projet hors de la mémoire globale. Cette action est irréversible.",
+      "deleteConfirm": "Supprimer le projet",
+      "keep": "Conserver le projet",
+      "typeName": "Saisissez le nom exact du projet : {{name}}",
+      "busy": "Terminez les liens actifs ({{assignments}}), retirez les réservations d’envoi ({{claims}}) et le travail en attente ou suspendu ({{routed}}), puis terminez ou abandonnez les lancements ({{launches}}) avant de supprimer.",
+      "deleteFailed": "Impossible de supprimer le projet.",
+      "exportFailed": "Impossible d’exporter le projet.",
+      "exportTooLarge": "Ce projet dépasse la limite d’exportation de 32 Mio."
     }
   }
 }

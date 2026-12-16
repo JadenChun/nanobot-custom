@@ -112,6 +112,8 @@ class OperationRegistry:
             return None
         if "?" in raw_path:
             raw_path = raw_path.split("?", 1)[0]
+        if raw_path == "/api/projects/export":
+            return None  # Desktop-only file download; never a project detail read.
         if not raw_path.startswith("/api/"):
             return None
         exact = self.reads.get(raw_path)

@@ -2394,6 +2394,20 @@
       "pastSessions_other": "過去のセッション ({{count}})",
       "needsReview_one": "{{count}} 件要確認",
       "needsReview_other": "{{count}} 件要確認"
+    },
+    "manage": {
+      "title": "管理",
+      "export": "データをエクスポート",
+      "delete": "プロジェクトを削除…",
+      "deleteTitle": "このプロジェクトを削除しますか？",
+      "deleteDescription": "プロジェクト、目標、作業記録、共有スナップショットを削除します。チャットとメモリ除外は保持され、プロジェクトのチャットはグローバルメモリから除外され続けます。この操作は取り消せません。",
+      "deleteConfirm": "プロジェクトを削除",
+      "keep": "プロジェクトを保持",
+      "typeName": "プロジェクト名を正確に入力してください：{{name}}",
+      "busy": "削除する前に、有効なリンク（{{assignments}}）を終了し、送信予約（{{claims}}）と待機中・保留中の作業（{{routed}}）を取り下げ、起動予約（{{launches}}）を完了または破棄してください。",
+      "deleteFailed": "プロジェクトを削除できませんでした。",
+      "exportFailed": "プロジェクトをエクスポートできませんでした。",
+      "exportTooLarge": "このプロジェクトはエクスポート上限の32 MiBを超えています。"
     }
   }
 }

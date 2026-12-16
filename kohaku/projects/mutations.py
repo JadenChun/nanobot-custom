@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.dispatcher import ProjectsDispatcher
+from kohaku.projects.export import PROJECT_PRESENTATIONS_SQL
 from kohaku.projects.invalidation import ObservedDirectInput, ProjectsInvalidationCoordinator
 from kohaku.projects.memory_guard import ProjectMemoryGuard
 from kohaku.projects.models import (
@@ -762,6 +763,139 @@ class ProjectsMutationService:
     # ------------------------------------------------------------------
     # 2. projects.outcome.create
     # ------------------------------------------------------------------
+
+    async def purge_project(
+        self,
+        *,
+        operation_id: str,
+        project_id: str,
+        confirm_name: str,
+        expected_revision: int | None = None,
+        actor_kind: str = "owner",
+        actor_id: str = "owner",
+        owner_authorized: bool = True,
+    ) -> dict[str, Any]:
+        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
+        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
+        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
+        if not isinstance(cast(object, confirm_name), str):
+            raise InvalidMutationRequestError("confirm_name must be a string")
+        if expected_revision is not None:
+            _require_positive_int(expected_revision, field_name="expected_revision")
+        digest = canonical_payload_digest({
+            "project_id": cleaned_proj, "confirm_name": confirm_name,
+            "expected_revision": expected_revision,
+        })
+
+        def tx(conn: sqlite3.Connection) -> dict[str, Any]:
+            receipt = find_replay_receipt_in_tx(
+                conn, operation_id=cleaned_op, operation_kind="projects.project.purge",
+                actor_kind=actor_kind, actor_id=cleaned_actor, payload_digest=digest,
+                project_id=cleaned_proj,
+            )
+            if receipt is not None:
+                return {**receipt.result, "replayed": True}
+            project = conn.execute("SELECT * FROM projects WHERE id=?", (cleaned_proj,)).fetchone()
+            if project is None:
+                raise RecordNotFoundError(f"Project {cleaned_proj!r} not found")
+            if confirm_name != project["name"]:
+                raise ProjectsMutationError(
+                    "Type the project's current name exactly.",
+                    error_code="confirmation_mismatch", status_code=400,
+                )
+            if expected_revision is not None and expected_revision != project["revision"]:
+                raise RevisionConflictError("Project revision changed; refresh before deleting.")
+            counts = {
+                "active_assignments": conn.execute(
+                    "SELECT count(*) FROM assignments WHERE project_id=? AND active=1",
+                    (cleaned_proj,),
+                ).fetchone()[0],
+                "active_dispatch_claims": conn.execute(
+                    "SELECT count(*) FROM dispatch_attempts WHERE project_id=? AND claim_state='active'",
+                    (cleaned_proj,),
+                ).fetchone()[0],
+                # Retain held source rows even if their claim has already released.
+                "queued_or_held_rows": conn.execute(
+                    """SELECT count(*) FROM dispatch_attempts WHERE project_id=? AND
+                       (status IN ('queued','held') OR
+                        json_extract(destination_receipt_json, '$.status') IN ('queued','held'))""",
+                    (cleaned_proj,),
+                ).fetchone()[0],
+                "incomplete_launch_reservations": conn.execute(
+                    """SELECT count(*) FROM launch_reservations WHERE project_id=?
+                       AND state NOT IN ('linked','abandoned')""", (cleaned_proj,),
+                ).fetchone()[0],
+            }
+            if self.dispatcher is not None:
+                action_ids = {str(row[0]) for row in conn.execute(
+                    "SELECT action_id FROM dispatch_attempts WHERE project_id=?", (cleaned_proj,),
+                )}
+                routed_ids = {str(row[0]) for row in conn.execute(
+                    """SELECT action_id FROM dispatch_attempts WHERE project_id=? AND
+                       (status IN ('queued','held') OR
+                        json_extract(destination_receipt_json, '$.status') IN ('queued','held'))""",
+                    (cleaned_proj,),
+                )}
+                routed_ids.update(
+                    record.action_id for record in self.dispatcher.queue.snapshot_records()
+                    if record.action_id in action_ids and record.status in ("queued", "held")
+                )
+                counts["queued_or_held_rows"] = len(routed_ids)
+            if any(counts.values()):
+                raise ProjectsMutationError(
+                    "End active links, withdraw routed work, and finish or abandon launches before deleting.",
+                    error_code="project_busy", status_code=409, details=counts,
+                )
+            paths = [str(row[0]) for row in conn.execute(
+                "SELECT snapshot_path FROM shared_artifacts WHERE project_id=?", (cleaned_proj,),
+            )]
+            # Snapshot bindings must remain replayable until filesystem cleanup succeeds.
+            result: dict[str, Any] = {
+                "operation_id": cleaned_op, "replayed": False, "project_id": cleaned_proj,
+                "purged": True, "snapshot_paths": paths,
+            }
+            # Assignment membership excludes the whole session, including later
+            # incarnations. Preserve that invariant for legacy links which never
+            # wrote a memory_exclusions row as well as current owner links.
+            for linked in conn.execute(
+                "SELECT DISTINCT store_identity,session_key FROM assignments WHERE project_id=?",
+                (cleaned_proj,),
+            ).fetchall():
+                conn.execute(
+                    """INSERT OR IGNORE INTO memory_exclusions
+                       (id,store_identity,session_key,reason,project_id,created_at)
+                       VALUES (?,?,?,'project_purged',?,?)""",
+                    (_new_id("excl"), linked["store_identity"], linked["session_key"],
+                     cleaned_proj, utc_now().isoformat()),
+                )
+            # A presentation can contain several projects; invalidate the whole ordinal
+            # binding rather than silently making an old ordinal point at another item.
+            conn.execute(
+                f"DELETE FROM delivered_presentations WHERE id IN (SELECT id FROM ({PROJECT_PRESENTATIONS_SQL}))",
+                {"project": cleaned_proj},
+            )
+            for table in ("creation_previews", "launch_reservations", "dispatch_attempts", "shared_artifacts"):
+                conn.execute(f"DELETE FROM {table} WHERE project_id=?", (cleaned_proj,))
+            # RESTRICT applies immediately even within one DELETE for self references.
+            conn.execute("UPDATE work_entries SET prior_entry_id=NULL WHERE project_id=?", (cleaned_proj,))
+            for table in ("work_entries", "assignments", "outcomes"):
+                conn.execute(f"DELETE FROM {table} WHERE project_id=?", (cleaned_proj,))
+            # V9 removes only the projects FKs on the two retained tombstone tables.
+            record_receipt_in_tx(
+                conn, operation_id=cleaned_op, operation_kind="projects.project.purge",
+                actor_kind=actor_kind, actor_id=cleaned_actor, payload_digest=digest,
+                project_id=cleaned_proj, result=result,
+            )
+            conn.execute("DELETE FROM projects WHERE id=?", (cleaned_proj,))
+            return result
+
+        result = await self._store.run_write(tx)
+        paths = _STRING_LIST_ADAPTER.validate_python(result["snapshot_paths"])
+        try:
+            await self._shared_artifacts.delete_project_snapshots(paths)
+        finally:
+            self._notify_work_changed(project_id=cleaned_proj)
+        return {key: value for key, value in result.items() if key != "snapshot_paths"}
 
     async def create_outcome(
         self,

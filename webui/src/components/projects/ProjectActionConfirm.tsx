@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -19,6 +19,7 @@ interface ProjectActionConfirmProps {
   confirmLabel: string;
   keepLabel: string;
   destructive?: boolean;
+  requiredName?: string;
   busy?: boolean;
   disabled?: boolean;
   changed?: boolean;
@@ -33,6 +34,7 @@ export function ProjectActionConfirm({
   confirmLabel,
   keepLabel,
   destructive = false,
+  requiredName,
   busy = false,
   disabled = false,
   changed = false,
@@ -40,6 +42,8 @@ export function ProjectActionConfirm({
   onCancel,
 }: ProjectActionConfirmProps) {
   const { t } = useTranslation();
+  const inputId = useId();
+  const [typedName, setTypedName] = useState("");
   const keepRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const submittedRef = useRef(false);
@@ -51,6 +55,7 @@ export function ProjectActionConfirm({
       submittedRef.current = false;
       setSubmitted(false);
       setInvalidated(false);
+      setTypedName("");
     } else if (changed) {
       setInvalidated(true);
     }
@@ -67,7 +72,20 @@ export function ProjectActionConfirm({
     document.addEventListener("pointerdown", keepOnOutsidePress, true);
     return () => document.removeEventListener("pointerdown", keepOnOutsidePress, true);
   }, [open, onCancel]);
-  const cannotConfirm = disabled || busy || submitted || changed || invalidated;
+  useEffect(() => {
+    if (!open || requiredName === undefined) return;
+    const invalidate = () => setInvalidated(true);
+    // Window focus alone is not a resume (switching apps to copy the name must keep it).
+    const events = ["pageshow", "online", "nanobot-native-resume", "nanobot:desktop-gateway-ready"];
+    events.forEach(event => window.addEventListener(event, invalidate));
+    document.addEventListener("visibilitychange", invalidate);
+    return () => {
+      events.forEach(event => window.removeEventListener(event, invalidate));
+      document.removeEventListener("visibilitychange", invalidate);
+    };
+  }, [open, requiredName]);
+  const cannotConfirm = disabled || busy || submitted || changed || invalidated
+    || (requiredName !== undefined && typedName !== requiredName);
 
   return (
     <AlertDialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
@@ -87,6 +105,16 @@ export function ProjectActionConfirm({
             {description}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {requiredName !== undefined ? (
+          <div className="min-w-0 space-y-2">
+            <label htmlFor={inputId} className="block break-words text-sm [overflow-wrap:anywhere]">
+              {t("projects.manage.typeName", { name: requiredName })}
+            </label>
+            <input id={inputId} value={typedName} onChange={(event) => setTypedName(event.target.value)}
+              autoComplete="off" disabled={busy || submitted || invalidated || changed}
+              className="min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm" />
+          </div>
+        ) : null}
         {changed || invalidated ? (
           <p role="status" className="text-sm text-muted-foreground">
             {t("projects.confirm.changed")}

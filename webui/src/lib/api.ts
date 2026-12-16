@@ -2487,6 +2487,8 @@ const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
   "origin_mismatch",
   "worker_busy",
   "steer_unavailable",
+  "project_busy",
+  "confirmation_mismatch",
   "model_binding_changed",
   "direct_input_conflict",
   "revision_conflict",
@@ -2853,6 +2855,33 @@ export async function shareProjectArtifact(
       ...(input.ttl_seconds !== undefined ? { ttl_seconds: input.ttl_seconds } : {}),
     },
   );
+}
+
+export async function downloadProjectExport(token: string, projectId: string): Promise<void> {
+  const response = await fetchWithTimeout(
+    `/api/projects/export?project_id=${encodeURIComponent(projectId)}`,
+    { headers: { Authorization: `Bearer ${token}` }, credentials: "same-origin", cache: "no-store" },
+    API_READ_TIMEOUT_MS,
+  );
+  if (!response.ok) {
+    throw new ApiError(response.status, await readApiErrorDetail(response) ?? `HTTP ${response.status}`);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `project-${projectId}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Let the browser consume the blob before releasing its URL.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function purgeProject(
+  transport: WebUIMutationTransport,
+  input: { operation_id: string; project_id: string; confirm_name: string; expected_revision?: number },
+): Promise<{ operation_id: string; project_id: string; purged: boolean; replayed: boolean }> {
+  return projectMutation(transport, "projects.project.purge", input);
 }
 
 export async function revokeProjectArtifact(

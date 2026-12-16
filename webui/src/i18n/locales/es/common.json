@@ -2394,6 +2394,20 @@
       "pastSessions_other": "Sesiones anteriores ({{count}})",
       "needsReview_one": "{{count}} necesita revisión",
       "needsReview_other": "{{count}} necesitan revisión"
+    },
+    "manage": {
+      "title": "Administrar",
+      "export": "Exportar datos",
+      "delete": "Eliminar proyecto…",
+      "deleteTitle": "¿Eliminar este proyecto?",
+      "deleteDescription": "Se eliminarán el proyecto, los objetivos, los registros de trabajo y las instantáneas compartidas. Se conservan los chats y las exclusiones de memoria para que los chats del proyecto no entren en la memoria global. No se puede deshacer.",
+      "deleteConfirm": "Eliminar proyecto",
+      "keep": "Conservar proyecto",
+      "typeName": "Escribe el nombre exacto del proyecto: {{name}}",
+      "busy": "Finaliza los vínculos activos ({{assignments}}), retira las reservas de envío ({{claims}}) y el trabajo en cola o retenido ({{routed}}), y completa o abandona los inicios ({{launches}}) antes de eliminar.",
+      "deleteFailed": "No se pudo eliminar el proyecto.",
+      "exportFailed": "No se pudo exportar el proyecto.",
+      "exportTooLarge": "El proyecto supera el límite de exportación de 32 MiB."
     }
   }
 }

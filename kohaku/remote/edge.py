@@ -224,6 +224,8 @@ def _allowed_mobile_api_path(raw_path: str) -> str | None:
     parsed = urlsplit(raw_path)
     if parsed.scheme or parsed.netloc or parsed.fragment:
         return None
+    if parsed.path == "/api/projects/export":
+        return None  # The generic detail pattern must not expose Desktop downloads.
     query = parse_qs(parsed.query, keep_blank_values=True)
     for pattern, allowed_query in _MOBILE_API_ROUTES:
         if pattern.fullmatch(parsed.path):

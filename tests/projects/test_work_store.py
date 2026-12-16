@@ -764,7 +764,7 @@ async def test_v8_verifies_every_legacy_phase(
 
         await store.run_write(legacy)
     reopened = WorkStore(store.db_path, owner_store_id=origin.store_identity)
-    assert await reopened.initialize() == 8
+    assert await reopened.initialize() == CURRENT_SCHEMA_VERSION
     bootstrap = await reopened.run_read(lambda c: c.execute("SELECT * FROM dispatch_attempts").fetchone())
     assert bootstrap["receipt_check"] == "pending"
     assert bootstrap["authorization_possible"] == (0 if status == "pending_claim" and receipt == "absent" else 1)
@@ -821,7 +821,7 @@ async def test_v8_partial_claim_index_preserves_historical_attempts(
                     (f"act{n}", f"op{n}", phase))
         await store.run_write(insert)
     reopened = WorkStore(store.db_path, owner_store_id="store-alpha")
-    assert await reopened.initialize() == 8
+    assert await reopened.initialize() == CURRENT_SCHEMA_VERSION
     assert await reopened.run_read(lambda c: [tuple(r) for r in c.execute(
         "SELECT claim_state,count(*) FROM dispatch_attempts GROUP BY claim_state ORDER BY claim_state"
     )]) == [("active", 1), ("released", 3)]

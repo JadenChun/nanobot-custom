@@ -2394,6 +2394,20 @@
       "pastSessions_other": "Sesi sebelumnya ({{count}})",
       "needsReview_one": "{{count}} perlu ditinjau",
       "needsReview_other": "{{count}} perlu ditinjau"
+    },
+    "manage": {
+      "title": "Kelola",
+      "export": "Ekspor data",
+      "delete": "Hapus proyek…",
+      "deleteTitle": "Hapus proyek ini?",
+      "deleteDescription": "Ini menghapus proyek, sasaran, catatan kerja, dan salinan bersama. Percakapan dan pengecualian memori tetap disimpan agar percakapan proyek tidak masuk ke memori global. Tindakan ini tidak dapat dibatalkan.",
+      "deleteConfirm": "Hapus proyek",
+      "keep": "Pertahankan proyek",
+      "typeName": "Ketik nama proyek persis: {{name}}",
+      "busy": "Akhiri tautan aktif ({{assignments}}), tarik klaim pengiriman ({{claims}}) dan pekerjaan yang antre atau ditahan ({{routed}}), lalu selesaikan atau batalkan peluncuran ({{launches}}) sebelum menghapus.",
+      "deleteFailed": "Tidak dapat menghapus proyek.",
+      "exportFailed": "Tidak dapat mengekspor proyek.",
+      "exportTooLarge": "Proyek ini melebihi batas ekspor 32 MiB."
     }
   }
 }

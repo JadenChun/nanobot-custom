@@ -2395,6 +2395,20 @@
       "pastSessions_other": "Past sessions ({{count}})",
       "needsReview_one": "{{count}} needs review",
       "needsReview_other": "{{count}} needs review"
+    },
+    "manage": {
+      "title": "Manage",
+      "export": "Export data",
+      "delete": "Delete project…",
+      "deleteTitle": "Delete this project?",
+      "deleteDescription": "This removes the project, outcomes, work records and shared snapshots. Chats and memory exclusions are kept so project chats stay out of global memory. This cannot be undone.",
+      "deleteConfirm": "Delete project",
+      "keep": "Keep project",
+      "typeName": "Type the project name exactly: {{name}}",
+      "busy": "End active links ({{assignments}}), withdraw dispatch claims ({{claims}}) and queued or held work ({{routed}}), and finish or abandon launches ({{launches}}) before deleting.",
+      "deleteFailed": "Could not delete the project.",
+      "exportFailed": "Could not export the project.",
+      "exportTooLarge": "This project exceeds the 32 MiB export limit."
     }
   }
 }

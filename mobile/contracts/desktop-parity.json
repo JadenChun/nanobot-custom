@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 44,
+      "row_count": 53,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -3169,6 +3169,121 @@
             ]
           },
           "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.project.purge",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Delete project",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/purge",
+            "mutation_action": "projects.project.purge"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.project.purge",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner deletes idle project with exact name; retries replay"
+            ],
+            "negative": [
+              "non-owner denied",
+              "busy project refused",
+              "name mismatch refused"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.project.export",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Export project data",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/projects/export"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": true,
+            "current_local_only": true
+          },
+          "native": null,
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "Desktop owner downloads bounded JSON metadata"
+            ],
+            "negative": [
+              "Mobile local_required; unauthenticated denied; oversized export refused"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "absent",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": "Desktop host-only download; Mobile has no project file download surface.",
           "notes": ""
         }
       ]

@@ -2394,6 +2394,20 @@
       "pastSessions_other": "Phiên trước ({{count}})",
       "needsReview_one": "{{count}} cần xem xét",
       "needsReview_other": "{{count}} cần xem xét"
+    },
+    "manage": {
+      "title": "Quản lý",
+      "export": "Xuất dữ liệu",
+      "delete": "Xóa dự án…",
+      "deleteTitle": "Xóa dự án này?",
+      "deleteDescription": "Thao tác này xóa dự án, mục tiêu, bản ghi công việc và bản chụp được chia sẻ. Các cuộc trò chuyện và mục loại trừ bộ nhớ được giữ lại để cuộc trò chuyện của dự án không vào bộ nhớ chung. Không thể hoàn tác.",
+      "deleteConfirm": "Xóa dự án",
+      "keep": "Giữ dự án",
+      "typeName": "Nhập chính xác tên dự án: {{name}}",
+      "busy": "Kết thúc liên kết đang hoạt động ({{assignments}}), thu hồi lượt gửi đã giữ chỗ ({{claims}}) và công việc đang chờ hoặc tạm giữ ({{routed}}), rồi hoàn tất hoặc hủy lần khởi chạy ({{launches}}) trước khi xóa.",
+      "deleteFailed": "Không thể xóa dự án.",
+      "exportFailed": "Không thể xuất dự án.",
+      "exportTooLarge": "Dự án này vượt quá giới hạn xuất 32 MiB."
     }
   }
 }

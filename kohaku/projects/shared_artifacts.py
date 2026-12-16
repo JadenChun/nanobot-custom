@@ -1048,6 +1048,49 @@ class SharedArtifactStore:
 
         return await self._store.run_write(_revoke)
 
+    async def delete_project_snapshots(self, paths: Sequence[str]) -> None:
+        """Remove committed purge blobs, never following a snapshot symlink.
+
+        Receipt paths are untrusted even on replay. Pin the validated directory
+        with a no-follow fd on POSIX so replacement of its pathname cannot redirect
+        unlink. A crash can replay this idempotently; retention also sweeps orphans.
+        """
+        def delete() -> None:
+            # Do not recreate/chmod directories after the rows have disappeared.
+            if self._snapshot_root.is_symlink():
+                raise SharedArtifactIntegrityError("Snapshot storage directory cannot be a symlink.")
+            root = self._snapshot_root.resolve(strict=False)
+            for raw in paths:
+                path = Path(raw)
+                if path.parent != root or not _SNAPSHOT_FILE_NAME.fullmatch(path.name):
+                    raise SharedArtifactIntegrityError("Invalid project snapshot cleanup path.")
+            if os.name != "nt":
+                flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                fd = os.open(root.anchor, flags)
+                try:
+                    # Pin every directory component, not only the final directory.
+                    # A concurrent symlink replacement must fail, never redirect unlink.
+                    for part in root.parts[1:]:
+                        next_fd = os.open(part, flags, dir_fd=fd)
+                        os.close(fd)
+                        fd = next_fd
+                    for raw in paths:
+                        try:
+                            os.unlink(Path(raw).name, dir_fd=fd)
+                        except FileNotFoundError:
+                            pass
+                except FileNotFoundError:
+                    pass  # A previous cleanup already removed the directory.
+                finally:
+                    os.close(fd)
+            else:
+                for raw in paths:
+                    self._reject_symlinks_between(Path(root.anchor), root)
+                    Path(raw).unlink(missing_ok=True)
+
+        if paths:
+            await asyncio.to_thread(delete)
+
     def _reconcile_snapshot_files_in_tx(
         self, conn: sqlite3.Connection, current_time: datetime
     ) -> int:

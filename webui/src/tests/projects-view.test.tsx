@@ -6,7 +6,7 @@ import { ProjectsView } from "@/components/projects/ProjectsView";
 import { useProjectsOverview } from "@/hooks/useProjectsOverview";
 import { KohakuClient } from "@/lib/kohaku-client";
 import { ClientProvider } from "@/providers/ClientProvider";
-import { ApiError, fetchProjectsOverview, type WebUIMutationTransport } from "@/lib/api";
+import { ApiError, ProjectMutationError, fetchProjectsOverview, type WebUIMutationTransport } from "@/lib/api";
 import { fetchWithTimeout } from "@/lib/http";
 import {
   installMobileRuntime,
@@ -1516,6 +1516,109 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       ],
     };
   }
+
+  function manageView() {
+    const overview = sampleInc2Overview();
+    const detail = sampleInc2Detail(overview);
+    const requestMutation = vi.fn().mockResolvedValue({ purged: true });
+    const props = {
+      overview, loading: false, isStale: false,
+      detailsByProjectId: { proj_acme: detail },
+      expandedProjectIds: new Set(["proj_acme"]),
+      onRefresh: vi.fn(), onOpenChat: vi.fn(), onMutated: vi.fn(),
+      transport: { requestMutation }, mutationsEnabled: true,
+    };
+    const view = render(<ProjectsView {...props} />);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Delete project…" }));
+    return { ...view, props, requestMutation, open };
+  }
+
+  it("purge requires the exact typed project name and submits once before refreshing", async () => {
+    const { props, requestMutation, open } = manageView();
+    open();
+    const dialog = screen.getByRole("alertdialog", { name: "Delete this project?" });
+    expect(dialog).toHaveTextContent("memory exclusions are kept");
+    const input = within(dialog).getByRole("textbox", { name: "Type the project name exactly: Acme" });
+    const confirm = within(dialog).getByRole("button", { name: "Delete project" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(input, { target: { value: "acme" } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(input, { target: { value: "Acme " } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(input, { target: { value: "Acme" } });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(props.onMutated).toHaveBeenCalledTimes(1));
+    expect(requestMutation).toHaveBeenCalledTimes(1);
+    expect(requestMutation).toHaveBeenCalledWith("projects.project.purge", expect.objectContaining({
+      project_id: "proj_acme", confirm_name: "Acme", expected_revision: props.overview.projects[0]!.revision,
+      operation_id: expect.any(String),
+    }), expect.any(Number));
+  });
+
+  it("purge shows busy counts with what the owner must end first", async () => {
+    const { requestMutation, open } = manageView();
+    requestMutation.mockRejectedValueOnce(new ProjectMutationError(409, "project_busy", "Busy", {
+      active_assignments: 2, active_dispatch_claims: 3, queued_or_held_rows: 4, incomplete_launch_reservations: 5,
+    }));
+    open();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Acme" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
+    expect(await screen.findByTestId("project-action-error-proj_acme"))
+      .toHaveTextContent("End active links (2), withdraw dispatch claims (3) and queued or held work (4), and finish or abandon launches (5) before deleting.");
+  });
+
+  it("purge confirmation survives window focus so the owner can switch apps to copy the name", () => {
+    const { requestMutation, open } = manageView();
+    open();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Acme" } });
+    fireEvent(window, new Event("focus"));
+    expect(screen.getByRole("button", { name: "Delete project" })).toBeEnabled();
+    expect(requestMutation).not.toHaveBeenCalled();
+  });
+
+  it.each(["pageshow", "refresh", "nanobot-native-resume", "online", "nanobot:desktop-gateway-ready"])("purge confirmation is invalidated after %s and never replays", async reason => {
+    const { props, rerender, requestMutation, open } = manageView();
+    open();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Acme" } });
+    if (reason === "refresh") rerender(<ProjectsView {...props} isStale />);
+    else fireEvent(window, new Event(reason));
+    expect(screen.getByRole("button", { name: "Delete project" })).toBeDisabled();
+    rerender(<ProjectsView {...props} />);
+    expect(screen.getByRole("button", { name: "Delete project" })).toBeDisabled();
+    expect(requestMutation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep project" }));
+    open();
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
+
+  it("export downloads through the authenticated client without a mutation", async () => {
+    const overview = sampleInc2Overview();
+    const detail = sampleInc2Detail(overview);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{"format":"kohaku.project-export"}', {
+      status: 200, headers: { "Content-Type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:project-export");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      render(<ClientProvider client={new KohakuClient({ url: "ws://test" })} token="owner-token">
+        <ProjectsView overview={overview} loading={false} isStale={false}
+          detailsByProjectId={{ proj_acme: detail }} expandedProjectIds={new Set(["proj_acme"])}
+          mutationsEnabled onRefresh={vi.fn()} onOpenChat={vi.fn()} />
+      </ClientProvider>);
+      fireEvent.click(screen.getByRole("button", { name: "Export data" }));
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+      expect(fetchMock).toHaveBeenCalledWith("/api/projects/export?project_id=proj_acme", expect.objectContaining({
+        headers: { Authorization: "Bearer owner-token" }, cache: "no-store",
+      }));
+      expect(createUrl).toHaveBeenCalledWith(expect.any(Blob));
+    } finally {
+      click.mockRestore();
+      createUrl.mockRestore();
+    }
+  });
 
   const confirmationCases = [
     {

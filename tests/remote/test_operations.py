@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 143
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 143
+    assert len(registry.operations) == 144
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 144
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -180,3 +180,9 @@ def test_creation_exits_are_owner_scoped_and_bounded() -> None:
         assert spec.path == "/api/" + action.replace(".", "/")
         assert mobile_frame_allowed(("owner", "chat.write"), {"type": "webui_request", "action": action})
         assert not mobile_frame_allowed(("chat.write",), {"type": "webui_request", "action": action})
+
+
+def test_project_export_is_desktop_only_not_a_detail_template_match() -> None:
+    registry = load_registry()
+    for path in ("/api/projects/export", "/api/projects/export?project_id=p"):
+        assert registry.match_read(path) is None

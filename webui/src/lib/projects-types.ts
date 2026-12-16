@@ -242,9 +242,12 @@ export type ProjectMutationAction =
   | "projects.question.resolve"
   | "projects.decision.correct"
   | "projects.artifact.share"
-  | "projects.artifact.revoke";
+  | "projects.artifact.revoke"
+  | "projects.project.purge";
 
 export type ProjectMutationErrorCode =
+  | "confirmation_mismatch"
+  | "project_busy"
   | "duplicate_step_claim"
   | "stale_required_input"
   | "checkout_overlap_refused"
