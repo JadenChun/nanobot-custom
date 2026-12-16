@@ -169,6 +169,22 @@ const toastMotionClassName = cn(
   "data-[state=closed]:fill-mode-forwards",
 );
 
+function findLinkedProjectChat(
+  projects: readonly ProjectOverviewPayload[],
+  sessionKey: string | null,
+  chatId: string | null,
+) {
+  if (!sessionKey) return null;
+  for (const project of projects) {
+    for (const row of collectProjectSessions(project)) {
+      if (row.session_key === sessionKey || (chatId !== null && row.chat_id === chatId)) {
+        return { project, row };
+      }
+    }
+  }
+  return null;
+}
+
 function SurfaceLoadingFallback() {
   const { t } = useTranslation();
   return (
@@ -1463,6 +1479,11 @@ function Shell({
     expandedIds: view === "projects" ? expandedProjectIds : undefined,
     enabled: superAgent
       && (view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive)),
+    polling: (overview) => (
+      view === "projects" || isHome
+      || findLinkedProjectChat(overview?.projects ?? [], activeKey, activeChatId) !== null
+        ? "timed" : "invalidation"
+    ),
   });
   const [focusDecisionJump, setFocusDecisionJump] = useState<{
     projectId: string;
@@ -2434,36 +2455,31 @@ function Shell({
     if (!superAgent || isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
       return { workQuestion: null, reconnect: null };
     }
-    for (const project of projectsOverview.overview.projects) {
-      for (const row of collectProjectSessions(project)) {
-        const matches = row.session_key === activeKey
-          || (activeChatId !== null && row.chat_id === activeChatId);
-        if (!matches) continue;
-        const openQuestion = row.open_question
-          ?? row.attention.open_questions.find(
-            (q) => Boolean(q.question_entry_id && typeof q.question_revision === "number"),
-          )
-          ?? project.attention_items.find(
-            (item) =>
-              item.kind === "question"
-              && item.assignment_id === row.assignment_id
-              && Boolean(item.question_entry_id && typeof item.question_revision === "number"),
-          )
-          ?? null;
-        const reconnect = row.can_reconnect === true && row.current_live_origin
-          ? {
-              projectId: project.id,
-              projectName: project.name,
-              assignmentId: row.assignment_id,
-              assignmentRevision: row.assignment_revision ?? 1,
-              role: row.role,
-              newOrigin: row.current_live_origin,
-            }
-          : null;
-        return { workQuestion: openQuestion, reconnect };
-      }
-    }
-    return { workQuestion: null, reconnect: null };
+    const linked = findLinkedProjectChat(projectsOverview.overview.projects, activeKey, activeChatId);
+    if (!linked) return { workQuestion: null, reconnect: null };
+    const { project, row } = linked;
+    const openQuestion = row.open_question
+      ?? row.attention.open_questions.find(
+        (q) => Boolean(q.question_entry_id && typeof q.question_revision === "number"),
+      )
+      ?? project.attention_items.find(
+        (item) =>
+          item.kind === "question"
+          && item.assignment_id === row.assignment_id
+          && Boolean(item.question_entry_id && typeof item.question_revision === "number"),
+      )
+      ?? null;
+    const reconnect = row.can_reconnect === true && row.current_live_origin
+      ? {
+          projectId: project.id,
+          projectName: project.name,
+          assignmentId: row.assignment_id,
+          assignmentRevision: row.assignment_revision ?? 1,
+          role: row.role,
+          newOrigin: row.current_live_origin,
+        }
+      : null;
+    return { workQuestion: openQuestion, reconnect };
   }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent, temporaryChatActive]);
 
   const onSettingsSectionChange = useCallback(

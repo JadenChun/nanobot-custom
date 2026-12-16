@@ -24,11 +24,15 @@ export const DEFAULT_PROJECTS_FRESHNESS: ProjectsFreshnessPolicy = {
 
 export type ProjectsStaleReason = "expired" | "disconnected" | "unavailable";
 
+type ProjectsPolling = "timed" | "invalidation";
+
 export interface UseProjectsOverviewOptions {
   expandedIds?: ReadonlySet<string>;
   enabled?: boolean;
   includeArchived?: boolean;
   limit?: number;
+  // A selector can choose the mode from the latest overview without duplicating its state.
+  polling?: ProjectsPolling | ((overview: ProjectsOverviewResponse | null) => ProjectsPolling);
 }
 
 export interface UseProjectsOverviewResult {
@@ -128,11 +132,14 @@ function isDisconnectedStatus(status: string, wsWasOpen: boolean): boolean {
 export function useProjectsOverview(
   options: UseProjectsOverviewOptions = {},
 ): UseProjectsOverviewResult {
-  const { enabled = true, includeArchived = false, limit } = options;
+  const { enabled = true, includeArchived = false, limit, polling = "timed" } = options;
   const { client, getToken, token } = useClient();
   const pageVisible = usePageVisibility();
 
   const [overview, setOverview] = useState<ProjectsOverviewResponse | null>(null);
+  const pollingMode = typeof polling === "function" ? polling(overview) : polling;
+  const pollingRef = useRef(pollingMode);
+  pollingRef.current = pollingMode;
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [isStale, setIsStale] = useState(false);
@@ -245,6 +252,7 @@ export function useProjectsOverview(
     clearTimers();
     if (!mountedRef.current || !enabledRef.current || !visibleRef.current) return;
     if (accessRevokedRef.current || routeAbsentRef.current) return;
+    if (pollingRef.current === "invalidation") return;
 
     const freshness = normalizeFreshnessPolicy(data?.freshness);
     const active = hasAnyActiveRun(data);
@@ -261,7 +269,7 @@ export function useProjectsOverview(
       } else {
         staleTimerRef.current = setTimeout(() => {
           staleTimerRef.current = null;
-          if (!mountedRef.current || !enabledRef.current || !visibleRef.current) return;
+          if (!mountedRef.current || !enabledRef.current || !visibleRef.current || pollingRef.current !== "timed") return;
           setIsStale(true);
           setStaleReason((current) => current ?? "expired");
         }, untilStale);
@@ -272,7 +280,7 @@ export function useProjectsOverview(
         : Math.max(0, refreshIntervalMs - elapsed);
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null;
-        if (!mountedRef.current || !enabledRef.current || !visibleRef.current) return;
+        if (!mountedRef.current || !enabledRef.current || !visibleRef.current || pollingRef.current !== "timed") return;
         void runOverviewFetchRef.current();
       }, untilRefresh);
       return;
@@ -281,7 +289,7 @@ export function useProjectsOverview(
     if (data === null || scheduleOptions.afterFailure) {
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null;
-        if (!mountedRef.current || !enabledRef.current || !visibleRef.current) return;
+        if (!mountedRef.current || !enabledRef.current || !visibleRef.current || pollingRef.current !== "timed") return;
         void runOverviewFetchRef.current();
       }, refreshIntervalMs);
     }
@@ -349,7 +357,7 @@ export function useProjectsOverview(
         if (isDisconnectedStatus(client.status, wsWasOpenRef.current)) {
           setIsStale(true);
           setStaleReason("disconnected");
-        } else if (elapsed >= staleMs) {
+        } else if (pollingRef.current === "timed" && elapsed >= staleMs) {
           setIsStale(true);
           setStaleReason("expired");
         } else {
@@ -381,7 +389,7 @@ export function useProjectsOverview(
           return;
         }
         setError(errorMessageOf(err));
-        if (overviewRef.current !== null) {
+        if (pollingRef.current === "timed" && overviewRef.current !== null) {
           const lastStart = lastSuccessStartedAtRef.current;
           const freshness = normalizeFreshnessPolicy(overviewRef.current.freshness);
           const staleMs = hasAnyActiveRun(overviewRef.current)
@@ -548,7 +556,7 @@ export function useProjectsOverview(
     }
     accessRevokedRef.current = false;
     routeAbsentRef.current = false;
-    if (lastSuccessStartedAtRef.current !== null && overviewRef.current !== null) {
+    if (pollingRef.current === "timed" && lastSuccessStartedAtRef.current !== null && overviewRef.current !== null) {
       const freshness = normalizeFreshnessPolicy(overviewRef.current.freshness);
       const staleMs = hasAnyActiveRun(overviewRef.current)
         ? freshness.active_stale_ms
@@ -561,6 +569,18 @@ export function useProjectsOverview(
     refreshExpanded.current();
     void runOverviewFetchRef.current({ force: true });
   }, [clearTimers, enabled, includeArchived, limit, pageVisible, token]);
+
+  // Switching modes only reschedules reads; it does not trigger another initial fetch.
+  useEffect(() => {
+    scheduleDeadlinesRef.current(overviewRef.current);
+  }, [pollingMode]);
+
+  useEffect(() => {
+    if (pollingMode === "invalidation" && staleReason === "expired") {
+      setIsStale(false);
+      setStaleReason(null);
+    }
+  }, [pollingMode, staleReason]);
 
   // Listen for Desktop focus, pageshow, and Mobile wake / gateway-ready events.
   useEffect(() => {

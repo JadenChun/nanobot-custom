@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
+import type { ProjectsInvalidatedEvent, ProjectsOverviewResponse, SessionAssignmentRowPayload } from "@/lib/projects-types";
 import type {
   ChatSummary,
   ConnectionStatus,
@@ -27,6 +28,7 @@ const discardTemporaryChatSpy = vi.fn();
 const newTemporaryChatSpy = vi.fn<() => Promise<string>>();
 const sendMessageSpy = vi.fn();
 const statusHandlers = new Set<(status: ConnectionStatus) => void>();
+const projectsInvalidatedHandlers = new Set<(event: ProjectsInvalidatedEvent) => void>();
 const runStatusHandlers = new Set<(chatId: string, startedAt: number | null) => void>();
 const sessionUpdateHandlers = new Set<(
   chatId: string,
@@ -256,6 +258,10 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
       statusHandlers.add(handler);
       return () => statusHandlers.delete(handler);
     };
+    onProjectsInvalidated = (handler: (event: ProjectsInvalidatedEvent) => void) => {
+      projectsInvalidatedHandlers.add(handler);
+      return () => projectsInvalidatedHandlers.delete(handler);
+    };
     onRuntimeModelUpdate = () => () => {};
     onError = () => () => {};
     onChat = () => () => {};
@@ -336,6 +342,7 @@ describe("App layout", () => {
     ));
     sendMessageSpy.mockReset();
     statusHandlers.clear();
+    projectsInvalidatedHandlers.clear();
     runStatusHandlers.clear();
     sessionUpdateHandlers.clear();
     sidebarStateUpdateHandlers.clear();
@@ -3854,6 +3861,81 @@ describe("App layout", () => {
         dispatchEvent: vi.fn(),
       })));
     };
+
+    function pollingOverview(linked = false, matchChatId = false): ProjectsOverviewResponse {
+      const row: SessionAssignmentRowPayload = {
+        assignment_id: "assignment-1", project_id: "project-1", outcome_id: null,
+        role: "Worker", session_key: matchChatId ? "websocket:other-key" : existingChat.key,
+        chat_id: existingChat.chatId, title: "Worker",
+        origin: { store_identity: "store-1", session_key: existingChat.key, incarnation: "inc-1", generation: 0 },
+        origin_status: "verified", model_preset: null, model_locality: "unknown",
+        live_activity: { state: "idle", direction: null, direction_sequence: null, run_id: null, turn_id: null, started_at: null, can_stop: false },
+        progress: { last_result_summary: null, last_result_at: null, next_action: null, settlement_status: "none", last_settled_at: null, last_settled_disposition: null, evidence_status: "none" },
+        attention: { external_wait: null, open_questions: [], pending_approvals: [], needs_review_reason: null },
+      };
+      return {
+        observed_at: "2026-12-13T10:00:00Z",
+        freshness: { active_refresh_ms: 5_000, idle_refresh_ms: 30_000, active_stale_ms: 10_000, idle_stale_ms: 60_000 },
+        has_active_runs: true, active_run_count: 1, needs_attention_count: 0, top_attention: null,
+        next_cursor: null, total_projects: 1,
+        projects: [{
+          id: "project-1", name: "Project", purpose: "", workspace_refs: [], archived: false,
+          revision: 1, summary: "Working", counts: { open_outcomes: 0, accepted_outcomes: 0, cancelled_outcomes: 0, active_runs: 1, needs_attention: 0 },
+          attention_items: [], project_sessions: linked && !matchChatId ? [row] : [],
+          outcomes: linked && matchChatId ? [{
+            id: "outcome-1", project_id: "project-1", objective: "Work", criteria: "Done",
+            disposition: "open", held: false, next_action: null, revision: 1,
+            sessions: [{ ...row, outcome_id: "outcome-1" }],
+          }] : [],
+        }],
+      };
+    }
+
+    it.each([false, true])("polls a chat only after it becomes linked (chat id match: %s)", async matchChatId => {
+      vi.useFakeTimers();
+      enableSuperAgent();
+      mockSessions = [existingChat];
+      window.history.replaceState(null, "", "/#/chat/websocket%3Achat-a");
+      let overview = pollingOverview();
+      mockFetchRoutes({ "/api/projects/overview?include_archived=false": () => overview });
+      render(<App />);
+      await act(async () => {});
+      expect(projectsRequests()).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(projectsRequests()).toHaveLength(1);
+
+      overview = pollingOverview(true, matchChatId);
+      await act(async () => {
+        projectsInvalidatedHandlers.forEach(handler => handler({
+          event: "projects_invalidated", reason: "assignment", project_ids: ["project-1"],
+        }));
+      });
+      expect(projectsRequests()).toHaveLength(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(projectsRequests()).toHaveLength(3);
+
+      overview = pollingOverview();
+      await act(async () => {
+        projectsInvalidatedHandlers.forEach(handler => handler({
+          event: "projects_invalidated", reason: "assignment", project_ids: ["project-1"],
+        }));
+      });
+      expect(projectsRequests()).toHaveLength(4);
+      await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+      expect(projectsRequests()).toHaveLength(4);
+    });
+
+    it.each(["home", "projects"])("keeps timed overview polling on %s", async view => {
+      vi.useFakeTimers();
+      enableSuperAgent();
+      window.history.replaceState(null, "", view === "projects" ? "/#/projects" : "/");
+      mockFetchRoutes({ "/api/projects/overview?include_archived=false": pollingOverview() });
+      render(<App />);
+      await act(async () => {});
+      expect(projectsRequests()).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(projectsRequests()).toHaveLength(2);
+    });
 
     it("keeps Home, Projects and projects polling off when the capability is missing", async () => {
       mockSessions = [existingChat];

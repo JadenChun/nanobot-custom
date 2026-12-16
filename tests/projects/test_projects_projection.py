@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -745,7 +746,7 @@ async def test_zero_llm_calls_and_zero_transcript_scans_with_real_session_manage
 
 
 async def test_pagination_unfinished_outcomes_approvals_and_history(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await store.initialize()
@@ -817,10 +818,90 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
     }
     projection = ProjectsReadProjection(
         store,
-        source_reader=_FakeSavedSourceReader(saved),
+        source_reader=_FakeSavedSourceReader(saved, {
+            "websocket:p2-worker": {"metadata": {"title": "Approval session title"}},
+        }),
         run_state_reader=_FakeRunStateReader(runs),
         approvals_reader=_FakeApprovalsReader(approvals),
     )
+    await store.seed_fixture_entry(
+        project_id=p1.id, kind="question", subject="Project question",
+        payload=WorkEntryPayload(summary="Choose a direction", question_status="open"),
+    )
+    await store.seed_fixture_entry(
+        project_id=p2.id, kind="note",
+        payload=WorkEntryPayload(summary="Unassigned review", needs_review=True),
+    )
+    p2_assignment = (await store.list_assignments(project_id=p2.id))[0]
+    await store.seed_fixture_entry(
+        project_id=p2.id, assignment_id=p2_assignment.id, kind="question",
+        payload=WorkEntryPayload(summary="Assignment question", question_status="open"),
+    )
+    await store.seed_fixture_entry(
+        project_id=p2.id, assignment_id=p2_assignment.id, kind="result",
+        payload=WorkEntryPayload(summary="Review this result", needs_review=True),
+    )
+
+    # The previous algorithm built every full payload before slicing and aggregating.
+    from kohaku.projects.projection import (
+        ProjectsOverviewResponse,
+        _attention_sort_key,
+        _encode_cursor,
+    )
+
+    observed_at = datetime(2026, 12, 13, 12, tzinfo=timezone.utc)
+    monkeypatch.setattr("kohaku.projects.projection.utc_now", lambda: observed_at)
+    async def legacy_pages(include_archived: bool) -> list[ProjectsOverviewResponse]:
+        projects = await store.list_projects(include_archived=include_archived)
+        payloads = [
+            (await projection._project_payload(project, include_history=False))[0]
+            for project in projects
+        ]
+        active_count = sum(payload.counts.active_runs for payload in payloads)
+        attention = sorted(
+            (item for payload in payloads for item in payload.attention_items),
+            key=_attention_sort_key,
+        )
+        return [
+            ProjectsOverviewResponse(
+                observed_at=observed_at.isoformat(), freshness=projection._freshness,
+                has_active_runs=active_count > 0, active_run_count=active_count,
+                needs_attention_count=len(attention), top_attention=attention[0],
+                projects=[payload], total_projects=len(payloads),
+                next_cursor=(
+                    _encode_cursor(payload.id, include_archived=include_archived)
+                    if index + 1 < len(payloads) else None
+                ),
+            )
+            for index, payload in enumerate(payloads)
+        ]
+
+    for include_archived in (False, True):
+        cursor = None
+        for expected in await legacy_pages(include_archived):
+            with (
+                patch.object(projection, "_project_payload", wraps=projection._project_payload) as full,
+                patch.object(projection, "_derive_progress", wraps=projection._derive_progress) as progress,
+            ):
+                actual = await projection.overview(
+                    limit=1, cursor=cursor, include_archived=include_archived,
+                )
+            assert actual.model_dump(mode="json") == expected.model_dump(mode="json")
+            assert [call.args[0].id for call in full.call_args_list] == [expected.projects[0].id]
+            page_rows = [
+                *actual.projects[0].project_sessions,
+                *(row for outcome in actual.projects[0].outcomes for row in outcome.sessions),
+            ]
+            assert progress.call_count == len(page_rows)
+            cursor = actual.next_cursor
+        empty = await projection.overview(
+            limit=1,
+            cursor=_encode_cursor(expected.projects[0].id, include_archived=include_archived),
+            include_archived=include_archived,
+        )
+        assert empty.model_dump(mode="json") == expected.model_copy(update={
+            "projects": [], "next_cursor": None,
+        }).model_dump(mode="json")
 
     # Page 1: limit=1 (excludes archived p3)
     page1 = await projection.overview(limit=1)
@@ -830,9 +911,11 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
     assert page1.next_cursor is not None
     # Totals cover ALL non-archived projects even when paginated
     assert page1.active_run_count == 1
-    assert page1.needs_attention_count == 1
+    assert page1.needs_attention_count == 5
     assert page1.top_attention is not None
     assert page1.top_attention.kind == "approval"
+    assert page1.top_attention.title == "Approval session title"
+    assert page1.top_attention.project_id == p2.id
     assert page1.top_attention.approval_target is not None
     assert page1.top_attention.approval_target.approval_id == "appr-p2"
 
@@ -851,6 +934,8 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
         await projection.overview(cursor="not-valid-base64")
     with pytest.raises(ValueError):
         await projection.overview(cursor=page1.next_cursor, include_archived=True)
+    with pytest.raises(ValueError, match="cursor target not found"):
+        await projection.overview(cursor=_encode_cursor("missing-project", include_archived=False))
     with pytest.raises(ValueError):
         await projection.overview(limit=0)
     with pytest.raises(ValueError):
@@ -870,3 +955,118 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
     assert len(detail_with_hist.historical_assignments) == 1
     assert detail_with_hist.historical_assignments[0].role == "Old Worker"
     assert detail_with_hist.historical_assignments[0].live_activity.state == "idle"
+
+
+@pytest.mark.parametrize("read_failure", [False, True])
+async def test_projection_metadata_memo_is_bounded_to_one_request(
+    tmp_path: Path, read_failure: bool,
+) -> None:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    await store.initialize()
+    project = await store.create_project(name="Repeated session")
+    outcome = await store.create_outcome(project_id=project.id, objective="Outcome")
+    origin = _origin("websocket:repeated")
+    first = await store.link_session(
+        origin=origin, project_id=project.id, role="Project session",
+    )
+    reader = _FakeSavedSourceReader(
+        {origin.session_key: _FakeSavedMetadata(
+            state=_FakeSourceState("store-alpha", origin.session_key, "inc-1", 0, 3),
+        )},
+        {origin.session_key: {"metadata": {"title": "First title"}}},
+        raising_keys={origin.session_key: OSError("unreadable")} if read_failure else None,
+    )
+    projection = ProjectsReadProjection(store, source_reader=reader)
+    # Simulate the same source referenced by project and outcome rows in one overview.
+    duplicate = first.model_copy(update={"id": "duplicate", "outcome_id": outcome.id})
+    with (
+        patch.object(store, "list_assignments", return_value=[first, duplicate]),
+        patch.object(reader, "read_saved_source_metadata", wraps=reader.read_saved_source_metadata) as saved,
+        patch.object(reader, "read_session_metadata", wraps=reader.read_session_metadata) as header,
+    ):
+        overview = await projection.overview()
+        saved.assert_called_once_with(origin.session_key)
+        assert header.call_count == (0 if read_failure else 1)
+        assert len(overview.projects[0].outcomes[0].sessions) == 1
+        assert len(overview.projects[0].project_sessions) == 1
+
+    # A real historical relink also repeats the source in a detail request.
+    await store.link_session(
+        origin=origin, project_id=project.id, outcome_id=outcome.id, role="Outcome session",
+        retire_existing=True, ended_source_revision=2, started_source_revision=3,
+    )
+    reader._headers[origin.session_key] = {"metadata": {"title": "New title"}}
+    with (
+        patch.object(reader, "read_saved_source_metadata", wraps=reader.read_saved_source_metadata) as saved,
+        patch.object(reader, "read_session_metadata", wraps=reader.read_session_metadata) as header,
+    ):
+        detail = await projection.detail(project.id, include_history=True)
+        assert detail is not None
+        saved.assert_called_once_with(origin.session_key)
+        assert header.call_count == (0 if read_failure else 1)
+        assert len(detail.historical_assignments) == 1
+        if not read_failure:
+            assert detail.historical_assignments[0].title == "New title"
+            assert detail.project.outcomes[0].sessions[0].title == "New title"
+
+
+@pytest.mark.parametrize("source_state", [
+    "running", "waiting_approval", "stopping", "idle", "mismatch", "missing", "read_failed",
+    "recovery", "lease", "snapshot_mismatch",
+])
+async def test_overview_aggregate_origin_checks_match_full_projection(
+    tmp_path: Path, source_state: str,
+) -> None:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    await store.initialize()
+    await store.create_project(name="First page")
+    project = await store.create_project(name="Later page")
+    origin = _origin("websocket:later")
+    assignment = await store.link_session(origin=origin, project_id=project.id, role="Later worker")
+    for kind in ("question", "result"):
+        await store.seed_fixture_entry(
+            project_id=project.id, assignment_id=assignment.id, kind=kind,
+            payload=WorkEntryPayload(
+                summary=f"Later {kind}", question_status="open" if kind == "question" else None,
+                needs_review=kind == "result", source_origin=origin, source_revision=1,
+            ),
+        )
+    reader = _FakeSavedSourceReader(
+        {} if source_state == "missing" else {origin.session_key: _FakeSavedMetadata(
+            state=_FakeSourceState(
+                "store-alpha", origin.session_key, "inc-new" if source_state == "mismatch" else "inc-1",
+                0, 2,
+            ),
+            recovery_required=source_state == "recovery",
+            has_execution_lease=source_state == "lease",
+        )},
+        {origin.session_key: {"metadata": {"title": "Verified title"}}},
+        raising_keys={origin.session_key: OSError("read failed")} if source_state == "read_failed" else None,
+    )
+    snapshots = {} if source_state in {"idle", "lease"} else {origin.session_key: {
+        "state": source_state if source_state in {"waiting_approval", "stopping"} else "running",
+        "source_incarnation": "inc-other" if source_state == "snapshot_mismatch" else "inc-1",
+    }}
+    projection = ProjectsReadProjection(
+        store, source_reader=reader, run_state_reader=_FakeRunStateReader(snapshots),
+        approvals_reader=_FakeApprovalsReader({origin.session_key: [_FakeApproval(
+            approval_id="later-approval", control_session_key=origin.session_key,
+            session_key=origin.session_key, session_incarnation="inc-1", run_id="run-1",
+            effect_id="effect-1", generation=0, summary="Later approval",
+        )]}),
+    )
+    full = await projection.overview(limit=100)
+    page = await projection.overview(limit=1)
+    from kohaku.projects.projection import _encode_cursor
+
+    expected = full.model_copy(update={
+        "projects": full.projects[:1],
+        "next_cursor": _encode_cursor(full.projects[0].id, include_archived=False),
+    })
+    assert page.model_dump(exclude={"observed_at"}) == expected.model_dump(exclude={"observed_at"})
+    assert page.active_run_count == int(source_state in {"running", "waiting_approval", "stopping"})
+    assert page.top_attention is not None
+    assert page.top_attention.project_id == project.id
+    assert page.top_attention.title == (
+        "Later worker" if source_state in {"mismatch", "missing", "read_failed"} else "Verified title"
+    )

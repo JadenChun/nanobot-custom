@@ -8,6 +8,7 @@ import binascii
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from ipaddress import ip_address
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
@@ -67,6 +68,16 @@ class SessionMetadataReader(Protocol):
     """Non-creating header-only session metadata reader."""
 
     def read_session_metadata(self, key: str) -> Mapping[str, Any] | None: ...
+
+
+@dataclass
+class _RequestMetadata:
+    """Metadata observations shared only within one overview or detail read."""
+
+    saved: dict[
+        str, tuple[OriginStatus, SavedSourceMetadataLike | None, str | None]
+    ] = field(default_factory=dict)
+    headers: dict[str, Mapping[str, Any] | None] = field(default_factory=dict)
 
 
 class ProjectsFreshnessPolicy(BaseModel):
@@ -842,23 +853,30 @@ class ProjectsReadProjection:
                 raise ValueError("cursor target not found")
             start_index = index + 1
 
-        all_payloads: list[ProjectOverviewPayload] = []
+        page_projects = all_projects[start_index : start_index + limit]
+        page_ids = {project.id for project in page_projects}
+        metadata = _RequestMetadata()
+        page: list[ProjectOverviewPayload] = []
+        active_run_count = 0
+        needs_attention_count = 0
+        top_attention: AttentionItemPayload | None = None
         for project in all_projects:
-            payload, _historical = await self._project_payload(
-                project, include_history=False
-            )
-            all_payloads.append(payload)
+            if project.id in page_ids:
+                payload, _historical = await self._project_payload(
+                    project, include_history=False, metadata=metadata
+                )
+                page.append(payload)
+                active_runs = payload.counts.active_runs
+                attention = payload.attention_items
+            else:
+                active_runs, attention = await self._project_aggregates(project, metadata=metadata)
+            active_run_count += active_runs
+            needs_attention_count += len(attention)
+            for item in attention:
+                if top_attention is None or _attention_sort_key(item) < _attention_sort_key(top_attention):
+                    top_attention = item
 
-        active_run_count = sum(item.counts.active_runs for item in all_payloads)
-        needs_attention_count = sum(item.counts.needs_attention for item in all_payloads)
-        all_attention = sorted(
-            (att for item in all_payloads for att in item.attention_items),
-            key=_attention_sort_key,
-        )
-        top_attention = all_attention[0] if all_attention else None
-
-        page = all_payloads[start_index : start_index + limit]
-        has_more = start_index + len(page) < len(all_payloads)
+        has_more = start_index + len(page) < len(all_projects)
         next_cursor = (
             _encode_cursor(page[-1].id, include_archived=include_archived)
             if has_more and page
@@ -874,7 +892,7 @@ class ProjectsReadProjection:
             top_attention=top_attention,
             projects=page,
             next_cursor=next_cursor,
-            total_projects=len(all_payloads),
+            total_projects=len(all_projects),
         )
 
     async def detail(
@@ -887,7 +905,7 @@ class ProjectsReadProjection:
         if project is None:
             return None
         payload, historical, decisions, flagged_results, dispatches = await self._project_detail_parts(
-            project, include_history=include_history
+            project, include_history=include_history, metadata=_RequestMetadata()
         )
         artifacts = await SharedArtifactStore(self._store).list_artifacts(
             project_id=project.id,
@@ -923,9 +941,10 @@ class ProjectsReadProjection:
         project: ProjectRecord,
         *,
         include_history: bool,
+        metadata: _RequestMetadata | None = None,
     ) -> tuple[ProjectOverviewPayload, list[SessionAssignmentRowPayload]]:
         payload, historical, _decisions, _flagged, _dispatches = await self._project_detail_parts(
-            project, include_history=include_history
+            project, include_history=include_history, metadata=metadata or _RequestMetadata()
         )
         return payload, historical
 
@@ -934,6 +953,7 @@ class ProjectsReadProjection:
         project: ProjectRecord,
         *,
         include_history: bool,
+        metadata: _RequestMetadata,
     ) -> tuple[
         ProjectOverviewPayload,
         list[SessionAssignmentRowPayload],
@@ -985,6 +1005,7 @@ class ProjectsReadProjection:
                 project=project,
                 assignment=assignment,
                 entries=entries_by_assignment.get(assignment.id, ()),
+                metadata=metadata,
             )
             if self._dispatcher:
                 row = row.model_copy(
@@ -1002,63 +1023,9 @@ class ProjectsReadProjection:
             elif include_history:
                 historical_assignments.append(row)
 
-        for entry in unassigned_entries:
-            if (
-                entry.outcome_id is not None
-                and entry.outcome_id not in outcomes_by_id
-            ):
-                continue
-            if (
-                entry.kind == "question"
-                and entry.payload.question_status != "resolved"
-            ):
-                project_attention.append(
-                    AttentionItemPayload(
-                        id=entry.id,
-                        kind="question",
-                        project_id=project.id,
-                        project_name=project.name,
-                        outcome_id=entry.outcome_id,
-                        assignment_id=None,
-                        session_key=None,
-                        chat_id=None,
-                        title=entry.subject or project.name,
-                        prompt=(
-                            entry.payload.summary.strip()
-                            or (entry.payload.next_action or "").strip()
-                            or "Owner decision requested"
-                        ),
-                        created_at=entry.created_at.isoformat(),
-                        approval_target=None,
-                        question_entry_id=entry.id,
-                        question_revision=entry.revision,
-                        question_subject=entry.subject,
-                        recipient_label=entry.subject,
-                        allow_custom_answer=True,
-                    )
-                )
-            elif entry.payload.needs_review:
-                reason = (
-                    (entry.payload.rationale or "").strip()
-                    or entry.payload.summary.strip()
-                    or "Needs owner review"
-                )
-                project_attention.append(
-                    AttentionItemPayload(
-                        id=f"review:{entry.id}",
-                        kind="review",
-                        project_id=project.id,
-                        project_name=project.name,
-                        outcome_id=entry.outcome_id,
-                        assignment_id=None,
-                        session_key=None,
-                        chat_id=None,
-                        title=entry.subject or project.name,
-                        prompt=reason,
-                        created_at=entry.created_at.isoformat(),
-                        approval_target=None,
-                    )
-                )
+        project_attention.extend(self._unassigned_attention(
+            project, unassigned_entries, outcome_ids=set(outcomes_by_id)
+        ))
 
         decisions_payload, flagged_payload, _latest_decisions = _extract_decisions_and_flagged(
             entries
@@ -1149,31 +1116,163 @@ class ProjectsReadProjection:
             dispatches,
         )
 
+    @staticmethod
+    def _unassigned_attention(
+        project: ProjectRecord,
+        entries: Sequence[WorkEntryRecord],
+        *,
+        outcome_ids: set[str],
+    ) -> list[AttentionItemPayload]:
+        attention: list[AttentionItemPayload] = []
+        for entry in entries:
+            if (
+                entry.outcome_id is not None
+                and entry.outcome_id not in outcome_ids
+            ):
+                continue
+            if (
+                entry.kind == "question"
+                and entry.payload.question_status != "resolved"
+            ):
+                attention.append(
+                    AttentionItemPayload(
+                        id=entry.id,
+                        kind="question",
+                        project_id=project.id,
+                        project_name=project.name,
+                        outcome_id=entry.outcome_id,
+                        assignment_id=None,
+                        session_key=None,
+                        chat_id=None,
+                        title=entry.subject or project.name,
+                        prompt=(
+                            entry.payload.summary.strip()
+                            or (entry.payload.next_action or "").strip()
+                            or "Owner decision requested"
+                        ),
+                        created_at=entry.created_at.isoformat(),
+                        approval_target=None,
+                        question_entry_id=entry.id,
+                        question_revision=entry.revision,
+                        question_subject=entry.subject,
+                        recipient_label=entry.subject,
+                        allow_custom_answer=True,
+                    )
+                )
+            elif entry.payload.needs_review:
+                reason = (
+                    (entry.payload.rationale or "").strip()
+                    or entry.payload.summary.strip()
+                    or "Needs owner review"
+                )
+                attention.append(
+                    AttentionItemPayload(
+                        id=f"review:{entry.id}",
+                        kind="review",
+                        project_id=project.id,
+                        project_name=project.name,
+                        outcome_id=entry.outcome_id,
+                        assignment_id=None,
+                        session_key=None,
+                        chat_id=None,
+                        title=entry.subject or project.name,
+                        prompt=reason,
+                        created_at=entry.created_at.isoformat(),
+                        approval_target=None,
+                    )
+                )
+
+        return attention
+
+    async def _assignment_metadata(
+        self,
+        assignment: AssignmentRecord,
+        metadata: _RequestMetadata,
+    ) -> tuple[OriginStatus, SavedSourceMetadataLike | None, Mapping[str, Any] | None]:
+        session_key = assignment.origin.session_key
+        if session_key not in metadata.saved:
+            metadata.saved[session_key] = await self._read_saved_metadata(session_key)
+        status_hint, saved_meta, _error_kind = metadata.saved[session_key]
+        if status_hint == "verified" and saved_meta is not None:
+            origin_status: OriginStatus = (
+                "verified" if assignment.origin.same_origin(saved_meta.state) else "mismatch"
+            )
+        else:
+            origin_status = status_hint
+        header = None
+        if origin_status == "verified":
+            if session_key not in metadata.headers:
+                metadata.headers[session_key] = await self._read_session_header_metadata(session_key)
+            header = metadata.headers[session_key]
+        return origin_status, saved_meta, header
+
+    async def _project_aggregates(
+        self, project: ProjectRecord, *, metadata: _RequestMetadata
+    ) -> tuple[int, list[AttentionItemPayload]]:
+        # Exact live/approval origin checks and attention titles still require metadata.
+        # Skip progress/evidence, locality, dispatches, readiness and project summaries.
+        outcomes = await self._store.list_outcomes(project_id=project.id)
+        outcome_ids = {outcome.id for outcome in outcomes}
+        assignments = await self._store.list_assignments(project_id=project.id, active_only=True)
+        entries = await self._store.list_work_entries(project_id=project.id)
+        entries_by_assignment: dict[str, list[WorkEntryRecord]] = {}
+        unassigned_entries: list[WorkEntryRecord] = []
+        for entry in entries:
+            if entry.project_id != project.id:
+                continue
+            if entry.assignment_id is None:
+                unassigned_entries.append(entry)
+            else:
+                entries_by_assignment.setdefault(entry.assignment_id, []).append(entry)
+        attention: list[AttentionItemPayload] = []
+        active_runs = 0
+        for assignment in assignments:
+            if assignment.project_id != project.id or not assignment.active:
+                continue
+            if assignment.outcome_id is not None and assignment.outcome_id not in outcome_ids:
+                continue
+            origin_status, saved_meta, header = await self._assignment_metadata(assignment, metadata)
+            live_activity = self._derive_live_activity(
+                assignment=assignment, origin_status=origin_status, saved_meta=saved_meta
+            )
+            active_runs += live_activity.state in {"running", "waiting_approval", "stopping"}
+            title, _preset, _verified = _extract_session_title_and_preset(header)
+            _row_attention, items = self._derive_attention(
+                project=project,
+                assignment=assignment,
+                row_title=title or assignment.role,
+                chat_id=webui_chat_id(assignment.origin.session_key),
+                origin_status=origin_status,
+                saved_meta=saved_meta,
+                matching_entries=self._filter_matching_entries(
+                    assignment, entries_by_assignment.get(assignment.id, ())
+                ),
+            )
+            attention.extend(items)
+        attention.extend(self._unassigned_attention(
+            project, unassigned_entries, outcome_ids=outcome_ids
+        ))
+        return active_runs, attention
+
     async def _build_assignment_row(
         self,
         *,
         project: ProjectRecord,
         assignment: AssignmentRecord,
         entries: Sequence[WorkEntryRecord],
+        metadata: _RequestMetadata,
     ) -> tuple[SessionAssignmentRowPayload, list[AttentionItemPayload]]:
         session_key = assignment.origin.session_key
         chat_id = webui_chat_id(session_key)
 
-        status_hint, saved_meta, _error_kind = await self._read_saved_metadata(session_key)
-        if status_hint == "verified" and saved_meta is not None:
-            origin_status: OriginStatus = (
-                "verified"
-                if assignment.origin.same_origin(saved_meta.state)
-                else "mismatch"
-            )
-        else:
-            origin_status = status_hint
+        origin_status, saved_meta, header_snapshot = await self._assignment_metadata(
+            assignment, metadata
+        )
 
         header_title: str | None = None
         model_preset: str | None = None
         has_verified_metadata = False
         if origin_status == "verified":
-            header_snapshot = await self._read_session_header_metadata(session_key)
             header_title, model_preset, has_verified_metadata = _extract_session_title_and_preset(
                 header_snapshot
             )

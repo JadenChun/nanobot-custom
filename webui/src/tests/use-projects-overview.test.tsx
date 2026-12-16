@@ -173,6 +173,124 @@ describe("useProjectsOverview", () => {
     expect(result.current.staleReason).toBe("expired");
   });
 
+  it.each([false, true])("does not poll or expire an invalidation-only overview (active: %s)", async active => {
+    const fetchMock = vi.fn(async () => jsonResponse(makeOverview({ has_active_runs: active })));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useProjectsOverview({ polling: "invalidation" }), {
+      wrapper: makeWrapper(),
+    });
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.isStale).toBe(false);
+    expect(result.current.staleReason).toBeNull();
+
+    await act(async () => {
+      invalidatedHandlers.forEach(handler => handler({
+        event: "projects_invalidated", reason: "assignment", project_ids: ["proj_acme"],
+      }));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it.each(["focus", "pageshow", "online", "nanobot-native-resume", "nanobot:desktop-gateway-ready"])(
+    "reconciles invalidation-only data on %s and visibility restore", async event => {
+      const fetchMock = vi.fn(async () => jsonResponse(makeOverview()));
+      vi.stubGlobal("fetch", fetchMock);
+      renderHook(() => useProjectsOverview({ polling: "invalidation" }), { wrapper: makeWrapper() });
+      await act(async () => {});
+      await act(async () => { window.dispatchEvent(new Event(event)); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      act(() => { setVisibility("hidden"); });
+      await act(async () => {
+        window.dispatchEvent(new Event(event));
+        invalidatedHandlers.forEach(handler => handler({
+          event: "projects_invalidated", reason: "run_state", project_ids: null,
+        }));
+        await vi.advanceTimersByTimeAsync(120_000);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => { setVisibility("visible"); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("keeps disconnect and unavailable signals in invalidation mode without timer retries", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(makeOverview()))
+      .mockResolvedValueOnce(jsonResponse({ error: "projects_unavailable" }, 503))
+      .mockResolvedValue(jsonResponse(makeOverview()));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useProjectsOverview({ polling: "invalidation" }), {
+      wrapper: makeWrapper(),
+    });
+    await act(async () => {});
+    act(() => {
+      mockStatus = "reconnecting";
+      statusHandlers.forEach(handler => handler("reconnecting"));
+    });
+    expect(result.current.staleReason).toBe("disconnected");
+    await act(async () => {
+      mockStatus = "open";
+      statusHandlers.forEach(handler => handler("open"));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.staleReason).toBe("unavailable");
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it("starts and stops timed polling when the latest overview changes the selected mode", async () => {
+    let linked = false;
+    const fetchMock = vi.fn(async () => jsonResponse(makeOverview({
+      has_active_runs: true, total_projects: linked ? 1 : 0,
+    })));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useProjectsOverview({
+      polling: overview => overview?.total_projects === 1 ? "timed" : "invalidation",
+    }), { wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    linked = true;
+    await act(async () => { await result.current.refresh(); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    linked = false;
+    await act(async () => { await result.current.refresh(); });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it("clears only expiry staleness when switching away from timed polling", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(makeOverview({ has_active_runs: true })))
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const { result, rerender } = renderHook(({ polling }: { polling: "timed" | "invalidation" }) => (
+      useProjectsOverview({ polling })
+    ), { initialProps: { polling: "timed" }, wrapper: makeWrapper() });
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(result.current.staleReason).toBe("expired");
+    rerender({ polling: "invalidation" });
+    expect(result.current.isStale).toBe(false);
+    expect(result.current.staleReason).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.current.isStale).toBe(false);
+  });
+
   it("discards out-of-order superseded overview responses via monotonic sequence", async () => {
     let resolveFirst!: (res: Response) => void;
     let resolveSecond!: (res: Response) => void;
