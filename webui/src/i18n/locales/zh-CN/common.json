@@ -1406,6 +1406,7 @@
       "configureModel": "配置模型",
       "chooseAI": "选择你的 AI",
       "switchModel": "切换本次对话所用模型",
+      "reasoningLevelUnknown": "推理级别未知",
       "back": "返回",
       "backToQuickModels": "返回快捷模型",
       "searchModels": "搜索模型",

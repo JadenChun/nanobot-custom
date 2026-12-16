@@ -1413,6 +1413,7 @@
       "configureModel": "Cấu hình mô hình",
       "chooseAI": "Chọn AI của bạn",
       "switchModel": "Chuyển mô hình cho cuộc trò chuyện này",
+      "reasoningLevelUnknown": "Không rõ mức suy luận",
       "back": "Quay lại",
       "backToQuickModels": "Quay lại mô hình nhanh",
       "searchModels": "Tìm mô hình",

@@ -1413,6 +1413,7 @@
       "configureModel": "Configurar modelo",
       "chooseAI": "Escolha sua IA",
       "switchModel": "Alternar o modelo desta conversa",
+      "reasoningLevelUnknown": "Nível de raciocínio desconhecido",
       "back": "Voltar",
       "backToQuickModels": "Voltar aos modelos rápidos",
       "searchModels": "Pesquisar modelos",

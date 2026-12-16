@@ -2992,33 +2992,12 @@ describe("App layout", () => {
     expect(screen.queryByText("AI")).not.toBeInTheDocument();
     expect(screen.getByText("Model presets")).toBeInTheDocument();
     expect(screen.queryByText("Model call order")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "New model preset" }));
-    expect(screen.queryByRole("dialog", { name: "New model preset" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Preset name" }), {
-      target: { value: "Fast writing" },
-    });
-    expect(
-      screen
-        .getAllByRole("button", { name: /OpenAI/ })
-        .some((button) => button.getAttribute("aria-haspopup") === "menu"),
-    ).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Select model" }));
-    await user.click(await screen.findByRole("option", { name: /openai\/gpt-4o-mini/ }));
-    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
-    fireEvent.click(
-      within(screen.getByTestId("model-call-order-row-primary")).getAllByRole("button")[0],
-    );
-    fireEvent.pointerDown(screen.getByRole("button", { name: /Auto/ }));
-    expect(screen.getAllByTestId("provider-picker-logo-openai").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("menuitem", { name: /Auto/ }));
-    const openModelPicker = async () => {
-      const modelButtons = screen.getAllByRole("button", { name: /openai\/gpt-4o/ });
-      await user.click(modelButtons[modelButtons.length - 1]);
-    };
-    await openModelPicker();
-    await user.click(await screen.findByRole("option", { name: /openai\/gpt-4o-mini/ }));
+    // Presets are enabled from the available-models list and edited inline;
+    // settings-models.test.tsx covers that flow. Here, only check the page
+    // lists the configured presets in call order.
+    expect(screen.queryByRole("button", { name: "New model preset" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("model-call-order-row-primary")).toBeInTheDocument();
+    expect(screen.getByTestId("model-call-order-row-deep")).toBeInTheDocument();
     expect(screen.queryByText("Unsaved changes.")).not.toBeInTheDocument();
     expect(screen.getByText("Model providers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add your own model provider" })).toBeInTheDocument();

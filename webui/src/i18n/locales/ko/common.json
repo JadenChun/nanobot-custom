@@ -1413,6 +1413,7 @@
       "configureModel": "모델 설정",
       "chooseAI": "AI 선택",
       "switchModel": "이 대화에서 사용할 모델 전환",
+      "reasoningLevelUnknown": "추론 수준 알 수 없음",
       "back": "뒤로",
       "backToQuickModels": "빠른 모델로 돌아가기",
       "searchModels": "모델 검색",

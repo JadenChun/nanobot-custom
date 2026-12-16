@@ -1413,6 +1413,7 @@
       "configureModel": "Konfigurasi model",
       "chooseAI": "Pilih AI Anda",
       "switchModel": "Ganti model untuk percakapan ini",
+      "reasoningLevelUnknown": "Tingkat penalaran tidak diketahui",
       "back": "Kembali",
       "backToQuickModels": "Kembali ke model cepat",
       "searchModels": "Cari model",
