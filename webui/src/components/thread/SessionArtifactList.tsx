@@ -4,11 +4,10 @@ import {
   ChevronRight,
   Copy,
   CornerDownLeft,
-  FileText,
   Film,
   Image as ImageIcon,
   Layers,
-  ListChecks,
+  LocateFixed,
   Music,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -16,7 +15,12 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { relativeTime } from "@/lib/format";
-import { useMediaSource } from "@/lib/mobile-media";
+import {
+  ArtifactThumbnail,
+  SessionArtifactIcon,
+  artifactHasVisualPreview,
+  artifactMediaKind,
+} from "@/components/thread/ArtifactThumbnail";
 import type { SessionArtifact, SessionArtifactKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -45,27 +49,7 @@ export interface SessionArtifactsListProps {
 
 type KindFilter = "all" | SessionArtifactKind;
 
-export function SessionArtifactIcon({
-  artifact,
-  className = "size-3.5",
-}: {
-  artifact: Pick<SessionArtifact, "kind" | "mime">;
-  className?: string;
-}) {
-  if (artifact.kind === "plan") {
-    return <ListChecks className={cn(className, "shrink-0 text-muted-foreground")} aria-hidden />;
-  }
-  if (artifact.kind === "media") {
-    if (artifact.mime.startsWith("video/")) {
-      return <Film className={cn(className, "shrink-0 text-muted-foreground")} aria-hidden />;
-    }
-    if (artifact.mime.startsWith("audio/")) {
-      return <Music className={cn(className, "shrink-0 text-muted-foreground")} aria-hidden />;
-    }
-    return <ImageIcon className={cn(className, "shrink-0 text-muted-foreground")} aria-hidden />;
-  }
-  return <FileText className={cn(className, "shrink-0 text-muted-foreground")} aria-hidden />;
-}
+export { SessionArtifactIcon } from "@/components/thread/ArtifactThumbnail";
 
 function ArtifactLeadingVisual({
   artifact,
@@ -74,21 +58,16 @@ function ArtifactLeadingVisual({
   artifact: SessionArtifact;
   compact: boolean;
 }) {
-  const isImageThumb = artifact.kind === "media" && artifact.mime.startsWith("image/") && !!artifact.url;
-  const media = useMediaSource(isImageThumb ? artifact.url ?? undefined : undefined);
-
-  if (isImageThumb && media.src) {
+  if (artifactHasVisualPreview(artifact)) {
     return (
-      <img
-        src={media.src}
-        alt=""
-        aria-hidden
-        loading="lazy"
+      <span
         className={cn(
-          "shrink-0 rounded object-cover ring-1 ring-border/50",
-          compact ? "size-4" : "size-8 rounded-md",
+          "relative shrink-0 overflow-hidden bg-muted/55 ring-1 ring-border/50",
+          compact ? "size-4 rounded" : "size-8 rounded-md",
         )}
-      />
+      >
+        <ArtifactThumbnail artifact={artifact} compact />
+      </span>
     );
   }
   if (compact) {
@@ -126,21 +105,15 @@ function ArtifactThumbButton({
   onOpen: (artifact: SessionArtifact) => void;
 }) {
   const { t } = useTranslation("common");
-  const isImage = artifact.mime.startsWith("image/") && !!artifact.url;
-  const media = useMediaSource(isImage ? artifact.url ?? undefined : undefined);
   return (
     <button
       type="button"
       aria-label={t("thread.sessionInfo.openArtifact", { title: artifact.title, defaultValue: "Open {{title}}" })}
       title={artifact.title}
       onClick={() => onOpen(artifact)}
-      className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted/55 ring-1 ring-border/45 transition-shadow hover:ring-2 hover:ring-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="relative size-12 shrink-0 overflow-hidden rounded-md bg-muted/55 ring-1 ring-border/45 transition-shadow hover:ring-2 hover:ring-ring/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      {isImage && media.src ? (
-        <img src={media.src} alt="" aria-hidden loading="lazy" className="size-full object-cover" />
-      ) : (
-        <SessionArtifactIcon artifact={artifact} className="size-4" />
-      )}
+      <ArtifactThumbnail artifact={artifact} compact />
     </button>
   );
 }
@@ -173,6 +146,96 @@ function CopyPathButton({ artifact }: { artifact: SessionArtifact }) {
     >
       {copied ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
     </button>
+  );
+}
+
+function MediaKindBadge({ artifact }: { artifact: SessionArtifact }) {
+  const { t } = useTranslation("common");
+  const media = artifactMediaKind(artifact);
+  const label = media === "video"
+    ? t("thread.sessionInfo.artifactKindVideo", { defaultValue: "Video" })
+    : media === "audio"
+      ? t("thread.sessionInfo.artifactKindAudio", { defaultValue: "Audio" })
+      : t("thread.sessionInfo.artifactKindImage", { defaultValue: "Image" });
+  const Icon = media === "video" ? Film : media === "audio" ? Music : ImageIcon;
+  return (
+    <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white">
+      <Icon className="size-2.5" aria-hidden />
+      {label}
+    </span>
+  );
+}
+
+/** One media artifact in the full list: a large preview that opens it, its name, and when it was made. */
+function ArtifactMediaTile({
+  artifact,
+  onOpen,
+  onReference,
+  jump,
+}: {
+  artifact: SessionArtifact;
+  onOpen: (artifact: SessionArtifact) => void;
+  onReference?: (artifact: SessionArtifact) => void;
+  jump: (() => void) | null;
+}) {
+  const { t } = useTranslation("common");
+  const when = relativeTime(artifact.updatedAt || artifact.createdAt);
+  const openLabel = t("thread.sessionInfo.openArtifact", { title: artifact.title, defaultValue: "Open {{title}}" });
+  const referenceLabel = t("thread.sessionInfo.referenceArtifact", {
+    title: artifact.title,
+    defaultValue: "Reference {{title}} in chat",
+  });
+  const jumpLabel = t("thread.changes.jumpToTurn");
+  return (
+    <li className="group/tile min-w-0" title={artifact.path || artifact.previewPath}>
+      <div className="relative">
+        <button
+          type="button"
+          aria-label={openLabel}
+          onClick={() => onOpen(artifact)}
+          className="relative block aspect-[4/3] w-full overflow-hidden rounded-lg bg-muted/45 ring-1 ring-border/45 transition-shadow hover:ring-2 hover:ring-ring/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          <ArtifactThumbnail artifact={artifact} iconClassName="size-6" />
+          <MediaKindBadge artifact={artifact} />
+        </button>
+        {onReference ? (
+          <button
+            type="button"
+            aria-label={referenceLabel}
+            title={referenceLabel}
+            onClick={() => onReference(artifact)}
+            className={cn(
+              "absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/55 text-white/90 transition-opacity",
+              "hover:bg-black/75 hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80",
+              "opacity-0 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100 [@media(hover:none)]:opacity-100",
+            )}
+          >
+            <CornerDownLeft className="size-3" aria-hidden />
+          </button>
+        ) : null}
+      </div>
+      <div className="mt-1 flex min-w-0 items-center gap-0.5">
+        <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium leading-snug text-foreground">
+          {artifact.title}
+        </span>
+        {jump ? (
+          <button
+            type="button"
+            data-testid="artifact-jump"
+            aria-label={jumpLabel}
+            title={jumpLabel}
+            onClick={jump}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/75 hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <LocateFixed className="size-3" aria-hidden />
+          </button>
+        ) : null}
+        <CopyPathButton artifact={artifact} />
+      </div>
+      {when ? (
+        <div className="truncate text-[10.5px] leading-tight text-muted-foreground/80">{when}</div>
+      ) : null}
+    </li>
   );
 }
 
@@ -219,6 +282,15 @@ export function SessionArtifactList({
     if (activeFilter === "all") return artifacts;
     return artifacts.filter((item) => item.kind === activeFilter);
   }, [activeFilter, artifacts, compact]);
+  // The full list shows media as a gallery of large previews above the file rows.
+  const galleryItems = useMemo(
+    () => (compact ? [] : filtered.filter((item) => item.kind === "media")),
+    [compact, filtered],
+  );
+  const rowItems = useMemo(
+    () => (compact ? filtered : filtered.filter((item) => item.kind !== "media")),
+    [compact, filtered],
+  );
 
   if (!artifacts.length) return null;
 
@@ -306,7 +378,7 @@ export function SessionArtifactList({
                 defaultValue: "View {{count}} more media",
               })}
               onClick={onViewAll}
-              className="grid size-10 shrink-0 place-items-center rounded-md bg-muted/55 text-[11.5px] font-medium tabular-nums text-muted-foreground ring-1 ring-border/45 hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+              className="grid size-12 shrink-0 place-items-center rounded-md bg-muted/55 text-[11.5px] font-medium tabular-nums text-muted-foreground ring-1 ring-border/45 hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
             >
               +{hiddenMedia}
             </button>
@@ -314,8 +386,37 @@ export function SessionArtifactList({
         </div>
       ) : null}
 
-      <ul className="space-y-0.5">
-        {filtered.map((artifact) => {
+      {galleryItems.length ? (
+        <div className="space-y-1.5 pt-0.5">
+          {rowItems.length ? (
+            <h4 className="px-0.5 text-[11px] font-medium text-muted-foreground">
+              {t("thread.sessionInfo.artifactKindMedia", { defaultValue: "Media" })}
+            </h4>
+          ) : null}
+          <ul
+            data-testid="artifact-media-grid"
+            className="grid grid-cols-[repeat(auto-fill,minmax(7.25rem,1fr))] gap-2"
+          >
+            {galleryItems.map((artifact) => (
+              <ArtifactMediaTile
+                key={artifact.id}
+                artifact={artifact}
+                onOpen={onOpenArtifact}
+                onReference={onReferenceArtifact}
+                jump={resolveJumpToTurn?.(artifact) ?? null}
+              />
+            ))}
+          </ul>
+          {rowItems.length ? (
+            <h4 className="px-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground">
+              {t("thread.sessionInfo.artifactsFilesSection", { defaultValue: "Files" })}
+            </h4>
+          ) : null}
+        </div>
+      ) : null}
+
+      <ul className="space-y-0.5 empty:hidden">
+        {rowItems.map((artifact) => {
           const jump = !compact ? resolveJumpToTurn?.(artifact) ?? null : null;
           const when = relativeTime(artifact.updatedAt || artifact.createdAt);
           const pathText = artifact.path || artifact.previewPath;

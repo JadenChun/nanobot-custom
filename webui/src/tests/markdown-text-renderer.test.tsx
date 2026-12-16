@@ -273,6 +273,27 @@ describe("MarkdownTextRenderer", () => {
     expect(screen.queryByRole("img", { name: "nanobot-intro.mp4" })).not.toBeInTheDocument();
   });
 
+  it("reserves the clip's shape inline and explains a video that cannot play", () => {
+    const { container } = render(
+      <MarkdownTextRenderer>![nanobot-intro.mp4](/api/media/sig/video)</MarkdownTextRenderer>,
+    );
+
+    const video = screen.getByLabelText("Video attachment: nanobot-intro.mp4") as HTMLVideoElement;
+    const frame = video.parentElement!;
+    expect(frame.style.aspectRatio).not.toBe("");
+    expect(container.querySelector("p div, p figure")).toBeNull();
+
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: 720 });
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: 1280 });
+    fireEvent.loadedMetadata(video);
+    expect(frame.style.aspectRatio).toContain("0.5625");
+    expect(frame).toHaveAttribute("data-video-status", "ready");
+
+    fireEvent.error(video);
+    expect(screen.getByRole("status")).toHaveTextContent("This video can't be played here.");
+    expect(screen.getByRole("link", { name: "Download video" })).toHaveAttribute("download", "nanobot-intro.mp4");
+  });
+
   it("renders markdown links with file-looking names as file attachments", () => {
     render(<MarkdownTextRenderer>![index.html](/api/media/sig/html)</MarkdownTextRenderer>);
 

@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "Ver {{count}} elementos multimedia más",
       "moreMediaArtifacts_other": "Ver {{count}} elementos multimedia más",
       "workspaceChanges": "Cambios del espacio de trabajo: {{repo}} en {{branch}}",
-      "workspaceClean": "limpio"
+      "workspaceClean": "limpio",
+      "artifactsFilesSection": "Archivos",
+      "artifactKindVideo": "Vídeo",
+      "artifactKindAudio": "Audio",
+      "artifactKindImage": "Imagen"
     },
     "composer": {
       "placeholderThread": "Escribe tu mensaje…",
@@ -1793,7 +1797,10 @@
     "cliRunFailed": "Falló",
     "automationSourceFallback": "Automatización",
     "automationTriggered": "Activada automáticamente",
-    "mediaLoading": "Cargando contenido…"
+    "mediaLoading": "Cargando contenido…",
+    "videoUnavailable": "Este video no se puede reproducir aquí.",
+    "videoRetry": "Reintentar",
+    "videoDownload": "Descargar video"
   },
   "recovery": {
     "actionFailed": "La recuperación falló. Inténtalo de nuevo.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Alejar",
     "zoomFit": "Ajustar a la vista",
     "zoomActual": "Tamaño real (100%)",
-    "zoomLevel": "Nivel de zoom {{percent}}%"
+    "zoomLevel": "Nivel de zoom {{percent}}%",
+    "showArtifactList": "Mostrar lista de artefactos",
+    "hideArtifactList": "Ocultar lista de artefactos",
+    "previousArtifact": "Artefacto anterior",
+    "nextArtifact": "Artefacto siguiente",
+    "artifactList": "Artefactos",
+    "artifactPosition": "{{current}} de {{total}}"
   },
   "code": {
     "fallbackLanguage": "código",

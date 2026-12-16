@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "查看另外 {{count}} 个媒体",
       "moreMediaArtifacts_other": "查看另外 {{count}} 个媒体",
       "workspaceChanges": "工作区更改：{{branch}} 上的 {{repo}}",
-      "workspaceClean": "无更改"
+      "workspaceClean": "无更改",
+      "artifactsFilesSection": "文件",
+      "artifactKindVideo": "视频",
+      "artifactKindAudio": "音频",
+      "artifactKindImage": "图片"
     },
     "composer": {
       "placeholderThread": "输入消息…",
@@ -1793,7 +1797,10 @@
       "requests": "本轮 {{count}} 次模型调用",
       "estimated": "包含估算用量"
     },
-    "mediaLoading": "正在加载媒体…"
+    "mediaLoading": "正在加载媒体…",
+    "videoUnavailable": "无法在此播放该视频。",
+    "videoRetry": "重试",
+    "videoDownload": "下载视频"
   },
   "recovery": {
     "actionFailed": "恢复操作失败，请重试。",
@@ -1830,7 +1837,13 @@
     "zoomOut": "缩小",
     "zoomFit": "适应窗口",
     "zoomActual": "实际大小 (100%)",
-    "zoomLevel": "缩放比例 {{percent}}%"
+    "zoomLevel": "缩放比例 {{percent}}%",
+    "showArtifactList": "显示产物列表",
+    "hideArtifactList": "隐藏产物列表",
+    "previousArtifact": "上一个产物",
+    "nextArtifact": "下一个产物",
+    "artifactList": "产物",
+    "artifactPosition": "第 {{current}} 个，共 {{total}} 个"
   },
   "code": {
     "fallbackLanguage": "代码",

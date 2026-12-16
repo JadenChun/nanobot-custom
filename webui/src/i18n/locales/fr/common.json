@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "Voir {{count}} médias de plus",
       "moreMediaArtifacts_other": "Voir {{count}} médias de plus",
       "workspaceChanges": "Modifications de l’espace de travail : {{repo}} sur {{branch}}",
-      "workspaceClean": "propre"
+      "workspaceClean": "propre",
+      "artifactsFilesSection": "Fichiers",
+      "artifactKindVideo": "Vidéo",
+      "artifactKindAudio": "Audio",
+      "artifactKindImage": "Image"
     },
     "composer": {
       "placeholderThread": "Saisissez votre message…",
@@ -1793,7 +1797,10 @@
     "cliRunFailed": "Échec",
     "automationSourceFallback": "Automatisation",
     "automationTriggered": "Déclenché automatiquement",
-    "mediaLoading": "Chargement du média…"
+    "mediaLoading": "Chargement du média…",
+    "videoUnavailable": "Impossible de lire cette vidéo ici.",
+    "videoRetry": "Réessayer",
+    "videoDownload": "Télécharger la vidéo"
   },
   "recovery": {
     "actionFailed": "La récupération a échoué. Réessayez.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Zoom arrière",
     "zoomFit": "Ajuster à la vue",
     "zoomActual": "Taille réelle (100%)",
-    "zoomLevel": "Niveau de zoom {{percent}}%"
+    "zoomLevel": "Niveau de zoom {{percent}}%",
+    "showArtifactList": "Afficher la liste des artefacts",
+    "hideArtifactList": "Masquer la liste des artefacts",
+    "previousArtifact": "Artefact précédent",
+    "nextArtifact": "Artefact suivant",
+    "artifactList": "Artefacts",
+    "artifactPosition": "{{current}} sur {{total}}"
   },
   "code": {
     "fallbackLanguage": "code",

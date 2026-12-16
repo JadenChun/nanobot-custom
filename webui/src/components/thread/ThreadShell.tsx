@@ -1270,6 +1270,7 @@ export function ThreadShell({
     open: openInspectorTab,
     close: closeInspectorTab,
     select: selectInspectorTab,
+    replace: replaceInspectorTab,
   } = useInspectorTabs(activityParentKey);
   const activityTabOpen = openInspectorEntries.some((entry) => isActivityTabKey(entry.key));
   const openInspectorEntriesRef = useRef(openInspectorEntries);
@@ -4628,6 +4629,14 @@ export function ThreadShell({
             visible={inspectorVisible && isSelected}
             active={composerActive && isSelected}
             onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
+            artifactNavigator={previewedArtifact ? {
+              artifacts: sessionArtifactsState.artifacts,
+              hasMore: Boolean(sessionArtifactsState.next),
+              loadingMore: sessionArtifactsState.loadingMore,
+              onLoadMore: sessionArtifactsState.loadMore,
+              // Stepping through artifacts reuses this tab instead of opening one per file.
+              onSelectArtifact: (artifact) => replaceInspectorTab(key, `file:${artifact.previewPath}`),
+            } : undefined}
             onClose={() => closeInspectorTab(key)}
           />
         ),

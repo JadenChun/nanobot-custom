@@ -1,4 +1,13 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertCircle,
@@ -10,14 +19,18 @@ import {
   FolderOpen,
   Loader2,
   Music,
+  PanelBottom,
+  PanelLeft,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { ArtifactBrowserRail } from "@/components/ArtifactBrowserRail";
 import { CodeBlock } from "@/components/CodeBlock";
 import { MarkdownText } from "@/components/MarkdownText";
 import { splitFilePath } from "@/components/FileReferenceChip";
 import { MobileVideoPlayer } from "@/components/MobileVideoPlayer";
+import { VideoPlayer } from "@/components/VideoPlayer";
 import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
 import { ZoomableImage } from "@/components/ZoomableImage";
 import {
@@ -38,10 +51,46 @@ import {
 } from "@/lib/api";
 import { useMediaSource } from "@/lib/mobile-media";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
-import type { FilePreviewPayload } from "@/lib/types";
+import type { FilePreviewPayload, SessionArtifact } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const LazyPdfPreview = lazy(() => import("@/components/PdfPreview"));
+
+/** Below this panel width the artifact list moves from beside the preview to a strip under it. */
+const ARTIFACT_RAIL_MIN_PANEL_WIDTH = 600;
+const ARTIFACT_LIST_PREFERENCE_KEY = "kohaku.filePreview.artifactList";
+
+function readArtifactListPreference(): boolean {
+  try {
+    return window.localStorage.getItem(ARTIFACT_LIST_PREFERENCE_KEY) === "open";
+  } catch {
+    return false;
+  }
+}
+
+function writeArtifactListPreference(open: boolean): void {
+  try {
+    window.localStorage.setItem(ARTIFACT_LIST_PREFERENCE_KEY, open ? "open" : "closed");
+  } catch {
+    // Storage can be unavailable (private mode); the choice then lasts for this preview only.
+  }
+}
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest("input, textarea, select, video, audio, [role='slider']"));
+}
+
+/** Lets a file preview step through the session's artifacts with a list beside it. */
+export interface FilePreviewArtifactNavigator {
+  artifacts: readonly SessionArtifact[];
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  /** Show this artifact in the preview instead of the current file. */
+  onSelectArtifact: (artifact: SessionArtifact) => void;
+}
 
 interface FilePreviewPanelProps {
   sessionKey: string;
@@ -53,6 +102,8 @@ interface FilePreviewPanelProps {
   active?: boolean;
   visible?: boolean;
   onReference?: () => void;
+  /** When the previewed file is one of the session's artifacts, browse the others from here. */
+  artifactNavigator?: FilePreviewArtifactNavigator;
   onClose: () => void;
 }
 
@@ -83,6 +134,7 @@ export function FilePreviewPanel({
   active = true,
   visible = true,
   onReference,
+  artifactNavigator,
   onClose,
 }: FilePreviewPanelProps) {
   const { t } = useTranslation();
@@ -95,6 +147,19 @@ export function FilePreviewPanel({
   const pathHistoryRef = useRef<string[]>([]);
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState(0);
+  const [artifactListOpen, setArtifactListOpen] = useState(readArtifactListPreference);
+
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node) return;
+    setPanelWidth(node.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setPanelWidth(node.clientWidth));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     pathHistoryRef.current = [];
@@ -183,6 +248,52 @@ export function FilePreviewPanel({
       .map((part, index) => ({ part, index: navTrail.parts.length - 3 + index }));
   }, [navTrail]);
   const canNavigateBack = isDirectory || activePath !== path;
+  const browsableArtifacts = artifactNavigator?.artifacts;
+  const artifactIndex = useMemo(
+    () => browsableArtifacts?.findIndex(
+      (artifact) => artifact.previewPath === activePath || artifact.path === activePath,
+    ) ?? -1,
+    [activePath, browsableArtifacts],
+  );
+  const canBrowseArtifacts = Boolean(browsableArtifacts && artifactIndex >= 0 && browsableArtifacts.length > 1);
+  const showArtifactList = canBrowseArtifacts && artifactListOpen;
+  const artifactRailOrientation = panelWidth >= ARTIFACT_RAIL_MIN_PANEL_WIDTH ? "vertical" : "horizontal";
+  const selectArtifact = artifactNavigator?.onSelectArtifact;
+  const previousArtifact = canBrowseArtifacts && artifactIndex > 0 ? browsableArtifacts?.[artifactIndex - 1] : undefined;
+  const nextArtifact = canBrowseArtifacts ? browsableArtifacts?.[artifactIndex + 1] : undefined;
+  const showPreviousArtifact = useCallback(() => {
+    if (previousArtifact && selectArtifact) selectArtifact(previousArtifact);
+  }, [previousArtifact, selectArtifact]);
+  const showNextArtifact = useCallback(() => {
+    if (nextArtifact && selectArtifact) selectArtifact(nextArtifact);
+  }, [nextArtifact, selectArtifact]);
+  const toggleArtifactList = () => {
+    const next = !artifactListOpen;
+    setArtifactListOpen(next);
+    writeArtifactListPreference(next);
+  };
+  const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!canBrowseArtifacts || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (isTextEntryTarget(event.target)) return;
+    if (event.key === "ArrowLeft" || (event.key === "ArrowUp" && showArtifactList && artifactRailOrientation === "vertical")) {
+      if (!previousArtifact) return;
+      event.preventDefault();
+      showPreviousArtifact();
+    } else if (event.key === "ArrowRight" || (event.key === "ArrowDown" && showArtifactList && artifactRailOrientation === "vertical")) {
+      if (!nextArtifact) return;
+      event.preventDefault();
+      showNextArtifact();
+    }
+  };
+
+  // After switching artifacts the clicked control is gone; keep the arrow keys working.
+  useEffect(() => {
+    if (!artifactNavigator || !active) return;
+    if (document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
+    // Only on mount: a later focus change belongs to the user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const canOpenLocally = (
     state.status === "ready"
     && state.payload.local_actions === true
@@ -225,7 +336,13 @@ export function FilePreviewPanel({
     : null;
 
   const content = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="file-preview-panel">
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={onPanelKeyDown}
+      className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none"
+      data-testid="file-preview-panel"
+    >
       <div
         className="flex h-11 shrink-0 items-center gap-2 border-b border-border/60 px-3"
         title={previewPath}
@@ -408,6 +525,28 @@ export function FilePreviewPanel({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
+        {canBrowseArtifacts ? (
+          <button
+            type="button"
+            onClick={toggleArtifactList}
+            aria-pressed={showArtifactList}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md",
+              "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              showArtifactList && "bg-muted text-foreground",
+            )}
+            title={showArtifactList
+              ? t("filePreview.hideArtifactList", { defaultValue: "Hide artifacts list" })
+              : t("filePreview.showArtifactList", { defaultValue: "Show artifacts list" })}
+            aria-label={t("filePreview.showArtifactList", { defaultValue: "Show artifacts list" })}
+            data-testid="file-preview-artifact-list-toggle"
+          >
+            {artifactRailOrientation === "vertical"
+              ? <PanelLeft className="h-4 w-4" aria-hidden />
+              : <PanelBottom className="h-4 w-4" aria-hidden />}
+          </button>
+        ) : null}
         {onReference ? (
           <button
             type="button"
@@ -478,9 +617,28 @@ export function FilePreviewPanel({
 
       <div
         className={cn(
-          "min-h-0 flex-1",
+          "flex min-h-0 flex-1",
+          artifactRailOrientation === "vertical" ? "flex-row" : "flex-col",
+        )}
+      >
+      {showArtifactList && artifactRailOrientation === "vertical" && browsableArtifacts && selectArtifact ? (
+        <ArtifactBrowserRail
+          artifacts={browsableArtifacts}
+          activeIndex={artifactIndex}
+          orientation="vertical"
+          hasMore={artifactNavigator?.hasMore}
+          loadingMore={artifactNavigator?.loadingMore}
+          onLoadMore={artifactNavigator?.onLoadMore}
+          onSelect={selectArtifact}
+          onPrevious={previousArtifact ? showPreviousArtifact : undefined}
+          onNext={nextArtifact ? showNextArtifact : undefined}
+        />
+      ) : null}
+      <div
+        className={cn(
+          "relative min-h-0 min-w-0 flex-1",
           state.status === "ready" &&
-            (state.payload.kind === "pdf" || state.payload.kind === "image")
+            (state.payload.kind === "pdf" || state.payload.kind === "image" || state.payload.kind === "video")
             ? "overflow-hidden"
             : "overflow-auto",
         )}
@@ -504,7 +662,7 @@ export function FilePreviewPanel({
           <ZoomableImage key={resolvedMediaUrl} src={resolvedMediaUrl} alt={fileName} />
         ) : state.payload.kind === "video" && resolvedMediaUrl ? (
           <div
-            className="flex h-full items-center justify-center bg-muted/20 p-3"
+            className="absolute inset-0 flex items-center justify-center bg-muted/20 p-3"
             data-testid="file-preview-video"
           >
             {isMobileRuntimeActive() ? (
@@ -516,7 +674,13 @@ export function FilePreviewPanel({
                 className="max-h-full max-w-full rounded-control"
               />
             ) : (
-              <StandardPreviewVideo src={resolvedMediaUrl} label={fileName} />
+              <VideoPlayer
+                key={resolvedMediaUrl}
+                src={resolvedMediaUrl}
+                label={fileName}
+                fileName={fileName}
+                layout="fill"
+              />
             )}
           </div>
         ) : state.payload.kind === "audio" && resolvedMediaUrl ? (
@@ -643,6 +807,38 @@ export function FilePreviewPanel({
             />
           </div>
         )}
+        {canBrowseArtifacts && state.status === "ready" && isMediaPayload(state.payload.kind) ? (
+          <>
+            {previousArtifact ? (
+              <MediaStepButton
+                side="previous"
+                label={t("filePreview.previousArtifact", { defaultValue: "Previous artifact" })}
+                onClick={showPreviousArtifact}
+              />
+            ) : null}
+            {nextArtifact ? (
+              <MediaStepButton
+                side="next"
+                label={t("filePreview.nextArtifact", { defaultValue: "Next artifact" })}
+                onClick={showNextArtifact}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </div>
+      {showArtifactList && artifactRailOrientation === "horizontal" && browsableArtifacts && selectArtifact ? (
+        <ArtifactBrowserRail
+          artifacts={browsableArtifacts}
+          activeIndex={artifactIndex}
+          orientation="horizontal"
+          hasMore={artifactNavigator?.hasMore}
+          loadingMore={artifactNavigator?.loadingMore}
+          onLoadMore={artifactNavigator?.onLoadMore}
+          onSelect={selectArtifact}
+          onPrevious={previousArtifact ? showPreviousArtifact : undefined}
+          onNext={nextArtifact ? showNextArtifact : undefined}
+        />
+      ) : null}
       </div>
     </div>
   );
@@ -657,31 +853,36 @@ export function FilePreviewPanel({
   );
 }
 
-function releaseVideoElement(video: HTMLVideoElement | null): void {
-  if (!video?.hasAttribute("src")) return;
-  video.removeAttribute("src");
-  if (typeof video.load === "function") {
-    video.load();
-  }
+function isMediaPayload(kind: FilePreviewPayload["kind"]): boolean {
+  return kind === "image" || kind === "video" || kind === "audio";
 }
 
-function StandardPreviewVideo({ src, label }: { src: string; label: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const video = ref.current;
-    return () => releaseVideoElement(video);
-  }, [src]);
-
+/** Lightbox-style arrow on the edge of a media preview. */
+function MediaStepButton({
+  side,
+  label,
+  onClick,
+}: {
+  side: "previous" | "next";
+  label: string;
+  onClick: () => void;
+}) {
+  const Icon = side === "previous" ? ChevronLeft : ChevronRight;
   return (
-    <video
-      ref={ref}
-      src={src}
-      controls
-      playsInline
-      preload="metadata"
+    <button
+      type="button"
+      onClick={onClick}
       aria-label={label}
-      className="max-h-full max-w-full rounded-control bg-black"
-    />
+      title={label}
+      data-testid={`file-preview-${side}-artifact`}
+      className={cn(
+        "absolute top-1/2 z-10 grid size-9 -translate-y-1/2 place-items-center rounded-full",
+        "bg-black/45 text-white/90 shadow-sm backdrop-blur-sm transition hover:bg-black/65 hover:text-white",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80",
+        side === "previous" ? "left-2" : "right-2",
+      )}
+    >
+      <Icon className="h-5 w-5" aria-hidden />
+    </button>
   );
 }

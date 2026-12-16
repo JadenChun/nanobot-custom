@@ -144,4 +144,29 @@ describe("isActivityTabKey", () => {
       expect(isActivityTabKey(key)).toBe(false);
     }
   });
+
+  it("replaces a tab's item in place and selects it", () => {
+    let state = emptyInspectorTabsState(OWNER);
+    state = open(state, "file:/a.png");
+    state = open(state, "changes");
+    state = open(state, "file:/b.png");
+    state = inspectorTabsReducer(state, { type: "replace", ownerKey: OWNER, from: "file:/a.png", to: "file:/c.mp4" });
+    expect(keys(state)).toEqual(["file:/c.mp4", "changes", "file:/b.png"]);
+    expect(state.selected).toBe("file:/c.mp4");
+  });
+
+  it("drops the source tab when the replacement already has its own tab", () => {
+    let state = emptyInspectorTabsState(OWNER);
+    state = open(state, "file:/a.png");
+    state = open(state, "file:/b.png");
+    state = inspectorTabsReducer(state, { type: "replace", ownerKey: OWNER, from: "file:/b.png", to: "file:/a.png" });
+    expect(keys(state)).toEqual(["file:/a.png"]);
+    expect(state.selected).toBe("file:/a.png");
+  });
+
+  it("ignores a replace for a tab that is not open", () => {
+    let state = emptyInspectorTabsState(OWNER);
+    state = open(state, "file:/a.png");
+    expect(inspectorTabsReducer(state, { type: "replace", ownerKey: OWNER, from: "file:/x", to: "file:/y" })).toBe(state);
+  });
 });

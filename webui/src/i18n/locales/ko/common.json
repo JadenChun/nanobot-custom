@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "미디어 {{count}}개 더 보기",
       "moreMediaArtifacts_other": "미디어 {{count}}개 더 보기",
       "workspaceChanges": "작업 공간 변경 사항: {{repo}} ({{branch}})",
-      "workspaceClean": "변경 없음"
+      "workspaceClean": "변경 없음",
+      "artifactsFilesSection": "파일",
+      "artifactKindVideo": "동영상",
+      "artifactKindAudio": "오디오",
+      "artifactKindImage": "이미지"
     },
     "composer": {
       "placeholderThread": "메시지를 입력하세요…",
@@ -1793,7 +1797,10 @@
     "cliRunFailed": "실패",
     "automationSourceFallback": "자동화",
     "automationTriggered": "자동 실행됨",
-    "mediaLoading": "미디어를 불러오는 중…"
+    "mediaLoading": "미디어를 불러오는 중…",
+    "videoUnavailable": "이 동영상은 여기에서 재생할 수 없습니다.",
+    "videoRetry": "다시 시도",
+    "videoDownload": "동영상 다운로드"
   },
   "recovery": {
     "actionFailed": "복구 작업에 실패했습니다. 다시 시도하세요.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "축소",
     "zoomFit": "화면에 맞추기",
     "zoomActual": "실제 크기 (100%)",
-    "zoomLevel": "확대 비율 {{percent}}%"
+    "zoomLevel": "확대 비율 {{percent}}%",
+    "showArtifactList": "아티팩트 목록 표시",
+    "hideArtifactList": "아티팩트 목록 숨기기",
+    "previousArtifact": "이전 아티팩트",
+    "nextArtifact": "다음 아티팩트",
+    "artifactList": "아티팩트",
+    "artifactPosition": "{{current}} / {{total}}"
   },
   "code": {
     "fallbackLanguage": "코드",

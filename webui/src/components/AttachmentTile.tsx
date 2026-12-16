@@ -3,6 +3,7 @@ import { FileIcon, ImageIcon, Loader2, PlaySquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { MobileVideoPlayer } from "@/components/MobileVideoPlayer";
+import { VideoPlayer } from "@/components/VideoPlayer";
 import { useMediaSource } from "@/lib/mobile-media";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
@@ -87,11 +88,8 @@ export function AttachmentTile({ attachment, className, inline = false, variant 
   }
 
   if (attachment.kind === "video" && hasUrl) {
-    const videoClassName = cn(
-      "block w-full bg-black",
-      variant === "compact" ? "max-h-40" : "max-h-[26rem]",
-    );
     const videoLabel = attachment.name ? `${label}: ${attachment.name}` : label;
+    const mobile = isMobileRuntimeActive();
     return (
       <AttachmentFrame
         attachment={attachment}
@@ -99,16 +97,22 @@ export function AttachmentTile({ attachment, className, inline = false, variant 
         inline={inline}
         variant={variant}
       >
-        {isMobileRuntimeActive() ? (
-          <MobileVideoPlayer key={resolvedUrl} src={resolvedUrl} label={videoLabel} className={videoClassName} />
-        ) : (
-          <video
+        {mobile ? (
+          <MobileVideoPlayer
+            key={resolvedUrl}
             src={resolvedUrl}
-            controls
-            playsInline
-            preload="metadata"
-            className={videoClassName}
-            aria-label={videoLabel}
+            label={videoLabel}
+            className={cn("block w-full bg-black", variant === "compact" ? "max-h-40" : "max-h-[26rem]")}
+          />
+        ) : (
+          <VideoPlayer
+            key={resolvedUrl}
+            src={resolvedUrl}
+            label={videoLabel}
+            fileName={attachment.name}
+            layout="inline"
+            maxWidthRem={variant === "compact" ? 20 : 32}
+            maxHeightRem={variant === "compact" ? 10 : 26}
           />
         )}
       </AttachmentFrame>
@@ -183,9 +187,10 @@ function AttachmentFrame({
     "not-prose my-3 block w-fit max-w-full overflow-hidden rounded-control",
     "border border-border/60 bg-muted/40",
     attachment.kind === "image" && "bg-background/85",
-    attachment.kind === "video" ? "w-[min(100%,32rem)]" : "",
+    // The desktop player sizes itself to the clip; the mobile player fills the frame.
+    attachment.kind === "video" && isMobileRuntimeActive() && "w-[min(100%,32rem)]",
     variant === "compact" && "my-1 rounded-xl shadow-none",
-    variant === "compact" && attachment.kind === "video" && "w-[min(100%,20rem)]",
+    variant === "compact" && attachment.kind === "video" && isMobileRuntimeActive() && "w-[min(100%,20rem)]",
     className,
   );
   const bodyClassName = "block max-w-full";

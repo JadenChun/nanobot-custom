@@ -49,6 +49,7 @@ export type InspectorTabsAction =
   | { type: "open"; ownerKey: string | null; key: InspectorTabKey; reveal?: InspectorReveal }
   | { type: "close"; ownerKey: string | null; key: InspectorTabKey }
   | { type: "select"; ownerKey: string | null; key: InspectorTabKey }
+  | { type: "replace"; ownerKey: string | null; from: InspectorTabKey; to: InspectorTabKey }
   | { type: "reset"; ownerKey: string | null };
 
 /** Tabs that render the session-activity viewers (as opposed to a file, assets or subagent). */
@@ -85,6 +86,32 @@ export function inspectorTabsReducer(
         clock,
         selected: action.key,
         tabs: state.tabs.map((tab, position) => (position === index ? { ...tab, usedAt: clock } : tab)),
+      };
+    }
+    case "replace": {
+      // Show another item in the same tab, e.g. stepping through artifacts in one preview.
+      if (action.from === action.to) return state;
+      const index = state.tabs.findIndex((tab) => tab.key === action.from);
+      if (index === -1) return state;
+      const clock = state.clock + 1;
+      if (state.tabs.some((tab) => tab.key === action.to)) {
+        // The item already has a tab: keep that one and drop the tab we came from.
+        return {
+          ...state,
+          clock,
+          selected: action.to,
+          tabs: state.tabs
+            .filter((tab) => tab.key !== action.from)
+            .map((tab) => (tab.key === action.to ? { ...tab, usedAt: clock } : tab)),
+        };
+      }
+      return {
+        ...state,
+        clock,
+        selected: action.to,
+        tabs: state.tabs.map((tab, position) => (position === index
+          ? { key: action.to, openNonce: clock, revealNonce: 0, usedAt: clock }
+          : tab)),
       };
     }
     case "close": {
@@ -150,6 +177,8 @@ export interface InspectorTabsApi {
   open: (key: InspectorTabKey, options?: { reveal?: InspectorReveal }) => void;
   close: (key: InspectorTabKey) => void;
   select: (key: InspectorTabKey) => void;
+  /** Swap the item shown in tab `from` for `to`, keeping the tab's place. */
+  replace: (from: InspectorTabKey, to: InspectorTabKey) => void;
   reset: () => void;
 }
 
@@ -172,6 +201,9 @@ export function useInspectorTabs(ownerKey: string | null): InspectorTabsApi {
   const select = useCallback<InspectorTabsApi["select"]>((key) => {
     dispatch({ type: "select", ownerKey, key });
   }, [ownerKey]);
+  const replace = useCallback<InspectorTabsApi["replace"]>((from, to) => {
+    dispatch({ type: "replace", ownerKey, from, to });
+  }, [ownerKey]);
   const reset = useCallback(() => {
     dispatch({ type: "reset", ownerKey });
   }, [ownerKey]);
@@ -183,8 +215,9 @@ export function useInspectorTabs(ownerKey: string | null): InspectorTabsApi {
       open,
       close,
       select,
+      replace,
       reset,
     }),
-    [close, current, open, reset, select],
+    [close, current, open, replace, reset, select],
   );
 }

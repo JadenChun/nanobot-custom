@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "Ver mais {{count}} mídias",
       "moreMediaArtifacts_other": "Ver mais {{count}} mídias",
       "workspaceChanges": "Alterações do espaço de trabalho: {{repo}} em {{branch}}",
-      "workspaceClean": "limpo"
+      "workspaceClean": "limpo",
+      "artifactsFilesSection": "Arquivos",
+      "artifactKindVideo": "Vídeo",
+      "artifactKindAudio": "Áudio",
+      "artifactKindImage": "Imagem"
     },
     "composer": {
       "placeholderThread": "Digite sua mensagem…",
@@ -1793,7 +1797,10 @@
       "requests": "{{count}} chamadas nesta rodada",
       "estimated": "Inclui uso estimado"
     },
-    "mediaLoading": "Carregando mídia…"
+    "mediaLoading": "Carregando mídia…",
+    "videoUnavailable": "Este vídeo não pode ser reproduzido aqui.",
+    "videoRetry": "Tentar novamente",
+    "videoDownload": "Baixar vídeo"
   },
   "recovery": {
     "actionFailed": "A recuperação falhou. Tente novamente.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Diminuir zoom",
     "zoomFit": "Ajustar à visualização",
     "zoomActual": "Tamanho real (100%)",
-    "zoomLevel": "Nível de zoom {{percent}}%"
+    "zoomLevel": "Nível de zoom {{percent}}%",
+    "showArtifactList": "Mostrar lista de artefatos",
+    "hideArtifactList": "Ocultar lista de artefatos",
+    "previousArtifact": "Artefato anterior",
+    "nextArtifact": "Próximo artefato",
+    "artifactList": "Artefatos",
+    "artifactPosition": "{{current}} de {{total}}"
   },
   "code": {
     "fallbackLanguage": "código",

@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "Lihat {{count}} media lainnya",
       "moreMediaArtifacts_other": "Lihat {{count}} media lainnya",
       "workspaceChanges": "Perubahan ruang kerja: {{repo}} di {{branch}}",
-      "workspaceClean": "bersih"
+      "workspaceClean": "bersih",
+      "artifactsFilesSection": "File",
+      "artifactKindVideo": "Video",
+      "artifactKindAudio": "Audio",
+      "artifactKindImage": "Gambar"
     },
     "composer": {
       "placeholderThread": "Ketik pesan Anda…",
@@ -1793,7 +1797,10 @@
     "cliRunFailed": "Gagal",
     "automationSourceFallback": "Otomatisasi",
     "automationTriggered": "Dipicu otomatis",
-    "mediaLoading": "Memuat media…"
+    "mediaLoading": "Memuat media…",
+    "videoUnavailable": "Video ini tidak dapat diputar di sini.",
+    "videoRetry": "Coba lagi",
+    "videoDownload": "Unduh video"
   },
   "recovery": {
     "actionFailed": "Pemulihan gagal. Coba lagi.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Perkecil",
     "zoomFit": "Sesuaikan dengan tampilan",
     "zoomActual": "Ukuran asli (100%)",
-    "zoomLevel": "Tingkat zoom {{percent}}%"
+    "zoomLevel": "Tingkat zoom {{percent}}%",
+    "showArtifactList": "Tampilkan daftar artefak",
+    "hideArtifactList": "Sembunyikan daftar artefak",
+    "previousArtifact": "Artefak sebelumnya",
+    "nextArtifact": "Artefak berikutnya",
+    "artifactList": "Artefak",
+    "artifactPosition": "{{current}} dari {{total}}"
   },
   "code": {
     "fallbackLanguage": "kode",

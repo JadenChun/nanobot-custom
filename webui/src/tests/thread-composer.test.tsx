@@ -681,7 +681,7 @@ describe("ThreadComposer", () => {
     expect(input.parentElement?.parentElement?.className).toContain("max-w-[58rem]");
   });
 
-  it("defers textarea autosizing until IME composition commits", () => {
+  it("grows with IME text while composing without collapsing the input to measure it", () => {
     render(
       <ThreadComposer
         onSend={vi.fn()}
@@ -693,19 +693,30 @@ describe("ThreadComposer", () => {
       configurable: true,
       value: 120,
     });
-    input.style.height = "50px";
+    // Collapsing the live input to `height: auto` lets Chrome clamp the thread's scroll.
+    const heights: string[] = [];
+    let height = "50px";
+    Object.defineProperty(input.style, "height", {
+      configurable: true,
+      get: () => height,
+      set: (next: string) => {
+        heights.push(next);
+        height = next;
+      },
+    });
 
     fireEvent.input(input, {
-      target: { value: "zhongwen" },
+      target: { value: "zhongwen\nzhongwen" },
       isComposing: true,
     });
-    expect(input.style.height).toBe("50px");
+    expect(input.style.height).toBe("120px");
 
     fireEvent.input(input, {
-      target: { value: "中文" },
+      target: { value: "中文\n中文" },
       isComposing: false,
     });
     expect(input.style.height).toBe("120px");
+    expect(heights).not.toContain("auto");
   });
 
   it("lets long model preset labels use their intrinsic width", () => {
@@ -5822,5 +5833,41 @@ describe("A3-4 P3 queued admission cases (U1-U3)", () => {
     expect(onSend).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
     expect(onSend).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ThreadComposer as a text field", () => {
+  afterEach(() => cleanup());
+
+  it("focuses the message input when blank space on the card is pressed", () => {
+    render(<ThreadComposer onSend={vi.fn()} />);
+    const input = screen.getByLabelText("Message input") as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "draft" } });
+    input.blur();
+    const surface = screen.getByTestId("thread-composer-surface");
+    const footer = surface.querySelector(".thread-composer-footer") as HTMLElement;
+    fireEvent.click(footer);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe("draft".length);
+  });
+
+  it("keeps the caret when blank card space is pressed while typing", () => {
+    render(<ThreadComposer onSend={vi.fn()} />);
+    const input = screen.getByLabelText("Message input");
+    input.focus();
+    const footer = screen.getByTestId("thread-composer-surface").querySelector(".thread-composer-footer") as HTMLElement;
+    const pressed = fireEvent.mouseDown(footer, { button: 0 });
+    expect(pressed).toBe(false);
+  });
+
+  it("leaves presses on the card's buttons alone", () => {
+    render(<ThreadComposer onSend={vi.fn()} />);
+    const input = screen.getByLabelText("Message input");
+    input.blur();
+    const surface = screen.getByTestId("thread-composer-surface");
+    const button = within(surface).getAllByRole("button")[0];
+    expect(fireEvent.mouseDown(button, { button: 0 })).toBe(true);
+    fireEvent.click(button);
+    expect(document.activeElement).not.toBe(input);
   });
 });

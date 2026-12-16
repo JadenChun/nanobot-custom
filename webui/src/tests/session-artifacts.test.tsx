@@ -235,6 +235,39 @@ describe("session artifacts", () => {
     });
   });
 
+  it("shows media as a gallery with video frames above the file rows", () => {
+    const artifacts: SessionArtifact[] = [
+      makeArtifact({ id: "v1", kind: "media", title: "teaser.mp4", path: "out/teaser.mp4", mime: "video/mp4", url: "/media/teaser.mp4" }),
+      makeArtifact({ id: "i1", kind: "media", title: "hero.png", path: "out/hero.png", mime: "image/png", url: "/media/hero.png" }),
+      makeArtifact({ id: "d1", title: "Notes", path: "docs/notes.md", mime: "text/markdown" }),
+    ];
+    const { container } = render(
+      <SessionActivityPanel
+        view="artifacts"
+        artifacts={{
+          artifacts,
+          total: 3,
+          counts: { plan: 0, document: 1, media: 2 },
+          onOpenArtifact: vi.fn(),
+          onReferenceArtifact: vi.fn(),
+        }}
+        subagents={{ entries: [], statusAvailable: true, onOpenHistory: vi.fn() }}
+        visible
+        modal={false}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const grid = screen.getByTestId("artifact-media-grid");
+    expect(within(grid).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(grid).getByRole("button", { name: "Open teaser.mp4" })).toHaveTextContent("Video");
+    expect(within(grid).getByRole("button", { name: "Open hero.png" })).toHaveTextContent("Image");
+    expect(container.querySelector('video[src="/media/teaser.mp4"]')).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "Files" })).toBeInTheDocument();
+    expect(within(grid).queryByText("Notes")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Notes" })).toBeInTheDocument();
+  });
+
   it("filters artifacts by kind in SessionActivityPanel", async () => {
     const user = userEvent.setup();
     const artifacts: SessionArtifact[] = [

@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "View {{count}} more media items",
       "moreMediaArtifacts_other": "View {{count}} more media items",
       "workspaceChanges": "Workspace changes: {{repo}} on {{branch}}",
-      "workspaceClean": "clean"
+      "workspaceClean": "clean",
+      "artifactsFilesSection": "Files",
+      "artifactKindVideo": "Video",
+      "artifactKindAudio": "Audio",
+      "artifactKindImage": "Image"
     },
     "composer": {
       "placeholderThread": "Type your message…",
@@ -1793,7 +1797,10 @@
       "requests": "{{count}} calls this turn",
       "estimated": "Includes estimated usage"
     },
-    "mediaLoading": "Loading media…"
+    "mediaLoading": "Loading media…",
+    "videoUnavailable": "This video can't be played here.",
+    "videoRetry": "Try again",
+    "videoDownload": "Download video"
   },
   "recovery": {
     "actionFailed": "Recovery action failed. Try again.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Zoom out",
     "zoomFit": "Fit to view",
     "zoomActual": "Actual size (100%)",
-    "zoomLevel": "Zoom level {{percent}}%"
+    "zoomLevel": "Zoom level {{percent}}%",
+    "showArtifactList": "Show artifacts list",
+    "hideArtifactList": "Hide artifacts list",
+    "previousArtifact": "Previous artifact",
+    "nextArtifact": "Next artifact",
+    "artifactList": "Artifacts",
+    "artifactPosition": "{{current}} of {{total}}"
   },
   "code": {
     "fallbackLanguage": "code",

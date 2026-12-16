@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "Xem thêm {{count}} phương tiện",
       "moreMediaArtifacts_other": "Xem thêm {{count}} phương tiện",
       "workspaceChanges": "Thay đổi không gian làm việc: {{repo}} trên {{branch}}",
-      "workspaceClean": "sạch"
+      "workspaceClean": "sạch",
+      "artifactsFilesSection": "Tệp",
+      "artifactKindVideo": "Video",
+      "artifactKindAudio": "Âm thanh",
+      "artifactKindImage": "Hình ảnh"
     },
     "composer": {
       "placeholderThread": "Nhập tin nhắn…",
@@ -1793,7 +1797,10 @@
     "cliRunFailed": "Thất bại",
     "automationSourceFallback": "Tự động hóa",
     "automationTriggered": "Tự động kích hoạt",
-    "mediaLoading": "Đang tải phương tiện…"
+    "mediaLoading": "Đang tải phương tiện…",
+    "videoUnavailable": "Không thể phát video này tại đây.",
+    "videoRetry": "Thử lại",
+    "videoDownload": "Tải video xuống"
   },
   "recovery": {
     "actionFailed": "Khôi phục thất bại. Hãy thử lại.",
@@ -1830,7 +1837,13 @@
     "zoomOut": "Thu nhỏ",
     "zoomFit": "Vừa khung nhìn",
     "zoomActual": "Kích thước thực (100%)",
-    "zoomLevel": "Mức thu phóng {{percent}}%"
+    "zoomLevel": "Mức thu phóng {{percent}}%",
+    "showArtifactList": "Hiện danh sách tài nguyên",
+    "hideArtifactList": "Ẩn danh sách tài nguyên",
+    "previousArtifact": "Tài nguyên trước",
+    "nextArtifact": "Tài nguyên tiếp theo",
+    "artifactList": "Tài nguyên",
+    "artifactPosition": "{{current}} / {{total}}"
   },
   "code": {
     "fallbackLanguage": "mã",

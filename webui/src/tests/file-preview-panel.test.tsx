@@ -1,10 +1,11 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FilePreviewPanel } from "@/components/FilePreviewPanel";
 import { setAppLanguage } from "@/i18n";
 import { fetchFilePreview } from "@/lib/api";
+import type { SessionArtifact } from "@/lib/types";
 
 vi.mock("@/components/CodeBlock", () => ({
   CodeBlock: ({
@@ -231,6 +232,47 @@ describe("FilePreviewPanel", () => {
     expect(screen.getByTestId("file-preview-download")).toHaveAttribute("href", "/api/media/sig/demo");
   });
 
+  it("replaces a video that cannot play with retry and download actions", async () => {
+    vi.mocked(fetchFilePreview).mockResolvedValue({
+      kind: "video",
+      path: "/workspace/clip.avi",
+      display_path: "clip.avi",
+      project_path: "/workspace",
+      language: "",
+      content: "",
+      size: 4096,
+      truncated: false,
+      mime: "video/x-msvideo",
+      media_url: "/api/media/sig/clip",
+    });
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    render(
+      <FilePreviewPanel
+        sessionKey="websocket:chat-1"
+        path="clip.avi"
+        token="tok"
+        onClose={() => {}}
+      />,
+    );
+
+    const container = await screen.findByTestId("file-preview-video");
+    const video = container.querySelector("video")!;
+    fireEvent.error(video);
+
+    const fallback = within(container).getByRole("status");
+    expect(fallback).toHaveTextContent("This video can't be played here.");
+    expect(video).not.toHaveAttribute("controls");
+    expect(within(fallback).getByRole("link", { name: "Download video" }))
+      .toHaveAttribute("href", "/api/media/sig/clip");
+
+    fireEvent.click(within(fallback).getByRole("button", { name: "Try again" }));
+    expect(load).toHaveBeenCalled();
+    expect(within(container).queryByRole("status")).toBeNull();
+    expect(video).toHaveAttribute("controls");
+    load.mockRestore();
+  });
+
   it("renders audio preview card with metadata and controls", async () => {
     vi.mocked(fetchFilePreview).mockResolvedValue({
       kind: "audio",
@@ -451,5 +493,127 @@ describe("FilePreviewPanel", () => {
     await screen.findByTestId("mock-pdf-preview");
     expect(screen.queryByTestId("file-preview-open-folder")).not.toBeInTheDocument();
     expect(screen.queryByTestId("file-preview-open-with")).not.toBeInTheDocument();
+  });
+
+  describe("artifact browsing", () => {
+    function artifact(id: string, title: string, mime: string): SessionArtifact {
+      const path = `/repo/out/${title}`;
+      return {
+        id,
+        kind: mime.startsWith("text/") ? "document" : "media",
+        title,
+        path,
+        previewPath: path,
+        mime,
+        url: mime.startsWith("text/") ? null : `/media/${title}`,
+        turnId: "t1",
+        createdAt: 1,
+        updatedAt: 1,
+        source: "media_tool",
+      };
+    }
+    const ARTIFACTS = [
+      artifact("a1", "teaser.mp4", "video/mp4"),
+      artifact("a2", "banner.png", "image/png"),
+      artifact("a3", "notes.md", "text/markdown"),
+    ];
+
+    beforeEach(() => {
+      window.localStorage.removeItem("kohaku.filePreview.artifactList");
+      vi.mocked(fetchFilePreview).mockImplementation(async (_token, _key, path) => {
+        const match = ARTIFACTS.find((item) => item.previewPath === path);
+        if (match?.mime === "video/mp4") {
+          return {
+            kind: "video",
+            path,
+            display_path: path,
+            project_path: "/repo",
+            language: "",
+            content: "",
+            size: 10,
+            truncated: false,
+            mime: "video/mp4",
+            media_url: "/media/teaser.mp4",
+          };
+        }
+        return {
+          path,
+          display_path: path,
+          project_path: "/repo",
+          language: "text",
+          content: "notes",
+          size: 7,
+          truncated: false,
+        };
+      });
+    });
+
+    it("shows the artifact list beside a preview and switches artifacts from it", async () => {
+      const user = userEvent.setup();
+      const onSelectArtifact = vi.fn();
+      render(
+        <FilePreviewPanel
+          sessionKey="websocket:chat-1"
+          path="/repo/out/teaser.mp4"
+          token="tok"
+          modal={false}
+          artifactNavigator={{ artifacts: ARTIFACTS, onSelectArtifact }}
+          onClose={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByTestId("file-preview-video")).toBeInTheDocument();
+      expect(screen.queryByRole("navigation", { name: "Artifacts" })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Show artifacts list" }));
+      const list = screen.getByRole("navigation", { name: "Artifacts" });
+      expect(screen.getByRole("button", { name: "teaser.mp4" })).toHaveAttribute("aria-current", "true");
+      expect(window.localStorage.getItem("kohaku.filePreview.artifactList")).toBe("open");
+
+      await user.click(within(list).getByRole("button", { name: "notes.md" }));
+      expect(onSelectArtifact).toHaveBeenLastCalledWith(ARTIFACTS[2]);
+
+      // The first artifact has no previous one; the media preview offers the next.
+      expect(screen.queryByTestId("file-preview-previous-artifact")).not.toBeInTheDocument();
+      await user.click(screen.getByTestId("file-preview-next-artifact"));
+      expect(onSelectArtifact).toHaveBeenLastCalledWith(ARTIFACTS[1]);
+    });
+
+    it("steps through artifacts with the arrow keys", async () => {
+      const onSelectArtifact = vi.fn();
+      render(
+        <FilePreviewPanel
+          sessionKey="websocket:chat-1"
+          path="/repo/out/banner.png"
+          token="tok"
+          modal={false}
+          artifactNavigator={{ artifacts: ARTIFACTS, onSelectArtifact }}
+          onClose={vi.fn()}
+        />,
+      );
+      const panel = await screen.findByTestId("file-preview-panel");
+      await screen.findByTestId("mock-code-block");
+      fireEvent.keyDown(panel, { key: "ArrowRight" });
+      expect(onSelectArtifact).toHaveBeenLastCalledWith(ARTIFACTS[2]);
+      fireEvent.keyDown(panel, { key: "ArrowLeft" });
+      expect(onSelectArtifact).toHaveBeenLastCalledWith(ARTIFACTS[0]);
+      fireEvent.keyDown(panel, { key: "ArrowLeft", metaKey: true });
+      expect(onSelectArtifact).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers no artifact list for a file that is not an artifact", async () => {
+      render(
+        <FilePreviewPanel
+          sessionKey="websocket:chat-1"
+          path="/repo/README.txt"
+          token="tok"
+          modal={false}
+          artifactNavigator={{ artifacts: ARTIFACTS, onSelectArtifact: vi.fn() }}
+          onClose={vi.fn()}
+        />,
+      );
+      await screen.findByTestId("mock-code-block");
+      expect(screen.queryByTestId("file-preview-artifact-list-toggle")).not.toBeInTheDocument();
+    });
   });
 });

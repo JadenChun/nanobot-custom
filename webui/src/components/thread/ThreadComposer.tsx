@@ -197,6 +197,128 @@ function isVoiceShortcutRelease(event: KeyboardEvent): boolean {
   );
 }
 
+/** Tallest the message input grows before it scrolls inside itself. */
+const COMPOSER_INPUT_MAX_HEIGHT_PX = 260;
+/** On short screens (a phone with its keyboard up) the input may take at most this share. */
+const COMPOSER_INPUT_MAX_VIEWPORT_SHARE = 0.4;
+const COMPOSER_INPUT_MIN_CAP_PX = 96;
+
+function composerInputMaxHeight(): number {
+  if (typeof window === "undefined") return COMPOSER_INPUT_MAX_HEIGHT_PX;
+  const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+  if (!viewportHeight) return COMPOSER_INPUT_MAX_HEIGHT_PX;
+  return Math.min(
+    COMPOSER_INPUT_MAX_HEIGHT_PX,
+    Math.max(COMPOSER_INPUT_MIN_CAP_PX, Math.round(viewportHeight * COMPOSER_INPUT_MAX_VIEWPORT_SHARE)),
+  );
+}
+
+const MIRRORED_TEXTAREA_STYLES = [
+  "boxSizing",
+  "width",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "fontVariant",
+  "letterSpacing",
+  "lineHeight",
+  "textTransform",
+  "textIndent",
+  "wordSpacing",
+  "whiteSpace",
+  "wordBreak",
+  "overflowWrap",
+  "tabSize",
+] as const;
+
+let composerMeasureTextarea: HTMLTextAreaElement | null = null;
+
+/**
+ * Height the text needs, measured on an off-screen copy of the input. Measuring
+ * the live input would mean collapsing it to `height: auto` first, and that
+ * intermediate layout lets Chrome clamp the thread's scroll position (the
+ * thread jumps while an IME is composing).
+ */
+function measureComposerContentHeight(el: HTMLTextAreaElement): number {
+  const doc = el.ownerDocument;
+  let mirror = composerMeasureTextarea;
+  if (!mirror || mirror.ownerDocument !== doc || !mirror.isConnected) {
+    mirror = doc.createElement("textarea");
+    mirror.setAttribute("aria-hidden", "true");
+    mirror.tabIndex = -1;
+    mirror.rows = 1;
+    const style = mirror.style;
+    style.position = "absolute";
+    style.top = "0";
+    style.left = "-10000px";
+    style.visibility = "hidden";
+    style.pointerEvents = "none";
+    style.overflow = "hidden";
+    style.height = "0";
+    style.minHeight = "0";
+    style.maxHeight = "none";
+    doc.body.appendChild(mirror);
+    composerMeasureTextarea = mirror;
+  }
+  const computed = doc.defaultView?.getComputedStyle(el);
+  if (computed) {
+    for (const property of MIRRORED_TEXTAREA_STYLES) mirror.style[property] = computed[property];
+  }
+  mirror.value = el.value;
+  const measured = mirror.scrollHeight;
+  // Keep no copy of the draft in the page.
+  mirror.value = "";
+  // A browser always reports padding at least; 0 means no layout (tests), so use the input's own.
+  return measured || el.scrollHeight;
+}
+
+/** Size the message input to its content, like a standard auto-growing text field. */
+export function fitComposerInputHeight(el: HTMLTextAreaElement): void {
+  const next = `${Math.min(measureComposerContentHeight(el), composerInputMaxHeight())}px`;
+  if (el.style.height !== next) el.style.height = next;
+}
+
+/**
+ * Elements inside the composer card that handle their own pointer input. A press
+ * anywhere else on the card (padding, gaps between buttons, the footer) acts on
+ * the message input, as it would on a standard text field.
+ */
+const COMPOSER_OWN_INPUT_SELECTOR = [
+  "button",
+  "a[href]",
+  "input",
+  "textarea",
+  "select",
+  "label",
+  "summary",
+  "audio",
+  "video",
+  "[contenteditable='true']",
+  "[role='button']",
+  "[role='menuitem']",
+  "[role='option']",
+  "[role='slider']",
+  "[role='switch']",
+  "[role='checkbox']",
+  "[role='tab']",
+  "[data-composer-own-input]",
+].join(",");
+
+function isComposerBlankTarget(target: EventTarget | null, surface: HTMLElement): boolean {
+  // React bubbles events from portaled popovers through here; only the card's own DOM counts.
+  if (!(target instanceof Element) || !surface.contains(target)) return false;
+  return !target.closest(COMPOSER_OWN_INPUT_SELECTOR);
+}
+
 function getVoiceShortcutPlatform(): VoiceShortcutPlatform {
   if (typeof navigator === "undefined") return "other";
   const userAgentData = (navigator as Navigator & { userAgentData?: { platform?: string } })
@@ -1526,6 +1648,46 @@ export function ThreadComposer({
     return () => cancelAnimationFrame(id);
   }, [focusRequest, interactionDisabled]);
 
+  // Keep the input's height matched to its text whatever changed it: typing,
+  // a draft restore, a voice transcript, an inserted mention or a cleared send.
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (el) fitComposerInputHeight(el);
+  }, [value, isHero]);
+
+  // Wrapped lines change when the composer gets narrower or wider (window or
+  // side-panel resize, phone rotation), and the height cap follows the screen.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof window === "undefined") return;
+    let lastWidth = el.clientWidth;
+    let frame = 0;
+    const refit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (textareaRef.current) fitComposerInputHeight(textareaRef.current);
+      });
+    };
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+        const width = el.clientWidth;
+        if (width === lastWidth) return;
+        lastWidth = width;
+        refit();
+      });
+    observer?.observe(el);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", refit);
+    window.addEventListener("resize", refit);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      viewport?.removeEventListener("resize", refit);
+      window.removeEventListener("resize", refit);
+    };
+  }, []);
+
   const normalizedQuotedContext = quotedContext?.trim().slice(0, QUEUED_PROMPT_MAX_CHARS) || null;
 
   const readyImages = useMemo(
@@ -1983,8 +2145,7 @@ export function ThreadComposer({
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+      fitComposerInputHeight(el);
       if (restoreFocus) el.focus();
     });
   }, []);
@@ -2065,8 +2226,7 @@ export function ThreadComposer({
     requestAnimationFrame(() => {
       const target = textareaRef.current;
       if (!target || draftScopeId(draftScopeRef.current) !== scopeId) return;
-      target.style.height = "auto";
-      target.style.height = `${Math.min(target.scrollHeight, 260)}px`;
+      fitComposerInputHeight(target);
       if (!draft) return;
       try { target.setSelectionRange(caret.start, caret.end); } catch { /* detached */ }
       // Restore focus only where the user left it, and never pop a soft keyboard.
@@ -2154,8 +2314,7 @@ export function ThreadComposer({
     requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+      fitComposerInputHeight(el);
       el.focus();
     });
   }, [initialDraft, onInitialDraftConsumed]);
@@ -2897,11 +3056,9 @@ export function ThreadComposer({
     }
   };
 
+  // Grow with the text while an IME is composing too, so composed lines never hide.
   const onInput: React.FormEventHandler<HTMLTextAreaElement> = (e) => {
-    if ((e.nativeEvent as InputEvent).isComposing) return;
-    const el = e.currentTarget;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+    fitComposerInputHeight(e.currentTarget);
   };
 
   const onFilePick: React.ChangeEventHandler<HTMLInputElement> = (e) => {
@@ -3193,8 +3350,29 @@ export function ThreadComposer({
       ) : null}
       <div
         ref={surfaceRef}
+        data-testid="thread-composer-surface"
+        onMouseDown={(event) => {
+          // Pressing blank card space keeps the caret where it is instead of
+          // blurring the field, the way padding inside a text field behaves.
+          if (event.button !== 0) return;
+          const el = textareaRef.current;
+          if (!el || document.activeElement !== el) return;
+          if (isComposerBlankTarget(event.target, event.currentTarget)) event.preventDefault();
+        }}
+        onClick={(event) => {
+          const el = textareaRef.current;
+          if (!el || el.disabled || document.activeElement === el) return;
+          if (!isComposerBlankTarget(event.target, event.currentTarget)) return;
+          // Leave a text selection (for example in the quoted context) alone.
+          const selection = window.getSelection();
+          if (selection && !selection.isCollapsed && selection.toString()) return;
+          // Focus inside the tap itself so a touch keyboard opens.
+          el.focus({ preventScroll: true });
+          const end = el.value.length;
+          try { el.setSelectionRange(end, end); } catch { /* detached */ }
+        }}
         className={cn(
-          "thread-composer-surface group/composer relative mx-auto flex w-full flex-col overflow-visible transition-all duration-200",
+          "thread-composer-surface group/composer cursor-text relative mx-auto flex w-full flex-col overflow-visible transition-all duration-200",
           isHero
             ? "max-w-[58rem] rounded-prominent bg-muted/30 focus-within:bg-muted/50 dark:bg-card dark:focus-within:bg-white/[0.06]"
             : "max-w-[49.5rem] rounded-panel bg-muted/30 focus-within:bg-muted/50 dark:bg-card dark:focus-within:bg-white/[0.06]",

@@ -1382,7 +1382,11 @@
       "moreMediaArtifacts_many": "查看另外 {{count}} 個媒體",
       "moreMediaArtifacts_other": "查看另外 {{count}} 個媒體",
       "workspaceChanges": "工作區變更：{{branch}} 上的 {{repo}}",
-      "workspaceClean": "無變更"
+      "workspaceClean": "無變更",
+      "artifactsFilesSection": "檔案",
+      "artifactKindVideo": "影片",
+      "artifactKindAudio": "音訊",
+      "artifactKindImage": "圖片"
     },
     "composer": {
       "placeholderThread": "輸入訊息…",
@@ -1793,7 +1797,10 @@
     "automationSourceFallback": "自動化",
     "automationTriggered": "已自動觸發",
     "askAboutSelection": "繼續提問",
-    "mediaLoading": "正在載入媒體…"
+    "mediaLoading": "正在載入媒體…",
+    "videoUnavailable": "無法在此播放這段影片。",
+    "videoRetry": "重試",
+    "videoDownload": "下載影片"
   },
   "recovery": {
     "actionFailed": "復原操作失敗，請再試一次。",
@@ -1830,7 +1837,13 @@
     "zoomOut": "縮小",
     "zoomFit": "符合視窗",
     "zoomActual": "實際大小 (100%)",
-    "zoomLevel": "縮放比例 {{percent}}%"
+    "zoomLevel": "縮放比例 {{percent}}%",
+    "showArtifactList": "顯示產物清單",
+    "hideArtifactList": "隱藏產物清單",
+    "previousArtifact": "上一個產物",
+    "nextArtifact": "下一個產物",
+    "artifactList": "產物",
+    "artifactPosition": "第 {{current}} 個，共 {{total}} 個"
   },
   "code": {
     "fallbackLanguage": "程式碼",
