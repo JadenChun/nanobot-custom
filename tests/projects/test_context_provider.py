@@ -305,6 +305,8 @@ async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leaka
     assert "RM 22,000" in block.content
     assert shared.id in block.content
     assert "report_work_update" in block.content
+    assert "Reporting_Rule:" in block.content
+    assert "turns the owner sends here directly" in block.content
 
     # Zero cross-project, sibling-outcome, or management-tool leakage
     assert "Beacon Secret Project" not in block.content
