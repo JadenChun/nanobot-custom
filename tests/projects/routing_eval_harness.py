@@ -27,7 +27,7 @@ from typing import Any, Literal, Protocol, cast, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 from kohaku.providers.base import LLMProvider, LLMResponse
-from kohaku.providers.priority_provider import (
+from tests.providers.priority_provider_harness import (
     PriorityMetrics,
     PriorityProvider,
     provider_priority_lane,

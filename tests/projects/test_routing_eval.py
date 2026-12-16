@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from kohaku.projects.routing_eval import (
+from tests.projects.routing_eval_harness import (
     ProposalEvaluator,
     ReferenceRuleProposalEvaluator,
     RoutingEvalCase,

@@ -6,8 +6,8 @@ from pathlib import Path
 from kohaku.agent.child_sessions import ChildAdmission, DelegationTree, DelegationTreePolicy
 from kohaku.projects.lifecycle import LaunchRequest
 from kohaku.projects.model_routing import resolve_routing_choice
-from kohaku.providers.priority_provider import PriorityProvider
 from tests.projects.test_lifecycle import OWNER, service
+from tests.providers.priority_provider_harness import PriorityProvider
 from tests.providers.test_priority_provider import _RecordingLatencyProvider
 
 

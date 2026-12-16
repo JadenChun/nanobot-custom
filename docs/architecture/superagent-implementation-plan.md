@@ -19,6 +19,14 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 | **4 · Deliver** | `feat/superagent-inc4` (WP-13A merge `237d277d8`) | **DONE (Exit Gate 4 PASS)** | WP-11, WP-12, WP-13A/B, WP-15 overlap guard | 381 focused Python tests, 65 WebUI tests, WebUI build, Ruff and basedpyright on changed Python files passed. |
 | **5 · Create** | `feat/superagent-inc5` | **DONE (Exit Test 5 PASS)** | WP-14, WP-15 and shared gateway/UI | 673 focused Python tests, 69 WebUI tests, production build and changed Python file lint passed. [Validation and remaining checks](#increment-5-verification) |
 
+**What these gates did not verify.**
+- Exit Gate 3's routing scores come from a deterministic rule-based evaluator standing
+  in for a model, and the A6 latency comparison uses simulated provider latency. They
+  show the harness and the rules work, not how a live model routes.
+- No increment was verified on a physical Desktop or Mobile device, or with a live
+  provider. "PASS" means the automated tests listed above passed.
+- Later fixes are tracked in [SuperAgent defect improvements](superagent-defect-improvements.md).
+
 
 ### Detailed work-package tracker
 
@@ -31,7 +39,7 @@ and [A3 session contract](a3/future-harness-extension.md#session-coordination-an
 - [x] **WP-8** — Reuse policy (`reuse_policy.py`), global memory/Dream/FTS5 isolation (`memory_guard.py`, `memory_pipeline.py`) & immutable SHA-256 shared snapshots (`shared_artifacts.py`)
 - [x] **WP-7** — Single owner mutation service (`mutations.py`), direct-input conflict guard, decision corrections, `/new` reconnect, Desktop+Mobile `MutationEnvelope` contracts & shared `WorkQuestionCard` across Projects/Home/chat
 - [x] **WP-9** — `superagent.model_routing` config & Settings UI, `delivered_presentations` card binding (`presentations.py`), bounded turn-only `RuntimeContextProvider` (`context_provider.py`), main-assistant-only `lookup_project_work` / `propose_work_action` (`assistant_tools.py`) & `WorkProposalCard`
-- [x] **WP-10** — A3–A6 routing evaluation corpus & harness (`routing_eval.py`) and optional provider-scoped `PriorityProvider` experiment (`kohaku/providers/priority_provider.py`)
+- [x] **WP-10** — A3–A6 routing evaluation corpus & harness (`routing_eval.py`) and optional provider-scoped `PriorityProvider` experiment (`kohaku/providers/priority_provider.py`). Evaluation helpers now live in `tests/projects/routing_eval_harness.py` and `tests/providers/priority_provider_harness.py`; neither is a production module.
 - [x] **WP-11** — Destination-owned durable routed queue (`kohaku/session/routed_queue.py`), `RoutedActionEvidence` (`input_attempt.py`) & isolated one-action model admission (`loop.py`)
 - [x] **WP-12** — Pre-write `checkout_overlap.py` guard & correction-safe `dispatcher.py`
 - [x] **WP-13** — Delivery status UI, owner confirmation and withdrawal, HTTP/Mobile contracts, gateway recovery and Exit Test 4

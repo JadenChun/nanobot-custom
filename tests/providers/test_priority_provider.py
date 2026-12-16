@@ -15,7 +15,7 @@ from kohaku.providers.base import (
     LLMResponse,
     ProviderCallContext,
 )
-from kohaku.providers.priority_provider import (
+from tests.providers.priority_provider_harness import (
     PriorityProvider,
     get_provider_priority_lane,
     provider_priority_lane,
