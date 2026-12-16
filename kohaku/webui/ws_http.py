@@ -61,6 +61,11 @@ from kohaku.projects.model_routing import (
 from kohaku.projects.mutations import ProjectsMutationError, ProjectsMutationService
 from kohaku.projects.projection import DEFAULT_OVERVIEW_LIMIT, MAX_OVERVIEW_LIMIT
 from kohaku.projects.receipts import OperationPayloadConflictError
+from kohaku.projects.request_limits import (
+    MAX_SESSION_KEY_CHARS,
+    mutation_payload_error,
+)
+from kohaku.projects.request_limits import ORIGIN_FIELD_LIMITS as _ORIGIN_FIELD_LIMITS
 from kohaku.projects.shared_artifacts import (
     SharedArtifactAccessError,
     SharedArtifactValidationError,
@@ -3770,15 +3775,24 @@ class GatewayHTTPHandler:
         raise exc
 
     @staticmethod
-    def _parse_projects_mutation_payload(request: WsRequest) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
+    def _parse_projects_mutation_payload(
+        request: WsRequest, action: str,
+    ) -> tuple[dict[str, Any] | None, tuple[int, dict[str, Any]] | None]:
         ws_payload = _mutation_payload(request)
         if ws_payload is not None:
+            encoded = json.dumps(ws_payload, ensure_ascii=False).encode("utf-8")
+            if error := mutation_payload_error(action, len(encoded)):
+                return None, error
             payload = dict(ws_payload)
         else:
             raw_body: object = getattr(request, "body", b"") or b""
             if isinstance(raw_body, (bytes, bytearray)):
+                if error := mutation_payload_error(action, len(raw_body)):
+                    return None, error
                 text = bytes(raw_body).decode("utf-8", errors="replace").strip()
             elif isinstance(raw_body, str):
+                if error := mutation_payload_error(action, len(raw_body.encode("utf-8"))):
+                    return None, error
                 text = raw_body.strip()
             else:
                 return None, (
@@ -3832,19 +3846,25 @@ class GatewayHTTPHandler:
         return payload, None
 
     @staticmethod
-    def _req_str(payload: dict[str, Any], key: str) -> str:
+    def _req_str(payload: dict[str, Any], key: str, *, max_length: int = 128) -> str:
         val = payload.get(key)
         if not isinstance(val, str) or not val.strip():
             raise ValueError(f"{key} must be a non-empty string")
+        if len(val) > max_length:
+            raise ValueError(f"{key} must contain at most {max_length} characters")
         return val
 
     @staticmethod
-    def _opt_str(payload: dict[str, Any], key: str) -> str | None:
+    def _opt_str(
+        payload: dict[str, Any], key: str, *, max_length: int = 128,
+    ) -> str | None:
         val = payload.get(key)
         if val is None:
             return None
         if not isinstance(val, str):
             raise ValueError(f"{key} must be a string or null")
+        if len(val) > max_length:
+            raise ValueError(f"{key} must contain at most {max_length} characters")
         return val
 
     @staticmethod
@@ -3915,10 +3935,12 @@ class GatewayHTTPHandler:
                     if not all(isinstance(item, str) for item in typed_refs):
                         raise ValueError("workspace_refs must be a list of strings")
                     workspace_refs = [cast(str, item) for item in typed_refs]
+                    if len(workspace_refs) > 64 or any(len(ref) > 4096 for ref in workspace_refs):
+                        raise ValueError("workspace_refs allows at most 64 paths of 4096 characters")
                 result = await service.create_project(
                     operation_id=operation_id,
-                    name=self._req_str(payload, "name"),
-                    purpose=self._opt_str(payload, "purpose") or "",
+                    name=self._req_str(payload, "name", max_length=512),
+                    purpose=self._opt_str(payload, "purpose", max_length=16384) or "",
                     workspace_refs=workspace_refs,
                     actor_kind="owner",
                     actor_id=actor_id,
@@ -3928,8 +3950,8 @@ class GatewayHTTPHandler:
                 result = await service.create_outcome(
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
-                    objective=self._req_str(payload, "objective"),
-                    criteria=self._opt_str(payload, "criteria") or "",
+                    objective=self._req_str(payload, "objective", max_length=4096),
+                    criteria=self._opt_str(payload, "criteria", max_length=16384) or "",
                     actor_kind="owner",
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,
@@ -3944,7 +3966,7 @@ class GatewayHTTPHandler:
                         raise ValueError("held must be a boolean")
                     outcome_kwargs["held"] = raw_held
                 if "next_action" in payload:
-                    outcome_kwargs["next_action"] = self._opt_str(payload, "next_action")
+                    outcome_kwargs["next_action"] = self._opt_str(payload, "next_action", max_length=4096)
                 result = await service.update_outcome(
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
@@ -3959,12 +3981,15 @@ class GatewayHTTPHandler:
                 raw_origin = payload.get("expected_origin")
                 if raw_origin is not None and not isinstance(raw_origin, dict):
                     raise ValueError("expected_origin must be an object or null")
+                if raw_origin is not None:
+                    for field, maximum in _ORIGIN_FIELD_LIMITS:
+                        self._req_str(cast(dict[str, Any], raw_origin), field, max_length=maximum)
                 result = await service.attach_assignment(
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
                     outcome_id=self._opt_str(payload, "outcome_id"),
-                    role=self._req_str(payload, "role"),
-                    session_key=self._req_str(payload, "session_key"),
+                    role=self._req_str(payload, "role", max_length=512),
+                    session_key=self._req_str(payload, "session_key", max_length=MAX_SESSION_KEY_CHARS),
                     expected_origin=cast(dict[str, Any] | None, raw_origin),
                     actor_kind="owner",
                     actor_id=actor_id,
@@ -3984,6 +4009,8 @@ class GatewayHTTPHandler:
                 raw_new_origin = payload.get("new_origin")
                 if not isinstance(raw_new_origin, dict):
                     raise ValueError("new_origin must be an object")
+                for field, maximum in _ORIGIN_FIELD_LIMITS:
+                    self._req_str(cast(dict[str, Any], raw_new_origin), field, max_length=maximum)
                 result = await service.reconnect_assignment(
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
@@ -4003,9 +4030,9 @@ class GatewayHTTPHandler:
                     project_id=self._req_str(payload, "project_id"),
                     question_entry_id=self._req_str(payload, "question_entry_id"),
                     expected_revision=self._req_int(payload, "expected_revision"),
-                    answer_value=self._req_str(payload, "answer_value"),
+                    answer_value=self._req_str(payload, "answer_value", max_length=16384),
                     selected_option_id=self._opt_str(payload, "selected_option_id"),
-                    reason=self._opt_str(payload, "reason"),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
                     direct_input_resolution=cast(dict[str, Any] | None, raw_dir),
                     actor_kind="owner",
                     actor_id=actor_id,
@@ -4017,8 +4044,8 @@ class GatewayHTTPHandler:
                     project_id=self._req_str(payload, "project_id"),
                     decision_entry_id=self._req_str(payload, "decision_entry_id"),
                     expected_revision=self._req_int(payload, "expected_revision"),
-                    new_value=self._req_str(payload, "new_value"),
-                    reason=self._opt_str(payload, "reason"),
+                    new_value=self._req_str(payload, "new_value", max_length=16384),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
                     actor_kind="owner",
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,
@@ -4033,9 +4060,9 @@ class GatewayHTTPHandler:
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
                     target_assignment_id=self._req_str(payload, "target_assignment_id"),
-                    source_session_key=self._req_str(payload, "source_session_key"),
-                    source_path=self._req_str(payload, "source_path"),
-                    label=self._opt_str(payload, "label"),
+                    source_session_key=self._req_str(payload, "source_session_key", max_length=MAX_SESSION_KEY_CHARS),
+                    source_path=self._req_str(payload, "source_path", max_length=4096),
+                    label=self._opt_str(payload, "label", max_length=512),
                     media_type=self._opt_str(payload, "media_type"),
                     ttl_seconds=float(raw_ttl) if raw_ttl is not None else None,
                     actor_kind="owner",
@@ -4047,7 +4074,7 @@ class GatewayHTTPHandler:
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
                     artifact_id=self._req_str(payload, "artifact_id"),
-                    reason=self._opt_str(payload, "reason"),
+                    reason=self._opt_str(payload, "reason", max_length=16384),
                     actor_kind="owner",
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,
@@ -4331,7 +4358,7 @@ class GatewayHTTPHandler:
                     status=403,
                     extra_headers=_NO_STORE_HEADERS,
                 )
-            payload, parse_error = self._parse_projects_mutation_payload(request)
+            payload, parse_error = self._parse_projects_mutation_payload(request, mutation_action)
             if parse_error is not None:
                 status_code, err_body = parse_error
                 return _http_json_response(

@@ -9,7 +9,9 @@ new effects.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
@@ -23,6 +25,8 @@ from kohaku.remote.protocol import (
 
 Authorize = Callable[[], Awaitable[bool]]
 Effect = Callable[[MutationEnvelope], Awaitable[dict[str, Any]]]
+# Entry count and TTL bound retention; also bound the response retained per entry.
+MAX_REPLAY_RESULT_BYTES = 262_144
 
 
 class ReplayError(RuntimeError):
@@ -115,6 +119,16 @@ class OperationReplayCache:
                             )
                 try:
                     result = await effect(envelope)
+                    if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > MAX_REPLAY_RESULT_BYTES:
+                        # The effect has already run. Retain a bounded delivery error so
+                        # retries cannot run it again or report a misleading success.
+                        result = {
+                            "status_code": 502,
+                            "error": "response_too_large",
+                            "detail": "Mutation response exceeds the replay cache limit.",
+                            "details": {"max_bytes": MAX_REPLAY_RESULT_BYTES},
+                        }
+                    result = deepcopy(result)
                 except Exception:
                     now = self.clock()
                     uncertain = ReplayRecord(
@@ -154,6 +168,7 @@ class OperationReplayCache:
                     effect_id=envelope.request_id,
                     effect_count=1,
                     http_status=200,
+                    effect_response=deepcopy(record.result),
                 )
         finally:
             async with self._lock:
@@ -185,6 +200,7 @@ class OperationReplayCache:
             effect_id=envelope.request_id,
             effect_count=1,
             http_status=200,
+            effect_response=deepcopy(record.result),
         )
 
     def _expire_locked(self) -> None:

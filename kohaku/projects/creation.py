@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from kohaku.projects.checkout_overlap import Writer
 from kohaku.projects.lifecycle import (
@@ -23,6 +23,7 @@ from kohaku.projects.lifecycle import (
 from kohaku.projects.model_routing import resolve_routing_choice
 from kohaku.projects.models import ProjectRecord, SourceOrigin
 from kohaku.projects.receipts import OperationPayloadConflictError, canonical_payload_digest
+from kohaku.projects.request_limits import origin_field_error
 from kohaku.projects.worktree import (
     WorktreePreview,
     create_worktree,
@@ -42,25 +43,36 @@ if TYPE_CHECKING:
 class _Draft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation_id: str = Field(min_length=1, max_length=128)
-    project_id: str
+    project_id: str = Field(max_length=128)
     kind: Literal["session", "worktree"]
-    workspace: str
-    branch: str | None = Field(None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-    checkout_id: str | None = None
-    role: str = ""
-    title: str = ""
-    preset: str = "default"
-    effort: str | None = None
-    outcome_id: str | None = None
+    workspace: str = Field(max_length=4096)
+    branch: str | None = Field(None, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    checkout_id: str | None = Field(default=None, max_length=128)
+    role: str = Field(default="", max_length=512)
+    title: str = Field(default="", max_length=512)
+    preset: str = Field(default="default", max_length=128)
+    effort: str | None = Field(default=None, max_length=128)
+    outcome_id: str | None = Field(default=None, max_length=128)
     predecessor: Predecessor | None = None
+
+    @field_validator("predecessor")
+    @classmethod
+    def _bound_predecessor(cls, predecessor: Predecessor | None) -> Predecessor | None:
+        if predecessor is not None and (
+            message := origin_field_error(
+                predecessor.origin.model_dump(), label="predecessor.origin"
+            )
+        ):
+            raise ValueError(message)
+        return predecessor
 
 
 class _Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    operation_id: str
-    project_id: str
-    preview_id: str
-    digest: str
+    operation_id: str = Field(max_length=128)
+    project_id: str = Field(max_length=128)
+    preview_id: str = Field(max_length=128)
+    digest: str = Field(max_length=128)
 
 
 class _Preview(BaseModel):

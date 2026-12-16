@@ -8,11 +8,19 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import wraps
-from typing import Any, Literal, ParamSpec, Protocol, TypeVar
+from typing import Annotated, Any, Literal, ParamSpec, Protocol, TypeVar
 from uuid import uuid4
 
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, PositiveInt, StrictBool, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    StrictBool,
+    TypeAdapter,
+    field_validator,
+)
 
 from kohaku.config.schema import Config
 from kohaku.projects.checkout_overlap import Writer, WriterInventory, assess_checkout_overlap
@@ -25,6 +33,7 @@ from kohaku.projects.receipts import (
     get_receipt_by_operation_id_in_tx,
     record_receipt_in_tx,
 )
+from kohaku.projects.request_limits import origin_field_error
 from kohaku.projects.store import WorkStore, WorkStoreError
 from kohaku.session.input_attempt import InputAttemptSource
 from kohaku.session.routed_queue import (
@@ -164,24 +173,46 @@ def _translate_store_errors(fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaita
 
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_min_length=1)
-    operation_id: str
-    project_id: str
-    outcome_id: str | None = None
-    step_id: str
+    operation_id: str = Field(max_length=128)
+    project_id: str = Field(max_length=128)
+    outcome_id: str | None = Field(default=None, max_length=128)
+    step_id: str = Field(max_length=128)
     step_revision: PositiveInt
-    assignment_id: str
+    assignment_id: str = Field(max_length=128)
     assignment_revision: PositiveInt
     mode: RoutedInputMode
-    instruction: str
-    required_inputs: dict[str, PositiveInt]
+    instruction: str = Field(max_length=16_384)
+    required_inputs: dict[Annotated[str, Field(max_length=128)], PositiveInt] = Field(max_length=64)
     expected_origin: SourceOrigin
-    target_run_id: str | None = None
-    target_turn_id: str | None = None
-    predecessor_turn_id: str | None = None
+    target_run_id: str | None = Field(default=None, max_length=128)
+    target_turn_id: str | None = Field(default=None, max_length=128)
+    predecessor_turn_id: str | None = Field(default=None, max_length=128)
     model_binding: ResolvedModelChoice | None = None
     requested_locality: ModelLocality | None = None
     allow_manual_overlap_override: StrictBool = False
-    actor_id: str = "owner"
+    actor_id: str = Field(default="owner", max_length=128)
+
+    @field_validator("expected_origin")
+    @classmethod
+    def _bound_origin(cls, origin: SourceOrigin) -> SourceOrigin:
+        # SourceOrigin is also a stored record: constrain only the client request.
+        if message := origin_field_error(origin.model_dump(), label="expected_origin"):
+            raise ValueError(message)
+        return origin
+
+    @field_validator("model_binding")
+    @classmethod
+    def _bound_binding(cls, choice: ResolvedModelChoice | None) -> ResolvedModelChoice | None:
+        if choice is not None:
+            for field, maximum in (
+                ("preset", 128), ("provider", 128), ("model", 512),
+                ("reasoning_effort", 128), ("config_fingerprint", 128),
+                ("locality_disclosure", 4096),
+            ):
+                value: str | None = getattr(choice, field)
+                if value is not None and len(value) > maximum:
+                    raise ValueError(f"model_binding.{field} allows at most {maximum} characters")
+        return choice
 
 
 def _attempt(c: sqlite3.Connection, action: str) -> sqlite3.Row:

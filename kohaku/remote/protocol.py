@@ -229,6 +229,8 @@ class MutationOutcome(BaseModel):
     effect_id: str | None = None
     effect_count: int = Field(default=0, ge=0)
     http_status: int = 200
+    # Internal replay delivery data; never add it to the MutationOutcome wire shape.
+    effect_response: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 class PairingChallenge(BaseModel):

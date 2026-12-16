@@ -923,8 +923,6 @@ class MobileGatewayEdge:
                     return await self.authorize_operation(identity)
                 return identity.allows("chat.write")
 
-            captured_effect: list[dict[str, Any]] = []
-
             async def apply_effect(item: MutationEnvelope) -> dict[str, Any]:
                 if self.mutation_handler is None:
                     return await _empty_effect(item)
@@ -938,8 +936,6 @@ class MobileGatewayEdge:
                     self.mutation_handler(identity, effective_item),
                     timeout=float(spec.timeout_s or 30),
                 )
-                if item.action.startswith("projects."):
-                    captured_effect.append(result_dict)
                 return result_dict
 
             try:
@@ -952,7 +948,7 @@ class MobileGatewayEdge:
                 )
             except TimeoutError:
                 return {"ok": False, "error": "timeout"}
-            effect_response = captured_effect[0] if captured_effect else None
+            effect_response = outcome.effect_response
             if (
                 is_projects_mutation
                 and effect_response is not None

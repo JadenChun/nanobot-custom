@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
@@ -190,7 +190,10 @@ class DirectInputResolution(BaseModel):
 
     disposition: DirectInputDisposition
     observed_source_revision: int
-    observed_event_ids: list[str] = Field(default_factory=list)
+    # Client-supplied acknowledgment: bound the list and each id like other request ids.
+    observed_event_ids: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list, max_length=64
+    )
 
     @field_validator("observed_source_revision")
     @classmethod
