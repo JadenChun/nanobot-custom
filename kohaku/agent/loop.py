@@ -6934,6 +6934,7 @@ class AgentLoop:
                     workspace_full_reference,
                     session_key=delegated_full_root_key,
                     source_binding=root_binding,
+                    request_turn_id=workspace_full_reference.request_turn_id,
                 ):
                     raise WorkspaceScopeError("full_access_unavailable", status=409)
 
@@ -7931,6 +7932,14 @@ class AgentLoop:
                     else:
                         record.metadata['delivery_error_type'] = 'CancelledError'
                     raise asyncio.CancelledError() from exc
+                if not options.raise_errors:
+                    logger.warning(
+                        'Canonical turn failed for {} (run {}): {}: {}',
+                        key,
+                        run_id,
+                        type(exc).__name__,
+                        exc,
+                    )
                 result = TurnResult(run_id=run_id, status=RunStatus.ERROR, stop_reason='error',
                     error=str(exc), sent_messages=tuple(context.delivery.sent_messages))
                 if options.raise_errors:

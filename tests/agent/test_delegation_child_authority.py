@@ -809,3 +809,129 @@ async def test_background_child_retains_parent_task_authority_until_settled(engi
     finally:
         provider.child_release.set()
         await loop.aclose()
+
+
+async def test_delegated_child_succeeds_under_request_derived_full_access_reference(engine_config):
+    from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
+
+    child_saw_live_full_reference = False
+
+    class FullAccessChildProvider(ScriptedProvider):
+        def __init__(self):
+            super().__init__([
+                LLMResponse(content=None, tool_calls=[ToolCallRequest(
+                    id="delegate-full-child",
+                    name="delegate_task",
+                    arguments={
+                        "contract": "Inspect and report back.",
+                        "write_scope": ["out.txt"],
+                    },
+                )]),
+                LLMResponse(content="Parent received child report."),
+            ])
+
+        async def chat(self, messages, tools=None, model=None, **kwargs):
+            nonlocal child_saw_live_full_reference
+            if any("Worker Role" in str(message.get("content")) for message in messages):
+                focus = current_workspace_focus()
+                assert focus is not None
+                assert focus.full_reference is derived_reference
+                assert focus.permission_owner is loop.sessions.desktop_permissions
+                child_saw_live_full_reference = (
+                    focus.permission_owner.is_current_full_reference(derived_reference)
+                )
+                return LLMResponse(content="Child completed under Full access.")
+            return await super().chat(messages, tools=tools, model=model, **kwargs)
+
+    provider = FullAccessChildProvider()
+    loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
+    key = "websocket:full-access-child"
+    parent_backend = upgrade(loop, key)
+    state = parent_backend.source.load_source_snapshot(key).state
+    source_binding = {
+        "store_identity": state.store_identity,
+        "incarnation": state.incarnation,
+        "generation": state.generation,
+    }
+    loop.sessions.desktop_permissions.enable_full(
+        session_key=key,
+        source_binding=source_binding,
+        persistent=True,
+        existing=True,
+        local=True,
+        idle=True,
+        configured_sandbox=False,
+        supervisor_available=True,
+        stores_healthy=True,
+    )
+    derived_reference = loop.sessions.desktop_permissions.full_reference(
+        session_key=key,
+        source_binding=source_binding,
+        request_turn_id="webui-turn-full-1",
+    )
+    assert derived_reference is not None
+    assert derived_reference.request_turn_id == "webui-turn-full-1"
+    try:
+        result = await loop.execute_turn(
+            TurnRequest(
+                content="Delegate a foreground child in Full access mode.",
+                source=TurnSource.GATEWAY,
+                session_key=key,
+                route=DeliveryTarget(channel="websocket", chat_id="full-access-child"),
+                metadata={WEBUI_TURN_METADATA_KEY: "webui-turn-full-1"},
+            ),
+            _options=_TurnExecutionOptions(workspace_full_reference=derived_reference),
+        )
+
+        assert result.error is None, result.error
+        assert result.content == "Parent received child report."
+        assert child_saw_live_full_reference
+
+        tree = loop._fork_dependencies.foreground_manager._delegation_tree
+        child, = tree.children_of(key)
+        assert child.state == "completed"
+        assert child.result_summary == "Child completed under Full access."
+    finally:
+        await loop.aclose()
+
+
+def test_delegated_result_text_surfaces_runner_error():
+    from kohaku.agent.delegation import ForegroundAgentManager
+    from kohaku.agent.runner import AgentRunResult
+
+    assert (
+        ForegroundAgentManager._result_text(
+            AgentRunResult(
+                final_content=None,
+                messages=[],
+                stop_reason="error",
+                error="full_access_unavailable",
+            ),
+            "worker",
+        )
+        == "Error: full_access_unavailable"
+    )
+    assert (
+        ForegroundAgentManager._result_text(
+            AgentRunResult(
+                final_content=None,
+                messages=[],
+                stop_reason="error",
+                error="Error: already prefixed",
+            ),
+            "worker",
+        )
+        == "Error: already prefixed"
+    )
+    assert (
+        ForegroundAgentManager._result_text(
+            AgentRunResult(
+                final_content=None,
+                messages=[],
+                stop_reason="error",
+                error=None,
+            ),
+            "worker",
+        )
+        == "Error: worker completed without returning a result."
+    )

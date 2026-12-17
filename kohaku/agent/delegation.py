@@ -2958,6 +2958,8 @@ class ForegroundAgentManager:
                 f"The {role} reached its turn budget before writing a final result. "
                 "Its progress is kept; continue it to finish the remaining work."
             )
+        if result.error:
+            return result.error if result.error.startswith("Error:") else f"Error: {result.error}"
         return f"Error: {role} completed without returning a result."
 
     @classmethod
