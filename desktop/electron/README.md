@@ -41,7 +41,8 @@ bun run smoke       # the built app against a real gateway; run `bun run build` 
 
 `bun run smoke` opens a window and, on macOS, a menu bar icon for a few seconds. It keeps
 HOME, the XDG directories, user data, config and ports in a temporary directory. It needs
-`../ui/dist`, `../../.venv` and a built WebUI in `../../kohaku/web/dist`.
+`../ui/dist`, `../../.venv` and a built WebUI in `../../kohaku/web/dist`. To test an installed
+backend and its WebUI instead, set `KOHAKU_SMOKE_PYTHON` to that backend's interpreter.
 
 Both builds are separate: rebuild the one you changed.
 

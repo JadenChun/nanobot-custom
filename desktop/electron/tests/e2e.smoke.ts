@@ -3,6 +3,7 @@
 // through its inspector, with smoke-hook.cjs preloaded. The only processes signalled are the Electron children spawned here.
 //
 // Needs `bun run build`, `../ui/dist`, `.venv` and `kohaku/web/dist`, and opens a window.
+// KOHAKU_SMOKE_PYTHON runs an installed backend, with its own WebUI, instead of the checkout's.
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
@@ -11,6 +12,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -23,7 +25,8 @@ import { PipeAdapter } from "../src/main/adapter";
 
 const APP = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
 const REPO = resolve(APP, "..", "..");
-const INTERPRETER = join(REPO, ".venv", "bin", "python");
+const INSTALLED_PYTHON = process.env.KOHAKU_SMOKE_PYTHON;
+const INTERPRETER = INSTALLED_PYTHON ?? join(REPO, ".venv", "bin", "python");
 const HOOK = join(APP, "tests", "smoke-hook.cjs");
 const ELECTRON = createRequire(import.meta.url)("electron") as unknown as string;
 const MACOS = process.platform === "darwin";
@@ -31,8 +34,10 @@ const MACOS = process.platform === "darwin";
 for (const [what, path] of [
   ["the built app (bun run build)", join(APP, "dist", "main", "index.js")],
   ["the setup UI (cd ../ui && bun run build)", join(APP, "..", "ui", "dist", "index.html")],
-  ["the repo interpreter", INTERPRETER],
-  ["the built WebUI", join(REPO, "kohaku", "web", "dist", "index.html")],
+  ["the interpreter", INTERPRETER],
+  ...(INSTALLED_PYTHON
+    ? []
+    : [["the built WebUI", join(REPO, "kohaku", "web", "dist", "index.html")] as const]),
 ] as const) {
   if (!existsSync(path)) throw new Error(`the smoke test needs ${what}: ${path}`);
 }
@@ -388,9 +393,17 @@ describe("built app", () => {
     await until(async () => (await app.trayLabel()) === "Running", "the tray label");
     recordDescendants();
     expect(gatewayProcesses()).toHaveLength(1);
-    expect(await app.page(`window.kohakuDesktop`)).toEqual({
+    // Functions cannot be returned from the page, so the bridge is described there.
+    expect(
+      await app.page(
+        `Object.fromEntries(Object.entries(window.kohakuDesktop).map(
+           ([name, value]) => [name, typeof value === "function" ? "function" : value]))`,
+      ),
+    ).toEqual({
       shell: "electron",
       platform: process.platform,
+      windowControlsOverlay: true,
+      setTheme: "function",
     });
     expect(await app.page(`typeof window.kohakuSetup`)).toBe("undefined");
 
@@ -484,6 +497,96 @@ describe("built app", () => {
     expect(await app.exit()).toEqual({ code: 0, signal: null });
     await assertGatewayGone();
   });
+
+  it("applies the theme chosen in Settings to every page after a restart", async () => {
+    type Theme = "light" | "dark";
+    const { background } = JSON.parse(
+      readFileSync(join(APP, "..", "ui", "dist", "theme.json"), "utf8"),
+    ) as { background: Record<Theme, string> };
+    // XDG_CONFIG_HOME is set for this run, and the app prefers it on macOS too.
+    const settings = join(root, "xdg-config", "kohaku-desktop");
+    const saved = join(settings, "theme");
+
+    /** What the window and its current page show. */
+    const look = async (app: App) => ({
+      window: (await app.window<string>(`w.getBackgroundColor()`)).toLowerCase(),
+      ...(await app.page(
+        `({
+           dark: document.documentElement.classList.contains("dark"),
+           prefersDark: matchMedia("(prefers-color-scheme: dark)").matches,
+           page: getComputedStyle(document.body).backgroundColor,
+         })`,
+      )),
+    });
+    const expected = (theme: Theme) => {
+      const channels = [1, 3, 5].map((at) => parseInt(background[theme].slice(at, at + 2), 16));
+      return {
+        window: background[theme],
+        dark: theme === "dark",
+        prefersDark: theme === "dark",
+        page: `rgb(${channels.join(", ")})`,
+      };
+    };
+    const startupPage = (app: App) =>
+      until(
+        () =>
+          app.page(
+            `typeof window.kohakuSetup === "object" && document.querySelector("#splash") !== null`,
+          ),
+        "the startup page",
+      );
+    const choose = async (app: App, theme: Theme) => {
+      await app.page(`void (location.hash = "#/settings?section=appearance")`);
+      await until(
+        () =>
+          app.page(
+            `(() => {
+               const button = [...document.querySelectorAll("button")].find(
+                 (candidate) => candidate.textContent.trim() === "LightDark",
+               );
+               button?.click();
+               return button !== undefined;
+             })()`,
+          ),
+        "the theme control",
+      );
+      await until(() => existsSync(saved) && readFileSync(saved, "utf8") === theme, "the save");
+      expect(statSync(saved).mode & 0o777).toBe(0o600);
+      await expect.poll(() => look(app), { timeout: 5_000 }).toEqual(expected(theme));
+    };
+    const stop = async (app: App) => {
+      recordDescendants();
+      app.detach();
+      app.child.kill("SIGTERM");
+      expect(await app.exit()).toEqual({ code: 0, signal: null });
+      await assertGatewayGone();
+    };
+
+    // Nothing is saved until the user chooses.
+    let app = await App.launch();
+    await chatLoaded(app);
+    expect(existsSync(join(settings, "preferences.json"))).toBe(true);
+    expect(existsSync(saved)).toBe(false);
+    const initial: Theme = (await look(app)).dark ? "dark" : "light";
+    const other: Theme = initial === "dark" ? "light" : "dark";
+    expect(await look(app)).toEqual(expected(initial));
+    await choose(app, other);
+    await stop(app);
+
+    // First against the system's theme, then back.
+    for (const [theme, next] of [
+      [other, initial],
+      [initial, null],
+    ] as const) {
+      app = await App.launch();
+      await startupPage(app);
+      expect(await look(app), `${theme} startup page`).toEqual(expected(theme));
+      await chatLoaded(app);
+      expect(await look(app), `${theme} chat page`).toEqual(expected(theme));
+      if (next !== null) await choose(app, next);
+      await stop(app);
+    }
+  }, 240_000);
 
   it("stops the gateway on SIGTERM", async () => {
     // The saved selection starts the gateway by itself.
