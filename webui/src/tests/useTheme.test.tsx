@@ -12,7 +12,7 @@ describe("useTheme", () => {
     themeColor.name = "theme-color";
     themeColor.content = "#ffffff";
     themeColor.dataset.themeColorLight = "#ffffff";
-    themeColor.dataset.themeColorDark = "#303030";
+    themeColor.dataset.themeColorDark = "#141414";
     document.head.append(themeColor);
   });
 
@@ -28,7 +28,7 @@ describe("useTheme", () => {
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
 
     expect(document.documentElement).toHaveClass("dark");
-    expect(themeColor?.content).toBe("#303030");
+    expect(themeColor?.content).toBe("#141414");
 
     act(() => result.current.setTheme("light"));
 
