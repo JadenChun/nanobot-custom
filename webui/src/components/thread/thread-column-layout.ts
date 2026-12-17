@@ -1,0 +1,72 @@
+/**
+ * Geometry of the chat pane: the centered message column and the right rail
+ * (session summary card and docked computer-use preview).
+ *
+ * A wide pane centers the column and fits the rail in the empty right gutter.
+ * On a laptop-sized pane that gutter is too small, so instead of hiding the
+ * rail the column moves left, and narrows only as far as it must, to make room.
+ */
+
+/** Widest message column (`max-w-[49.5rem]`). */
+export const THREAD_COLUMN_MAX_WIDTH = 792;
+/** Narrowest message column that may sit beside the rail. */
+export const THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL = 600;
+export const THREAD_RAIL_MIN_WIDTH = 264;
+export const THREAD_RAIL_MAX_WIDTH = 368;
+const THREAD_RAIL_WIDTH_RATIO = 0.27;
+/** The column's own side padding (`sm:px-4`). */
+const COLUMN_EDGE_PADDING = 16;
+/**
+ * Above this pane width the prompt rail shows at the left edge
+ * (`.thread-prompt-rail`: hidden in a `thread-viewport` container up to 59rem).
+ */
+const PROMPT_RAIL_PANE_MIN_WIDTH = 944;
+/** Keeps the column clear of the prompt rail (left 1.75rem + w-9 + 0.5rem gap). */
+const PROMPT_RAIL_GUTTER = 72;
+
+export interface ThreadColumnLayout {
+  /** The rail fits beside a column of at least the minimum width. */
+  railFits: boolean;
+  /** Width of the rail, its own padding included. */
+  railWidth: number;
+  /** The centered column already leaves room for the rail, so nothing moves. */
+  centered: boolean;
+  /** The column keeps its full width beside the rail. */
+  fullColumn: boolean;
+  /** Space from the pane's left edge to the column when the rail is shown. */
+  columnStart: number;
+  /** Space from the column to the pane's right edge when the rail is shown. */
+  columnEnd: number;
+}
+
+export function threadColumnLayout(paneWidth: number): ThreadColumnLayout {
+  const pane = Math.max(0, Math.floor(paneWidth));
+  const railWidth = Math.max(
+    THREAD_RAIL_MIN_WIDTH,
+    Math.min(THREAD_RAIL_MAX_WIDTH, Math.round(pane * THREAD_RAIL_WIDTH_RATIO)),
+  );
+  const minStart = pane > PROMPT_RAIL_PANE_MIN_WIDTH ? PROMPT_RAIL_GUTTER : COLUMN_EDGE_PADDING;
+  const column = Math.min(THREAD_COLUMN_MAX_WIDTH, pane - minStart - railWidth);
+  if (column < THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL) {
+    return {
+      railFits: false,
+      railWidth,
+      centered: false,
+      fullColumn: false,
+      columnStart: COLUMN_EDGE_PADDING,
+      columnEnd: COLUMN_EDGE_PADDING,
+    };
+  }
+  const free = pane - column;
+  // Stay as close to centered as the rail allows, never closer than minStart on the left.
+  const columnEnd = Math.ceil(Math.min(Math.max(railWidth, free / 2), free - minStart));
+  const columnStart = free - columnEnd;
+  return {
+    railFits: true,
+    railWidth,
+    centered: column === THREAD_COLUMN_MAX_WIDTH && free / 2 >= railWidth && free / 2 >= minStart,
+    fullColumn: column === THREAD_COLUMN_MAX_WIDTH,
+    columnStart,
+    columnEnd,
+  };
+}

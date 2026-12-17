@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Bot, FilePen, FileText, Images, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +33,7 @@ import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
 import { SessionActivityPanel, type SessionActivityPanelView } from "@/components/thread/SessionActivityPanel";
 import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
 import { SessionSummaryMenu } from "@/components/thread/summary/SessionSummaryMenu";
+import { threadColumnLayout } from "@/components/thread/thread-column-layout";
 import type { SessionActivityView } from "@/components/thread/summary/SessionSummarySections";
 import { summarizeSessionFileChanges, type SessionFileChangeSummary } from "@/components/thread/session-file-changes";
 import type { SessionSubagents } from "@/components/thread/SubagentList";
@@ -157,16 +158,6 @@ type MessageShape = Pick<UIMessage, "role" | "kind" | "content" | "isStreaming" 
  */
 const PROMPT_RAIL_MIN_WIDTH = 944;
 const EMPTY_FILE_CHANGES: SessionFileChangeSummary = { files: [], added: 0, deleted: 0 };
-/**
- * Chat pane width where the empty right gutter next to the centered 49.5rem
- * message column already fits the Session Summary card without shifting chat.
- * Until the user chooses otherwise, the card shows by default at this width.
- */
-const SESSION_SUMMARY_GUTTER_MIN_WIDTH = 1328;
-/** Centered message column width (`49.5rem` = 792px) used to size the right gutter card. */
-const THREAD_CENTER_COLUMN_WIDTH = 792;
-const SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH = 304; // 19rem
-const SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH = 368; // 23rem
 
 interface ChildHistoryInspection {
   parentKey: string;
@@ -4363,12 +4354,16 @@ export function ThreadShell({
         ? Math.max(0, shellWidth - (inspectorOpen && inspectorDocked ? 440 : 0))
         : 0;
   // The header button is available whenever a session exists, at every width (plan D6): it
-  // opens the summary menu. Only a pane wide enough for the empty gutter beside the centered
-  // message column can show the card, and there the button keeps toggling it.
+  // opens the summary menu. A pane with room for the right rail beside the message column
+  // (moving the column left on laptop-sized panes) shows the card, and the button toggles it.
+  const columnLayout = threadColumnLayout(effectiveChatPaneWidth);
   const sessionSummaryAvailable = Boolean(historyKey);
   const sessionSummaryGutterAvailable = sessionSummaryAvailable
     && !isMobileRuntimeActive()
-    && effectiveChatPaneWidth >= SESSION_SUMMARY_GUTTER_MIN_WIDTH
+    && columnLayout.railFits
+    // Beside a docked side panel the card only shows if the column keeps its full width,
+    // rather than squeezing chat into a third column.
+    && (columnLayout.fullColumn || !(inspectorOpen && inspectorDocked))
     && !inspectorModal;
   // With no explicit choice the card shows wherever it fits.
   const sessionSummaryVisible = sessionSummaryGutterAvailable && (
@@ -4434,13 +4429,18 @@ export function ThreadShell({
     onOpenHistory: handleOpenChildHistory,
   };
   const summaryHistoryPartial = hasMoreBefore || viewingHistoricalWindow;
-  const sessionSummaryGutterWidth = Math.max(
-    SESSION_SUMMARY_GUTTER_MIN_CARD_WIDTH,
-    Math.min(
-      SESSION_SUMMARY_GUTTER_MAX_CARD_WIDTH,
-      Math.floor((effectiveChatPaneWidth - THREAD_CENTER_COLUMN_WIDTH) / 2) - 8,
-    ),
-  );
+  const sessionSummaryGutterWidth = columnLayout.railWidth;
+  // The rail holds the card and the docked computer-use preview. Where the centered column
+  // leaves no room for it, it is only kept while the card shows (or animates out); the column
+  // moves aside for it, and the preview floats over the chat otherwise.
+  const rightRailReserved = sessionSummaryGutterAvailable
+    && (columnLayout.centered || sessionSummaryVisible || sessionSummaryRendered);
+  const columnInsetStyle = rightRailReserved && !columnLayout.centered
+    ? ({
+        "--thread-column-start": `${columnLayout.columnStart}px`,
+        "--thread-column-end": `${columnLayout.columnEnd}px`,
+      } as CSSProperties)
+    : undefined;
   // "Jump to turn" on an edit: the turn's prompt when it is in the viewport window,
   // else the turn index entry for its ordinal, else no link at all.
   const loadedTurnIds = useMemo(() => {
@@ -4770,6 +4770,7 @@ export function ThreadShell({
       <div
         ref={chatPaneRef}
         data-full-view={fullView ? "true" : undefined}
+        style={columnInsetStyle}
         className={cn(
           "relative flex min-w-0 flex-col overflow-hidden",
           fullView ? "w-0 flex-none" : "flex-1",
@@ -4802,9 +4803,9 @@ export function ThreadShell({
         {!temporary && !homeMode && linkedAssignmentReconnect ? (
           <div
             data-testid="linked-chat-reconnect-banner"
-            className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+            className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
+            <div className="mx-auto flex w-full max-w-[47.5rem] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="font-medium text-foreground">
                   {linkedAssignmentReconnect.projectName} · {linkedAssignmentReconnect.role}
@@ -4839,17 +4840,19 @@ export function ThreadShell({
           </div>
         ) : null}
         {!temporary && !homeMode && linkedWorkQuestion ? (
-          <div className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4">
-            <WorkQuestionCard
-              item={linkedWorkQuestion}
-              transport={client}
-              variant="compact"
-              mutationsEnabled={projectsMutationsEnabled}
-              isStale={projectsStale}
-              testId="linked-chat-work-question-banner"
-              onResolved={() => onProjectsMutated?.()}
-              onJumpToDecision={onJumpToProjectDecision}
-            />
+          <div className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]">
+            <div className="mx-auto w-full max-w-[47.5rem]">
+              <WorkQuestionCard
+                item={linkedWorkQuestion}
+                transport={client}
+                variant="compact"
+                mutationsEnabled={projectsMutationsEnabled}
+                isStale={projectsStale}
+                testId="linked-chat-work-question-banner"
+                onResolved={() => onProjectsMutated?.()}
+                onJumpToDecision={onJumpToProjectDecision}
+              />
+            </div>
           </div>
         ) : null}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -4920,11 +4923,11 @@ export function ThreadShell({
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
-              dock={sessionSummaryGutterAvailable ? computerUseDock : null}
-              rightInset={sessionSummaryGutterAvailable ? sessionSummaryGutterWidth : 0}
+              dock={rightRailReserved ? computerUseDock : null}
+              rightInset={rightRailReserved ? sessionSummaryGutterWidth : 0}
             />
           ) : null}
-          {sessionSummaryGutterAvailable ? (
+          {rightRailReserved ? (
             <div
               data-testid="thread-right-rail"
               style={{ width: String(sessionSummaryGutterWidth) + "px" }}

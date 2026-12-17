@@ -1657,7 +1657,9 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 data-testid="thread-message-region"
                 className={cn(
                   "thread-message-viewport thread-viewport-scrollbar relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col",
-                  "scroll-auto justify-start overflow-x-hidden overscroll-y-contain px-3 pb-0 pt-3 sm:px-4",
+                  "scroll-auto justify-start overflow-x-hidden overscroll-y-contain px-3 pb-0 pt-3",
+                  // The thread shell narrows these insets to make room for its right rail.
+                  "sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]",
                   !virtualize && (!atBottom || hasMoreAfter)
                     ? "[overflow-anchor:auto]"
                     : "[overflow-anchor:none]",
@@ -1762,7 +1764,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 className={cn(
                   "min-w-0",
                   dockedLayout
-                    ? "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-4"
+                    ? "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
                     : "",
                 )}
               >

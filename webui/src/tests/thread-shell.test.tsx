@@ -8836,9 +8836,22 @@ describe("ThreadShell", () => {
       expect(await screen.findByTestId("session-summary-empty")).toBeInTheDocument();
       expect(screen.queryByText("No automations in this session yet.")).not.toBeInTheDocument();
 
-      // Medium viewport: the gutter has no room, so the same button opens the
-      // summary menu instead (and the card, rail and floating layouts are gone).
+      // Laptop viewport: the centered column leaves no room, so the column moves
+      // left (narrowing a little) and the card keeps its place in the rail.
       resize(1_120);
+      expect(await screen.findByTestId("session-summary-gutter")).toBeInTheDocument();
+      const chatPane = shell.firstElementChild as HTMLElement;
+      expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("72px");
+      expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("302px");
+      // A pane wide enough for the rail beside the centered column moves nothing.
+      resize(1_600);
+      await waitFor(() => {
+        expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("");
+      });
+
+      // Medium viewport: no room for the rail even beside a narrower column, so the
+      // same button opens the summary menu instead (and the card and rail are gone).
+      resize(860);
       await waitFor(() => {
         expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       });
@@ -8857,8 +8870,8 @@ describe("ThreadShell", () => {
       });
       await waitFor(() => expect(screen.getByRole("button", { name: "Session details" })).toHaveFocus());
 
-      // Laptop-width and very narrow windows keep the button and use the menu too.
-      for (const width of [880, 680, 390]) {
+      // Narrower windows keep the button and use the menu too.
+      for (const width of [840, 680, 390]) {
         resize(width);
         const narrowButton = screen.getByRole("button", { name: "Session details" });
         expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
@@ -8888,7 +8901,11 @@ describe("ThreadShell", () => {
       resize(1_400);
       expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "false");
-      // The rail stays with the summary closed, so a docked preview keeps its place.
+      // With the card closed the column re-centers; where a docked preview would then
+      // cover it, the rail steps aside and the preview floats instead.
+      expect(screen.queryByTestId("computer-use-dock")).not.toBeInTheDocument();
+      // Where the centered column leaves room, the rail stays for a docked preview.
+      resize(1_600);
       expect(screen.getByTestId("computer-use-dock")).toBeInTheDocument();
     } finally {
       resizeObserver.restore();
