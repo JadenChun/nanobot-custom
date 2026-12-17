@@ -40,6 +40,32 @@ describe("theme tokens", () => {
     expect(tokenHex(tokens, "dark", "--background")).toBe("#141414");
   });
 
+  it("keeps red text and red buttons readable in both themes", () => {
+    const tokens = readThemeTokens(tokensCss());
+    // WCAG 2 contrast ratio between two #rrggbb colours.
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const contrast = (a: string, b: string) => {
+      const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return (high! + 0.05) / (low! + 0.05);
+    };
+    const surfaces = ["--background", "--card", "--popover", "--muted", "--secondary", "--accent"];
+    for (const theme of ["light", "dark"] as const) {
+      const red = tokenHex(tokens, theme, "--destructive");
+      for (const surface of surfaces) {
+        const ratio = contrast(red, tokenHex(tokens, theme, surface));
+        expect(ratio, `${theme} red text on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+      const label = contrast(red, tokenHex(tokens, theme, "--destructive-foreground"));
+      expect(label, `${theme} red button label`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("is the only colour source of the desktop startup page", () => {
     const desktop = resolve(process.cwd(), "../desktop/ui/src");
     const style = readFileSync(resolve(desktop, "style.css"), "utf8");
