@@ -977,11 +977,21 @@ export default function App() {
 
   if (state.status === "loading") {
     return (
+      // The same screen as index.html's (src/theme/boot-splash.css), so taking over from it
+      // changes nothing on screen.
       <div className="boot-splash" role="status">
-        <div className="boot-splash-inner">
-          <span className="boot-dot" aria-hidden="true" />
-          <span>{t("app.loading.connecting")}</span>
-        </div>
+        <img
+          className="boot-splash-icon"
+          src="/brand/kohaku_icon_192.png"
+          alt=""
+          width={64}
+          height={64}
+          draggable={false}
+        />
+        <p className="boot-splash-row">
+          <span className="boot-spinner" aria-hidden="true" />
+          <span>{t("app.loading.boot")}</span>
+        </p>
       </div>
     );
   }

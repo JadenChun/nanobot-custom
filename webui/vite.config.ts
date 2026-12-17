@@ -37,6 +37,27 @@ function guardWebuiEntryChunk(): Plugin {
   };
 }
 
+const BOOT_STYLES_MARKER = "<!-- kohaku:boot-styles -->";
+const BOOT_STYLE_FILES = ["src/theme/tokens.css", "src/theme/boot-splash.css"];
+
+/** Inlines the colour tokens and the loading screen into index.html, so they paint first. */
+export function inlineBootStyles(html: string, root: string = __dirname): string {
+  if (!html.includes(BOOT_STYLES_MARKER)) {
+    throw new Error(`index.html lacks ${BOOT_STYLES_MARKER}`);
+  }
+  const css = BOOT_STYLE_FILES.map((file) =>
+    readFileSync(path.resolve(root, file), "utf8"),
+  ).join("\n");
+  return html.replace(BOOT_STYLES_MARKER, () => `<style>\n${css}</style>`);
+}
+
+function bootStyles(): Plugin {
+  return {
+    name: "kohaku-inline-boot-styles",
+    transformIndexHtml: { order: "pre", handler: (html) => inlineBootStyles(html) },
+  };
+}
+
 export function writeCompressedWebuiAssets(outputDir: string, fileNames: string[]): void {
   for (const fileName of fileNames) {
     if (!GZIP_ASSET_PATTERN.test(fileName)) continue;
@@ -120,7 +141,7 @@ export default defineConfig(({ mode }) => {
   const hmrPath = "/__kohaku_vite_hmr";
 
   return {
-    plugins: [react(), guardWebuiEntryChunk(), gzipWebuiAssets()],
+    plugins: [react(), bootStyles(), guardWebuiEntryChunk(), gzipWebuiAssets()],
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),

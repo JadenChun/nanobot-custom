@@ -41,80 +41,16 @@
       }
 
       body {
-        margin: 0;
-        background: #ffffff;
-        color: #0a0a0a;
         font-family:
           system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
           "Helvetica Neue", Arial, "Noto Sans", "Noto Sans SC",
           "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
           sans-serif;
       }
-
-      html.dark body {
-        background: #141414;
-        color: #fafafa;
-      }
-
-      .boot-splash {
-        display: flex;
-        box-sizing: border-box;
-        height: 100%;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        padding: 16px;
-        text-align: center;
-      }
-
-      .boot-splash-inner {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        color: rgba(255, 255, 255, 0.74);
-        font-size: 14px;
-      }
-
-      html:not(.dark) .boot-splash-inner {
-        color: rgba(10, 10, 10, 0.64);
-      }
-
-      .boot-splash-status {
-        max-width: 24rem;
-        margin: 0;
-        color: inherit;
-        font-size: 13px;
-        opacity: 0.75;
-        overflow-wrap: anywhere;
-      }
-
-      .boot-dot {
-        width: 8px;
-        height: 8px;
-        flex-shrink: 0;
-        border-radius: 9999px;
-        background: currentColor;
-        opacity: 0.75;
-        animation: boot-pulse 1s ease-in-out infinite;
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .boot-dot { animation: none; }
-      }
-
-      @keyframes boot-pulse {
-        0%,
-        100% {
-          transform: scale(0.9);
-          opacity: 0.45;
-        }
-        50% {
-          transform: scale(1);
-          opacity: 0.85;
-        }
-      }
     </style>
+    <!-- Page colours and the loading screen: src/theme/tokens.css and
+         src/theme/boot-splash.css, inlined here by vite.config.ts. -->
+    <!-- kohaku:boot-styles -->
     <script>
       (function () {
         try {
@@ -144,11 +80,18 @@
     <div id="desktop-title-bar"></div>
     <div id="root">
       <div class="boot-splash" role="status">
-        <div class="boot-splash-inner">
-          <span class="boot-dot" aria-hidden="true"></span>
+        <img
+          class="boot-splash-icon"
+          src="/brand/kohaku_icon_192.png"
+          alt=""
+          width="64"
+          height="64"
+          draggable="false"
+        />
+        <p class="boot-splash-row">
+          <span class="boot-spinner" aria-hidden="true"></span>
           <span data-boot-copy>Loading Kohaku…</span>
-        </div>
-        <p class="boot-splash-status" hidden></p>
+        </p>
       </div>
     </div>
     <script>

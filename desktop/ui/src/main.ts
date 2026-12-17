@@ -80,7 +80,7 @@ const copy: Record<string, string> = {
   gateway_starting: "Starting Kohaku…",
   gateway_stopping: "Stopping Kohaku…",
   gateway_stopped: "The local server has stopped.",
-  gateway_ready: "Opening chat…",
+  gateway_ready: "Loading Kohaku…",
   gateway_identity_mismatch: "The responding server did not match this Kohaku instance.",
   webui_auth_failed: "The local server rejected desktop authentication.",
   adapter_unavailable: "The backend process stopped responding. Retry to reconnect.",
@@ -109,7 +109,8 @@ function draw(state: DesktopState, syncSelection = false): void {
       state.state === "stopping"
         ? "Stopping Kohaku…"
         : state.state === "running"
-          ? "Opening chat…"
+          // The chat page's loading screen says the same, so the hand-over is not visible.
+          ? "Loading Kohaku…"
           : message(state.code === "gateway_external_connecting" ? state.code : "gateway_starting");
     return;
   }
