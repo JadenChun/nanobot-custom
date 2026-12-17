@@ -535,3 +535,47 @@ def test_managed_prompt_tolerates_missing_memory_file_and_rejects_existing_escap
                 builder.build_system_prompt(workspace=project)
     finally:
         reset_workspace_scope(token)
+
+
+def test_exec_allows_generated_media_read_but_blocks_attachments_and_writes(tmp_path):
+    instance = tmp_path / "instance"
+    home = instance / "workspace"
+    media = instance / "media"
+    generated_vid = media / "generated" / "videos" / "2026-12-16" / "vid_123.mp4"
+    attachment = media / "attachments" / "secret.png"
+    config = instance / "config.json"
+    for p in (generated_vid, attachment, config):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"fixture")
+    home.mkdir(parents=True, exist_ok=True)
+
+    store = FolderGrantStore(agent_home=home, instance_root=instance)
+    policy = ResourceAccessPolicy(
+        workspace=home,
+        context_manager=ContextRepoManager(),
+        restrict_to_workspace=True,
+        folder_grants=store.view,
+    )
+    request = RequestContext(
+        channel="websocket",
+        chat_id="media-exec-test",
+        session_key="websocket:media-exec-test",
+        workspace=home,
+        media_root=media,
+    )
+    with request_context(request):
+        # Shell read/copy of generated media is permitted
+        policy.validate_path(generated_vid, "exec")
+        assert policy.validate_exec(
+            f"cp {generated_vid} {home / 'out.mp4'}",
+            home,
+            extra_private_path_checks=[str(generated_vid)],
+        ) is None
+
+        # Writes to generated media and exec on attachments/config stay blocked
+        for action in ("write", "edit"):
+            with pytest.raises(PermissionError, match="private Kohaku runtime storage"):
+                policy.validate_path(generated_vid, action)
+        for denied_path in (attachment, config):
+            with pytest.raises(PermissionError, match="private Kohaku runtime storage"):
+                policy.validate_path(denied_path, "exec")

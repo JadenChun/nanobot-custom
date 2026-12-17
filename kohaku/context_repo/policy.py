@@ -54,12 +54,14 @@ def _request_media_root() -> Path | None:
 
 
 def _media_read_allowed(path: Path, action: str, media_root: Path | None) -> bool:
-    """Allow read/list only, and only beneath the bound media root."""
-    return (
-        action in {"read", "list"}
-        and media_root is not None
-        and _is_under(path, media_root)
-    )
+    """Allow read/list beneath the bound media root, and exec reads beneath media/generated."""
+    if media_root is None:
+        return False
+    if action in {"read", "list"} and _is_under(path, media_root):
+        return True
+    if action == "exec" and _is_under(path, media_root / "generated"):
+        return True
+    return False
 
 
 class FolderAccessNeededError(PermissionError):
@@ -703,7 +705,11 @@ class ResourceAccessPolicy:
                     )
                 except PermissionError as exc:
                     return f"Error: Command blocked by resource policy ({exc})"
-            elif self.restrict_to_workspace and not _is_under(candidate, self.workspace):
+            elif (
+                self.restrict_to_workspace
+                and not _is_under(candidate, self.workspace)
+                and not _media_read_allowed(candidate, "exec", _request_media_root())
+            ):
                 if self._current_full_reference() is None:
                     return FolderAccessNeededError(
                         reason="folder_not_granted",
