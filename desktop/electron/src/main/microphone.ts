@@ -1,20 +1,9 @@
 // The microphone permission. macOS asks the system. Linux has its own prompt and remembers the
 // answer in a private file, which the earlier Rust shell also wrote.
 
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  fsyncSync,
-  openSync,
-  readSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
 import type { MessageBoxOptions, SystemPreferences } from "electron";
-import { preferencePath, type Roots } from "./preferences";
+import { readChoiceFile, writeChoiceFile } from "./choice-file";
+import type { Roots } from "./preferences";
 
 export type MicrophoneDeps = {
   /** Locates the choice file. Its platform selects the behavior. */
@@ -36,72 +25,16 @@ export type MediaQuery = {
 /** "ask": not allowed yet, but a permission request may put the question to the user. */
 export type MediaDecision = "grant" | "ask" | "deny";
 
-const NOFOLLOW_NONBLOCK = constants.O_NOFOLLOW | constants.O_NONBLOCK;
-
-function choicePath(roots: Roots): string | null {
-  try {
-    return `${dirname(preferencePath(roots))}/microphone`;
-  } catch {
-    return null;
-  }
-}
+const MICROPHONE_FILE = "microphone";
 
 function readChoice(roots: Roots): boolean | null {
-  const path = choicePath(roots);
-  if (path === null) return null;
-  try {
-    const fd = openSync(path, constants.O_RDONLY | NOFOLLOW_NONBLOCK);
-    try {
-      if (!fstatSync(fd).isFile()) return null;
-      // Two bytes are enough to reject anything longer than one.
-      const buffer = Buffer.alloc(2);
-      let length = 0;
-      let count = -1;
-      while (length < buffer.length && count !== 0) {
-        count = readSync(fd, buffer, length, buffer.length - length, null);
-        length += count;
-      }
-      const choice = buffer.toString("latin1", 0, length);
-      return choice === "1" ? true : choice === "0" ? false : null;
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
-}
-
-function syncAndClose(fd: number, write?: string): void {
-  try {
-    if (write !== undefined) writeFileSync(fd, write);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
+  const choice = readChoiceFile(roots, MICROPHONE_FILE, 1);
+  return choice === "1" ? true : choice === "0" ? false : null;
 }
 
 /** A choice that cannot be saved is asked for again next time. */
 function writeChoice(roots: Roots, allowed: boolean): void {
-  const path = choicePath(roots);
-  if (path === null) return;
-  const temporary = `${path}.tmp`;
-  try {
-    const fd = openSync(
-      temporary,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | NOFOLLOW_NONBLOCK,
-      0o600,
-    );
-    try {
-      syncAndClose(fd, allowed ? "1" : "0");
-      renameSync(temporary, path);
-    } catch (error) {
-      unlinkSync(temporary);
-      throw error;
-    }
-    syncAndClose(openSync(dirname(path), constants.O_RDONLY));
-  } catch {
-    // Not saved.
-  }
+  writeChoiceFile(roots, MICROPHONE_FILE, allowed ? "1" : "0");
 }
 
 /** What may happen for this query, without prompting. */

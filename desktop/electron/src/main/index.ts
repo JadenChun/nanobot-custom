@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   protocol,
   screen,
   session,
@@ -44,6 +45,14 @@ import {
 } from "./setup-scheme";
 import { acquire, createPendingFocus, type InstanceResult } from "./single-instance";
 import { testOverrides } from "./test-overrides";
+import {
+  installThemeBridge,
+  readThemeChoice,
+  readWindowBackgrounds,
+  windowBackground,
+  writeThemeChoice,
+  type WindowBackgrounds,
+} from "./theme";
 import { startAppTray, trayFactory, type AppTray } from "./tray";
 import {
   MIN_SIZE,
@@ -85,7 +94,11 @@ const LEGACY_TITLE_BAR_CSS = `
   }
 `;
 
-function createWindow(windowSession: Session, statePath: string): BrowserWindow {
+function createWindow(
+  windowSession: Session,
+  statePath: string,
+  backgrounds: WindowBackgrounds | null,
+): BrowserWindow {
   const { maximized, ...bounds } = placeWindow(
     readWindowState(statePath),
     screen.getAllDisplays().map((display) => display.workArea),
@@ -95,6 +108,8 @@ function createWindow(windowSession: Session, statePath: string): BrowserWindow 
   const window = new BrowserWindow({
     title: "Kohaku",
     ...bounds,
+    // Painted before any page, so opening the window does not flash another colour.
+    backgroundColor: windowBackground(backgrounds, nativeTheme.shouldUseDarkColors),
     minWidth: MIN_SIZE.width,
     minHeight: MIN_SIZE.height,
     ...(useWindowControlsOverlay && {
@@ -179,8 +194,18 @@ async function start(): Promise<void> {
   const windowSession =
     partition === null ? session.defaultSession : session.fromPartition(partition);
   let window: BrowserWindow | null = null;
+  const roots = defaultRoots();
+  // Before the window: the saved theme decides `prefers-color-scheme` for its first page.
+  nativeTheme.themeSource = readThemeChoice(roots);
+  const backgrounds = readWindowBackgrounds(join(setupRoot, "theme.json"));
+  installThemeBridge({
+    ipcMain,
+    nativeTheme,
+    gateway,
+    save: (choice) => writeThemeChoice(roots, choice),
+  });
   const microphone = createMicrophone({
-    roots: defaultRoots(),
+    roots,
     systemPreferences,
     showMessageBox: (options) =>
       window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options),
@@ -195,7 +220,11 @@ async function start(): Promise<void> {
   });
 
   const statePath = join(app.getPath("userData"), "window-state.json");
-  window = createWindow(windowSession, statePath);
+  window = createWindow(windowSession, statePath, backgrounds);
+  nativeTheme.on("updated", () => {
+    const color = windowBackground(backgrounds, nativeTheme.shouldUseDarkColors);
+    if (window !== null && color !== undefined) window.setBackgroundColor(color);
+  });
   window.on("closed", () => {
     window = null;
   });

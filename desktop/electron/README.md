@@ -61,8 +61,8 @@ Renderer console messages are printed to stdout in unpackaged runs.
 | Executable, RPM, `/opt` directory, desktop file, icon, `StartupWMClass` | `kohaku-desktop` |
 | User data | `Kohaku` under the platform's application data directory |
 
-The preference file and the microphone choice are in `kohaku-desktop` under the configuration
-directory.
+The preference file, the microphone choice and the theme are in `kohaku-desktop` under the
+configuration directory.
 
 ```bash
 bun install          # in this directory
@@ -108,6 +108,14 @@ Transport Security allows only local networking (`build/after-pack.cjs`).
 - Window size and maximized state (and position on macOS) are saved to
   `window-state.json` in the user data directory.
 - Web storage is in memory on macOS and persistent on Linux.
+- The app owns the light/dark theme: the WebUI's toggle sends it (`light`, `dark` or `system`)
+  over the one message a gateway page may send, accepted only from the current gateway's top
+  frame. It is saved in `theme` and applied with `nativeTheme.themeSource`, so the startup
+  page, the chat page, the title bar and the window background follow it and keep it across
+  restarts. Without a saved choice the system appearance is used.
+- The startup page and the WebUI share colours (`webui/src/theme/tokens.css`) and the loading
+  screen (`boot-splash.css`), which `../ui/build.ts` copies in. The window background comes
+  from the same tokens (`theme.json`).
 - External links open in the system browser only within 5 s of a click or key press, and at
   most once a second. Subframe navigations are blocked. `window.open` does not say which
   frame called it, so nothing opens externally while the page has any subframe or no frame

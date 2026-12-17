@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { saveDesktopTheme } from "@/lib/desktop-host";
+
 type Theme = "light" | "dark";
 const STORAGE_KEY = "nanobot-webui.theme";
 const ThemeContext = createContext<Theme>("light");
@@ -59,10 +61,15 @@ export function useTheme(): {
     }
   }, [theme]);
 
-  const setTheme = useCallback((t: Theme) => setThemeState(t), []);
+  // A choice the user makes, never the initial system-derived theme, goes to the desktop app:
+  // its saved choice drives `prefers-color-scheme` at the next launch, which this hook reads.
+  const setTheme = useCallback((t: Theme) => {
+    setThemeState(t);
+    saveDesktopTheme(t);
+  }, []);
   const toggle = useCallback(
-    () => setThemeState((t) => (t === "dark" ? "light" : "dark")),
-    [],
+    () => setTheme(theme === "dark" ? "light" : "dark"),
+    [setTheme, theme],
   );
   return { theme, toggle, setTheme };
 }
