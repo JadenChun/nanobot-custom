@@ -288,7 +288,10 @@ export function useVoiceRecorder({
         };
         void transcribe()
           .then((text) => {
-            if (text !== null && isCurrentRecording()) onTranscript(text);
+            if (text === null || !isCurrentRecording()) return;
+            // The final text replaces the greyed live preview in the same render.
+            setLiveText("");
+            onTranscript(text);
           })
           .catch((error) => {
             if (isCurrentRecording()) onError(transcriptionErrorKey(error));

@@ -37,7 +37,12 @@ from kohaku.utils.media_decode import FileSizeExceeded, save_base64_data_url
 
 TranscriptionProviderName = str
 
-_DEFAULT_PROVIDER: TranscriptionProviderName = "groq"
+# The on-device engine needs no API key and is the only one with live text.
+_DEFAULT_PROVIDER: TranscriptionProviderName = "local"
+# ``channels.transcriptionProvider`` used to default to "groq", and saved
+# configs carry that value without the user ever choosing it. Only a legacy
+# value other than the old default counts as a real choice.
+_LEGACY_CHANNEL_DEFAULT: TranscriptionProviderName = "groq"
 _MAX_AUDIO_BYTES_FALLBACK = 25 * 1024 * 1024
 _AUDIO_MIME_ALLOWED: frozenset[str] = frozenset({
     "audio/aac",
@@ -64,7 +69,7 @@ class EffectiveTranscriptionConfig:
     max_duration_sec: int
     max_upload_mb: int
     local: LocalSTTOptions | None = None
-    correct_text: bool = False
+    correct_text: bool = True
 
     @property
     def is_local(self) -> bool:
@@ -89,6 +94,11 @@ class TranscriptionIngressError(Exception):
 def _as_provider(value: Any) -> TranscriptionProviderName | None:
     spec = resolve_transcription_provider(value)
     return spec.name if spec else None
+
+
+def _legacy_channel_provider(channels: Any) -> TranscriptionProviderName | None:
+    provider = _as_provider(getattr(channels, "transcription_provider", None))
+    return None if provider == _LEGACY_CHANNEL_DEFAULT else provider
 
 
 def _provider_config(config: Config, provider: str) -> ProviderConfig | None:
@@ -142,7 +152,7 @@ def resolve_transcription_config(config: Config) -> EffectiveTranscriptionConfig
     channels = getattr(config, "channels", None)
     provider = (
         _as_provider(getattr(top, "provider", None))
-        or _as_provider(getattr(channels, "transcription_provider", None))
+        or _legacy_channel_provider(channels)
         or _DEFAULT_PROVIDER
     )
     spec = get_transcription_provider(provider)
@@ -159,7 +169,7 @@ def resolve_transcription_config(config: Config) -> EffectiveTranscriptionConfig
         "language": language,
         "max_duration_sec": int(getattr(top, "max_duration_sec", 120)),
         "max_upload_mb": int(getattr(top, "max_upload_mb", 25)),
-        "correct_text": bool(getattr(top, "correct_text", False)),
+        "correct_text": bool(getattr(top, "correct_text", True)),
     }
     if spec is not None and spec.local:
         # A model saved for a cloud provider must not leak into the local engine.

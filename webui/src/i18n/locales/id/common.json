@@ -1480,6 +1480,7 @@
         "permission": "Izinkan mikrofon di bilah alamat, lalu coba lagi.",
         "nativePermission": "Izinkan Kohaku mengakses mikrofon, lalu coba lagi. Periksa pengaturan sistem jika akses diblokir.",
         "notConfigured": "Konfigurasikan penyedia transkripsi terlebih dahulu.",
+        "localNotInstalled": "Pasang dulu mesin suara di perangkat ini di Pengaturan → Suara.",
         "tooLong": "Rekaman terlalu panjang.",
         "tooShort": "Tahan sedikit lebih lama untuk merekam suara.",
         "noInput": "Tidak ada input mikrofon yang terdeteksi.",

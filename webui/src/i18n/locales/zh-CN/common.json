@@ -1473,6 +1473,7 @@
         "permission": "请在地址栏允许麦克风后重试。",
         "nativePermission": "请允许 Kohaku 访问麦克风，然后重试。如果访问受阻，请检查系统设置。",
         "notConfigured": "请先配置转写提供商。",
+        "localNotInstalled": "请先在“设置 → 语音”中安装本机语音引擎。",
         "tooLong": "录音时间太长。",
         "tooShort": "请稍微多录一会儿。",
         "noInput": "没有检测到麦克风输入。",

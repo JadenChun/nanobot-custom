@@ -1480,6 +1480,7 @@
         "permission": "請在網址列允許麥克風後重試。",
         "nativePermission": "請允許 Kohaku 存取麥克風，然後再試一次。如果存取遭封鎖，請檢查系統設定。",
         "notConfigured": "請先設定轉寫供應商。",
+        "localNotInstalled": "請先在「設定 → 語音」中安裝本機語音引擎。",
         "tooLong": "錄音時間太長。",
         "tooShort": "請延長錄音時間。",
         "noInput": "沒有偵測到麥克風輸入。",

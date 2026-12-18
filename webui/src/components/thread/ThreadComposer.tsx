@@ -2322,11 +2322,7 @@ export function ThreadComposer({
   const appendTranscription = useCallback((text: string) => {
     const transcript = text.trim();
     if (!transcript) return;
-    setValue((current) => {
-      if (!current.trim()) return transcript;
-      const separator = /[\s\n]$/.test(current) ? "" : " ";
-      return `${current}${separator}${transcript}`;
-    });
+    setValue((current) => `${transcriptPrefix(current)}${transcript}`);
     setSlashMenuDismissed(false);
     setCliAppMenuDismissed(false);
     setInlineError(null);
@@ -2346,7 +2342,11 @@ export function ThreadComposer({
     clearVoiceErrorTimers();
     setVoiceErrorFading(false);
     const isNative = mobileRuntimeActive || isDesktopShell();
-    const messageKey = key === "permission" && isNative ? "nativePermission" : key;
+    const messageKey = key === "permission" && isNative
+      ? "nativePermission"
+      : key === "notConfigured" && transcriptionProvider === "local"
+        ? "localNotInstalled"
+        : key;
     setInlineError(t(`thread.composer.voiceErrors.${messageKey}`));
     voiceErrorFadeTimerRef.current = setTimeout(() => {
       setVoiceErrorFading(true);
@@ -2356,7 +2356,7 @@ export function ThreadComposer({
         voiceErrorFadeTimerRef.current = null;
       }, VOICE_ERROR_FADE_MS);
     }, VOICE_ERROR_VISIBLE_MS);
-  }, [clearVoiceErrorTimers, mobileRuntimeActive, t]);
+  }, [clearVoiceErrorTimers, mobileRuntimeActive, t, transcriptionProvider]);
   const liveClient = useOptionalClient()?.client;
   const liveTranscriber = useMemo<LiveTranscriber | null>(() => {
     if (transcriptionProvider !== "local" || !liveClient) return null;
@@ -2375,6 +2375,26 @@ export function ThreadComposer({
   });
 
   useEffect(() => () => clearVoiceErrorTimers(), [clearVoiceErrorTimers, draftKey]);
+
+  // Live dictation is shown inside the input, greyed, after the typed draft.
+  // The draft itself is untouched until the final (corrected) text arrives;
+  // then it is appended as ordinary, editable text.
+  const liveVoiceText = voiceRecorder.liveText;
+  const liveVoicePrefix = liveVoiceText ? transcriptPrefix(value) : "";
+  const inputValue = liveVoiceText ? `${liveVoicePrefix}${liveVoiceText}` : value;
+  const inputOverlayRef = useRef<HTMLDivElement | null>(null);
+  const syncInputOverlayScroll = useCallback(() => {
+    const el = textareaRef.current;
+    const overlay = inputOverlayRef.current;
+    if (el && overlay) overlay.scrollTop = el.scrollTop;
+  }, []);
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    fitComposerInputHeight(el);
+    if (liveVoiceText) el.scrollTop = el.scrollHeight;
+    syncInputOverlayScroll();
+  }, [liveVoiceText, syncInputOverlayScroll]);
 
   useEffect(() => {
     if (!onTranscribeAudio) return;
@@ -2991,6 +3011,11 @@ export function ThreadComposer({
     // Do not treat an IME commit or a held Enter as an action, including
     // accepting palette entries.
     if (e.nativeEvent.isComposing || (e.key === "Enter" && e.repeat)) return;
+    // Nothing is sent while dictated text is still being recognised.
+    if (liveVoiceText && e.key === "Enter") {
+      e.preventDefault();
+      return;
+    }
     if (multilineEnter && e.key === "Enter" && !e.ctrlKey && !e.metaKey) return;
     if (showCliAppMenu) {
       if (e.key === "ArrowDown") {
@@ -3466,20 +3491,30 @@ export function ThreadComposer({
         ) : null}
         <GoalStateStrip goalState={goalState} />
         <div className="relative">
-          {hasMentionDecorations ? (
+          {hasMentionDecorations || liveVoiceText ? (
             <ComposerCliMentionOverlay
-              segments={displayMentionSegments}
+              overlayRef={inputOverlayRef}
+              segments={liveVoiceText && !liveVoicePrefix ? [] : displayMentionSegments}
               isHero={isHero}
               className={inputTextClasses}
               ghostRange={sessionDragInsertion
                 ? { start: sessionDragInsertion.tokenStart, end: sessionDragInsertion.tokenEnd }
                 : null}
+              liveTail={liveVoiceText
+                ? { gap: liveVoicePrefix.slice(value.length), text: liveVoiceText }
+                : null}
             />
+          ) : null}
+          {liveVoiceText ? (
+            <span className="sr-only" aria-live="polite">{liveVoiceText}</span>
           ) : null}
           <textarea
             ref={textareaRef}
             enterKeyHint={multilineEnter ? "enter" : undefined}
-            value={value}
+            value={inputValue}
+            readOnly={Boolean(liveVoiceText)}
+            aria-busy={liveVoiceText ? true : undefined}
+            onScroll={syncInputOverlayScroll}
             onChange={(e) => {
               setValue(e.target.value);
               setSlashMenuDismissed(false);
@@ -3529,19 +3564,11 @@ export function ThreadComposer({
               "relative z-10 overflow-x-hidden caret-foreground placeholder:text-muted-foreground/70",
               "focus:outline-none focus-visible:outline-none",
               "disabled:cursor-not-allowed",
-              hasMentionDecorations && "text-transparent selection:bg-primary/20",
+              (hasMentionDecorations || liveVoiceText) && "text-transparent selection:bg-primary/20",
+              liveVoiceText && "caret-transparent",
             )}
           />
         </div>
-        {voiceRecorder.liveText ? (
-          <p
-            aria-live="polite"
-            data-testid="composer-live-transcript"
-            className="mx-3 mb-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 px-2.5 py-1.5 text-[13px] leading-snug text-muted-foreground"
-          >
-            {voiceRecorder.liveText}
-          </p>
-        ) : null}
         {reattachNames.length > 0 ? (
           <div
             role="status"
@@ -4023,19 +4050,25 @@ function QueuedPromptRow({
 }
 
 function ComposerCliMentionOverlay({
+  overlayRef,
   segments,
   isHero,
   className,
   ghostRange,
+  liveTail,
 }: {
+  overlayRef?: Ref<HTMLDivElement>;
   segments: CapabilityMentionSegment[];
   isHero: boolean;
   className: string;
   ghostRange?: { start: number; end: number } | null;
+  /** Dictated text still being recognised, drawn greyed after the draft. */
+  liveTail?: { gap: string; text: string } | null;
 }) {
   let offset = 0;
   return (
     <div
+      ref={overlayRef}
       aria-hidden
       className={cn(
         className,
@@ -4063,8 +4096,22 @@ function ComposerCliMentionOverlay({
           </span>
         );
       })}
+      {liveTail ? (
+        <>
+          {liveTail.gap}
+          <span data-testid="composer-live-transcript" className="text-muted-foreground">
+            {liveTail.text}
+          </span>
+        </>
+      ) : null}
     </div>
   );
+}
+
+/** Text before dictated words: the draft plus a space, or nothing for a blank draft. */
+function transcriptPrefix(current: string): string {
+  if (!current.trim()) return "";
+  return /\s$/.test(current) ? current : `${current} `;
 }
 interface SlashCommandPaletteProps {
   commands: SlashPaletteCommand[];

@@ -22,12 +22,12 @@ import type { SettingsPayload, TranscriptionSettingsUpdate } from "@/lib/types";
 
 export const DEFAULT_TRANSCRIPTION_FORM: TranscriptionSettingsUpdate = {
   enabled: true,
-  provider: "groq",
+  provider: "local",
   model: "",
   language: "",
   maxDurationSec: 120,
   maxUploadMb: 25,
-  correctText: false,
+  correctText: true,
   localDevice: "cpu",
   localThreads: null,
   localIdleUnloadMinutes: 10,
@@ -35,12 +35,13 @@ export const DEFAULT_TRANSCRIPTION_FORM: TranscriptionSettingsUpdate = {
 
 export const DEFAULT_TRANSCRIPTION_SETTINGS: NonNullable<SettingsPayload["transcription"]> = {
   enabled: true,
-  provider: "groq",
+  provider: "local",
   provider_configured: false,
-  model: "whisper-large-v3",
+  model: DEFAULT_LOCAL_TRANSCRIPTION_MODEL,
   language: null,
   max_duration_sec: 120,
   max_upload_mb: 25,
+  correct_text: true,
   providers: [],
 };
 
@@ -53,7 +54,7 @@ export function transcriptionFormFromPayload(payload: SettingsPayload): Transcri
     language: transcription.language ?? "",
     maxDurationSec: transcription.max_duration_sec,
     maxUploadMb: transcription.max_upload_mb,
-    correctText: transcription.correct_text ?? false,
+    correctText: transcription.correct_text ?? true,
     localDevice: transcription.local?.device ?? "cpu",
     localThreads: transcription.local?.threads ?? null,
     localIdleUnloadMinutes: transcription.local?.idle_unload_minutes ?? 10,

@@ -292,7 +292,7 @@ export function useSettingsController({
       transcriptionForm.language !== (transcription.language ?? "") ||
       transcriptionForm.maxDurationSec !== transcription.max_duration_sec ||
       transcriptionForm.maxUploadMb !== transcription.max_upload_mb ||
-      transcriptionForm.correctText !== (transcription.correct_text ?? false) ||
+      transcriptionForm.correctText !== (transcription.correct_text ?? true) ||
       transcriptionForm.localDevice !== (transcription.local?.device ?? "cpu") ||
       transcriptionForm.localThreads !== (transcription.local?.threads ?? null) ||
       transcriptionForm.localIdleUnloadMinutes !== (transcription.local?.idle_unload_minutes ?? 10)

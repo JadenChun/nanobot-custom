@@ -200,7 +200,7 @@ class ChannelsConfig(Base):
     show_reasoning: bool = True  # surface model reasoning when channel implements it
     extract_document_text: bool = True  # Deprecated and ignored; documents are read on demand
     send_max_retries: int = Field(default=3, ge=0, le=10)  # Max delivery attempts (initial send included)
-    transcription_provider: str = "groq"  # Deprecated: use top-level transcription.provider
+    transcription_provider: str | None = None  # Deprecated: use top-level transcription.provider
     transcription_language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")  # Deprecated: use top-level transcription.language
 
 
@@ -226,7 +226,7 @@ class TranscriptionConfig(Base):
     local: LocalTranscriptionConfig = Field(default_factory=LocalTranscriptionConfig)
     # After voice input in the WebUI, let the default chat model fix obvious
     # misrecognitions and punctuation. Falls back to the raw text on failure.
-    correct_text: bool = False
+    correct_text: bool = True
 
 
 class DreamConfig(Base):

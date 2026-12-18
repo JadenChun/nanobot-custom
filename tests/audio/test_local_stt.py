@@ -187,8 +187,14 @@ def test_update_settings_accepts_local_fields_and_validates() -> None:
 
 def test_update_settings_toggles_ai_correction() -> None:
     config = Config()
+    assert config.transcription.correct_text is True
+    assert resolve_transcription_config(config).correct_text is True
+
+    assert update_transcription_settings(config, {"correctText": ["false"]}) is True
     assert config.transcription.correct_text is False
     assert resolve_transcription_config(config).correct_text is False
+    payload = capability_settings_payload(config, oauth_status=lambda _spec: {"configured": False})
+    assert payload["transcription"]["correct_text"] is False
 
     assert update_transcription_settings(config, {"correctText": ["true"]}) is True
     assert config.transcription.correct_text is True

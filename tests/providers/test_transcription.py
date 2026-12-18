@@ -79,6 +79,34 @@ def test_resolver_uses_legacy_channel_provider_when_top_level_is_unset() -> None
     assert resolved.configured is True
 
 
+def test_resolver_defaults_to_local_engine_with_correction() -> None:
+    resolved = resolve_transcription_config(Config())
+
+    assert resolved.provider == "local"
+    assert resolved.is_local is True
+    assert resolved.correct_text is True
+
+
+def test_resolver_ignores_legacy_groq_channel_default() -> None:
+    # Older configs saved the legacy field's old "groq" default without the
+    # user choosing it; it must not hide the local default.
+    config = Config()
+    config.channels.transcription_provider = "groq"
+    config.channels.transcription_language = "en"
+
+    resolved = resolve_transcription_config(config)
+
+    assert resolved.provider == "local"
+    assert resolved.language == "en"
+
+
+def test_resolver_honours_explicit_top_level_groq() -> None:
+    config = Config()
+    config.transcription.provider = "groq"
+
+    assert resolve_transcription_config(config).provider == "groq"
+
+
 def test_resolver_prefers_top_level_transcription_over_legacy_channels() -> None:
     config = Config()
     config.channels.transcription_provider = "openai"

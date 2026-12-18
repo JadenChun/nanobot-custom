@@ -1480,6 +1480,7 @@
         "permission": "Allow microphone access in the address bar, then retry.",
         "nativePermission": "Allow microphone access for Kohaku, then try again. Check system settings if access is blocked.",
         "notConfigured": "Configure a transcription provider first.",
+        "localNotInstalled": "Install the on-device speech engine in Settings → Voice first.",
         "tooLong": "Recording is too long.",
         "tooShort": "Hold a little longer to record voice.",
         "noInput": "No microphone input detected.",

@@ -1480,6 +1480,7 @@
         "permission": "Cho phép micrô trong thanh địa chỉ rồi thử lại.",
         "nativePermission": "Cho phép Kohaku truy cập micrô rồi thử lại. Nếu quyền truy cập bị chặn, hãy kiểm tra cài đặt hệ thống.",
         "notConfigured": "Hãy cấu hình nhà cung cấp chép lời trước.",
+        "localNotInstalled": "Hãy cài công cụ giọng nói trên máy trong Cài đặt → Giọng nói trước.",
         "tooLong": "Bản ghi âm quá dài.",
         "tooShort": "Giữ lâu hơn một chút để ghi âm giọng nói.",
         "noInput": "Không phát hiện đầu vào micrô.",

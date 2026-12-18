@@ -1480,6 +1480,7 @@
         "permission": "Autorisez le microphone dans la barre d'adresse, puis réessayez.",
         "nativePermission": "Autorisez Kohaku à accéder au microphone, puis réessayez. Si l’accès est bloqué, vérifiez les réglages système.",
         "notConfigured": "Configurez d'abord un fournisseur de transcription.",
+        "localNotInstalled": "Installez d’abord le moteur vocal local dans Réglages → Voix.",
         "tooLong": "L'enregistrement est trop long.",
         "tooShort": "Maintenez un peu plus longtemps pour enregistrer la voix.",
         "noInput": "Aucune entrée microphone détectée.",
