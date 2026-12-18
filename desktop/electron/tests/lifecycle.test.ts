@@ -16,7 +16,10 @@ import {
   type HideDisposition,
   installHideOnClose,
   installQuitShortcut,
+  installZoomShortcuts,
   type KeyInput,
+  MAX_ZOOM_LEVEL,
+  MIN_ZOOM_LEVEL,
   macosMenuTemplate,
   SHOW_SCRIPT,
   WindowLifecycle,
@@ -293,20 +296,79 @@ describe("close and quit", () => {
 
   it("has an application menu on macOS only", () => {
     const labels = applicationMenuTemplate("darwin", vi.fn())?.map((menu) => menu.label);
-    expect(labels).toEqual(["Kohaku", "Edit", "Window"]);
+    expect(labels).toEqual(["Kohaku", "Edit", "View", "Window"]);
     expect(applicationMenuTemplate("linux", vi.fn())).toBeNull();
   });
 
   it("builds a macOS menu whose only Quit goes through the controller", () => {
     const quit = vi.fn();
     const menus = macosMenuTemplate(quit);
-    expect(menus.map((menu) => menu.label)).toEqual(["Kohaku", "Edit", "Window"]);
+    expect(menus.map((menu) => menu.label)).toEqual(["Kohaku", "Edit", "View", "Window"]);
     const items = menus.flatMap((menu) => menu.submenu as Electron.MenuItemConstructorOptions[]);
     expect(items.map((item) => item.role)).not.toContain("quit");
     const managed = items.find((item) => item.id === "managed-quit")!;
     expect(managed).toMatchObject({ label: "Quit Kohaku", accelerator: "Command+Q" });
     (managed.click as () => void)();
     expect(quit).toHaveBeenCalledOnce();
+  });
+});
+
+describe("zoom", () => {
+  it("offers the standard zoom items in the macOS View menu", () => {
+    const view = macosMenuTemplate(vi.fn()).find((menu) => menu.label === "View")!;
+    const items = view.submenu as Electron.MenuItemConstructorOptions[];
+    expect(items.filter((item) => item.visible !== false).map((item) => item.role ?? item.type))
+      .toEqual(["resetZoom", "zoomIn", "zoomOut", "separator", "togglefullscreen"]);
+    expect(items.filter((item) => item.role === "zoomIn").map((item) => item.accelerator))
+      .toEqual(["Command+=", "Command+Plus"]);
+  });
+
+  function zoomable(platform: NodeJS.Platform, start = 0) {
+    type Listener = (event: { preventDefault: () => void }, input: KeyInput) => void;
+    const listeners: Listener[] = [];
+    let level = start;
+    installZoomShortcuts(
+      {
+        on: (_event, listener) => listeners.push(listener),
+        getZoomLevel: () => level,
+        setZoomLevel: (next) => {
+          level = next;
+        },
+      },
+      platform,
+    );
+    const press = (key: string, input: Partial<KeyInput> = {}) => {
+      const preventDefault = vi.fn();
+      for (const listener of listeners) {
+        listener({ preventDefault }, {
+          type: "keyDown", key, control: true, alt: false, meta: false, shift: false, ...input,
+        });
+      }
+      return preventDefault;
+    };
+    return { listeners, press, level: () => level };
+  }
+
+  it("zooms with Ctrl+=, Ctrl+- and Ctrl+0 on Linux, within bounds", () => {
+    const zoom = zoomable("linux");
+    expect(zoom.press("=")).toHaveBeenCalledOnce();
+    zoom.press("+", { shift: true });
+    expect(zoom.level()).toBe(1);
+    zoom.press("0");
+    expect(zoom.level()).toBe(0);
+    for (let i = 0; i < 20; i += 1) zoom.press("-");
+    expect(zoom.level()).toBe(MIN_ZOOM_LEVEL);
+    for (let i = 0; i < 40; i += 1) zoom.press("=");
+    expect(zoom.level()).toBe(MAX_ZOOM_LEVEL);
+  });
+
+  it("leaves other keys alone, and other platforms to the menu", () => {
+    const zoom = zoomable("linux");
+    expect(zoom.press("q")).not.toHaveBeenCalled();
+    expect(zoom.press("=", { control: false })).not.toHaveBeenCalled();
+    expect(zoom.press("=", { alt: true })).not.toHaveBeenCalled();
+    expect(zoom.level()).toBe(0);
+    expect(zoomable("darwin").listeners).toHaveLength(0);
   });
 });
 

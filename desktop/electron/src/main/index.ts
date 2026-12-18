@@ -33,6 +33,7 @@ import {
   createQuitFlow,
   installHideOnClose,
   installQuitShortcut,
+  installZoomShortcuts,
   WindowLifecycle,
 } from "./lifecycle";
 import { createMicrophone } from "./microphone";
@@ -281,6 +282,7 @@ async function start(): Promise<void> {
     controller.refreshTrayLabel();
   }
   installQuitShortcut(window.webContents, process.platform, () => controller.quit());
+  installZoomShortcuts(window.webContents, process.platform);
   installEditContextMenu(window.webContents, (template) => {
     if (window !== null) Menu.buildFromTemplate(template).popup({ window });
   });

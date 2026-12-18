@@ -244,6 +244,38 @@ export function installQuitShortcut(
   });
 }
 
+export type ZoomContents = {
+  getZoomLevel(): number;
+  setZoomLevel(level: number): void;
+};
+
+/** Chromium's zoom steps run from -8 to 9; these bounds keep the page usable. */
+export const MIN_ZOOM_LEVEL = -3;
+export const MAX_ZOOM_LEVEL = 5;
+const ZOOM_STEP = 0.5;
+
+/**
+ * Linux has no menu, so the View menu's zoom shortcuts are handled on the window: Ctrl+= or
+ * Ctrl++ zooms in, Ctrl+- zooms out and Ctrl+0 restores the actual size, as in other apps.
+ */
+export function installZoomShortcuts(
+  contents: KeyboardContents & ZoomContents,
+  platform: NodeJS.Platform,
+): void {
+  if (platform !== "linux") return;
+  contents.on("before-input-event", (event, { type, key, control, alt, meta }) => {
+    if (type !== "keyDown" || !control || alt || meta) return;
+    const level = contents.getZoomLevel();
+    let next: number;
+    if (key === "=" || key === "+") next = Math.min(MAX_ZOOM_LEVEL, level + ZOOM_STEP);
+    else if (key === "-" || key === "_") next = Math.max(MIN_ZOOM_LEVEL, level - ZOOM_STEP);
+    else if (key === "0") next = 0;
+    else return;
+    event.preventDefault();
+    contents.setZoomLevel(next);
+  });
+}
+
 /** The application menu, or null for none: there is one on macOS only. */
 export function applicationMenuTemplate(
   platform: NodeJS.Platform,
@@ -285,6 +317,19 @@ export function macosMenuTemplate(quit: () => unknown): MenuItemConstructorOptio
         { role: "copy" },
         { role: "paste" },
         { role: "selectAll" },
+      ],
+    },
+    {
+      // Text size is a WebUI setting; this zooms the whole window, as in other apps.
+      label: "View",
+      submenu: [
+        { role: "resetZoom" },
+        { role: "zoomIn", accelerator: "Command+=" },
+        // Shift+= and the keypad's plus.
+        { role: "zoomIn", accelerator: "Command+Plus", visible: false },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
       ],
     },
     { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
