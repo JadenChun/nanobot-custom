@@ -135,11 +135,28 @@ def _compute_config_fingerprint(
     return f"sha256:{digest}"
 
 
+def canonical_routing_preset_name(config: Config, preset_name: str) -> str:
+    """Map the routing ``default`` alias to the primary preset selected in Settings.
+
+    ``default`` in routing means "follow the primary model". The primary is
+    ``agents.defaults.model_preset``; the legacy ``agents.defaults.model`` fields
+    apply only when no named primary is set. Returning the concrete name keeps
+    launched sessions on the same model the choice was resolved and checked against.
+    """
+    cleaned = preset_name.strip()
+    if cleaned != "default":
+        return cleaned
+    primary = config.agents.defaults.model_preset
+    if primary and primary != "default" and primary in config.model_presets:
+        return primary
+    return cleaned
+
+
 def resolve_preset_spec(config: Config, preset_name: str) -> ResolvedPresetSpec:
     """Resolve ``preset_name`` against ``config`` without trusting display labels."""
     if not isinstance(cast(object, preset_name), str) or not preset_name.strip():
         raise ModelRoutingError("invalid_preset", "Model preset name must not be empty.")
-    cleaned = preset_name.strip()
+    cleaned = canonical_routing_preset_name(config, preset_name)
     if cleaned == "default":
         preset = config.resolve_default_preset()
     elif cleaned in config.model_presets:
@@ -247,8 +264,10 @@ def resolve_routing_choice(
 
     if mode == "steer_active":
         if explicit_preset is not None:
-            expected_active = active_session_preset or "default"
-            if explicit_preset != expected_active:
+            expected_active = canonical_routing_preset_name(
+                config, active_session_preset or "default"
+            )
+            if canonical_routing_preset_name(config, explicit_preset) != expected_active:
                 raise ModelRoutingError(
                     "steering_model_change_disallowed",
                     "Steering an active run cannot change the running model; "
@@ -471,7 +490,8 @@ def superagent_model_routing_payload(config: Config) -> dict[str, Any]:
         spec = resolve_preset_spec(config, preset_name)
         available_presets.append(
             {
-                "name": spec.name,
+                # Keep the ``default`` alias selectable; it shows the primary's model.
+                "name": preset_name,
                 "model": spec.model,
                 "provider": spec.provider,
                 "locality": spec.locality,
@@ -635,6 +655,7 @@ __all__ = [
     "ResolvedPresetSpec",
     "STANDARD_ROUTING_ROLES",
     "apply_session_default_preference",
+    "canonical_routing_preset_name",
     "format_locality_disclosure",
     "recheck_model_choice",
     "resolve_preset_spec",

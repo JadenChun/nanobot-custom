@@ -21,6 +21,7 @@ from kohaku.projects.model_routing import (
     recheck_model_choice,
     resolve_preset_spec,
     resolve_routing_choice,
+    superagent_model_routing_payload,
 )
 from kohaku.remote.edge import AccessIdentity
 from kohaku.remote.operations import load_registry, mobile_mutation_allowed
@@ -207,6 +208,39 @@ def test_routing_validation_and_steering_rejection(tmp_path: Path) -> None:
     )
     assert same_steer.preset == "strata"
     assert same_steer.locality == "local"
+
+
+def test_default_routing_follows_selected_primary_preset(tmp_path: Path) -> None:
+    cfg = _build_test_config(tmp_path)
+    # No named primary: ``default`` keeps using the legacy agents.defaults fields.
+    legacy = resolve_routing_choice(cfg)
+    assert (legacy.preset, legacy.model) == ("default", "openai/gpt-4o")
+
+    cfg.agents.defaults.model_preset = "deep"
+
+    # Main assistant and roles routed to ``default`` use the selected primary preset,
+    # by its concrete name, so launched sessions run the model that was checked.
+    main = resolve_routing_choice(cfg)
+    assert (main.preset, main.model) == ("deep", "anthropic/claude-opus-4-6")
+    role = resolve_routing_choice(cfg, role="coding")
+    assert (role.preset, role.model) == ("deep", "anthropic/claude-opus-4-6")
+    assert recheck_model_choice(cfg, main).ok is True
+
+    # Steering a primary-model session with the ``default`` alias is not a model change.
+    steer = resolve_routing_choice(
+        cfg,
+        preset_name="default",
+        mode="steer_active",
+        active_session_preset=None,
+        active_session_model="anthropic/claude-opus-4-6",
+    )
+    assert steer.preset == "deep"
+
+    payload = superagent_model_routing_payload(cfg)
+    default_entry = next(p for p in payload["available_presets"] if p["name"] == "default")
+    assert default_entry["model"] == "anthropic/claude-opus-4-6"
+    assert [p["name"] for p in payload["available_presets"]].count("deep") == 1
+    assert payload["role_defaults"]["coding"]["model"] == "anthropic/claude-opus-4-6"
 
 
 def test_recheck_model_choice_flags_drift_remapping_and_locality_mismatch(tmp_path: Path) -> None:
