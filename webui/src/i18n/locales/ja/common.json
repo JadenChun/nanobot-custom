@@ -1704,7 +1704,7 @@
       "scope": {
         "label": "変更を比較",
         "history": "履歴",
-        "uncommitted": "未コミット"
+        "uncommitted": "変更"
       },
       "refresh": "変更を更新",
       "workspace": {

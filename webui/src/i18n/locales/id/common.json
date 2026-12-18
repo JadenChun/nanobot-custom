@@ -1704,7 +1704,7 @@
       "scope": {
         "label": "Bandingkan perubahan",
         "history": "Riwayat",
-        "uncommitted": "Belum di-commit"
+        "uncommitted": "Perubahan"
       },
       "refresh": "Muat ulang perubahan",
       "workspace": {

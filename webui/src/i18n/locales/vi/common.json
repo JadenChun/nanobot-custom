@@ -1704,7 +1704,7 @@
       "scope": {
         "label": "So sánh thay đổi",
         "history": "Lịch sử",
-        "uncommitted": "Chưa commit"
+        "uncommitted": "Thay đổi"
       },
       "refresh": "Làm mới thay đổi",
       "workspace": {

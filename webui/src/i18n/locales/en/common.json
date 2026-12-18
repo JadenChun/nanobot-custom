@@ -1704,7 +1704,7 @@
       "scope": {
         "label": "Compare changes",
         "history": "History",
-        "uncommitted": "Uncommitted"
+        "uncommitted": "Changes"
       },
       "refresh": "Refresh changes",
       "workspace": {

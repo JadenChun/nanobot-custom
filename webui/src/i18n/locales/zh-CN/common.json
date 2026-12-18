@@ -1704,7 +1704,7 @@
       "scope": {
         "label": "比较更改",
         "history": "历史记录",
-        "uncommitted": "未提交"
+        "uncommitted": "更改"
       },
       "refresh": "刷新更改",
       "workspace": {

@@ -145,7 +145,7 @@ describe("workspace changes in the Changes tab", () => {
   it("defaults to uncommitted changes and offers history", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
     renderPanel();
-    const pending = await screen.findByRole("button", { name: "Uncommitted" });
+    const pending = await screen.findByRole("button", { name: "Changes" });
     expect(pending).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "History" })).toBeVisible();
     expect(screen.queryByText(/This chat|Branch vs base/)).toBeNull();
@@ -198,7 +198,7 @@ describe("workspace changes in the Changes tab", () => {
     expect(await screen.findByText("latest", { selector: "span" })).toBeVisible();
     fireEvent.change(screen.getByRole("combobox", { name: "History" }), { target: { value: "earlier" } });
     expect(await screen.findByText("earlier", { selector: "span" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Uncommitted" }));
+    fireEvent.click(screen.getByRole("button", { name: "Changes" }));
     expect(await screen.findByText("pending")).toBeVisible();
   });
 
