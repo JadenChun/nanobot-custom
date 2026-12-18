@@ -7,18 +7,23 @@ import {
   Square,
   Terminal,
 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { formatWorkDuration, useWorkingNow } from "@/components/thread/working-status";
 import { Button } from "@/components/ui/button";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
+import { useProcessOutput } from "@/hooks/useProcessOutput";
 import type { useSessionProcesses } from "@/hooks/useSessionProcesses";
+import { normalizeTerminalOutput, stripAnsi } from "@/lib/ansi";
 import type { SessionProcess } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const SUMMARY_ACTIVE_LIMIT = 3;
+/** Output read for a summary preview: enough for its last few lines, small enough to poll. */
+const PREVIEW_OUTPUT_CHARS = 2_000;
+const PREVIEW_LINES = 3;
 
 export type SessionProcessControls = Pick<
   ReturnType<typeof useSessionProcesses>,
@@ -414,6 +419,51 @@ export function SessionProcessList({
   );
 }
 
+/** The last non-blank lines of terminal output, as plain text. */
+export function processOutputPreview(raw: string, lines = PREVIEW_LINES): string[] {
+  if (!raw) return [];
+  return stripAnsi(normalizeTerminalOutput(raw))
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .slice(-lines);
+}
+
+/**
+ * The latest lines a running process printed, so the summary shows what it is doing without
+ * opening its terminal. It polls only while the row is on screen and the process runs.
+ */
+function ProcessOutputPreview({
+  process,
+  readOutput,
+}: {
+  process: SessionProcess;
+  readOutput: SessionProcessControls["readOutput"];
+}) {
+  const { output } = useProcessOutput({
+    processId: process.process_id,
+    state: process.state,
+    readOutput,
+    active: process.state === "running",
+    maxChars: PREVIEW_OUTPUT_CHARS,
+  });
+  const raw = output?.output ?? "";
+  const lines = useMemo(() => processOutputPreview(raw), [raw]);
+  if (!lines.length) return null;
+  return (
+    // A glance only: the row's button opens the full, readable output.
+    <div
+      aria-hidden
+      data-testid="session-process-preview"
+      className="ms-5 mt-1 overflow-hidden rounded-md bg-muted/55 px-2 py-1 font-mono text-[10.5px] leading-[1.45] text-muted-foreground dark:bg-white/[0.04]"
+    >
+      {lines.map((line, index) => (
+        <div key={`${index}:${line}`} className="truncate" dir="auto">{line}</div>
+      ))}
+    </div>
+  );
+}
+
 function CompactProcessRow({
   process,
   controls,
@@ -453,6 +503,7 @@ function CompactProcessRow({
           </>
         ) : null}
       </div>
+      {running ? <ProcessOutputPreview process={process} readOutput={controls.readOutput} /> : null}
     </>
   );
 

@@ -380,6 +380,33 @@ describe("workspace row in the session summary", () => {
     expect(screen.queryByTestId("session-summary-empty")).toBeNull();
   });
 
+  it("groups the repository and this chat's edited files in one Changes section", async () => {
+    answerWith({ uncommitted: list([file("a.txt")]) });
+    const onRevealFileChange = vi.fn();
+    const { onOpenActivity } = renderSections({
+      onRevealFileChange,
+      fileChanges: {
+        files: [{
+          key: "src/app.ts", path: "src/app.ts", previewPath: "src/app.ts",
+          added: 4, deleted: 2, edits: [], removed: false, binary: false,
+        }],
+        added: 4,
+        deleted: 2,
+      },
+    });
+    const section = await screen.findByTestId("session-summary-changes");
+    const repo = await within(section).findByTestId("session-summary-workspace");
+    const files = within(section).getByRole("button", { name: "Files changed (1)" });
+    expect(screen.getAllByTestId("session-summary-changes")).toHaveLength(1);
+    // The repository leads, then the chat's files, with the file rows inside the same section.
+    expect(repo.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(within(within(section).getByTestId("session-summary-files")).getByRole("button"));
+    expect(onRevealFileChange).toHaveBeenCalledWith("src/app.ts");
+    fireEvent.click(files);
+    expect(onOpenActivity).toHaveBeenCalledWith("changes");
+    expect(readChangesScopePreference().scope).toBe("session");
+  });
+
   it("calls a repository without changes clean", async () => {
     answerWith({ uncommitted: list([]) });
     renderSections();
