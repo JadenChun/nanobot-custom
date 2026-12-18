@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,7 @@ from kohaku.session.manager import SessionManager, SessionWriteConflict
 from kohaku.session.next_turn_preferences import read_preferences, update_preferences
 from kohaku.session.runtime_authority import DurableSessionAuthority
 from kohaku.session.turn_writer import SourceTurnWriter
+from kohaku.webui import settings_api
 from kohaku.webui.gateway_services import build_gateway_services
 
 
@@ -88,6 +90,34 @@ def _build_test_config(tmp_path: Path) -> Config:
                 },
             }
         },
+    )
+
+
+@pytest.mark.parametrize("action", ["read", "provider_update", "model_update", "model_toggle"])
+def test_full_settings_responses_include_model_routing(tmp_path: Path, action: str) -> None:
+    config_path = tmp_path / "config.json"
+    save_config(_build_test_config(tmp_path), config_path)
+
+    if action == "provider_update":
+        payload = settings_api.update_provider_settings(
+            {"provider": ["openai"], "apiKey": ["updated-test-key"]},
+            config_path=config_path,
+        )
+    elif action == "model_update":
+        payload = settings_api.update_model_configuration(
+            {"name": ["deep"], "reasoningEffort": ["medium"]},
+            config_path=config_path,
+        )
+    elif action == "model_toggle":
+        payload = settings_api.toggle_provider_model(
+            {"provider": ["openai"], "model": ["gpt-4o-mini"], "enabled": ["true"]},
+            config_path=config_path,
+        )
+    else:
+        payload = settings_api.settings_payload(config_path=config_path)
+
+    assert payload["superagent_model_routing"] == superagent_model_routing_payload(
+        load_config(config_path)
     )
 
 
@@ -377,6 +407,17 @@ async def test_settings_http_ws_and_mobile_model_routing_updates(tmp_path: Path)
         assert routing["role_defaults"]["writing"]["locality"] == "local"
         assert any(p["name"] == "strata" and p["locality"] == "local" for p in routing["available_presets"])
 
+        compressed_resp = await services.http.dispatch(
+            None,
+            _HttpRequest(
+                path="/api/settings",
+                headers=Headers([*headers.raw_items(), ("Accept-Encoding", "gzip")]),
+            ),
+        )
+        assert compressed_resp is not None and compressed_resp.status_code == 200
+        assert compressed_resp.headers["Content-Encoding"] == "gzip"
+        assert json.loads(gzip.decompress(compressed_resp.body))["superagent_model_routing"] == routing
+
         # Reject GET on mutation endpoint
         bad_get = await services.http.dispatch(
             None,
@@ -470,6 +511,16 @@ async def test_settings_http_ws_and_mobile_model_routing_updates(tmp_path: Path)
         )
         assert ws_resp.status_code == 200
         assert json.loads(ws_resp.body)["main_assistant"] == "default"
+
+        provider_resp = await services.http.dispatch_webui_mutation(
+            ws_conn,
+            "settings.provider.update",
+            {"provider": "openai", "apiKey": "updated-test-key"},
+        )
+        assert provider_resp.status_code == 200
+        assert json.loads(provider_resp.body)["superagent_model_routing"] == (
+            superagent_model_routing_payload(load_config(config_path))
+        )
 
         # Mobile contract + owner mutation envelope check
         registry = load_registry()

@@ -16,6 +16,7 @@ import httpx
 from kohaku import __version__
 from kohaku.config.loader import get_config_path, load_config, save_config
 from kohaku.config.schema import Config
+from kohaku.projects.model_routing import superagent_model_routing_payload
 from kohaku.providers.model_catalog import ProviderModelCatalogPayload
 from kohaku.providers.oauth_credentials import CredentialOwner
 from kohaku.webui import settings_capabilities as capabilities
@@ -197,6 +198,7 @@ def settings_payload(
             config_path=_settings_config_path(config_path),
             version=__version__,
         ),
+        "superagent_model_routing": superagent_model_routing_payload(config),
         "requires_restart": requires_restart,
     }
     return decorate_settings_payload(

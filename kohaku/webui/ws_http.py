@@ -1422,7 +1422,10 @@ class GatewayHTTPHandler:
         response = await self.settings_routes.dispatch(connection, request, got)
         if response is not None:
             if got == "/api/settings" and response.status_code == 200:
-                return await self._inject_superagent_model_routing(request, response)
+                return _http_json_response(
+                    json.loads(response.body),
+                    accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
+                )
             return response
 
         # Recovery routes
@@ -4141,25 +4144,6 @@ class GatewayHTTPHandler:
                 session_key=sess_key if isinstance(sess_key, str) else None,
             )
         return 200, result
-
-    async def _inject_superagent_model_routing(
-        self,
-        request: WsRequest,
-        response: Response,
-    ) -> Response:
-        try:
-            decoded: Any = json.loads(response.body) if response.body else {}
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return response
-        if not isinstance(decoded, dict):
-            return response
-        payload = dict(cast(dict[str, Any], decoded))
-        cfg = await asyncio.to_thread(self.settings.config.load)
-        payload["superagent_model_routing"] = superagent_model_routing_payload(cfg)
-        return _http_json_response(
-            payload,
-            accept_encoding=_combined_list_header(request.headers, "Accept-Encoding"),
-        )
 
     @staticmethod
     def _parse_json_mutation_body(
