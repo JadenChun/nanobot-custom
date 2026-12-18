@@ -1,5 +1,5 @@
 import { ChevronsDownUp, ChevronsUpDown, ListTree, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { splitFilePath } from "@/components/FileReferenceChip";
@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 
 /** Above this many files every card starts collapsed so a large session opens quickly. */
 export const AUTO_COLLAPSE_FILE_COUNT = 30;
+const SPLIT_WIDTH = 600;
 const HIGHLIGHT_MS = 1600;
 
 export interface ChangesReveal {
@@ -124,6 +125,26 @@ export function SessionChangesPanel({
     () => new Map((gitData?.files ?? []).map((file) => [file.path, file.status] as const)),
     [gitData],
   );
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      if (panel.clientWidth) setWide(panel.clientWidth >= SPLIT_WIDTH);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+  const split = wide && isGit;
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const selectedCommitRow = useRef<HTMLButtonElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedCommitRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [split, selected?.sha]);
   const [filter, setFilter] = useState("");
   const [indexOpen, setIndexOpen] = useState(false);
   // null follows the file count; the toolbar buttons set an explicit choice.
@@ -134,7 +155,7 @@ export function SessionChangesPanel({
   const highlightTimer = useRef<number | null>(null);
   const handledReveal = useRef(-1);
 
-  const startExpanded = defaultExpanded ?? files.length <= AUTO_COLLAPSE_FILE_COUNT;
+  const startExpanded = split || (defaultExpanded ?? files.length <= AUTO_COLLAPSE_FILE_COUNT);
   const isExpanded = (key: string) => overrides.get(key) ?? startExpanded;
 
   const query = filter.trim().toLowerCase();
@@ -143,11 +164,18 @@ export function SessionChangesPanel({
     [files, query],
   );
 
+  const currentFile = visibleFiles.find((file) => file.key === selectedPath) ?? visibleFiles[0];
+  const displayedFiles = split && currentFile ? [currentFile] : visibleFiles;
+  useEffect(() => {
+    if (split) selectedRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [split, currentFile?.key]);
+
   useEffect(() => () => {
     if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
   }, []);
 
   const focusCard = useCallback((key: string) => {
+    setSelectedPath(key);
     setFilter("");
     setOverrides((current) => new Map(current).set(key, true));
     setHighlightKey(key);
@@ -172,6 +200,14 @@ export function SessionChangesPanel({
     focusCard(revealKey);
   }, [focusCard, reveal, revealKey, revealTargetExists]);
 
+  const chooseCommit = (sha: string | null) => {
+    setSelectedCommit(sha);
+    setSelectedPath(null);
+    setFilter("");
+    setOverrides(new Map());
+    setDefaultExpanded(null);
+  };
+
   const setAll = (expanded: boolean) => {
     setDefaultExpanded(expanded);
     setOverrides(new Map());
@@ -188,8 +224,15 @@ export function SessionChangesPanel({
   };
 
   return (
-    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col" data-testid="session-changes-panel">
-      <div className="shrink-0 space-y-2 border-b border-border/60 px-3 py-2">
+    <div
+      ref={panelRef}
+      className={cn("flex min-h-0 w-full min-w-0 flex-1", !split && "flex-col")}
+      data-testid="session-changes-panel"
+    >
+      <div className={cn(
+        "shrink-0 space-y-2 border-border/60 px-3 py-2",
+        split ? "flex w-[clamp(218px,32%,320px)] flex-col overflow-y-auto border-e bg-muted/15 [&>*]:shrink-0" : "border-b",
+      )}>
         {isGit ? (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <div
@@ -210,10 +253,7 @@ export function SessionChangesPanel({
                   onClick={() => {
                     if (option === workspaceScope) return;
                     setWorkspaceScope(option);
-                    setSelectedCommit(null);
-                    setFilter("");
-                    setOverrides(new Map());
-                    setDefaultExpanded(null);
+                    chooseCommit(null);
                   }}
                 >
                   {t("thread.changes.scope." + option)}
@@ -225,18 +265,37 @@ export function SessionChangesPanel({
             </span>
           </div>
         ) : null}
-        {history && selected && commits ? (
+        {split && selected && commits ? (
+          <ul
+            aria-label={t("thread.changes.scope.history")}
+            className="scrollbar-thin max-h-[min(28vh,15rem)] space-y-0.5 overflow-y-auto border-y border-border/60 py-1"
+          >
+            {commits.map((commit) => (
+              <li key={commit.sha}>
+                <button
+                  type="button"
+                  aria-pressed={commit.sha === selected.sha}
+                  title={commit.subject}
+                  ref={commit.sha === selected.sha ? selectedCommitRow : undefined}
+                  onClick={() => chooseCommit(commit.sha)}
+                  className="block w-full rounded-md px-2 py-1.5 text-start text-xs hover:bg-muted aria-pressed:bg-accent"
+                >
+                  <span className="line-clamp-2 break-words font-medium">{commit.subject || commit.sha.slice(0, 7)}</span>
+                  <span className="mt-1 block truncate text-[11px] text-muted-foreground">
+                    {commit.sha.slice(0, 7)} · {commit.author} · {new Date(commit.date).toLocaleDateString()}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : selected && commits ? (
           <div className="min-w-0 space-y-1">
             <select
               aria-label={t("thread.changes.scope.history")}
               className="h-9 w-full min-w-0 truncate rounded-md border border-border/60 bg-background px-2 text-xs"
               title={selected.subject}
               value={selected.sha}
-              onChange={(event) => {
-                setSelectedCommit(event.target.value);
-                setFilter("");
-                setOverrides(new Map());
-              }}
+              onChange={(event) => chooseCommit(event.target.value)}
             >
               {commits.map((commit) => (
                 <option key={commit.sha} value={commit.sha}>
@@ -275,31 +334,35 @@ export function SessionChangesPanel({
                 <RefreshCw className={cn("size-4", workspace.loading && "animate-spin")} aria-hidden />
               </Button>
             ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className={cn("size-7 text-muted-foreground", indexOpen && "bg-accent text-foreground")}
-              aria-label={t("thread.changes.fileIndex")}
-              title={t("thread.changes.fileIndex")}
-              aria-pressed={indexOpen}
-              onClick={() => setIndexOpen((open) => !open)}
-            >
-              <ListTree className="size-4" aria-hidden />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground"
-              aria-label={allExpanded ? t("thread.changes.collapseAll") : t("thread.changes.expandAll")}
-              title={allExpanded ? t("thread.changes.collapseAll") : t("thread.changes.expandAll")}
-              onClick={() => setAll(!allExpanded)}
-            >
-              {allExpanded
-                ? <ChevronsDownUp className="size-4" aria-hidden />
-                : <ChevronsUpDown className="size-4" aria-hidden />}
-            </Button>
+            {!split ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className={cn("size-7 text-muted-foreground", indexOpen && "bg-accent text-foreground")}
+                  aria-label={t("thread.changes.fileIndex")}
+                  title={t("thread.changes.fileIndex")}
+                  aria-pressed={indexOpen}
+                  onClick={() => setIndexOpen((open) => !open)}
+                >
+                  <ListTree className="size-4" aria-hidden />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 text-muted-foreground"
+                  aria-label={allExpanded ? t("thread.changes.collapseAll") : t("thread.changes.expandAll")}
+                  title={allExpanded ? t("thread.changes.collapseAll") : t("thread.changes.expandAll")}
+                  onClick={() => setAll(!allExpanded)}
+                >
+                  {allExpanded
+                    ? <ChevronsDownUp className="size-4" aria-hidden />
+                    : <ChevronsUpDown className="size-4" aria-hidden />}
+                </Button>
+              </>
+            ) : null}
           </span>
         </div>
         <Input
@@ -310,25 +373,40 @@ export function SessionChangesPanel({
           aria-label={t("thread.changes.filterLabel")}
           className="h-8 text-xs"
         />
-        {indexOpen ? (
+        {split || indexOpen ? (
           <ul
             aria-label={t("thread.changes.fileIndex")}
             data-testid="change-file-index"
-            className="scrollbar-thin max-h-40 divide-y divide-border/40 overflow-auto rounded-md border border-border/50"
+            className={cn(
+              "scrollbar-thin overflow-auto",
+              split ? "min-h-24 flex-1 space-y-0.5" : "max-h-40 divide-y divide-border/40 rounded-md border border-border/50",
+            )}
           >
             {visibleFiles.map((file) => {
               const { directory, name } = splitFilePath(file.path);
+              const active = split && file.key === currentFile?.key;
               return (
                 <li key={file.key}>
                   <button
                     type="button"
-                    className="flex w-full min-w-0 items-center gap-2 px-2 py-1 text-left text-xs hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
-                    onClick={() => focusCard(file.key)}
+                    ref={active ? selectedRow : undefined}
+                    title={file.path}
+                    aria-pressed={split ? active : undefined}
+                    className={cn(
+                      "flex w-full min-w-0 items-center gap-2 px-2 text-start text-xs hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
+                      split ? "min-h-9 rounded-md py-1.5" : "py-1",
+                      active && "bg-accent text-accent-foreground hover:bg-accent",
+                    )}
+                    onClick={() => {
+                      if (!split) return focusCard(file.key);
+                      setSelectedPath(file.key);
+                      setOverrides((current) => new Map(current).set(file.key, true));
+                    }}
                   >
                     <span className="min-w-0 flex-1 truncate">
-                      <span className={cn("font-medium", file.removed && "line-through opacity-70")}>{name}</span>
+                      <span className={cn("font-medium", split && "block truncate", file.removed && "line-through opacity-70")}>{name}</span>
                       {directory ? (
-                        <span className="ms-1.5 text-[11px] text-muted-foreground/65">{directory.replace(/\/$/, "")}</span>
+                        <span className={cn("text-[11px] text-muted-foreground", split ? "block truncate" : "ms-1.5")}>{directory.replace(/\/$/, "")}</span>
                       ) : null}
                     </span>
                     {file.binary || file.removed ? null : (
@@ -342,7 +420,8 @@ export function SessionChangesPanel({
         ) : null}
       </div>
       <div
-        className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 space-y-2 overflow-auto overscroll-contain px-3 py-3"
+        key={split ? currentFile?.key : undefined}
+        className="scrollbar-thin scrollbar-track-transparent min-h-0 min-w-0 flex-1 space-y-2 overflow-auto overscroll-contain px-3 py-3"
         data-testid="session-changes-scroll"
       >
         {showWorkspace && !gitData ? (
@@ -369,7 +448,7 @@ export function SessionChangesPanel({
         ) : visibleFiles.length === 0 ? (
           <p className="text-xs text-muted-foreground">{t("thread.changes.noMatches", { query: filter.trim() })}</p>
         ) : (
-          visibleFiles.map((file) => (
+          displayedFiles.map((file) => (
             <ChangeFileCard
               key={file.key}
               file={file}

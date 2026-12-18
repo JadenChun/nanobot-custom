@@ -142,6 +142,46 @@ describe("workspace changes in the Changes tab", () => {
     expect(api.fetchWorkspaceChanges).not.toHaveBeenCalled();
   });
 
+  it("shows one selected Git diff at 600px and stacks the diffs below that width", async () => {
+    let resize = () => {};
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    const commits = ["latest", "earlier"].map((sha) => ({
+      sha, subject: sha, author: "Example", date: "2026-01-01T00:00:00Z",
+    }));
+    api.fetchWorkspaceChanges.mockImplementation(async (_token, _key, { scope, base }) => {
+      const files = base === "earlier" ? [file("c.txt")] : [file("a.txt"), file("b.txt")];
+      return scope === "history" ? list(files, { scope, commits, base_ref: base ?? "latest" }) : list(files);
+    });
+    renderPanel();
+    const panel = screen.getByTestId("session-changes-panel");
+    const size = (width: number) => {
+      Object.defineProperty(panel, "clientWidth", { configurable: true, value: width });
+      act(() => resize());
+    };
+    const cards = () => screen.getAllByTestId("change-file-card").map((card) => card.getAttribute("aria-label"));
+    size(600);
+    const index = await screen.findByTestId("change-file-index");
+    expect(cards()).toEqual(["a.txt"]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "b.txt" } });
+    expect(within(index).queryByText("a.txt")).toBeNull();
+    fireEvent.click(within(index).getByText("b.txt"));
+    expect(cards()).toEqual(["b.txt"]);
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    fireEvent.click(await screen.findByText("b.txt"));
+    expect(cards()).toEqual(["b.txt"]);
+    fireEvent.click(screen.getByText("earlier"));
+    await screen.findByRole("region", { name: "c.txt" });
+    expect(cards()).toEqual(["c.txt"]);
+    fireEvent.click(screen.getByRole("button", { name: "Changes" }));
+    size(599);
+    await screen.findByRole("region", { name: "a.txt" });
+    expect(cards()).toEqual(["a.txt", "b.txt"]);
+  });
+
   it("defaults to uncommitted changes and offers history", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
     renderPanel();
@@ -193,13 +233,13 @@ describe("workspace changes in the Changes tab", () => {
       ...diffFor(path), diff: { ...DIFF, text: DIFF.text.replace("new line", base ?? "pending") },
     }));
     renderPanel();
-    expect(await screen.findByText("pending")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("pending")).toBeVisible());
     fireEvent.click(screen.getByRole("button", { name: "History" }));
-    expect(await screen.findByText("latest", { selector: "span" })).toBeVisible();
+    await waitFor(() => expect(screen.getByText("latest", { selector: "span" })).toBeVisible());
     fireEvent.change(screen.getByRole("combobox", { name: "History" }), { target: { value: "earlier" } });
-    expect(await screen.findByText("earlier", { selector: "span" })).toBeVisible();
+    await waitFor(() => expect(screen.getByText("earlier", { selector: "span" })).toBeVisible());
     fireEvent.click(screen.getByRole("button", { name: "Changes" }));
-    expect(await screen.findByText("pending")).toBeVisible();
+    await waitFor(() => expect(screen.getByText("pending")).toBeVisible());
   });
 
   it("explains an empty working tree", async () => {
