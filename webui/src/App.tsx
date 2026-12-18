@@ -19,7 +19,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { HomeView } from "@/components/home/HomeView";
 import { ProjectsView } from "@/components/projects/ProjectsView";
 import { collectProjectSessions } from "@/components/projects/project-format";
-import type { SidebarDeleteItem } from "@/components/ChatList";
+import type { SidebarActivityState, SidebarDeleteItem } from "@/components/ChatList";
 import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 import { ThreadShell } from "@/components/thread/ThreadShell";
 import { floatingSurfaceElevationClassName } from "@/components/ui/floating-surface";
@@ -2028,6 +2028,21 @@ function Shell({
 
   const onNewChat = onNewManualChat;
 
+  // Start a fresh Kohaku conversation. The previous one stays available as an
+  // ordinary chat; Projects and memory carry the long-lived context forward.
+  const onNewHomeConversation = useCallback(() => {
+    void updateSidebarState((current) => (
+      current.home_session_key ? { ...current, home_session_key: null } : current
+    ));
+    setLandingMode("home");
+    setTemporaryChatEnabled(false);
+    setDraftWorkspaceScope(null);
+    setWorkspaceError(null);
+    setSessionSearchOpen(false);
+    setMobileSidebarOpen(false);
+    navigate({ view: "chat", activeKey: null, settingsSection: "overview" });
+  }, [navigate, updateSidebarState]);
+
   const onTemporaryChatEnabledChange = useCallback((enabled: boolean) => {
     if (view !== "chat" || activeKey) return;
     setTemporaryChatEnabled(enabled);
@@ -2801,15 +2816,37 @@ function Shell({
   const automaticSidebarSort = sidebarState.view.sort === "manual"
     ? "updated_desc"
     : sidebarState.view.sort;
+  // The Kohaku Home conversation is reached from the Kohaku button, so the
+  // Chats list shows only ordinary sessions and Kohaku never appears twice.
+  const homeSidebarSession = useMemo(
+    () => (homeSessionKey ? sessions.find((session) => session.key === homeSessionKey) ?? null : null),
+    [homeSessionKey, sessions],
+  );
   const sidebarTopicSessions = useMemo(
     () => sortSessions(
-      sessions,
+      homeSessionKey ? sessions.filter((session) => session.key !== homeSessionKey) : sessions,
       automaticSidebarSort,
       sidebarState.title_overrides,
       sidebarState.session_order,
     ),
-    [automaticSidebarSort, sessions, sidebarState.session_order, sidebarState.title_overrides],
+    [
+      automaticSidebarSort,
+      homeSessionKey,
+      sessions,
+      sidebarState.session_order,
+      sidebarState.title_overrides,
+    ],
   );
+  const homeActivity: SidebarActivityState = !homeSidebarSession
+    ? null
+    : runningChatIds.has(homeSidebarSession.chatId)
+      ? "running"
+      : homeSidebarSession.recoveryState?.status === "awaiting_user"
+          || homeSidebarSession.recoveryState?.status === "failed"
+        ? "recovery"
+        : updatedChatIds.has(homeSidebarSession.chatId) && !isHome
+          ? "updated"
+          : null;
 
   const headerTitle = temporaryChatActive
     ? deriveTemporaryChatTitle(activeSession?.preview, t("temporaryChat.title"))
@@ -2872,6 +2909,8 @@ function Shell({
     ...(superAgent
       ? {
           homeActive: isHome,
+          homeActivity,
+          onNewHomeConversation: homeSidebarSession ? onNewHomeConversation : undefined,
           projectsActive: view === "projects",
           projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
           onGoHome,

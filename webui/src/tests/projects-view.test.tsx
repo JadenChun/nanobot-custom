@@ -1350,7 +1350,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(document.activeElement).toBe(projectsButton);
   });
 
-  it("clears home_session_key and shows empty Home when Home conversation is deleted", async () => {
+  it("starts a new Kohaku conversation and lets the previous one be deleted from Chats", async () => {
     appMockSessions = [
       {
         key: "websocket:home-1",
@@ -1386,23 +1386,32 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     await waitFor(() => expect(appConnectSpy).toHaveBeenCalled());
 
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+    // The current Kohaku conversation is reached from the Kohaku button, not the Chats list.
+    expect(within(sidebar).queryByRole("button", {
+      name: "Topic actions for Kohaku Home",
+    })).not.toBeInTheDocument();
+
+    fireEvent.click(await within(sidebar).findByTestId("sidebar-new-kohaku-conversation"));
+    await waitFor(() => {
+      const lastSidebarSave = appSetSidebarStateSpy.mock.calls.at(-1)?.[0] as SidebarStatePayload | undefined;
+      expect(lastSidebarSave?.home_session_key).toBeNull();
+    });
+    expect(window.location.hash).not.toMatch(/^#\/chat\//);
+    expect(await screen.findByTestId("live-work-strip")).toBeInTheDocument();
+    expect(appCreateChatSpy).not.toHaveBeenCalled();
+
+    // The previous conversation is now an ordinary chat that can be deleted.
     const actionsBtn = await within(sidebar).findByRole("button", {
       name: "Topic actions for Kohaku Home",
     });
     fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false });
     fireEvent.click(actionsBtn);
-    const deleteItem = await screen.findByRole("menuitem", { name: "Delete" });
-    fireEvent.click(deleteItem);
-
-    const confirmBtn = await screen.findByRole("button", { name: "Delete" });
-    fireEvent.click(confirmBtn);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(appDeleteChatSpy).toHaveBeenCalledWith("websocket:home-1"));
-    await waitFor(() => expect(window.location.hash).toBe("#/new"));
     const lastSidebarSave = appSetSidebarStateSpy.mock.calls.at(-1)?.[0] as SidebarStatePayload | undefined;
     expect(lastSidebarSave?.home_session_key).toBeNull();
-    expect(await screen.findByTestId("live-work-strip")).toBeInTheDocument();
-    expect(appCreateChatSpy).not.toHaveBeenCalled();
   });
 });
 

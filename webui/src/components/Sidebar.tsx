@@ -10,6 +10,7 @@ import {
   CalendarClock,
   FolderKanban,
   Menu,
+  MessageSquarePlus,
   Plus,
   Search,
   Settings,
@@ -20,6 +21,8 @@ import { useTranslation } from "react-i18next";
 
 import {
   ChatList,
+  SessionActivityIndicator,
+  type SidebarActivityState,
   type SidebarDeleteItem,
 } from "@/components/ChatList";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
@@ -41,6 +44,10 @@ interface SidebarProps {
   loading: boolean;
   newChatActive: boolean;
   homeActive?: boolean;
+  /** Activity of the Kohaku Home conversation, shown on the Kohaku button. */
+  homeActivity?: SidebarActivityState;
+  /** Starts a fresh Kohaku conversation; the current one moves to Chats. */
+  onNewHomeConversation?: () => void;
   projectsActive?: boolean;
   projectsBadgeCount?: number;
   onNewChat: () => void;
@@ -200,21 +207,59 @@ export function Sidebar(props: SidebarProps) {
         )}
       >
         {props.onGoHome ? (
-          <SidebarActionButton
-            collapsed={collapsed}
-            label={t("sidebar.kohakuHome", { defaultValue: "Kohaku" })}
-            onClick={props.onGoHome}
-            active={homeActive}
-            selectionRef={activeActionRef}
-            icon={(
-              <img
-                src="/brand/kohaku_icon_192.png"
-                alt=""
-                className="h-4 w-4 shrink-0 rounded-sm object-contain"
-                draggable={false}
-              />
-            )}
-          />
+          <div data-testid="sidebar-kohaku-home" className="group/home relative w-full">
+            <SidebarActionButton
+              collapsed={collapsed}
+              label={t("sidebar.kohakuHome", { defaultValue: "Kohaku" })}
+              onClick={props.onGoHome}
+              active={homeActive}
+              selectionRef={activeActionRef}
+              className={!collapsed && props.onNewHomeConversation ? "pr-9" : undefined}
+              icon={(
+                <span className="relative flex">
+                  <img
+                    src="/brand/kohaku_icon_192.png"
+                    alt=""
+                    className="h-4 w-4 shrink-0 rounded-sm object-contain"
+                    draggable={false}
+                  />
+                  {collapsed && props.homeActivity ? (
+                    <span
+                      data-testid="sidebar-kohaku-activity-dot"
+                      className={cn(
+                        "absolute -right-1 -top-1 h-2 w-2 rounded-full ring-2 ring-sidebar",
+                        props.homeActivity === "running" ? "bg-blue-500" : "bg-[#ff8a3d]",
+                      )}
+                    />
+                  ) : null}
+                </span>
+              )}
+              trailing={!collapsed && props.homeActivity ? (
+                <SessionActivityIndicator state={props.homeActivity} />
+              ) : undefined}
+            />
+            {!collapsed && props.onNewHomeConversation ? (
+              <button
+                type="button"
+                data-testid="sidebar-new-kohaku-conversation"
+                aria-label={t("sidebar.newKohakuConversation", {
+                  defaultValue: "New Kohaku conversation",
+                })}
+                title={t("sidebar.newKohakuConversationHint", {
+                  defaultValue: "Start a new Kohaku conversation. The current one moves to Chats.",
+                })}
+                onClick={props.onNewHomeConversation}
+                className={cn(
+                  "touch-target absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md",
+                  "text-muted-foreground/80 opacity-0 transition-opacity hover:bg-sidebar-accent/75 hover:text-sidebar-foreground",
+                  "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "group-hover/home:opacity-100 [@media(hover:none)]:opacity-100",
+                )}
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            ) : null}
+          </div>
         ) : null}
         {showNewChatAction ? (
           <SidebarActionButton
@@ -388,6 +433,7 @@ function SidebarActionButton({
   onIntent,
   selectionRef,
   badge,
+  trailing,
 }: {
   collapsed: boolean;
   label: string;
@@ -400,6 +446,7 @@ function SidebarActionButton({
   onIntent?: () => void;
   selectionRef?: RefObject<HTMLButtonElement>;
   badge?: string;
+  trailing?: ReactNode;
 }) {
   const title = shortcut ? `${label} (${shortcut})` : collapsed ? label : undefined;
 
@@ -451,6 +498,7 @@ function SidebarActionButton({
           {badge}
         </span>
       ) : null}
+      {trailing && !collapsed ? <span className="ml-auto flex shrink-0">{trailing}</span> : null}
     </Button>
   );
 }

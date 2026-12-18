@@ -106,9 +106,11 @@ def test_multiple_candidates_notice_and_all_orphan_exclusions(tmp_path: Path) ->
         orphan_exclusions=OrphanMemoryExclusions(tmp_path, identity),
         home_session_key_provider=lambda: "websocket:home",
     )
-    for key in (KEY, "cli:marker-only", "cli:db-only", "websocket:home"):
+    for key in (KEY, "cli:marker-only", "cli:db-only"):
         assert not guard.is_session_memory_eligible(key)
     assert guard.is_session_memory_eligible("cli:ordinary")
+    # Home feeds shared memory like an ordinary chat unless it is excluded explicitly.
+    assert guard.is_session_memory_eligible("websocket:home")
     assert all(path.read_bytes() == raw for path, raw in before.items())
 
 

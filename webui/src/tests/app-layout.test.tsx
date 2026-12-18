@@ -4017,6 +4017,50 @@ describe("App layout", () => {
       expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
     });
 
+    it("shows the Kohaku conversation only on the Kohaku button and can start a fresh one", async () => {
+      enableSuperAgent();
+      const homeChat = {
+        ...existingChat,
+        key: "websocket:home-1",
+        chatId: "home-1",
+        preview: "Kohaku planning thread",
+      };
+      mockSessions = [existingChat, homeChat];
+      mockFetchRoutes({
+        "/api/webui/sidebar-state": { home_session_key: homeChat.key },
+      });
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      act(() => {
+        statusHandlers.forEach((handler) => handler("open"));
+      });
+      const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+
+      await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      expect(within(sidebar).getByText("Existing chat")).toBeInTheDocument();
+      expect(within(sidebar).queryByText("Kohaku planning thread")).not.toBeInTheDocument();
+
+      fireEvent.click(within(sidebar).getByTestId("sidebar-new-kohaku-conversation"));
+
+      await waitFor(() => expect(setSidebarStateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ home_session_key: null }),
+        expect.any(String),
+      ));
+      expect(window.location.hash).not.toMatch(/^#\/chat\//);
+      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      // The previous Kohaku conversation is now an ordinary chat.
+      expect(await within(sidebar).findByText("Kohaku planning thread")).toBeInTheDocument();
+      expect(within(sidebar).queryByTestId("sidebar-new-kohaku-conversation")).not.toBeInTheDocument();
+    });
+
     it("keeps Cmd/Ctrl+Shift+O as new chat when SuperAgent is enabled", async () => {
       enableSuperAgent();
 

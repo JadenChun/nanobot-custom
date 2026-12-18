@@ -105,15 +105,16 @@ class ProjectMemoryGuard:
         """Return whether ``session_key`` may enter rollout extraction, Dream, or search.
 
         Excludes any session with an active or historical (``active = 0``) assignment
-        or a matching row in ``memory_exclusions`` (including Home). When the store
-        is missing or raises, decides from the marker file instead.
+        or a matching row in ``memory_exclusions``. When the store is missing or
+        raises, decides from the marker file instead.
+
+        The Kohaku Home conversation is not excluded just for being Home: like an
+        ordinary chat it feeds shared memory, so the owner can ask it to remember
+        things. Project-linked worker sessions stay excluded.
         """
         if not isinstance(cast(object, session_key), str) or not session_key.strip():
             return False
         if isinstance(generation, bool) or (generation is not None and generation < 0):
-            return False
-        is_home, home_check_failed = self._is_home_session(session_key)
-        if home_check_failed or is_home:
             return False
         if (self._orphan_exclusions is not None
                 and not self._orphan_exclusions.is_session_memory_eligible(session_key)):

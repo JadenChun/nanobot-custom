@@ -53,8 +53,9 @@ if TYPE_CHECKING:
 
 LOOKUP_TOOL_NAME = "lookup_project_work"
 PROPOSE_TOOL_NAME = "propose_work_action"
+MANAGE_PROJECTS_TOOL_NAME = "manage_projects"
 HOME_ASSISTANT_TOOL_NAMES: frozenset[str] = frozenset(
-    {LOOKUP_TOOL_NAME, PROPOSE_TOOL_NAME}
+    {LOOKUP_TOOL_NAME, PROPOSE_TOOL_NAME, MANAGE_PROJECTS_TOOL_NAME}
 )
 
 ProposalMode = Literal[
@@ -2047,6 +2048,7 @@ __all__ = [
     "HOME_ASSISTANT_TOOL_NAMES",
     "LOOKUP_TOOL_NAME",
     "LookupProjectWorkTool",
+    "MANAGE_PROJECTS_TOOL_NAME",
     "PROPOSE_TOOL_NAME",
     "ProposalModelChoice",
     "ProposalMode",

@@ -260,8 +260,9 @@ async def test_exit2_isolation_acme_and_home_compact_unlink_into_beacon(
         await loop.aclose()
 
 
+@pytest.mark.parametrize("ordinary_key", ["cli:ordinary-chat", "webui:home-chat"])
 async def test_pending_rollout_extraction_dream_and_fts5_purge_after_exclusion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordinary_key: str
 ) -> None:
     monkeypatch.setattr("dulwich.hooks.ShellHook.execute", lambda self, *a, **k: None)
     config = _make_config(tmp_path, monkeypatch)
@@ -273,11 +274,12 @@ async def test_pending_rollout_extraction_dream_and_fts5_purge_after_exclusion(
         acme = await work_store.create_project(name="Acme")
 
         acme_key = "webui:pre-link-acme"
-        ordinary_key = "cli:ordinary-chat"
         acme_origin = _seed_canonical_exchange(loop, acme_key, _ACME_PHRASE)
         _seed_canonical_exchange(loop, ordinary_key, _ORDINARY_PHRASE)
 
-        guard = ProjectMemoryGuard(work_store)
+        guard = ProjectMemoryGuard(
+            work_store, home_session_key_provider=lambda: "webui:home-chat"
+        )
         policy = ResourceAccessPolicy(workspace=config.workspace_path, restrict_to_workspace=True)
         search_tool = MemorySearchTool(
             config.workspace_path,
@@ -292,6 +294,11 @@ async def test_pending_rollout_extraction_dream_and_fts5_purge_after_exclusion(
             json.loads(await search_tool.execute(_ACME_PHRASE, scope="sessions")),
         )
         assert any(hit["source"] == acme_key for hit in before_hits)
+        ordinary_hits = cast(
+            list[dict[str, str]],
+            json.loads(await search_tool.execute(_ORDINARY_PHRASE, scope="sessions")),
+        )
+        assert any(hit["source"] == ordinary_key for hit in ordinary_hits)
 
         # Capture a rollout BEFORE linking
         acme_session = loop.sessions.read_session_snapshot(acme_key)
@@ -360,6 +367,9 @@ async def test_pending_rollout_extraction_dream_and_fts5_purge_after_exclusion(
         assert _ORDINARY_PHRASE in dream_prompts[0]
         assert _ACME_PHRASE not in dream_prompts[0]
         assert "BECAME_EXCLUDED_99" not in dream_prompts[0]
+        handbook = (config.workspace_path / "memory" / "MEMORY.md").read_text(encoding="utf-8")
+        assert _ORDINARY_PHRASE in handbook
+        assert _ACME_PHRASE not in handbook
 
         # Re-running MemorySearchTool purges stale FTS5 rows for excluded sessions
         after_hits = cast(

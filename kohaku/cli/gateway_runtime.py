@@ -18,6 +18,7 @@ from rich.console import Console
 
 from kohaku import __logo__, __version__
 from kohaku.agent.hook import AgentHook, AgentRunHookContext
+from kohaku.agent.tools.base import Tool
 from kohaku.agent.tools.context import current_request_context
 from kohaku.agent.tools.exec_session import ExecSessionManager, ProcessSnapshot
 from kohaku.agent.tools.mcp import MCPProvider
@@ -42,6 +43,7 @@ from kohaku.gateway.runtime import GatewayInstance
 from kohaku.projects.assistant_tools import (
     HOME_ASSISTANT_TOOL_NAMES,
     LOOKUP_TOOL_NAME,
+    MANAGE_PROJECTS_TOOL_NAME,
     PROPOSE_TOOL_NAME,
     LookupProjectWorkTool,
     ProposeWorkActionTool,
@@ -52,6 +54,7 @@ from kohaku.projects.context_provider import (
 )
 from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.gateway_dispatch import GatewayDispatch
+from kohaku.projects.home_management_tool import ManageProjectsTool
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.presentations import PresentationStore
 from kohaku.projects.reporting_tool import (
@@ -464,8 +467,13 @@ def attach_home_assistant_tools(
     approvals_reader: ApprovalsReader | None = None,
     session_reader: SessionSnapshotReader | None = None,
     default_workspace: Path | str | None = None,
+    mutations: ProjectsMutationService | None = None,
 ) -> None:
-    """Register ``lookup_project_work`` and ``propose_work_action`` for Home only."""
+    """Register the Kohaku Home project tools for the Home session only.
+
+    ``lookup_project_work`` and ``propose_work_action`` are always attached;
+    ``manage_projects`` is attached when an owner mutation service is available.
+    """
     lookup_tool = LookupProjectWorkTool(
         work_store=work_store,
         projection=projection,
@@ -483,7 +491,20 @@ def attach_home_assistant_tools(
         session_reader=session_reader,
         default_workspace=default_workspace,
     )
-    for tool_name, tool in ((LOOKUP_TOOL_NAME, lookup_tool), (PROPOSE_TOOL_NAME, propose_tool)):
+    home_tools: list[tuple[str, Tool]] = [
+        (LOOKUP_TOOL_NAME, lookup_tool),
+        (PROPOSE_TOOL_NAME, propose_tool),
+    ]
+    if mutations is not None:
+        home_tools.append((
+            MANAGE_PROJECTS_TOOL_NAME,
+            ManageProjectsTool(
+                mutations=mutations,
+                projection=projection,
+                home_session_key=home_session_key_provider,
+            ),
+        ))
+    for tool_name, tool in home_tools:
         if tools.has(tool_name):
             tools.replace(tool)
         else:
@@ -1030,6 +1051,7 @@ def _run_gateway(
                             approvals_reader=agent,
                             session_reader=agent.sessions,
                             default_workspace=config.workspace_path,
+                            mutations=projects_mutations,
                         )
                 except Exception as exc:
                     logger.warning("Projects work store initialization failed: {}", exc)

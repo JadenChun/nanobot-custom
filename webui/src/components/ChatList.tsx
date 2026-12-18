@@ -1067,10 +1067,12 @@ function ChatsFoldFooter({
   );
 }
 
-function SessionActivityIndicator({
+export type SidebarActivityState = "running" | "updated" | "recovery" | null;
+
+export function SessionActivityIndicator({
   state,
 }: {
-  state: "running" | "updated" | "recovery" | null;
+  state: SidebarActivityState;
 }) {
   const { t } = useTranslation();
 

@@ -4,6 +4,10 @@
 **Base branch:** `feat/superagent-inc3` (branched from verified `feat/superagent-inc2`).  
 **Hard rule:** Increment 3 is **suggest-only** for routing/dispatch. Only the structured owner actions already enabled in Increment 2 (`WP-7`) may change work state; NO routed sends (`start`, `steer`, `next_turn`, or auto-create worker) may execute in Increment 3.
 
+> **Later change (2026-12-18).** This contract is kept as written. The main assistant can now
+> also create projects and outcomes directly with `manage_projects`; routed sends still need owner
+> confirmation. See [what the main assistant may change directly](superagent.md#what-the-main-assistant-may-change-directly).
+
 ---
 
 ## 1. Schema V3 (`kohaku/projects/store.py`)

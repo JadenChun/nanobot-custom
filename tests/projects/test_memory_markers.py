@@ -92,14 +92,31 @@ def test_guard_without_store_uses_markers(tmp_path: Path) -> None:
     assert guard.is_session_memory_eligible("cli:ordinary") is False
 
 
-def test_home_session_stays_excluded_without_store(tmp_path: Path) -> None:
+def test_home_session_feeds_memory_like_an_ordinary_chat(tmp_path: Path) -> None:
+    markers = tmp_path / "memory-excluded-sessions.json"
+    guard = ProjectMemoryGuard(
+        None,
+        markers_path=markers,
+        home_session_key_provider=lambda: "websocket:home",
+    )
+    assert guard.is_session_memory_eligible("websocket:home") is True
+    assert guard.is_session_memory_eligible("cli:ordinary") is True
+
+    # An explicit exclusion still wins, even for Home.
+    markers.write_text(json.dumps({"version": 1, "session_keys": ["websocket:home"]}))
+    assert guard.is_session_memory_eligible("websocket:home") is False
+
+
+def test_home_lookup_failure_does_not_block_memory(tmp_path: Path) -> None:
+    def broken() -> str | None:
+        raise RuntimeError("sidebar state unreadable")
+
     guard = ProjectMemoryGuard(
         None,
         markers_path=tmp_path / "memory-excluded-sessions.json",
-        home_session_key_provider=lambda: "websocket:home",
+        home_session_key_provider=broken,
     )
-    assert guard.is_session_memory_eligible("websocket:home") is False
-    assert guard.is_session_memory_eligible("cli:ordinary") is True
+    assert guard.is_session_memory_eligible("websocket:home") is True
 
 
 def test_superagent_is_on_by_default_and_exposed_as_capability() -> None:

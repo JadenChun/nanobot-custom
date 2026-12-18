@@ -136,6 +136,41 @@ recovery. It cannot schedule dependent work or become another input queue.
   its key and incarnation. Ordinary writes can advance the revision within
   the same origin.
 
+### What the main assistant may change directly
+
+**2026-12-18 update.** The main assistant in the Kohaku conversation can
+create a project, with optional folders and first outcomes, and add an
+outcome to an existing project when the owner asks. It uses
+[`manage_projects`](../../kohaku/projects/home_management_tool.py). These are
+records only: they start no session, send nothing and grant no folder access.
+The owner can archive or purge them.
+
+- It refuses a second active project with the same name and points to the
+  existing one. Repeating a request reuses an open outcome with the same
+  objective. If an outcome fails after the project exists, the result names
+  the project and the missing outcomes so a retry does not create it again.
+- A project's folders later bound where sessions for it can be launched. The
+  owner still confirms every launch, so folder choice is reviewed on that card.
+- Starting, steering or queueing work in a session still goes through
+  `propose_work_action` and owner confirmation, whatever the dispatch settings.
+- Other sessions' history is read with the existing read-only tools
+  (`memory_search`, `list_sessions`, `read_session`), for example to suggest
+  projects from past work.
+
+The Kohaku conversation feeds shared memory the same way an ordinary chat
+does. It is eligible for normal rollout extraction, Dream consolidation and
+`memory_search`. A request to "remember this" follows the same pipeline;
+durable memory updates happen when Dream runs. Sessions linked to a project
+stay excluded, and so does any session with an explicit exclusion
+(`memory_exclusions` row or marker file), Home included. Until 2026-12-18 the
+current Home conversation was excluded just for being Home. That rule is gone
+from [`ProjectMemoryGuard.is_session_memory_eligible`](../../kohaku/projects/memory_guard.py).
+
+Starting a new Kohaku conversation clears the Home key. The previous
+conversation becomes an ordinary chat in the sidebar: it loses the Home
+tools and its proposal cards. Projects and shared memory keep the long-lived
+context.
+
 ### When to reuse a conversation
 
 Changing a link leaves [history and summaries](../../kohaku/agent/loop.py#L8343)
