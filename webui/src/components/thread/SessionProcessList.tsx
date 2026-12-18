@@ -312,7 +312,9 @@ export function SessionProcessSummary({
     <div className="min-w-0 space-y-1 border-t border-border/45 pt-2 first:border-t-0 first:pt-0">
       <PreviewHeading
         icon={Terminal}
-        label={t("thread.sessionInfo.processesCount", { count: processes.length })}
+        label={t("thread.sessionInfo.processes")}
+        count={processes.length}
+        accessibleLabel={t("thread.sessionInfo.processesCount", { count: processes.length })}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
       >

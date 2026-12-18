@@ -441,7 +441,8 @@ describe("SessionSummaryMenu and shared sections", () => {
     const menuText = within(screen.getByTestId("session-summary-menu"))
       .getByTestId("session-summary-sections").textContent;
     expect(menuText).toBe(cardText);
-    expect(menuText).toContain("Files changed (4)");
+    expect(menuText).toContain("Files changed");
+    expect(within(screen.getByRole("button", { name: "Files changed (4)" })).getByText("4")).toBeVisible();
   });
 
   it("keeps toggling the gutter card instead of opening the menu when the card can show", async () => {

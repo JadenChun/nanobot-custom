@@ -67,11 +67,8 @@ export function SubagentList({
         label={t("thread.sessionInfo.subagents")}
         expanded={expanded}
         onToggle={compact ? () => setExpanded(!expanded) : undefined}
-      >
-        <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
-          {t("thread.sessionInfo.count", { count: entries.length })}
-        </span>
-      </PreviewHeading>
+        count={entries.length}
+      />
       {!compact || expanded ? <>
       {!compact && statuses ? <p className="text-[11px] text-muted-foreground">{statuses}</p> : null}
       <ul>

@@ -329,11 +329,8 @@ export function SessionArtifactList({
         label={t("thread.sessionInfo.artifacts")}
         expanded={expanded}
         onToggle={compact ? () => setExpanded(!expanded) : undefined}
-      >
-        <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
-          {t("thread.sessionInfo.count", { count: effectiveTotal })}
-        </span>
-      </PreviewHeading>
+        count={effectiveTotal}
+      />
       {!compact || expanded ? <>
       {showFilterPills ? (
         <div className="flex flex-wrap items-center gap-1 pt-0.5" role="group" aria-label={t("thread.sessionInfo.filterArtifacts", { defaultValue: "Filter artifacts" })}>

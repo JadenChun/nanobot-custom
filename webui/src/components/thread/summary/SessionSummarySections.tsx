@@ -17,7 +17,7 @@ import {
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { useSessionAutomationJobs } from "@/hooks/useSessionAutomationJobs";
 import { useWorkspaceChanges } from "@/hooks/useWorkspaceChanges";
-import { PreviewHeading } from "./PreviewHeading";
+import { PreviewHeading, SummaryCount } from "./PreviewHeading";
 import { currentLocale } from "@/i18n";
 import { fmtDateTime } from "@/lib/format";
 import type { SessionAutomationJob } from "@/lib/types";
@@ -119,7 +119,9 @@ export function SessionSummarySections({
           {canPreview ? (
             <PreviewHeading
               icon={repository ? GitBranch : FilePen}
-              label={repoLabel || fileLabel}
+              label={repoLabel || t("thread.sessionInfo.filesChanged")}
+              accessibleLabel={repoLabel || fileLabel}
+              count={files.length}
               expanded={filesExpanded}
               onToggle={() => setFilesExpanded(!filesExpanded)}
             >
@@ -165,11 +167,12 @@ export function SessionSummarySections({
             >
               {!canPreview && (repository ? <GitBranch className="size-3.5" /> : <FilePen className="size-3.5" />)}
               <span className="min-w-0 flex-1 truncate">
-                {canPreview ? (repository ? fileLabel : t("thread.sessionInfo.changes")) : repoLabel || fileLabel}
+                {canPreview ? t("thread.sessionInfo.changes") : repoLabel || t("thread.sessionInfo.filesChanged")}
               </span>
               {!canPreview && (files.length === 0
                 ? t("thread.sessionInfo.workspaceClean")
                 : <DiffPair added={totals.added} deleted={totals.deleted} />)}
+              {!canPreview && files.length > 0 ? <SummaryCount count={files.length} /> : null}
               <ChevronRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden />
             </button>
           ) : null}
@@ -197,9 +200,7 @@ export function SessionSummarySections({
           <div className="px-1.5">
             <SectionHeading icon={CalendarClock} label={t("thread.sessionInfo.automations")}>
               {jobs.length ? (
-                <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
-                  {t("thread.sessionInfo.count", { count: jobs.length })}
-                </span>
+                <SummaryCount count={jobs.length} />
               ) : null}
             </SectionHeading>
           </div>
