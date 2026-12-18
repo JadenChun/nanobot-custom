@@ -17,6 +17,7 @@ import {
   type Session,
 } from "electron";
 import { runCliCommand } from "./cli";
+import { installEditContextMenu } from "./context-menu";
 import { Controller, type InitialSelection } from "./controller";
 import {
   createElectronHost,
@@ -280,6 +281,9 @@ async function start(): Promise<void> {
     controller.refreshTrayLabel();
   }
   installQuitShortcut(window.webContents, process.platform, () => controller.quit());
+  installEditContextMenu(window.webContents, (template) => {
+    if (window !== null) Menu.buildFromTemplate(template).popup({ window });
+  });
   installPageLoadHooks(window.webContents, {
     gateway,
     platform: process.platform,
