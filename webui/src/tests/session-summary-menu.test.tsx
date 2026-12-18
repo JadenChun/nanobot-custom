@@ -181,13 +181,17 @@ describe("SessionSummaryMenu and shared sections", () => {
 
     const summary = within(screen.getByRole("region", { name: "Session" }));
     expect(summary.queryByText("Session")).not.toBeInTheDocument();
-    const changes = summary.getByRole("button", { name: "Files changed (8)" });
+    const changes = await summary.findByRole("button", { name: "Files changed (8)" });
     expect(changes).toHaveTextContent("+36");
     expect(changes).toHaveTextContent("-8");
     expect(summary.queryByRole("button", { name: /^Open src\// })).not.toBeInTheDocument();
 
     const subagents = within(summary.getByRole("region", { name: "Subagents (4)" }));
-    expect(subagents.getByText("1 active · 1 needs attention · 2 completed")).toBeInTheDocument();
+    expect(subagents.queryByText(/needs attention/)).toBeNull();
+    const heading = subagents.getByRole("button", { name: "Subagents" });
+    await user.click(heading);
+    expect(subagents.queryAllByRole("listitem")).toHaveLength(0);
+    await user.click(heading);
     const rows = subagents.getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Running task");
@@ -410,12 +414,13 @@ describe("SessionSummaryMenu and shared sections", () => {
     await waitFor(() => expect(toggle).toHaveFocus());
 
     await user.click(toggle);
-    await user.click(await screen.findByRole("button", { name: "Files changed (2)" }));
+    await user.click(await screen.findByRole("button", { name: "Changes" }));
     expect(onOpenActivity).toHaveBeenCalledWith("changes");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("renders the same sections in the menu and in the gutter card", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     const user = userEvent.setup();
     const sections = {
       sessionKey: "websocket:chat-1",

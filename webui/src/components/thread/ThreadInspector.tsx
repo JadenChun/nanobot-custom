@@ -21,14 +21,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { MIN_DOCKED_CHAT_WIDTH, MIN_PANE_WIDTH_WITH_DOCKED_SUMMARY } from "./thread-column-layout";
 import { releaseFocusWithin } from "@/hooks/useExitPresence";
 import { cn } from "@/lib/utils";
 
 // Laptop-sized windows (about 1000px wide with the sidebar open) should still dock the panel.
 const MIN_INSPECTOR_WIDTH = 340;
-const MIN_CHAT_WIDTH = 380;
 const MAX_INSPECTOR_WIDTH = 960;
-export const MIN_INSPECTOR_DOCK_WIDTH = MIN_CHAT_WIDTH + MIN_INSPECTOR_WIDTH;
+export const MIN_INSPECTOR_DOCK_WIDTH = MIN_DOCKED_CHAT_WIDTH + MIN_INSPECTOR_WIDTH;
 /** Upper bound for the docked exit animation (`thread-inspector-dock-out`). */
 const INSPECTOR_DOCK_EXIT_FALLBACK_MS = 400;
 /** Matches the `duration-200` exit of the full-screen inspector dialog, plus margin. */
@@ -61,6 +61,7 @@ interface ThreadInspectorProps {
   tabs: InspectorTab[];
   selected: InspectorTabKey | null;
   containerWidth: number;
+  reserveSummary?: boolean;
   forceSheet?: boolean;
   visible: boolean;
   headerActions?: ReactNode;
@@ -78,6 +79,7 @@ export function ThreadInspector({
   tabs,
   selected,
   containerWidth,
+  reserveSummary = false,
   forceSheet = false,
   visible,
   headerActions,
@@ -111,9 +113,14 @@ export function ThreadInspector({
   if (selected !== null) lastShownRef.current = { tabs, selected, forceSheet };
   const sheet = selected === null && exiting ? lastShownRef.current?.forceSheet : forceSheet;
   const docked = !sheet && containerWidth >= MIN_INSPECTOR_DOCK_WIDTH;
-  const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, containerWidth - MIN_CHAT_WIDTH));
+  const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, containerWidth - MIN_DOCKED_CHAT_WIDTH));
   const clampWidth = (width: number) => Math.min(maxWidth, Math.max(MIN_INSPECTOR_WIDTH, Math.round(width)));
-  const dockedWidth = clampWidth(preferredWidth ?? containerWidth * 0.44);
+  // Only adjust the default. A manual resize takes precedence over the summary.
+  const roomBesideSummary = containerWidth - MIN_PANE_WIDTH_WITH_DOCKED_SUMMARY;
+  const defaultWidth = reserveSummary && roomBesideSummary >= MIN_INSPECTOR_WIDTH
+    ? Math.min(containerWidth * 0.44, roomBesideSummary)
+    : containerWidth * 0.44;
+  const dockedWidth = clampWidth(preferredWidth ?? defaultWidth);
   const width = fullView ? containerWidth : dockedWidth;
 
   useLayoutEffect(() => {

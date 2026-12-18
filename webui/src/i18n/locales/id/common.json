@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "Proses",
+      "viewAllProcesses": "Lihat semua proses",
       "processesCount": "Proses ({{count}})",
       "process": {
         "running": "Berjalan",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} pengeditan",
       "scope": {
         "label": "Bandingkan perubahan",
-        "session": "Obrolan ini",
-        "uncommitted": "Belum di-commit",
-        "branch": "Cabang vs basis",
-        "baseLabel": "Cabang basis"
+        "history": "Riwayat",
+        "uncommitted": "Belum di-commit"
       },
       "refresh": "Muat ulang perubahan",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "Tidak dapat memuat perubahan ruang kerja.",
         "retry": "Coba lagi",
         "diffError": "Tidak dapat memuat diff ini.",
-        "noBase": "Cabang basis tidak ditemukan. Pilih satu untuk dibandingkan.",
+        "noCommits": "Belum ada commit.",
+        "emptyCommit": "Commit ini tidak mengubah berkas apa pun.",
         "cleanUncommitted": "Tidak ada perubahan yang belum di-commit.",
-        "cleanBranch": "Tidak ada perubahan dibandingkan dengan {{base}}.",
         "truncated_one": "Hanya menampilkan {{count}} berkas.",
         "truncated_many": "Hanya menampilkan {{count}} berkas pertama.",
         "truncated_other": "Hanya menampilkan {{count}} berkas pertama.",

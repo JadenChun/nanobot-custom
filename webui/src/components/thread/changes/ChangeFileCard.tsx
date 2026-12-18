@@ -121,6 +121,7 @@ function EditSection({
  * is fetched lazily once the body is near the viewport (plan 4.6).
  */
 export interface WorkspaceCardState {
+  historical?: boolean;
   statusLabel: string;
   load: "idle" | "loading" | "ready" | "error";
   onVisible: () => void;
@@ -150,7 +151,7 @@ export function ChangeFileCard({
   const { directory, name } = splitFilePath(file.path);
   const cleanDirectory = directory ? directory.replace(/\/$/, "") : "";
   const { ref: bodyRef, near } = useNearViewport(expanded);
-  const canOpenFile = !file.removed;
+  const canOpenFile = !file.removed && !workspace?.historical;
   const onWorkspaceVisible = workspace?.onVisible;
   useEffect(() => {
     if (onWorkspaceVisible && expanded && near) onWorkspaceVisible();

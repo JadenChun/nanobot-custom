@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "进程",
+      "viewAllProcesses": "查看所有进程",
       "processesCount": "进程（{{count}}）",
       "process": {
         "running": "运行中",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} 次编辑",
       "scope": {
         "label": "比较更改",
-        "session": "此聊天",
-        "uncommitted": "未提交",
-        "branch": "分支与基准",
-        "baseLabel": "基准分支"
+        "history": "历史记录",
+        "uncommitted": "未提交"
       },
       "refresh": "刷新更改",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "无法加载工作区更改。",
         "retry": "重试",
         "diffError": "无法加载此差异。",
-        "noBase": "未找到基准分支。请选择一个进行比较。",
+        "noCommits": "暂无提交。",
+        "emptyCommit": "此提交没有文件更改。",
         "cleanUncommitted": "没有未提交的更改。",
-        "cleanBranch": "与 {{base}} 相比没有更改。",
         "truncated_one": "仅显示 {{count}} 个文件。",
         "truncated_many": "仅显示前 {{count}} 个文件。",
         "truncated_other": "仅显示前 {{count}} 个文件。",

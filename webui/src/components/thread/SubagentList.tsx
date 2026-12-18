@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { Bot, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
 import { SubagentStatus, subagentTaskLabel } from "@/components/thread/SubagentStatus";
 import { formatWorkDuration } from "@/components/thread/working-status";
+import { PreviewHeading } from "@/components/thread/summary/PreviewHeading";
 import { Button } from "@/components/ui/button";
 import type { DelegatedChildReference } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ export function SubagentList({
   onViewAll,
 }: SessionSubagents & { onViewAll?: () => void }) {
   const { t } = useTranslation("common");
+  const [expanded, setExpanded] = useState(true);
   if (!entries.length) return null;
   // Reverse the source order as a tie-breaker for legacy rows with no timestamp.
   const ordered = [...entries].reverse().sort((a, b) => b.createdAt - a.createdAt);
@@ -59,16 +62,18 @@ export function SubagentList({
         count: entries.length, defaultValue: "Subagents ({{count}})",
       })}
     >
-      <div className={cn("flex items-center justify-between gap-2", compact && "px-1.5")}>
-        <h3 className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-          <Bot className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden />
-          {t("thread.sessionInfo.subagents", "Subagents")}
-        </h3>
+      <PreviewHeading
+        icon={Bot}
+        label={t("thread.sessionInfo.subagents")}
+        expanded={expanded}
+        onToggle={compact ? () => setExpanded(!expanded) : undefined}
+      >
         <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
           {t("thread.sessionInfo.count", { count: entries.length })}
         </span>
-      </div>
-      {statuses ? <p className={cn("text-[11px] text-muted-foreground", compact && "px-1.5")}>{statuses}</p> : null}
+      </PreviewHeading>
+      {!compact || expanded ? <>
+      {!compact && statuses ? <p className="text-[11px] text-muted-foreground">{statuses}</p> : null}
       <ul>
         {visible.map(({ child }) => {
           const title = subagentTaskLabel(child);
@@ -145,6 +150,7 @@ export function SubagentList({
           <ChevronRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden />
         </Button>
       ) : null}
+      </> : null}
     </section>
   );
 }

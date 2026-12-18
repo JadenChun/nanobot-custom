@@ -39,7 +39,14 @@ export interface ThreadColumnLayout {
   columnEnd: number;
 }
 
-export function threadColumnLayout(paneWidth: number): ThreadColumnLayout {
+export const MIN_DOCKED_CHAT_WIDTH = 380;
+export const MIN_PANE_WIDTH_WITH_DOCKED_SUMMARY =
+  THREAD_RAIL_MIN_WIDTH + COLUMN_EDGE_PADDING + MIN_DOCKED_CHAT_WIDTH;
+
+export function threadColumnLayout(
+  paneWidth: number,
+  minColumnWidth = THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL,
+): ThreadColumnLayout {
   const pane = Math.max(0, Math.floor(paneWidth));
   const railWidth = Math.max(
     THREAD_RAIL_MIN_WIDTH,
@@ -47,7 +54,7 @@ export function threadColumnLayout(paneWidth: number): ThreadColumnLayout {
   );
   const minStart = pane > PROMPT_RAIL_PANE_MIN_WIDTH ? PROMPT_RAIL_GUTTER : COLUMN_EDGE_PADDING;
   const column = Math.min(THREAD_COLUMN_MAX_WIDTH, pane - minStart - railWidth);
-  if (column < THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL) {
+  if (column < minColumnWidth) {
     return {
       railFits: false,
       railWidth,

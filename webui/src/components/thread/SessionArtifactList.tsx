@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PreviewHeading } from "@/components/thread/summary/PreviewHeading";
 import { Button } from "@/components/ui/button";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { relativeTime } from "@/lib/format";
@@ -292,6 +293,7 @@ export function SessionArtifactList({
     [compact, filtered],
   );
 
+  const [expanded, setExpanded] = useState(true);
   if (!artifacts.length) return null;
 
   const presentKinds = (["plan", "document", "media"] as const).filter(
@@ -322,18 +324,17 @@ export function SessionArtifactList({
         defaultValue: "Artifacts ({{count}})",
       })}
     >
-      <div className={cn("flex items-center justify-between gap-2", compact && "px-1.5")}>
-        <h3 className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-foreground">
-          <Layers className="size-3.5 shrink-0 text-muted-foreground/80" aria-hidden />
-          <span className="truncate">
-            {t("thread.sessionInfo.artifacts", { defaultValue: "Artifacts" })}
-          </span>
-        </h3>
+      <PreviewHeading
+        icon={Layers}
+        label={t("thread.sessionInfo.artifacts")}
+        expanded={expanded}
+        onToggle={compact ? () => setExpanded(!expanded) : undefined}
+      >
         <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] tabular-nums text-muted-foreground">
           {t("thread.sessionInfo.count", { count: effectiveTotal })}
         </span>
-      </div>
-
+      </PreviewHeading>
+      {!compact || expanded ? <>
       {showFilterPills ? (
         <div className="flex flex-wrap items-center gap-1 pt-0.5" role="group" aria-label={t("thread.sessionInfo.filterArtifacts", { defaultValue: "Filter artifacts" })}>
           {(["all", ...presentKinds] as const).map((option) => {
@@ -534,6 +535,7 @@ export function SessionArtifactList({
             : t("thread.sessionInfo.loadMoreArtifacts", { defaultValue: "Load more" })}
         </Button>
       ) : null}
+      </> : null}
     </section>
   );
 }

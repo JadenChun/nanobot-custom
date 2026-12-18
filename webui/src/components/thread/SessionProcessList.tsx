@@ -12,6 +12,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { formatWorkDuration, useWorkingNow } from "@/components/thread/working-status";
+import { PreviewHeading } from "@/components/thread/summary/PreviewHeading";
 import { Button } from "@/components/ui/button";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
 import { useProcessOutput } from "@/hooks/useProcessOutput";
@@ -20,7 +21,7 @@ import { normalizeTerminalOutput, stripAnsi } from "@/lib/ansi";
 import type { SessionProcess } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const SUMMARY_ACTIVE_LIMIT = 3;
+const SUMMARY_PREVIEW_LIMIT = 3;
 /** Output read for a summary preview: enough for its last few lines, small enough to poll. */
 const PREVIEW_OUTPUT_CHARS = 2_000;
 const PREVIEW_LINES = 3;
@@ -78,7 +79,6 @@ function summarizeProcesses(processes: readonly SessionProcess[]) {
     resuming,
     failed,
     completed,
-    active,
     ordered: [...active, ...inactive],
   };
 }
@@ -291,6 +291,7 @@ export function SessionProcessSummary({
   const { t } = useTranslation("common");
   const { processes } = controls;
   const counts = summarizeProcesses(processes);
+  const [expanded, setExpanded] = useState(true);
   const headerBadge = counts.running > 0 ? (
     <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium tabular-nums text-foreground/80">
       <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
@@ -309,26 +310,28 @@ export function SessionProcessSummary({
 
   return (
     <div className="min-w-0 space-y-1 border-t border-border/45 pt-2 first:border-t-0 first:pt-0">
-      <button
-        type="button"
-        aria-label={t("thread.sessionInfo.processesCount", { count: processes.length })}
-        onClick={onOpenAll}
-        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      <PreviewHeading
+        icon={Terminal}
+        label={t("thread.sessionInfo.processesCount", { count: processes.length })}
+        expanded={expanded}
+        onToggle={() => setExpanded(!expanded)}
       >
-        <Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
-          {t("thread.sessionInfo.processesCount", { count: processes.length })}
-        </span>
         {headerBadge}
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
-      </button>
-      {active ? (
-        <SessionProcessList
-          controls={controls}
-          summary
-          onOpenAll={onOpenAll}
-          onOpenProcess={onOpenProcess}
-        />
+      </PreviewHeading>
+      {active && expanded ? (
+        <>
+          <SessionProcessList
+            controls={controls}
+            summary
+            onOpenAll={onOpenAll}
+            onOpenProcess={onOpenProcess}
+          />
+          <Button type="button" variant="ghost" size="sm" onClick={onOpenAll}
+            className="h-7 w-full justify-between px-1.5 text-[11.5px] text-muted-foreground">
+            {t("thread.sessionInfo.viewAllProcesses")}
+            <ChevronRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden />
+          </Button>
+        </>
       ) : null}
     </div>
   );
@@ -353,8 +356,8 @@ export function SessionProcessList({
   const now = useWorkingNow(counts.running > 0, visible);
 
   if (summary) {
-    const activeRows = counts.active.slice(0, SUMMARY_ACTIVE_LIMIT);
-    if (!loadFailed && !activeRows.length) {
+    const previewRows = counts.ordered.slice(0, SUMMARY_PREVIEW_LIMIT);
+    if (!loadFailed && !previewRows.length) {
       if (onOpenAll) return null;
       const tally = processSummaryTally(counts, t);
       return (
@@ -371,9 +374,9 @@ export function SessionProcessList({
         {loadFailed ? (
           <p role="status" className="px-1.5 text-xs text-destructive">{t("thread.sessionInfo.process.loadFailed")}</p>
         ) : null}
-        {activeRows.length ? (
+        {previewRows.length ? (
           <ul className="min-w-0 space-y-0.5">
-            {activeRows.map((process) => (
+            {previewRows.map((process) => (
               <CompactProcessRow
                 key={`${process.session_key}/${process.process_id}`}
                 process={process}
@@ -490,11 +493,15 @@ function CompactProcessRow({
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-snug text-foreground" dir="auto">
           {title}
         </span>
-        {elapsed ? (
+        {!isProcessActive(process) ? (
+          <span className={cn("shrink-0 text-[11px]", isProcessFailed(process) ? "text-destructive" : "text-muted-foreground")}>
+            {status}
+          </span>
+        ) : elapsed ? (
           <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{elapsed}</span>
         ) : null}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 pl-5 text-[11px] text-muted-foreground">
+      {isProcessActive(process) ? <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 pl-5 text-[11px] text-muted-foreground">
         <span>{status}</span>
         {running && process.notify_on_exit ? (
           <>
@@ -502,7 +509,7 @@ function CompactProcessRow({
             <span>{t("thread.sessionInfo.process.resumesOnExit")}</span>
           </>
         ) : null}
-      </div>
+      </div> : null}
       {running ? <ProcessOutputPreview process={process} readOutput={controls.readOutput} /> : null}
     </>
   );
@@ -515,7 +522,7 @@ function CompactProcessRow({
             type="button"
             title={process.command}
             onClick={onOpen}
-            className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-1.5 py-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="flex min-w-0 flex-1 flex-col items-stretch gap-0.5 rounded-lg px-1.5 py-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             {content}
           </button>

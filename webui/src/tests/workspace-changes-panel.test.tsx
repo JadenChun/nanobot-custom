@@ -10,13 +10,6 @@ import type {
   WorkspaceChangeList,
   WorkspaceChangesResult,
 } from "@/lib/api";
-import {
-  CHANGES_SCOPE_STORAGE_KEY,
-  readChangesScopePreference,
-  resetChangesScopePreferenceCache,
-  writeChangesScopePreference,
-} from "@/lib/changes-scope-preference";
-
 const api = vi.hoisted(() => ({
   fetchWorkspaceChanges: vi.fn(),
   fetchWorkspaceChangeDiff: vi.fn(),
@@ -110,7 +103,6 @@ describe("workspace changes in the Changes tab", () => {
   beforeEach(async () => {
     vi.stubGlobal("IntersectionObserver", ImmediateIntersectionObserver);
     window.localStorage.clear();
-    resetChangesScopePreferenceCache();
     api.fetchWorkspaceChanges.mockReset();
     api.fetchWorkspaceChangeDiff.mockReset();
     api.fetchWorkspaceChangeDiff.mockImplementation(async (_token, _key, options: { path: string }) =>
@@ -150,13 +142,13 @@ describe("workspace changes in the Changes tab", () => {
     expect(api.fetchWorkspaceChanges).not.toHaveBeenCalled();
   });
 
-  it("shows the control for a git workspace and defaults to This chat", async () => {
+  it("defaults to uncommitted changes and offers history", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
     renderPanel();
-    const chat = await screen.findByTestId("changes-scope-session");
-    expect(chat.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("changes-scope-uncommitted").getAttribute("aria-pressed")).toBe("false");
-    expect(screen.queryByTestId("change-file-card")).toBeNull();
+    const pending = await screen.findByRole("button", { name: "Uncommitted" });
+    expect(pending).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "History" })).toBeVisible();
+    expect(screen.queryByText(/This chat|Branch vs base/)).toBeNull();
   });
 
   it("lists uncommitted files with status and loads each diff lazily", async () => {
@@ -175,13 +167,10 @@ describe("workspace changes in the Changes tab", () => {
       "tok", "websocket:chat-1", { scope: "uncommitted", base: null, path: "a.txt" }, expect.anything(),
     );
     await waitFor(() => expect(within(cards[0]).getByText("new line")).toBeTruthy());
-    expect(readChangesScopePreference().scope).toBe("uncommitted");
-    expect(JSON.parse(window.localStorage.getItem(CHANGES_SCOPE_STORAGE_KEY) ?? "{}").scope).toBe("uncommitted");
   });
 
   it("does not fetch the diff of a collapsed card", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     renderPanel();
     const card = await screen.findByTestId("change-file-card");
     await waitFor(() => expect(api.fetchWorkspaceChangeDiff).toHaveBeenCalledTimes(1));
@@ -192,53 +181,35 @@ describe("workspace changes in the Changes tab", () => {
     expect(api.fetchWorkspaceChangeDiff).not.toHaveBeenCalled();
   });
 
-  it("remembers the scope per device", async () => {
-    answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
+  it("switches between commit previews and pending edits", async () => {
+    const commits = ["latest", "earlier"].map((sha) => ({
+      sha, subject: sha, author: "Example", date: "2026-01-01T00:00:00Z",
+    }));
+    api.fetchWorkspaceChanges.mockImplementation(async (_token, _key, { scope, base }) =>
+      scope === "history"
+        ? list([file("a.txt")], { scope, commits, base_ref: base ?? "latest" })
+        : list([file("a.txt")]));
+    api.fetchWorkspaceChangeDiff.mockImplementation(async (_token, _key, { path, base }) => ({
+      ...diffFor(path), diff: { ...DIFF, text: DIFF.text.replace("new line", base ?? "pending") },
+    }));
     renderPanel();
-    const button = await screen.findByTestId("changes-scope-uncommitted");
-    expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findAllByTestId("change-file-card")).toHaveLength(1);
+    expect(await screen.findByText("pending")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText("latest", { selector: "span" })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: "History" }), { target: { value: "earlier" } });
+    expect(await screen.findByText("earlier", { selector: "span" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Uncommitted" }));
+    expect(await screen.findByText("pending")).toBeVisible();
   });
 
-  it("branch scope reads the chosen base and refetches when it changes", async () => {
-    answerWith({
-      uncommitted: list([file("a.txt")]),
-      branch: list([file("b.txt")], { scope: "branch", base_ref: "main", merge_base: "123" }),
-    });
-    renderPanel();
-    fireEvent.click(await screen.findByTestId("changes-scope-branch"));
-
-    const select = await screen.findByTestId("changes-base-select") as HTMLSelectElement;
-    expect(select.value).toBe("main");
-    expect(Array.from(select.options).map((option) => option.value)).toEqual(["main", "develop"]);
-    expect(api.fetchWorkspaceChanges).toHaveBeenLastCalledWith(
-      "tok", "websocket:chat-1", { scope: "branch", base: null }, expect.anything(),
-    );
-    expect((await screen.findByTestId("change-file-card")).getAttribute("aria-label")).toBe("b.txt");
-
-    fireEvent.change(select, { target: { value: "develop" } });
-    await waitFor(() => expect(api.fetchWorkspaceChanges).toHaveBeenLastCalledWith(
-      "tok", "websocket:chat-1", { scope: "branch", base: "develop" }, expect.anything(),
-    ));
-    expect(readChangesScopePreference()).toEqual({ scope: "branch", base: "develop" });
-  });
-
-  it("explains an empty result and a missing base", async () => {
-    answerWith({
-      uncommitted: list([]),
-      branch: list([], { scope: "branch", base_ref: null, base_candidates: [] }),
-    });
-    writeChangesScopePreference({ scope: "uncommitted" });
+  it("explains an empty working tree", async () => {
+    answerWith({ uncommitted: list([]) });
     renderPanel();
     expect((await screen.findByTestId("changes-workspace-empty")).textContent).toBe("No uncommitted changes.");
-    fireEvent.click(screen.getByTestId("changes-scope-branch"));
-    expect(await screen.findByTestId("changes-workspace-no-base")).toBeTruthy();
   });
 
   it("says when the list was capped", async () => {
     answerWith({ uncommitted: list([file("a.txt")], { truncated: true }) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     renderPanel();
     expect((await screen.findByTestId("changes-workspace-truncated")).textContent)
       .toBe("Showing only 1 file.");
@@ -246,7 +217,6 @@ describe("workspace changes in the Changes tab", () => {
 
   it("refreshes on the toolbar button and when a turn ends", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     const source = { token: "tok", sessionKey: "websocket:chat-1", active: true };
     const { rerender, onOpenFile } = renderPanel({ workspaceSource: { ...source, refreshKey: 0 } });
     await screen.findByTestId("change-file-card");
@@ -268,7 +238,6 @@ describe("workspace changes in the Changes tab", () => {
 
   it("refetches cached diffs after a refresh so an open card is never stale", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     renderPanel();
     await screen.findByTestId("change-file-card");
     await waitFor(() => expect(api.fetchWorkspaceChangeDiff).toHaveBeenCalledTimes(1));
@@ -278,7 +247,6 @@ describe("workspace changes in the Changes tab", () => {
 
   it("refetches when the window regains focus, but not in a burst", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     const now = vi.spyOn(Date, "now");
     now.mockReturnValue(1_000_000);
     renderPanel();
@@ -302,16 +270,15 @@ describe("workspace changes in the Changes tab", () => {
 
     api.fetchWorkspaceChanges.mockReset();
     api.fetchWorkspaceChanges.mockRejectedValueOnce(new Error("boom"));
-    fireEvent.click(screen.getByTestId("changes-scope-branch"));
+    fireEvent.click(screen.getByTestId("changes-scope-history"));
     const failed = await screen.findByTestId("changes-workspace-error");
-    answerWith({ branch: list([file("b.txt")], { scope: "branch", base_ref: "main" }) });
+    answerWith({ history: list([file("b.txt")], { scope: "history" }) });
     fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
     expect((await screen.findByTestId("change-file-card")).getAttribute("aria-label")).toBe("b.txt");
   });
 
   it("shows an inline retry when one diff cannot be read", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
-    writeChangesScopePreference({ scope: "uncommitted" });
     api.fetchWorkspaceChangeDiff.mockRejectedValueOnce(new Error("timeout"));
     renderPanel();
     const failed = await screen.findByTestId("change-file-diff-error");
@@ -325,7 +292,6 @@ describe("workspace changes in the Changes tab", () => {
     answerWith({
       uncommitted: list([file("a.txt"), file("gone.txt", { status: "deleted", added: 0, deleted: 3 })]),
     });
-    writeChangesScopePreference({ scope: "uncommitted" });
     const { onOpenFile } = renderPanel();
     const cards = await screen.findAllByTestId("change-file-card");
     fireEvent.click(within(cards[0]).getByTestId("change-file-open"));
@@ -337,7 +303,6 @@ describe("workspace changes in the Changes tab", () => {
 describe("workspace row in the session summary", () => {
   beforeEach(async () => {
     window.localStorage.clear();
-    resetChangesScopePreferenceCache();
     api.fetchWorkspaceChanges.mockReset();
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
@@ -376,11 +341,10 @@ describe("workspace row in the session summary", () => {
     expect(row.getAttribute("aria-label")).toBe("Workspace changes: repo on feature");
     fireEvent.click(row);
     expect(onOpenActivity).toHaveBeenCalledWith("changes");
-    expect(readChangesScopePreference().scope).toBe("uncommitted");
     expect(screen.queryByTestId("session-summary-empty")).toBeNull();
   });
 
-  it("groups the repository and this chat's edited files in one Changes section", async () => {
+  it("shows only uncommitted totals and file previews in a Git workspace", async () => {
     answerWith({ uncommitted: list([file("a.txt")]) });
     const onRevealFileChange = vi.fn();
     const { onOpenActivity } = renderSections({
@@ -395,16 +359,18 @@ describe("workspace row in the session summary", () => {
       },
     });
     const section = await screen.findByTestId("session-summary-changes");
-    const repo = await within(section).findByTestId("session-summary-workspace");
-    const files = within(section).getByRole("button", { name: "Files changed (1)" });
-    expect(screen.getAllByTestId("session-summary-changes")).toHaveLength(1);
-    // The repository leads, then the chat's files, with the file rows inside the same section.
-    expect(repo.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(within(section).getByTestId("session-summary-files")).getByRole("button"));
-    expect(onRevealFileChange).toHaveBeenCalledWith("src/app.ts");
-    fireEvent.click(files);
+    await within(section).findByTestId("session-summary-workspace");
+    const heading = within(section).getByRole("button", { name: "repo · feature" });
+    expect(heading).toHaveTextContent("+2");
+    expect(section).not.toHaveTextContent("+4");
+    expect(section).not.toHaveTextContent("app.ts");
+    fireEvent.click(heading);
+    expect(within(section).queryByText("a.txt")).toBeNull();
+    fireEvent.click(heading);
+    fireEvent.click(within(section).getByText("a.txt"));
+    expect(onRevealFileChange).toHaveBeenCalledWith("a.txt");
+    fireEvent.click(within(section).getByTestId("session-summary-workspace"));
     expect(onOpenActivity).toHaveBeenCalledWith("changes");
-    expect(readChangesScopePreference().scope).toBe("session");
   });
 
   it("calls a repository without changes clean", async () => {

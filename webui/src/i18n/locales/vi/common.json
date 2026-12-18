@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "Tiến trình",
+      "viewAllProcesses": "Xem tất cả tiến trình",
       "processesCount": "Tiến trình ({{count}})",
       "process": {
         "running": "Đang chạy",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} lần chỉnh sửa",
       "scope": {
         "label": "So sánh thay đổi",
-        "session": "Cuộc trò chuyện này",
-        "uncommitted": "Chưa commit",
-        "branch": "Nhánh so với nhánh gốc",
-        "baseLabel": "Nhánh gốc"
+        "history": "Lịch sử",
+        "uncommitted": "Chưa commit"
       },
       "refresh": "Làm mới thay đổi",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "Không thể tải thay đổi của không gian làm việc.",
         "retry": "Thử lại",
         "diffError": "Không thể tải diff này.",
-        "noBase": "Không tìm thấy nhánh gốc. Hãy chọn một nhánh để so sánh.",
+        "noCommits": "Chưa có commit nào.",
+        "emptyCommit": "Commit này không thay đổi tệp nào.",
         "cleanUncommitted": "Không có thay đổi chưa commit.",
-        "cleanBranch": "Không có thay đổi so với {{base}}.",
         "truncated_one": "Chỉ hiển thị {{count}} tệp.",
         "truncated_many": "Chỉ hiển thị {{count}} tệp đầu tiên.",
         "truncated_other": "Chỉ hiển thị {{count}} tệp đầu tiên.",

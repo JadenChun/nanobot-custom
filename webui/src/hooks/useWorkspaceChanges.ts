@@ -42,7 +42,7 @@ export function useWorkspaceChanges({
   refreshKey?: string | number;
 }): WorkspaceChangesState {
   const visible = usePageVisibility();
-  const identity = `${sessionKey ?? ""}|${scope}|${scope === "branch" ? base ?? "" : ""}`;
+  const identity = `${sessionKey ?? ""}|${scope}|${base ?? ""}`;
   const [state, setState] = useState<{
     identity: string;
     data: WorkspaceChangesResult | null;

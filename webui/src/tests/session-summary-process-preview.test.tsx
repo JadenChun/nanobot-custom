@@ -81,16 +81,49 @@ describe("processes in the session summary", () => {
     );
   }
 
-  it("previews a running process's latest output and leads the card with it", async () => {
+  it("previews a running process's latest output", async () => {
     const running = controls([process()], "compiling a\ncompiling b\ncompiling c\nbundling\n");
     renderSections(running);
     const preview = await screen.findByTestId("session-process-preview");
     expect(preview.textContent).toBe("compiling bcompiling cbundling");
     expect(running.readOutput).toHaveBeenCalledWith("proc-1", expect.any(AbortSignal), 2_000);
-    const sections = screen.getByTestId("session-summary-sections");
-    const processes = within(sections).getByRole("region", { name: "Processes" });
-    expect(sections.firstElementChild?.contains(processes)).toBe(true);
   });
+
+  it.each(["running", "exited", "timed_out", "terminated", "unknown"] as const)(
+    "keeps the summary sections in order when a process is %s",
+    async (state) => {
+      const path = "report.md";
+      render(
+        <SessionSummarySections
+          sessionKey={sessionKey}
+          token="tok"
+          active
+          onOpenActivity={vi.fn()}
+          onRevealFileChange={vi.fn()}
+          fileChanges={{
+            files: [{ key: path, path, previewPath: path, added: 1, deleted: 0, edits: [], removed: false, binary: false }],
+            added: 1, deleted: 0,
+          }}
+          artifacts={{
+            total: 1, onOpenArtifact: vi.fn(),
+            artifacts: [{
+              id: "report", kind: "document", title: "Report", path, previewPath: path,
+              mime: "text/markdown", turnId: "1", createdAt: 1, updatedAt: 1, source: "explicit",
+            }],
+          }}
+          subagents={{
+            entries: [{ child: subagent, createdAt: 1000 }],
+            statusAvailable: true,
+            onOpenHistory: vi.fn(),
+          }}
+          processes={controls([process({ state })], "")}
+        />,
+      );
+      const headings = await screen.findAllByRole("heading");
+      expect(headings.map((heading) => within(heading).getByRole("button").getAttribute("aria-label")))
+        .toEqual(["Files changed (1)", "Artifacts", "Subagents", "Processes (1)"]);
+    },
+  );
 
   it("reads no output for finished processes or while the surface is closed", async () => {
     const finished = controls([process({ state: "exited", exit_code: 0, ended_at_ms: Date.now() })], "x");

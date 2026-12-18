@@ -10,11 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useWorkspaceChanges, useWorkspaceFileDiffs } from "@/hooks/useWorkspaceChanges";
 import type { WorkspaceChangeFile } from "@/lib/api";
-import {
-  useChangesScopePreference,
-  writeChangesScopePreference,
-  type ChangesScope,
-} from "@/lib/changes-scope-preference";
 import { cn } from "@/lib/utils";
 
 /** Above this many files every card starts collapsed so a large session opens quickly. */
@@ -42,7 +37,7 @@ export interface WorkspaceChangesSource {
   refreshKey?: string | number;
 }
 
-const SCOPE_OPTIONS: readonly ChangesScope[] = ["session", "uncommitted", "branch"];
+const SCOPE_OPTIONS = ["uncommitted", "history"] as const;
 
 function workspaceFileToChange(
   file: WorkspaceChangeFile,
@@ -86,10 +81,11 @@ export function SessionChangesPanel({
   workspaceSource?: WorkspaceChangesSource;
 }) {
   const { t } = useTranslation("common");
-  const preference = useChangesScopePreference();
   const sourceKey = workspaceSource?.sessionKey ?? null;
-  const workspaceScope = preference.scope === "branch" ? "branch" : "uncommitted";
-  const workspaceBase = workspaceScope === "branch" ? preference.base : null;
+  const [workspaceScope, setWorkspaceScope] = useState<typeof SCOPE_OPTIONS[number]>("uncommitted");
+  const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
+  const history = workspaceScope === "history";
+  const workspaceBase = history ? selectedCommit : null;
   const workspace = useWorkspaceChanges({
     token: workspaceSource?.token ?? "",
     sessionKey: sourceKey,
@@ -98,23 +94,19 @@ export function SessionChangesPanel({
     enabled: !!workspaceSource && !!sourceKey && workspaceSource.active,
     refreshKey: workspaceSource?.refreshKey,
   });
+  const gitData = workspace.data?.is_git ? workspace.data : null;
   const diffs = useWorkspaceFileDiffs({
     token: workspaceSource?.token ?? "",
     sessionKey: sourceKey,
     scope: workspaceScope,
-    base: workspaceBase,
+    base: history ? gitData?.base_ref ?? selectedCommit : null,
     revision: workspace.revision,
   });
-  const gitData = workspace.data?.is_git ? workspace.data : null;
-  // The scope control must not vanish while a scope switch is loading, so remember
-  // what the last answer for this session said.
-  const [gitKnown, setGitKnown] = useState<{ key: string | null; git: boolean }>({ key: null, git: false });
-  useEffect(() => {
-    if (workspace.data) setGitKnown({ key: sourceKey, git: workspace.data.is_git });
-  }, [sourceKey, workspace.data]);
-  const isGit = gitKnown.key === sourceKey && gitKnown.git;
-  const scope: ChangesScope = isGit ? preference.scope : "session";
-  const showWorkspace = scope !== "session";
+  const isGit = !!gitData || history;
+  const fallback = workspace.error && summary.files.length > 0;
+  const showWorkspace = isGit || (!!sourceKey && !workspace.data && !fallback);
+  const commits = gitData?.commits;
+  const selected = commits?.find((item) => item.sha === gitData?.base_ref);
 
   const sessionFiles = summary.files;
   const workspaceFiles = useMemo(
@@ -125,8 +117,8 @@ export function SessionChangesPanel({
     [diffs.entries, gitData],
   );
   const files = showWorkspace ? workspaceFiles : sessionFiles;
-  const totals = showWorkspace && gitData
-    ? { added: gitData.totals.added, deleted: gitData.totals.deleted }
+  const totals = showWorkspace
+    ? gitData?.totals ?? { added: 0, deleted: 0 }
     : { added: summary.added, deleted: summary.deleted };
   const statusByPath = useMemo(
     () => new Map((gitData?.files ?? []).map((file) => [file.path, file.status] as const)),
@@ -210,36 +202,51 @@ export function SessionChangesPanel({
                   key={option}
                   type="button"
                   data-testid={"changes-scope-" + option}
-                  aria-pressed={scope === option}
+                  aria-pressed={workspaceScope === option}
                   className={cn(
                     "rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                    scope === option && "bg-background text-foreground shadow-sm",
+                    workspaceScope === option && "bg-background text-foreground shadow-sm",
                   )}
-                  onClick={() => writeChangesScopePreference({ scope: option })}
+                  onClick={() => {
+                    if (option === workspaceScope) return;
+                    setWorkspaceScope(option);
+                    setSelectedCommit(null);
+                    setFilter("");
+                    setOverrides(new Map());
+                    setDefaultExpanded(null);
+                  }}
                 >
                   {t("thread.changes.scope." + option)}
                 </button>
               ))}
             </div>
-            {scope === "branch" && gitData ? (
-              <select
-                data-testid="changes-base-select"
-                aria-label={t("thread.changes.scope.baseLabel")}
-                value={workspaceBase ?? gitData.base_ref ?? ""}
-                className="h-7 min-w-0 max-w-[10rem] truncate rounded-md border border-border/60 bg-background px-1.5 text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                onChange={(event) => writeChangesScopePreference({ base: event.target.value || null })}
-              >
-                {(() => {
-                  const current = workspaceBase ?? gitData.base_ref;
-                  const names = current && !gitData.base_candidates.includes(current)
-                    ? [current, ...gitData.base_candidates]
-                    : gitData.base_candidates;
-                  return names.length === 0 ? <option value="">{"—"}</option> : names.map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ));
-                })()}
-              </select>
-            ) : null}
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+              {gitData?.branch ?? gitData?.head}
+            </span>
+          </div>
+        ) : null}
+        {history && selected && commits ? (
+          <div className="min-w-0 space-y-1">
+            <select
+              aria-label={t("thread.changes.scope.history")}
+              className="h-9 w-full min-w-0 truncate rounded-md border border-border/60 bg-background px-2 text-xs"
+              title={selected.subject}
+              value={selected.sha}
+              onChange={(event) => {
+                setSelectedCommit(event.target.value);
+                setFilter("");
+                setOverrides(new Map());
+              }}
+            >
+              {commits.map((commit) => (
+                <option key={commit.sha} value={commit.sha}>
+                  {commit.sha.slice(0, 7)} · {commit.subject}
+                </option>
+              ))}
+            </select>
+            <div className="truncate text-[11px] text-muted-foreground">
+              {selected.author} · {new Date(selected.date).toLocaleString()}
+            </div>
           </div>
         ) : null}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -351,15 +358,11 @@ export function SessionChangesPanel({
               {t("thread.changes.workspace.loading")}
             </p>
           )
-        ) : showWorkspace && gitData && scope === "branch" && !gitData.base_ref ? (
-          <p className="text-xs text-muted-foreground" data-testid="changes-workspace-no-base">
-            {t("thread.changes.workspace.noBase")}
-          </p>
         ) : files.length === 0 ? (
           <p className="text-xs text-muted-foreground" data-testid="changes-workspace-empty">
             {showWorkspace
-              ? scope === "branch"
-                ? t("thread.changes.workspace.cleanBranch", { base: gitData?.base_ref ?? "" })
+              ? history
+                ? t(selected ? "thread.changes.workspace.emptyCommit" : "thread.changes.workspace.noCommits")
                 : t("thread.changes.workspace.cleanUncommitted")
               : t("thread.sessionInfo.nothingYet")}
           </p>
@@ -377,6 +380,7 @@ export function SessionChangesPanel({
               onOpenFile={onOpenFile}
               resolveJumpToTurn={showWorkspace ? undefined : resolveJumpToTurn}
               workspace={showWorkspace ? {
+                historical: history,
                 statusLabel: t("thread.changes.workspace.status." + (statusByPath.get(file.path) ?? "modified")),
                 load: diffs.entries.get(file.path)?.load ?? "idle",
                 onVisible: () => diffs.ensure(file.path),

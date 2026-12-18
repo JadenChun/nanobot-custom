@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { CalendarClock, ChevronRight, CircleAlert, FilePen, GitBranch } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -11,14 +11,13 @@ import {
   type SessionArtifactsListProps,
 } from "@/components/thread/SessionArtifactList";
 import {
-  isProcessActive,
   SessionProcessSummary,
   type SessionProcessControls,
 } from "@/components/thread/SessionProcessList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import { useSessionAutomationJobs } from "@/hooks/useSessionAutomationJobs";
 import { useWorkspaceChanges } from "@/hooks/useWorkspaceChanges";
-import { writeChangesScopePreference } from "@/lib/changes-scope-preference";
+import { PreviewHeading } from "./PreviewHeading";
 import { currentLocale } from "@/i18n";
 import { fmtDateTime } from "@/lib/format";
 import type { SessionAutomationJob } from "@/lib/types";
@@ -79,132 +78,117 @@ export function SessionSummarySections({
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
   // Only gateway chats own a workspace; the read runs when the surface opens and on turn end.
+  const checkWorkspace = active && sessionKey.startsWith("websocket:");
   const workspace = useWorkspaceChanges({
     token,
     sessionKey,
     scope: "uncommitted",
     base: null,
-    enabled: active && sessionKey.startsWith("websocket:"),
+    enabled: checkWorkspace,
     refreshKey: workspaceRefreshKey,
   });
   const repository = workspace.data?.is_git ? workspace.data : null;
-  const openChatChanges = () => {
-    writeChangesScopePreference({ scope: "session" });
-    onOpenActivity("changes");
-  };
-  const openRepositoryChanges = () => {
-    writeChangesScopePreference({ scope: "uncommitted" });
-    onOpenActivity("changes");
-  };
+  const [filesExpanded, setFilesExpanded] = useState(true);
   const hasArtifacts = !!artifacts?.artifacts.length;
-  const files = fileChanges?.files ?? [];
+  const pending = checkWorkspace && !workspace.data && !workspace.error;
+  const files = repository
+    ? repository.files.map((file) => ({
+        ...file, key: file.path, previewPath: file.path, removed: file.status === "deleted",
+      }))
+    : pending ? [] : fileChanges?.files ?? [];
+  const totals = repository?.totals ?? fileChanges;
+  const fileLabel = t("thread.sessionInfo.filesChangedCount", { count: files.length });
+  const repoLabel = repository && [repository.repo_name, repository.branch ?? repository.head?.slice(0, 7)]
+    .filter(Boolean).join(" · ");
+  const canPreview = !!onRevealFileChange && files.length > 0;
   const hasSubagents = !!subagents?.entries.length;
   // Automations only earn space when there is something to show or act on.
   const showAutomations = jobs.length > 0 || loadFailed;
   const hasProcesses = !!processes?.processes.length;
   const hasChanges = files.length > 0 || !!repository;
-  const empty = !hasArtifacts && !hasChanges && !hasSubagents && !hasProcesses && !showAutomations;
-  // A live process is what the user is waiting on, so it leads the card while it runs.
-  const processesFirst = !!processes?.processes.some(isProcessActive);
-  const processSection = hasProcesses && processes ? (
-    <SessionProcessSummary
-      controls={processes}
-      active={active}
-      onOpenAll={() => onOpenActivity("processes")}
-      onOpenProcess={onOpenProcess}
-    />
-  ) : null;
+  const empty = !pending && !hasArtifacts && !hasChanges && !hasSubagents && !hasProcesses && !showAutomations;
 
   return (
     <div className="space-y-2" data-testid="session-summary-sections">
-      {processesFirst ? processSection : null}
-      {hasArtifacts && artifacts ? (
-        <SessionArtifactList {...artifacts} onViewAll={() => onOpenActivity("artifacts")} />
-      ) : null}
-      {hasChanges ? (
-        // The repository and the files this chat edited answer one question (what changed
-        // here), so they share one section: the repository first, then this chat's files.
+      {hasChanges && totals ? (
         <section
           aria-label={t("thread.sessionInfo.changes")}
           data-testid="session-summary-changes"
           className="space-y-0.5 border-t border-border/45 pt-2 first:border-t-0 first:pt-0"
         >
-          {repository ? (
+          {canPreview ? (
+            <PreviewHeading
+              icon={repository ? GitBranch : FilePen}
+              label={repoLabel || fileLabel}
+              expanded={filesExpanded}
+              onToggle={() => setFilesExpanded(!filesExpanded)}
+            >
+              <span className="text-[11px]">
+                <DiffPair added={totals.added} deleted={totals.deleted} />
+              </span>
+            </PreviewHeading>
+          ) : null}
+          {canPreview && filesExpanded && onRevealFileChange ? (
+            <ul className="mt-0.5" data-testid="session-summary-files">
+              {files.slice(0, SUMMARY_FILE_ROWS).map((file) => (
+                <li key={file.key}>
+                  <button
+                    type="button"
+                    title={file.path}
+                    aria-label={t("thread.changes.reviewFile", { path: file.path })}
+                    onClick={() => onRevealFileChange(file.previewPath)}
+                    className="flex w-full min-w-0 items-center gap-2 rounded-lg py-1 ps-7 pe-1.5 text-start text-[12px] transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", file.removed && "line-through opacity-70")}>
+                      {splitFilePath(file.path).name}
+                    </span>
+                    {file.removed || file.binary ? null : (
+                      <span className="shrink-0 text-[11px]">
+                        <DiffPair added={file.added} deleted={file.deleted} />
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {!canPreview || filesExpanded ? (
             <button
               type="button"
-              data-testid="session-summary-workspace"
-              aria-label={t("thread.sessionInfo.workspaceChanges", {
-                repo: repository.repo_name ?? "",
-                branch: repository.branch ?? "",
-              })}
-              onClick={openRepositoryChanges}
-              className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              data-testid={repository ? "session-summary-workspace" : undefined}
+              aria-label={!repository && !canPreview ? fileLabel : repository ? t("thread.sessionInfo.workspaceChanges", {
+                repo: repository.repo_name ?? "", branch: repository.branch ?? "",
+              }) : undefined}
+              title={!repository && historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
+              onClick={() => onOpenActivity("changes")}
+              className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-start text-[11.5px] text-muted-foreground hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/40"
             >
-              <GitBranch className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
-                {[repository.repo_name, repository.branch ?? repository.head?.slice(0, 7)]
-                  .filter((part): part is string => !!part).join(" · ")}
+              {!canPreview && (repository ? <GitBranch className="size-3.5" /> : <FilePen className="size-3.5" />)}
+              <span className="min-w-0 flex-1 truncate">
+                {canPreview ? (repository ? fileLabel : t("thread.sessionInfo.changes")) : repoLabel || fileLabel}
               </span>
-              <span className="shrink-0 text-[11px]">
-                {repository.totals.files === 0 ? (
-                  <span className="text-muted-foreground">{t("thread.sessionInfo.workspaceClean")}</span>
-                ) : (
-                  <DiffPair added={repository.totals.added} deleted={repository.totals.deleted} />
-                )}
-              </span>
-              <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
+              {!canPreview && (files.length === 0
+                ? t("thread.sessionInfo.workspaceClean")
+                : <DiffPair added={totals.added} deleted={totals.deleted} />)}
+              <ChevronRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden />
             </button>
           ) : null}
-          {files.length && fileChanges ? (
-            <>
-              <button
-                type="button"
-                aria-label={t("thread.sessionInfo.filesChangedCount", { count: files.length })}
-                title={historyPartial ? t("thread.sessionInfo.loadedHistoryOnly") : undefined}
-                onClick={openChatChanges}
-                className="flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5 text-start transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <FilePen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
-                  {t("thread.sessionInfo.filesChangedCount", { count: files.length })}
-                </span>
-                <span className="shrink-0 text-[11px]">
-                  <DiffPair added={fileChanges.added} deleted={fileChanges.deleted} />
-                </span>
-                <ChevronRight className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden />
-              </button>
-              {onRevealFileChange ? (
-                <ul className="mt-0.5" data-testid="session-summary-files">
-                  {files.slice(0, SUMMARY_FILE_ROWS).map((file) => (
-                    <li key={file.key}>
-                      <button
-                        type="button"
-                        title={file.path}
-                        aria-label={t("thread.changes.reviewFile", { path: file.path })}
-                        onClick={() => onRevealFileChange(file.previewPath)}
-                        className="flex w-full min-w-0 items-center gap-2 rounded-lg py-1 ps-7 pe-1.5 text-start text-[12px] transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                      >
-                        <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", file.removed && "line-through opacity-70")}>
-                          {splitFilePath(file.path).name}
-                        </span>
-                        {file.removed || file.binary ? null : (
-                          <span className="shrink-0 text-[11px]">
-                            <DiffPair added={file.added} deleted={file.deleted} />
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </>
-          ) : null}
         </section>
+      ) : null}
+      {hasArtifacts && artifacts ? (
+        <SessionArtifactList {...artifacts} onViewAll={() => onOpenActivity("artifacts")} />
       ) : null}
       {hasSubagents && subagents ? (
         <SubagentList {...subagents} onViewAll={() => onOpenActivity("subagents")} />
       ) : null}
-      {processesFirst ? null : processSection}
+      {hasProcesses && processes ? (
+        <SessionProcessSummary
+          controls={processes}
+          active={active}
+          onOpenAll={() => onOpenActivity("processes")}
+          onOpenProcess={onOpenProcess}
+        />
+      ) : null}
       {showAutomations ? (
         <section
           aria-label={t("thread.sessionInfo.automations")}

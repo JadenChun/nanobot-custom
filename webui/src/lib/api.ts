@@ -1068,7 +1068,14 @@ export function isSessionProcess(value: unknown): value is SessionProcess {
     && typeof value.has_output === "boolean";
 }
 
-export type WorkspaceChangeScope = "uncommitted" | "branch";
+export type WorkspaceChangeScope = "uncommitted" | "branch" | "history";
+
+export interface WorkspaceCommit {
+  sha: string;
+  author: string;
+  date: string;
+  subject: string;
+}
 export type WorkspaceChangeStatus =
   | "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflicted";
 
@@ -1089,7 +1096,8 @@ export interface WorkspaceChangeList {
   branch: string | null;
   head: string | null;
   upstream: string | null;
-  /** Ref the branch scope was compared against; null for the uncommitted scope. */
+  commits?: WorkspaceCommit[];
+  /** Branch comparison ref or selected commit ID. */
   base_ref: string | null;
   merge_base: string | null;
   base_candidates: string[];
@@ -1130,7 +1138,11 @@ function isWorkspaceChangesResult(value: unknown): value is WorkspaceChangesResu
   if (!isObjectRecord(value)) return false;
   if (value.is_git === false) return typeof value.project_path === "string";
   return value.is_git === true
-    && (value.scope === "uncommitted" || value.scope === "branch")
+    && (value.scope === "uncommitted" || value.scope === "branch"
+      || (value.scope === "history" && Array.isArray(value.commits)
+        && value.commits.every((commit) => isObjectRecord(commit)
+          && typeof commit.sha === "string" && typeof commit.author === "string"
+          && typeof commit.date === "string" && typeof commit.subject === "string")))
     && isNullableString(value.repo_name)
     && isNullableString(value.branch)
     && isNullableString(value.base_ref)
@@ -1146,7 +1158,7 @@ function isWorkspaceChangesResult(value: unknown): value is WorkspaceChangesResu
 
 function workspaceChangesQuery(scope: WorkspaceChangeScope, base?: string | null, path?: string): string {
   const params = new URLSearchParams({ scope });
-  if (scope === "branch" && base) params.set("base", base);
+  if (scope !== "uncommitted" && base) params.set("base", base);
   if (path !== undefined) params.set("path", path);
   return params.toString();
 }

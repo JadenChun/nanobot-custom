@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "程序",
+      "viewAllProcesses": "查看所有程序",
       "processesCount": "程序（{{count}}）",
       "process": {
         "running": "執行中",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} 次編輯",
       "scope": {
         "label": "比較變更",
-        "session": "此對話",
-        "uncommitted": "未提交",
-        "branch": "分支與基準",
-        "baseLabel": "基準分支"
+        "history": "歷史記錄",
+        "uncommitted": "未提交"
       },
       "refresh": "重新整理變更",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "無法載入工作區變更。",
         "retry": "重試",
         "diffError": "無法載入此差異。",
-        "noBase": "找不到基準分支。請選擇一個進行比較。",
+        "noCommits": "尚無提交。",
+        "emptyCommit": "此提交沒有檔案變更。",
         "cleanUncommitted": "沒有未提交的變更。",
-        "cleanBranch": "與 {{base}} 相比沒有變更。",
         "truncated_one": "僅顯示 {{count}} 個檔案。",
         "truncated_many": "僅顯示前 {{count}} 個檔案。",
         "truncated_other": "僅顯示前 {{count}} 個檔案。",

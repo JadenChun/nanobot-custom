@@ -8756,10 +8756,9 @@ describe("ThreadShell", () => {
       history.focus();
       fireEvent.click(history);
       expect(await screen.findByText("The child findings.")).toBeVisible();
-      // The docked history takes the width of the summary card; closing it
-      // returns focus to the remounted Session details trigger.
+      expect(history).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Close subagent activity" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Session details" })).toHaveFocus());
+      await waitFor(() => expect(history).toHaveFocus());
       expect(parentRead).toHaveBeenCalledTimes(initialParentReads);
       expect(inventoryRead).toHaveBeenCalledTimes(1);
 
@@ -9009,7 +9008,7 @@ describe("ThreadShell", () => {
       });
       await screen.findByText(replyText("Saved answer"));
       expectCurrentOverview();
-      fireEvent.click(overview.getByRole("button", { name: "Files changed (2)" }));
+      fireEvent.click(overview.getByRole("button", { name: "Changes" }));
 
       const panel = within(screen.getByRole("complementary", { name: "Chat side panel" }));
       expect(panel.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
@@ -9018,16 +9017,11 @@ describe("ThreadShell", () => {
         expect(panel.getAllByRole("button", { name: /^Open src\// }).map((row) => row.getAttribute("aria-label")))
           .toEqual(["Open src/b.py", "Open src/a.py"]);
       };
-      expectFiles();
-      await waitFor(() => expect(screen.queryByRole("region", { name: "Session" })).not.toBeInTheDocument());
-      // With the panel docked the gutter card is gone; the same header button
-      // opens the summary menu, and each view is its own tab.
-      const menuTrigger = screen.getByRole("button", { name: "Session details" });
-      expect(menuTrigger).toHaveAttribute("aria-pressed", "false");
-      fireEvent.click(menuTrigger);
-      const menu = within(await screen.findByTestId("session-summary-menu"));
-      fireEvent.click(menu.getByRole("button", { name: "View all subagents" }));
-      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
+      await waitFor(expectFiles);
+      expect(card).toBeVisible();
+      fireEvent.click(overview.getByRole("button", { name: "View all subagents" }));
+      expect(card).toBeVisible();
+      expect(panel.getByRole("tab", { name: "Changes" })).toBeVisible();
       expect(panel.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
       expect(panel.getByRole("button", { name: "Open history for " + task })).toBeVisible();
       fireEvent.click(panel.getByRole("tab", { name: "Changes" }));
@@ -9518,7 +9512,7 @@ describe("ThreadShell mobile side panel back stack", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Session details" }));
       const menu = within(await screen.findByTestId("session-summary-menu"));
-      fireEvent.click(menu.getByRole("button", { name: "Files changed (1)" }));
+      fireEvent.click(menu.getByRole("button", { name: "Changes" }));
 
       await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
       expect(await screen.findByRole("dialog")).toHaveTextContent("Changes");
@@ -9566,7 +9560,7 @@ describe("ThreadShell mobile side panel back stack", () => {
       installMobileRuntime(fakeMobileRuntime);
       resize(500);
       fireEvent.click(screen.getByRole("button", { name: "Session details" }));
-      fireEvent.click(within(await screen.findByTestId("session-summary-menu")).getByRole("button", { name: "Files changed (1)" }));
+      fireEvent.click(within(await screen.findByTestId("session-summary-menu")).getByRole("button", { name: "Changes" }));
       const dialog = await screen.findByRole("dialog", { name: "Changes" });
 
       fireEvent.click(within(dialog).getByRole("button", { name: "Close Session details" }));

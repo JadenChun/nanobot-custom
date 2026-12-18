@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "Processes",
+      "viewAllProcesses": "View all processes",
       "processesCount": "Processes ({{count}})",
       "process": {
         "running": "Running",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} edits",
       "scope": {
         "label": "Compare changes",
-        "session": "This chat",
-        "uncommitted": "Uncommitted",
-        "branch": "Branch vs base",
-        "baseLabel": "Base branch"
+        "history": "History",
+        "uncommitted": "Uncommitted"
       },
       "refresh": "Refresh changes",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "Couldn’t load the workspace changes.",
         "retry": "Retry",
         "diffError": "Couldn’t load this diff.",
-        "noBase": "No base branch was found. Pick one to compare against.",
+        "noCommits": "No commits yet.",
+        "emptyCommit": "This commit has no file changes.",
         "cleanUncommitted": "No uncommitted changes.",
-        "cleanBranch": "No changes compared with {{base}}.",
         "truncated_one": "Showing only {{count}} file.",
         "truncated_many": "Showing only the first {{count}} files.",
         "truncated_other": "Showing only the first {{count}} files.",

@@ -33,7 +33,7 @@ import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
 import { SessionActivityPanel, type SessionActivityPanelView } from "@/components/thread/SessionActivityPanel";
 import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
 import { SessionSummaryMenu } from "@/components/thread/summary/SessionSummaryMenu";
-import { threadColumnLayout } from "@/components/thread/thread-column-layout";
+import { MIN_DOCKED_CHAT_WIDTH, threadColumnLayout } from "@/components/thread/thread-column-layout";
 import type { SessionActivityView } from "@/components/thread/summary/SessionSummarySections";
 import { summarizeSessionFileChanges, type SessionFileChangeSummary } from "@/components/thread/session-file-changes";
 import type { SessionSubagents } from "@/components/thread/SubagentList";
@@ -62,7 +62,6 @@ import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { SessionProcessStrip } from "@/components/thread/SessionProcessList";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
-import { writeChangesScopePreference } from "@/lib/changes-scope-preference";
 import { ProcessTerminalPanel } from "@/components/thread/process/ProcessTerminalPanel";
 import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { MIN_INSPECTOR_DOCK_WIDTH, ThreadInspector, type InspectorTab } from "@/components/thread/ThreadInspector";
@@ -3788,8 +3787,6 @@ export function ThreadShell({
 
   const handleRevealFileChange = useCallback((path: string) => {
     if (!historyKey || historyAccessDenied) return;
-    // The summary row names a file edited in this chat; make sure that scope is showing.
-    writeChangesScopePreference({ scope: "session" });
     openInspectorTab("changes", { reveal: { file: path } });
     setInspectorCollapsed(false);
   }, [historyAccessDenied, historyKey, openInspectorTab]);
@@ -4356,14 +4353,14 @@ export function ThreadShell({
   // The header button is available whenever a session exists, at every width (plan D6): it
   // opens the summary menu. A pane with room for the right rail beside the message column
   // (moving the column left on laptop-sized panes) shows the card, and the button toggles it.
-  const columnLayout = threadColumnLayout(effectiveChatPaneWidth);
+  const columnLayout = threadColumnLayout(
+    effectiveChatPaneWidth,
+    inspectorOpen && inspectorDocked ? MIN_DOCKED_CHAT_WIDTH : undefined,
+  );
   const sessionSummaryAvailable = Boolean(historyKey);
   const sessionSummaryGutterAvailable = sessionSummaryAvailable
     && !isMobileRuntimeActive()
     && columnLayout.railFits
-    // Beside a docked side panel the card only shows if the column keeps its full width,
-    // rather than squeezing chat into a third column.
-    && (columnLayout.fullColumn || !(inspectorOpen && inspectorDocked))
     && !inspectorModal;
   // With no explicit choice the card shows wherever it fits.
   const sessionSummaryVisible = sessionSummaryGutterAvailable && (
@@ -4657,9 +4654,10 @@ export function ThreadShell({
             onClose={() => closeInspectorTab(key)}
           >
             <SessionChangesPanel
+              key={entry.openNonce}
               summary={summaryData?.files ?? EMPTY_FILE_CHANGES}
               partial={summaryHistoryPartial}
-              reveal={entry.reveal?.file ? { file: entry.reveal.file, nonce: entry.revealNonce } : null}
+              reveal={entry.openNonce === entry.revealNonce && entry.reveal?.file ? { file: entry.reveal.file, nonce: entry.revealNonce } : null}
               onOpenFile={handleOpenFilePreview}
               resolveJumpToTurn={resolveJumpToTurn}
               workspaceSource={{
@@ -4971,6 +4969,7 @@ export function ThreadShell({
         tabs={inspectorTabs}
         selected={inspectorTab}
         containerWidth={shellWidth}
+        reserveSummary={sessionSummaryAvailable && !isMobileRuntimeActive() && sessionSummaryPreference !== "hidden"}
         forceSheet={processSheet}
         visible={inspectorVisible}
         headerActions={rightPanelActionsInInspector ? generatedAssetsAction : undefined}

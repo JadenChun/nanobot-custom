@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "Processus",
+      "viewAllProcesses": "Voir tous les processus",
       "processesCount": "Processus ({{count}})",
       "process": {
         "running": "En cours",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} modifications",
       "scope": {
         "label": "Comparer les modifications",
-        "session": "Cette discussion",
-        "uncommitted": "Non validées",
-        "branch": "Branche par rapport à la base",
-        "baseLabel": "Branche de base"
+        "history": "Historique",
+        "uncommitted": "Non validées"
       },
       "refresh": "Actualiser les modifications",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "Impossible de charger les modifications de l’espace de travail.",
         "retry": "Réessayer",
         "diffError": "Impossible de charger ce diff.",
-        "noBase": "Aucune branche de base trouvée. Choisissez-en une pour comparer.",
+        "noCommits": "Aucun commit pour le moment.",
+        "emptyCommit": "Ce commit ne modifie aucun fichier.",
         "cleanUncommitted": "Aucune modification non validée.",
-        "cleanBranch": "Aucune modification par rapport à {{base}}.",
         "truncated_one": "Seulement {{count}} fichier affiché.",
         "truncated_many": "Seuls les {{count}} premiers fichiers sont affichés.",
         "truncated_other": "Seuls les {{count}} premiers fichiers sont affichés.",

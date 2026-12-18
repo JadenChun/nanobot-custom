@@ -331,7 +331,7 @@ describe("session processes", () => {
     expect(within(await screen.findByRole("dialog", { name: "Session" })).getByText(summary)).toBeVisible();
   });
 
-  it("collapses completed processes to a single compact summary row and keeps full history in the inspector", async () => {
+  it("previews completed processes and keeps full history in the inspector", async () => {
     gatewayReads(() => [
       exitedProcess({
         process_id: "proc/7",
@@ -357,13 +357,16 @@ describe("session processes", () => {
     const card = within(screen.getByTestId("session-summary-card"));
     const header = card.getByRole("button", { name: "Processes (2)" });
     expect(header).toHaveTextContent("1 failed");
-    expect(card.queryByText("Monitor benchmark")).not.toBeInTheDocument();
-    expect(card.queryByText("Apply template")).not.toBeInTheDocument();
+    expect(card.getByText("Monitor benchmark")).toBeVisible();
+    expect(card.getByText("Apply template")).toBeVisible();
     expect(card.queryByText("/home/user/very-long-workspace-path")).not.toBeInTheDocument();
     expect(card.queryByText("Resumes on exit")).not.toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
 
     fireEvent.click(header);
+    expect(card.queryByText("Monitor benchmark")).toBeNull();
+    fireEvent.click(header);
+    fireEvent.click(card.getByRole("button", { name: "View all processes" }));
     const panel = within(screen.getByRole("tabpanel", { name: "Processes" }));
     expect(panel.getByText("1 failed · 1 completed")).toBeVisible();
     expect(panel.getByText("Monitor benchmark")).toBeVisible();
@@ -382,7 +385,7 @@ describe("session processes", () => {
     expect(terminal.getByTestId("process-terminal-duration")).toHaveTextContent("2m");
   });
 
-  it("shows only active processes in the summary card, prioritizes them first, and auto-expands output when clicked", async () => {
+  it("shows active processes first in the summary card, and auto-expands output when clicked", async () => {
     let outputText = "server listening on :8765";
     gatewayReads(() => [
       exitedProcess({
@@ -407,7 +410,7 @@ describe("session processes", () => {
     expect(card.getByRole("button", { name: "Processes (2)" })).toHaveTextContent("1 running");
     expect(card.getByText("Long running server")).toBeVisible();
     expect(card.queryByText("Resumes on exit")).not.toBeInTheDocument();
-    expect(card.queryByText("Older finished job")).not.toBeInTheDocument();
+    expect(card.getByText("Older finished job")).toBeVisible();
     expect(card.queryByText("/repo/server")).not.toBeInTheDocument();
     expect(card.queryByRole("button", { name: "Output" })).not.toBeInTheDocument();
 
@@ -418,7 +421,7 @@ describe("session processes", () => {
     expect(panel.getByText("/repo/server")).toBeVisible();
 
     // The Processes tab lists the running job first and its rows open the same tab.
-    fireEvent.click(screen.getByRole("button", { name: /Processes \(2\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: "View all processes" }));
     const list = within(screen.getByRole("tabpanel", { name: "Processes" }));
     const rows = list.getAllByRole("listitem");
     expect(rows).toHaveLength(2);

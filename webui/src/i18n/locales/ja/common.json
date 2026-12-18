@@ -1277,6 +1277,7 @@
     },
     "sessionInfo": {
       "processes": "プロセス",
+      "viewAllProcesses": "すべてのプロセスを表示",
       "processesCount": "プロセス（{{count}}）",
       "process": {
         "running": "実行中",
@@ -1702,10 +1703,8 @@
       "editCount_other": "{{count}} 件の編集",
       "scope": {
         "label": "変更を比較",
-        "session": "このチャット",
-        "uncommitted": "未コミット",
-        "branch": "ブランチとベースの差分",
-        "baseLabel": "ベースブランチ"
+        "history": "履歴",
+        "uncommitted": "未コミット"
       },
       "refresh": "変更を更新",
       "workspace": {
@@ -1713,9 +1712,9 @@
         "error": "ワークスペースの変更を読み込めませんでした。",
         "retry": "再試行",
         "diffError": "この差分を読み込めませんでした。",
-        "noBase": "ベースブランチが見つかりません。比較するブランチを選択してください。",
+        "noCommits": "コミットはまだありません。",
+        "emptyCommit": "このコミットにファイルの変更はありません。",
         "cleanUncommitted": "未コミットの変更はありません。",
-        "cleanBranch": "{{base}} との差分はありません。",
         "truncated_one": "{{count}} 件のファイルのみ表示しています。",
         "truncated_many": "最初の {{count}} 件のファイルのみ表示しています。",
         "truncated_other": "最初の {{count}} 件のファイルのみ表示しています。",

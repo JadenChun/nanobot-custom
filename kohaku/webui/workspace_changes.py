@@ -42,8 +42,8 @@ MAX_BASE_CANDIDATES = 8
 _BINARY_SNIFF_BYTES = 8192
 _BASE_REF_MAX_CHARS = 200
 
-Scope = Literal["uncommitted", "branch"]
-SCOPES: tuple[Scope, ...] = ("uncommitted", "branch")
+Scope = Literal["uncommitted", "branch", "history"]
+SCOPES: tuple[Scope, ...] = ("uncommitted", "branch", "history")
 
 _STATUS_BY_LETTER = {
     "A": "added",
@@ -342,7 +342,28 @@ class ChangeSet:
     base_candidates: list[str]
     files: list[ChangedFile]
     truncated: bool
-    diff_base: str | None
+    revisions: tuple[str, ...]
+    commits: list[dict[str, str]]
+
+
+async def _recent_commits(project: Path, root: Path) -> list[dict[str, str]]:
+    # A path filter would omit empty commits and simplify merge history at the root.
+    paths = () if project.resolve() == root.resolve() else (".",)
+    result = await _git(
+        project, "log", "--no-show-signature", "--no-ext-diff", "--no-textconv",
+        "-50", "-z", "--format=%H%x00%P%x00%an%x00%aI%x00%s", "HEAD", "--", *paths,
+    )
+    if result.code or result.overflow:
+        raise WorkspaceChangesError(500, "Cannot read the commit history.")
+    fields = result.stdout.decode("utf-8", errors="replace").split("\0")
+    commits: list[dict[str, str]] = []
+    for index in range(0, len(fields) - 1, 5):
+        sha, parents, author, date, subject = fields[index:index + 5]
+        commits.append({
+            "sha": sha, "parent": parents.partition(" ")[0], "author": author[:200],
+            "date": date, "subject": subject[:500],
+        })
+    return commits
 
 
 async def _empty_tree(project: Path) -> str:
@@ -355,11 +376,21 @@ async def _compute(project: Path, scope: Scope, base: str | None) -> ChangeSet |
     info = await _repo_info(project)
     if info is None:
         return None
-    candidates = await _base_candidates(project, info)
+    candidates = [] if scope == "history" else await _base_candidates(project, info)
     base_ref: str | None = None
     merge_base: str | None = None
     diff_base: str | None
-    if scope == "branch":
+    commits: list[dict[str, str]] = []
+    if scope == "history":
+        commits = await _recent_commits(project, info.root) if info.has_head else []
+        selected = next((item for item in commits if base is None or item["sha"] == base), None)
+        if base and not selected:
+            raise WorkspaceChangesError(400, "Select a recent commit.")
+        diff_base = None
+        if selected:
+            base_ref = selected["sha"]
+            diff_base = selected["parent"] or await _empty_tree(project)
+    elif scope == "branch":
         if base is not None:
             if await _verify_commit(project, base) is None:
                 raise WorkspaceChangesError(400, "invalid base")
@@ -377,15 +408,18 @@ async def _compute(project: Path, scope: Scope, base: str | None) -> ChangeSet |
     else:
         diff_base = "HEAD" if info.has_head else await _empty_tree(project)
 
+    revisions: tuple[str, ...] = (diff_base,) if diff_base else ()
+    if scope == "history" and base_ref:
+        revisions += (base_ref,)
     tracked: list[ChangedFile] = []
     if diff_base is not None:
         common = ("diff", "--no-ext-diff", "--no-textconv", "--relative", "-M", "-z")
-        status_result = await _git(project, *common, "--name-status", diff_base, "--")
+        status_result = await _git(project, *common, "--name-status", *revisions, "--")
         if status_result.overflow:
             raise WorkspaceChangesError(413, "too many changes")
         if status_result.code != 0:
             raise WorkspaceChangesError(500, "git diff failed")
-        numstat_result = await _git(project, *common, "--numstat", diff_base, "--")
+        numstat_result = await _git(project, *common, "--numstat", *revisions, "--")
         if numstat_result.overflow:
             raise WorkspaceChangesError(413, "too many changes")
         stats = _parse_numstat(numstat_result.stdout) if numstat_result.code == 0 else {}
@@ -422,7 +456,8 @@ async def _compute(project: Path, scope: Scope, base: str | None) -> ChangeSet |
         base_candidates=candidates,
         files=files,
         truncated=truncated,
-        diff_base=diff_base,
+        revisions=revisions,
+        commits=commits,
     )
 
 
@@ -430,6 +465,8 @@ def parse_scope(raw: str | None) -> Scope:
     value = raw or "uncommitted"
     if value == "uncommitted":
         return "uncommitted"
+    if value == "history":
+        return "history"
     if value == "branch":
         return "branch"
     raise WorkspaceChangesError(400, "invalid scope")
@@ -447,6 +484,7 @@ async def workspace_changes(
     return {
         "is_git": True,
         "scope": scope,
+        **({"commits": change_set.commits} if scope == "history" else {}),
         "project_path": str(project),
         "repo_name": info.repo_name,
         "branch": info.branch,
@@ -523,13 +561,13 @@ async def workspace_change_diff(
         )
         return {**base_payload, "diff": diff}
 
-    if change_set.diff_base is None:
+    if not change_set.revisions:
         return {**base_payload, "diff": None}
     paths = [entry.path] if entry.old_path is None else [entry.old_path, entry.path]
     result = await _git(
         project,
-        "diff", "--no-ext-diff", "--no-textconv", "--relative", "-M", "-U3",
-        change_set.diff_base, "--", *paths,
+        "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--relative", "-M", "-U3",
+        *change_set.revisions, "--", *paths,
         limit=MAX_DIFF_BYTES,
     )
     if result.code != 0 and not result.overflow:
