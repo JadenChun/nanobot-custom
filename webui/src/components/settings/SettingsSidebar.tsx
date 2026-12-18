@@ -178,8 +178,8 @@ export function SettingsSidebar({
         </SidebarSelectionHighlight>
       </nav>
 
-      <div className={cn(isMobileRuntimeActive() ? "mt-2 block pt-2 lg:mt-auto lg:pt-4" : "hidden lg:mt-auto lg:block lg:pt-4")}>
-        {onLogout && (!hostChromeInset || isMobileRuntimeActive()) ? (
+      {isMobileRuntimeActive() && onLogout ? (
+        <div className="mt-2 block pt-2 lg:mt-auto lg:pt-4">
           <Button
             type="button"
             variant="ghost"
@@ -187,12 +187,10 @@ export function SettingsSidebar({
             className="h-9 w-full justify-start gap-2 rounded-control px-2.5 text-[13px] font-medium text-muted-foreground hover:bg-destructive/8 hover:text-destructive"
           >
             <LogOut className="h-4 w-4" aria-hidden />
-            {isMobileRuntimeActive()
-              ? t("app.account.unpair", { defaultValue: "Unpair / Switch server" })
-              : t("app.account.logout")}
+            {t("app.account.unpair", { defaultValue: "Unpair / Switch server" })}
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

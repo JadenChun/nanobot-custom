@@ -198,6 +198,26 @@ export function ProviderModelsCatalog({
     }
   }, [filter, load, providers, search]);
 
+  const manager = providers.find((provider) => provider.name === "local_manager");
+  const managerResult = results.local_manager;
+  useEffect(() => {
+    if (!manager || !managerResult || managerResult.loading) return;
+    const { payload, error } = managerResult;
+    if (!error && payload?.status !== "error" &&
+        !(payload?.status === "available" && payload.models.length === 0)) return;
+
+    // A GPU handoff can temporarily leave the Manager with no models to serve.
+    const retry = () => {
+      if (document.visibilityState !== "hidden") load(manager, true);
+    };
+    const timer = window.setTimeout(retry, 10_000);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [load, manager, managerResult]);
+
   const enabledNames = new Set(modelCallOrder);
   const enabledByModel = new Map<string, Set<string>>();
   for (const preset of settings.model_presets) {

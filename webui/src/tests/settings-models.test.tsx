@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SettingsPayload } from "@/lib/types";
 import { requestMutationMock, jsonResponse, settingsPayload, renderSettingsView, openPopover, installSettingsViewTestHooks } from "@/tests/settings-test-utils";
@@ -88,6 +88,39 @@ async function togglePresetEditor(name = "primary") {
 
 describe("Settings models", () => {
   installSettingsViewTestHooks();
+
+  it("shows restored Local Inference Manager models without a manual refresh", async () => {
+    const payload = settingsPayload();
+    payload.providers = [
+      { name: "local_manager", label: "Local Inference Manager", configured: true, model_catalog: "local" },
+    ];
+    const model = "Qwen4-35B-A3B";
+    let restored = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) !== "/api/settings/provider-models?provider=local_manager") {
+        return new Response(null, { status: 404 });
+      }
+      return jsonResponse({
+        status: "available",
+        models: restored ? [{ id: model, label: model }] : [],
+        model_count: restored ? 1 : 0,
+      });
+    }));
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        renderSettingsView({ initialSection: "models", initialSettings: payload });
+      });
+      const catalog = within(screen.getByRole("region", { name: "Available models" }));
+      expect(catalog.getByText("No models available.")).toBeInTheDocument();
+      restored = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(catalog.getByText(model)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("shows a saved provider preset only while its model is enabled", async () => {
     const { payload } = settingsPayloadWithBackup();
