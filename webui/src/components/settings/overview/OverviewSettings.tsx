@@ -353,6 +353,26 @@ export function AppearanceSettings({
             </button>
           </SettingsRow>
 
+          <SettingsRow
+            title={tx("settings.rows.textSize", "Text size")}
+            description={tx(
+              "settings.help.textSize",
+              "Enlarges text on this device without zooming the layout. Text also follows your system text size.",
+            )}
+          >
+            <SegmentedControl
+              value={localPrefs.textSize}
+              ariaLabel={tx("settings.rows.textSize", "Text size")}
+              options={[
+                { value: "default", label: tx("settings.values.textSizeDefault", "Default") },
+                { value: "large", label: tx("settings.values.textSizeLarge", "Large") },
+                { value: "larger", label: tx("settings.values.textSizeLarger", "Larger") },
+                { value: "largest", label: tx("settings.values.textSizeLargest", "Largest") },
+              ]}
+              onChange={(textSize) => onChangeLocalPrefs((prev) => ({ ...prev, textSize }))}
+            />
+          </SettingsRow>
+
           <SettingsRow title={t("settings.rows.language")}>
             <LanguageSwitcher />
           </SettingsRow>

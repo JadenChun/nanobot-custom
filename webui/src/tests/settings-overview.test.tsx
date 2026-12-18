@@ -74,6 +74,29 @@ describe("Settings overview and appearance", () => {
     });
   });
 
+  it("sets the text size on this device from Appearance", async () => {
+    renderSettingsView({
+      initialSection: "appearance",
+      initialSettings: settingsPayload(),
+      showSidebar: true,
+    });
+
+    const sizes = screen.getByRole("group", { name: "Text size" });
+    expect(within(sizes).getByRole("button", { name: "Default" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(sizes).getByRole("button", { name: "Larger" }));
+
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem("nanobot-webui.settings-preferences") || "{}");
+      expect(saved.textSize).toBe("larger");
+    });
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue("--kohaku-text-scale")).toBe("1.25");
+    expect(root.dataset.textSize).toBe("larger");
+
+    fireEvent.click(within(sizes).getByRole("button", { name: "Default" }));
+    await waitFor(() => expect(root.style.getPropertyValue("--kohaku-text-scale")).toBe(""));
+  });
+
   it("shows the third-party brand notice only with the brand logo preference", () => {
     renderSettingsView({
       initialSection: "appearance",

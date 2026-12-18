@@ -257,7 +257,8 @@
       "transcriptionProviderStatus": "Provider status",
       "transcriptionModel": "Model",
       "transcriptionLanguage": "Language",
-      "voiceLimits": "Limits"
+      "voiceLimits": "Limits",
+      "textSize": "Text size"
     },
     "help": {
       "theme": "Switch between light and dark appearance.",
@@ -309,7 +310,8 @@
       "transcriptionProvider": "Uses the matching provider credentials from Providers.",
       "transcriptionProviderStatus": "API keys stay under providers, not in transcription settings.",
       "transcriptionModel": "Leave as the resolved default unless your provider needs a custom model id.",
-      "transcriptionLanguage": "Optional ISO-639 hint such as en, zh, ja, or ko."
+      "transcriptionLanguage": "Optional ISO-639 hint such as en, zh, ja, or ko.",
+      "textSize": "Enlarges text on this device without zooming the layout. Text also follows your system text size."
     },
     "timezone": {
       "select": "Select timezone",
@@ -503,7 +505,11 @@
       "restartingEngine": "Restarting",
       "checking": "Checking",
       "running": "Running",
-      "needsSetup": "Needs setup"
+      "needsSetup": "Needs setup",
+      "textSizeDefault": "Default",
+      "textSizeLarge": "Large",
+      "textSizeLarger": "Larger",
+      "textSizeLargest": "Largest"
     },
     "status": {
       "loading": "Loading settings...",

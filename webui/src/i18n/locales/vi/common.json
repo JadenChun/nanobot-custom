@@ -200,7 +200,8 @@
       "transcriptionProviderStatus": "Trạng thái nhà cung cấp chuyển giọng nói",
       "transcriptionModel": "Mô hình chuyển giọng nói",
       "transcriptionLanguage": "Ngôn ngữ",
-      "voiceLimits": "Giới hạn"
+      "voiceLimits": "Giới hạn",
+      "textSize": "Cỡ chữ"
     },
     "help": {
       "theme": "Chuyển giữa giao diện sáng và tối.",
@@ -252,7 +253,8 @@
       "transcriptionProvider": "Dùng thông tin xác thực của nhà cung cấp tương ứng trong mục Nhà cung cấp.",
       "transcriptionProviderStatus": "Khóa API nằm trong mục nhà cung cấp, không nằm trong cài đặt chuyển giọng nói.",
       "transcriptionModel": "Giữ mô hình mặc định đã phân giải, trừ khi nhà cung cấp yêu cầu ID mô hình tùy chỉnh.",
-      "transcriptionLanguage": "Gợi ý ISO-639 tùy chọn, chẳng hạn en, zh, ja hoặc ko."
+      "transcriptionLanguage": "Gợi ý ISO-639 tùy chọn, chẳng hạn en, zh, ja hoặc ko.",
+      "textSize": "Phóng to chữ trên thiết bị này mà không phóng to bố cục. Chữ cũng theo cỡ chữ của hệ thống."
     },
     "values": {
       "light": "Sáng",
@@ -287,7 +289,11 @@
       "restartingEngine": "Đang khởi động lại",
       "checking": "Đang kiểm tra",
       "running": "Đang chạy",
-      "needsSetup": "Cần thiết lập"
+      "needsSetup": "Cần thiết lập",
+      "textSizeDefault": "Mặc định",
+      "textSizeLarge": "Lớn",
+      "textSizeLarger": "Lớn hơn",
+      "textSizeLargest": "Lớn nhất"
     },
     "status": {
       "loading": "Đang tải cài đặt...",

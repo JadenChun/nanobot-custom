@@ -6,6 +6,7 @@ import { useThemeValue } from "@/hooks/useTheme";
 import { hasAnsi, parseAnsiSegments, stripAnsi } from "@/lib/ansi";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { normalizeCodeLanguage } from "@/lib/code-language";
+import { scaledTextLength } from "@/lib/text-scale";
 import { cn } from "@/lib/utils";
 
 interface CodeBlockProps {
@@ -83,7 +84,7 @@ const LazyHighlightedCode = lazy(async () => {
             margin: 0,
             padding: chrome === "none" ? "0.75rem 1rem" : "1rem 3.5rem 1rem 1.25rem",
             fontFamily: CODE_FONT_STACK,
-            fontSize: "13px",
+            fontSize: scaledTextLength(0.8125),
             lineHeight: chrome === "none" ? 1.55 : 1.6,
             tabSize: 2,
           }}

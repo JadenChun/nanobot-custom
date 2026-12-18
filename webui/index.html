@@ -73,6 +73,21 @@
           }
         } catch {}
       })();
+      // The Text size setting, before the first paint (src/lib/text-scale.ts keeps the same
+      // scales; a test checks they match).
+      (function () {
+        try {
+          var prefs = JSON.parse(
+            localStorage.getItem("nanobot-webui.settings-preferences") || "{}"
+          );
+          var size = prefs && prefs.textSize;
+          var scale = { large: 1.125, larger: 1.25, largest: 1.5 }[size];
+          if (scale) {
+            document.documentElement.style.setProperty("--kohaku-text-scale", String(scale));
+            document.documentElement.dataset.textSize = size;
+          }
+        } catch {}
+      })();
     </script>
     <title>Kohaku</title>
   </head>

@@ -3,6 +3,7 @@ import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 
 import { useThemeValue } from "@/hooks/useTheme";
 import type { RenderableFileDiffLine } from "@/lib/file-diff";
+import { scaledTextLength } from "@/lib/text-scale";
 import { cn } from "@/lib/utils";
 
 interface DiffSyntaxHighlightProps {
@@ -61,8 +62,8 @@ const LazyDiffSyntaxHighlight = lazy(async () => {
             padding: 0,
             overflow: "visible",
             fontFamily: CODE_FONT_STACK,
-            fontSize: "11px",
-            lineHeight: "1.25rem",
+            fontSize: scaledTextLength(0.6875),
+            lineHeight: scaledTextLength(1.25),
           }}
           codeTagProps={{
             style: {

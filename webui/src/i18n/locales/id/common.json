@@ -200,7 +200,8 @@
       "transcriptionProviderStatus": "Status penyedia",
       "transcriptionModel": "Model",
       "transcriptionLanguage": "Bahasa",
-      "voiceLimits": "Batas"
+      "voiceLimits": "Batas",
+      "textSize": "Ukuran teks"
     },
     "help": {
       "theme": "Beralih antara tampilan terang dan gelap.",
@@ -252,7 +253,8 @@
       "transcriptionProvider": "Menggunakan kredensial penyedia yang sesuai dari Penyedia.",
       "transcriptionProviderStatus": "Kunci API tetap berada di bagian penyedia, bukan di pengaturan transkripsi.",
       "transcriptionModel": "Biarkan memakai bawaan yang ter-resolve kecuali penyedia membutuhkan ID model khusus.",
-      "transcriptionLanguage": "Petunjuk ISO-639 opsional, seperti en, zh, ja, atau ko."
+      "transcriptionLanguage": "Petunjuk ISO-639 opsional, seperti en, zh, ja, atau ko.",
+      "textSize": "Memperbesar teks di perangkat ini tanpa memperbesar tata letak. Teks juga mengikuti ukuran teks sistem Anda."
     },
     "values": {
       "light": "Terang",
@@ -287,7 +289,11 @@
       "restartingEngine": "Memulai ulang",
       "checking": "Memeriksa",
       "running": "Berjalan",
-      "needsSetup": "Perlu penyiapan"
+      "needsSetup": "Perlu penyiapan",
+      "textSizeDefault": "Default",
+      "textSizeLarge": "Besar",
+      "textSizeLarger": "Lebih besar",
+      "textSizeLargest": "Terbesar"
     },
     "status": {
       "loading": "Memuat pengaturan...",

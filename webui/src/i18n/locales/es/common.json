@@ -200,7 +200,8 @@
       "transcriptionProviderStatus": "Estado del proveedor de transcripción",
       "transcriptionModel": "Modelo",
       "transcriptionLanguage": "Idioma",
-      "voiceLimits": "Límites"
+      "voiceLimits": "Límites",
+      "textSize": "Tamaño del texto"
     },
     "help": {
       "theme": "Cambia entre apariencia clara y oscura.",
@@ -252,7 +253,8 @@
       "transcriptionProvider": "Usa las credenciales del proveedor correspondiente en la sección Proveedores.",
       "transcriptionProviderStatus": "Las claves API permanecen en los proveedores, no en la configuración de transcripción.",
       "transcriptionModel": "Déjalo como el valor predeterminado resuelto, salvo que el proveedor necesite un identificador de modelo personalizado.",
-      "transcriptionLanguage": "Pista ISO-639 opcional, como en, zh, ja o ko."
+      "transcriptionLanguage": "Pista ISO-639 opcional, como en, zh, ja o ko.",
+      "textSize": "Agranda el texto en este dispositivo sin ampliar el diseño. El texto también sigue el tamaño de texto del sistema."
     },
     "values": {
       "light": "Claro",
@@ -287,7 +289,11 @@
       "restartingEngine": "Reiniciando",
       "checking": "Comprobando",
       "running": "En ejecución",
-      "needsSetup": "Requiere configuración"
+      "needsSetup": "Requiere configuración",
+      "textSizeDefault": "Predeterminado",
+      "textSizeLarge": "Grande",
+      "textSizeLarger": "Más grande",
+      "textSizeLargest": "Máximo"
     },
     "status": {
       "loading": "Cargando ajustes...",

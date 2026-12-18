@@ -29,7 +29,8 @@ export function SegmentedControl<T extends string>({
   const tabs = mode === "tabs";
   return (
     <div
-      role={tabs ? "tablist" : undefined}
+      // A label on a plain div is not announced, so a labelled set of buttons is a group.
+      role={tabs ? "tablist" : ariaLabel ? "group" : undefined}
       aria-label={ariaLabel}
       className={cn(
         "inline-flex min-h-8 max-w-full items-center gap-1 overflow-x-auto rounded-full bg-muted/65 p-1 text-[12px] font-medium text-muted-foreground",

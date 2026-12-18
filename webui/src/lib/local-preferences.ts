@@ -1,3 +1,5 @@
+import { applyTextSize, normalizeTextSize, type TextSize } from "@/lib/text-scale";
+
 export type LocalDensity = "comfortable" | "compact";
 export type LocalActivityMode = "auto" | "expanded";
 export type FileEditDisplayMode = "summary" | "diff" | "collapsed_diff";
@@ -10,6 +12,7 @@ export interface LocalPreferences {
   browserNotifications: boolean;
   notificationSound: boolean;
   fileEditDisplayMode: FileEditDisplayMode;
+  textSize: TextSize;
 }
 
 export const LOCAL_PREFS_STORAGE_KEY = "nanobot-webui.settings-preferences";
@@ -28,6 +31,7 @@ export const DEFAULT_LOCAL_PREFS: LocalPreferences = {
   browserNotifications: false,
   notificationSound: true,
   fileEditDisplayMode: "summary",
+  textSize: "default",
 };
 
 export function normalizeFileEditDisplayMode(value: unknown): FileEditDisplayMode {
@@ -49,6 +53,7 @@ export function readLocalPreferences(): LocalPreferences {
       browserNotifications: parsed.browserNotifications === true,
       notificationSound: parsed.notificationSound !== false,
       fileEditDisplayMode: normalizeFileEditDisplayMode(parsed.fileEditDisplayMode),
+      textSize: normalizeTextSize(parsed.textSize),
     };
   } catch {
     return DEFAULT_LOCAL_PREFS;
@@ -64,6 +69,7 @@ export function writeLocalPreferences(preferences: LocalPreferences): void {
   } catch {
     // Browser-only preferences should never block settings.
   }
+  applyTextSize(preferences.textSize);
   window.dispatchEvent(new CustomEvent<LocalPreferences>(
     LOCAL_PREFS_CHANGED_EVENT,
     { detail: preferences },
