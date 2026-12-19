@@ -1142,6 +1142,7 @@ export interface RuntimeCapabilities {
   can_export_diagnostics: boolean;
   /** SuperAgent master switch (config ``superagent.enabled``); missing means off. */
   superagent?: boolean;
+  board?: boolean;
 }
 
 interface ProviderModelInfo {
@@ -2329,6 +2330,7 @@ export type InboundEvent =
       event: "sidebar_state_updated";
       state: SidebarStatePayload;
     }
+  | { event: "board_invalidated"; kind: string; id: string; revision: number }
   | ProjectsInvalidatedEvent
   | { event: "settings_updated" }
   | {

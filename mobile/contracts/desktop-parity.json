@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 54,
+      "row_count": 56,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -224,7 +224,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/create"
+            "path": "/api/projects/create",
+            "mutation_action": "projects.project.create",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects view"
@@ -284,7 +286,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/outcomes/create"
+            "path": "/api/projects/outcomes/create",
+            "mutation_action": "projects.outcome.create",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -344,7 +348,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/outcomes/update"
+            "path": "/api/projects/outcomes/update",
+            "mutation_action": "projects.outcome.update",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -404,7 +410,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/assignments/attach"
+            "path": "/api/projects/assignments/attach",
+            "mutation_action": "projects.assignment.attach",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -464,7 +472,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/assignments/end"
+            "path": "/api/projects/assignments/end",
+            "mutation_action": "projects.assignment.end",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -524,7 +534,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/assignments/reconnect"
+            "path": "/api/projects/assignments/reconnect",
+            "mutation_action": "projects.assignment.reconnect",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -584,7 +596,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/questions/resolve"
+            "path": "/api/projects/questions/resolve",
+            "mutation_action": "projects.question.resolve",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Work question card"
@@ -644,7 +658,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/decisions/correct"
+            "path": "/api/projects/decisions/correct",
+            "mutation_action": "projects.decision.correct",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -704,7 +720,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/artifacts/share"
+            "path": "/api/projects/artifacts/share",
+            "mutation_action": "projects.artifact.share",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -764,7 +782,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/artifacts/revoke"
+            "path": "/api/projects/artifacts/revoke",
+            "mutation_action": "projects.artifact.revoke",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -824,7 +844,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/dispatch/confirm"
+            "path": "/api/projects/dispatch/confirm",
+            "mutation_action": "projects.dispatch.confirm",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -884,7 +906,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/dispatch/withdraw"
+            "path": "/api/projects/dispatch/withdraw",
+            "mutation_action": "projects.dispatch.withdraw",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -944,7 +968,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/launch/abandon"
+            "path": "/api/projects/launch/abandon",
+            "mutation_action": "projects.launch.abandon",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -1004,7 +1030,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/worktree/discard"
+            "path": "/api/projects/worktree/discard",
+            "mutation_action": "projects.worktree.discard",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -1064,7 +1092,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/worktree/remove"
+            "path": "/api/projects/worktree/remove",
+            "mutation_action": "projects.worktree.remove",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -1124,7 +1154,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/creation/preview"
+            "path": "/api/projects/creation/preview",
+            "mutation_action": "projects.creation.preview",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -1184,7 +1216,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/creation/confirm"
+            "path": "/api/projects/creation/confirm",
+            "mutation_action": "projects.creation.confirm",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -1244,7 +1278,9 @@
           "api": {
             "kind": "http",
             "method": "POST",
-            "path": "/api/projects/creation/reconcile"
+            "path": "/api/projects/creation/reconcile",
+            "mutation_action": "projects.creation.reconcile",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -3249,7 +3285,8 @@
             "kind": "http",
             "method": "POST",
             "path": "/api/projects/purge",
-            "mutation_action": "projects.project.purge"
+            "mutation_action": "projects.project.purge",
+            "ws_type": "webui_request"
           },
           "ui": {
             "entry": "Projects detail"
@@ -3344,6 +3381,126 @@
             ]
           },
           "exception": "Desktop host-only download; Mobile has no project file download surface.",
+          "notes": ""
+        },
+        {
+          "id": "chat.board.read",
+          "category": "chat",
+          "feature": "Board",
+          "action": "Read records",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/test_board.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/board"
+          },
+          "ui": {
+            "entry": "Board"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "board.read",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access Board."
+            ],
+            "negative": [
+              "Chat-only clients cannot access Board."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.board.change",
+          "category": "chat",
+          "feature": "Board",
+          "action": "Change a record",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/test_board.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "method": "POST",
+            "path": "/api/board/change",
+            "mutation_action": "board.change",
+            "ws_type": "webui_request"
+          },
+          "ui": {
+            "entry": "Board"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "board.change",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access Board."
+            ],
+            "negative": [
+              "Chat-only clients cannot access Board."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
           "notes": ""
         }
       ]
@@ -9443,7 +9600,7 @@
       "id": "lifecycle",
       "label": "Restart, start, service install, diagnostics",
       "required": true,
-      "row_count": 5,
+      "row_count": 7,
       "rows": [
         {
           "id": "lifecycle.restart",
@@ -9704,6 +9861,108 @@
           },
           "exception": "desktop-host-capabilities",
           "notes": ""
+        },
+        {
+          "id": "lifecycle.file_preview.open",
+          "category": "lifecycle",
+          "feature": "File preview",
+          "action": "Open a local file",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/webui/test_linked_file_preview.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "mutation_action": "file_preview.open",
+            "path": "/api/file-preview/open"
+          },
+          "ui": {
+            "entry": "File preview"
+          },
+          "auth": {
+            "owner": "local_only",
+            "legacy": "none",
+            "local_only": true,
+            "current_local_only": true
+          },
+          "native": null,
+          "dependency": [
+            "M36"
+          ],
+          "checks": {
+            "positive": [
+              "Open a local file from Desktop."
+            ],
+            "negative": [
+              "Mobile cannot invoke this operation."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "absent",
+            "evidence": [
+              "Desktop action only"
+            ]
+          },
+          "exception": "desktop-host-capabilities",
+          "notes": ""
+        },
+        {
+          "id": "lifecycle.settings.provider.delete",
+          "category": "lifecycle",
+          "feature": "Model settings",
+          "action": "Delete a provider",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/webui/test_settings_routes.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "mutation_action": "settings.provider.delete",
+            "path": "/api/settings/provider/delete"
+          },
+          "ui": {
+            "entry": "Model settings"
+          },
+          "auth": {
+            "owner": "local_only",
+            "legacy": "none",
+            "local_only": true,
+            "current_local_only": false
+          },
+          "native": null,
+          "dependency": [
+            "M36"
+          ],
+          "checks": {
+            "positive": [
+              "Delete a provider from Desktop."
+            ],
+            "negative": [
+              "Mobile cannot invoke this operation."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "absent",
+            "evidence": [
+              "Desktop action only"
+            ]
+          },
+          "exception": "provider-deletion",
+          "notes": "The Mobile operation registry excludes provider deletion."
         }
       ]
     },
@@ -9947,9 +10206,18 @@
       "kind": "adaptation",
       "rows": [
         "lifecycle.diagnostics",
-        "lifecycle.desktop_notify"
+        "lifecycle.desktop_notify",
+        "lifecycle.file_preview.open"
       ],
-      "statement": "Logs/export diagnostics and native folder picking are desktop-host capabilities."
+      "statement": "Desktop handles diagnostics, local notifications and opening files on the host."
+    },
+    {
+      "id": "provider-deletion",
+      "kind": "adaptation",
+      "rows": [
+        "lifecycle.settings.provider.delete"
+      ],
+      "statement": "The Mobile registry excludes provider deletion."
     }
   ],
   "task_applicability": {

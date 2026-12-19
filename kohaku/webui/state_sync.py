@@ -27,6 +27,7 @@ SIDEBAR = "sidebar"
 
 _NAMESPACE_DOMAINS: dict[str, frozenset[str]] = {
     # Session-scoped state lives in the topic row and the thread.
+    "board": frozenset(),  # The Board service emits its own owner-only event.
     "session": frozenset({SESSIONS}),
     "workspace": frozenset({SESSIONS}),
     "recovery": frozenset({SESSIONS}),

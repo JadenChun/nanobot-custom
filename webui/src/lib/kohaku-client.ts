@@ -2633,6 +2633,10 @@ export class KohakuClient {
       this.emitSidebarStateUpdate(parsed.state);
       return;
     }
+    if (parsed.event === "board_invalidated") {
+      window.dispatchEvent(new Event("board-change"));
+      return;
+    }
     if (parsed.event === "projects_invalidated") {
       const normalized = normalizeProjectsInvalidatedEvent(parsed);
       if (normalized) this.emitProjectsInvalidated(normalized);

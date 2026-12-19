@@ -98,7 +98,7 @@ def build_tool_event_start_payload(tool_call: Any) -> dict[str, Any]:
         "phase": "start",
         "call_id": str(getattr(tool_call, "id", "") or ""),
         "name": getattr(tool_call, "name", ""),
-        "arguments": _tool_event_arguments(tool_call),
+        "arguments": {} if getattr(tool_call, "name", "") in ("notes", "reminders") else _tool_event_arguments(tool_call),
         "result": None,
         "error": None,
         "files": [],
@@ -163,7 +163,7 @@ def build_tool_event_finish_payloads(context: AgentHookContext) -> list[dict[str
             "phase": phase,
             "call_id": str(getattr(tool_call, "id", "") or ""),
             "name": getattr(tool_call, "name", ""),
-            "arguments": _tool_event_arguments(tool_call),
+            "arguments": {} if getattr(tool_call, "name", "") in ("notes", "reminders") else _tool_event_arguments(tool_call),
             "result": _progress_tool_result(result) if phase == "end" else None,
             "error": None,
             "files": files,
@@ -182,5 +182,8 @@ def build_tool_event_finish_payloads(context: AgentHookContext) -> list[dict[str
                 payload["error"] = result.strip()
             else:
                 payload["error"] = str(event.get("detail") or "Tool execution failed")
+        if tool_call.name in ("notes", "reminders"):
+            payload["result"] = None
+            payload["error"] = "Board operation failed" if phase == "error" else None
         payloads.append(payload)
     return payloads

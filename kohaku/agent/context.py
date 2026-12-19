@@ -263,7 +263,7 @@ class ContextBuilder:
             ),
             PromptSection(
                 "scheduling_guidance", "static",
-                "Follow the `cron` skill for reminders or recurring tasks with scheduled delivery.",
+                "For personal WebUI notes and alerts, search for `notes` or `reminders`. Use `cron` for scheduled agent work on supported channels.",
                 requires_all_tools=frozenset({"cron"}),
                 priority=50,
             ),

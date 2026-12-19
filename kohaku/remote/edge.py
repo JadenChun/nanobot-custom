@@ -263,9 +263,11 @@ class MobileGatewayEdge:
             [AccessIdentity, str, str], Awaitable[tuple[int, dict[str, Any]]]
         ] | None = None,
         superagent_provider: Callable[[], bool] | None = None,
+        board_provider: Callable[[], bool] | None = None,
     ) -> None:
         self.validator = validator
         self.superagent_provider = superagent_provider
+        self.board_provider = board_provider
         self.generation_provider = generation_provider
         self.socket_epoch = socket_epoch if socket_epoch is not None else int(time.time())
         self.read_handler = read_handler
@@ -823,12 +825,12 @@ class MobileGatewayEdge:
         self.authorize_target(request, origin if isinstance(origin, str) else "")
         return http_json_response(result)
 
-    def _superagent_enabled(self) -> bool:
-        """Mirror the gateway's SuperAgent switch; any failure reports it off."""
-        if self.superagent_provider is None:
+    @staticmethod
+    def _enabled(provider: Callable[[], bool] | None) -> bool:
+        if provider is None:
             return False
         try:
-            return self.superagent_provider() is True
+            return provider() is True
         except Exception:
             return False
 
@@ -841,7 +843,8 @@ class MobileGatewayEdge:
             "owner": identity.is_owner,
             "request_settings_version": 1,
             "standard_dispatch": True,
-            "superagent": self._superagent_enabled(),
+            "superagent": self._enabled(self.superagent_provider),
+            "board": identity.is_owner and self._enabled(self.board_provider),
         }
         return {
             "mobile_protocol": MOBILE_PROTOCOL_VERSION,

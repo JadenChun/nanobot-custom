@@ -7,6 +7,8 @@ See [Concepts](./concepts.md) for the product overview.
 The [A3 architecture record](./architecture/a3/README.md) preserves the design decisions and audit evidence.
 The code now includes the A3 runtime, context pipeline redesign, shared run controls, and resilience fixes.
 
+The [Board v1 design](./architecture/board.md) and [implementation plan](./architecture/board-implementation-plan.md) describe planned changes to Projects, Notes and Reminders.
+
 ## Core Flow
 
 ```mermaid

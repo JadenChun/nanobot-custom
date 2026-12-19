@@ -184,13 +184,14 @@ def build_mobile_edge(
         api_handler=api_handler,
         feature_handler=feature_handler,
         standard_handler=standard_handler,
-        superagent_provider=lambda: _http_superagent_enabled(http),
+        superagent_provider=lambda: _http_capability(http, "superagent"),
+        board_provider=lambda: _http_capability(http, "board"),
     )
 
 
-def _http_superagent_enabled(http: Any) -> bool:
-    """Read the gateway's runtime capability so Mobile follows ``superagent.enabled``."""
+def _http_capability(http: Any, name: str) -> bool:
+    """Read a capability from the active gateway."""
     capabilities: object = getattr(http, "_capabilities", None)
     if not isinstance(capabilities, dict):
         return False
-    return cast(dict[str, object], capabilities).get("superagent") is True
+    return cast(dict[str, object], capabilities).get(name) is True

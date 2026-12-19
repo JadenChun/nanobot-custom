@@ -63,13 +63,13 @@ export function consumeUrlBootstrapSecret(): string {
   return secret;
 }
 
-function handshakeAdvertisesSuperAgent(handshake: unknown): boolean {
+function handshakeAdvertises(handshake: unknown, key: "superagent" | "board"): boolean {
   if (typeof handshake !== "object" || handshake === null) return false;
   const capabilities = (handshake as { capabilities?: unknown }).capabilities;
   return (
     typeof capabilities === "object"
     && capabilities !== null
-    && (capabilities as Record<string, unknown>).superagent === true
+    && (capabilities as Record<string, unknown>)[key] === true
   );
 }
 
@@ -94,7 +94,8 @@ export async function fetchBootstrap(
         can_pick_folder: false,
         can_restart_engine: false,
         // The paired gateway advertises its SuperAgent switch in the handshake.
-        superagent: handshakeAdvertisesSuperAgent(handshake),
+        superagent: handshakeAdvertises(handshake, "superagent"),
+        board: handshakeAdvertises(handshake, "board"),
       },
       model_name: null,
     };

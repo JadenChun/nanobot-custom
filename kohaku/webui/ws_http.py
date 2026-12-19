@@ -404,6 +404,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "settings.mcp.oauth_complete": "/api/settings/mcp-oauth/complete",
     "settings.mcp.oauth_cancel": "/api/settings/mcp-oauth/cancel",
     "settings.superagent.model_routing.update": "/api/settings/superagent/model-routing",
+    "board.change": "/api/board/change",
     "desktop.notify": "/api/desktop/notify",
     "file_preview.open": "/api/file-preview/open",
     "projects.project.create": "/api/projects/create",
@@ -746,6 +747,11 @@ class GatewayHTTPHandler:
         log: Any = logger,
     ) -> None:
         self.config = config
+        from kohaku.board import Board
+        from kohaku.board.tools import Grants
+
+        self.board: Board | None = None
+        self.board_grants: Grants = {}
         self.session_manager = session_manager
         self._desktop_notification_lock = threading.Lock()
         self._desktop_notification_ids: dict[str, int] = {}
@@ -1344,6 +1350,8 @@ class GatewayHTTPHandler:
             return True
         if re.match(r"^/api/webui/automations/(enable|disable|delete|run|update)$", path):
             return True
+        if path == "/api/board/change":
+            return True
         if path in _PROJECTS_MUTATION_PATHS or path == _SUPERAGENT_MODEL_ROUTING_PATH:
             return True
         if path in {"/api/webui/recovery/continue", "/api/webui/recovery/dismiss"}:
@@ -1460,6 +1468,9 @@ class GatewayHTTPHandler:
         response = await self._dispatch_directory_routes(request, got)
         if response is not None:
             return response
+
+        if got in ("/api/board", "/api/board/change"):
+            return await self._board_request(connection, request, got)
 
         # Projects read & owner-mutation routes
         response = await self._dispatch_projects_routes(connection, request, got)
@@ -4674,6 +4685,69 @@ class GatewayHTTPHandler:
             return await self._handle_desktop_notify(connection, request)
         return None
 
+    async def _board_request(self, connection: Any, request: WsRequest, path: str) -> Response:
+        from kohaku.board.tools import origin
+
+        if not self.check_api_token(request):
+            return _http_error(401, "Unauthorized")
+        identity = attached_mobile_identity(connection)
+        if (identity is not None and not _typed_owner_identity(connection)) or (
+            connection is None and not getattr(request, "_nanobot_owner_installation", None)
+        ):
+            return _http_error(403, "owner_required")
+        board = self.board
+        if board is None:
+            return _http_error(503, "board_unavailable")
+        try:
+            if path == "/api/board/change":
+                payload = _mutation_payload(request)
+                if not payload or not getattr(request, _WEBUI_MUTATION_REQUEST_ATTR, False):
+                    return _http_error(405, "WebSocket required")
+                data = dict(payload)
+                action = data.pop("action", "")
+                if not isinstance(action, str) or len(json.dumps(data, ensure_ascii=False).encode()) > 98304:
+                    return _http_error(400, "invalid_payload")
+                result = await asyncio.to_thread(board.mutate, action, data)
+                await board.changed(action.split(".")[0], result)
+                return _http_json_response(result, extra_headers=_NO_STORE_HEADERS)
+            query = _parse_query(request.path)
+            kind = query.get("kind", [""])[0]
+            offset = max(0, int(query.get("offset", ["0"])[0]))
+            rows = await asyncio.to_thread(board.read, kind)
+            if kind == "notices":
+                key = query.get("session", [""])[0]
+                if not key.startswith("websocket:") or self.session_manager is None:
+                    return _http_error(400, "invalid_session")
+                snapshot = await asyncio.to_thread(self.session_manager.read_existing_canonical_source, key, header_only=True)
+                rows = [r for r in rows if snapshot and r["source"] == origin(snapshot[1].state)]
+            size = 48 if kind == "alarms" else 10
+            page = rows[offset:offset + size]
+            if kind in ("reminders", "history"):
+                for row in page:
+                    source = row.get("source")
+                    if not source:
+                        continue
+                    snapshot = None
+                    if self.session_manager is not None:
+                        snapshot = await asyncio.to_thread(
+                            self.session_manager.read_existing_canonical_source,
+                            source["key"], header_only=True,
+                        )
+                    if not snapshot or source != origin(snapshot[1].state):
+                        row.pop("source", None)
+            return _http_json_response(
+                {"items": page, "more": len(rows) > offset + size},
+                extra_headers=_NO_STORE_HEADERS,
+            )
+        except (ValueError, TypeError, OverflowError) as exc:
+            return _http_error(409 if "conflict" in str(exc) else 400, str(exc))
+        except (sqlite3.Error, OSError):
+            return _http_error(503, "board_unavailable")
+
+    async def notify_reminder(self, text: str, tag: str) -> bool:
+        result = await self._native_notification("Kohaku", text, "reminder-" + tag, True, {})
+        return result.status_code == 200
+
     async def _handle_desktop_notify(
         self,
         connection: Any,
@@ -4701,6 +4775,11 @@ class GatewayHTTPHandler:
         body = (query.get("body") or [""])[0].strip()[:500]
         sound = (query.get("sound") or ["true"])[0] == "true"
         tag = (query.get("tag") or [""])[0].strip()[:256]
+        return await self._native_notification(title, body, tag, sound, query)
+
+    async def _native_notification(
+        self, title: str, body: str, tag: str, sound: bool, query: dict[str, list[str]],
+    ) -> Response:
         command = shutil.which("notify-send")
         apple_command = shutil.which("osascript") if command is None and sys.platform == "darwin" else None
         if (query.get("checkOnly") or ["false"])[0] == "true":

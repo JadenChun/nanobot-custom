@@ -18,6 +18,7 @@ interface ClientContextValue {
   ingressLimits: WebUIIngressLimits | null;
   /** Gateway ``runtime_capabilities.superagent``: Projects / Kohaku Home UI. */
   superAgent: boolean;
+  board?: boolean;
 }
 
 const ClientContext = createContext<ClientContextValue | null>(null);
@@ -28,6 +29,7 @@ export function ClientProvider({
   modelName = null,
   ingressLimits = null,
   superAgent = false,
+  board = false,
   children,
 }: {
   client: KohakuClient;
@@ -35,14 +37,15 @@ export function ClientProvider({
   modelName?: string | null;
   ingressLimits?: WebUIIngressLimits | null;
   superAgent?: boolean;
+  board?: boolean;
   children: ReactNode;
 }) {
   const tokenRef = useRef(token);
   tokenRef.current = token;
   const getToken = useCallback(() => tokenRef.current, []);
   const value = useMemo(
-    () => ({ client, token, getToken, modelName, ingressLimits, superAgent }),
-    [client, getToken, ingressLimits, modelName, superAgent, token],
+    () => ({ client, token, getToken, modelName, ingressLimits, superAgent, board }),
+    [board, client, getToken, ingressLimits, modelName, superAgent, token],
   );
 
   return (

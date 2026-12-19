@@ -1,4 +1,9 @@
 {
+  "board": {
+    "title": "보드",
+    "reminders": "알림",
+    "notes": "메모"
+  },
   "app": {
     "brand": "Kohaku",
     "loading": {

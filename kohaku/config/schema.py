@@ -719,6 +719,7 @@ class GatewayConfig(Base):
     heartbeat: HeartbeatConfig = Field(default_factory=HeartbeatConfig)
     process_continuations: bool = False
     local_triggers: StrictBool = False
+    board: StrictBool = False
     cron: GatewayCronConfig = Field(default_factory=GatewayCronConfig)
 
     @model_validator(mode="before")

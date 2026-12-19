@@ -52,6 +52,7 @@ _RUNTIME_CAPABILITIES = {
     # from config ``superagent.enabled`` (on by default); a backend that does
     # not say reports it off.
     "superagent": False,
+    "board": False,
 }
 _NATIVE_RUNTIME_CAPABILITIES = {
     **_RUNTIME_CAPABILITIES,

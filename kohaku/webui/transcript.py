@@ -3271,6 +3271,8 @@ def _format_tool_call_trace(call: Any) -> str | None:
         name = raw_name if isinstance(raw_name, str) else ""
     if not name:
         return None
+    if name in ("notes", "reminders"):
+        return f"{name}()"
     args = (
         function_data.get("arguments") if function_data is not None else None
     ) or call_data.get("arguments")

@@ -401,6 +401,10 @@ class Tool(ABC):
     _BOOL_TRUE = frozenset(("true", "1", "yes"))
     _BOOL_FALSE = frozenset(("false", "0", "no"))
 
+    def available_for_request(self) -> bool:
+        """Whether the current request can discover this tool."""
+        return True
+
     @staticmethod
     def _resolve_type(t: Any) -> str | None:
         """Pick first non-null type from JSON Schema unions like ``['string','null']``."""

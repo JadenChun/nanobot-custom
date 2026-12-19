@@ -1,3 +1,4 @@
+import { BoardNotices } from "@/components/board/Board";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -1540,7 +1541,7 @@ export function ThreadShell({
       // A failed repair read keeps the old card visible with actions disabled.
     }
   }, [markWorkspaceAccessRequestStale, pendingRecoveryInvalidationSettled, refreshWorkspaceAccessRequest]);
-  const { client, getToken, ingressLimits, modelName, token } = useClient();
+  const { client, getToken, ingressLimits, modelName, token, board } = useClient();
   const [reconnectingLink, setReconnectingLink] = useState(false);
   const [reconnectLinkError, setReconnectLinkError] = useState<string | null>(null);
   const reconnectOpRef = useRef<{ signature: string; operationId: string } | null>(null);
@@ -4837,6 +4838,7 @@ export function ThreadShell({
             </div>
           </div>
         ) : null}
+        {board && historyKey && !temporary && <BoardNotices key={historyKey} session={historyKey} />}
         {!temporary && !homeMode && linkedWorkQuestion ? (
           <div className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]">
             <div className="mx-auto w-full max-w-[47.5rem]">

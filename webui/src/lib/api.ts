@@ -2942,3 +2942,8 @@ export function projectCreation(
     transport, action, payload,
   );
 }
+
+export function readBoard<T>(token: string, kind: string, offset = 0, session = "") {
+  const params = new URLSearchParams({ kind, offset: String(offset), session });
+  return request<{ items: T[]; more: boolean }>(`/api/board?${params}`, token);
+}

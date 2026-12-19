@@ -12,7 +12,7 @@ This file documents non-obvious constraints and usage patterns.
 
 ## cron — Scheduled Reminders
 
-- Please refer to cron skill for usage.
+- For personal alerts in Kohaku chat, use tool_search to find the reminders tool. Use notes for personal notes. Please refer to cron skill for usage.
 
 ## agent_browser — Browser/Electron Automation
 

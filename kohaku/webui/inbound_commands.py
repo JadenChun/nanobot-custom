@@ -2086,6 +2086,19 @@ class WebUICommandRouter:
                         return
                     if self._input_attempt_principal(connection) != attempt.principal:
                         return
+                if (queued_owner and temporary_policy is None
+                        and getattr(self._http_router, "board", None) is not None
+                        and self._owner_chat_controls_available(connection)):
+                    async def still_owner() -> bool:
+                        if _typed_mobile_identity(connection) is not None:
+                            return (_typed_owner_mobile_identity(connection) is not None
+                                    and await self._transport.revalidate_mobile_connection(connection))
+                        return connection in self._webui_connections
+
+                    grants = self._http_router.board_grants
+                    if len(grants) >= 512:
+                        grants.pop(next(iter(grants)))
+                    grants[queued_owner] = (chat_id, still_owner)
                 await self._transport.webui_dispatch_message(
                     sender_id=client_id,
                     chat_id=chat_id,

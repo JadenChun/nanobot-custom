@@ -3813,7 +3813,7 @@ describe("App layout", () => {
     const projectsRequests = () => vi.mocked(fetch).mock.calls.filter(
       ([input]) => String(input).startsWith("/api/projects"),
     );
-    const enableSuperAgent = () => {
+    const enableSuperAgent = (superagent = true, board = false) => {
       vi.mocked(fetchBootstrap).mockResolvedValue({
         token: "tok",
         api_token: "api-tok",
@@ -3824,7 +3824,8 @@ describe("App layout", () => {
           can_pick_folder: false,
           can_open_logs: false,
           can_export_diagnostics: false,
-          superagent: true,
+          superagent,
+          board,
         },
       });
     };
@@ -3977,6 +3978,29 @@ describe("App layout", () => {
       expect(screen.queryByTestId("projects-view")).not.toBeInTheDocument();
       expect(screen.getByLabelText("Message input")).toBeInTheDocument();
       expect(projectsRequests()).toHaveLength(0);
+    });
+
+    it.each([
+      { board: true, superagent: false },
+      { board: true, superagent: true },
+      { board: false, superagent: true },
+    ])("shows the owner page for Board=$board and SuperAgent=$superagent", async ({ board, superagent }) => {
+      enableSuperAgent(superagent, board);
+      stubDesktopMatchMedia();
+      if (!superagent) window.history.replaceState(null, "", "/#/projects");
+      render(<App />);
+      const sidebar = within(await screen.findByRole("navigation", { name: "Sidebar navigation" }));
+      const button = sidebar.getByRole("button", { name: board ? "Board" : "Projects" });
+      expect(sidebar.queryByRole("button", { name: board ? "Projects" : "Board" })).toBeNull();
+      if (superagent) fireEvent.click(button);
+      const page = within(await screen.findByRole("region", { name: board ? "Board" : "Projects" }));
+      expect(window.location.hash).toContain("#/projects");
+      if (board) {
+        expect(page.getByRole("heading", { name: "Notes" })).toBeInTheDocument();
+        expect(page.getByRole("heading", { name: "Reminders" })).toBeInTheDocument();
+      }
+      expect(Boolean(page.queryByRole("heading", { name: "Projects" }))).toBe(superagent);
+      expect(Boolean(page.queryByRole("button", { name: "New project" }))).toBe(superagent);
     });
 
     it("keeps the collapsed rail New chat control when SuperAgent is enabled", async () => {

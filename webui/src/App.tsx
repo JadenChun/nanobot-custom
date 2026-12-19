@@ -17,6 +17,7 @@ import { channelUiPresentation } from "@/channel-plugins/registry";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Sidebar } from "@/components/Sidebar";
 import { HomeView } from "@/components/home/HomeView";
+import { BoardAlarmSync } from "@/components/board/Board";
 import { ProjectsView } from "@/components/projects/ProjectsView";
 import { collectProjectSessions } from "@/components/projects/project-format";
 import type { SidebarActivityState, SidebarDeleteItem } from "@/components/ChatList";
@@ -122,6 +123,7 @@ type BootState =
       ingressLimits: BootstrapResponse["limits"] | null;
       runtimeSurface: RuntimeSurface;
       superAgent: boolean;
+      board: boolean;
     };
 
 const SIDEBAR_STORAGE_KEY = "nanobot-webui.sidebar";
@@ -882,6 +884,7 @@ export default function App() {
               modelName: boot.model_name ?? current.modelName,
               ingressLimits: boot.limits ?? current.ingressLimits,
               runtimeSurface,
+              board: boot.runtime_capabilities?.board === true,
               superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
             }
           : current,
@@ -934,6 +937,7 @@ export default function App() {
             modelName: boot.model_name ?? null,
             ingressLimits: boot.limits ?? null,
             runtimeSurface,
+            board: boot.runtime_capabilities?.board === true,
             superAgent: isSuperAgentEnabled(boot.runtime_capabilities),
           });
         } catch (e) {
@@ -1085,6 +1089,7 @@ export default function App() {
       modelName={state.modelName}
       ingressLimits={state.ingressLimits}
       superAgent={state.superAgent}
+      board={state.board && (!isMobileRuntimeActive() || mobileOwnerCapability())}
     >
       <Shell
         runtimeSurface={state.runtimeSurface}
@@ -1110,6 +1115,10 @@ function Shell({
   const { t, i18n } = useTranslation();
   const { client, getToken } = useClient();
   const superAgent = useSuperAgentEnabled();
+  const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
+  const board = useClient().board === true && projectsOwnerAllowed;
+  const canOpenProjects = board || superAgent;
+  const boardTitle = board ? t("board.title", { defaultValue: "Board" }) : t("sidebar.projects", { defaultValue: "Projects" });
   const { theme, toggle } = useTheme();
   const {
     sessions,
@@ -1258,20 +1267,19 @@ function Shell({
   );
 
   useEffect(() => {
-    // Projects is SuperAgent-only: a stale #/projects link falls back to chat.
-    if (view === "projects" && !superAgent) {
+    if (view === "projects" && !canOpenProjects) {
       navigate({ view: "chat", activeKey, settingsSection: "overview" }, { replace: true });
     }
-  }, [activeKey, navigate, superAgent, view]);
+  }, [activeKey, navigate, canOpenProjects, view]);
 
   useEffect(() => {
-    if (view === "projects" && superAgent) {
+    if (view === "projects" && canOpenProjects) {
       setHasVisitedProjects(true);
       if (projectsRestoreFocusIdRef.current) {
         setProjectsRestoreFocusId(projectsRestoreFocusIdRef.current);
       }
     }
-  }, [superAgent, view]);
+  }, [canOpenProjects, view]);
 
   useEffect(() => {
     const applyRoute = () => {
@@ -1454,7 +1462,6 @@ function Shell({
       ? homeProposalState.proposals.filter(p => !dismissedHomeProposals.has(`${homeSessionKey}\0${p.proposal_id}`))
       : []
   ), [dismissedHomeProposals, homeProposalState, homeSessionKey]);
-  const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
   useEffect(() => {
     if (!superAgent || view !== "projects" || !homeSessionKey || !projectsOwnerAllowed) return;
     const controller = new AbortController();
@@ -2884,14 +2891,14 @@ function Shell({
     }
     if (view === "projects") {
       document.title = t("app.documentTitle.chat", {
-        title: t("sidebar.projects", { defaultValue: "Projects" }),
+        title: boardTitle,
       });
       return;
     }
     document.title = activeSession && !isHome
       ? t("app.documentTitle.chat", { title: headerTitle })
       : t("app.documentTitle.base");
-  }, [activeSession, headerTitle, i18n.resolvedLanguage, isHome, t, view]);
+  }, [activeSession, boardTitle, headerTitle, i18n.resolvedLanguage, isHome, t, view]);
 
   const sidebarPinnedKeys = sidebarState.pinned_keys.filter(
     (key) => temporarySessions[key] === undefined,
@@ -2911,13 +2918,12 @@ function Shell({
           homeActive: isHome,
           homeActivity,
           onNewHomeConversation: homeSidebarSession ? onNewHomeConversation : undefined,
-          projectsActive: view === "projects",
           projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
           onGoHome,
           onNewManualChat,
-          onOpenProjects,
         }
       : {}),
+    ...(canOpenProjects ? { projectsActive: view === "projects", projectsLabel: boardTitle, onOpenProjects } : {}),
     onSelect: onSelectSidebarItem,
     onCloseTemporaryChat,
     onRequestDelete,
@@ -2963,6 +2969,7 @@ function Shell({
 
   return (
     <ThemeProvider theme={theme}>
+      {board && <BoardAlarmSync />}
       {desktopTitleBar ? createPortal(
         <div className="flex h-full items-center gap-1 pl-2">
           <img
@@ -3203,7 +3210,7 @@ function Shell({
                 skills={skills}
               />
             </div>
-            {superAgent && hasVisitedProjects ? (
+            {canOpenProjects && hasVisitedProjects ? (
               <div
                 className={cn(
                   "absolute inset-0 flex flex-col",
@@ -3211,6 +3218,8 @@ function Shell({
                 )}
               >
                 <ProjectsView
+                  board={board}
+                  showProjects={superAgent}
                   proposals={homeProposals}
                   onDismissProposal={onDismissProposal}
                   overview={projectsOverview.overview}

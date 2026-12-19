@@ -46,7 +46,7 @@
     openLogin: async () => { await plugin.openLogin(); },
     status: () => plugin.status(),
     refresh: async () => { await plugin.refresh(); },
-    logout: async (serverReachable) => { await plugin.logout({ serverReachable }); },
+    logout: async (serverReachable) => { await window.syncBoardAlarms?.([]); await plugin.logout({ serverReachable }); },
   };
 
   const sendChains = new Map();
@@ -79,6 +79,7 @@
       }
     },
     async logout() {
+      await window.syncBoardAlarms?.([]);
       try {
         await plugin.logout({ serverReachable: true });
       } catch (_) {
@@ -161,6 +162,10 @@
     void Promise.resolve().then(() => notifications.addListener?.(
       "localNotificationActionPerformed", (action) => {
         const extra = action.notification?.extra;
+        if (extra?.boardAlarm && extra.reminder) {
+          window.location.hash = "#/projects?reminders=" + encodeURIComponent(extra.reminder);
+          return;
+        }
         if (typeof extra?.chatId !== "string" || !extra.chatId) return;
         window.location.hash = extra.temporary
           ? "#/temporary/" + encodeURIComponent(extra.chatId)
@@ -169,6 +174,40 @@
         window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: extra.chatId }));
       },
     )).catch(() => {});
+
+    // Keep pending task alerts and reminders in separate ID ranges.
+    let previousSync = Promise.resolve();
+    window.syncBoardAlarms = (rows) => {
+      const update = async () => {
+        const pending = (await notifications.getPending()).notifications;
+        const existing = pending.filter(item => item.extra?.boardAlarm);
+        const desired = new Map(rows.filter(row => row.due > Date.now()).map(row => [
+          row.id + "/" + row.generation, row,
+        ]));
+        const obsolete = existing.filter(item => !desired.has(item.extra.boardAlarm));
+        if (obsolete.length) await notifications.cancel({ notifications: obsolete.map(({id}) => ({id})) });
+        if (!desired.size) return true;
+        if (!(await channelReady) || (await notifications.checkPermissions()).display !== "granted") return false;
+        const used = new Set(pending.map(item => item.id));
+        for (const item of existing) desired.delete(item.extra.boardAlarm);
+        const alarms = [];
+        for (const [key, row] of desired) {
+          let id = 10000 + notificationId(key) % 50000;
+          while (used.has(id)) id = id === 59999 ? 10000 : id + 1;
+          used.add(id);
+          alarms.push({
+            id, title: "Kohaku", body: row.text, channelId: alertChannel,
+            schedule: { at: new Date(row.due), allowWhileIdle: true },
+            extra: { boardAlarm: key, reminder: row.id },
+            isExactNotification: false, smallIcon: "ic_stat_kohaku",
+          });
+        }
+        if (alarms.length) await notifications.schedule({ notifications: alarms });
+        return true;
+      };
+      previousSync = previousSync.then(update).catch(() => false);
+      return previousSync;
+    };
 
     window.nanobotMobileNotifications = {
       async isBackground() {

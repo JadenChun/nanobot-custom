@@ -49,6 +49,7 @@ interface SidebarProps {
   /** Starts a fresh Kohaku conversation; the current one moves to Chats. */
   onNewHomeConversation?: () => void;
   projectsActive?: boolean;
+  projectsLabel?: string;
   projectsBadgeCount?: number;
   onNewChat: () => void;
   onGoHome?: () => void;
@@ -278,7 +279,7 @@ export function Sidebar(props: SidebarProps) {
         {props.onOpenProjects ? (
           <SidebarActionButton
             collapsed={collapsed}
-            label={t("sidebar.projects", { defaultValue: "Projects" })}
+            label={props.projectsLabel ?? t("sidebar.projects", { defaultValue: "Projects" })}
             onClick={props.onOpenProjects}
             active={projectsActive}
             selectionRef={activeActionRef}

@@ -1,4 +1,9 @@
 {
+  "board": {
+    "title": "Board",
+    "reminders": "Reminders",
+    "notes": "Notes"
+  },
   "app": {
     "brand": "Kohaku",
     "loading": {

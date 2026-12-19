@@ -912,6 +912,7 @@ def _run_gateway(
         projects_retention: ProjectsRetentionRuntime | None = None
         shutdown = asyncio.Event()
         processes = None
+        board_runner = None
         cron_gateway = None
         cron_shutdown_mode: Literal["graceful", "bounded", "forced"] | None = None
         primary_error: BaseException | None = None
@@ -993,6 +994,27 @@ def _run_gateway(
             await handle.mcp.connect()
             assert recovery is not None
             await recovery.scan()
+            from kohaku.board import Board
+            from kohaku.board.tools import BoardTool
+
+            board_channel = channels.get_channel("websocket")
+            web = getattr(board_channel, "gateway", None)
+            handler = getattr(web, "http", None)
+            if handler is not None and projects_identity_notice is None and config.gateway.board:
+                try:
+                    root = composition.preflight.runtime_data_root or sessions_root.parent
+                    store_id = sessions_store_identity(agent.sessions.sessions_dir)
+                    board = await asyncio.to_thread(
+                        Board, root / "board" / store_id / "board.db", config.agents.defaults.timezone
+                    )
+                    for name in ("notes", "reminders"):
+                        agent.tools.register(BoardTool(board, handler.board_grants, name))
+                    board.invalidate = getattr(board_channel, "board_invalidated", None)
+                    handler.board = board
+                    handler._capabilities["board"] = True
+                    board_runner = board.run
+                except Exception:
+                    logger.exception("Board is unavailable")
             if work_store is not None:
                 websocket_channel = channels.get_channel("websocket")
                 ws_gateway = getattr(websocket_channel, "gateway", None)
@@ -1210,6 +1232,8 @@ def _run_gateway(
                 )
                 if processes is not None:
                     await processes.astart()
+                if board_runner is not None and handler is not None:
+                    tasks.append(asyncio.create_task(board_runner(handler.notify_reminder)))
                 if cron_gateway is not None:
                     tasks.append(asyncio.create_task(cron_gateway.run()))
                 if config.gateway.local_triggers:

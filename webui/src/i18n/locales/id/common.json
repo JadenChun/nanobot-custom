@@ -1,4 +1,9 @@
 {
+  "board": {
+    "title": "Papan",
+    "reminders": "Pengingat",
+    "notes": "Catatan"
+  },
   "app": {
     "brand": "Kohaku",
     "loading": {

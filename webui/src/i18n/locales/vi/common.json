@@ -1,4 +1,9 @@
 {
+  "board": {
+    "title": "Bảng",
+    "reminders": "Lời nhắc",
+    "notes": "Ghi chú"
+  },
   "app": {
     "brand": "Kohaku",
     "loading": {

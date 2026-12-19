@@ -140,7 +140,7 @@ class ToolSurface:
                       if not tools or len(tools) > MAX_SEARCH_RESULTS)
 
     def _tools(self) -> list[Tool]:
-        return list(self.registry.iter_tools())
+        return [tool for tool in self.registry.iter_tools() if tool.available_for_request()]
 
     def direct_names(self) -> tuple[str, ...]:
         """Names always present in the schema list, in stable registry order."""
@@ -168,6 +168,7 @@ class ToolSurface:
 
         source = registry if registry is not None else self.registry
         deferred = {tool.name for tool in source.iter_tools() if tool.exposure != "direct"}
+        unavailable = {t.name for t in source.iter_tools() if not t.available_for_request()}
         direct: list[dict[str, Any]] = []
         tail: dict[str, dict[str, Any]] = {}
         native = (
@@ -177,6 +178,8 @@ class ToolSurface:
         )
         for definition in source.get_definitions():
             name = ToolRegistry.schema_name(definition)
+            if name in unavailable:
+                continue
             if name in deferred:
                 tail[name] = definition
             elif native and name == "tool_search":

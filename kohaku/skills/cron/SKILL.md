@@ -5,7 +5,7 @@ description: Schedule reminders and recurring tasks.
 
 # Cron
 
-Use the built-in `cron` tool for time-based reminders and tasks. Create jobs from the destination chat when the gateway enables scheduled delivery. The standard gateway supports scheduled delivery to eligible Telegram chats.
+For personal alerts in Kohaku chat, use tool_search to find the reminders tool. Use notes for personal notes. Use the built-in `cron` tool for time-based reminders and tasks. Create jobs from the destination chat when the gateway enables scheduled delivery. The standard gateway supports scheduled delivery to eligible Telegram chats.
 
 Use managed `exec` with `yield_time_ms` to limit the initial wait for a long-running command. If process continuations are enabled, set `notify_on_exit` to `true` to resume the owning session when the command exits.
 

@@ -1,3 +1,4 @@
+import { BoardSections } from "@/components/board/Board";
 import type { TFunction } from "i18next";
 import { formatProjectReason } from "./project-reasons";
 import { isWorkProposalStale } from "@/lib/workProposals";
@@ -75,6 +76,8 @@ import {
 } from "./project-format";
 
 export interface ProjectsViewProps {
+  board?: boolean;
+  showProjects?: boolean;
   proposals?: WorkProposalPayload[];
   onDismissProposal?: (proposalId: string) => void;
   overview: ProjectsOverviewResponse | null;
@@ -164,72 +167,23 @@ function useStableOperationId() {
   };
 }
 
-export function ProjectsView({
-  proposals,
-  onDismissProposal,
-  overview,
-  loading,
-  refreshing = false,
-  isStale,
-  staleReason,
-  unavailable = false,
-  accessRevoked = false,
-  error = null,
-  lastUpdatedAt = null,
-  detailsByProjectId = {},
-  detailFetchedAtByProjectId = {},
-  detailLoadingId = null,
-  detailLoadingByProjectId,
-  detailErrorsByProjectId = {},
-  expandedProjectIds: controlledExpandedIds,
-  onToggleProject,
-  onExpandProject,
-  onRefresh,
-  onRefreshProjectDetail,
-  onOpenChat,
-  onBack,
-  onToggleSidebar,
-  hideSidebarToggleForHostChrome = false,
-  hideSidebarToggle = false,
-  hostChromeInset = false,
-  initialScrollTop = 0,
-  onScrollPositionChange,
-  restoreFocusId = null,
-  onFocusRestored,
-  active = true,
-  transport: propTransport,
-  mutationsEnabled,
-  availableSessions = [],
-  onMutated,
-  onStartNewChat,
-  onApproveRuntimeApproval,
-  focusDecisionJump = null,
-  onClearFocusDecisionJump,
-}: ProjectsViewProps) {
+export function ProjectsView(props: ProjectsViewProps) {
+  const {
+    board = false, showProjects = true, active = true,
+    isStale, staleReason, onRefresh, refreshing = false,
+    onBack,
+    onToggleSidebar,
+    hideSidebarToggleForHostChrome = false,
+    hideSidebarToggle = false,
+    hostChromeInset = false,
+    initialScrollTop = 0,
+    onScrollPositionChange,
+    restoreFocusId = null,
+    onFocusRestored,
+  } = props;
   const { t } = useTranslation();
-  const clientCtx = useOptionalClient();
-  const transport = propTransport ?? clientCtx?.client ?? null;
-
-  const [localExpandedIds, setLocalExpandedIds] = useState<Set<string>>(() => new Set());
-  const expandedIds = controlledExpandedIds ?? localExpandedIds;
+  const title = board ? t("board.title", { defaultValue: "Board" }) : t("projects.title");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-
-  const [createProjectOpen, setCreateProjectOpen] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [newProjectPurpose, setNewProjectPurpose] = useState("");
-  const [newProjectRefs, setNewProjectRefs] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
-  const [createProjectError, setCreateProjectError] = useState<string | null>(null);
-  const getOpId = useStableOperationId();
-
-  const effectiveMutationsEnabled = Boolean(
-    transport
-    && (
-      mutationsEnabled
-      ?? Object.values(detailsByProjectId).some((detail) => detail.mutations_enabled === true)
-    ),
-  );
-
   useLayoutEffect(() => {
     if (!active) return;
     const el = scrollContainerRef.current;
@@ -250,6 +204,144 @@ export function ProjectsView({
       onFocusRestored?.();
     }
   }, [active, onFocusRestored, restoreFocusId]);
+
+  const controls = (
+    <div className="flex shrink-0 items-center gap-2">
+      {isStale ? (
+        <span
+          data-testid="projects-stale-badge"
+          className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+          <span>{t("projects.stale.withReason", { reason: staleReasonLabel(staleReason, t) })}</span>
+        </span>
+      ) : null}
+      <button
+        type="button"
+        aria-label={t("projects.actions.refreshProjects")}
+        onClick={onRefresh}
+        className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8"
+      >
+        <RefreshCw
+          className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
+          aria-hidden
+        />
+        <span className="hidden sm:inline">{t("projects.actions.refresh")}</span>
+      </button>
+    </div>
+  );
+
+  return (
+    <section
+      aria-label={title}
+      data-testid="projects-view"
+      className="flex h-full min-h-0 w-full flex-col bg-background text-foreground"
+    >
+      <header
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-6",
+          hostChromeInset && "pt-8",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+          {!hideSidebarToggle && onToggleSidebar ? (
+            <button
+              type="button"
+              aria-label={t("projects.actions.toggleSidebar")}
+              onClick={onToggleSidebar}
+              className={cn(
+                "touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8",
+                hideSidebarToggleForHostChrome && "min-[900px]:hidden",
+              )}
+            >
+              <Menu className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground sm:min-h-8"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
+              <span>{t("projects.actions.back")}</span>
+            </button>
+          ) : null}
+        </div>
+        {board ? <h1 className="text-[15px] font-semibold">{title}</h1> : controls}
+      </header>
+
+      <div
+        ref={scrollContainerRef}
+        data-testid="projects-scroll-container"
+        onScroll={(event) => {
+          onScrollPositionChange?.(event.currentTarget.scrollTop);
+        }}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        <div className="mx-auto w-full max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
+          {board && <BoardSections active={active} />}
+          {showProjects && <ProjectsSection {...props} controls={board ? controls : null} />}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ProjectsSection({
+  controls,
+  proposals,
+  onDismissProposal,
+  overview,
+  loading,
+  isStale,
+  unavailable = false,
+  accessRevoked = false,
+  error = null,
+  lastUpdatedAt = null,
+  detailsByProjectId = {},
+  detailFetchedAtByProjectId = {},
+  detailLoadingId = null,
+  detailLoadingByProjectId,
+  detailErrorsByProjectId = {},
+  expandedProjectIds: controlledExpandedIds,
+  onToggleProject,
+  onExpandProject,
+  onRefresh,
+  onRefreshProjectDetail,
+  onOpenChat,
+  active = true,
+  transport: propTransport,
+  mutationsEnabled,
+  availableSessions = [],
+  onMutated,
+  onStartNewChat,
+  onApproveRuntimeApproval,
+  focusDecisionJump = null,
+  onClearFocusDecisionJump,
+}: ProjectsViewProps & { controls: React.ReactNode }) {
+  const { t } = useTranslation();
+  const clientCtx = useOptionalClient();
+  const transport = propTransport ?? clientCtx?.client ?? null;
+
+  const [localExpandedIds, setLocalExpandedIds] = useState<Set<string>>(() => new Set());
+  const expandedIds = controlledExpandedIds ?? localExpandedIds;
+
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectPurpose, setNewProjectPurpose] = useState("");
+  const [newProjectRefs, setNewProjectRefs] = useState("");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [createProjectError, setCreateProjectError] = useState<string | null>(null);
+  const getOpId = useStableOperationId();
+
+  const effectiveMutationsEnabled = Boolean(
+    transport
+    && (
+      mutationsEnabled
+      ?? Object.values(detailsByProjectId).some((detail) => detail.mutations_enabled === true)
+    ),
+  );
 
   const ensureProjectExpanded = (projectId: string) => {
     if (expandedIds.has(projectId)) return;
@@ -347,316 +439,247 @@ export function ProjectsView({
     }
   };
 
+  const Heading = controls ? "h2" : "h1";
   const projects = overview?.projects ?? [];
   const totalCount = overview?.total_projects ?? projects.length;
   const activeRunCount = overview?.active_run_count ?? 0;
   const needsAttentionCount = overview?.needs_attention_count ?? 0;
 
   return (
-    <section
-      aria-label={t("projects.title")}
-      data-testid="projects-view"
-      className="flex h-full min-h-0 w-full flex-col bg-background text-foreground"
-    >
-      <header
-        className={cn(
-          "flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-6",
-          hostChromeInset && "pt-8",
-        )}
-      >
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-          {!hideSidebarToggle && onToggleSidebar ? (
-            <button
-              type="button"
-              aria-label={t("projects.actions.toggleSidebar")}
-              onClick={onToggleSidebar}
+    <>
+      <div className={cn("mb-6 flex flex-wrap items-center gap-2", !controls && "justify-between")}>
+        <div className={controls ? "contents" : undefined}>
+          <Heading className={cn("font-semibold tracking-tight text-foreground",controls?"mr-auto text-[15px]":"text-[20px]")}>
+            {t("projects.title")}
+          </Heading>
+          {overview ? (
+            <p
+              data-testid="projects-totals"
               className={cn(
-                "touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8",
-                hideSidebarToggleForHostChrome && "min-[900px]:hidden",
+                controls ? "order-last w-full text-[13px]" : "mt-1 text-[13px]",
+                isStale ? "text-muted-foreground" : "text-muted-foreground",
               )}
             >
-              <Menu className="h-4 w-4" aria-hidden />
-            </button>
-          ) : null}
-          {onBack ? (
-            <button
-              type="button"
-              onClick={onBack}
-              className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground sm:min-h-8"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-              <span>{t("projects.actions.back")}</span>
-            </button>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {isStale ? (
-            <span
-              data-testid="projects-stale-badge"
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
-            >
-              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-              <span>{t("projects.stale.withReason", { reason: staleReasonLabel(staleReason, t) })}</span>
-            </span>
-          ) : null}
-          <button
-            type="button"
-            aria-label={t("projects.actions.refreshProjects")}
-            onClick={onRefresh}
-            className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8"
-          >
-            <RefreshCw
-              className={cn("h-3.5 w-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
-              aria-hidden
-            />
-            <span className="hidden sm:inline">{t("projects.actions.refresh")}</span>
-          </button>
-        </div>
-      </header>
-
-      <div
-        ref={scrollContainerRef}
-        data-testid="projects-scroll-container"
-        onScroll={(event) => {
-          onScrollPositionChange?.(event.currentTarget.scrollTop);
-        }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      >
-        <div className="mx-auto w-full max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
-          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h1 className="text-[20px] font-semibold tracking-tight text-foreground">
-                {t("projects.title")}
-              </h1>
-              {overview ? (
-                <p
-                  data-testid="projects-totals"
-                  className={cn(
-                    "mt-1 text-[13px]",
-                    isStale ? "text-muted-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  {t("projects.counts.projects", { count: totalCount })}
-                  {" · "}
-                  {t("projects.counts.running", { count: activeRunCount })}
-                  {" · "}
-                  {t("projects.counts.needsYou", { count: needsAttentionCount })}
-                  {isStale ? ` · ${t("projects.stale.badge")}` : ""}
-                </p>
-              ) : null}
-            </div>
-            {effectiveMutationsEnabled && !accessRevoked ? (
-              <button
-                type="button"
-                aria-expanded={createProjectOpen}
-                onClick={() => {
-                  setCreateProjectOpen((open) => !open);
-                  setCreateProjectError(null);
-                }}
-                disabled={isStale}
-                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
-                <span>{t("projects.create.toggle", { defaultValue: "New project" })}</span>
-              </button>
-            ) : null}
-          </div>
-
-          {!accessRevoked && unavailable && error && error !== "projects_unavailable" ? (
-            <p
-              role="status"
-              data-testid="projects-unavailable-detail"
-              className="mb-4 break-words text-[13px] text-muted-foreground"
-            >
-              {error}
+              {t("projects.counts.projects", { count: totalCount })}
+              {" · "}
+              {t("projects.counts.running", { count: activeRunCount })}
+              {" · "}
+              {t("projects.counts.needsYou", { count: needsAttentionCount })}
+              {isStale ? ` · ${t("projects.stale.badge")}` : ""}
             </p>
           ) : null}
-
-          {createProjectOpen && effectiveMutationsEnabled && !accessRevoked ? (
-            <form
-              onSubmit={handleCreateProject}
-              data-testid="create-project-form"
-              className="mb-6 space-y-3 rounded-lg border border-border/80 bg-muted/20 p-4"
-            >
-              <div className="space-y-1">
-                <label
-                  htmlFor="new-project-name"
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.create.nameLabel", { defaultValue: "Project name" })}
-                </label>
-                <input
-                  id="new-project-name"
-                  type="text"
-                  required
-                  value={newProjectName}
-                  disabled={creatingProject}
-                  onChange={(event) => setNewProjectName(event.target.value)}
-                  placeholder={t("projects.create.namePlaceholder", { defaultValue: "e.g. Acme proposal" })}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor="new-project-purpose"
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.create.purposeLabel", { defaultValue: "Purpose (optional)" })}
-                </label>
-                <input
-                  id="new-project-purpose"
-                  type="text"
-                  value={newProjectPurpose}
-                  disabled={creatingProject}
-                  onChange={(event) => setNewProjectPurpose(event.target.value)}
-                  placeholder={t("projects.create.purposePlaceholder", {
-                    defaultValue: "Short summary of what this project delivers",
-                  })}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor="new-project-refs"
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.create.workspaceRefsLabel", {
-                    defaultValue: "Workspace paths (optional, comma-separated)",
-                  })}
-                </label>
-                <input
-                  id="new-project-refs"
-                  type="text"
-                  value={newProjectRefs}
-                  disabled={creatingProject}
-                  onChange={(event) => setNewProjectRefs(event.target.value)}
-                  placeholder={t("projects.create.workspacePlaceholder")}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-              {createProjectError ? (
-                <p role="alert" className="text-[12px] text-destructive">
-                  {createProjectError}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={creatingProject}
-                  onClick={() => setCreateProjectOpen(false)}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                >
-                  {t("common.cancel", { defaultValue: "Cancel" })}
-                </button>
-                <button
-                  type="submit"
-                  disabled={creatingProject || !newProjectName.trim() || isStale}
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {creatingProject ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                  <span>{t("projects.create.submit", { defaultValue: "Create project" })}</span>
-                </button>
-              </div>
-            </form>
-          ) : null}
-
-          {accessRevoked ? (
-            <div
-              role="status"
-              data-testid="projects-revoked"
-              className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
-            >
-              {t("projects.revoked")}
-            </div>
-          ) : loading && !overview ? (
-            <div
-              role="status"
-              className="flex items-center gap-2 border-t border-border/70 py-8 text-[13px] text-muted-foreground"
-            >
-              <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
-              <span>{t("projects.loading")}</span>
-            </div>
-          ) : !overview && (unavailable || error) ? (
-            <div
-              role="status"
-              data-testid="projects-unavailable"
-              className="space-y-3 border-t border-border/70 py-8"
-            >
-              <p className="text-[14px] font-medium text-foreground">
-                {t(unavailable ? "projects.unavailable" : "projects.loadFailed")}
-              </p>
-              <p className="text-[13px] text-muted-foreground">
-                {t("projects.unavailableHint")}
-              </p>
-              <button
-                type="button"
-                onClick={onRefresh}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-8"
-              >
-                {t("projects.actions.retry")}
-              </button>
-            </div>
-          ) : projects.length === 0 ? (
-            <div
-              data-testid="projects-empty"
-              className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
-            >
-              {t("projects.empty")}
-            </div>
-          ) : (
-            <div className="divide-y divide-border/70 border-y border-border/70">
-              {projects.map((project) => {
-                const detail = detailsByProjectId[project.id];
-                const detailFetchedAt = detailFetchedAtByProjectId[project.id];
-                const resolvedProject = detail && (detailFetchedAt ?? -Infinity) >= (lastUpdatedAt ?? -Infinity)
-                  ? detail.project
-                  : project;
-                const detailStale = Boolean(detail && (
-                  detailErrorsByProjectId[project.id]
-                  || isProjectDetailStale(detail, detailFetchedAt, project)
-                ));
-                const projectMutationsEnabled = Boolean(
-                  transport && (detail?.mutations_enabled ?? mutationsEnabled ?? false),
-                );
-                return (
-                  <ProjectRow
-                    key={project.id}
-                    project={resolvedProject}
-                    proposalOverview={project}
-                    proposals={proposals?.filter(p => p.project_id === project.id)}
-                    onDismissProposal={onDismissProposal}
-                    detail={detail}
-                    historicalAssignments={detail?.historical_assignments ?? []}
-                    detailLoading={detailLoadingByProjectId?.[project.id] ?? (detailLoadingId === project.id)}
-                    detailStale={detailStale}
-                    detailError={detailErrorsByProjectId[project.id] ?? null}
-                    expanded={expandedIds.has(project.id)}
-                    isStale={isStale || unavailable || !active}
-                    transport={transport}
-                    mutationsEnabled={projectMutationsEnabled}
-                    availableSessions={availableSessions}
-                    focusDecisionId={
-                      focusDecisionJump?.projectId === project.id
-                        ? focusDecisionJump.decisionEntryId
-                        : null
-                    }
-                    onClearFocusDecision={onClearFocusDecisionJump}
-                    onEnsureExpanded={() => ensureProjectExpanded(project.id)}
-                    onToggle={() => handleToggleProject(project.id)}
-                    onRefresh={onRefresh}
-                    onRefreshDetail={() => onRefreshProjectDetail ? onRefreshProjectDetail(project.id) : onRefresh()}
-                    onMutated={() => onMutated ? onMutated(project.id) : onRefresh()}
-                    onOpenChat={onOpenChat}
-                    onStartNewChat={onStartNewChat}
-                    onApproveRuntimeApproval={onApproveRuntimeApproval}
-                  />
-                );
-              })}
-            </div>
-          )}
         </div>
+        {controls}
+        {effectiveMutationsEnabled && !accessRevoked ? (
+          <button
+            type="button"
+            aria-expanded={createProjectOpen}
+            onClick={() => {
+              setCreateProjectOpen((open) => !open);
+              setCreateProjectError(null);
+            }}
+            disabled={isStale}
+            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            <span>{t("projects.create.toggle", { defaultValue: "New project" })}</span>
+          </button>
+        ) : null}
       </div>
-    </section>
+
+      {!accessRevoked && unavailable && error && error !== "projects_unavailable" ? (
+        <p
+          role="status"
+          data-testid="projects-unavailable-detail"
+          className="mb-4 break-words text-[13px] text-muted-foreground"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      {createProjectOpen && effectiveMutationsEnabled && !accessRevoked ? (
+        <form
+          onSubmit={handleCreateProject}
+          data-testid="create-project-form"
+          className="mb-6 space-y-3 rounded-lg border border-border/80 bg-muted/20 p-4"
+        >
+          <div className="space-y-1">
+            <label
+              htmlFor="new-project-name"
+              className="block text-[12px] font-medium text-foreground"
+            >
+              {t("projects.create.nameLabel", { defaultValue: "Project name" })}
+            </label>
+            <input
+              id="new-project-name"
+              type="text"
+              required
+              value={newProjectName}
+              disabled={creatingProject}
+              onChange={(event) => setNewProjectName(event.target.value)}
+              placeholder={t("projects.create.namePlaceholder", { defaultValue: "e.g. Acme proposal" })}
+              className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="new-project-purpose"
+              className="block text-[12px] font-medium text-foreground"
+            >
+              {t("projects.create.purposeLabel", { defaultValue: "Purpose (optional)" })}
+            </label>
+            <input
+              id="new-project-purpose"
+              type="text"
+              value={newProjectPurpose}
+              disabled={creatingProject}
+              onChange={(event) => setNewProjectPurpose(event.target.value)}
+              placeholder={t("projects.create.purposePlaceholder", {
+                defaultValue: "Short summary of what this project delivers",
+              })}
+              className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="new-project-refs"
+              className="block text-[12px] font-medium text-foreground"
+            >
+              {t("projects.create.workspaceRefsLabel", {
+                defaultValue: "Workspace paths (optional, comma-separated)",
+              })}
+            </label>
+            <input
+              id="new-project-refs"
+              type="text"
+              value={newProjectRefs}
+              disabled={creatingProject}
+              onChange={(event) => setNewProjectRefs(event.target.value)}
+              placeholder={t("projects.create.workspacePlaceholder")}
+              className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+          {createProjectError ? (
+            <p role="alert" className="text-[12px] text-destructive">
+              {createProjectError}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={creatingProject}
+              onClick={() => setCreateProjectOpen(false)}
+              className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+            >
+              {t("common.cancel", { defaultValue: "Cancel" })}
+            </button>
+            <button
+              type="submit"
+              disabled={creatingProject || !newProjectName.trim() || isStale}
+              className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              {creatingProject ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+              <span>{t("projects.create.submit", { defaultValue: "Create project" })}</span>
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {accessRevoked ? (
+        <div
+          role="status"
+          data-testid="projects-revoked"
+          className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
+        >
+          {t("projects.revoked")}
+        </div>
+      ) : loading && !overview ? (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-t border-border/70 py-8 text-[13px] text-muted-foreground"
+        >
+          <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+          <span>{t("projects.loading")}</span>
+        </div>
+      ) : !overview && (unavailable || error) ? (
+        <div
+          role="status"
+          data-testid="projects-unavailable"
+          className="space-y-3 border-t border-border/70 py-8"
+        >
+          <p className="text-[14px] font-medium text-foreground">
+            {t(unavailable ? "projects.unavailable" : "projects.loadFailed")}
+          </p>
+          <p className="text-[13px] text-muted-foreground">
+            {t("projects.unavailableHint")}
+          </p>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-8"
+          >
+            {t("projects.actions.retry")}
+          </button>
+        </div>
+      ) : projects.length === 0 ? (
+        <div
+          data-testid="projects-empty"
+          className="border-t border-border/70 py-8 text-[13px] text-muted-foreground"
+        >
+          {t("projects.empty")}
+        </div>
+      ) : (
+        <div className="divide-y divide-border/70 border-y border-border/70">
+          {projects.map((project) => {
+            const detail = detailsByProjectId[project.id];
+            const detailFetchedAt = detailFetchedAtByProjectId[project.id];
+            const resolvedProject = detail && (detailFetchedAt ?? -Infinity) >= (lastUpdatedAt ?? -Infinity)
+              ? detail.project
+              : project;
+            const detailStale = Boolean(detail && (
+              detailErrorsByProjectId[project.id]
+              || isProjectDetailStale(detail, detailFetchedAt, project)
+            ));
+            const projectMutationsEnabled = Boolean(
+              transport && (detail?.mutations_enabled ?? mutationsEnabled ?? false),
+            );
+            return (
+              <ProjectRow
+                key={project.id}
+                project={resolvedProject}
+                proposalOverview={project}
+                proposals={proposals?.filter(p => p.project_id === project.id)}
+                onDismissProposal={onDismissProposal}
+                detail={detail}
+                historicalAssignments={detail?.historical_assignments ?? []}
+                detailLoading={detailLoadingByProjectId?.[project.id] ?? (detailLoadingId === project.id)}
+                detailStale={detailStale}
+                detailError={detailErrorsByProjectId[project.id] ?? null}
+                expanded={expandedIds.has(project.id)}
+                isStale={isStale || unavailable || !active}
+                transport={transport}
+                mutationsEnabled={projectMutationsEnabled}
+                availableSessions={availableSessions}
+                focusDecisionId={
+                  focusDecisionJump?.projectId === project.id
+                    ? focusDecisionJump.decisionEntryId
+                    : null
+                }
+                onClearFocusDecision={onClearFocusDecisionJump}
+                onEnsureExpanded={() => ensureProjectExpanded(project.id)}
+                onToggle={() => handleToggleProject(project.id)}
+                onRefresh={onRefresh}
+                onRefreshDetail={() => onRefreshProjectDetail ? onRefreshProjectDetail(project.id) : onRefresh()}
+                onMutated={() => onMutated ? onMutated(project.id) : onRefresh()}
+                onOpenChat={onOpenChat}
+                onStartNewChat={onStartNewChat}
+                onApproveRuntimeApproval={onApproveRuntimeApproval}
+              />
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }
 

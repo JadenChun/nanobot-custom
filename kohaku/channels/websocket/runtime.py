@@ -461,6 +461,18 @@ class WebSocketChannel(BaseChannel):
         self._stream_text_buffers: dict[tuple[str, str], list[str]] = {}
         self._reasoning_text_buffers: dict[tuple[str, str], list[str]] = {}
 
+    async def board_invalidated(self, kind: str, record_id: str, revision: int) -> None:
+        for connection in tuple(self.gateway.endpoint.protocol_connections):
+            if connection not in self.gateway.endpoint.webui_connections:
+                identity = attached_mobile_identity(connection)
+                if not getattr(identity, "is_owner", False):
+                    continue
+                if not await self._mobile_delivery_allowed(connection):
+                    continue
+            await self.webui_send_event(
+                connection, "board_invalidated", kind=kind, id=record_id, revision=revision,
+            )
+
     async def _emit_projects_invalidated(
         self,
         reason: str,
