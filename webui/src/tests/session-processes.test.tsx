@@ -173,11 +173,11 @@ describe("session processes", () => {
     expect(dialog.getByText("Exited 0")).toBeVisible();
     expect(dialog.getByText("Resuming…")).toBeVisible();
     expect(dialog.getAllByRole("listitem")).toHaveLength(2);
-    expect(within(screen.getByTestId("session-process-strip")).getByRole("button", { name: livePill, hidden: true }))
+    expect(within(screen.getByTestId("session-process-strip")).getByTitle(livePill))
       .toHaveAttribute("aria-label", "Processes · Resuming…");
 
     act(() => sockets[0].process(exitedProcess({ process_id: "proc-8", summary: "Notify chat" })));
-    expect(within(screen.queryByTestId("session-process-strip") ?? document.body).queryByRole("button", { name: livePill, hidden: true }))
+    expect(within(screen.queryByTestId("session-process-strip") ?? document.body).queryByTitle(livePill))
       .not.toBeInTheDocument();
   });
 

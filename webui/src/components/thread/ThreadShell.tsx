@@ -4136,6 +4136,13 @@ export function ThreadShell({
         ) : null}
         </>
       )}
+      {processControls?.processes.length ? (
+        <SessionProcessStrip
+          processes={processControls.processes}
+          onOpenAll={() => handleOpenSessionActivity("processes")}
+          onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
+        />
+      ) : null}
       <ThreadComposer
         aboveInput={!session && !historyKey && !openingConversation && !homeMode
           && (!isMobileRuntimeActive() || mobileOwnerCapability()) ? (
@@ -4790,13 +4797,6 @@ export function ThreadShell({
           </div>
         ) : null}
         {headerPortalTarget === undefined ? threadHeader : null}
-        {!hideHeader && processControls?.processes.length ? (
-          <SessionProcessStrip
-            processes={processControls.processes}
-            onOpenAll={() => handleOpenSessionActivity("processes")}
-            onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
-          />
-        ) : null}
         {liveWorkStrip}
         {!temporary && !homeMode && linkedAssignmentReconnect ? (
           <div

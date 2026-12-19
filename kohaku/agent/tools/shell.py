@@ -788,6 +788,13 @@ class ExecTool(Tool):
         "/dev/tty",
     })
 
+    def cast_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        if "description" in params:
+            params = params.copy()
+            description = params.pop("description")
+            params.setdefault("summary", description)
+        return super().cast_params(params)
+
     @property
     def description(self) -> str:
         return (

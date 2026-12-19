@@ -517,6 +517,14 @@ class GrepTool(_SearchTool):
     def name(self) -> str:
         return "grep"
 
+    def cast_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        if "context" in params:
+            params = params.copy()
+            context = params.pop("context")
+            params.setdefault("context_before", context)
+            params.setdefault("context_after", context)
+        return super().cast_params(params)
+
     @property
     def description(self) -> str:
         return (

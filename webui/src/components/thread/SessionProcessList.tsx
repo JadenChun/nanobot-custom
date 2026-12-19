@@ -171,9 +171,7 @@ const SUCCESS_LINGER_MS = 20_000;
 const FAILURE_LINGER_MS = 10 * 60_000;
 
 /**
- * A scrollable row of background shells pinned under the title bar, so a
- * running command is one tap from its terminal (the narrow layout has no room
- * for a per-process control in the header itself). Live shells always show.
+ * The row above the composer shows live shells. Select a shell to open its terminal.
  * A shell that just finished stays for a moment, and a failed one stays until
  * it is opened, so a broken build is never silently dropped from view.
  */
@@ -214,7 +212,7 @@ export function SessionProcessStrip({
     <section
       data-testid="session-process-strip"
       aria-label={t("thread.sessionInfo.processes")}
-      className="flex shrink-0 items-center gap-1 border-b border-border/40 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.25rem,env(safe-area-inset-right))]"
+      className="flex shrink-0 items-center gap-1 px-1"
     >
       <ul className="flex min-w-0 flex-1 snap-x items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {chips.map((process) => {
