@@ -26,6 +26,7 @@ import {
   type SidebarDeleteItem,
 } from "@/components/ChatList";
 import { ConnectionBadge } from "@/components/ConnectionBadge";
+import { SidebarQuotaWidget } from "@/components/SidebarQuotaWidget";
 import {
   SIDEBAR_SELECTION_ACTION_ITEM_CLASS,
   SidebarSelectionHighlight,
@@ -400,6 +401,10 @@ export function Sidebar(props: SidebarProps) {
           />
         )}
       </div>
+      <SidebarQuotaWidget
+        collapsed={collapsed}
+        enabled={props.settingsAvailable !== false}
+      />
       <div
         className={cn(
           "flex items-center gap-1 bg-sidebar/55 px-2.5 py-3 text-xs",

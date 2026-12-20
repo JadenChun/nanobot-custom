@@ -325,7 +325,8 @@ class WebUISettingsRouter:
         if route == ("root", "settings"):
             return await asyncio.to_thread(self._handle_settings)
         if route == ("root", "usage"):
-            return await asyncio.to_thread(self._handle_settings_usage)
+            query = self._query(request)
+            return await asyncio.to_thread(self._handle_settings_usage, query)
 
         domain, action = route
         if domain == "remote":
@@ -492,7 +493,17 @@ class WebUISettingsRouter:
             )
         )
 
-    def _handle_settings_usage(self) -> Response:
+    def _handle_settings_usage(self, query: QueryParams | None = None) -> Response:
+        include_quotas = _query_first(query or {}, "include_quotas") in {"1", "true"}
+        refresh_quotas = _query_first(query or {}, "refresh") in {"1", "true"}
+        if include_quotas:
+            return self._json_response(
+                self.settings.read(
+                    settings_usage_payload,
+                    include_quotas=True,
+                    refresh_quotas=refresh_quotas,
+                )
+            )
         return self._json_response(self.settings.read(settings_usage_payload))
 
     def _model_operations(self) -> model_domain.ModelSettingsOperations:

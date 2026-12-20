@@ -189,3 +189,126 @@ def test_settings_models_oauth_lifecycle_for_antigravity(monkeypatch: pytest.Mon
     )
     assert res == {"logged_out": True}
     assert logged_out == [True]
+
+
+def test_parse_agy_usage_output_and_quota_cache(monkeypatch: pytest.MonkeyPatch):
+    import json
+
+    from kohaku.config.schema import Config
+    from kohaku.providers import antigravity_auth
+    from kohaku.webui.settings_system import settings_usage_payload
+
+    raw = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.8073,
+                                    "reset_time": "2026-12-27T03:32:40Z",
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.2385,
+                                    "reset_time": "2026-12-20T18:37:07Z",
+                                },
+                            ],
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {
+                                    "id": "3p-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0,
+                                    "reset_time": "2026-12-26T07:31:09Z",
+                                },
+                                {
+                                    "id": "3p-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "disabled": True,
+                                    "remaining_fraction": 1,
+                                },
+                            ],
+                        },
+                    ]
+                },
+            },
+        }
+    )
+
+    parsed = antigravity_auth.parse_agy_usage_output(raw, account="owner@example.com", fetched_at=123.0)
+    assert parsed is not None
+    assert parsed["provider"] == "antigravity"
+    assert parsed["account"] == "owner@example.com"
+    assert parsed["fetched_at"] == 123.0
+    gemini_buckets = parsed["groups"][0]["buckets"]
+    assert [b["window"] for b in gemini_buckets] == ["5h", "weekly"]
+    assert gemini_buckets[0]["remaining_percent"] == 24
+    assert gemini_buckets[1]["remaining_percent"] == 81
+    claude_buckets = parsed["groups"][1]["buckets"]
+    assert [b["window"] for b in claude_buckets] == ["5h", "weekly"]
+    assert claude_buckets[0]["disabled"] is True
+    assert claude_buckets[1]["remaining_percent"] == 0
+    assert antigravity_auth.parse_agy_usage_output("not-json") is None
+    assert antigravity_auth.parse_agy_usage_output("{}") is None
+
+    antigravity_auth.invalidate_antigravity_quota_cache()
+    calls = 0
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        assert cmd == ["/fake/agy", "usage", "--json"]
+        return SimpleNamespace(returncode=0, stdout=raw, stderr="")
+
+    monkeypatch.setattr(antigravity_auth.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        antigravity_auth,
+        "get_antigravity_auth_status",
+        lambda _cli=None: antigravity_auth.AntigravityAuthStatus(
+            installed=True, configured=True, account="owner@example.com", cli_path="/fake/agy"
+        ),
+    )
+
+    first = antigravity_auth.fetch_antigravity_quota()
+    second = antigravity_auth.fetch_antigravity_quota()
+    assert first is not None and second is not None
+    assert calls == 1
+
+    forced = antigravity_auth.fetch_antigravity_quota(force_refresh=True)
+    assert forced is not None
+    assert calls == 2
+
+    # Logout invalidates cached quota and skips subprocess when signed out
+    antigravity_auth.invalidate_antigravity_quota_cache()
+    monkeypatch.setattr(
+        antigravity_auth,
+        "get_antigravity_auth_status",
+        lambda _cli=None: antigravity_auth.AntigravityAuthStatus(
+            installed=True, configured=False, account=None, cli_path="/fake/agy"
+        ),
+    )
+    assert antigravity_auth.fetch_antigravity_quota() is None
+    assert calls == 2
+
+    # settings_usage_payload only fetches quotas when include_quotas=True
+    cfg = Config()
+    without_quotas = settings_usage_payload(cfg)
+    assert "provider_quotas" not in without_quotas
+
+    monkeypatch.setattr(antigravity_auth, "fetch_antigravity_quota", lambda force_refresh=False: parsed)
+    with_quotas = settings_usage_payload(cfg, include_quotas=True)
+    assert with_quotas["provider_quotas"] == [parsed]

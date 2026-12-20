@@ -1482,9 +1482,14 @@ export async function fetchSettings(
 export async function fetchSettingsUsage(
   token: string,
   base: string = "",
+  options?: { includeQuotas?: boolean; refresh?: boolean },
 ): Promise<NonNullable<SettingsPayload["usage"]>> {
+  const params = new URLSearchParams();
+  if (options?.includeQuotas) params.set("include_quotas", "1");
+  if (options?.includeQuotas && options.refresh) params.set("refresh", "1");
+  const query = params.toString();
   return request<NonNullable<SettingsPayload["usage"]>>(
-    `${base}/api/settings/usage`,
+    `${base}/api/settings/usage${query ? `?${query}` : ""}`,
     token,
     undefined,
     API_READ_TIMEOUT_MS,

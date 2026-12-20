@@ -1205,6 +1205,30 @@ export interface ProviderOAuthPending {
 export type ProviderOAuthLoginResult = SettingsPayload | ProviderOAuthAuthorizationRequired;
 export type ProviderOAuthCompletionResult = SettingsPayload | ProviderOAuthPending;
 
+export interface ProviderQuotaBucket {
+  id: string;
+  window: string;
+  label: string;
+  name: string;
+  remaining_fraction: number;
+  remaining_percent: number;
+  reset_time: string | null;
+  disabled: boolean;
+}
+
+export interface ProviderQuotaGroup {
+  name: string;
+  buckets: ProviderQuotaBucket[];
+}
+
+export interface ProviderQuota {
+  provider: string;
+  label: string;
+  account: string | null;
+  fetched_at: number;
+  groups: ProviderQuotaGroup[];
+}
+
 export interface SettingsPayload {
   surface?: RuntimeSurface;
   runtime_surface?: RuntimeSurface;
@@ -1490,6 +1514,7 @@ export interface SettingsPayload {
       duration_ms: number;
     }>;
     updated_at?: string | null;
+    provider_quotas?: ProviderQuota[];
   };
   advanced: {
     restrict_to_workspace: boolean;
