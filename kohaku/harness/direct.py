@@ -75,6 +75,9 @@ def _collect_bridged_tools(
     for tool in tools.iter_tools():
         if tool.name in _CLAUDE_NATIVE_OVERLAP_TOOLS or tool.name in disabled_tools:
             continue
+        check_available: object = getattr(tool, "available_for_request", None)
+        if callable(check_available) and not check_available():
+            continue
         bridged.append(ExternalBridgedTool(
             name=tool.name,
             description=tool.description,
@@ -154,15 +157,19 @@ async def run_direct_turn(
     tool_permissions: ToolPermissionsConfig | None = None,
     tools: ToolRegistry | None = None,
     disabled_tools: frozenset[str] = frozenset(),
+    persist_session_binding: bool = True,
+    on_session_id: Callable[[str], bool | None] | None = None,
 ) -> AgentRunResult:
     writer = context.source_writer
     if writer is None or context.session_key is None:
-        raise HarnessCapabilityError("Claude Code requires a durable session.")
+        raise HarnessCapabilityError("External harness requires a durable session.")
     task = asyncio.current_task()
     assert task is not None
     workspace = scope.project_path.resolve(strict=True)
-    if not workspace.is_dir() or binding.locked_workspace not in (None, str(workspace)):
-        raise HarnessCapabilityError("The Claude Code working folder is locked or unavailable.")
+    if not workspace.is_dir() or (
+        persist_session_binding and binding.locked_workspace not in (None, str(workspace))
+    ):
+        raise HarnessCapabilityError("The external harness working folder is locked or unavailable.")
     full = context.workspace_full_reference if policy.mode == "full_access" else None
     active = True
 
@@ -190,13 +197,18 @@ async def run_direct_turn(
             await on_approval_state(False)
 
     first_turn = binding.locked_workspace is None
-    binding = replace(
-        binding, locked_workspace=str(workspace), runtime_generation=binding.runtime_generation + 1,
-    )
-    writer.store.update_metadata(context.session_key, {
-        HARNESS_BINDING_KEY: binding.payload(), EXTERNAL_ACTIVE_RUN_KEY: writer.run_id,
-        **({"workspace_scope": scope.metadata()} if first_turn else {}),
-    }, removals=(EXTERNAL_RECOVERY_KEY,))
+    if persist_session_binding:
+        binding = replace(
+            binding, locked_workspace=str(workspace), runtime_generation=binding.runtime_generation + 1,
+        )
+        writer.store.update_metadata(context.session_key, {
+            HARNESS_BINDING_KEY: binding.payload(), EXTERNAL_ACTIVE_RUN_KEY: writer.run_id,
+            **({"workspace_scope": scope.metadata()} if first_turn else {}),
+        }, removals=(EXTERNAL_RECOVERY_KEY,))
+    else:
+        writer.store.update_metadata(context.session_key, {
+            EXTERNAL_ACTIVE_RUN_KEY: writer.run_id,
+        }, removals=(EXTERNAL_RECOVERY_KEY,))
     launched = False
 
     def revoke_full() -> bool:
@@ -204,7 +216,7 @@ async def run_direct_turn(
         return True
 
     try:
-        if child is None:
+        if child is None and persist_session_binding:
             await events.emit(SessionUpdatedEvent(scope="metadata", harness_binding=binding.payload()))
         if not is_authorized():
             raise HarnessCapabilityError("The Claude Code turn no longer has working folder access.")
@@ -249,7 +261,7 @@ async def run_direct_turn(
         )
         bridged_tools = (
             _collect_bridged_tools(tools, disabled_tools=disabled_tools)
-            if child is None and policy.write_scope is None
+            if child is None and (policy.write_scope is None or binding.harness == "antigravity_acp")
             else ()
         )
         turn_contextvars = contextvars.copy_context()
@@ -283,6 +295,8 @@ async def run_direct_turn(
             auto_review=auto_review_fn,
             bridged_tools=bridged_tools,
             execute_bridged_tool=_execute_bridged_tool if bridged_tools else None,
+            persist_session_binding=persist_session_binding,
+            on_session_id=on_session_id,
         ))
         acknowledge = context.followup_request_acknowledged
         if child is not None and outcome.status == "completed" and acknowledge is not None:
@@ -322,9 +336,10 @@ async def run_direct_turn(
         snapshot = writer.owner.read_snapshot()
         if not writer.failed and not validate_execution_links(snapshot.events):
             writer.store.update_metadata(context.session_key, {}, removals=(EXTERNAL_ACTIVE_RUN_KEY,))
-        saved = external_binding(snapshot.header["metadata"])
-        if child is None and saved is not None and saved != binding:
-            await events.emit(SessionUpdatedEvent(scope="metadata", harness_binding=saved.payload()))
+        if persist_session_binding:
+            saved = external_binding(snapshot.header["metadata"])
+            if child is None and saved is not None and saved != binding:
+                await events.emit(SessionUpdatedEvent(scope="metadata", harness_binding=saved.payload()))
 
 
 # One vocabulary for both harnesses: running out of budget is "max_iterations".

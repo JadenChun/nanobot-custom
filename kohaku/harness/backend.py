@@ -96,6 +96,7 @@ class ExternalTurnRequest:
     auto_review: Callable[[ExternalToolCall, str], Awaitable[AutoReviewResult]] | None = None
     bridged_tools: tuple[ExternalBridgedTool, ...] = ()
     execute_bridged_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]] | None = None
+    persist_session_binding: bool = True
 
 
 @dataclass(frozen=True, slots=True)

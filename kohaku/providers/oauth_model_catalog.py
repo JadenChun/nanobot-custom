@@ -257,6 +257,10 @@ def get_oauth_model_catalog(
         from kohaku.providers.github_copilot_provider import get_github_copilot_model_catalog
 
         return get_github_copilot_model_catalog(proxy, owner=owner)
+    if provider_name == "antigravity":
+        from kohaku.providers.antigravity_provider import get_antigravity_model_catalog
+
+        return get_antigravity_model_catalog(proxy, owner=owner)
     raise ValueError(f"OAuth model discovery is not available for {provider_name}")
 
 
@@ -266,6 +270,10 @@ _OAUTH_CATALOG_TARGETS: dict[str, tuple[str, str]] = {
     "github_copilot": (
         "kohaku.providers.github_copilot_provider",
         "_GITHUB_COPILOT_MODEL_CATALOG",
+    ),
+    "antigravity": (
+        "kohaku.providers.antigravity_provider",
+        "_ANTIGRAVITY_MODEL_CATALOG",
     ),
 }
 
@@ -309,3 +317,9 @@ def invalidate_oauth_model_catalog(
         )
 
         invalidate_github_copilot_model_catalog(owner)
+    elif provider_name == "antigravity":
+        from kohaku.providers.antigravity_provider import (
+            invalidate_antigravity_model_catalog,
+        )
+
+        invalidate_antigravity_model_catalog(owner)

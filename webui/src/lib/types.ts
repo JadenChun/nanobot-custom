@@ -1193,7 +1193,7 @@ export interface ProviderOAuthAuthorizationRequired {
   flow_id: string;
   authorization_url: string;
   expires_in: number;
-  completion_input?: "authorization_code" | "callback_url";
+  completion_input?: "authorization_code" | "callback_url" | "poll";
 }
 
 export interface ProviderOAuthPending {
@@ -1271,6 +1271,7 @@ export interface SettingsPayload {
     oauth_account?: string | null;
     oauth_expires_at?: number | null;
     oauth_login_supported?: boolean;
+    oauth_detail?: string | null;
     proxy?: string | null;
     advanced_fields?: Array<
       | "api_type"

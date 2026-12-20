@@ -379,6 +379,18 @@ def oauth_provider_status(spec: Any, *, owner: Any = None) -> dict[str, Any]:
             "login_supported": True,
         }
 
+    if spec.name == "antigravity":
+        from kohaku.providers.antigravity_auth import get_antigravity_auth_status
+
+        status = get_antigravity_auth_status()
+        return {
+            "configured": status.configured,
+            "account": status.account,
+            "expires_at": None,
+            "login_supported": status.installed,
+            "detail": status.detail,
+        }
+
     return {"configured": False, "account": None, "expires_at": None, "login_supported": False}
 
 
@@ -523,6 +535,8 @@ def _provider_settings_row(
         row["oauth_account"] = oauth_status["account"]
         row["oauth_expires_at"] = oauth_status["expires_at"]
         row["oauth_login_supported"] = oauth_status["login_supported"]
+        if oauth_status.get("detail") is not None:
+            row["oauth_detail"] = oauth_status["detail"]
     if spec.name == "openai":
         row["api_type"] = provider_config.api_type
     return row
@@ -1740,6 +1754,33 @@ def login_oauth_provider(
             "completion_input": "authorization_code",
         }
 
+    if spec.name == "antigravity":
+        from kohaku.providers.antigravity_auth import start_antigravity_login
+
+        remote_browser_value = query_first(query, "remote_browser")
+        remote_browser = (
+            parse_bool(remote_browser_value, "remote_browser")
+            if remote_browser_value is not None
+            else False
+        )
+        try:
+            flow = start_antigravity_login(
+                no_browser=remote_browser,
+                timeout_s=_WEBUI_OAUTH_TIMEOUT_S,
+            )
+        except Exception as exc:
+            raise WebUISettingsError(f"Antigravity sign-in failed: {exc}", status=502) from exc
+        flow_id = secrets.token_urlsafe(24)
+        oauth_flows.register(flow_scope, flow_id, flow)
+        return {
+            "status": "authorization_required",
+            "provider": spec.name,
+            "flow_id": flow_id,
+            "authorization_url": flow.authorize_url,
+            "expires_in": flow.remaining_seconds,
+            "completion_input": "authorization_code" if flow.no_browser else "poll",
+        }
+
     raise WebUISettingsError("OAuth login is not supported for this provider")
 
 
@@ -1754,7 +1795,7 @@ def complete_oauth_provider(
     provider_name = (query_first(query, "provider") or "").strip()
     flow_id = (query_first(query, "flow_id") or "").strip()
     spec = find_by_name(provider_name)
-    if spec is None or spec.name not in {"openai_codex", "xai_grok"}:
+    if spec is None or spec.name not in {"openai_codex", "xai_grok", "antigravity"}:
         raise WebUISettingsError("OAuth completion is not supported for this provider")
     if not flow_id:
         raise WebUISettingsError("flow_id is required")
@@ -1776,6 +1817,10 @@ def complete_oauth_provider(
                 token = complete_openai_codex_oauth_login(flow, authorization_response)
             except OpenAICodexOAuthInputError as exc:
                 raise WebUISettingsError(str(exc), status=400) from exc
+        elif spec.name == "antigravity":
+            from kohaku.providers.antigravity_auth import complete_antigravity_login
+
+            token = complete_antigravity_login(flow, authorization_response)
         else:
             from kohaku.providers.xai_oauth import complete_xai_oauth_login
 
@@ -1784,7 +1829,7 @@ def complete_oauth_provider(
         raise
     except Exception as exc:
         oauth_flows.remove(flow_scope, flow_id, flow)
-        detail = str(exc) if spec.name == "xai_grok" else type(exc).__name__
+        detail = str(exc) if spec.name in {"xai_grok", "antigravity"} else type(exc).__name__
         raise WebUISettingsError(
             f"{spec.label} OAuth login failed ({detail})",
             status=502,
@@ -1833,6 +1878,12 @@ def logout_oauth_provider(
 
         oauth_flows.clear(flow_scope)
         logout_xai_oauth(owner)
+        invalidate_oauth_model_catalog(spec.name, owner=owner)
+    elif spec.name == "antigravity":
+        from kohaku.providers.antigravity_auth import logout_antigravity
+
+        oauth_flows.clear(flow_scope)
+        logout_antigravity()
         invalidate_oauth_model_catalog(spec.name, owner=owner)
     else:
         raise WebUISettingsError("OAuth logout is not supported for this provider")

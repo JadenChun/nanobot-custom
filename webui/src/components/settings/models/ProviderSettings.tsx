@@ -274,6 +274,7 @@ export function ProviderOAuthLoginDialog({
 }) {
   const { t } = useTranslation();
   const expectsCallbackUrl = flow?.completion_input === "callback_url";
+  const isPollOnly = flow?.completion_input === "poll";
   const inputId = expectsCallbackUrl ? "provider-oauth-callback" : "provider-oauth-code";
   const inputLabel = expectsCallbackUrl
     ? t("settings.oauth.callbackUrl")
@@ -301,9 +302,13 @@ export function ProviderOAuthLoginDialog({
                 ? remoteBrowserAccess
                   ? t("settings.oauth.remoteCallbackHelp")
                   : t("settings.oauth.localCallbackHelp")
-                : remoteBrowserAccess
-                  ? t("settings.oauth.remoteCodeHelp")
-                  : t("settings.oauth.localCodeHelp")}
+                : isPollOnly
+                  ? t("settings.oauth.localBrowserHelp", {
+                      defaultValue: "Complete sign-in in your browser window. Kohaku will connect automatically once finished.",
+                    })
+                  : remoteBrowserAccess
+                    ? t("settings.oauth.remoteCodeHelp")
+                    : t("settings.oauth.localCodeHelp")}
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2 rounded-control border border-border/45 bg-muted/35 px-3 py-2.5 text-[12px] text-muted-foreground">
@@ -318,6 +323,7 @@ export function ProviderOAuthLoginDialog({
                 : t("settings.oauth.waitingForCallback")}
             </span>
           </div>
+          {!isPollOnly ? (
           <div className="space-y-2">
             <label
               htmlFor={inputId}
@@ -348,6 +354,7 @@ export function ProviderOAuthLoginDialog({
               />
             )}
           </div>
+          ) : null}
           {error ? (
             <p
               role="alert"
@@ -357,15 +364,19 @@ export function ProviderOAuthLoginDialog({
             </p>
           ) : null}
           <DialogFooter>
+            {flow?.authorization_url ? (
             <Button type="button" variant="outline" onClick={onOpenAuthorization}>
               <ExternalLink className="mr-2 h-4 w-4" aria-hidden />
               {expectsCallbackUrl
                 ? t("settings.oauth.openChatGPT")
                 : t("settings.oauth.signIn")}
             </Button>
+            ) : null}
+            {!isPollOnly ? (
             <Button type="submit" disabled={!authorizationResponse.trim() || completing}>
               {completing ? t("settings.oauth.signingIn") : t("settings.oauth.finishSignIn")}
             </Button>
+            ) : null}
           </DialogFooter>
         </form>
       </DialogContent>
@@ -862,15 +873,17 @@ export function ProvidersSettings({
                             account: provider.oauth_account || provider.label,
                             defaultValue: "Signed in as {{account}}",
                           })
-                        : provider.name === "openai_codex" && remoteBrowserAccess
+                        : !provider.oauth_login_supported && provider.oauth_detail
+                          ? provider.oauth_detail
+                          : provider.name === "openai_codex" && remoteBrowserAccess
                           ? tx(
                               "settings.oauth.codexRemoteSignInHelp",
                               "Sign in through this browser, then paste the full localhost callback URL back into Kohaku.",
                             )
-                          : provider.name === "xai_grok" && remoteBrowserAccess
+                          : (provider.name === "xai_grok" || provider.name === "antigravity") && remoteBrowserAccess
                           ? tx(
                               "settings.oauth.remoteSignInHelp",
-                              "Select Sign in to open xAI on your computer, then paste the authorization code shown after login.",
+                              "Select Sign in to open the provider login, then paste the authorization code shown after login.",
                             )
                           : tx("settings.oauth.signInHelp", "Sign in from this device; no API key is stored in config.")}
                     </p>

@@ -31,7 +31,21 @@ class ExploreTool(Tool):
     def parameters(self) -> dict[str, Any]:
         return {
             **self._parameters,
-            "properties": {**self._parameters["properties"], "harness": child_harness_parameter()},
+            "properties": {
+                **self._parameters["properties"],
+                "harness": child_harness_parameter(),
+                "preset": {
+                    "type": "string",
+                    "description": (
+                        "Optional configured model preset name to run this role on "
+                        "(automatically selects its backend/harness)."
+                    ),
+                },
+                "reasoning_effort": {
+                    "type": "string",
+                    "description": "Optional reasoning effort override (e.g. low, medium, high, xhigh).",
+                },
+            },
         }
 
     _description = (
@@ -79,6 +93,8 @@ class ExploreTool(Tool):
         thoroughness: str = "medium",
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         label: str | None = None,
         **_: Any,
     ) -> str | ToolOutcome:
@@ -88,6 +104,8 @@ class ExploreTool(Tool):
             max_iterations=self._max_iterations,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
             label=label,
         )
 
@@ -104,6 +122,8 @@ class ExploreTool(Tool):
             turn_context=context,
             artifact_references=kwargs.get("artifact_references"),
             harness=kwargs.get("harness", "native"),
+            preset=kwargs.get("preset"),
+            reasoning_effort=kwargs.get("reasoning_effort"),
             label=kwargs.get("label"),
         )
         if isinstance(result, ToolOutcome):

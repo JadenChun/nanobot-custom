@@ -99,6 +99,7 @@ from kohaku.config.schema import (
     MCPServerConfig,
 )
 from kohaku.context_repo import ContextRepoManager, ResourceAccessPolicy
+from kohaku.harness.antigravity_acp import antigravity_acp_available
 from kohaku.harness.backend import ExternalToolPolicy
 from kohaku.harness.claude_sdk import claude_sdk_available
 from kohaku.harness.runner import CLAUDE_TOOL_NAMES
@@ -110,7 +111,11 @@ from kohaku.session.execution_owner import (
     ExecutionOwnershipError,
     acquire_execution,
 )
-from kohaku.session.harness_binding import ChatHarness, external_binding
+from kohaku.session.harness_binding import (
+    ChatHarness,
+    external_binding,
+    is_external_harness,
+)
 from kohaku.session.manager import SessionManager, SessionWriteConflict
 from kohaku.session.pending_followups import (
     BACKGROUND_RESULT_INBOUND_METADATA_KEY,
@@ -389,6 +394,7 @@ class ForegroundAgentManager:
         self._suspended_children: dict[str, _SuspendedChild] = {}
         self._child_handles: dict[str, ChildBackendHandle] = {}
         self._background_result_sink: Callable[[InboundMessage], Awaitable[None]] | None = None
+        self._preset_resolver: Callable[[str], LLMRuntime] | None = None
 
     def set_child_event_sink(
         self,
@@ -471,6 +477,10 @@ class ForegroundAgentManager:
     def bind_child_turn_executor(self, executor: ChildTurnExecutor) -> None:
         """Bind the trusted canonical AgentLoop child-turn adapter."""
         self._child_turn_executor = executor
+
+    def bind_preset_resolver(self, resolver: Callable[[str], LLMRuntime]) -> None:
+        """Bind the loop's preset resolver for mixed-model subagent delegation."""
+        self._preset_resolver = resolver
 
     def _track_child_handle(self, handle: ChildBackendHandle) -> None:
         """Retain the native owner until its coroutine finishes settlement."""
@@ -1548,7 +1558,7 @@ class ForegroundAgentManager:
         if (
             prior is None or prior.parent_key != parent.session_key
             or prior.parent_source_state is None or not prior.parent_source_state.same_origin(parent)
-            or prior.harness != "claude_sdk" or prior.state != "completed"
+            or not is_external_harness(prior.harness) or prior.state != "completed"
             or prior.holds_capacity or tree.is_stopping(prior.child_id)
             or not self._source_is_current(prior.root_key, prior.root_source_state)
         ):
@@ -1658,6 +1668,7 @@ class ForegroundAgentManager:
         system_prompt: str | None = None,
         include_skill_context: bool = True,
         harness: ChatHarness = "native",
+        preset: str | None = None,
         continue_from_child_id: str | None = None,
         write_scopes: tuple[WriteScope, ...] = (),
         label: str | None = None,
@@ -1671,12 +1682,26 @@ class ForegroundAgentManager:
                 policy_metadata={"delegation_refused": True},
             )
 
-        if harness not in ("native", "claude_sdk"):
-            return refuse("Choose native or claude_sdk for the child harness.")
-        if continue_from_child_id is not None and (harness != "claude_sdk" or role != "worker"):
-            return refuse("Context carryover requires a Claude Code implementation child.")
+        if preset is not None and preset.strip():
+            if self._preset_resolver is None:
+                return refuse("Model preset routing is unavailable.")
+            try:
+                runtime_override = self._preset_resolver(preset.strip())
+            except (KeyError, ValueError):
+                return refuse(f"Unknown or unavailable model preset: {preset!r}.")
+            if harness == "native":
+                resolved_harness = getattr(runtime_override.provider, "external_harness", None)
+                if is_external_harness(resolved_harness):
+                    harness = cast(ChatHarness, resolved_harness)
+
+        if harness != "native" and not is_external_harness(harness):
+            return refuse("Choose native, claude_sdk, or antigravity_acp for the child harness.")
+        if continue_from_child_id is not None and (not is_external_harness(harness) or role != "worker"):
+            return refuse("Context carryover requires an external harness implementation child.")
         if harness == "claude_sdk" and not claude_sdk_available():
             return refuse("Claude Code requires the Claude Agent SDK.")
+        if harness == "antigravity_acp" and not antigravity_acp_available():
+            return refuse("Google Antigravity requires the agy CLI.")
 
         call_id = str(uuid.uuid4())[:8]
         logger.info("Foreground {} [{}] started", role, call_id)
@@ -1784,7 +1809,7 @@ class ForegroundAgentManager:
         initial_permission_ref = child_full_reference or turn_context.workspace_task_reference
         claude_workspace: Path | None = None
         prior_external_session_id: str | None = None
-        if harness == "claude_sdk":
+        if is_external_harness(harness):
             try:
                 claude_workspace = self._claude_workspace()
                 self.resource_policy.validate_path(
@@ -1801,11 +1826,16 @@ class ForegroundAgentManager:
             except (OSError, ValueError):
                 return refuse("The current working folder or write scope is unavailable.")
             if continue_from_child_id is not None:
-                prior_external_session_id = self._claude_fork_id(
-                    tree, continue_from_child_id, expected_parent_source_state, claude_workspace,
+                prior_child = tree.child(continue_from_child_id)
+                prior_external_session_id = (
+                    self._claude_fork_id(
+                        tree, continue_from_child_id, expected_parent_source_state, claude_workspace,
+                    )
+                    if prior_child is not None and prior_child.harness == harness
+                    else None
                 )
                 if prior_external_session_id is None:
-                    return refuse("Choose a completed Claude Code child from this chat and working folder.")
+                    return refuse("Choose a completed child from this chat, harness, and working folder.")
             if artifact_references and parent_artifact_reader is not None:
                 try:
                     evidence = [
@@ -2226,7 +2256,7 @@ class ForegroundAgentManager:
                 ChildBackendBinding(
                     runtime_generation=admission.runtime_generation,
                     proof="canonical-turn",
-                    backend="external" if harness == "claude_sdk" else "native",
+                    backend="external" if is_external_harness(harness) else "native",
                 ),
                 track=track_child_task,
             )
@@ -2974,8 +3004,9 @@ class ForegroundAgentManager:
         child = result.policy_metadata.get("delegated_child")
         if isinstance(child, dict):
             facts = cast(dict[str, object], child)
-            if facts.get("harness") == "claude_sdk" and isinstance(child_id := facts.get("child_id"), str):
-                content = f"Claude Code child {child_id}\n\n{content}"
+            if is_external_harness(facts.get("harness")) and isinstance(child_id := facts.get("child_id"), str):
+                label = "Antigravity" if facts.get("harness") == "antigravity_acp" else "Claude Code"
+                content = f"{label} child {child_id}\n\n{content}"
         if turn_context is not None and result.stop_reason == "approval_required":
             approval_id = result.policy_metadata.get("approval_id")
             child = result.policy_metadata.get("delegated_child")
@@ -3070,7 +3101,7 @@ class ForegroundAgentManager:
             return self._followup_disposition("refused")
         child = tree.child(child_id)
         if (
-            child is not None and child.harness == "claude_sdk" and child.live
+            child is not None and is_external_harness(child.harness) and child.live
             and child.parent_key == parent_key and child.parent_incarnation == parent_state.incarnation
         ):
             await self._await_child_settlement(child_id)
@@ -3095,9 +3126,11 @@ class ForegroundAgentManager:
             logger.debug("Child follow-up source read failed: {}", exc)
             return self._followup_disposition("refused")
         child_state = child_snapshot.state
-        if child.harness == "claude_sdk":
-            if not claude_sdk_available():
+        if is_external_harness(child.harness):
+            if child.harness == "claude_sdk" and not claude_sdk_available():
                 return "Error: Claude Code requires the Claude Agent SDK."
+            if child.harness == "antigravity_acp" and not antigravity_acp_available():
+                return "Error: Google Antigravity requires the agy CLI."
             try:
                 sdk_binding = external_binding(child_snapshot.header["metadata"])
                 if (
@@ -3496,7 +3529,7 @@ class ForegroundAgentManager:
                     context.workspace_task_reference,
                     self._claude_workspace(),
                     full_access=followup_full_reference is not None,
-                ) if child.harness == "claude_sdk" else None
+                ) if is_external_harness(child.harness) else None
             )
             role_tools, child_bindings = self._scope_child_tools(
                 parent_bindings,
@@ -3684,7 +3717,7 @@ capability boundary and report the work that the follow-up changes."""
                 lambda name: child_bindings.dispatch_error(name) is None
             ) if external_policy is not None else None,
             workspace_task_reference=(
-                context.workspace_task_reference if child.harness == "claude_sdk" else None
+                context.workspace_task_reference if is_external_harness(child.harness) else None
             ),
             workspace_full_reference=followup_full_reference,
             workspace=followup_workspace,
@@ -3692,7 +3725,7 @@ capability boundary and report the work that the follow-up changes."""
                 lambda: self._claude_authority_is_current(
                     child, run_id, child_bindings, followup_full_reference,
                 )
-            ) if child.harness == "claude_sdk" else None,
+            ) if is_external_harness(child.harness) else None,
             managed_webui_origin=managed_webui_origin,
             persistent_root_session=persistent_root_session,
             workspace_selection_source=workspace_selection_source,
@@ -3776,7 +3809,7 @@ capability boundary and report the work that the follow-up changes."""
                 ChildBackendBinding(
                     runtime_generation=child.runtime_generation,
                     proof="ordered-followup",
-                    backend="external" if child.harness == "claude_sdk" else "native",
+                    backend="external" if is_external_harness(child.harness) else "native",
                 ),
                 track=track_child_task,
             )
@@ -3869,6 +3902,8 @@ capability boundary and report the work that the follow-up changes."""
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str | ToolOutcome:
         turn_context = turn_context or current_turn_context()
         if error := self._consume_call("planner", turn_context):
@@ -3891,6 +3926,8 @@ Do not include internal system state or pretend unverified assumptions are facts
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
         )
         return self._role_result(result, "planner", turn_context)
 
@@ -3902,6 +3939,8 @@ Do not include internal system state or pretend unverified assumptions are facts
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         background: bool = False,
         continue_from_child_id: str | None = None,
         label: str | None = None,
@@ -3957,6 +3996,8 @@ tests and outcomes, assumptions, and remaining risks."""
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
             authority={
                 "write_scope": list(write_scope),
                 "write_scope_project": str(scope_project),
@@ -3982,6 +4023,8 @@ tests and outcomes, assumptions, and remaining risks."""
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> str | ToolOutcome:
         turn_context = turn_context or current_turn_context()
         if error := self._consume_call("reviewer", turn_context):
@@ -4009,6 +4052,8 @@ system prompts or internal harness state."""
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
         )
         return self._role_result(result, "reviewer", turn_context)
 
@@ -4021,6 +4066,8 @@ system prompts or internal harness state."""
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         label: str | None = None,
     ) -> dict[str, Any] | ToolOutcome:
         turn_context = turn_context or current_turn_context()
@@ -4056,6 +4103,8 @@ End with exactly:
                 turn_context=turn_context,
                 artifact_references=artifact_references,
                 harness=harness,
+                preset=preset,
+                reasoning_effort=reasoning_effort,
                 label=label,
             )
         nested = self._role_result(result, "explorer", turn_context)
@@ -4066,7 +4115,11 @@ End with exactly:
         child_facts = cast(dict[str, object], child) if isinstance(child, dict) else {}
         child_id = child_facts.get("child_id")
         empty: dict[str, str | bool | list[str]] = {
-            **({"child_id": child_id} if harness == "claude_sdk" and isinstance(child_id, str) else {}),
+            **(
+                {"child_id": child_id}
+                if is_external_harness(harness) and isinstance(child_id, str)
+                else {}
+            ),
             "summary": text[:500],
             "findings": [],
             "references": [],
