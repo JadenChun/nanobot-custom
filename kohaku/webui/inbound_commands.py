@@ -2089,11 +2089,21 @@ class WebUICommandRouter:
                 if (queued_owner and temporary_policy is None
                         and getattr(self._http_router, "board", None) is not None
                         and self._owner_chat_controls_available(connection)):
+                    import weakref
+
+                    try:
+                        conn_ref = weakref.ref(connection)
+                    except TypeError:
+                        conn_ref = None
+
                     async def still_owner() -> bool:
-                        if _typed_mobile_identity(connection) is not None:
-                            return (_typed_owner_mobile_identity(connection) is not None
-                                    and await self._transport.revalidate_mobile_connection(connection))
-                        return connection in self._webui_connections
+                        conn = conn_ref() if conn_ref is not None else connection
+                        if conn is None:
+                            return False
+                        if _typed_mobile_identity(conn) is not None:
+                            return (_typed_owner_mobile_identity(conn) is not None
+                                    and await self._transport.revalidate_mobile_connection(conn))
+                        return conn in self._webui_connections
 
                     grants = self._http_router.board_grants
                     if len(grants) >= 512:

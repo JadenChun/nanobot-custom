@@ -4686,6 +4686,7 @@ class GatewayHTTPHandler:
         return None
 
     async def _board_request(self, connection: Any, request: WsRequest, path: str) -> Response:
+        from kohaku.board import ConflictError
         from kohaku.board.tools import origin
 
         if not self.check_api_token(request):
@@ -4739,6 +4740,14 @@ class GatewayHTTPHandler:
                 {"items": page, "more": len(rows) > offset + size},
                 extra_headers=_NO_STORE_HEADERS,
             )
+        except ConflictError as exc:
+            if exc.current is not None:
+                return _http_json_response(
+                    {"error": str(exc), "current": exc.current},
+                    status=409,
+                    extra_headers=_NO_STORE_HEADERS,
+                )
+            return _http_error(409, str(exc))
         except (ValueError, TypeError, OverflowError) as exc:
             return _http_error(409 if "conflict" in str(exc) else 400, str(exc))
         except (sqlite3.Error, OSError):

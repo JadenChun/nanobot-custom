@@ -150,7 +150,7 @@ Use UTC instants for due times. Preserve the original local schedule and time zo
 
 | Domain | Reads | Changes |
 | --- | --- | --- |
-| Notes | List, search, read by ID | Create, update content, set pin state |
+| Notes | List, search, read by ID | Create, update content, set pin state, delete |
 | Reminders | List by time and state, search, read by ID | Create, complete occurrence, snooze occurrence, reschedule, cancel |
 | Projects | Existing overview and detail | Existing authorized operations only |
 

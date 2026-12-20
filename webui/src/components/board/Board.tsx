@@ -21,19 +21,85 @@ interface Reminder extends Item {
   source?: { key: string };
   note_id?: string;
 }
+
+type NoteBlock =
+  | { kind: "markdown"; text: string; startLine: number }
+  | { kind: "task"; lineIndex: number; checked: boolean; text: string };
+
+export function parseNoteBlocks(body: string): NoteBlock[] {
+  const lines = body.split("\n");
+  const blocks: NoteBlock[] = [];
+  let mdLines: string[] = [];
+  let mdStart = 0;
+  let fence: string | null = null;
+
+  const flushMd = () => {
+    if (mdLines.length > 0) {
+      blocks.push({ kind: "markdown", text: mdLines.join("\n"), startLine: mdStart });
+      mdLines = [];
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!fence) {
+        fence = marker;
+      } else if (fence === marker) {
+        fence = null;
+      }
+      if (mdLines.length === 0) mdStart = i;
+      mdLines.push(line);
+      continue;
+    }
+    const task = !fence ? /^\s*[-*] \[([ xX])\] (.*)/.exec(line) : null;
+    if (task) {
+      flushMd();
+      blocks.push({
+        kind: "task",
+        lineIndex: i,
+        checked: task[1] !== " ",
+        text: task[2],
+      });
+    } else {
+      if (mdLines.length === 0) mdStart = i;
+      mdLines.push(line);
+    }
+  }
+  flushMd();
+  return blocks;
+}
+
 const link =
   "touch-target rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const field =
   "min-w-0 w-full resize-none rounded bg-transparent px-1 outline-none focus:ring-1 focus:ring-ring";
-const changed = () => window.dispatchEvent(new Event("board-change"));
+const changed = (kind?: "note" | "reminder") =>
+  window.dispatchEvent(new CustomEvent("board-change", { detail: { kind } }));
+
+function matchesBoardChange(listKind: string, event: Event): boolean {
+  const detail = (event as CustomEvent<{ kind?: string }>).detail;
+  const changedKind = detail?.kind;
+  if (!changedKind) return true;
+  if (listKind === "notes") return changedKind === "note";
+  return changedKind === "reminder";
+}
 
 function useList<T extends Item>(kind: string, active: boolean, session = "") {
+  const { t } = useTranslation();
   const { getToken } = useClient();
   const [rows, setRows] = useState<T[]>([]);
   const [limit, setLimit] = useState(kind === "notes" ? 2 : 3);
   const [more, setMore] = useState(false);
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
+  useEffect(() => {
+    setRows([]);
+    setReady(false);
+    setLimit(kind === "notes" ? 2 : 3);
+  }, [kind, session]);
   useEffect(() => {
     if (!active) return;
     let serial = 0;
@@ -42,12 +108,12 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
       const n = ++serial;
       try {
         const result: T[] = [];
-        let more = true;
+        let hasMore = true;
         const target = new URLSearchParams(location.hash.split("?")[1]).get(
           kind,
         );
         while (
-          more &&
+          hasMore &&
           (result.length < limit ||
             (target && !result.some((x) => x.id === target)))
         ) {
@@ -59,14 +125,14 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
           );
           if (n !== serial) return;
           result.push(...page.items);
-          more = page.more && page.items.length > 0;
+          hasMore = page.more && page.items.length > 0;
         }
         const count = Math.max(
           limit,
           result.findIndex((x) => x.id === target) + 1,
         );
         setRows(result.slice(0, count));
-        setMore(more || result.length > count);
+        setMore(hasMore || result.length > count);
         if (target && target !== scrolled)
           requestAnimationFrame(() => {
             const item = document.getElementById(target);
@@ -92,17 +158,21 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
     const timer = setInterval(() => {
       if (!document.hidden) void load();
     }, 15000);
+    const onBoardChange = (event: Event) => {
+      if (matchesBoardChange(kind, event)) void load();
+    };
     const events = [
       "focus",
       "nanobot-native-resume",
-      "board-change",
       "hashchange",
       "nanobot:desktop-show",
     ];
+    window.addEventListener("board-change", onBoardChange);
     events.forEach((e) => window.addEventListener(e, load));
     return () => {
       serial++;
       clearInterval(timer);
+      window.removeEventListener("board-change", onBoardChange);
       events.forEach((e) => window.removeEventListener(e, load));
     };
   }, [active, getToken, kind, limit, session]);
@@ -112,13 +182,13 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
     footer: (
       <>
         {error && (
-          <button className={link} onClick={changed}>
-            Could not refresh. Retry
+          <button className={link} onClick={() => changed(kind === "notes" ? "note" : "reminder")}>
+            {t("board.refreshError", { defaultValue: "Could not refresh. Retry" })}
           </button>
         )}
         {more && (
           <button className={link} onClick={() => setLimit((n) => n + 10)}>
-            Show more
+            {t("board.showMore", { defaultValue: "Show more" })}
           </button>
         )}
       </>
@@ -129,10 +199,13 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
 function NoteEditor({
   note,
   onCreated,
+  onDeleted,
 }: {
   note: Note;
   onCreated?: (n: Note) => void;
+  onDeleted?: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   const { client } = useClient();
   const [draft, setDraft] = useState(note);
   const [editing, setEditing] = useState(!note.id);
@@ -141,14 +214,25 @@ function NoteEditor({
   const saved = useRef(note);
   const pending = useRef<{ value: Note; op: string } | null>(null);
   const busy = useRef(false);
+  const mounted = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
+
   useEffect(() => {
     if (!dirty && note.revision > saved.current.revision) {
       saved.current = latest.current = note;
       setDraft(note);
     }
   }, [note, dirty]);
+
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => {
@@ -158,11 +242,13 @@ function NoteEditor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+
   async function save() {
     clearTimeout(timer.current);
     if (busy.current || latest.current === saved.current) return;
     if (!latest.current.title.trim() && !latest.current.body.trim()) {
-      if (saved.current.id) setIssue("A note needs a title or text.");
+      if (saved.current.id)
+        setIssue(t("board.noteEmptyError", { defaultValue: "A note needs a title or text." }));
       return;
     }
     busy.current = true;
@@ -189,23 +275,65 @@ function NoteEditor({
       );
       pending.current = null;
       saved.current = updated;
+      if (!mounted.current) return;
       setIssue("");
       if (latest.current === value) {
         latest.current = updated;
         setDraft(updated);
         setDirty(false);
         onCreated?.(updated);
-        changed();
+        changed("note");
       } else {
         timer.current = setTimeout(save, 0);
       }
     } catch (e) {
-      setIssue(e instanceof Error ? e.message : "Could not save.");
+      if (!mounted.current) return;
+      const msg = e instanceof Error ? e.message : t("board.saveError", { defaultValue: "Could not save." });
+      setIssue(msg);
       if (/conflict|Invalid|missing/i.test(String(e))) pending.current = null;
+      if (/conflict/i.test(String(e))) changed("note");
     } finally {
       busy.current = false;
     }
   }
+
+  async function remove() {
+    const current = saved.current;
+    if (!current.id || busy.current) return;
+    if (!window.confirm(t("board.deleteNoteConfirm", { defaultValue: "Delete this note?" }))) {
+      return;
+    }
+    clearTimeout(timer.current);
+    busy.current = true;
+    const op = crypto.randomUUID();
+    try {
+      await client.requestMutation(
+        "board.change",
+        {
+          action: "note.delete",
+          operation_id: op,
+          id: current.id,
+          revision: current.revision,
+        },
+        20000,
+        op,
+      );
+      pending.current = null;
+      if (mounted.current) {
+        setDirty(false);
+        setIssue("");
+      }
+      onDeleted?.(current.id);
+      changed("note");
+    } catch (e) {
+      if (!mounted.current) return;
+      setIssue(e instanceof Error ? e.message : t("board.deleteError", { defaultValue: "Could not delete." }));
+      if (/conflict/i.test(String(e))) changed("note");
+    } finally {
+      busy.current = false;
+    }
+  }
+
   function edit(change: Partial<Note>) {
     latest.current = { ...latest.current, ...change };
     setDraft(latest.current);
@@ -213,7 +341,10 @@ function NoteEditor({
     clearTimeout(timer.current);
     timer.current = setTimeout(save, 600);
   }
+
   const lines = draft.body.split("\n");
+  const blocks = parseNoteBlocks(draft.body);
+
   return (
     <article
       id={note.id}
@@ -225,12 +356,12 @@ function NoteEditor({
         }
       }}
     >
-      <div className="flex items-center">
+      <div className="flex items-center gap-1">
         <input
-          aria-label="Note title"
+          aria-label={t("board.noteTitleLabel", { defaultValue: "Note title" })}
           className={field + " text-sm font-semibold"}
           maxLength={200}
-          placeholder="Title"
+          placeholder={t("board.noteTitlePlaceholder", { defaultValue: "Title" })}
           value={draft.title}
           onChange={(e) => edit({ title: e.target.value })}
         />
@@ -239,16 +370,27 @@ function NoteEditor({
           aria-pressed={draft.pinned}
           onClick={() => edit({ pinned: !draft.pinned })}
         >
-          {draft.pinned ? "Unpin" : "Pin"}
+          {draft.pinned
+            ? t("board.unpin", { defaultValue: "Unpin" })
+            : t("board.pin", { defaultValue: "Pin" })}
         </button>
+        {saved.current.id && (
+          <button
+            className={link}
+            aria-label={t("board.deleteNote", { defaultValue: "Delete note" })}
+            onClick={() => void remove()}
+          >
+            {t("board.delete", { defaultValue: "Delete" })}
+          </button>
+        )}
       </div>
       {editing ? (
         <textarea
           autoFocus
-          aria-label="Note text"
+          aria-label={t("board.noteTextLabel", { defaultValue: "Note text" })}
           className={field + " text-sm leading-6"}
           rows={Math.min(16, Math.max(3, lines.length))}
-          placeholder="Write a note…"
+          placeholder={t("board.noteTextPlaceholder", { defaultValue: "Write a note…" })}
           maxLength={16000}
           value={draft.body}
           onChange={(e) => edit({ body: e.target.value })}
@@ -257,38 +399,41 @@ function NoteEditor({
         <div
           role="button"
           tabIndex={0}
-          aria-label="Edit note text"
+          aria-label={t("board.editNoteText", { defaultValue: "Edit note text" })}
           className="min-h-12 cursor-text break-words px-1 text-sm"
           onClick={() => setEditing(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter") setEditing(true);
           }}
         >
-          {lines.map((line, i) => {
-            const task = /^\s*[-*] \[([ xX])\] (.*)/.exec(line);
-            return task ? (
+          {blocks.map((block) =>
+            block.kind === "task" ? (
               <label
-                key={i}
+                key={block.lineIndex}
                 onClick={(event) => event.stopPropagation()}
-                className="flex items-center gap-2 break-words text-sm"
+                className="flex items-start gap-2 break-words text-sm"
               >
                 <input
                   type="checkbox"
-                  checked={task[1] !== " "}
+                  className="mt-1"
+                  checked={block.checked}
                   onChange={(e) => {
-                    lines[i] = line.replace(
+                    const nextLines = draft.body.split("\n");
+                    nextLines[block.lineIndex] = nextLines[block.lineIndex].replace(
                       /\[[ xX]\]/,
                       e.target.checked ? "[x]" : "[ ]",
                     );
-                    edit({ body: lines.join("\n") });
+                    edit({ body: nextLines.join("\n") });
                   }}
                 />
-                {task[2]}
+                <span className="min-w-0 flex-1">
+                  <MarkdownText>{block.text || " "}</MarkdownText>
+                </span>
               </label>
             ) : (
-              <MarkdownText key={i}>{line || " "}</MarkdownText>
-            );
-          })}
+              <MarkdownText key={block.startLine}>{block.text || " "}</MarkdownText>
+            ),
+          )}
         </div>
       )}
       {issue ? (
@@ -297,7 +442,7 @@ function NoteEditor({
           {note.revision > saved.current.revision ? (
             <>
               <pre className="whitespace-pre-wrap">
-                Saved version — {note.title}
+                {t("board.savedVersion", { defaultValue: "Saved version" })} — {note.title}
                 {"\n"}
                 {note.body}
               </pre>
@@ -311,7 +456,7 @@ function NoteEditor({
                   setIssue("");
                 }}
               >
-                Use saved version
+                {t("board.useSavedVersion", { defaultValue: "Use saved version" })}
               </button>
               <button
                 className={link}
@@ -321,18 +466,20 @@ function NoteEditor({
                   void save();
                 }}
               >
-                Save my version
+                {t("board.saveMyVersion", { defaultValue: "Save my version" })}
               </button>
             </>
           ) : (
             <button className={link} onClick={() => void save()}>
-              Retry
+              {t("board.retry", { defaultValue: "Retry" })}
             </button>
           )}
         </div>
       ) : (
         dirty && (
-          <span className="text-xs text-muted-foreground">Unsaved changes</span>
+          <span className="text-xs text-muted-foreground">
+            {t("board.unsavedChanges", { defaultValue: "Unsaved changes" })}
+          </span>
         )
       )}
     </article>
@@ -344,6 +491,15 @@ function Notes({ active }: { active: boolean }) {
   const { rows, footer } = useList<Note>("notes", active);
   const [newNote, setNewNote] = useState<Note | null>(null);
   const [held, setHeld] = useState<Note[]>([]);
+
+  useEffect(() => {
+    if (!held.length) return;
+    const rowIds = new Set(rows.map((r) => r.id));
+    if (held.some((h) => rowIds.has(h.id))) {
+      setHeld((old) => old.filter((h) => !rowIds.has(h.id)));
+    }
+  }, [rows, held]);
+
   const visible = rows.slice();
   for (const n of held)
     if (!visible.some((row) => row.id === n.id)) visible.push(n);
@@ -358,7 +514,7 @@ function Notes({ active }: { active: boolean }) {
         <button
           className={link}
           onClick={() => {
-            if (!newNote || window.confirm("Discard this draft?"))
+            if (!newNote || window.confirm(t("board.discardDraft", { defaultValue: "Discard this draft?" })))
               setNewNote(
                 newNote
                   ? null
@@ -366,7 +522,9 @@ function Notes({ active }: { active: boolean }) {
               );
           }}
         >
-          {newNote ? "Close draft" : "+ New note"}
+          {newNote
+            ? t("board.closeDraft", { defaultValue: "Close draft" })
+            : t("board.newNote", { defaultValue: "+ New note" })}
         </button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -384,6 +542,7 @@ function Notes({ active }: { active: boolean }) {
                     setNewNote(null);
                   }
             }
+            onDeleted={(id) => setHeld((old) => old.filter((item) => item.id !== id))}
           />
         ))}
       </div>
@@ -393,14 +552,21 @@ function Notes({ active }: { active: boolean }) {
 }
 
 function ReminderRow({ r }: { r: Reminder }) {
+  const { t } = useTranslation();
   const { client } = useClient();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<string | null>(null);
+  const pendingOp = useRef<{ sig: string; op: string } | null>(null);
   const interval = r.schedule.kind === "every";
   const recurring = r.schedule.kind !== "at";
   async function change(action: string, params: Record<string, unknown> = {}) {
-    const op = crypto.randomUUID();
+    const sig = JSON.stringify([action, r.id, r.revision, params]);
+    const op =
+      pendingOp.current?.sig === sig
+        ? pendingOp.current.op
+        : crypto.randomUUID();
+    pendingOp.current = { sig, op };
     setBusy(true);
     try {
       await client.requestMutation(
@@ -415,13 +581,17 @@ function ReminderRow({ r }: { r: Reminder }) {
         20000,
         op,
       );
+      pendingOp.current = null;
       setEdit(null);
       setError("");
     } catch (e) {
       setError(String(e));
+      if (/conflict|Invalid|missing|closed|future/i.test(String(e))) {
+        pendingOp.current = null;
+      }
     } finally {
       setBusy(false);
-      changed();
+      changed("reminder");
     }
   }
   const overdue = r.due <= Date.now() && r.state === "active";
@@ -432,7 +602,7 @@ function ReminderRow({ r }: { r: Reminder }) {
     >
       {r.state === "active" && (
         <button
-          aria-label={"Complete " + r.text}
+          aria-label={t("board.completeReminder", { defaultValue: "Complete {{text}}", text: r.text })}
           disabled={busy}
           className="touch-target text-lg"
           onClick={() => change("complete")}
@@ -450,7 +620,7 @@ function ReminderRow({ r }: { r: Reminder }) {
                 : "text-xs text-muted-foreground"
             }
           >
-            {overdue ? "Overdue · " : ""}
+            {overdue ? t("board.overduePrefix", { defaultValue: "Overdue · " }) : ""}
             {new Date(r.due).toLocaleString()}
             {recurring ? " ↻" : ""}
           </span>
@@ -460,12 +630,12 @@ function ReminderRow({ r }: { r: Reminder }) {
             className={link}
             href={"#/chat/" + encodeURIComponent(r.source.key)}
           >
-            Open chat
+            {t("board.openChat", { defaultValue: "Open chat" })}
           </a>
         )}
         {r.note_id && (
           <a className={link} href={"#/projects?notes=" + r.note_id}>
-            Open note
+            {t("board.openNote", { defaultValue: "Open note" })}
           </a>
         )}
         {r.state === "active" ? (
@@ -477,7 +647,7 @@ function ReminderRow({ r }: { r: Reminder }) {
               className={link}
               onClick={() => change("snooze", { in_seconds: 600 })}
             >
-              Snooze 10 min
+              {t("board.snooze10m", { defaultValue: "Snooze 10 min" })}
             </button>
             <button
               className={link}
@@ -495,17 +665,27 @@ function ReminderRow({ r }: { r: Reminder }) {
                 )
               }
             >
-              Reschedule
+              {t("board.reschedule", { defaultValue: "Reschedule" })}
             </button>
             {edit !== null && (
               <form
                 className="flex w-full flex-wrap items-center gap-1"
                 onSubmit={(event) => {
                   event.preventDefault();
+                  if (
+                    recurring &&
+                    !window.confirm(
+                      t("board.rescheduleSeriesConfirm", {
+                        defaultValue: "Reschedule the whole series?",
+                      }),
+                    )
+                  ) {
+                    return;
+                  }
                   void change(
                     "reschedule",
                     interval
-                      ? { every_seconds: Number(edit), tz: r.schedule.tz }
+                      ? { every_seconds: Math.trunc(Number(edit)), tz: r.schedule.tz }
                       : recurring
                         ? { cron_expr: edit, tz: r.schedule.tz }
                         : { at: new Date(edit).toISOString() },
@@ -514,10 +694,10 @@ function ReminderRow({ r }: { r: Reminder }) {
               >
                 <label className="min-w-0 flex-1 text-xs">
                   {interval
-                    ? "Interval in seconds"
+                    ? t("board.intervalSeconds", { defaultValue: "Interval in seconds" })
                     : recurring
-                      ? "Cron schedule in " + r.schedule.tz
-                      : "Local date and time"}
+                      ? t("board.cronScheduleIn", { defaultValue: "Cron schedule in {{tz}}", tz: r.schedule.tz })
+                      : t("board.localDateTime", { defaultValue: "Local date and time" })}
                   <input
                     required
                     className={field}
@@ -529,17 +709,18 @@ function ReminderRow({ r }: { r: Reminder }) {
                           : "datetime-local"
                     }
                     min={interval ? 60 : undefined}
+                    step={interval ? 1 : undefined}
                     value={edit}
                     onChange={(event) => setEdit(event.target.value)}
                   />
                 </label>
-                <button className={link}>Save</button>
+                <button className={link}>{t("board.save", { defaultValue: "Save" })}</button>
                 <button
                   className={link}
                   type="button"
                   onClick={() => setEdit(null)}
                 >
-                  Discard
+                  {t("board.discard", { defaultValue: "Discard" })}
                 </button>
               </form>
             )}
@@ -549,14 +730,16 @@ function ReminderRow({ r }: { r: Reminder }) {
                 if (
                   window.confirm(
                     recurring
-                      ? "Cancel the whole series?"
-                      : "Cancel this reminder?",
+                      ? t("board.cancelSeriesConfirm", { defaultValue: "Cancel the whole series?" })
+                      : t("board.cancelReminderConfirm", { defaultValue: "Cancel this reminder?" }),
                   )
                 )
                   void change("cancel");
               }}
             >
-              Cancel{recurring ? " series" : ""}
+              {recurring
+                ? t("board.cancelSeries", { defaultValue: "Cancel series" })
+                : t("board.cancel", { defaultValue: "Cancel" })}
             </button>
           </fieldset>
         ) : (
@@ -568,9 +751,21 @@ function ReminderRow({ r }: { r: Reminder }) {
   );
 }
 
+function hashTargetsHistory(): boolean {
+  return Boolean(new URLSearchParams(location.hash.split("?")[1]).get("history"));
+}
+
 export function BoardSections({ active }: { active: boolean }) {
   const { t } = useTranslation();
-  const [history, setHistory] = useState(false);
+  const [history, setHistory] = useState(hashTargetsHistory);
+  useEffect(() => {
+    const syncHistory = () => {
+      if (hashTargetsHistory()) setHistory(true);
+    };
+    syncHistory();
+    window.addEventListener("hashchange", syncHistory);
+    return () => window.removeEventListener("hashchange", syncHistory);
+  }, []);
   const list = useList<Reminder>(history ? "history" : "reminders", active);
   return (
     <>
@@ -580,14 +775,18 @@ export function BoardSections({ active }: { active: boolean }) {
             {t("board.reminders")}
           </h2>
           <button className={link} onClick={() => setHistory(!history)}>
-            {history ? "Upcoming" : "History"}
+            {history
+              ? t("board.upcoming", { defaultValue: "Upcoming" })
+              : t("board.history", { defaultValue: "History" })}
           </button>
         </div>
         {list.rows.map((r) => (
           <ReminderRow r={r} key={r.id} />
         ))}
         {list.ready && !list.rows.length && (
-          <p className="text-sm text-muted-foreground">No reminders</p>
+          <p className="text-sm text-muted-foreground">
+            {t("board.noReminders", { defaultValue: "No reminders" })}
+          </p>
         )}
         {list.footer}
       </section>
@@ -597,6 +796,7 @@ export function BoardSections({ active }: { active: boolean }) {
 }
 
 export function BoardNotices({ session }: { session: string }) {
+  const { t } = useTranslation();
   const list = useList<Reminder>("notices", true, session);
   if (!list.rows.length) return null;
   return (
@@ -605,13 +805,17 @@ export function BoardNotices({ session }: { session: string }) {
       open
     >
       <summary className="cursor-pointer text-xs text-muted-foreground">
-        Reminders
+        {t("board.reminders", { defaultValue: "Reminders" })}
       </summary>
       {list.rows.map((r) => (
         <a
           className="block truncate"
           key={r.id}
-          href={"#/projects?reminders=" + r.id}
+          href={
+            "#/projects?" +
+            (r.state === "active" ? "reminders=" : "history=") +
+            encodeURIComponent(r.id)
+          }
         >
           {r.text} · {r.state}
         </a>
@@ -631,6 +835,7 @@ declare global {
 }
 
 export function BoardAlarmSync() {
+  const { t } = useTranslation();
   const { getToken } = useClient();
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
@@ -647,19 +852,26 @@ export function BoardAlarmSync() {
           await sync?.([]);
       }
     }
+    const onBoardChange = (event: Event) => {
+      if (matchesBoardChange("alarms", event)) void refresh();
+    };
     void refresh();
     const timer = setInterval(refresh, 30000);
-    const events = ["board-change", "nanobot-native-resume", "online"];
+    const events = ["nanobot-native-resume", "online"];
+    window.addEventListener("board-change", onBoardChange);
     events.forEach((e) => window.addEventListener(e, refresh));
     return () => {
       serial++;
       clearInterval(timer);
+      window.removeEventListener("board-change", onBoardChange);
       events.forEach((e) => window.removeEventListener(e, refresh));
     };
   }, [getToken]);
   return blocked ? (
     <div role="status" className="text-xs">
-      Check notification access. Reminder alerts are unavailable.
+      {t("board.notificationsBlocked", {
+        defaultValue: "Check notification access. Reminder alerts are unavailable.",
+      })}
     </div>
   ) : null;
 }

@@ -2634,7 +2634,9 @@ export class KohakuClient {
       return;
     }
     if (parsed.event === "board_invalidated") {
-      window.dispatchEvent(new Event("board-change"));
+      window.dispatchEvent(
+        new CustomEvent("board-change", { detail: { kind: parsed.kind } }),
+      );
       return;
     }
     if (parsed.event === "projects_invalidated") {

@@ -21,6 +21,18 @@ from kohaku.cron.schedule import ScheduleError, next_fire
 
 Record = dict[str, Any]
 
+_MAX_RECEIPTS = 512
+_MAX_WORKER_SLEEP_S = 60.0
+_MIN_WORKER_SLEEP_S = 0.5
+
+
+class ConflictError(ValueError):
+    """Raised on revision or operation-ID conflict, optionally carrying the current record."""
+
+    def __init__(self, message: str, current: Record | None = None):
+        super().__init__(message)
+        self.current = current
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -98,18 +110,31 @@ class Board:
         self.invalidate: Callable[[str, str, int], Awaitable[None]] | None = None
         self.path = path
         self.timezone = timezone
+        self._wake_event: asyncio.Event | None = None
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path)) as db:
+        with closing(self._connect()) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] > 1:
                 raise ValueError("Unsupported Board version")
             db.executescript("""
                 BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, kind TEXT, data TEXT);
+                CREATE INDEX IF NOT EXISTS idx_records_kind ON records(kind);
                 CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, digest TEXT, result TEXT);
                 PRAGMA user_version=1;
                 COMMIT;
             """)
         path.chmod(0o600)
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10.0)
+        db.execute("PRAGMA busy_timeout=5000")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        return db
+
+    def wake(self) -> None:
+        if self._wake_event is not None:
+            self._wake_event.set()
 
     @staticmethod
     def _save(db: sqlite3.Connection, kind: str, row: Record) -> None:
@@ -118,7 +143,7 @@ class Board:
         )
 
     def read(self, kind: str) -> list[Record]:
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(self._connect()) as db:
             rows: list[Record] = [
                 json.loads(r[0])
                 for r in db.execute(
@@ -158,6 +183,8 @@ class Board:
         ]
 
     async def changed(self, kind: str, row: Record) -> None:
+        if kind == "reminder":
+            self.wake()
         if self.invalidate:
             try:
                 await self.invalidate(kind, row["id"], row["revision"])
@@ -171,20 +198,26 @@ class Board:
         digest = hashlib.sha256(
             json.dumps([action, payload, source], sort_keys=True).encode()
         ).hexdigest()
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute("SELECT digest,result FROM receipts WHERE id=?", (op,)).fetchone()
             if previous:
                 if digest != previous[0]:
-                    raise ValueError("Operation conflict")
+                    raise ConflictError("Operation conflict")
                 return json.loads(previous[1])
             row = self._change(db, action, payload, source)
             db.execute("INSERT INTO receipts VALUES (?,?,?)", (op, digest, json.dumps(row)))
+            db.execute(
+                "DELETE FROM receipts WHERE rowid <= (SELECT max(rowid) - ? FROM receipts)",
+                (_MAX_RECEIPTS,),
+            )
             return row
 
     def _change(
         self, db: sqlite3.Connection, action: str, p: Record, source: Record | None
     ) -> Record:
+        if "." not in action:
+            raise ValueError("Unknown action")
         kind, verb = action.split(".", 1)
         now = now_ms()
         row: Record = {}
@@ -196,8 +229,11 @@ class Board:
                 raise ValueError("Record unavailable")
             row = json.loads(found[0])
             if type(p.get("revision")) is not int or row["revision"] != p["revision"]:
-                raise ValueError("Revision conflict")
+                raise ConflictError("Revision conflict", current=row)
             row["revision"] += 1
+        if kind == "note" and verb == "delete":
+            db.execute("DELETE FROM records WHERE kind='note' AND id=?", (row["id"],))
+            return {"id": row["id"], "revision": row["revision"], "deleted": True}
         if kind == "note" and verb in ("create", "update", "pin"):
             if not row:
                 row = dict(id=uuid.uuid4().hex, revision=1, title="", body="", pinned=False)
@@ -244,10 +280,12 @@ class Board:
                         uuid.uuid4().hex, spec, due, row["text"], row["source"], row["note_id"]
                     )
             elif verb in ("complete", "snooze"):
-                self._advance(db, row)
+                self._advance(db, row, now)
                 if verb == "complete":
                     row["state"] = "done"
                 else:
+                    if "every_seconds" in p or "cron_expr" in p:
+                        raise ValueError("Snooze requires a one-time schedule")
                     _, due = schedule(p, self.timezone, now)
                     row.update(due=due, delivered=False, generation=row["generation"] + 1, retry=0)
             else:
@@ -257,11 +295,13 @@ class Board:
         self._save(db, kind, row)
         return row
 
-    def _advance(self, db: sqlite3.Connection, row: Record) -> None:
+    def _advance(self, db: sqlite3.Connection, row: Record, now: int) -> None:
         if row["advanced"]:
             return
         spec = row["schedule"]
-        due = next_fire(spec, spec["anchor"], row["original"])
+        # Advance from max(original, now) so downtime catch-up schedules the next
+        # future occurrence instead of spawning a backlog of past-due alerts.
+        due = next_fire(spec, spec["anchor"], max(row["original"], now))
         if due is not None:
             child = occurrence(row["series"], spec, due, row["text"], row["source"], row["note_id"])
             self._save(db, "reminder", child)
@@ -269,7 +309,7 @@ class Board:
 
     def claim(self) -> list[Record]:
         now = now_ms()
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             batch: list[Record] = []
             for (value,) in db.execute(
@@ -280,14 +320,28 @@ class Board:
                 (now, now),
             ).fetchall():
                 row: Record = json.loads(value)
-                self._advance(db, row)
+                self._advance(db, row, now)
                 row.update(fired=row["fired"] or now, retry=now + 300000)
                 self._save(db, "reminder", row)
                 batch.append(row)
             return batch
 
+    def next_wakeup_seconds(self) -> float:
+        now = now_ms()
+        with closing(self._connect()) as db:
+            row = db.execute(
+                """SELECT MIN(MAX(json_extract(data,'$.due'), coalesce(json_extract(data,'$.retry'), 0)))
+                FROM records WHERE kind='reminder'
+                AND json_extract(data,'$.state')='active'
+                AND json_extract(data,'$.delivered')=0"""
+            ).fetchone()
+        if not row or row[0] is None:
+            return _MAX_WORKER_SLEEP_S
+        delta_s = (int(row[0]) - now) / 1000.0
+        return max(_MIN_WORKER_SLEEP_S, min(_MAX_WORKER_SLEEP_S, delta_s))
+
     def finish(self, batch: list[Record]) -> None:
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(self._connect()) as db, db:
             for r in batch:
                 db.execute(
                     """UPDATE records SET data=json_set(data,'$.delivered',json('true'))
@@ -296,11 +350,14 @@ class Board:
                 )
 
     async def run(self, notify: Callable[[str, str], Awaitable[bool]]) -> None:
+        self._wake_event = asyncio.Event()
         while True:
+            self._wake_event.clear()
             try:
                 batch = await asyncio.to_thread(self.claim)
                 if batch:
-                    await self.changed("reminder", batch[0])
+                    for item in batch:
+                        await self.changed("reminder", item)
                     active = {
                         r["id"]: r["revision"]
                         for r in await asyncio.to_thread(self.read, "reminders")
@@ -314,6 +371,11 @@ class Board:
                         )
                         if await notify(text, batch[0]["id"]):
                             await asyncio.to_thread(self.finish, batch)
+                sleep_s = await asyncio.to_thread(self.next_wakeup_seconds)
             except Exception:
                 logger.exception("Board could not deliver reminders")
-            await asyncio.sleep(3)
+                sleep_s = 3.0
+            try:
+                await asyncio.wait_for(self._wake_event.wait(), timeout=sleep_s)
+            except asyncio.TimeoutError:
+                pass
