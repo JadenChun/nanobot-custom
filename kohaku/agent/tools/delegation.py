@@ -40,7 +40,19 @@ class _ForegroundTool(Tool):
         return {
             **self._tool_parameters,
             "properties": {
-                **self._tool_parameters["properties"], "harness": child_harness_parameter(),
+                **self._tool_parameters["properties"],
+                "harness": child_harness_parameter(),
+                "preset": {
+                    "type": "string",
+                    "description": (
+                        "Optional configured model preset name to run this role on "
+                        "(automatically selects its backend/harness)."
+                    ),
+                },
+                "reasoning_effort": {
+                    "type": "string",
+                    "description": "Optional reasoning effort override (e.g. low, medium, high, xhigh).",
+                },
             },
         }
 
@@ -86,6 +98,8 @@ class PlanTaskTool(_ForegroundTool):
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         **_: Any,
     ) -> str | ToolOutcome:
         return await self._manager.run_plan(
@@ -94,6 +108,8 @@ class PlanTaskTool(_ForegroundTool):
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
         )
 
     async def execute_with_context(self, turn_context: TurnContext, /, **kwargs: Any) -> str | ToolOutcome:
@@ -155,6 +171,8 @@ class DelegateTaskTool(_ForegroundTool):
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         background: bool = False,
         continue_from_child_id: str | None = None,
         label: str | None = None,
@@ -166,6 +184,8 @@ class DelegateTaskTool(_ForegroundTool):
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
             background=background,
             continue_from_child_id=continue_from_child_id,
             label=label,
@@ -242,6 +262,8 @@ class ReviewWorkTool(_ForegroundTool):
         turn_context: TurnContext | None = None,
         artifact_references: list[str] | None = None,
         harness: ChatHarness = "native",
+        preset: str | None = None,
+        reasoning_effort: str | None = None,
         **_: Any,
     ) -> str | ToolOutcome:
         return await self._manager.run_review(
@@ -252,6 +274,8 @@ class ReviewWorkTool(_ForegroundTool):
             turn_context=turn_context,
             artifact_references=artifact_references,
             harness=harness,
+            preset=preset,
+            reasoning_effort=reasoning_effort,
         )
 
     async def execute_with_context(self, context: TurnContext, /, **kwargs: Any) -> str | ToolOutcome:

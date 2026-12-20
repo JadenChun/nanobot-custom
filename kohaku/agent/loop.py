@@ -175,6 +175,7 @@ from kohaku.context.types import TurnKind
 from kohaku.cron.session_turns import cron_trigger
 from kohaku.cron.types import CRON_MODEL_PRESET_UNAVAILABLE, cron_model_preset_unavailable
 from kohaku.events import NO_EVENTS, AgentEvent, EventSink
+from kohaku.harness.antigravity_acp import AntigravityACPBackend
 from kohaku.harness.backend import (
     ExternalApprovalRegistry,
     ExternalApprovalSaveError,
@@ -235,7 +236,13 @@ from kohaku.session.goal_state import (
     sustained_goal_active,
     sustained_goal_turn,
 )
-from kohaku.session.harness_binding import external_binding
+from kohaku.session.harness_binding import (
+    EXTERNAL_RESUME_KEY,
+    SessionHarnessBinding,
+    external_binding,
+    read_external_resume,
+    updated_external_resume,
+)
 from kohaku.session.history_visibility import HIDDEN_HISTORY_META
 from kohaku.session.input_attempt import (
     INPUT_ATTEMPT_METADATA_KEY,
@@ -735,6 +742,82 @@ class _CompactDispatchSettlement:
     completion: asyncio.Task[None] | None = None
 
 
+def _build_cross_backend_handoff(
+    source_history: Any,
+    current_message: str,
+    *,
+    max_chars: int = 16000,
+) -> str:
+    """Compile recent canonical turns for a fresh external harness turn."""
+    if source_history is None or not hasattr(source_history, "messages"):
+        return current_message
+    raw_messages = source_history.messages()
+    if not isinstance(raw_messages, list):
+        return current_message
+    turns: list[str] = []
+    for raw in cast(list[object], raw_messages):
+        if not isinstance(raw, dict):
+            continue
+        msg = cast(dict[object, object], raw)
+        role = msg.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            parts: list[str] = []
+            for block in cast(list[object], content):
+                if isinstance(block, dict):
+                    b_text = cast(dict[object, object], block).get("text")
+                    if isinstance(b_text, str):
+                        parts.append(b_text)
+            text = "\n".join(parts).strip()
+        else:
+            continue
+        if not text:
+            continue
+        label = "User" if role == "user" else "Assistant"
+        turns.append(f"{label}: {text}")
+    if turns and current_message.strip() and turns[-1] == f"User: {current_message.strip()}":
+        turns.pop()
+    if not turns:
+        return current_message
+    selected: list[str] = []
+    used = 0
+    for entry in reversed(turns):
+        size = len(entry) + 2
+        if selected and used + size > max_chars:
+            break
+        selected.append(entry[:max_chars] if not selected and len(entry) > max_chars else entry)
+        used += size
+    selected.reverse()
+    context_block = "\n\n".join(selected)
+    return f"## Prior conversation context\n\n{context_block}\n\n## Current request\n\n{current_message}"
+
+
+def _last_history_event_id(source_history: Any) -> str | None:
+    nodes = getattr(source_history, "nodes", None)
+    if not isinstance(nodes, tuple):
+        return None
+    for node in reversed(cast(tuple[object, ...], nodes)):
+        event_id = getattr(node, "event_id", None)
+        if isinstance(event_id, str) and event_id:
+            return event_id
+    return None
+
+
+def _last_snapshot_event_id(events: object) -> str | None:
+    if not isinstance(events, (list, tuple)):
+        return None
+    for raw in reversed(cast(list[object] | tuple[object, ...], events)):
+        if isinstance(raw, Mapping):
+            event_id = cast(Mapping[object, object], raw).get("_event_id")
+            if isinstance(event_id, str) and event_id:
+                return event_id
+    return None
+
+
 class AgentLoop:
     """
     The agent loop is the core processing engine.
@@ -990,6 +1073,9 @@ class AgentLoop:
         self.sessions = session_manager or SessionManager(workspace, sessions_root=effective_root)
         fork_dependencies.foreground_manager.bind_session_owner(self.sessions)
         fork_dependencies.foreground_manager.bind_child_turn_executor(self)
+        fork_dependencies.foreground_manager.bind_preset_resolver(
+            self.runtime_resolver.resolve_preset,
+        )
         fork_dependencies.foreground_manager.set_background_result_sink(
             self.bus.publish_inbound,
         )
@@ -1000,7 +1086,10 @@ class AgentLoop:
         self.run_store = RunStore(workspace, self.sessions)
         self.run_control = SessionRunController()
         self.external_harness = ExternalHarnessRunner(
-            ClaudeSDKBackend(start_bridge, state_dir=effective_root / ".claude-sdk"),
+            {
+                "claude_sdk": ClaudeSDKBackend(start_bridge, state_dir=effective_root / ".claude-sdk"),
+                "antigravity_acp": AntigravityACPBackend(),
+            },
             approvals=ExternalApprovalRegistry(self._save_sandbox_exclusion),
         )
         # One file-read/write tracker per logical session. The tool registry is
@@ -5291,6 +5380,132 @@ class AgentLoop:
                     tools=effective_tools,
                     disabled_tools=frozenset(session.policy.disabled_tools) if session is not None else frozenset(),
                 )
+            dynamic_harness = getattr(runtime.provider, "external_harness", None)
+            if (
+                binding is None
+                and dynamic_harness == "antigravity_acp"
+                and not ephemeral
+                and not fresh_history
+                and source_writer is not None
+                and run_context.request is not None
+                and run_context.request.source in {TurnSource.GATEWAY, TurnSource.DIRECT, TurnSource.SDK}
+            ):
+                candidate_ws = effective_scope.project_path.resolve(strict=False)
+                workspace_path = (
+                    candidate_ws if candidate_ws.is_dir() else self.workspace.resolve(strict=False)
+                )
+                dynamic_scope = replace(effective_scope, project_path=workspace_path)
+                permissions = self.sessions.desktop_permissions
+                full = (
+                    effective_scope.access_mode == "full"
+                    and permissions.is_current_full_reference(run_context.workspace_full_reference)
+                )
+                policy_obj = self._fork_dependencies.resource_policy
+                grants = policy_obj.folder_grants
+                full_reference = run_context.workspace_full_reference if full else None
+
+                def _dynamic_ws_writable() -> bool:
+                    try:
+                        policy_obj.validate_path(
+                            workspace_path, "write", permission_owner=permissions,
+                            permission_reference=full_reference,
+                        )
+                        policy_obj.validate_path(workspace_path, "exec")
+                    except (OSError, ValueError):
+                        return False
+                    return True
+
+                writable = _dynamic_ws_writable()
+                external_policy = (
+                    ExternalToolPolicy(
+                        mode="full_access" if full else "sandbox",
+                        sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
+                        sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
+                        sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
+                        sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
+                    )
+                    if writable
+                    else ExternalToolPolicy(mode="sandbox", write_scope=())
+                )
+                pre_last_event_id = _last_history_event_id(run_context.source_history)
+                resume_entry = (
+                    read_external_resume(session.metadata, "antigravity_acp")
+                    if session is not None
+                    else None
+                )
+                current_message = transcript_input.current_message or ""
+                if (
+                    resume_entry is not None
+                    and pre_last_event_id is not None
+                    and resume_entry["workspace"] == str(workspace_path)
+                    and resume_entry["last_event_id"] == pre_last_event_id
+                ):
+                    resume_sid: str | None = resume_entry["session_id"]
+                    turn_prompt = current_message
+                else:
+                    resume_sid = None
+                    turn_prompt = _build_cross_backend_handoff(
+                        run_context.source_history, current_message,
+                    )
+                observed_sid: list[str] = [resume_sid] if resume_sid is not None else []
+
+                def _remember_sid(sid: str) -> bool:
+                    if sid:
+                        observed_sid.append(sid)
+                    return True
+
+                dynamic_result = await run_direct_turn(
+                    self.external_harness,
+                    context=run_context,
+                    binding=SessionHarnessBinding("external", "antigravity_acp", resume_sid, None, 0),
+                    scope=dynamic_scope,
+                    prompt=turn_prompt,
+                    runtime=runtime,
+                    hook=hook,
+                    events=events,
+                    permissions=permissions,
+                    policy=external_policy,
+                    usage_source=source_from_request(
+                        active_session_key, channel=request_ctx.channel, metadata=request_metadata,
+                    ),
+                    private_roots=grants.sandbox_private_roots if grants is not None else (),
+                    is_closing=self._lifecycle_is_closing,
+                    workspace_is_authorized=_dynamic_ws_writable if writable else (lambda: True),
+                    on_approval_state=partial(
+                        self._update_run_approval_state, active_session_key, run_context.run_id,
+                    ) if active_session_key is not None else None,
+                    drain_steer=_drain_external_steer if pending_queue is not None else None,
+                    tool_permissions=self.tools_config.permissions,
+                    tools=effective_tools,
+                    disabled_tools=frozenset(session.policy.disabled_tools) if session is not None else frozenset(),
+                    persist_session_binding=False,
+                    on_session_id=_remember_sid,
+                )
+                if (
+                    observed_sid
+                    and session is not None
+                    and session.policy.persist
+                    and active_session_key is not None
+                    and not source_writer.failed
+                ):
+                    post_event_id = _last_snapshot_event_id(
+                        source_writer.owner.read_snapshot().events,
+                    )
+                    if post_event_id is not None:
+                        next_resume = updated_external_resume(
+                            session.metadata,
+                            "antigravity_acp",
+                            {
+                                "session_id": observed_sid[-1],
+                                "last_event_id": post_event_id,
+                                "workspace": str(workspace_path),
+                            },
+                        )
+                        source_writer.store.update_metadata(
+                            active_session_key, {EXTERNAL_RESUME_KEY: next_resume},
+                        )
+                        session.metadata[EXTERNAL_RESUME_KEY] = next_resume
+                return dynamic_result
             def build_source_transcript(tools: ToolRegistry) -> SourceTranscript:
                 if run_context.source_history is None:
                     raise ValueError("Source run requires explicitly bound history")

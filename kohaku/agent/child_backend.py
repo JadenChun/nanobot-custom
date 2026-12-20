@@ -23,6 +23,7 @@ from kohaku.security.desktop_permissions import (
     WorkspaceFullAccessReference,
     WorkspaceTaskAccessReference,
 )
+from kohaku.session.harness_binding import is_external_harness
 from kohaku.session.pending_followups import PendingFollowupRecord
 from kohaku.utils.llm_runtime import LLMRuntime
 
@@ -267,7 +268,7 @@ class ChildBackendRegistry:
         if profile == "delegated":
             if harness == "native":
                 return self._native
-            if harness == "claude_sdk":
+            if is_external_harness(harness):
                 return self._claude
         raise ChildBackendUnavailableError(
             f"child backend for profile {profile!r} is not available"

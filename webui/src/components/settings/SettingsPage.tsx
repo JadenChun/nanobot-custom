@@ -176,6 +176,7 @@ export function SettingsPage({
     providerOAuthFlow,
     providerOAuthResponse,
     providerSaving,
+    refreshSettings,
     remoteBrowserAccess,
     removeProvider,
     resetWebSearchDraft,
@@ -349,6 +350,7 @@ export function SettingsPage({
               onRemoveProvider={removeProvider}
               onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
               onProviderOAuthLogout={(provider) => runProviderOAuth(provider, "logout")}
+              onRefreshProviderStatus={refreshSettings}
               imageProviderRestartPending={pendingRestartSections.image || pendingRestartSections.runtime}
               onRestart={restartViaSettingsSurface}
               isRestarting={isRestarting || hostEngineApplying}

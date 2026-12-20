@@ -120,6 +120,30 @@ async def test_usage_query_runs_off_the_event_loop(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_usage_query_forwards_quota_flags(monkeypatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def usage_payload(**kwargs):
+        calls.append(dict(kwargs))
+        return {"days": [], "provider_quotas": []} if kwargs.get("include_quotas") else {"days": []}
+
+    monkeypatch.setattr("kohaku.webui.settings_routes.settings_usage_payload", usage_payload)
+
+    plain = SimpleNamespace(path="/api/settings/usage", headers=Headers())
+    plain_resp = await _router().dispatch(None, plain, plain.path)
+    assert plain_resp is not None and plain_resp.status_code == 200
+    assert "include_quotas" not in calls[-1]
+
+    with_quotas = SimpleNamespace(
+        path="/api/settings/usage?include_quotas=1&refresh=1", headers=Headers()
+    )
+    quota_resp = await _router().dispatch(None, with_quotas, "/api/settings/usage")
+    assert quota_resp is not None and quota_resp.status_code == 200
+    assert calls[-1]["include_quotas"] is True
+    assert calls[-1]["refresh_quotas"] is True
+
+
+@pytest.mark.asyncio
 async def test_full_settings_query_runs_off_the_event_loop(monkeypatch) -> None:
     calling_thread = threading.get_ident()
     worker_threads: list[int] = []

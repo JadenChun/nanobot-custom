@@ -245,6 +245,12 @@ def _make_provider_core(
         provider = GitHubCopilotProvider(
             default_model=model, provider_name=provider_name, credential_owner=credential_owner,
         )
+    elif backend == "antigravity_acp":
+        from kohaku.providers.antigravity_provider import AntigravityACPProvider
+
+        provider = AntigravityACPProvider(
+            default_model=model, provider_name=provider_name,
+        )
     elif backend == "anthropic":
         from kohaku.providers.anthropic_provider import AnthropicProvider
 

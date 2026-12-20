@@ -310,10 +310,14 @@ export function ModelsSettings({
         {selectedProviderNeedsSignIn ? (
           <SettingsRow
             title={tx("settings.oauth.signInRequired", "Sign in required")}
-            description={tx(
-              "settings.oauth.signInBeforeSaving",
-              "Sign in before saving this provider in the preset.",
-            )}
+            description={
+              !selectedProvider?.oauth_login_supported && selectedProvider?.oauth_detail
+                ? selectedProvider.oauth_detail
+                : tx(
+                    "settings.oauth.signInBeforeSaving",
+                    "Sign in before saving this provider in the preset.",
+                  )
+            }
           >
             <Button
               size="sm"

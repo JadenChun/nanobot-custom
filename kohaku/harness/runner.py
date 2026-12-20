@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -16,6 +16,7 @@ from loguru import logger
 from kohaku.agent.hook import AgentHookContext, AgentRunHookContext
 from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.bus.outbound_events import FileEditEvent
+from kohaku.harness.antigravity_acp import ANTIGRAVITY_TOOL_NAMES
 from kohaku.harness.backend import (
     ExternalApprovalAction,
     ExternalApprovalRegistry,
@@ -42,6 +43,7 @@ CLAUDE_TOOL_NAMES = {
     "Read": "read_file", "Write": "write_file", "Edit": "edit_file",
     "NotebookEdit": "edit_file", "Bash": "exec", "Glob": "find_files", "Grep": "grep",
 }
+_ALL_EXTERNAL_TOOL_NAMES = {**CLAUDE_TOOL_NAMES, **ANTIGRAVITY_TOOL_NAMES}
 KOHAKU_MCP_TOOL_PREFIX = "mcp__kohaku__"
 _CONTINUATION_PROMPT = (
     "[Internal continuation {round}/{limit}] Your previous turn reached its turn budget. "
@@ -57,14 +59,22 @@ _HANDOFF_PROMPT = (
 
 def normalize_tool_call(call: ExternalToolCall) -> ExternalToolCall:
     arguments = dict(call.arguments)
-    for old, new in (("file_path", "path"), ("notebook_path", "path"),
-                     ("old_string", "old_text"), ("new_string", "new_text")):
-        if old in arguments:
+    for old, new in (
+        ("file_path", "path"),
+        ("notebook_path", "path"),
+        ("TargetFile", "path"),
+        ("AbsolutePath", "path"),
+        ("Path", "path"),
+        ("CommandLine", "command"),
+        ("old_string", "old_text"),
+        ("new_string", "new_text"),
+    ):
+        if old in arguments and new not in arguments:
             arguments[new] = arguments.pop(old)
     name = (
         call.name.removeprefix(KOHAKU_MCP_TOOL_PREFIX)
         if call.name.startswith(KOHAKU_MCP_TOOL_PREFIX)
-        else CLAUDE_TOOL_NAMES.get(call.name, call.name)
+        else _ALL_EXTERNAL_TOOL_NAMES.get(call.name, call.name)
     )
     return ExternalToolCall(call.id, name, arguments)
 
@@ -120,14 +130,29 @@ class ExternalHarnessRunner:
     """Keep one SDK process per admitted session and close it when idle."""
 
     def __init__(
-        self, backend: SessionHarnessBackend, *,
-        approvals: ExternalApprovalRegistry | None = None, idle_timeout: float = 300,
+        self,
+        backend: SessionHarnessBackend | Mapping[str, SessionHarnessBackend],
+        *,
+        approvals: ExternalApprovalRegistry | None = None,
+        idle_timeout: float = 300,
     ) -> None:
-        self._backend = backend
+        if isinstance(backend, Mapping):
+            self._backends: dict[str, SessionHarnessBackend] = dict(backend)
+            self._default_backend: SessionHarnessBackend | None = None
+        else:
+            self._backends = {"claude_sdk": backend}
+            self._default_backend = backend
         self.approvals = approvals if approvals is not None else ExternalApprovalRegistry()
         self._idle_timeout = idle_timeout
         self._sessions: dict[str, _Session] = {}
         self._closed = False
+
+    def _backend_for(self, harness: str | None) -> SessionHarnessBackend:
+        if harness is not None and harness in self._backends:
+            return self._backends[harness]
+        if self._default_backend is not None:
+            return self._default_backend
+        raise HarnessCapabilityError(f"External harness {harness!r} is unavailable.")
 
     async def run(self, request: ExternalTurnRequest) -> ExternalTurnOutcome:
         if self._closed:
@@ -157,7 +182,11 @@ class ExternalHarnessRunner:
         if session.active is not None:
             raise RuntimeError("The session already has an active external turn.")
 
-        if session.incarnation == incarnation and session.workspace != workspace:
+        if (
+            request.persist_session_binding
+            and session.incarnation == incarnation
+            and session.workspace != workspace
+        ):
             raise ValueError("The harness workspace is locked.")
 
         task = asyncio.current_task()
@@ -214,6 +243,13 @@ class ExternalHarnessRunner:
                 session.incarnation = incarnation
                 session.workspace = workspace
                 session.session_id = binding.external_session_id
+            if not request.persist_session_binding and (
+                session.workspace != workspace
+                or session.session_id != binding.external_session_id
+            ):
+                await session.close_process_inline()
+                session.workspace = workspace
+                session.session_id = binding.external_session_id
             if session.idle_timer is not None:
                 session.idle_timer.cancel()
                 session.idle_timer = None
@@ -229,7 +265,8 @@ class ExternalHarnessRunner:
                 raise PermissionError("The session has no current permission to run.")
             if session.process is None:
                 fork = session.session_id is None and request.prior_external_session_id is not None
-                session.process = await self._backend.start(
+                backend = self._backend_for(binding.harness)
+                session.process = await backend.start(
                     request, resume=session.session_id or request.prior_external_session_id,
                     fork_session=fork,
                 )
@@ -340,7 +377,8 @@ class ExternalHarnessRunner:
         """Restart the process on the same external session with a fresh turn budget."""
         await session.close_process_inline()
         session.launch_key = None
-        session.process = await self._backend.start(
+        backend = self._backend_for(request.binding.harness)
+        session.process = await backend.start(
             request, resume=session.session_id, fork_session=False,
         )
         return session.process
@@ -438,6 +476,10 @@ class _Turn:
         self.context = AgentHookContext(1, [], session_key=self.request.session_key)
 
     def persist_binding(self, session_id: str | None) -> None:
+        if not self.request.persist_session_binding:
+            if session_id is not None and self.request.on_session_id is not None:
+                self.request.on_session_id(session_id)
+            return
         binding = replace(self.request.binding, external_session_id=session_id)
         writer = self.request.writer
         payload = binding.payload()

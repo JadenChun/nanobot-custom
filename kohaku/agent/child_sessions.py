@@ -33,6 +33,7 @@ from kohaku.session.harness_binding import (
     ChatHarness,
     SessionHarnessBinding,
     external_binding,
+    is_external_harness,
 )
 from kohaku.session.manager import Session, SessionManager
 from kohaku.session.pending_followups import (
@@ -553,7 +554,7 @@ def _parse_child_admission(key: str, data: Mapping[str, object]) -> ChildAdmissi
     root_key = text("root_key")
     profile = text("profile")
     harness = data.get("harness", "native")
-    if harness != "native" and harness != "claude_sdk":
+    if harness != "native" and not is_external_harness(harness):
         raise ValueError("The child harness is invalid.")
     if (
         key != session_key
@@ -677,7 +678,7 @@ def _parse_child_admission(key: str, data: Mapping[str, object]) -> ChildAdmissi
         attempt_id=text("attempt_id"),
         assignment_digest=digest,
         policy_facts=dict(cast(Mapping[str, Any], facts)),
-        harness="claude_sdk" if harness == "claude_sdk" else "native",
+        harness=cast(ChatHarness, harness) if is_external_harness(harness) else "native",
         runtime_generation=counter("runtime_generation"),
         assignment=assignment,
         task_label=task_label,
@@ -833,8 +834,12 @@ class DelegationTree:
                 data = cast(Mapping[str, object], payload)
                 admission = _parse_child_admission(key, data)
                 binding = external_binding(typed_metadata)
-                if (admission.harness == "claude_sdk") != (binding is not None) or (
-                    binding is not None and binding.locked_workspace != admission.policy_facts.get("workspace")
+                if is_external_harness(admission.harness) != (binding is not None) or (
+                    binding is not None
+                    and (
+                        binding.harness != admission.harness
+                        or binding.locked_workspace != admission.policy_facts.get("workspace")
+                    )
                 ):
                     raise ValueError("The child harness does not match its saved binding.")
             except Exception:
@@ -2519,11 +2524,13 @@ class DelegationTree:
         try:
             runtime = RuntimeSessionMetadata(
                 profile=admission.profile,
-                execution_kind="external" if admission.harness == "claude_sdk" else "native",
+                execution_kind="external" if is_external_harness(admission.harness) else "native",
                 delegation_depth=admission.depth,
                 parent_key=admission.parent_key,
                 parent_incarnation=admission.parent_incarnation,
-                backend_binding="claude_sdk" if admission.harness == "claude_sdk" else "native-runner",
+                backend_binding=(
+                    admission.harness if is_external_harness(admission.harness) else "native-runner"
+                ),
                 runtime_generation=admission.runtime_generation,
                 recovery_disposition=self._recovery_disposition(admission),
             )
@@ -2544,16 +2551,16 @@ class DelegationTree:
                     )
                     return False
                 harness_metadata: dict[str, object] = {}
-                if admission.harness == "claude_sdk":
+                if is_external_harness(admission.harness):
                     workspace = admission.policy_facts.get("workspace")
                     if not isinstance(workspace, str):
                         return False
                     saved = external_binding(snapshot.header["metadata"])
                     if saved is None:
                         harness_metadata[HARNESS_BINDING_KEY] = SessionHarnessBinding(
-                            "external", "claude_sdk", None, workspace, admission.runtime_generation,
+                            "external", admission.harness, None, workspace, admission.runtime_generation,
                         ).payload()
-                    elif saved.locked_workspace != workspace:
+                    elif saved.locked_workspace != workspace or saved.harness != admission.harness:
                         return False
                 persisted = self.sessions.upsert_session_metadata(
                     admission.session_key,

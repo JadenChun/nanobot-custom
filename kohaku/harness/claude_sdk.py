@@ -116,12 +116,21 @@ def harness_capabilities() -> dict[str, dict[str, bool | str]]:
 
 
 def child_harness_parameter() -> dict[str, object]:
+    from kohaku.harness.antigravity_acp import antigravity_acp_available
+
+    hints: list[str] = []
+    if claude_sdk_available():
+        hints.append('"claude_sdk" for Claude Code')
+    if antigravity_acp_available():
+        hints.append('"antigravity_acp" for Google Antigravity')
     guidance = (
-        ' Use "native" (default) for Kohaku execution or "claude_sdk" to run Claude Code as the child harness.'
-        if claude_sdk_available() else ""
+        f' Use "native" (default) for Kohaku execution or {", ".join(hints)} as the child harness.'
+        if hints else ""
     )
     return {
-        "type": "string", "enum": ["native", "claude_sdk"], "default": "native",
+        "type": "string",
+        "enum": ["native", "claude_sdk", "antigravity_acp"],
+        "default": "native",
         "description": "Execution harness for this role." + guidance,
     }
 

@@ -1193,7 +1193,7 @@ export interface ProviderOAuthAuthorizationRequired {
   flow_id: string;
   authorization_url: string;
   expires_in: number;
-  completion_input?: "authorization_code" | "callback_url";
+  completion_input?: "authorization_code" | "callback_url" | "poll";
 }
 
 export interface ProviderOAuthPending {
@@ -1204,6 +1204,30 @@ export interface ProviderOAuthPending {
 
 export type ProviderOAuthLoginResult = SettingsPayload | ProviderOAuthAuthorizationRequired;
 export type ProviderOAuthCompletionResult = SettingsPayload | ProviderOAuthPending;
+
+export interface ProviderQuotaBucket {
+  id: string;
+  window: string;
+  label: string;
+  name: string;
+  remaining_fraction: number;
+  remaining_percent: number;
+  reset_time: string | null;
+  disabled: boolean;
+}
+
+export interface ProviderQuotaGroup {
+  name: string;
+  buckets: ProviderQuotaBucket[];
+}
+
+export interface ProviderQuota {
+  provider: string;
+  label: string;
+  account: string | null;
+  fetched_at: number;
+  groups: ProviderQuotaGroup[];
+}
 
 export interface SettingsPayload {
   surface?: RuntimeSurface;
@@ -1271,6 +1295,7 @@ export interface SettingsPayload {
     oauth_account?: string | null;
     oauth_expires_at?: number | null;
     oauth_login_supported?: boolean;
+    oauth_detail?: string | null;
     proxy?: string | null;
     advanced_fields?: Array<
       | "api_type"
@@ -1489,6 +1514,7 @@ export interface SettingsPayload {
       duration_ms: number;
     }>;
     updated_at?: string | null;
+    provider_quotas?: ProviderQuota[];
   };
   advanced: {
     restrict_to_workspace: boolean;

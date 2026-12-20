@@ -145,12 +145,26 @@ def system_settings_payload(
     }
 
 
-def settings_usage_payload(config: Config) -> dict[str, Any]:
+def settings_usage_payload(
+    config: Config,
+    *,
+    include_quotas: bool = False,
+    refresh_quotas: bool = False,
+) -> dict[str, Any]:
     """Return the lightweight token usage slice for Overview refreshes."""
-    return llm_usage_payload(
+    payload = llm_usage_payload(
         timezone_name=config.agents.defaults.timezone,
         data_dir=config.runtime_data_dir,
     )
+    if include_quotas:
+        from kohaku.providers.antigravity_auth import fetch_antigravity_quota
+
+        quotas: list[dict[str, Any]] = []
+        agy_quota = fetch_antigravity_quota(force_refresh=refresh_quotas)
+        if agy_quota is not None:
+            quotas.append(agy_quota)
+        payload["provider_quotas"] = quotas
+    return payload
 
 
 def update_agent_system_settings(config: Config, query: QueryParams) -> tuple[bool, bool]:
