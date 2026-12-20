@@ -182,7 +182,11 @@ class ExternalHarnessRunner:
         if session.active is not None:
             raise RuntimeError("The session already has an active external turn.")
 
-        if session.incarnation == incarnation and session.workspace != workspace:
+        if (
+            request.persist_session_binding
+            and session.incarnation == incarnation
+            and session.workspace != workspace
+        ):
             raise ValueError("The harness workspace is locked.")
 
         task = asyncio.current_task()
@@ -237,6 +241,13 @@ class ExternalHarnessRunner:
             if session.incarnation != incarnation:
                 await session.close_process_inline()
                 session.incarnation = incarnation
+                session.workspace = workspace
+                session.session_id = binding.external_session_id
+            if not request.persist_session_binding and (
+                session.workspace != workspace
+                or session.session_id != binding.external_session_id
+            ):
+                await session.close_process_inline()
                 session.workspace = workspace
                 session.session_id = binding.external_session_id
             if session.idle_timer is not None:

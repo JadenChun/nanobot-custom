@@ -24,7 +24,7 @@ class ExternalResumeEntry(TypedDict):
     """Lightweight resume pointer for dynamic turn-level external harness runs."""
 
     session_id: str
-    last_source_revision: int
+    last_event_id: str
     workspace: str
 
 
@@ -33,19 +33,19 @@ def _parse_resume_entry(raw_entry: object) -> ExternalResumeEntry | None:
         return None
     entry = cast(Mapping[object, object], raw_entry)
     session_id = entry.get("session_id")
-    revision = entry.get("last_source_revision")
+    last_event_id = entry.get("last_event_id")
     workspace = entry.get("workspace")
     if (
         not isinstance(session_id, str)
         or not session_id
-        or type(revision) is not int
-        or revision < 0
+        or not isinstance(last_event_id, str)
+        or not last_event_id
         or not isinstance(workspace, str)
     ):
         return None
     return {
         "session_id": session_id,
-        "last_source_revision": revision,
+        "last_event_id": last_event_id,
         "workspace": workspace,
     }
 

@@ -796,6 +796,28 @@ def _build_cross_backend_handoff(
     return f"## Prior conversation context\n\n{context_block}\n\n## Current request\n\n{current_message}"
 
 
+def _last_history_event_id(source_history: Any) -> str | None:
+    nodes = getattr(source_history, "nodes", None)
+    if not isinstance(nodes, tuple):
+        return None
+    for node in reversed(cast(tuple[object, ...], nodes)):
+        event_id = getattr(node, "event_id", None)
+        if isinstance(event_id, str) and event_id:
+            return event_id
+    return None
+
+
+def _last_snapshot_event_id(events: object) -> str | None:
+    if not isinstance(events, (list, tuple)):
+        return None
+    for raw in reversed(cast(list[object] | tuple[object, ...], events)):
+        if isinstance(raw, Mapping):
+            event_id = cast(Mapping[object, object], raw).get("_event_id")
+            if isinstance(event_id, str) and event_id:
+                return event_id
+    return None
+
+
 class AgentLoop:
     """
     The agent loop is the core processing engine.
@@ -5405,7 +5427,7 @@ class AgentLoop:
                     if writable
                     else ExternalToolPolicy(mode="sandbox", write_scope=())
                 )
-                pre_turn_revision = source_writer.committed_state.revision
+                pre_last_event_id = _last_history_event_id(run_context.source_history)
                 resume_entry = (
                     read_external_resume(session.metadata, "antigravity_acp")
                     if session is not None
@@ -5414,8 +5436,9 @@ class AgentLoop:
                 current_message = transcript_input.current_message or ""
                 if (
                     resume_entry is not None
+                    and pre_last_event_id is not None
                     and resume_entry["workspace"] == str(workspace_path)
-                    and resume_entry["last_source_revision"] == pre_turn_revision
+                    and resume_entry["last_event_id"] == pre_last_event_id
                 ):
                     resume_sid: str | None = resume_entry["session_id"]
                     turn_prompt = current_message
@@ -5465,20 +5488,23 @@ class AgentLoop:
                     and active_session_key is not None
                     and not source_writer.failed
                 ):
-                    post_revision = source_writer.committed_state.revision
-                    next_resume = updated_external_resume(
-                        session.metadata,
-                        "antigravity_acp",
-                        {
-                            "session_id": observed_sid[-1],
-                            "last_source_revision": post_revision,
-                            "workspace": str(workspace_path),
-                        },
+                    post_event_id = _last_snapshot_event_id(
+                        source_writer.owner.read_snapshot().events,
                     )
-                    source_writer.store.update_metadata(
-                        active_session_key, {EXTERNAL_RESUME_KEY: next_resume},
-                    )
-                    session.metadata[EXTERNAL_RESUME_KEY] = next_resume
+                    if post_event_id is not None:
+                        next_resume = updated_external_resume(
+                            session.metadata,
+                            "antigravity_acp",
+                            {
+                                "session_id": observed_sid[-1],
+                                "last_event_id": post_event_id,
+                                "workspace": str(workspace_path),
+                            },
+                        )
+                        source_writer.store.update_metadata(
+                            active_session_key, {EXTERNAL_RESUME_KEY: next_resume},
+                        )
+                        session.metadata[EXTERNAL_RESUME_KEY] = next_resume
                 return dynamic_result
             def build_source_transcript(tools: ToolRegistry) -> SourceTranscript:
                 if run_context.source_history is None:

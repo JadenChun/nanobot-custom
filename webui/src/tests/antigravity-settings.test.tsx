@@ -1,7 +1,8 @@
-import { fireEvent, screen, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import {
   installSettingsViewTestHooks,
+  jsonResponse,
   renderSettingsView,
   requestMutationMock,
   settingsPayload,
@@ -30,14 +31,51 @@ it("shows Antigravity install guidance in Settings -> Models when agy CLI is mis
     },
   ];
 
+  const refreshedPayload = {
+    ...payload,
+    providers: [
+      {
+        name: "antigravity",
+        label: "Google Antigravity",
+        configured: false,
+        auth_type: "oauth",
+        oauth_login_supported: true,
+        model_catalog: "hybrid",
+      },
+    ],
+  };
+  let installed = false;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === "/api/settings") {
+      return jsonResponse(installed ? refreshedPayload : payload);
+    }
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
   renderSettingsView({ initialSection: "models", initialSettings: payload });
   await chooseProviderToConfigure("Google Antigravity");
 
   expect(
     await screen.findByText(/Install Antigravity CLI: curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash/),
   ).toBeInTheDocument();
-  const signInBtn = screen.getByRole("button", { name: "Sign in" });
-  expect(signInBtn).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+
+  const callsBeforeRecheck = fetchMock.mock.calls.filter(
+    ([input]) => String(input) === "/api/settings",
+  ).length;
+  installed = true;
+  const recheckBtn = screen.getByRole("button", { name: "Recheck" });
+  fireEvent.click(recheckBtn);
+
+  await waitFor(() => {
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input) === "/api/settings").length,
+    ).toBeGreaterThan(callsBeforeRecheck);
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Sign in" })).not.toBeDisabled();
+  });
 });
 
 it("renders poll-only OAuth dialog without code input when Antigravity starts local browser sign-in", async () => {

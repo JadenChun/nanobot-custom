@@ -334,13 +334,7 @@ class _AntigravityACPProcess:
         if effort in _SUPPORTED_THOUGHT_LEVELS:
             with contextlib.suppress(ACPError):
                 await self._client.set_config_option(sid, "thought_level", effort)
-        mode = (
-            "plan"
-            if request.policy.write_scope == ()
-            else "auto"
-            if request.policy.mode == "full_access"
-            else "default"
-        )
+        mode = "auto" if request.policy.mode == "full_access" else "default"
         with contextlib.suppress(ACPError):
             await self._client.set_config_option(sid, "mode", mode)
         return base_model

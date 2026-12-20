@@ -167,6 +167,16 @@ export function useSettingsController({
     [onSettingsChange],
   );
 
+  const refreshSettings = useCallback(async () => {
+    try {
+      const payload = await fetchSettings(getToken());
+      applyPayload(payload);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, [applyPayload, getToken]);
+
   const closeProviderOAuthFlow = useCallback(() => {
     providerOAuthFlowRef.current = null;
     setProviderOAuthFlow(null);
@@ -566,6 +576,7 @@ export function useSettingsController({
     providerOAuthFlow,
     providerOAuthResponse,
     providerSaving,
+    refreshSettings,
     remoteBrowserAccess,
     removeProvider,
     resetWebSearchDraft,

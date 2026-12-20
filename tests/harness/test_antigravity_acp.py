@@ -117,6 +117,7 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
     sys.stdout.flush()
 
+config_modes = []
 for line in sys.stdin:
     msg = json.loads(line)
     method = msg.get("method")
@@ -131,6 +132,8 @@ for line in sys.stdin:
     elif method == "session/new":
         send({"jsonrpc": "2.0", "id": req_id, "result": {"sessionId": "new-sid-1"}})
     elif method == "session/set_config_option":
+        if msg["params"].get("configId") == "mode":
+            config_modes.append(msg["params"].get("value"))
         send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
     elif method == "session/prompt":
         sid = msg["params"]["sessionId"]
@@ -196,7 +199,7 @@ for line in sys.stdin:
             "jsonrpc": "2.0", "method": "session/update",
             "params": {"sessionId": sid, "update": {
                 "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": f"cmd={outcome_id}"},
+                "content": {"type": "text", "text": f"cmd={outcome_id};mode={config_modes[-1] if config_modes else ''}"},
             }},
         })
         send({
@@ -271,13 +274,14 @@ async def test_antigravity_acp_stream_permissions_and_resume_fallback(
     assert any(isinstance(e, ExternalReasoning) and e.text == "thinking..." for e in events)
     assert any(isinstance(e, ExternalToolIntent) and e.call.name == "notes" for e in events)
     assert any(isinstance(e, ExternalToolResult) and e.call_id == "tc-mcp" and not e.is_error for e in events)
-    assert any(isinstance(e, ExternalText) and e.text == "cmd=allow" for e in events)
+    assert any(isinstance(e, ExternalText) and e.text == "cmd=allow;mode=default" for e in events)
     assert any(isinstance(e, ExternalTurnFinished) and not e.cancelled and not e.error for e in events)
     assert [c.name for c in approvals_asked] == ["run_command"]
     assert len(recorded_usage) == 1
     assert recorded_usage[0].usage.total_tokens == 120
 
-    # Read-only mode (write_scope=()) auto-denies run_command without calling approve()
+    # Read-only mode (write_scope=()) keeps mode="default" (not "plan") so Kohaku MCP
+    # tools remain usable, while auto-denying run_command without calling approve().
     approvals_asked.clear()
     ro_req = _make_turn_request(tmp_path, policy=ExternalToolPolicy(mode="sandbox", write_scope=()))
     ro_proc = await backend.start(ro_req, resume=None, fork_session=False)
@@ -287,7 +291,7 @@ async def test_antigravity_acp_stream_permissions_and_resume_fallback(
         await ro_proc.close()
 
     assert approvals_asked == []
-    assert any(isinstance(e, ExternalText) and e.text == "cmd=deny" for e in ro_events)
+    assert any(isinstance(e, ExternalText) and e.text == "cmd=deny;mode=default" for e in ro_events)
 
 
 def test_record_usage_normalizes_non_cached_and_inclusive_input_tokens(

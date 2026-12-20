@@ -685,6 +685,7 @@ export function ProvidersSettings({
   onRemoveProvider,
   onProviderOAuthLogin,
   onProviderOAuthLogout,
+  onRefreshProviderStatus,
   imageProviderRestartPending,
   onRestart,
   isRestarting,
@@ -709,6 +710,7 @@ export function ProvidersSettings({
   onRemoveProvider: (provider: string) => Promise<boolean>;
   onProviderOAuthLogin: (provider: string) => void;
   onProviderOAuthLogout: (provider: string) => void;
+  onRefreshProviderStatus?: () => Promise<void> | void;
   imageProviderRestartPending: boolean;
   onRestart?: () => void;
   isRestarting?: boolean;
@@ -717,6 +719,7 @@ export function ProvidersSettings({
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const [creatingCustomProvider, setCreatingCustomProvider] = useState(false);
   const [customProviderKeyVisible, setCustomProviderKeyVisible] = useState(false);
+  const [recheckingProvider, setRecheckingProvider] = useState<string | null>(null);
   const [customProviderDraft, setCustomProviderDraft] = useState<CustomProviderDraft>(
     emptyCustomProviderDraft,
   );
@@ -889,6 +892,34 @@ export function ProvidersSettings({
                     </p>
                   </div>
                   <div className="flex shrink-0 justify-end gap-2">
+                    {!provider.configured && !provider.oauth_login_supported && onRefreshProviderStatus ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          if (recheckingProvider) return;
+                          setRecheckingProvider(provider.name);
+                          try {
+                            await onRefreshProviderStatus();
+                          } finally {
+                            setRecheckingProvider((current) =>
+                              current === provider.name ? null : current,
+                            );
+                          }
+                        }}
+                        disabled={saving || recheckingProvider === provider.name}
+                        className="rounded-full"
+                      >
+                        <RotateCcw
+                          className={cn(
+                            "mr-1.5 h-3.5 w-3.5",
+                            recheckingProvider === provider.name && "animate-spin",
+                          )}
+                          aria-hidden
+                        />
+                        {tx("settings.oauth.recheck", "Recheck")}
+                      </Button>
+                    ) : null}
                     {provider.configured ? (
                       <Button
                         size="sm"
