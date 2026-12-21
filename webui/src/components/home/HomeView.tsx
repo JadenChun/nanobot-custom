@@ -66,6 +66,7 @@ export function HomeView({
     receipt: ResolveQuestionResponse;
   } | null>(null);
 
+  const sessions = accessRevoked ? [] : overview?.projects.flatMap(collectProjectSessions) ?? [];
   const autoApproveSessionLaunch = Boolean(overview?.dispatch_capabilities?.auto_approve);
 
   useEffect(() => {
@@ -99,6 +100,12 @@ export function HomeView({
         || proposal.project_name
         || "Working session"
       ).slice(0, 80);
+      const existingSlot = sessions.find(
+        (row) =>
+          row.project_id === proposal.project_id
+          && (row.outcome_id ?? null) === (proposal.outcome_id ?? null)
+          && row.role === (proposal.role || "worker"),
+      );
       void (async () => {
         try {
           const preview = await projectCreation(transport, "preview", {
@@ -110,6 +117,15 @@ export function HomeView({
             preset: proposal.model_choice?.preset || "default",
             effort: proposal.model_choice?.reasoning_effort || null,
             outcome_id: proposal.outcome_id || null,
+            ...(existingSlot
+              ? {
+                  predecessor: {
+                    assignment_id: existingSlot.assignment_id,
+                    revision: existingSlot.assignment_revision,
+                    origin: existingSlot.origin,
+                  },
+                }
+              : {}),
           });
           const confirmed = await projectCreation(transport, "confirm", {
             project_id: proposal.project_id!,
@@ -145,7 +161,6 @@ export function HomeView({
     unavailable,
   ]);
 
-  const sessions = accessRevoked ? [] : overview?.projects.flatMap(collectProjectSessions) ?? [];
   const active = collectDispatches(sessions);
   const topAttention = !accessRevoked ? (overview?.top_attention ?? null) : null;
   const isResolvableQuestion = Boolean(
@@ -170,22 +185,7 @@ export function HomeView({
     && (!topAttention || topAttention.id !== recentReceipt.questionId),
   );
   const showApprovalNotice = Boolean(!accessRevoked && topAttention && topAttention.kind === "approval");
-  // Drop obsolete start_fresh cards when an active session already owns the same
-  // (project_id, outcome_id, role), since lifecycle.reserve rejects duplicates.
-  const visibleProposals = accessRevoked || !proposals
-    ? []
-    : proposals.filter((proposal) => {
-      if (proposal.mode !== "start_fresh" || !proposal.project_id || !proposal.outcome_id) {
-        return true;
-      }
-      const targetRole = proposal.role || "worker";
-      return !sessions.some(
-        (row) =>
-          row.project_id === proposal.project_id
-          && row.outcome_id === proposal.outcome_id
-          && row.role === targetRole,
-      );
-    });
+  const visibleProposals = accessRevoked || !proposals ? [] : proposals;
   const showProposals = visibleProposals.length > 0;
   const hasOverlayItems = Boolean(
     (isResolvableQuestion && topAttention)
@@ -315,24 +315,35 @@ export function HomeView({
               </button>
             </div>
           ) : null}
-          {visibleProposals.map((proposal) => (
-            <WorkProposalCard
-              key={proposal.proposal_id}
-              proposal={proposal}
-              activeDispatches={active}
-              dispatchCapabilities={sessions.find(row => row.project_id === proposal.project_id
-                && row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities}
-              transport={transport}
-              mutationsEnabled={mutationsEnabled}
-              isStale={isStale || unavailable || isWorkProposalStale(proposal,
-                overview?.projects.find(project => project.id === proposal.project_id))}
-              onOpenChat={onOpenChat}
-              onConfirmDecision={onConfirmProposal}
-              onConfirmed={() => onRefresh?.()}
-              onDismiss={onDismissProposal}
-              onRefresh={onRefresh}
-            />
-          ))}
+          {visibleProposals.map((proposal) => {
+            const replaceAssignment = proposal.mode === "start_fresh" && proposal.project_id
+              ? sessions.find(
+                  (row) =>
+                    row.project_id === proposal.project_id
+                    && (row.outcome_id ?? null) === (proposal.outcome_id ?? null)
+                    && row.role === (proposal.role || "worker"),
+                ) ?? null
+              : null;
+            return (
+              <WorkProposalCard
+                key={proposal.proposal_id}
+                proposal={proposal}
+                replaceAssignment={replaceAssignment}
+                activeDispatches={active}
+                dispatchCapabilities={sessions.find(row => row.project_id === proposal.project_id
+                  && row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities}
+                transport={transport}
+                mutationsEnabled={mutationsEnabled}
+                isStale={isStale || unavailable || isWorkProposalStale(proposal,
+                  overview?.projects.find(project => project.id === proposal.project_id))}
+                onOpenChat={onOpenChat}
+                onConfirmDecision={onConfirmProposal}
+                onConfirmed={() => onRefresh?.()}
+                onDismiss={onDismissProposal}
+                onRefresh={onRefresh}
+              />
+            );
+          })}
         </div>
       ) : null}
     </>

@@ -32,6 +32,7 @@ import type {
   CorrectDecisionRequest,
   ModelLocality,
   ResolveQuestionRequest,
+  SessionAssignmentRowPayload,
   UpdateOutcomeRequest,
   WorkProposalInc2OwnerAction,
   WorkProposalMode,
@@ -60,6 +61,7 @@ const ALLOWED_INC2_OWNER_ACTIONS = new Set<WorkProposalInc2OwnerAction>([
 
 export interface WorkProposalCardProps {
   proposal: WorkProposalPayload;
+  replaceAssignment?: SessionAssignmentRowPayload | null;
   dispatchCapabilities?: DispatchCapabilitiesPayload;
   onDispatchConfirmed?: (res: ConfirmDispatchResponse) => void;
   activeDispatches?: ConfirmDispatchResponse[];
@@ -213,6 +215,7 @@ async function executeInc2OwnerHint(
 
 export function WorkProposalCard({
   proposal,
+  replaceAssignment = null,
   dispatchCapabilities,
   onDispatchConfirmed,
   activeDispatches,
@@ -698,6 +701,7 @@ export function WorkProposalCard({
           ) : canLaunchStartFresh && transport ? (
             <StartFreshControl
               proposal={proposal}
+              replaceAssignment={replaceAssignment}
               transport={transport}
               isStale={isStale}
               onOpenChat={onOpenChat}
@@ -796,12 +800,14 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
 
 function StartFreshControl({
   proposal,
+  replaceAssignment = null,
   transport,
   isStale,
   onOpenChat,
   onRefresh,
 }: {
   proposal: WorkProposalPayload;
+  replaceAssignment?: SessionAssignmentRowPayload | null;
   transport: WebUIMutationTransport;
   isStale: boolean;
   onOpenChat?: (sessionKey: string) => void;
@@ -828,6 +834,15 @@ function StartFreshControl({
         preset: proposal.model_choice?.preset || "default",
         effort: proposal.model_choice?.reasoning_effort || null,
         outcome_id: proposal.outcome_id || null,
+        ...(replaceAssignment
+          ? {
+              predecessor: {
+                assignment_id: replaceAssignment.assignment_id,
+                revision: replaceAssignment.assignment_revision,
+                origin: replaceAssignment.origin,
+              },
+            }
+          : {}),
       });
       const confirmed = await projectCreation(transport, "confirm", {
         project_id: proposal.project_id,
@@ -889,7 +904,11 @@ function StartFreshControl({
         onClick={() => void launch()}
       >
         {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-        <span>{t("projects.proposal.launchSession", { defaultValue: "Launch session" })}</span>
+        <span>
+          {replaceAssignment
+            ? t("projects.proposal.replaceAndLaunch", { defaultValue: "Replace & launch session" })
+            : t("projects.proposal.launchSession", { defaultValue: "Launch session" })}
+        </span>
       </button>
     </div>
   );
