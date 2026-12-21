@@ -846,11 +846,14 @@ async def test_canonical_execution_recovery_required_can_be_acknowledged_and_unl
     assert isinstance(published, RecoveryStateEvent)
     assert published.status == "recovered"
 
-    # Session is now unlocked: execution_recovery_required cleared & dangling call settled.
+    # Session is now unlocked: execution_recovery_required cleared, dangling call settled,
+    # and a clean assistant turn boundary appended so reuse_idle succeeds.
     reloaded = backend.source.load_source_snapshot(key)
     assert "execution_recovery_required" not in reloaded.header["metadata"]
     assert validate_execution_links(reloaded.events) == frozenset()
-    assert reloaded.events[-1]["role"] == "tool"
-    assert reloaded.events[-1]["_execution_id"] == "exec-comfy-1"
-    assert reloaded.events[-1]["_outcome_status"] == "interrupted"
+    assert reloaded.events[-2]["role"] == "tool"
+    assert reloaded.events[-2]["_execution_id"] == "exec-comfy-1"
+    assert reloaded.events[-2]["_outcome_status"] == "interrupted"
+    assert reloaded.events[-1]["role"] == "assistant"
+    assert "tool_calls" not in reloaded.events[-1]
     assert recovery_state_from_metadata(reloaded.header["metadata"]) is None

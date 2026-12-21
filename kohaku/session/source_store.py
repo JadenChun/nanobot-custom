@@ -1222,7 +1222,31 @@ class SourceSessionStore:
                     result_event["_run_id"] = run_id
                 synthetic_results.append(result_event)
 
-            merged = [*committed, *synthetic_results]
+            closing_events: list[dict[str, Any]] = list(synthetic_results)
+            needs_assistant_close = bool(synthetic_results) or (
+                bool(committed)
+                and committed[-1].get("role") == "tool"
+                and committed[-1].get("_outcome_status") == "interrupted"
+            )
+            if needs_assistant_close:
+                last_run_id = (
+                    synthetic_results[-1].get("_run_id")
+                    if synthetic_results
+                    else committed[-1].get("_run_id")
+                )
+                closing_assistant: dict[str, Any] = {
+                    "role": "assistant",
+                    "content": (
+                        "The previous turn was interrupted by a gateway restart during a tool call "
+                        "and has been unlocked. Ready to continue."
+                    ),
+                    "_event_id": uuid.uuid4().hex,
+                }
+                if last_run_id is not None:
+                    closing_assistant["_run_id"] = last_run_id
+                closing_events.append(closing_assistant)
+
+            merged = [*committed, *closing_events]
             remaining = validate_execution_links(merged)
             if remaining:
                 raise SourceValidationError(
@@ -1233,7 +1257,7 @@ class SourceSessionStore:
                 "execution_recovery_required" in metadata
                 or "execution_lease" in metadata
             )
-            if not synthetic_results and not had_fence:
+            if not closing_events and not had_fence:
                 return self._snapshot(header, committed)
 
             metadata.pop("execution_recovery_required", None)
@@ -1262,8 +1286,8 @@ class SourceSessionStore:
                 ).to_dict()
 
             with _publication_override(
-                published_records=synthetic_results,
-                skip_publication=(not synthetic_results),
+                published_records=closing_events,
+                skip_publication=(not closing_events),
             ):
                 return self._write(header, merged)
 
