@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -31,6 +31,9 @@ export interface LiveWorkStripProps {
   onOpenProjects: () => void;
   onOpenChat: (sessionKey: string) => void;
   onRefresh?: () => void;
+  extraBadge?: string | null;
+  overlayContent?: ReactNode;
+  hasOverlayItems?: boolean;
 }
 
 export function LiveWorkStrip({
@@ -42,48 +45,95 @@ export function LiveWorkStrip({
   onOpenProjects,
   onOpenChat,
   onRefresh,
+  extraBadge = null,
+  overlayContent = null,
+  hasOverlayItems = false,
 }: LiveWorkStripProps) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(hasOverlayItems);
+  const prevHasOverlay = useRef(hasOverlayItems);
+
+  useEffect(() => {
+    if (hasOverlayItems && !prevHasOverlay.current) {
+      setExpanded(true);
+    } else if (!hasOverlayItems && prevHasOverlay.current) {
+      setExpanded(false);
+    }
+    prevHasOverlay.current = hasOverlayItems;
+  }, [hasOverlayItems]);
 
   if (accessRevoked) return null;
 
   if (!overview) {
-    if (!unavailable) return null;
+    if (!unavailable && !hasOverlayItems) return null;
     return (
       <div
         data-testid="live-work-strip"
         role="region"
         aria-label={t("projects.live.aria")}
-        className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+        className="relative mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
       >
-        <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-1.5 text-[12px] text-muted-foreground sm:min-h-9">
-          <div className="flex min-w-0 items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="truncate font-medium text-foreground">{t("projects.unavailable")}</span>
-            <span className="shrink-0 rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              {t("projects.stale.badge")}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {onRefresh ? (
+        <div className="relative rounded-lg border border-border/70 bg-muted/30 text-[12px] text-muted-foreground">
+          <div className="flex min-h-11 items-center justify-between gap-2 px-3 py-1.5 sm:min-h-9">
+            <div className="flex min-w-0 items-center gap-2">
+              {unavailable ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="truncate font-medium text-foreground">{t("projects.unavailable")}</span>
+                  <span className="shrink-0 rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    {t("projects.stale.badge")}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="truncate font-medium text-foreground">{extraBadge || t("projects.title")}</span>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {hasOverlayItems ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
+                  onClick={() => setExpanded((current) => !current)}
+                  className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7 sm:min-w-7"
+                >
+                  {expanded ? (
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                  )}
+                </button>
+              ) : null}
+              {onRefresh && unavailable ? (
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7"
+                >
+                  {t("projects.actions.retry")}
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={onRefresh}
-                className="touch-target inline-flex min-h-11 items-center rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7"
+                onClick={onOpenProjects}
+                className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
               >
-                {t("projects.actions.retry")}
+                <span>{t("projects.title")}</span>
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={onOpenProjects}
-              className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
-            >
-              <span>{t("projects.title")}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-            </button>
+            </div>
           </div>
+          {expanded && overlayContent ? (
+            <div
+              data-testid="home-work-overlay"
+              className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 p-2 shadow-lg backdrop-blur-md"
+            >
+              {overlayContent}
+            </div>
+          ) : null}
         </div>
       </div>
     );
@@ -93,7 +143,8 @@ export function LiveWorkStrip({
     overview.projects.length > 0
     || overview.active_run_count > 0
     || overview.needs_attention_count > 0
-    || isStale;
+    || isStale
+    || hasOverlayItems;
   if (!hasContent) return null;
 
   const summary = formatStripSummary(overview, t);
@@ -118,6 +169,11 @@ export function LiveWorkStrip({
             <span className="shrink-0 font-medium text-foreground">
               {summary}
             </span>
+            {extraBadge ? (
+              <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+                {extraBadge}
+              </span>
+            ) : null}
             {topAttention ? (
               <span
                 className="hidden min-w-0 truncate text-muted-foreground sm:inline"
@@ -171,43 +227,45 @@ export function LiveWorkStrip({
         {expanded ? (
           <div
             data-testid="live-work-strip-details"
-            className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(50vh,24rem)] divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-lg border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
+            className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
           >
-            {topAttention ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap">
-                <div className="flex min-w-0 flex-1 items-start gap-2">
-                  {topAttention.kind === "approval" ? (
-                    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground" aria-hidden />
-                  ) : (
-                    <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground" aria-hidden />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium text-muted-foreground">
-                      {t("projects.attention.needsKind", { kind: topAttention.project_name })}
+            {(topAttention || liveRows.length > 0 || !hasOverlayItems) ? (
+              <div className="divide-y divide-border/60">
+                {topAttention ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap">
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      {topAttention.kind === "approval" ? (
+                        <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground" aria-hidden />
+                      ) : (
+                        <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground" aria-hidden />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] font-medium text-muted-foreground">
+                          {t("projects.attention.needsKind", { kind: topAttention.project_name })}
+                        </div>
+                        <div className="break-words text-[12px] text-foreground [overflow-wrap:anywhere]">
+                          {topAttention.prompt || topAttention.title}
+                        </div>
+                      </div>
                     </div>
-                    <div className="break-words text-[12px] text-foreground [overflow-wrap:anywhere]">
-                      {topAttention.prompt || topAttention.title}
-                    </div>
+                    {topAttention.session_key ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenChat(topAttention.session_key!)}
+                        className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
+                      >
+                        {t("projects.actions.openChat")}
+                      </button>
+                    ) : null}
                   </div>
-                </div>
-                {topAttention.session_key ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenChat(topAttention.session_key!)}
-                    className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
-                  >
-                    {t("projects.actions.openChat")}
-                  </button>
                 ) : null}
-              </div>
-            ) : null}
 
-            {liveRows.length === 0 ? (
-              <div className="px-3 py-2 text-[12px] text-muted-foreground">
-                {t("projects.activity.noRuns")}
-              </div>
-            ) : (
-              liveRows.map(({ projectName, row }) => {
+                {liveRows.length === 0 && !hasOverlayItems ? (
+                  <div className="px-3 py-2 text-[12px] text-muted-foreground">
+                    {t("projects.activity.noRuns")}
+                  </div>
+                ) : (
+                  liveRows.map(({ projectName, row }) => {
                 const dir = formatActivityDirection(row.live_activity, t);
                 const ownerAttention = rowHasOwnerAttention(row);
                 return (
@@ -243,17 +301,30 @@ export function LiveWorkStrip({
                         </p>
                       ) : null}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenChat(row.session_key)}
-                      className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
-                    >
-                      {t("projects.actions.openChat")}
-                    </button>
-                  </div>
-                );
-              })
-            )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenChat(row.session_key)}
+                        className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
+                      >
+                        {t("projects.actions.openChat")}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+              </div>
+            ) : null}
+            {overlayContent ? (
+              <div
+                data-testid="home-work-overlay"
+                className={cn(
+                  "space-y-2 p-2",
+                  (topAttention || liveRows.length > 0) && "border-t border-border/60",
+                )}
+              >
+                {overlayContent}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
