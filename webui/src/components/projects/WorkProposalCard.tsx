@@ -705,6 +705,7 @@ export function WorkProposalCard({
               transport={transport}
               isStale={isStale}
               onOpenChat={onOpenChat}
+              onDismiss={onDismiss}
               onRefresh={onRefresh}
             />
           ) : isRoutedPreview ? (
@@ -804,6 +805,7 @@ function StartFreshControl({
   transport,
   isStale,
   onOpenChat,
+  onDismiss,
   onRefresh,
 }: {
   proposal: WorkProposalPayload;
@@ -811,6 +813,7 @@ function StartFreshControl({
   transport: WebUIMutationTransport;
   isStale: boolean;
   onOpenChat?: (sessionKey: string) => void;
+  onDismiss?: (proposalId: string) => void;
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
@@ -858,6 +861,9 @@ function StartFreshControl({
           : sessionKey;
         clientCtx.client.sendMessage(chatId, instruction);
       }
+      if (sessionKey) {
+        onDismiss?.(proposal.proposal_id);
+      }
       onRefresh?.();
     } catch (reason) {
       const parsed = parseProjectMutationError(reason);
@@ -874,7 +880,7 @@ function StartFreshControl({
     return (
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
         <span role="status" className="font-medium text-foreground">
-          {t("projects.creation.done", { defaultValue: "Session started." })}
+          {t("projects.proposal.sessionStarted", { defaultValue: "Session started." })}
         </span>
         {onOpenChat ? (
           <button
