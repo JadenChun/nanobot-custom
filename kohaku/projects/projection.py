@@ -307,6 +307,7 @@ class ProjectsOverviewResponse(BaseModel):
     next_cursor: str | None = None
     total_projects: int
     dispatch_capabilities: DispatchCapabilitiesPayload | None = None
+    resolved_proposal_ids: list[str] = Field(default_factory=list)
 
 
 class DecisionRecordPayload(BaseModel):
@@ -778,6 +779,64 @@ class ProjectsReadProjection:
 
         return await export_project(self._store, project_id)
 
+    async def _resolved_proposal_ids(self) -> list[str]:
+        """Return proposal IDs already fulfilled by a dispatch or completed session launch."""
+
+        def _query(conn: Any) -> list[str]:
+            resolved: set[str] = set()
+            for row in conn.execute(
+                """SELECT DISTINCT step_id FROM dispatch_attempts
+                   WHERE status NOT IN ('rejected', 'withdrawn')
+                     AND step_id IS NOT NULL AND step_id != ''"""
+            ).fetchall():
+                resolved.add(str(row[0]))
+            for row in conn.execute(
+                """SELECT DISTINCT json_extract(preview, '$.draft.proposal_id')
+                   FROM creation_previews
+                   WHERE state = 'ready'
+                     AND json_extract(preview, '$.draft.proposal_id') IS NOT NULL"""
+            ).fetchall():
+                if row[0]:
+                    resolved.add(str(row[0]))
+            latest_launch_by_project: dict[str, str] = {}
+            for row in conn.execute(
+                "SELECT project_id, MAX(started_at) FROM assignments GROUP BY project_id"
+            ).fetchall():
+                if row[0] and row[1]:
+                    latest_launch_by_project[str(row[0])] = str(row[1])
+            if latest_launch_by_project:
+                for row in conn.execute(
+                    """SELECT items_json, created_at FROM delivered_presentations
+                       WHERE card_kind = 'work_proposal'"""
+                ).fetchall():
+                    created_at = str(row[1] or "")
+                    try:
+                        items = json.loads(row[0])
+                    except Exception:
+                        continue
+                    if not isinstance(items, list):
+                        continue
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        item_id = item.get("item_id")
+                        proj_id = item.get("project_id")
+                        label = str(item.get("label") or "")
+                        if (
+                            isinstance(item_id, str)
+                            and isinstance(proj_id, str)
+                            and label.startswith("start_fresh:")
+                        ):
+                            latest_started = latest_launch_by_project.get(proj_id)
+                            if latest_started and created_at and latest_started >= created_at:
+                                resolved.add(item_id)
+            return sorted(resolved)
+
+        try:
+            return await self._store.run_read(_query)
+        except Exception:
+            return []
+
     def _current_capabilities(self) -> DispatchCapabilitiesPayload | None:
         if self._capabilities is None:
             return None
@@ -898,6 +957,7 @@ class ProjectsReadProjection:
             else None
         )
 
+        resolved_proposal_ids = await self._resolved_proposal_ids()
         return ProjectsOverviewResponse(
             observed_at=utc_now().isoformat(),
             freshness=self._freshness,
@@ -909,6 +969,7 @@ class ProjectsReadProjection:
             next_cursor=next_cursor,
             total_projects=len(all_projects),
             dispatch_capabilities=self._current_capabilities(),
+            resolved_proposal_ids=resolved_proposal_ids,
         )
 
     async def detail(

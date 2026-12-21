@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -8,17 +9,25 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export interface SessionSummaryCardProps extends SessionSummarySectionsProps {
+export interface SessionSummaryCardProps extends Partial<SessionSummarySectionsProps> {
   onClose?: () => void;
   className?: string;
+  ariaLabel?: string;
+  children?: ReactNode;
 }
 
 /** The summary shown in the chat's right gutter on wide panes. */
-export function SessionSummaryCard({ onClose, className, ...sections }: SessionSummaryCardProps) {
+export function SessionSummaryCard({
+  onClose,
+  className,
+  ariaLabel,
+  children,
+  ...sections
+}: SessionSummaryCardProps) {
   const { t } = useTranslation("common");
   return (
     <section
-      aria-label={t("thread.sessionInfo.title")}
+      aria-label={ariaLabel ?? t("thread.sessionInfo.title")}
       data-testid="session-summary-card"
       className={cn(
         "group/summary relative flex max-h-full w-full flex-col rounded-xl border border-border/55 bg-card/90 shadow-sm",
@@ -45,7 +54,9 @@ export function SessionSummaryCard({ onClose, className, ...sections }: SessionS
         </Button>
       ) : null}
       <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl px-2 py-2">
-        <SessionSummarySections {...sections} />
+        {children ?? (
+          <SessionSummarySections {...(sections as SessionSummarySectionsProps)} />
+        )}
       </div>
     </section>
   );

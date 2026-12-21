@@ -62,6 +62,7 @@ class _Draft(BaseModel):
     preset: str = Field(default="default", max_length=128)
     effort: str | None = Field(default=None, max_length=128)
     outcome_id: str | None = Field(default=None, max_length=128)
+    proposal_id: str | None = Field(default=None, max_length=128)
     predecessor: Predecessor | None = None
 
     @field_validator("predecessor")

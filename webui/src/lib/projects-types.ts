@@ -180,6 +180,7 @@ export interface ProjectsOverviewResponse {
   next_cursor: string | null;
   total_projects: number;
   dispatch_capabilities?: DispatchCapabilitiesPayload;
+  resolved_proposal_ids?: string[];
 }
 
 export interface ProjectDecisionPayload {

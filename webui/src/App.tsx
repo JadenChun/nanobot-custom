@@ -3174,6 +3174,26 @@ function Shell({
                 emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
                 liveWorkStrip={isHome ? (
                   <HomeView
+                    layout="pill"
+                    proposals={homeProposals}
+                    onDismissProposal={onDismissProposal}
+                    overview={projectsOverview.overview}
+                    isStale={projectsOverview.isStale}
+                    staleReason={projectsOverview.staleReason}
+                    unavailable={projectsOverview.unavailable}
+                    accessRevoked={projectsOverview.accessRevoked}
+                    transport={projectsOwnerAllowed ? client : null}
+                    mutationsEnabled={projectsOwnerAllowed}
+                    onOpenProjects={onOpenProjects}
+                    onOpenChat={onSelectChat}
+                    onRefresh={() => void projectsOverview.refresh({ force: true })}
+                    onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
+                    onJumpToDecision={onJumpToProjectDecision}
+                  />
+                ) : null}
+                homeWorkRail={isHome ? (
+                  <HomeView
+                    layout="rail"
                     proposals={homeProposals}
                     onDismissProposal={onDismissProposal}
                     overview={projectsOverview.overview}

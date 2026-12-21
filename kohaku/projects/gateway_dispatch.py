@@ -269,7 +269,11 @@ class GatewayDispatch:
                     session_key=key,
                     source=TurnSource.GATEWAY,
                     expected_source_state=row.source_origin.expected_state(),
-                    metadata={WEBUI_TURN_METADATA_KEY: row.admitted_turn_id},
+                    metadata={
+                        "webui": True,
+                        WEBUI_TURN_METADATA_KEY: row.admitted_turn_id,
+                        WEBUI_DISPLAY_ON_COMMIT_KEY: True,
+                    },
                 ),
                 one_action_model_binding=row.one_action_model_binding,
                 routed_turn=True,

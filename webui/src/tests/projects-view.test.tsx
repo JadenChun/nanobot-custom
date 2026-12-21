@@ -1114,7 +1114,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(appRequestMutationSpy).not.toHaveBeenCalled();
     const readsBefore = vi.mocked(fetch).mock.calls.filter(([input]) => String(input).startsWith("/api/projects/overview")).length;
     fireEvent.click(confirm);
-    await within(home).findByText("Start authorized · awaiting worker");
+    await waitFor(() => expect(screen.queryByTestId("home-work-proposals")).toBeNull());
     expect(appRequestMutationSpy).toHaveBeenCalledTimes(1);
     expect(appRequestMutationSpy).toHaveBeenCalledWith("projects.dispatch.confirm", expect.objectContaining({
       operation_id: expect.stringMatching(/^op_/), step_id: proposal.step_id,

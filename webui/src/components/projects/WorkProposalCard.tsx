@@ -838,6 +838,7 @@ function StartFreshControl({
         preset: proposal.model_choice?.preset || "default",
         effort: proposal.model_choice?.reasoning_effort || null,
         outcome_id: proposal.outcome_id || null,
+        proposal_id: proposal.proposal_id,
         ...(replaceAssignment
           ? {
               predecessor: {

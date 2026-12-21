@@ -899,6 +899,7 @@ interface ThreadShellProps {
   skills?: SkillSummary[];
   homeMode?: boolean;
   liveWorkStrip?: ReactNode;
+  homeWorkRail?: ReactNode;
   onHomeProposals?: (sessionKey: string, proposals: WorkProposalPayload[]) => void;
   emptyDraftKey?: string | null;
   linkedWorkQuestion?: AttentionItemPayload | null;
@@ -1228,6 +1229,7 @@ export function ThreadShell({
   skills = [],
   homeMode = false,
   liveWorkStrip = null,
+  homeWorkRail = null,
   onHomeProposals,
   emptyDraftKey = null,
   linkedWorkQuestion = null,
@@ -4511,16 +4513,27 @@ export function ThreadShell({
     onRevealFileChange: handleRevealFileChange,
     workspaceRefreshKey: turnEndRevision,
   };
+  const showHomeWorkInSummary = Boolean(homeMode && homeWorkRail && sessionSummaryGutterAvailable);
   const sessionSummaryCard = sessionSummaryRendered && historyKey && sessionSummaryGutterAvailable ? (
-    <SessionSummaryCard
-      sessionKey={historyKey}
-      token={token}
-      active={sessionSummaryOpen}
-      onClose={() => setSessionSummaryChoice(false)}
-      // Shrinks (and scrolls inside) to leave room for a preview docked under it.
-      className="min-h-0"
-      {...sessionSummarySectionProps}
-    />
+    showHomeWorkInSummary ? (
+      <SessionSummaryCard
+        ariaLabel={t("projects.live.workStatus", { defaultValue: "Work status" })}
+        onClose={() => setSessionSummaryChoice(false)}
+        className="min-h-0"
+      >
+        {homeWorkRail}
+      </SessionSummaryCard>
+    ) : (
+      <SessionSummaryCard
+        sessionKey={historyKey}
+        token={token}
+        active={sessionSummaryOpen}
+        onClose={() => setSessionSummaryChoice(false)}
+        // Shrinks (and scrolls inside) to leave room for a preview docked under it.
+        className="min-h-0"
+        {...sessionSummarySectionProps}
+      />
+    )
   ) : null;
 
   const sessionInfoAction = historyKey ? (
@@ -4798,7 +4811,7 @@ export function ThreadShell({
           </div>
         ) : null}
         {headerPortalTarget === undefined ? threadHeader : null}
-        {liveWorkStrip}
+        {!(showHomeWorkInSummary && sessionSummaryVisible) ? liveWorkStrip : null}
         {!temporary && !homeMode && linkedAssignmentReconnect ? (
           <div
             data-testid="linked-chat-reconnect-banner"
