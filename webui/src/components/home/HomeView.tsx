@@ -57,7 +57,7 @@ export interface HomeViewProps {
 interface RailProjectEntry {
   project: ProjectOverviewPayload;
   sessions: SessionAssignmentRowPayload[];
-  state: "running" | "waiting" | "idle";
+  state: "running" | "interrupted" | "waiting" | "idle";
 }
 
 function isRunningRow(row: SessionAssignmentRowPayload): boolean {
@@ -68,12 +68,23 @@ function isRunningRow(row: SessionAssignmentRowPayload): boolean {
   );
 }
 
+function isInterruptedRow(row: SessionAssignmentRowPayload): boolean {
+  return (
+    !isRunningRow(row)
+    && Boolean(
+      row.recovery_required
+      || row.progress.settlement_status === "interrupted"
+      || row.progress.last_settled_disposition === "interrupted",
+    )
+  );
+}
+
 function isWaitingRow(row: SessionAssignmentRowPayload): boolean {
-  return !isRunningRow(row) && Boolean(row.attention.external_wait?.trim());
+  return !isRunningRow(row) && !isInterruptedRow(row) && Boolean(row.attention.external_wait?.trim());
 }
 
 function projectStateRank(state: RailProjectEntry["state"]): number {
-  return state === "running" ? 2 : state === "waiting" ? 1 : 0;
+  return state === "running" ? 3 : state === "interrupted" ? 2 : state === "waiting" ? 1 : 0;
 }
 
 /**
@@ -286,18 +297,25 @@ export function HomeView({
     for (const project of overview.projects) {
       if (project.archived) continue;
       const projectSessions = [...collectProjectSessions(project)].sort((a, b) => {
-        const rankA = isRunningRow(a) ? 2 : isWaitingRow(a) ? 1 : 0;
-        const rankB = isRunningRow(b) ? 2 : isWaitingRow(b) ? 1 : 0;
+        const rankA = isRunningRow(a) ? 3 : isInterruptedRow(a) ? 2 : isWaitingRow(a) ? 1 : 0;
+        const rankB = isRunningRow(b) ? 3 : isInterruptedRow(b) ? 2 : isWaitingRow(b) ? 1 : 0;
         return rankB - rankA;
       });
       const hasRunning = project.counts.active_runs > 0 || projectSessions.some(isRunningRow);
-      const hasWaiting = !hasRunning && (
+      const hasInterrupted = !hasRunning && projectSessions.some(isInterruptedRow);
+      const hasWaiting = !hasRunning && !hasInterrupted && (
         project.counts.needs_attention > 0 || projectSessions.some(isWaitingRow)
       );
       entries.push({
         project,
         sessions: projectSessions,
-        state: hasRunning ? "running" : hasWaiting ? "waiting" : "idle",
+        state: hasRunning
+          ? "running"
+          : hasInterrupted
+            ? "interrupted"
+            : hasWaiting
+              ? "waiting"
+              : "idle",
       });
     }
     entries.sort((a, b) => projectStateRank(b.state) - projectStateRank(a.state));
@@ -571,9 +589,11 @@ export function HomeView({
                             className={
                               state === "running"
                                 ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 ring-2 ring-sky-500/25 motion-safe:animate-pulse"
-                                : state === "waiting"
-                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
-                                  : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
+                                : state === "interrupted"
+                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
+                                  : state === "waiting"
+                                    ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
+                                    : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
                             }
                             aria-hidden
                           />
@@ -592,16 +612,20 @@ export function HomeView({
                           className={
                             state === "running"
                               ? "shrink-0 pt-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
-                              : state === "waiting"
-                                ? "shrink-0 pt-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
-                                : "shrink-0 pt-0.5 text-[11px] text-muted-foreground/70"
+                              : state === "interrupted"
+                                ? "shrink-0 pt-0.5 text-[11px] font-medium text-destructive"
+                                : state === "waiting"
+                                  ? "shrink-0 pt-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                                  : "shrink-0 pt-0.5 text-[11px] text-muted-foreground/70"
                           }
                         >
                           {state === "running"
                             ? t("projects.activity.runningShort", { defaultValue: "Running" })
-                            : state === "waiting"
-                              ? t("projects.attention.waitingShort", { defaultValue: "Waiting" })
-                              : t("projects.activity.idle", { defaultValue: "Idle" })}
+                            : state === "interrupted"
+                              ? t("projects.activity.interruptedShort", { defaultValue: "Interrupted" })
+                              : state === "waiting"
+                                ? t("projects.attention.waitingShort", { defaultValue: "Waiting" })
+                                : t("projects.activity.idle", { defaultValue: "Idle" })}
                         </span>
                       </div>
 
@@ -610,13 +634,18 @@ export function HomeView({
                         <div className="space-y-2 pl-3.5">
                           {projectSessions.map((row) => {
                             const running = isRunningRow(row);
+                            const interrupted = isInterruptedRow(row);
                             const waiting = isWaitingRow(row);
                             const activity = formatActivityDirection(row.live_activity, t);
                             const statusText = running
                               ? activity.text
-                              : waiting
-                                ? row.attention.external_wait!.trim()
-                                : formatSettlementResult(row.progress, t);
+                              : interrupted
+                                ? t("projects.activity.interruptedDetail", {
+                                  defaultValue: "Stopped mid-run — start a fresh session to continue.",
+                                })
+                                : waiting
+                                  ? row.attention.external_wait!.trim()
+                                  : formatSettlementResult(row.progress, t);
                             const label = row.title?.trim() || row.role;
                             const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
 
@@ -648,11 +677,13 @@ export function HomeView({
                                 {statusText ? (
                                   <div
                                     className={
-                                      waiting
-                                        ? "space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                        : running
-                                          ? "space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                          : "text-[12px] leading-[1.5] text-muted-foreground"
+                                      interrupted
+                                        ? "space-y-0.5 border-l-2 border-destructive/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                        : waiting
+                                          ? "space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                          : running
+                                            ? "space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                            : "text-[12px] leading-[1.5] text-muted-foreground"
                                     }
                                   >
                                     {waiting ? (

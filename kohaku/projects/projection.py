@@ -247,6 +247,7 @@ class SessionAssignmentRowPayload(BaseModel):
     attention: SessionAttentionPayload
     assignment_revision: int = 1
     can_reconnect: bool = False
+    recovery_required: bool = False
     current_live_origin: SourceOriginPayload | None = None
     open_question: AttentionItemPayload | None = None
 
@@ -1431,6 +1432,11 @@ class ProjectsReadProjection:
             attention=attention,
             assignment_revision=assignment.revision,
             can_reconnect=can_reconnect,
+            recovery_required=bool(
+                origin_status == "verified"
+                and saved_meta is not None
+                and saved_meta.recovery_required
+            ),
             current_live_origin=current_live_origin,
             open_question=attention.open_questions[0] if attention.open_questions else None,
         )

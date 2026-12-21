@@ -128,6 +128,7 @@ export interface SessionAssignmentRowPayload {
   attention: SessionAttentionPayload;
   assignment_revision?: number;
   can_reconnect?: boolean;
+  recovery_required?: boolean;
   current_live_origin?: SourceOriginPayload | null;
   open_question?: AttentionItemPayload | null;
 }

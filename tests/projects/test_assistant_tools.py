@@ -753,3 +753,45 @@ async def test_non_dispatch_proposals_and_legacy_payloads_have_no_dispatch_field
     assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
     legacy = WorkProposalPayload.model_validate_json(proposal.model_dump_json(exclude=_DISPATCH_FIELDS))
     assert legacy == proposal
+
+
+async def test_recovery_required_session_reports_stopped_and_guides_start_fresh(
+    tmp_path: Path,
+) -> None:
+    env: Any = await _seed_environment(tmp_path)
+    key = env["draft_origin"].session_key
+    meta = env["source_reader"].items[key]
+    env["source_reader"].items[key] = replace(meta, recovery_required=True)
+
+    tool = LookupProjectWorkTool(
+        work_store=env["store"],
+        projection=env["projection"],
+        home_session_key="websocket:home",
+    )
+    home_ctx = RequestContext(
+        channel="websocket",
+        chat_id="home",
+        session_key="websocket:home",
+        source_state=env["home_origin"],
+    )
+    with request_context(home_ctx):
+        lookup_raw = await tool.execute(project_id=env["acme"].id)
+    lookup_data = json.loads(lookup_raw)
+    draft_row = next(
+        row
+        for row in lookup_data["matches"][0]["assignments"]
+        if row["session_key"] == key
+    )
+    assert draft_row["live_state"] == "unknown"
+    assert draft_row["is_running"] is False
+    assert draft_row["recovery_required"] is True
+    assert "STOPPED" in draft_row["status_note"]
+    assert "start_fresh" in draft_row["status_note"]
+
+    proposal = await _dispatch_proposal(env, "reuse_idle")
+    assert proposal.mode == "clarify"
+    assert "session_recovery_required" in proposal.warnings
+    assert proposal.clarification_prompt is not None
+    assert "stopped, not running" in proposal.clarification_prompt
+    assert "start_fresh" in proposal.clarification_prompt
+    assert "steer the active turn" not in proposal.clarification_prompt

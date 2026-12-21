@@ -283,9 +283,34 @@ def _serialize_project_match(
                 "session_key": r.session_key,
                 "origin_status": r.origin_status,
                 "live_state": r.live_activity.state,
+                "is_running": r.live_activity.state in {"running", "waiting_approval", "stopping"},
+                "recovery_required": r.recovery_required,
                 "working_direction": r.live_activity.direction,
                 "settlement_status": r.progress.settlement_status,
+                "last_settled_disposition": r.progress.last_settled_disposition,
+                "last_settled_at": r.progress.last_settled_at,
                 "last_result_summary": r.progress.last_result_summary,
+                "external_wait": r.attention.external_wait,
+                **(
+                    {
+                        "status_note": (
+                            "Session is STOPPED (interrupted mid-turn and requires recovery). "
+                            "It is NOT running and cannot be reused; propose mode='start_fresh' "
+                            "to launch a fresh replacement session."
+                        )
+                    }
+                    if r.recovery_required
+                    else (
+                        {
+                            "status_note": (
+                                "Session is NOT running (live state unknown / unclean turn boundary). "
+                                "Do not report it as running; inspect or propose mode='start_fresh'."
+                            )
+                        }
+                        if r.live_activity.state == "unknown"
+                        else {}
+                    )
+                ),
                 "model_preset": r.model_preset,
                 "model_locality": r.model_locality,
                 "revision": r.assignment_revision,
@@ -1483,7 +1508,27 @@ class ProposeWorkActionTool(Tool):
 
         if requested_mode == "reuse_idle":
             if dest_row.live_activity.state != "idle":
-                warnings.append(f"destination_not_idle:{dest_row.live_activity.state}")
+                if dest_row.live_activity.state == "unknown":
+                    if dest_row.recovery_required:
+                        warnings.append("session_recovery_required")
+                        clarify_prompt = (
+                            f"{dest_row.title} was interrupted mid-turn and requires recovery "
+                            "(it is stopped, not running). Propose mode='start_fresh' to launch "
+                            "a fresh replacement session instead of reusing it."
+                        )
+                    else:
+                        warnings.append("destination_not_idle:unknown")
+                        clarify_prompt = (
+                            f"{dest_row.title} is not at a clean idle turn boundary "
+                            "(stopped / unverified state, not running). Inspect the session or "
+                            "propose mode='start_fresh' to launch a replacement session."
+                        )
+                else:
+                    warnings.append(f"destination_not_idle:{dest_row.live_activity.state}")
+                    clarify_prompt = (
+                        f"{dest_row.title} is currently {dest_row.live_activity.state}; "
+                        "choose whether to steer the active turn or queue for the next turn."
+                    )
                 return await self._clarify_from_error(
                     req_ctx=req_ctx,
                     record_presentation=record_presentation,
@@ -1495,10 +1540,7 @@ class ProposeWorkActionTool(Tool):
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
-                    prompt=(
-                        f"{dest_row.title} is currently {dest_row.live_activity.state}; "
-                        "choose whether to steer the active turn or queue for the next turn."
-                    ),
+                    prompt=clarify_prompt,
                 )
             reuse_decision = await self._reuse_policy.evaluate(
                 project_id=project_rec.id,
@@ -1536,6 +1578,15 @@ class ProposeWorkActionTool(Tool):
         elif requested_mode == "steer_active":
             if dest_row.live_activity.state != "running":
                 warnings.append(f"cannot_steer_{dest_row.live_activity.state}")
+                steer_prompt = (
+                    f"{dest_row.title} was interrupted mid-turn and requires recovery "
+                    "(it is stopped, not running). Propose mode='start_fresh' instead."
+                    if dest_row.recovery_required
+                    else (
+                        f"{dest_row.title} is {dest_row.live_activity.state} and cannot be steered; "
+                        "wait or propose reuse/next-turn instead."
+                    )
+                )
                 return await self._clarify_from_error(
                     req_ctx=req_ctx,
                     record_presentation=record_presentation,
@@ -1547,10 +1598,7 @@ class ProposeWorkActionTool(Tool):
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
-                    prompt=(
-                        f"{dest_row.title} is {dest_row.live_activity.state} and cannot be steered; "
-                        "wait or propose reuse/next-turn instead."
-                    ),
+                    prompt=steer_prompt,
                 )
             rationale = (
                 f"{dest_row.title} is actively running on {project_rec.name}; "
