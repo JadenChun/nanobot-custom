@@ -170,7 +170,23 @@ export function HomeView({
     && (!topAttention || topAttention.id !== recentReceipt.questionId),
   );
   const showApprovalNotice = Boolean(!accessRevoked && topAttention && topAttention.kind === "approval");
-  const showProposals = Boolean(!accessRevoked && proposals && proposals.length > 0);
+  // Drop obsolete start_fresh cards when an active session already owns the same
+  // (project_id, outcome_id, role), since lifecycle.reserve rejects duplicates.
+  const visibleProposals = accessRevoked || !proposals
+    ? []
+    : proposals.filter((proposal) => {
+      if (proposal.mode !== "start_fresh" || !proposal.project_id || !proposal.outcome_id) {
+        return true;
+      }
+      const targetRole = proposal.role || "worker";
+      return !sessions.some(
+        (row) =>
+          row.project_id === proposal.project_id
+          && row.outcome_id === proposal.outcome_id
+          && row.role === targetRole,
+      );
+    });
+  const showProposals = visibleProposals.length > 0;
   const hasOverlayItems = Boolean(
     (isResolvableQuestion && topAttention)
     || showApprovalNotice
@@ -183,7 +199,7 @@ export function HomeView({
     (isResolvableQuestion && topAttention ? 1 : 0)
     + (showApprovalNotice ? 1 : 0)
     + active.length
-    + (showProposals && proposals ? proposals.length : 0);
+    + visibleProposals.length;
   const extraBadge = overlayItemCount > 0
     ? t("projects.live.pendingItems", {
       count: overlayItemCount,
@@ -282,9 +298,24 @@ export function HomeView({
         />
       ))}
 
-      {showProposals && proposals ? (
+      {showProposals ? (
         <div data-testid="home-work-proposals" className="space-y-2">
-          {proposals.map((proposal) => (
+          {visibleProposals.length > 1 && onDismissProposal ? (
+            <div className="flex items-center justify-end px-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  for (const item of visibleProposals) {
+                    onDismissProposal(item.proposal_id);
+                  }
+                }}
+                className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {t("projects.proposal.clearAll", { defaultValue: "Clear all" })}
+              </button>
+            </div>
+          ) : null}
+          {visibleProposals.map((proposal) => (
             <WorkProposalCard
               key={proposal.proposal_id}
               proposal={proposal}

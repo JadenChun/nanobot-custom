@@ -2,6 +2,29 @@ import type { ProjectOverviewPayload, WorkProposalPayload } from "./projects-typ
 import type { UIMessage } from "./types";
 
 const MAX_PROPOSALS = 5;
+const DISMISSED_PROPOSALS_STORAGE_KEY = "kohaku:dismissed-work-proposals:v1";
+const MAX_DISMISSED_PROPOSALS = 200;
+
+export function loadDismissedWorkProposals(): ReadonlySet<string> {
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_PROPOSALS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveDismissedWorkProposals(keys: ReadonlySet<string>): void {
+  try {
+    const trimmed = [...keys].slice(-MAX_DISMISSED_PROPOSALS);
+    window.localStorage.setItem(DISMISSED_PROPOSALS_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
 const modes = new Set([
   "read_only", "reuse_idle", "steer_active", "queue_next_turn", "start_fresh",
   "confirm_decision", "clarify",
@@ -80,12 +103,22 @@ export function extractWorkProposals(
       }
       if (!isProposal(value)) continue;
       if (value.mode !== "clarify") {
-        // Drop superseded clarify retry cards for the same project (or unscoped)
-        // once a valid proposal succeeds in the same thread.
+        // Drop superseded clarify cards and older proposals for the same
+        // project + role once a newer actionable proposal succeeds.
         for (const [id, prev] of [...latest.entries()]) {
           if (
             prev.mode === "clarify"
             && (prev.project_id === value.project_id || prev.project_id === null)
+          ) {
+            latest.delete(id);
+            continue;
+          }
+          if (
+            value.project_id !== null
+            && prev.project_id === value.project_id
+            && (prev.role ?? null) === (value.role ?? null)
+            && prev.mode !== "read_only"
+            && value.mode !== "read_only"
           ) {
             latest.delete(id);
           }

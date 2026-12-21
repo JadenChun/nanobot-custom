@@ -887,6 +887,7 @@ describe("Projects Mobile read bridge", () => {
 
 describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("kohaku:dismissed-work-proposals:v1");
     appMockSessions = [];
     appSidebarState = {};
     appHomeMessages = [];

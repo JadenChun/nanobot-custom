@@ -104,7 +104,11 @@ import {
 } from "@/lib/runtime";
 import { projectNameFromPath, scopeWithAccessMode } from "@/lib/workspace";
 import { copyTextToClipboard } from "@/lib/clipboard";
-import { extractWorkProposals } from "@/lib/workProposals";
+import {
+  extractWorkProposals,
+  loadDismissedWorkProposals,
+  saveDismissedWorkProposals,
+} from "@/lib/workProposals";
 import { sessionMarkdownLink } from "@/lib/session-link";
 import {
   createTemporaryChatSession,
@@ -1447,7 +1451,9 @@ function Shell({
   const [homeProposalState, setHomeProposalState] = useState<{
     sessionKey: string; proposals: WorkProposalPayload[];
   } | null>(null);
-  const [dismissedHomeProposals, setDismissedHomeProposals] = useState<ReadonlySet<string>>(new Set());
+  const [dismissedHomeProposals, setDismissedHomeProposals] = useState<ReadonlySet<string>>(() =>
+    loadDismissedWorkProposals(),
+  );
   const onHomeProposals = useCallback((sessionKey: string, proposals: WorkProposalPayload[]) => {
     if (sessionKey !== homeSessionKey) return;
     setHomeProposalState(current => (
@@ -1456,7 +1462,12 @@ function Shell({
     ));
   }, [homeSessionKey]);
   const onDismissProposal = useCallback((proposalId: string) => {
-    setDismissedHomeProposals(current => new Set([...current, `${homeSessionKey}\0${proposalId}`]));
+    if (!homeSessionKey) return;
+    setDismissedHomeProposals(current => {
+      const next = new Set([...current, `${homeSessionKey}\0${proposalId}`]);
+      saveDismissedWorkProposals(next);
+      return next;
+    });
   }, [homeSessionKey]);
   const homeProposals = useMemo(() => (
     homeProposalState?.sessionKey === homeSessionKey
