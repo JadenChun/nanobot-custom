@@ -1846,21 +1846,31 @@ class ProposeWorkActionTool(Tool):
         assignment_id: str | None,
         session_key: str | None,
     ) -> _ProposalDispatchContext | None:
-        if (not project_id or not outcome_id or not assignment_id or not session_key
+        if (not project_id or not assignment_id or not session_key
                 or self._source_reader is None or self._run_state_reader is None):
             return None
 
         def read(c: sqlite3.Connection) -> _ProposalDispatchContext | None:
-            row = c.execute(
-                """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
-                    a.incarnation, a.generation
-                FROM assignments a JOIN projects p ON p.id=a.project_id
-                JOIN outcomes o ON o.project_id=p.id AND o.id=?
-                WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
-                AND NOT p.archived AND o.disposition='open' AND NOT o.held
-                AND (a.outcome_id IS NULL OR a.outcome_id=o.id)""",
-                (outcome_id, assignment_id, project_id, session_key),
-            ).fetchone()
+            if outcome_id:
+                row = c.execute(
+                    """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
+                        a.incarnation, a.generation
+                    FROM assignments a JOIN projects p ON p.id=a.project_id
+                    JOIN outcomes o ON o.project_id=p.id AND o.id=?
+                    WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
+                    AND NOT p.archived AND o.disposition='open' AND NOT o.held
+                    AND (a.outcome_id IS NULL OR a.outcome_id=o.id)""",
+                    (outcome_id, assignment_id, project_id, session_key),
+                ).fetchone()
+            else:
+                row = c.execute(
+                    """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
+                        a.incarnation, a.generation
+                    FROM assignments a JOIN projects p ON p.id=a.project_id
+                    WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
+                    AND NOT p.archived""",
+                    (assignment_id, project_id, session_key),
+                ).fetchone()
             if row is None:
                 return None
             # A Home proposal is an ad hoc send: the proposed action is its own

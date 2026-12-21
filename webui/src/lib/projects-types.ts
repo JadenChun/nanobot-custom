@@ -620,7 +620,7 @@ interface DispatchContext {
 export interface ConfirmDispatchRequest extends DispatchContext {
   operation_id: string;
   project_id: string;
-  outcome_id: string;
+  outcome_id: string | null;
   assignment_id: string;
   mode: DispatchMode;
   instruction: string;

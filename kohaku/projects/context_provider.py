@@ -584,6 +584,12 @@ def build_projects_runtime_context_provider(
         lines: list[str] = [
             "Projects_Role: owner_home",
             policy,
+            "Routing_Policy: handle questions, lookups, status checks, Board notes/reminders, "
+            "project organization, and quick one-off tasks directly in Home. When a request "
+            "involves multi-step or ongoing work (repo edits, long media/build pipelines, or "
+            "follow-ups belonging to an active Project session), check lookup_project_work and "
+            "use propose_work_action (reuse_idle, steer_active, queue_next_turn, or start_fresh) "
+            "instead of executing the whole multi-step job inside Home.",
             "Permitted_Actions: lookup_project_work (read-only), manage_projects (create, "
             "archive, or unarchive a Project directly when the owner asks; check for duplicates "
             "first; put future/backlog items in Board Notes instead of outcomes), "

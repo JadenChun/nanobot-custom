@@ -18,6 +18,7 @@ import {
   correctProjectDecision,
   createProjectOperationId,
   parseProjectMutationError,
+  projectCreation,
   resolveProjectQuestion,
   updateProjectOutcome,
   type WebUIMutationTransport,
@@ -244,6 +245,15 @@ export function WorkProposalCard({
 
   const isClarify = proposal.mode === "clarify";
   const intent = dispatchIntent(proposal);
+  const canLaunchStartFresh = Boolean(
+    proposal.mode === "start_fresh"
+    && dispatchCapabilities?.start === true
+    && mutationsEnabled
+    && transport
+    && proposal.project_id
+    && proposal.workspace_scope.folder_path
+    && !proposal.workspace_scope.grants_new_access,
+  );
   const isRoutedPreview = ROUTED_SEND_MODES.has(proposal.mode);
   const hint = proposal.owner_action_hint;
   const canShowOwnerConfirm = Boolean(
@@ -680,6 +690,14 @@ export function WorkProposalCard({
               onDispatchConfirmed={onDispatchConfirmed}
               activeDispatches={activeDispatches}
             />
+          ) : canLaunchStartFresh && transport ? (
+            <StartFreshControl
+              proposal={proposal}
+              transport={transport}
+              isStale={isStale}
+              onOpenChat={onOpenChat}
+              onRefresh={onRefresh}
+            />
           ) : isRoutedPreview ? (
             <span
               data-testid="work-proposal-preview-notice"
@@ -745,7 +763,7 @@ type Intent = Omit<ConfirmDispatchRequest, "operation_id" | "allow_manual_overla
 function dispatchIntent(p: WorkProposalPayload): Intent | null {
   const mode = modes[p.mode];
   const model = p.model_choice;
-  if (!mode || !model || !p.project_id || !p.outcome_id || !p.destination_assignment_id
+  if (!mode || !model || !p.project_id || !p.destination_assignment_id
     || !p.instruction?.trim() || !p.step_id || p.step_revision == null
     || p.assignment_revision == null || !p.required_inputs || !p.expected_origin
     || p.expected_origin.session_key !== p.destination_session_key
@@ -755,7 +773,7 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
   const { preset, provider, model: name, locality, reasoning_effort, config_fingerprint } = model;
   return {
     project_id: p.project_id,
-    outcome_id: p.outcome_id,
+    outcome_id: p.outcome_id ?? null,
     step_id: p.step_id,
     step_revision: p.step_revision,
     assignment_id: p.destination_assignment_id,
@@ -769,6 +787,98 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
     predecessor_turn_id: p.predecessor_turn_id ?? null,
     model_binding: { preset, provider, model: name, locality, reasoning_effort, config_fingerprint },
   };
+}
+
+function StartFreshControl({
+  proposal,
+  transport,
+  isStale,
+  onOpenChat,
+  onRefresh,
+}: {
+  proposal: WorkProposalPayload;
+  transport: WebUIMutationTransport;
+  isStale: boolean;
+  onOpenChat?: (sessionKey: string) => void;
+  onRefresh?: () => void;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [createdSessionKey, setCreatedSessionKey] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const launch = async () => {
+    if (busy || isStale || createdSessionKey || !proposal.project_id || !proposal.workspace_scope.folder_path) return;
+    setBusy(true);
+    setError(null);
+    const title = (proposal.destination_label || proposal.role || proposal.project_name || "Working session").slice(0, 80);
+    try {
+      const preview = await projectCreation(transport, "preview", {
+        project_id: proposal.project_id,
+        kind: "session",
+        workspace: proposal.workspace_scope.folder_path,
+        role: proposal.role || "worker",
+        title,
+        preset: proposal.model_choice?.preset || "default",
+        effort: proposal.model_choice?.reasoning_effort || null,
+        outcome_id: proposal.outcome_id || null,
+      });
+      const confirmed = await projectCreation(transport, "confirm", {
+        project_id: proposal.project_id,
+        preview_id: preview.preview_id,
+        digest: preview.digest,
+      });
+      setCreatedSessionKey(confirmed.session_key ?? null);
+      onRefresh?.();
+    } catch (reason) {
+      const parsed = parseProjectMutationError(reason);
+      setError(
+        parsed?.detail
+        || (reason instanceof Error ? reason.message : t("projects.dispatch.failed")),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (createdSessionKey) {
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+        <span role="status" className="font-medium text-foreground">
+          {t("projects.creation.done", { defaultValue: "Session created." })}
+        </span>
+        {onOpenChat ? (
+          <button
+            type="button"
+            className={dispatchButton}
+            onClick={() => onOpenChat(createdSessionKey)}
+          >
+            {t("projects.actions.openChat", { defaultValue: "Open chat" })}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+      {error ? (
+        <span role="alert" className="text-destructive">
+          {error}
+        </span>
+      ) : null}
+      <button
+        type="button"
+        data-testid="work-proposal-launch-session"
+        className={dispatchButton}
+        disabled={busy || isStale}
+        onClick={() => void launch()}
+      >
+        {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+        <span>{t("projects.creation.session", { defaultValue: "New session" })}</span>
+      </button>
+    </div>
+  );
 }
 
 function DispatchControl({
