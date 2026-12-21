@@ -35,10 +35,15 @@ export function RecoveryNotice({ state, onContinue, onDismiss }: RecoveryNoticeP
       : t("recovery.resuming", { defaultValue: "Restoring interrupted task…" });
   const claudeInterrupted = state.reason === "external_turn_interrupted";
   const claudeUncertain = state.reason === "external_tool_state_unknown";
+  const canonicalInterrupted = state.reason === "execution_recovery_required";
   const detail = claudeInterrupted
     ? t("thread.harness.interrupted", { defaultValue: "Claude Code stopped before this turn ended. Send a new message to continue." })
     : claudeUncertain
       ? t("thread.harness.uncertain", { defaultValue: "Claude Code stopped during a tool call. Check the working folder before you start a new chat." })
+      : canonicalInterrupted
+        ? t("recovery.canonicalInterrupted", {
+            defaultValue: "Stopped during a tool call on restart. External effects may have completed — check outputs before re-running, then unlock to continue this chat.",
+          })
       : state.status === "failed" || contextUnavailable
     ? t("recovery.failedHelp", {
         defaultValue: "The saved task could not be restored safely. Review it before continuing.",
@@ -84,7 +89,19 @@ export function RecoveryNotice({ state, onContinue, onDismiss }: RecoveryNoticeP
           {error ?? detail}
         </p>
       </div>
-      {waiting && !claudeInterrupted && !claudeUncertain ? (
+      {waiting && canonicalInterrupted ? (
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            disabled={pending !== null}
+            onClick={() => run("dismiss")}
+          >
+            <RotateCcw className="mr-1 h-3.5 w-3.5" aria-hidden />
+            {t("recovery.unlockSession", { defaultValue: "Unlock session" })}
+          </Button>
+        </div>
+      ) : waiting && !claudeInterrupted && !claudeUncertain ? (
         <div className="flex shrink-0 items-center gap-1.5">
           <Button
             type="button"

@@ -407,11 +407,23 @@ def append_recovery_interruption(session: Session, *, superseded: bool = False) 
 
 def recovery_state_from_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """Return a sanitized recovery state suitable for the WebSocket wire."""
-    value = (
-        metadata.get(EXTERNAL_RECOVERY_KEY, metadata.get(RECOVERY_METADATA_KEY))
-        if metadata else None
-    )
+    if not metadata:
+        return None
+    value = metadata.get(EXTERNAL_RECOVERY_KEY, metadata.get(RECOVERY_METADATA_KEY))
     if not isinstance(value, dict):
+        if metadata.get("execution_recovery_required") is True:
+            settled = metadata.get("last_settled_turn")
+            run_id = (
+                settled.get("run_id")
+                if isinstance(settled, dict) and isinstance(settled.get("run_id"), str) and settled.get("run_id")
+                else "canonical"
+            )
+            return {
+                "status": "awaiting_user",
+                "recovery_id": f"canonical:{run_id}",
+                "reason": "execution_recovery_required",
+                "can_continue": True,
+            }
         return None
     state = cast(dict[str, Any], value)
     status = state.get("status")
@@ -492,6 +504,9 @@ class RecoveryCoordinator:
             if self.sessions.source_backend(key) is not None:
                 # Canonical input has its own owner-fenced journal. Never pass
                 # its source through the legacy checkpoint/save machinery.
+                # Reconcile any orphaned WebUI display tail left by a crash or
+                # hard shutdown so it never replays as forever-running.
+                self._close_orphaned_canonical_webui_tail(key, metadata)
                 await self._requeue_pending_followups(session)
                 continue
             try:
@@ -624,6 +639,8 @@ class RecoveryCoordinator:
         session = self.sessions.get_or_create(message.session_key)
         state = recovery_state_from_metadata(session.metadata)
         if state and state["status"] in {"resuming", "awaiting_user", "failed"}:
+            if cast(str, state["recovery_id"]).startswith("canonical:"):
+                return True
             await self._cancel_active_recovery(message.session_key)
             restore_runtime_checkpoint(session)
             if not restore_pending_interruption(session, superseded=True):
@@ -666,7 +683,34 @@ class RecoveryCoordinator:
             raise RecoveryActionError("missing chat_id")
         if not isinstance(recovery_id, str) or not recovery_id:
             raise RecoveryActionError("missing recovery_id")
-        session = self.sessions.get_or_create(self._session_key(chat_id))
+        session_key = self._session_key(chat_id)
+        if recovery_id.startswith("canonical:"):
+            backend = self.sessions.source_backend(session_key)
+            if backend is None:
+                raise RecoveryActionError("canonical session source is unavailable", status=409)
+            header_meta = self.sessions.read_session_metadata(session_key)
+            raw_meta = header_meta.get("metadata") if header_meta else None
+            meta = cast(dict[str, Any], raw_meta) if isinstance(raw_meta, dict) else {}
+            state = recovery_state_from_metadata(meta)
+            if not state or state["recovery_id"] != recovery_id:
+                raise RecoveryActionError("recovery state is stale", status=409)
+            if action not in {"dismiss", "continue"}:
+                raise RecoveryActionError("unknown recovery action")
+            try:
+                backend.source.acknowledge_interrupted_execution(session_key)
+            except Exception as exc:
+                raise RecoveryActionError(str(exc) or "Could not unlock interrupted session", status=409) from exc
+            self.sessions.invalidate(session_key)
+            self._close_orphaned_canonical_webui_tail(session_key, meta)
+            next_state: dict[str, Any] = {
+                "status": "recovered",
+                "recovery_id": recovery_id,
+                "reason": "acknowledged",
+            }
+            await self._publish(chat_id, next_state)
+            return next_state
+
+        session = self.sessions.get_or_create(session_key)
         if external_binding(session.metadata) is not None:
             raise RecoveryActionError("Claude Code recovery requires a fresh message.", status=409)
         state = recovery_state_from_metadata(session.metadata)
@@ -979,6 +1023,27 @@ class RecoveryCoordinator:
             # Recovery must fail closed if the optional display transcript is
             # corrupt or unavailable; the normal checkpoint path still applies.
             return False
+
+    @staticmethod
+    def _close_orphaned_canonical_webui_tail(
+        session_key: str,
+        metadata: dict[str, Any],
+    ) -> None:
+        """Close an unfinished WebUI transcript tail for a settled canonical session."""
+        settled = metadata.get("last_settled_turn")
+        disposition = settled.get("disposition") if isinstance(settled, dict) else None
+        if disposition == "failed":
+            outcome = "failed"
+        elif disposition == "completed":
+            outcome = "completed"
+        else:
+            outcome = "cancelled"
+        try:
+            from kohaku.webui.transcript import close_orphaned_transcript_tail
+
+            close_orphaned_transcript_tail(session_key, outcome=outcome)
+        except (OSError, ValueError, TypeError):
+            logger.debug("Orphaned WebUI transcript tail cleanup skipped for {}", session_key)
 
     @staticmethod
     def _has_saved_continuation_context(session: Session) -> bool:

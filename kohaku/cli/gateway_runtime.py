@@ -352,16 +352,27 @@ async def _close_gateway_runtime(
     composition: RuntimeComposition,
     tasks: Sequence[asyncio.Task[None]],
     *,
+    channel_tasks: Sequence[asyncio.Task[None]] = (),
     disconnect_webui: Callable[[], None],
     restore: Callable[[], None],
 ) -> None:
-    """Join gateway tasks before closing their single owning composition."""
+    """Join agent tasks while channels still drain outbound turn_end events, then close."""
     errors: list[BaseException] = []
     handle.agent.stop()
     for task in tasks:
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+    if channel_tasks:
+        # Let live channel dispatchers flush cancelled turn_end / idle records
+        # to the WebUI transcript before stopping the channels.
+        try:
+            await asyncio.wait_for(handle.bus.drain(), timeout=2.0)
+        except BaseException:
+            pass
+        for task in channel_tasks:
+            task.cancel()
+        await asyncio.gather(*channel_tasks, return_exceptions=True)
     try:
         disconnect_webui()
     except BaseException as exc:
@@ -906,6 +917,7 @@ def _run_gateway(
         channels = handle.channels
         assert channels is not None
         tasks: list[asyncio.Task[Any]] = []
+        channel_tasks: list[asyncio.Task[Any]] = []
         local_trigger_task: asyncio.Task[None] | None = None
         identity_publish_task: asyncio.Task[None] | None = None
         token_warmup_task: asyncio.Task[None] | None = None
@@ -1214,6 +1226,7 @@ def _run_gateway(
                                 _publish,
                             )
                         )
+                channel_tasks.append(asyncio.create_task(channels.start_all()))
                 tasks.extend([
                     asyncio.create_task(
                         watch_config_file(
@@ -1222,7 +1235,6 @@ def _run_gateway(
                         )
                     ),
                     asyncio.create_task(agent.run()),
-                    asyncio.create_task(channels.start_all()),
                     asyncio.create_task(monitor_clients()),
                 ])
                 from kohaku.utils.helpers import warm_token_encodings
@@ -1263,7 +1275,7 @@ def _run_gateway(
                     console.print(f"[green]✓[/green] Opened browser at {_webui_display_url(open_browser_url)}")
                 wait_shutdown = asyncio.create_task(shutdown.wait())
                 done, _pending = await asyncio.wait(
-                    [*tasks, wait_shutdown], return_when=asyncio.FIRST_COMPLETED,
+                    [*tasks, *channel_tasks, wait_shutdown], return_when=asyncio.FIRST_COMPLETED,
                 )
                 for task in done:
                     if task is not wait_shutdown and not task.cancelled():
@@ -1324,6 +1336,7 @@ def _run_gateway(
             try:
                 await _close_gateway_runtime(
                     handle, composition, tasks,
+                    channel_tasks=channel_tasks,
                     disconnect_webui=disconnect_webui, restore=restore,
                 )
             except BaseException as exc:

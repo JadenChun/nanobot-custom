@@ -4715,6 +4715,66 @@ def has_unfinished_transcript_tail(session_key: str) -> bool:
     )
 
 
+def close_orphaned_transcript_tail(
+    session_key: str,
+    *,
+    outcome: str = "cancelled",
+) -> bool:
+    """Append a terminal ``turn_end`` for an orphaned active transcript tail.
+
+    Called during gateway startup recovery after a crash or unclean shutdown
+    when no turn is running for ``session_key``. Never clears an explicit
+    ``WEBUI_TRANSCRIPT_INCOMPLETE_KEY`` persistence-failure marker.
+    """
+    _migrate_legacy_transcript(session_key)
+    lines = _read_transcript_file(active_transcript_path(session_key))
+    if not lines:
+        return False
+    if any(rec.get(WEBUI_TRANSCRIPT_INCOMPLETE_KEY) is True for rec in lines):
+        return False
+    if not has_pending_tool_calls(lines):
+        return False
+
+    chat_id = _chat_id_from_session_key(session_key) or ""
+    turn_id: str | None = None
+    source_origin: str | None = None
+    max_seq: int | None = None
+    for rec in reversed(lines):
+        if rec.get("event") == "turn_end":
+            break
+        if not chat_id and isinstance(rec.get("chat_id"), str) and rec["chat_id"]:
+            chat_id = rec["chat_id"]
+        if turn_id is None and isinstance(rec.get("turn_id"), str) and rec["turn_id"]:
+            turn_id = rec["turn_id"]
+        if (
+            source_origin is None
+            and isinstance(rec.get(_RECORD_ORIGIN), str)
+            and rec[_RECORD_ORIGIN]
+        ):
+            source_origin = rec[_RECORD_ORIGIN]
+        seq = rec.get("turn_seq")
+        if type(seq) is int and (max_seq is None or seq > max_seq):
+            max_seq = seq
+        if rec.get("event") == "user":
+            break
+
+    record: dict[str, Any] = {
+        "event": "turn_end",
+        "chat_id": chat_id,
+        "outcome": outcome,
+        "turn_phase": "complete",
+        "created_at_ms": int(time.time() * 1000),
+    }
+    if turn_id is not None:
+        record["turn_id"] = turn_id
+    if max_seq is not None:
+        record["turn_seq"] = max_seq + 1
+    if source_origin is not None:
+        record[_RECORD_ORIGIN] = source_origin
+    append_transcript_object(session_key, record)
+    return True
+
+
 def completed_turn_ids(lines: list[dict[str, Any]]) -> list[str]:
     """Return stable identities for turns with an explicitly persisted completion."""
     completed: list[str] = []

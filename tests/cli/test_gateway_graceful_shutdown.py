@@ -541,6 +541,60 @@ async def test_owned_work_failure_retains_shared_gateway_dependencies() -> None:
     assert events == ["agent-stop", "disconnect-webui", "composition-close", "restore"]
 
 
+async def test_close_gateway_runtime_drains_agent_before_cancelling_channels() -> None:
+    events: list[str] = []
+
+    async def fake_agent() -> None:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            events.append("agent-cancelled")
+            raise
+
+    async def fake_channels() -> None:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            events.append("channels-cancelled")
+            raise
+
+    class Composition:
+        async def aclose(self) -> None:
+            events.append("composition-close")
+
+    class Bus:
+        async def drain(self) -> None:
+            events.append("bus-drain")
+
+    agent_task = asyncio.create_task(fake_agent())
+    channel_task = asyncio.create_task(fake_channels())
+    await asyncio.sleep(0)
+
+    handle = SimpleNamespace(
+        agent=SimpleNamespace(stop=lambda: events.append("agent-stop")),
+        bus=Bus(),
+    )
+    await _close_gateway_runtime(
+        handle,
+        Composition(),
+        (agent_task,),
+        channel_tasks=(channel_task,),
+        disconnect_webui=lambda: events.append("disconnect-webui"),
+        restore=lambda: events.append("restore"),
+    )
+
+    assert events == [
+        "agent-stop",
+        "agent-cancelled",
+        "bus-drain",
+        "channels-cancelled",
+        "disconnect-webui",
+        "composition-close",
+        "bus-drain",
+        "restore",
+    ]
+
+
 async def test_cron_work_failure_preserves_source_error_after_releasing_lease(tmp_path) -> None:
     tool = _EventGateTool()
     gateway, agent, clock, provider = _gateway(tmp_path, tool)

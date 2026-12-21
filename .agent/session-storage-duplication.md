@@ -116,3 +116,12 @@ have no reason to exist.
 Re-measure after WI-1 and WI-6. If first load is page-bounded and revisits are
 in-memory, the duplication is a **disk-usage** problem rather than a latency
 problem, and should be prioritised on that basis instead.
+
+### Follow-up note (2026-12-22)
+
+Beyond disk usage, the dual-store split (`sessions/` vs `webui/`) also caused
+display-transcript divergence on unclean restarts (e.g., `webui/*.jsonl` missing
+`turn_end` while canonical `last_settled_turn` had already settled). Ordered
+gateway shutdown draining and startup tail reconciliation now mitigate that
+divergence, and full removal of the duplicate `webui/` store remains queued for
+a dedicated codebase cleanup pass.

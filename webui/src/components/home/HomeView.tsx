@@ -141,7 +141,9 @@ export function HomeView({
     if (accessRevoked || !proposals) return [];
     return proposals.filter(
       (proposal) =>
-        !resolvedProposalIds.has(proposal.proposal_id)
+        proposal.mode !== "clarify"
+        && proposal.mode !== "read_only"
+        && !resolvedProposalIds.has(proposal.proposal_id)
         && !approvedProposalIds.has(proposal.proposal_id),
     );
   }, [accessRevoked, approvedProposalIds, proposals, resolvedProposalIds]);

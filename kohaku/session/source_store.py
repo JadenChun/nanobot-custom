@@ -1164,6 +1164,109 @@ class SourceSessionStore:
             ):
                 return self._write(header, merged)
 
+    def acknowledge_interrupted_execution(self, key: str) -> SourceSnapshot:
+        """Atomically settle dangling tool calls after explicit owner acknowledgement.
+
+        Appends a synthetic interrupted ``tool`` result for each dangling
+        ``_execution_id``, verifies that ``validate_execution_links`` is clear,
+        and removes the ``execution_recovery_required`` fence so the session
+        can safely accept new turns without wiping history.
+        """
+        from kohaku.session.execution_owner import (
+            execution_lock_guard,
+            validate_execution_links,
+        )
+
+        with execution_lock_guard(self._backend, key), self._backend.locked_session_files():
+            header, committed = self._read_unlocked(key)
+            metadata = header["metadata"]
+            pending_calls: dict[str, tuple[str, str, Any]] = {}
+            for event in committed:
+                if "tool_calls" in event and event.get("role") == "assistant":
+                    calls = event.get("tool_calls") or []
+                    identities = event.get("_execution_ids") or []
+                    for identity, call in zip(identities, calls):
+                        if not isinstance(identity, str) or not isinstance(call, dict):
+                            continue
+                        provider_id = call.get("id")
+                        fn = call.get("function")
+                        tool_name = (
+                            fn.get("name")
+                            if isinstance(fn, dict) and isinstance(fn.get("name"), str)
+                            else "tool"
+                        )
+                        if isinstance(provider_id, str) and provider_id:
+                            pending_calls[identity] = (provider_id, tool_name, event.get("_run_id"))
+                elif event.get("role") == "tool":
+                    identity = event.get("_execution_id")
+                    if isinstance(identity, str):
+                        pending_calls.pop(identity, None)
+
+            synthetic_results: list[dict[str, Any]] = []
+            for identity, (provider_id, tool_name, run_id) in pending_calls.items():
+                result_event: dict[str, Any] = {
+                    "role": "tool",
+                    "tool_call_id": provider_id,
+                    "name": tool_name,
+                    "content": (
+                        "[Interrupted by gateway restart before the tool returned. "
+                        "Owner acknowledged the interruption; check external outputs "
+                        "before re-running this tool.]"
+                    ),
+                    "_event_id": uuid.uuid4().hex,
+                    "_execution_id": identity,
+                    "_outcome_status": "interrupted",
+                    "_dispatched": False,
+                }
+                if run_id is not None:
+                    result_event["_run_id"] = run_id
+                synthetic_results.append(result_event)
+
+            merged = [*committed, *synthetic_results]
+            remaining = validate_execution_links(merged)
+            if remaining:
+                raise SourceValidationError(
+                    "Session has unresolved filesystem effects that cannot be cleared automatically"
+                )
+
+            had_fence = (
+                "execution_recovery_required" in metadata
+                or "execution_lease" in metadata
+            )
+            if not synthetic_results and not had_fence:
+                return self._snapshot(header, committed)
+
+            metadata.pop("execution_recovery_required", None)
+            metadata.pop("execution_lease", None)
+            header["revision"] += 1
+            header["updated_at"] = datetime.now().isoformat()
+
+            prev_settled = metadata.get(LAST_SETTLED_TURN_METADATA_KEY)
+            if isinstance(prev_settled, dict):
+                prev_map = cast(dict[str, Any], prev_settled)
+                metadata[LAST_SETTLED_TURN_METADATA_KEY] = SettledTurnSummary(
+                    store_identity=str(prev_map.get("store_identity") or self._backend.store_identity),
+                    session_key=key,
+                    incarnation=str(header["incarnation"]),
+                    generation=int(header["generation"]),
+                    turn_id=(
+                        prev_map.get("turn_id")
+                        if isinstance(prev_map.get("turn_id"), str)
+                        else None
+                    ),
+                    run_id=str(prev_map.get("run_id") or "recovery"),
+                    source_revision=int(header["revision"]),
+                    event_count=len(merged),
+                    settled_at=datetime.now(timezone.utc).isoformat(),
+                    disposition="stopped",
+                ).to_dict()
+
+            with _publication_override(
+                published_records=synthetic_results,
+                skip_publication=(not synthetic_results),
+            ):
+                return self._write(header, merged)
+
     def invalidate_workspace_access_request(self, key: str) -> bool:
         """Consume any pending decision when canonical user input is accepted."""
         with self._backend.locked_session_files():

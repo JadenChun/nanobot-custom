@@ -782,6 +782,46 @@ def test_unfinished_tail_recovers_from_newest_session_turn(tmp_path, monkeypatch
     assert any(message.get("content") == "final answer" for message in out["messages"])
 
 
+def test_close_orphaned_transcript_tail_appends_cancelled_turn_end(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("kohaku.config.paths.get_data_dir", lambda: tmp_path)
+    key = "websocket:orphaned-tail"
+    append_transcript_object(
+        key,
+        {
+            "event": "user",
+            "chat_id": "orphaned-tail",
+            "text": "check status",
+            "turn_id": "turn-orphaned",
+            "_webui_source_origin": "origin-abc",
+            "turn_seq": 1,
+        },
+    )
+    append_transcript_object(
+        key,
+        {
+            "event": "message",
+            "chat_id": "orphaned-tail",
+            "turn_id": "turn-orphaned",
+            "kind": "progress",
+            "text": "checking",
+            "_webui_source_origin": "origin-abc",
+            "turn_seq": 2,
+        },
+    )
+    assert transcript_module.has_unfinished_transcript_tail(key) is True
+
+    assert transcript_module.close_orphaned_transcript_tail(key, outcome="cancelled") is True
+    assert transcript_module.has_unfinished_transcript_tail(key) is False
+    lines = read_transcript_lines(key)
+    assert lines[-1]["event"] == "turn_end"
+    assert lines[-1]["outcome"] == "cancelled"
+    assert lines[-1]["turn_id"] == "turn-orphaned"
+    assert lines[-1]["_webui_source_origin"] == "origin-abc"
+    assert lines[-1]["turn_seq"] == 3
+    # Idempotent once closed
+    assert transcript_module.close_orphaned_transcript_tail(key, outcome="cancelled") is False
+
+
 def test_thread_response_reports_active_registry_without_transcript(
     tmp_path,
     monkeypatch,

@@ -799,38 +799,54 @@ class ProjectsReadProjection:
             ).fetchall():
                 if row[0]:
                     resolved.add(str(row[0]))
-            latest_launch_by_project: dict[str, str] = {}
+            latest_activity_by_project: dict[str, str] = {}
             for row in conn.execute(
                 "SELECT project_id, MAX(started_at) FROM assignments GROUP BY project_id"
             ).fetchall():
                 if row[0] and row[1]:
-                    latest_launch_by_project[str(row[0])] = str(row[1])
-            if latest_launch_by_project:
-                for row in conn.execute(
-                    """SELECT items_json, created_at FROM delivered_presentations
-                       WHERE card_kind = 'work_proposal'"""
-                ).fetchall():
-                    created_at = str(row[1] or "")
-                    try:
-                        items = json.loads(row[0])
-                    except Exception:
+                    latest_activity_by_project[str(row[0])] = str(row[1])
+            for row in conn.execute(
+                """SELECT project_id, MAX(created_at) FROM dispatch_attempts
+                   WHERE status NOT IN ('rejected', 'withdrawn')
+                   GROUP BY project_id"""
+            ).fetchall():
+                if row[0] and row[1]:
+                    pid, ts = str(row[0]), str(row[1])
+                    if ts > latest_activity_by_project.get(pid, ""):
+                        latest_activity_by_project[pid] = ts
+
+            presentations: list[tuple[str, str, str]] = []
+            latest_proposal_by_project: dict[str, str] = {}
+            for row in conn.execute(
+                """SELECT items_json, created_at FROM delivered_presentations
+                   WHERE card_kind = 'work_proposal'"""
+            ).fetchall():
+                created_at = str(row[1] or "")
+                try:
+                    items = json.loads(row[0])
+                except Exception:
+                    continue
+                if not isinstance(items, list):
+                    continue
+                for item in items:
+                    if not isinstance(item, dict):
                         continue
-                    if not isinstance(items, list):
-                        continue
-                    for item in items:
-                        if not isinstance(item, dict):
-                            continue
-                        item_id = item.get("item_id")
-                        proj_id = item.get("project_id")
-                        label = str(item.get("label") or "")
-                        if (
-                            isinstance(item_id, str)
-                            and isinstance(proj_id, str)
-                            and label.startswith("start_fresh:")
-                        ):
-                            latest_started = latest_launch_by_project.get(proj_id)
-                            if latest_started and created_at and latest_started >= created_at:
-                                resolved.add(item_id)
+                    item_id = item.get("item_id")
+                    proj_id = item.get("project_id")
+                    if isinstance(item_id, str) and isinstance(proj_id, str):
+                        presentations.append((item_id, proj_id, created_at))
+                        if created_at > latest_proposal_by_project.get(proj_id, ""):
+                            latest_proposal_by_project[proj_id] = created_at
+
+            for item_id, proj_id, created_at in presentations:
+                if not created_at:
+                    continue
+                latest_activity = latest_activity_by_project.get(proj_id, "")
+                latest_prop = latest_proposal_by_project.get(proj_id, "")
+                if (latest_activity and latest_activity >= created_at) or (
+                    latest_prop and latest_prop > created_at
+                ):
+                    resolved.add(item_id)
             return sorted(resolved)
 
         try:
@@ -1706,16 +1722,43 @@ class ProjectsReadProjection:
     ) -> tuple[SessionAttentionPayload, list[AttentionItemPayload]]:
         session_key = assignment.origin.session_key
         external_wait: str | None = None
+        external_wait_entry: WorkEntryRecord | None = None
         last_result_idx = -1
         for idx, entry in enumerate(matching_entries):
             if entry.kind == "result":
                 last_result_idx = idx
                 raw_wait = entry.payload.external_wait
-                external_wait = raw_wait.strip() or None if isinstance(raw_wait, str) else None
+                cleaned_wait = raw_wait.strip() or None if isinstance(raw_wait, str) else None
+                external_wait = cleaned_wait
+                external_wait_entry = entry if cleaned_wait else None
             elif entry.kind == "note" and isinstance(entry.payload.external_wait, str):
                 cleaned_wait = entry.payload.external_wait.strip()
                 if cleaned_wait:
                     external_wait = cleaned_wait
+                    external_wait_entry = entry
+
+        if (
+            external_wait is not None
+            and external_wait_entry is not None
+            and origin_status == "verified"
+            and saved_meta is not None
+        ):
+            if saved_meta.recovery_required:
+                external_wait = None
+            else:
+                settled = saved_meta.last_settled_turn
+                entry_rev = external_wait_entry.payload.source_revision
+                entry_run_id = external_wait_entry.payload.source_run_id
+                if (
+                    settled is not None
+                    and assignment.origin.same_origin(settled)
+                    and settled.disposition in {"interrupted", "failed", "stopped"}
+                    and entry_rev is not None
+                    and entry_run_id is not None
+                    and settled.source_revision > entry_rev
+                    and settled.run_id != entry_run_id
+                ):
+                    external_wait = None
 
         open_questions: list[AttentionItemPayload] = []
         for entry in matching_entries:

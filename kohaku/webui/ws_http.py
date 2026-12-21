@@ -502,8 +502,8 @@ def _add_thread_harness_fields(
     metadata = snapshot.header["metadata"]
     if (binding := external_binding(metadata)) is not None:
         data["harness_binding"] = binding.payload()
-        if (recovery := recovery_state_from_metadata(metadata)) is not None:
-            data["recovery_state"] = recovery
+    if (recovery := recovery_state_from_metadata(metadata)) is not None:
+        data["recovery_state"] = recovery
 
 
 def _typed_owner_identity(connection: Any) -> Any | None:

@@ -771,3 +771,86 @@ async def test_bus_remains_quiet_after_recovered_state(tmp_path: Path) -> None:
     await asyncio.sleep(0)
     assert bus.inbound.empty()
     assert bus.outbound.empty()
+
+
+@pytest.mark.asyncio
+async def test_canonical_execution_recovery_required_can_be_acknowledged_and_unlocked(
+    tmp_path: Path,
+) -> None:
+    from kohaku.session.execution_owner import acquire_execution, validate_execution_links
+    from kohaku.session.recovery import recovery_state_from_metadata
+
+    coordinator, bus, sessions = _coordinator(tmp_path)
+    key = "websocket:canonical-interrupted"
+    session = sessions.get_or_create(key)
+    _persist(sessions, session)
+    sessions._jsonl_store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    sessions.invalidate(key)
+    backend = sessions.source_backend(key)
+    assert backend is not None
+
+    # Create a canonical session with a dangling tool_call and execution_recovery_required=True.
+    async with acquire_execution(backend, key, run_id="run-crash-1") as owner:
+        owner.begin_root_turn(turn_id="turn-crash-1")
+        snap = owner.read_snapshot()
+        backend.source.append_source_events(
+            key,
+            snap.state,
+            [
+                {
+                    "role": "user",
+                    "content": "render keyframe",
+                    "_event_id": "ev-u1",
+                    "_run_id": "run-crash-1",
+                },
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-comfy-1",
+                            "type": "function",
+                            "function": {"name": "mcp_comfy_generate_image", "arguments": "{}"},
+                        }
+                    ],
+                    "_event_id": "ev-a1",
+                    "_run_id": "run-crash-1",
+                    "_execution_ids": ["exec-comfy-1"],
+                },
+            ],
+            owner=owner,
+        )
+
+    meta_row = sessions.read_session_metadata(key)
+    assert meta_row is not None
+    state = recovery_state_from_metadata(meta_row["metadata"])
+    assert state == {
+        "status": "awaiting_user",
+        "recovery_id": "canonical:run-crash-1",
+        "reason": "execution_recovery_required",
+        "can_continue": True,
+    }
+
+    result = await coordinator.handle_action(
+        "dismiss",
+        {"chat_id": "canonical-interrupted", "recovery_id": "canonical:run-crash-1"},
+    )
+    assert result["status"] == "recovered"
+    assert result["reason"] == "acknowledged"
+    published = bus.outbound.get_nowait().event
+    assert isinstance(published, RecoveryStateEvent)
+    assert published.status == "recovered"
+
+    # Session is now unlocked: execution_recovery_required cleared & dangling call settled.
+    reloaded = backend.source.load_source_snapshot(key)
+    assert "execution_recovery_required" not in reloaded.header["metadata"]
+    assert validate_execution_links(reloaded.events) == frozenset()
+    assert reloaded.events[-1]["role"] == "tool"
+    assert reloaded.events[-1]["_execution_id"] == "exec-comfy-1"
+    assert reloaded.events[-1]["_outcome_status"] == "interrupted"
+    assert recovery_state_from_metadata(reloaded.header["metadata"]) is None
