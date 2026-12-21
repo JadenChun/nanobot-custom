@@ -9,7 +9,7 @@ import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
 import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
-import { projectCreation, type WebUIMutationTransport } from "@/lib/api";
+import { createProjectOperationId, projectCreation, type WebUIMutationTransport } from "@/lib/api";
 import type {
   ProjectsOverviewResponse,
   ResolveQuestionResponse,
@@ -133,7 +133,9 @@ export function HomeView({
             const chatId = sessionKey.startsWith("websocket:")
               ? sessionKey.slice("websocket:".length)
               : sessionKey;
-            clientCtx.client.sendMessage(chatId, instruction);
+            const turnId = createProjectOperationId("turn");
+            clientCtx.client.attach(chatId);
+            clientCtx.client.sendMessage(chatId, instruction, undefined, { turnId });
           }
           onDismissProposal?.(proposal.proposal_id);
           onRefresh?.();

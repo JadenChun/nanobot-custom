@@ -860,7 +860,9 @@ function StartFreshControl({
         const chatId = sessionKey.startsWith("websocket:")
           ? sessionKey.slice("websocket:".length)
           : sessionKey;
-        clientCtx.client.sendMessage(chatId, instruction);
+        const turnId = createProjectOperationId("turn");
+        clientCtx.client.attach(chatId);
+        clientCtx.client.sendMessage(chatId, instruction, undefined, { turnId });
       }
       if (sessionKey) {
         onDismiss?.(proposal.proposal_id);
