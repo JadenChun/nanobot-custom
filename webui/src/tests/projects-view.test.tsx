@@ -448,13 +448,7 @@ describe("ProjectsView", () => {
       within(kohakuRow).getByText("CSV export testing 100,000 rows; Reconnect waiting on device."),
     ).toBeInTheDocument();
     expect(within(acmeRow).getByTestId("attention-item-att_budget")).toBeInTheDocument();
-    expect(within(acmeRow).queryByText("Checking support fees")).not.toBeInTheDocument();
-
-    // Expand Acme and Kohaku.
-    fireEvent.click(within(acmeRow).getByRole("button", { name: /Acme/ }));
-    fireEvent.click(within(kohakuRow).getByRole("button", { name: /Kohaku/ }));
-
-    // Sessions + 3 facts + model/locality metadata.
+    // Active/linked sessions are visible directly on the flat card without expanding.
     expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
     expect(within(acmeRow).getByText("gemini-pro · Cloud")).toBeInTheDocument();
     expect(within(acmeRow).getByText("strata-local · Local")).toBeInTheDocument();

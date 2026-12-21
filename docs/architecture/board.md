@@ -72,8 +72,9 @@ Create the record on the first nonempty save. Use the first nonempty line as a d
 
 ### Projects
 
-Render the current project list as scannable cards in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
-Keep summaries, live status badges (`running`, `needs you`, linked session count) and attention items visible on collapsed cards. Expand any number of cards in place for **active/linked sessions**, live progress, decisions, and work proposals—with workspace folder chips and work actions at the top and **Manage** (`Export data`, `Delete project…`) in a quiet footer at the bottom.
+Render the current project list as flat, scannable cards in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
+Show the full latest progress summary, live status badges (`running`, `needs you`, linked session count), attention items, and **active/linked sessions directly on each flat card**—no click-to-expand required to check running sessions.
+Tuck secondary project controls (`Link chat`, `New session`, `Create Git worktree`, workspace folders, decisions, shared snapshots, `Export data`, `Delete project…`) behind a quiet **Manage** toggle on the card header so cards stay clean and uncluttered.
 Projects focus on tracking active progress and linked sessions rather than manual backlog checklists: future ideas and backlog items belong in **Notes**, not as clickable outcome status buttons on project cards.
 Preserve approvals, proposals, archive actions and existing confirmation steps. Only an explicit chat action opens a conversation.
 

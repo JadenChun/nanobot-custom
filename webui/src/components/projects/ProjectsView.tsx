@@ -1000,67 +1000,67 @@ function ProjectRow({
   return (
     <article
       data-testid={`project-row-${project.id}`}
-      className={cn(
-        "rounded-xl border transition-colors",
-        expanded
-          ? "border-border bg-card/55 shadow-sm"
-          : "border-border/65 bg-card/30 hover:border-border",
-      )}
+      className="rounded-xl border border-border/65 bg-card/35 transition-colors hover:border-border/90"
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="touch-target group flex min-h-11 w-full items-start gap-3 rounded-xl px-4 py-3.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
-      >
-        <span className="mt-0.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
-          {expanded ? (
-            <ChevronDown className="h-4 w-4" aria-hidden />
-          ) : (
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          )}
-        </span>
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h2 className="break-words text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
-                {project.name}
-              </h2>
-              {project.counts.active_runs > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-                  {t("projects.counts.running", { count: project.counts.active_runs })}
-                </span>
-              ) : null}
-              {project.counts.needs_attention > 0 ? (
-                <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                  {t("projects.counts.needsYou", { count: project.counts.needs_attention })}
-                </span>
-              ) : null}
-              {project.archived ? (
-                <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground">
-                  {t("projects.archived")}
-                </span>
-              ) : null}
-              {overviewIsStale ? (
-                <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  {t("projects.stale.badge")}
-                </span>
-              ) : null}
-            </div>
-            {countsLabel ? (
-              <span className="shrink-0 rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {countsLabel}
+      <div className="space-y-1.5 px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 className="break-words text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
+              {project.name}
+            </h2>
+            {project.counts.active_runs > 0 ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
+                {t("projects.counts.running", { count: project.counts.active_runs })}
+              </span>
+            ) : null}
+            {project.counts.needs_attention > 0 ? (
+              <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                {t("projects.counts.needsYou", { count: project.counts.needs_attention })}
+              </span>
+            ) : null}
+            {project.archived ? (
+              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground">
+                {t("projects.archived")}
+              </span>
+            ) : null}
+            {overviewIsStale ? (
+              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {t("projects.stale.badge")}
               </span>
             ) : null}
           </div>
-          {project.summary || project.purpose ? (
-            <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-              {project.summary || project.purpose}
-            </p>
-          ) : null}
+          <div className="flex shrink-0 items-center gap-2">
+            {countsLabel ? (
+              <span className="rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {countsLabel}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={t("projects.manage.toggle", {
+                name: project.name,
+                defaultValue: "Manage {{name}}",
+              })}
+              onClick={onToggle}
+              className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:min-h-7"
+            >
+              <span>{t("projects.manage.title")}</span>
+              {expanded ? (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+              )}
+            </button>
+          </div>
         </div>
-      </button>
+        {project.summary || project.purpose ? (
+          <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+            {project.summary || project.purpose}
+          </p>
+        ) : null}
+      </div>
 
       {project.attention_items.length > 0 ? (
         <div className="space-y-2 px-4 pb-3.5">
@@ -1121,8 +1121,31 @@ function ProjectRow({
         </div>
       ) : null}
 
+      {activeSessions.length > 0 ? (
+        <div className="border-t border-border/50 px-4 py-3">
+          <div className="divide-y divide-border/50">
+            {activeSessions.map((row) => (
+              <SessionAssignmentRow
+                key={row.assignment_id}
+                row={row}
+                isStale={isStale}
+                transport={transport}
+                mutationsEnabled={mutationsEnabled}
+                flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
+                onStatusNotice={(notice) => setStatusNotice(notice)}
+                onError={(message) => setActionError(message)}
+                onMutated={onMutated}
+                onOpenChat={onOpenChat}
+                projectName={project.name}
+                onRequestConfirm={setConfirmation}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {expanded ? (
-        <div className="space-y-4 border-t border-border/60 px-4 pb-4 pt-3.5">
+        <div className="space-y-4 border-t border-border/60 bg-muted/10 px-4 pb-4 pt-3.5">
           {project.purpose && project.purpose !== project.summary ? (
             <p className="break-words text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
               {project.purpose}
@@ -1540,43 +1563,6 @@ function ProjectRow({
               </div>
             </div>
           ) : null}
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {t("projects.sessions")}
-              </h3>
-              {activeSessions.length > 0 ? (
-                <span className="text-[11px] text-muted-foreground">{activeSessions.length}</span>
-              ) : null}
-            </div>
-            {activeSessions.length > 0 ? (
-              <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60 px-3">
-                {activeSessions.map((row) => (
-                  <SessionAssignmentRow
-                    key={row.assignment_id}
-                    row={row}
-                    isStale={isStale}
-                    transport={transport}
-                    mutationsEnabled={mutationsEnabled}
-                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
-                    onStatusNotice={(notice) => setStatusNotice(notice)}
-                    onError={(message) => setActionError(message)}
-                    onMutated={onMutated}
-                    onOpenChat={onOpenChat}
-                    projectName={project.name}
-                    onRequestConfirm={setConfirmation}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p className="rounded-lg border border-dashed border-border/60 px-3 py-3 text-[12.5px] text-muted-foreground">
-                {t("projects.sessionsEmpty", {
-                  defaultValue: "No linked sessions yet. Link an existing chat or start a new session to track active progress here.",
-                })}
-              </p>
-            )}
-          </div>
 
           {sharedArtifacts.length > 0 ? (
             <div data-testid={`shared-artifacts-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">

@@ -58,7 +58,7 @@ AttentionKind = Literal["question", "review", "approval"]
 
 DEFAULT_OVERVIEW_LIMIT = 50
 MAX_OVERVIEW_LIMIT = 100
-_SUMMARY_MAX_CHARS = 200
+_SUMMARY_MAX_CHARS = 600
 _SNIPPET_MAX_CHARS = 72
 _LOCAL_HOSTNAMES = frozenset({"localhost", "host.docker.internal"})
 
@@ -547,7 +547,7 @@ def _build_project_summary(
         state = row.live_activity.state
         if state in {"running", "waiting_approval", "stopping"}:
             label = row.live_activity.direction or state.replace("_", " ")
-            active_snippets.append(f"{row.role}: {_collapse_line(label, max_chars=52)}")
+            active_snippets.append(f"{row.role}: {_collapse_line(label, max_chars=240)}")
             if len(active_snippets) == 2:
                 break
     if active_snippets:
@@ -556,11 +556,11 @@ def _build_project_summary(
     if attention_items:
         top = attention_items[0]
         if top.kind == "approval":
-            parts.append(f"Approval needed: {_collapse_line(top.prompt, max_chars=56)}")
+            parts.append(f"Approval needed: {_collapse_line(top.prompt, max_chars=240)}")
         elif top.kind == "question":
-            parts.append(f"Needs decision: {_collapse_line(top.prompt, max_chars=56)}")
+            parts.append(f"Needs decision: {_collapse_line(top.prompt, max_chars=240)}")
         else:
-            parts.append(f"Needs review: {_collapse_line(top.prompt, max_chars=56)}")
+            parts.append(f"Needs review: {_collapse_line(top.prompt, max_chars=240)}")
 
     if len(parts) < 2:
         results = [
@@ -569,12 +569,12 @@ def _build_project_summary(
             if row.progress.last_result_summary
         ]
         for snippet in results[: 2 - len(parts)]:
-            parts.append(_collapse_line(snippet, max_chars=64))
+            parts.append(_collapse_line(snippet, max_chars=280))
 
     if not parts:
         waits = [row.attention.external_wait for row in all_rows if row.attention.external_wait]
         if waits:
-            parts.append(_collapse_line(waits[0], max_chars=72))
+            parts.append(_collapse_line(waits[0], max_chars=280))
 
     if not parts:
         unconfirmed = [
@@ -584,11 +584,8 @@ def _build_project_summary(
             parts.append("Latest run ended without a report")
 
     if not parts:
-        open_outcomes = [o for o in outcomes if o.disposition == "open"]
-        if open_outcomes:
-            parts.append(_collapse_line(open_outcomes[0].objective, max_chars=72))
-        elif project.purpose.strip():
-            parts.append(_collapse_line(project.purpose, max_chars=72))
+        if project.purpose.strip():
+            parts.append(_collapse_line(project.purpose, max_chars=480))
         else:
             parts.append("No confirmed progress yet")
 
