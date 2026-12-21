@@ -237,8 +237,9 @@ export function WorkQuestionCard({
       })}
       data-testid={testId ?? `work-question-card-${item.id}`}
       className={cn(
-        "min-w-0 rounded-lg border border-border/80 bg-card text-foreground",
-        compact ? "px-3 py-2.5" : "px-3.5 py-3",
+        compact
+          ? "min-w-0 rounded-[10px] bg-foreground/[0.03] px-3 py-2.5 text-foreground ring-1 ring-inset ring-border/50 dark:bg-white/[0.025] dark:ring-white/[0.07] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]"
+          : "min-w-0 rounded-lg border border-border/80 bg-card px-3.5 py-3 text-foreground",
         className,
       )}
     >

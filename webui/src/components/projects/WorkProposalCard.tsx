@@ -2,6 +2,7 @@ import { formatHeldReason, formatProjectReason } from "./project-reasons";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Cpu,
   FolderLock,
@@ -363,41 +364,37 @@ export function WorkProposalCard({
       data-testid={testId ?? `work-proposal-card-${proposal.proposal_id}`}
       data-mode={proposal.mode}
       className={cn(
-        "min-w-0 space-y-2.5 rounded-lg bg-muted/25 px-3 py-2.5 text-foreground",
+        "min-w-0 space-y-2.5 rounded-[10px] bg-foreground/[0.03] px-3 py-2.5 text-foreground ring-1 ring-inset ring-border/50",
+        "dark:bg-white/[0.025] dark:ring-white/[0.07] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]",
         className,
       )}
     >
-      {/* Header: mode badge, project, dismiss */}
+      {/* Header: project + destination lead, quiet dismiss */}
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-            <span
-              data-testid="work-proposal-mode-badge"
-              data-mode={proposal.mode}
-              className="inline-flex items-center rounded-full bg-background/80 px-2 py-0.5 text-[10.5px] font-medium text-foreground/90"
-            >
-              {modeLabel}
-            </span>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-snug">
             {headerProject ? (
-              <span className="break-words font-medium text-foreground [overflow-wrap:anywhere]">
+              <span className="break-words text-[13px] font-medium tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">
                 {headerProject}
               </span>
             ) : null}
             {showDestination ? (
               <>
-                <span className="text-muted-foreground" aria-hidden>·</span>
-                <span className="text-muted-foreground">{headerDestination}</span>
+                {headerProject ? <span className="text-[12px] text-muted-foreground/60" aria-hidden>·</span> : null}
+                <span className="break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+                  {headerDestination}
+                </span>
               </>
             ) : null}
             {showRole ? (
               <>
-                <span className="text-muted-foreground" aria-hidden>·</span>
-                <span className="text-muted-foreground">{headerRole}</span>
+                <span className="text-[12px] text-muted-foreground/60" aria-hidden>·</span>
+                <span className="text-[12px] text-muted-foreground">{headerRole}</span>
               </>
             ) : null}
           </div>
           {proposal.outcome_objective && !proposal.instruction?.trim() ? (
-            <p className="break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
+            <p className="break-words text-[12px] leading-relaxed text-muted-foreground text-pretty [overflow-wrap:anywhere]">
               {proposal.outcome_objective}
             </p>
           ) : null}
@@ -407,7 +404,7 @@ export function WorkProposalCard({
             type="button"
             aria-label={t("projects.proposal.dismiss", { defaultValue: "Dismiss proposal" })}
             onClick={() => onDismiss(proposal.proposal_id)}
-            className="touch-target -mr-1 -mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7 sm:min-w-7"
+            className="-mr-1 -mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/70 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
           >
             <X className="h-3.5 w-3.5" aria-hidden />
           </button>
@@ -421,7 +418,7 @@ export function WorkProposalCard({
           className="flex items-start gap-2 text-[12.5px]"
         >
           <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          <p className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere]">
+          <p className="min-w-0 flex-1 break-words leading-relaxed text-foreground text-pretty [overflow-wrap:anywhere]">
             {proposal.clarification_prompt?.trim()
               || t("projects.proposal.clarificationFallback", {
                 defaultValue: "Please clarify which project, target, or decision you mean.",
@@ -440,16 +437,16 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
-      {/* Flat proposed instruction summary with optional full prompt reveal */}
+      {/* Task summary (primary scannable copy) */}
       {proposal.instruction?.trim() ? (() => {
         const text = proposal.instruction.trim();
-        const isLong = text.length > 160 || text.includes("\n");
+        const isLong = text.length > 200 || text.includes("\n");
         return (
           <div data-testid="work-proposal-instruction" className="space-y-1">
             <p
               className={cn(
-                "break-words text-[12.5px] leading-relaxed text-foreground/95 [overflow-wrap:anywhere]",
-                isLong && !showFullPrompt && "line-clamp-2",
+                "break-words text-[12.5px] leading-[1.5] text-foreground/90 text-pretty [overflow-wrap:anywhere]",
+                isLong && !showFullPrompt && "line-clamp-3",
               )}
             >
               {text}
@@ -458,7 +455,7 @@ export function WorkProposalCard({
               <button
                 type="button"
                 onClick={() => setShowFullPrompt((open) => !open)}
-                className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                className="text-[11px] font-medium text-muted-foreground/85 transition-colors duration-150 hover:text-foreground focus-visible:outline-none focus-visible:underline"
               >
                 {showFullPrompt
                   ? t("projects.proposal.hidePrompt", { defaultValue: "Hide full prompt" })
@@ -469,79 +466,96 @@ export function WorkProposalCard({
         );
       })() : null}
 
-      {/* Minimal inline Model + Folder metadata (no nested boxes) */}
-      <div className="space-y-1 text-[11.5px] text-muted-foreground">
-        {modelChoice ? (
-          <div data-testid="work-proposal-model-section" className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <Cpu className="h-3 w-3 shrink-0" aria-hidden />
-              <span className="font-medium text-foreground/85">{modelChoice.preset}</span>
-              {modelChoice.reasoning_effort ? (
-                <span>· {modelChoice.reasoning_effort}</span>
-              ) : null}
-              <span>·</span>
-              <span
-                data-testid="work-proposal-locality-badge"
-                data-locality={modelChoice.locality}
-              >
-                {localityText}
-              </span>
-            </div>
-            {localityDisclosureText ? (
-              <p
-                data-testid="work-proposal-locality-disclosure"
-                className={
-                  showVisibleLocalityDisclosure
-                    ? "break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
-                    : "sr-only"
-                }
-              >
-                {localityDisclosureText}
-              </p>
-            ) : null}
-            {!modelChoice.matches_requested_locality ? (
-              <p
-                data-testid="work-proposal-locality-mismatch"
-                className="flex items-center gap-1.5 text-[11px] font-medium text-foreground"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>
-                  {t("projects.proposal.localityMismatch", {
-                    defaultValue: "Resolved model locality does not match your requested locality constraint.",
-                  })}
-                </span>
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-
-        <div
-          data-testid="work-proposal-workspace-scope"
-          className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
-        >
-          <FolderLock className="h-3 w-3 shrink-0" aria-hidden />
-          {folderPath ? (
-            <span className="truncate" title={folderPath}>
-              {shortFolderName}
-            </span>
-          ) : (
-            <span>
-              {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
-            </span>
-          )}
+      {/* Single quiet inline metadata line: mode · model · folder */}
+      <div className="space-y-1 text-[11px] leading-snug text-muted-foreground/85">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
           <span
-            data-testid="work-proposal-no-new-access"
-            className={proposal.workspace_scope.grants_new_access ? "text-destructive" : "sr-only"}
+            data-testid="work-proposal-mode-badge"
+            data-mode={proposal.mode}
+            className="font-medium text-foreground/75"
           >
-            {proposal.workspace_scope.grants_new_access
-              ? t("projects.proposal.accessGrantBlocked", {
-                  defaultValue: "Folder access change not allowed in preview",
-                })
-              : t("projects.proposal.noNewFolderAccess", {
-                  defaultValue: "No new folder access granted",
-                })}
+            {modeLabel}
+          </span>
+
+          {modelChoice ? (
+            <>
+              <span className="text-muted-foreground/45" aria-hidden>·</span>
+              <span
+                data-testid="work-proposal-model-section"
+                className="inline-flex flex-wrap items-center gap-x-1"
+              >
+                <Cpu className="h-3 w-3 shrink-0 opacity-65" aria-hidden />
+                <span className="text-foreground/80">{modelChoice.preset}</span>
+                {modelChoice.reasoning_effort ? (
+                  <span>· {modelChoice.reasoning_effort}</span>
+                ) : null}
+                <span>·</span>
+                <span
+                  data-testid="work-proposal-locality-badge"
+                  data-locality={modelChoice.locality}
+                >
+                  {localityText}
+                </span>
+              </span>
+            </>
+          ) : null}
+
+          <span className="text-muted-foreground/45" aria-hidden>·</span>
+          <span
+            data-testid="work-proposal-workspace-scope"
+            className="inline-flex min-w-0 items-center gap-1"
+          >
+            <FolderLock className="h-3 w-3 shrink-0 opacity-65" aria-hidden />
+            {folderPath ? (
+              <span className="truncate" title={folderPath}>
+                {shortFolderName}
+              </span>
+            ) : (
+              <span>
+                {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
+              </span>
+            )}
+            <span
+              data-testid="work-proposal-no-new-access"
+              className={proposal.workspace_scope.grants_new_access ? "text-destructive" : "sr-only"}
+            >
+              {proposal.workspace_scope.grants_new_access
+                ? t("projects.proposal.accessGrantBlocked", {
+                    defaultValue: "Folder access change not allowed in preview",
+                  })
+                : t("projects.proposal.noNewFolderAccess", {
+                    defaultValue: "No new folder access granted",
+                  })}
+            </span>
           </span>
         </div>
+
+        {modelChoice && localityDisclosureText ? (
+          <p
+            data-testid="work-proposal-locality-disclosure"
+            className={
+              showVisibleLocalityDisclosure
+                ? "break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
+                : "sr-only"
+            }
+          >
+            {localityDisclosureText}
+          </p>
+        ) : null}
+
+        {modelChoice && !modelChoice.matches_requested_locality ? (
+          <p
+            data-testid="work-proposal-locality-mismatch"
+            className="flex items-center gap-1.5 text-[11px] font-medium text-foreground"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>
+              {t("projects.proposal.localityMismatch", {
+                defaultValue: "Resolved model locality does not match your requested locality constraint.",
+              })}
+            </span>
+          </p>
+        ) : null}
       </div>
 
       {/* Verified source evidence list */}
@@ -718,7 +732,7 @@ export function WorkProposalCard({
               data-testid="work-proposal-confirm-button"
               disabled={submitting || !canExecuteOwnerConfirm}
               onClick={() => void handleConfirm()}
-              className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8"
+              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
               <span>{confirmButtonLabel}</span>
@@ -730,9 +744,10 @@ export function WorkProposalCard({
               type="button"
               data-testid="work-proposal-open-chat"
               onClick={() => onOpenChat(proposal.destination_session_key!)}
-              className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8"
+              className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-lg px-2.5 text-[12px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] [@media(hover:hover)]:hover:bg-muted/65 [@media(pointer:coarse)]:min-h-11"
             >
-              {t("projects.actions.openChat", { defaultValue: "Open chat" })}
+              <span>{t("projects.actions.openChat", { defaultValue: "Open chat" })}</span>
+              <ArrowUpRight className="h-3 w-3 opacity-70" aria-hidden />
             </button>
           ) : null}
         </div>
@@ -887,7 +902,7 @@ function StartFreshControl({
       <button
         type="button"
         data-testid="work-proposal-launch-session"
-        className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8"
+        className="inline-flex min-h-8 shrink-0 items-center rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
         disabled={busy || isStale}
         onClick={() => void launch()}
       >
@@ -970,11 +985,12 @@ function DispatchControl({
       {enabled && (!error || override || error === "unconfirmed") && (
         <button
           type="button"
-          className="touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8 sm:min-w-0"
+          className="inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
           disabled={pending || isStale}
           onClick={send}
         >
-          {override ? t("projects.dispatch.override") : t("projects.dispatch." + intent.mode, { destination })}
+          {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+          <span>{override ? t("projects.dispatch.override") : t("projects.dispatch." + intent.mode, { destination })}</span>
         </button>
       )}
       {error ? (
@@ -982,7 +998,10 @@ function DispatchControl({
           ? formatHeldReason(heldReason ?? error, t)
           : error === "unconfirmed" ? t("projects.dispatch.unconfirmed") : formatProjectReason(error, t)}</span>
       ) : (
-        <span role="status" className="text-[11px] text-muted-foreground">
+        <span
+          role="status"
+          className={pending ? "text-[11px] text-muted-foreground" : "sr-only"}
+        >
           {pending ? t("projects.dispatch.pending") : t("projects.dispatch.ready")}
         </span>
       )}

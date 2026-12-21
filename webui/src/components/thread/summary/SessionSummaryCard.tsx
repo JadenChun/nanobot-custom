@@ -31,7 +31,7 @@ export function SessionSummaryCard({
       data-testid="session-summary-card"
       className={cn(
         "group/summary relative flex max-h-full w-full flex-col rounded-xl border border-border/55 bg-card/90 shadow-sm",
-        "dark:border-white/[0.08] dark:bg-card/85",
+        "dark:border-white/[0.08] dark:bg-card/85 dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]",
         className,
       )}
     >

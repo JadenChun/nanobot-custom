@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
-  Clock,
-  Layers,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -449,27 +448,30 @@ export function HomeView({
     return (
       <div
         data-testid="home-work-rail"
-        className="flex min-w-0 flex-col gap-4 px-2 py-1.5 text-[12.5px]"
+        className="flex min-w-0 flex-col gap-3 px-1.5 py-1 text-[12.5px]"
       >
         {/* Header */}
         <div
           data-testid="live-work-strip"
-          className="flex items-center justify-between gap-2 border-b border-border/55 pb-2.5"
+          className="flex items-center justify-between gap-2 px-0.5 pb-0.5"
         >
           <div className="flex min-w-0 items-center gap-2">
             {overview?.has_active_runs ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-foreground" aria-hidden />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500 motion-reduce:animate-none" aria-hidden />
             ) : unavailable || accessRevoked ? (
-              <AlertTriangle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500/85" aria-hidden />
             ) : (
-              <Layers className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/50"
+                aria-hidden
+              />
             )}
-            <span className="truncate text-[13.5px] font-semibold text-foreground">
+            <h2 className="truncate text-[13px] font-medium tracking-[-0.01em] text-foreground">
               {t("projects.live.workStatus", { defaultValue: "Work status" })}
-            </span>
+            </h2>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded-full border border-border/75 bg-muted/45 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+          <div className="flex shrink-0 items-center gap-1">
+            <span className="px-1 text-[11.5px] tabular-nums text-muted-foreground">
               {summaryText}
             </span>
             {onRefresh ? (
@@ -477,7 +479,7 @@ export function HomeView({
                 type="button"
                 aria-label={t("projects.actions.refresh", { defaultValue: "Refresh" })}
                 onClick={onRefresh}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/60 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               </button>
@@ -487,17 +489,17 @@ export function HomeView({
 
         {/* Stale / access notice */}
         {accessRevoked ? (
-          <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2.5 text-[12px] text-muted-foreground">
+          <p className="border-t border-border/45 pt-3 text-[12px] leading-relaxed text-muted-foreground">
             {t("projects.live.accessRevoked")}
           </p>
         ) : unavailable ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2.5 text-[12px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 border-t border-border/45 pt-3 text-[12px] text-muted-foreground">
             <span>{t("projects.live.unavailable")}</span>
             {onRefresh ? (
               <button
                 type="button"
                 onClick={onRefresh}
-                className="font-medium text-foreground hover:underline"
+                className="rounded-md px-2 py-1 font-medium text-foreground transition-colors duration-150 [@media(hover:hover)]:hover:bg-muted/60"
               >
                 {t("projects.actions.retry")}
               </button>
@@ -507,43 +509,43 @@ export function HomeView({
 
         {/* Pending confirmations & questions */}
         {pendingItemsContent ? (
-          <div className="space-y-2.5">
+          <section className="space-y-2 border-t border-border/45 pt-3">
             <div className="flex items-center justify-between px-0.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <h3 className="text-[12px] font-medium text-muted-foreground">
                 {t("projects.live.needsReview", { defaultValue: "Needs confirmation" })}
-              </span>
+              </h3>
               {extraBadge ? (
-                <span className="rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+                <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted-foreground">
                   {overlayItemCount}
                 </span>
               ) : null}
             </div>
             {pendingItemsContent}
-          </div>
+          </section>
         ) : null}
 
         {/* Active & linked project sessions */}
         {!accessRevoked ? (
-          <div className="space-y-2.5">
+          <section className="space-y-1.5 border-t border-border/45 pt-3">
             <div className="flex items-center justify-between px-0.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <h3 className="text-[12px] font-medium text-muted-foreground">
                 {t("projects.live.sessionsHeading", { defaultValue: "Project sessions" })}
-              </span>
+              </h3>
               {railSessionEntries.length > 0 ? (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted-foreground">
                   {railSessionEntries.length}
                 </span>
               ) : null}
             </div>
 
             {railSessionEntries.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border/55 px-3 py-2.5 text-[12px] text-muted-foreground">
+              <p className="px-0.5 py-1 text-[12px] text-muted-foreground/80">
                 {t("projects.live.noActiveSessions", {
                   defaultValue: "No active project sessions.",
                 })}
               </p>
             ) : (
-              <div className="divide-y divide-border/45">
+              <div className="divide-y divide-border/40">
                 {railSessionEntries.map(({ projectId, projectName, row }) => {
                   const running = isRunningRow(row);
                   const waiting = !running && Boolean(row.attention.external_wait?.trim());
@@ -559,26 +561,26 @@ export function HomeView({
                   return (
                     <div
                       key={`${projectId}:${row.assignment_id}`}
-                      className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-0 text-left"
+                      className="group/session-row flex flex-col gap-1.5 px-0.5 py-2.5 text-left first:pt-1.5 last:pb-0.5"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-start gap-2">
                             <span
                               className={
                                 running
-                                  ? "h-2 w-2 shrink-0 rounded-full bg-sky-500 animate-pulse"
+                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 ring-2 ring-sky-500/25 motion-safe:animate-pulse"
                                   : waiting
-                                    ? "h-2 w-2 shrink-0 rounded-full bg-amber-500/80"
-                                    : "h-2 w-2 shrink-0 rounded-full bg-muted-foreground/45"
+                                    ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
+                                    : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
                               }
                               aria-hidden
                             />
-                            <span className="break-words text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
+                            <span className="break-words text-[13px] font-medium leading-snug tracking-[-0.005em] text-foreground [overflow-wrap:anywhere]">
                               {label}
                             </span>
                           </div>
-                          <p className="break-words text-[11.5px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+                          <p className="break-words pl-3.5 text-[11.5px] leading-snug text-muted-foreground/85 [overflow-wrap:anywhere]">
                             {projectName}
                             {modelMeta ? ` · ${modelMeta}` : ""}
                           </p>
@@ -586,17 +588,25 @@ export function HomeView({
                         <button
                           type="button"
                           onClick={() => onOpenChat(row.session_key)}
-                          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] [@media(hover:hover)]:hover:bg-muted/65 [@media(pointer:coarse)]:min-h-9"
                         >
-                          {t("projects.actions.openChat", { defaultValue: "Open chat" })}
+                          <span>{t("projects.actions.openChat", { defaultValue: "Open chat" })}</span>
+                          <ArrowUpRight className="h-3 w-3 opacity-65 transition-opacity duration-150 group-hover/session-row:opacity-100" aria-hidden />
                         </button>
                       </div>
 
                       {statusText ? (
-                        <div className="space-y-0.5 pl-3.5 text-[12px] leading-relaxed text-foreground/85">
+                        <div
+                          className={
+                            waiting
+                              ? "ml-3.5 space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                              : running
+                                ? "ml-3.5 space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                : "pl-3.5 text-[12px] leading-[1.5] text-foreground/80"
+                          }
+                        >
                           {waiting ? (
-                            <span className="flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              <Clock className="h-3 w-3 shrink-0" aria-hidden />
+                            <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400">
                               {t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
                             </span>
                           ) : running ? (
@@ -604,7 +614,7 @@ export function HomeView({
                               {t("projects.activity.runningShort", { defaultValue: "Running" })}
                             </span>
                           ) : null}
-                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          <p className="whitespace-pre-wrap break-words text-pretty [overflow-wrap:anywhere]">
                             {statusText}
                           </p>
                         </div>
@@ -614,13 +624,13 @@ export function HomeView({
                 })}
               </div>
             )}
-          </div>
+          </section>
         ) : null}
 
         {isStale ? (
           <p
             data-testid="live-work-strip-stale"
-            className="text-[11px] text-muted-foreground"
+            className="border-t border-border/45 px-0.5 pt-2.5 text-[11px] text-muted-foreground"
           >
             {staleReason === "disconnected"
               ? t("projects.live.disconnected")
