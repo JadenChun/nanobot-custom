@@ -3314,35 +3314,47 @@ _PHASE_RANK = {"start": 1, "end": 2, "error": 3}
 _MAX_TOOL_EVENT_TEXT_CHARS = 4000
 _MAX_TOOL_EVENT_FIELD_BYTES = 16 * 1024
 _TOOL_EVENT_BOUNDED_FIELDS = ("result", "arguments", "error")
+# Structured JSON tool results that the WebUI parses on thread hydration (e.g.
+# WorkProposalCard payloads) must not be sliced mid-JSON at 4000 chars.
+_STRUCTURED_JSON_RESULT_TOOLS = frozenset({"propose_work_action"})
 
 
-def _bounded_tool_value(value: object) -> object:
+def _bounded_tool_value(value: object, *, max_chars: int = _MAX_TOOL_EVENT_TEXT_CHARS) -> object:
     """Redact inline payloads and long text while preserving the value's shape."""
     if isinstance(value, str):
         if value.startswith("data:") and ";base64," in value:
             head, _, payload = value.partition(";base64,")
             return f"{head};base64,<omitted {len(payload)} chars>"
-        if len(value) > _MAX_TOOL_EVENT_TEXT_CHARS:
-            return value[:_MAX_TOOL_EVENT_TEXT_CHARS]
+        if len(value) > max_chars:
+            return value[:max_chars]
         return value
     if isinstance(value, list):
         values = cast(list[object], value)
-        items = [_bounded_tool_value(item) for item in values]
+        items = [_bounded_tool_value(item, max_chars=max_chars) for item in values]
         return values if all(new is old for new, old in zip(items, values)) else items
     if isinstance(value, dict):
         entries = cast(dict[object, object], value)
-        items = {key: _bounded_tool_value(item) for key, item in entries.items()}
+        items = {key: _bounded_tool_value(item, max_chars=max_chars) for key, item in entries.items()}
         return entries if all(items[key] is entries[key] for key in entries) else items
     return value
 
 
 def _bounded_tool_event(event: dict[str, Any]) -> dict[str, Any]:
+    tool_name = event.get("name")
+    preserve_structured_result = (
+        isinstance(tool_name, str) and tool_name in _STRUCTURED_JSON_RESULT_TOOLS
+    )
     bounded: dict[str, Any] | None = None
     for field in _TOOL_EVENT_BOUNDED_FIELDS:
         value = event.get(field)
         if value is None:
             continue
-        replacement = _bounded_tool_value(value)
+        field_limit = (
+            _MAX_TOOL_EVENT_FIELD_BYTES
+            if preserve_structured_result and field == "result"
+            else _MAX_TOOL_EVENT_TEXT_CHARS
+        )
+        replacement = _bounded_tool_value(value, max_chars=field_limit)
         if replacement is value:
             continue
         if bounded is None:
@@ -3357,6 +3369,8 @@ def _bounded_tool_event(event: dict[str, Any]) -> dict[str, Any]:
     if len(json.dumps(bounded, ensure_ascii=False).encode("utf-8")) > _MAX_TOOL_EVENT_FIELD_BYTES:
         for field in _TOOL_EVENT_BOUNDED_FIELDS:
             if field in bounded and field in event:
+                if preserve_structured_result and field == "result":
+                    continue
                 bounded[field] = json.dumps(event[field], ensure_ascii=False)[
                     :_MAX_TOOL_EVENT_TEXT_CHARS
                 ]
