@@ -4366,6 +4366,7 @@ export function ThreadShell({
   const columnLayout = threadColumnLayout(
     effectiveChatPaneWidth,
     inspectorOpen && inspectorDocked ? MIN_DOCKED_CHAT_WIDTH : undefined,
+    Boolean(homeMode && homeWorkRail),
   );
   const sessionSummaryAvailable = Boolean(historyKey);
   const sessionSummaryGutterAvailable = sessionSummaryAvailable

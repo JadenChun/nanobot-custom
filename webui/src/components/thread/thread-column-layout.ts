@@ -14,6 +14,9 @@ export const THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL = 600;
 export const THREAD_RAIL_MIN_WIDTH = 264;
 export const THREAD_RAIL_MAX_WIDTH = 368;
 const THREAD_RAIL_WIDTH_RATIO = 0.27;
+export const HOME_WORK_RAIL_MIN_WIDTH = 340;
+export const HOME_WORK_RAIL_MAX_WIDTH = 460;
+const HOME_WORK_RAIL_WIDTH_RATIO = 0.34;
 /** The column's own side padding (`sm:px-4`). */
 const COLUMN_EDGE_PADDING = 16;
 /**
@@ -46,11 +49,15 @@ export const MIN_PANE_WIDTH_WITH_DOCKED_SUMMARY =
 export function threadColumnLayout(
   paneWidth: number,
   minColumnWidth = THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL,
+  wideRail = false,
 ): ThreadColumnLayout {
   const pane = Math.max(0, Math.floor(paneWidth));
+  const minRail = wideRail ? HOME_WORK_RAIL_MIN_WIDTH : THREAD_RAIL_MIN_WIDTH;
+  const maxRail = wideRail ? HOME_WORK_RAIL_MAX_WIDTH : THREAD_RAIL_MAX_WIDTH;
+  const ratio = wideRail ? HOME_WORK_RAIL_WIDTH_RATIO : THREAD_RAIL_WIDTH_RATIO;
   const railWidth = Math.max(
-    THREAD_RAIL_MIN_WIDTH,
-    Math.min(THREAD_RAIL_MAX_WIDTH, Math.round(pane * THREAD_RAIL_WIDTH_RATIO)),
+    minRail,
+    Math.min(maxRail, Math.round(pane * ratio)),
   );
   const minStart = pane > PROMPT_RAIL_PANE_MIN_WIDTH ? PROMPT_RAIL_GUTTER : COLUMN_EDGE_PADDING;
   const column = Math.min(THREAD_COLUMN_MAX_WIDTH, pane - minStart - railWidth);
