@@ -247,7 +247,6 @@ export function WorkProposalCard({
   const intent = dispatchIntent(proposal);
   const canLaunchStartFresh = Boolean(
     proposal.mode === "start_fresh"
-    && dispatchCapabilities?.start === true
     && mutationsEnabled
     && transport
     && proposal.project_id
@@ -803,6 +802,7 @@ function StartFreshControl({
   onRefresh?: () => void;
 }) {
   const { t } = useTranslation();
+  const clientCtx = useOptionalClient();
   const [busy, setBusy] = useState(false);
   const [createdSessionKey, setCreatedSessionKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -828,7 +828,15 @@ function StartFreshControl({
         preview_id: preview.preview_id,
         digest: preview.digest,
       });
-      setCreatedSessionKey(confirmed.session_key ?? null);
+      const sessionKey = confirmed.session_key ?? null;
+      setCreatedSessionKey(sessionKey);
+      const instruction = proposal.instruction?.trim();
+      if (sessionKey && instruction && clientCtx?.client) {
+        const chatId = sessionKey.startsWith("websocket:")
+          ? sessionKey.slice("websocket:".length)
+          : sessionKey;
+        clientCtx.client.sendMessage(chatId, instruction);
+      }
       onRefresh?.();
     } catch (reason) {
       const parsed = parseProjectMutationError(reason);
@@ -845,7 +853,7 @@ function StartFreshControl({
     return (
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
         <span role="status" className="font-medium text-foreground">
-          {t("projects.creation.done", { defaultValue: "Session created." })}
+          {t("projects.creation.done", { defaultValue: "Session started." })}
         </span>
         {onOpenChat ? (
           <button
@@ -875,7 +883,7 @@ function StartFreshControl({
         onClick={() => void launch()}
       >
         {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-        <span>{t("projects.creation.session", { defaultValue: "New session" })}</span>
+        <span>{t("projects.proposal.launchSession", { defaultValue: "Launch session" })}</span>
       </button>
     </div>
   );

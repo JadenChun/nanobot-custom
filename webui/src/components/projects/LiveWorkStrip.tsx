@@ -105,9 +105,9 @@ export function LiveWorkStrip({
       data-testid="live-work-strip"
       role="region"
       aria-label={t("projects.live.aria")}
-      className="mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+      className="relative mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
     >
-      <div className="overflow-hidden rounded-lg border border-border/70 bg-muted/25 text-[12px]">
+      <div className="relative rounded-lg border border-border/70 bg-muted/25 text-[12px]">
         <div className="flex min-h-11 items-center justify-between gap-2 px-2.5 py-1 sm:min-h-9 sm:px-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {overview.active_run_count > 0 ? (
@@ -171,7 +171,7 @@ export function LiveWorkStrip({
         {expanded ? (
           <div
             data-testid="live-work-strip-details"
-            className="divide-y divide-border/60 border-t border-border/60 bg-background/60"
+            className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(50vh,24rem)] divide-y divide-border/60 overflow-y-auto overscroll-contain rounded-lg border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
           >
             {topAttention ? (
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap">

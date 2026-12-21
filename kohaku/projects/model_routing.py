@@ -220,7 +220,7 @@ def validate_reasoning_effort(
             "reasoning_effort must be a string or null.",
         )
     cleaned = reasoning_effort.strip()
-    if not cleaned:
+    if not cleaned or cleaned.lower() == "default":
         return None
     if cleaned not in spec.supported_reasoning_efforts:
         supported_desc = ", ".join(spec.supported_reasoning_efforts) or "(none)"
