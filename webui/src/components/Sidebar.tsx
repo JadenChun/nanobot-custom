@@ -32,6 +32,7 @@ import {
   SidebarSelectionHighlight,
 } from "@/components/SidebarSelectionHighlight";
 import { Button } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type {
   ChatSummary,
   SidebarViewState,
@@ -142,14 +143,15 @@ export function Sidebar(props: SidebarProps) {
       : null;
 
   return (
-    <nav
-      ref={props.containActionMenus ? setMenuPortalContainer : undefined}
-      aria-label={t("sidebar.navigation")}
-      className={cn(
-        "flex h-full w-full min-w-0 flex-col text-sidebar-foreground",
-        props.hostChromeInset ? "bg-transparent" : "bg-sidebar",
-      )}
-    >
+    <TooltipProvider delayDuration={650} skipDelayDuration={120}>
+      <nav
+        ref={props.containActionMenus ? setMenuPortalContainer : undefined}
+        aria-label={t("sidebar.navigation")}
+        className={cn(
+          "flex h-full w-full min-w-0 flex-col text-sidebar-foreground",
+          props.hostChromeInset ? "bg-transparent" : "bg-sidebar",
+        )}
+      >
       {(!props.hideBrand || showCollapse) && (
         <div
           data-testid="sidebar-brand-row"
@@ -429,7 +431,8 @@ export function Sidebar(props: SidebarProps) {
         ) : null}
         <ConnectionBadge />
       </div>
-    </nav>
+      </nav>
+    </TooltipProvider>
   );
 }
 

@@ -25,6 +25,7 @@ import type { SettingsSectionKey } from "@/components/settings/SettingsView";
 import { ThreadShell } from "@/components/thread/ThreadShell";
 import { floatingSurfaceElevationClassName } from "@/components/ui/floating-surface";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { MobileConnectionNotice } from "@/components/MobileConnectionNotice";
 import { useMobileBack } from "@/hooks/useMobileBack";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -2969,6 +2970,7 @@ function Shell({
 
   return (
     <ThemeProvider theme={theme}>
+      <TooltipProvider>
       {board && <BoardAlarmSync />}
       {desktopTitleBar ? createPortal(
         <div className="flex h-full items-center gap-1 pl-2">
@@ -3406,6 +3408,7 @@ function Shell({
           onDismiss={onDismissPairingRequest}
         />
       </div>
+      </TooltipProvider>
     </ThemeProvider>
   );
 }
