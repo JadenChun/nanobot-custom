@@ -36,6 +36,61 @@ def test_discovers_local_manager_models() -> None:
     ]
 
 
+def test_local_manager_filters_non_default_profiles_and_preserves_explicit_name() -> None:
+    def get(url: str, *, headers: httpx.Headers, **_kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "data": [
+                    {
+                        "id": "Qwen4-35B-A3B",
+                        "name": "Qwen4-35B-A3B",
+                        "is_default_profile": True,
+                        "context_length": 262144,
+                    },
+                    {
+                        "id": "Qwen4-35B-A3B — Default",
+                        "name": "Qwen4-35B-A3B — Default",
+                        "is_default_profile": False,
+                        "context_length": 262144,
+                    },
+                    {
+                        "id": "NemoChonk Nano 95B A7B Preview",
+                        "name": "NemoChonk Nano 95B A7B Preview",
+                        "is_default_profile": True,
+                        "context_length": 262144,
+                    },
+                    {
+                        "id": "NemoChonk Nano 95B A7B Preview — 128K",
+                        "name": "NemoChonk Nano 95B A7B Preview — 128K",
+                        "is_default_profile": False,
+                        "context_length": 131072,
+                    },
+                ]
+            },
+        )
+
+    result = discover_provider_models(provider_spec("local_manager"), ProviderConfig(), http_get=get)
+
+    assert result["status"] == "available"
+    assert result["model_count"] == 2
+    assert result["models"] == [
+        {
+            "id": "Qwen4-35B-A3B",
+            "label": "Qwen4-35B-A3B",
+            "owned_by": None,
+            "context_window": 262144,
+        },
+        {
+            "id": "NemoChonk Nano 95B A7B Preview",
+            "label": "NemoChonk Nano 95B A7B Preview",
+            "owned_by": None,
+            "context_window": 262144,
+        },
+    ]
+
+
 def test_discovers_openai_compatible_models_with_resolved_headers(monkeypatch) -> None:
     monkeypatch.setenv("MODEL_CATALOG_TEAM", "team-test")
     config = ProviderConfig(

@@ -117,6 +117,7 @@ describe("Settings models", () => {
       restored = true;
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(catalog.getByText(model)).toBeInTheDocument();
+      expect(catalog.queryByText("Qwen4 35B A3B")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

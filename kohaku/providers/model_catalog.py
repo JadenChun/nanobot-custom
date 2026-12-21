@@ -215,6 +215,8 @@ def _model_row_payload(row: object) -> DiscoveredModelPayload | None:
     if not isinstance(row, dict):
         return None
     row_mapping = cast(dict[object, object], row)
+    if row_mapping.get("is_default_profile") is False:
+        return None
     model_id = _model_id_from_row(row_mapping)
     if not model_id:
         return None
@@ -224,7 +226,7 @@ def _model_row_payload(row: object) -> DiscoveredModelPayload | None:
     raw_owner = row_mapping.get("owned_by") or row_mapping.get("owner") or row_mapping.get("organization")
     payload: DiscoveredModelPayload = {
         "id": model_id,
-        "label": label if label and label != model_id else None,
+        "label": label or None,
         "owned_by": (raw_owner.strip() or None) if isinstance(raw_owner, str) else None,
         "context_window": _model_context_window(row_mapping),
     }

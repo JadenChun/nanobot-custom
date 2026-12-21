@@ -68,7 +68,7 @@ const MODEL_WORD_CASE = new Map([
 
 function catalogModelName(model: CatalogModel): string {
   const label = model.label?.trim();
-  if (label && label !== model.id) return label;
+  if (label && (label !== model.id || /[A-Z\s]/.test(label))) return label;
 
   const name = model.id.split("/").filter(Boolean).at(-1) ?? model.id;
   return name
