@@ -573,13 +573,20 @@ def build_projects_runtime_context_provider(
             )
             if on
         ]
+        auto_approve = bool(dispatch.auto_approve) if dispatch else False
         policy = (
-            "Execution_Policy: propose_then_owner_confirms (routed send modes enabled: "
-            f"{', '.join(enabled_modes)}; nothing is sent until the owner confirms the card)."
-            if enabled_modes
-            else "Execution_Policy: suggest_only (routed sends are turned off; apart from "
-            "creating Projects and outcomes with manage_projects when the owner asks, only "
-            "owner-confirmed actions may change work state)."
+            "Execution_Policy: auto_launch_enabled (routed send modes enabled: "
+            f"{', '.join(enabled_modes)}; new sessions in already-authorized project folders "
+            "launch automatically without waiting for manual confirmation)."
+            if enabled_modes and auto_approve
+            else (
+                "Execution_Policy: propose_then_owner_confirms (routed send modes enabled: "
+                f"{', '.join(enabled_modes)}; nothing is sent until the owner confirms the card)."
+                if enabled_modes
+                else "Execution_Policy: suggest_only (routed sends are turned off; apart from "
+                "creating Projects and outcomes with manage_projects when the owner asks, only "
+                "owner-confirmed actions may change work state)."
+            )
         )
         preset_names = sorted(config.model_presets) if config is not None else []
         presets_line = (

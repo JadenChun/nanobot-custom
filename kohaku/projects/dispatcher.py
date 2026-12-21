@@ -55,6 +55,7 @@ class DispatchCapabilities:
     start: bool = False
     steer: bool = False
     next_turn: bool = False
+    auto_approve: bool = False
 
 
 class RoutedInputRecord(Protocol):

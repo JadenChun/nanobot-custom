@@ -7,6 +7,7 @@ import {
   SettingsRow,
   SettingsSectionTitle,
 } from "@/components/settings/shared/SettingsControls";
+import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -351,6 +352,9 @@ export function ModelRoutingSection({
 
   const [savedRouting, setSavedRouting] = useState<SuperAgentModelRoutingPayload>(routing);
   const [mainAssistant, setMainAssistant] = useState<string>(routing.main_assistant);
+  const [autoApproveSessionLaunch, setAutoApproveSessionLaunch] = useState<boolean>(
+    Boolean(routing.auto_approve_session_launch),
+  );
   const [roleDrafts, setRoleDrafts] = useState<Record<string, RoleDraft>>(() =>
     buildRoleDrafts(routing),
   );
@@ -361,6 +365,7 @@ export function ModelRoutingSection({
   useEffect(() => {
     setSavedRouting(routing);
     setMainAssistant(routing.main_assistant);
+    setAutoApproveSessionLaunch(Boolean(routing.auto_approve_session_launch));
     setRoleDrafts(buildRoleDrafts(routing));
     setErrorMessage(null);
   }, [routing]);
@@ -397,6 +402,7 @@ export function ModelRoutingSection({
 
   const isDirty = useMemo(() => {
     if (mainAssistant !== savedRouting.main_assistant) return true;
+    if (autoApproveSessionLaunch !== Boolean(savedRouting.auto_approve_session_launch)) return true;
     for (const role of orderedRoles) {
       const draft = roleDrafts[role];
       const saved = savedRouting.role_defaults[role];
@@ -410,7 +416,7 @@ export function ModelRoutingSection({
       if ((draft.description ?? "") !== (saved.description ?? "")) return true;
     }
     return false;
-  }, [mainAssistant, orderedRoles, roleDrafts, savedRouting]);
+  }, [autoApproveSessionLaunch, mainAssistant, orderedRoles, roleDrafts, savedRouting]);
 
   const updateRoleDraft = (role: string, updater: (prev: RoleDraft) => RoleDraft) => {
     setSavedNotice(false);
@@ -444,6 +450,7 @@ export function ModelRoutingSection({
 
   const handleReset = () => {
     setMainAssistant(savedRouting.main_assistant);
+    setAutoApproveSessionLaunch(Boolean(savedRouting.auto_approve_session_launch));
     setRoleDrafts(buildRoleDrafts(savedRouting));
     setErrorMessage(null);
     setSavedNotice(false);
@@ -508,9 +515,13 @@ export function ModelRoutingSection({
       const updated = await updateSuperAgentModelRouting(transport, {
         main_assistant: mainAssistant,
         role_defaults: nextRoleDefaults,
+        ...(autoApproveSessionLaunch !== Boolean(savedRouting.auto_approve_session_launch)
+          ? { auto_approve_session_launch: autoApproveSessionLaunch }
+          : {}),
       });
       setSavedRouting(updated);
       setMainAssistant(updated.main_assistant);
+      setAutoApproveSessionLaunch(Boolean(updated.auto_approve_session_launch));
       setRoleDrafts(buildRoleDrafts(updated));
       setSavedNotice(true);
       onSaved?.(updated);
@@ -678,6 +689,39 @@ export function ModelRoutingSection({
             </div>
           );
         })}
+
+        <SettingsRow
+          title={t("settings.modelRouting.autoApproveTitle", {
+            defaultValue: "Auto-approve new session launch",
+          })}
+          description={t("settings.modelRouting.autoApproveDescription", {
+            defaultValue:
+              "When off (default), Kohaku Home asks you to manually confirm before launching a new project session. When on, sessions in already-authorized folders launch automatically.",
+          })}
+        >
+          <div
+            data-testid="model-routing-auto-approve"
+            className="flex items-center gap-2 sm:justify-end"
+          >
+            <span className="text-[12px] text-muted-foreground">
+              {autoApproveSessionLaunch
+                ? t("settings.modelRouting.autoApproveOn", { defaultValue: "Auto-launch" })
+                : t("settings.modelRouting.autoApproveOff", { defaultValue: "Manual confirm" })}
+            </span>
+            <ToggleButton
+              checked={autoApproveSessionLaunch}
+              disabled={saving}
+              label={t("settings.modelRouting.autoApproveTitle", {
+                defaultValue: "Auto-approve new session launch",
+              })}
+              onChange={(next) => {
+                setAutoApproveSessionLaunch(next);
+                setSavedNotice(false);
+                setErrorMessage(null);
+              }}
+            />
+          </div>
+        </SettingsRow>
 
         <div className="flex flex-col gap-3 bg-muted/15 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="flex min-w-0 items-start gap-2 text-[12px] text-muted-foreground">

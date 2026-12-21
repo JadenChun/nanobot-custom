@@ -195,6 +195,7 @@ class DispatchCapabilitiesPayload(BaseModel):
     start: bool
     steer: bool
     next_turn: bool
+    auto_approve: bool = False
 
 
 class DispatchReceiptPayload(BaseModel):
@@ -305,6 +306,7 @@ class ProjectsOverviewResponse(BaseModel):
     projects: list[ProjectOverviewPayload] = Field(default_factory=list)
     next_cursor: str | None = None
     total_projects: int
+    dispatch_capabilities: DispatchCapabilitiesPayload | None = None
 
 
 class DecisionRecordPayload(BaseModel):
@@ -776,6 +778,16 @@ class ProjectsReadProjection:
 
         return await export_project(self._store, project_id)
 
+    def _current_capabilities(self) -> DispatchCapabilitiesPayload | None:
+        if self._capabilities is None:
+            return None
+        cfg = self._current_config()
+        if cfg is None:
+            return self._capabilities
+        return self._capabilities.model_copy(
+            update={"auto_approve": cfg.superagent.dispatch.auto_approve}
+        )
+
     def _current_config(self) -> Config | None:
         if self._config_provider is None:
             return None
@@ -896,6 +908,7 @@ class ProjectsReadProjection:
             projects=page,
             next_cursor=next_cursor,
             total_projects=len(all_projects),
+            dispatch_capabilities=self._current_capabilities(),
         )
 
     async def detail(
@@ -933,7 +946,7 @@ class ProjectsReadProjection:
             historical_assignments=historical,
             decisions=decisions,
             flagged_results=flagged_results,
-            dispatch_capabilities=self._capabilities,
+            dispatch_capabilities=self._current_capabilities(),
             active_dispatches=dispatches,
             shared_artifacts=shared_artifacts,
             mutations_enabled=self._mutations_enabled,
@@ -1013,7 +1026,7 @@ class ProjectsReadProjection:
             if self._dispatcher:
                 row = row.model_copy(
                     update={
-                        "dispatch_capabilities": self._capabilities,
+                        "dispatch_capabilities": self._current_capabilities(),
                         "active_dispatches": by_assignment.get(assignment.id, []),
                     }
                 )

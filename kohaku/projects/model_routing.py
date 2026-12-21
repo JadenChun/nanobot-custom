@@ -523,6 +523,7 @@ def superagent_model_routing_payload(config: Config) -> dict[str, Any]:
         "main_assistant_locality": main_locality,
         "role_defaults": role_defaults_payload,
         "available_presets": available_presets,
+        "auto_approve_session_launch": config.superagent.dispatch.auto_approve,
     }
 
 
@@ -553,7 +554,14 @@ def update_model_routing_settings(
     if not isinstance(cast(object, payload), Mapping):
         raise ModelRoutingError("invalid_request", "Model routing payload must be an object.")
 
-    allowed_top_keys = {"main_assistant", "mainAssistant", "role_defaults", "roleDefaults"}
+    allowed_top_keys = {
+        "main_assistant",
+        "mainAssistant",
+        "role_defaults",
+        "roleDefaults",
+        "auto_approve_session_launch",
+        "autoApproveSessionLaunch",
+    }
     unexpected = set(payload.keys()) - allowed_top_keys
     if unexpected:
         raise ModelRoutingError(
@@ -657,6 +665,19 @@ def update_model_routing_settings(
                 reasoning_effort=validated_effort,
                 description=description,
             )
+
+    has_auto, raw_auto = _extract_single_alias(
+        payload,
+        "auto_approve_session_launch",
+        "autoApproveSessionLaunch",
+    )
+    if has_auto:
+        if not isinstance(raw_auto, bool):
+            raise ModelRoutingError(
+                "invalid_request",
+                "auto_approve_session_launch must be a boolean.",
+            )
+        config.superagent.dispatch.auto_approve = raw_auto
 
     config.superagent.model_routing = SuperAgentModelRoutingConfig(
         main_assistant=main_assistant,

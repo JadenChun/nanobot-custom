@@ -1074,6 +1074,21 @@ class DispatchConfig(Base):
     start: StrictBool = False
     steer: StrictBool = False
     next_turn: StrictBool = False
+    auto_approve: StrictBool = Field(
+        default=False,
+        validation_alias=AliasChoices("autoApprove", "auto_approve"),
+        serialization_alias="autoApprove",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_alias_duplicates(cls, value: Any) -> Any:
+        if isinstance(value, Mapping):
+            data = dict(cast(Mapping[object, object], value))
+            if "autoApprove" in data and "auto_approve" in data:
+                raise ValueError("Specify only one of 'autoApprove' or 'auto_approve'")
+            return data
+        return value
 
 
 class SuperAgentRetentionConfig(Base):

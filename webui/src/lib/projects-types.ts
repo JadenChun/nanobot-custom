@@ -179,6 +179,7 @@ export interface ProjectsOverviewResponse {
   projects: ProjectOverviewPayload[];
   next_cursor: string | null;
   total_projects: number;
+  dispatch_capabilities?: DispatchCapabilitiesPayload;
 }
 
 export interface ProjectDecisionPayload {
@@ -505,6 +506,7 @@ export interface SuperAgentModelRoutingPayload {
   main_assistant_locality: ModelLocality;
   role_defaults: Record<string, RoleModelDefaultPayload>;
   available_presets: AvailableModelPresetPayload[];
+  auto_approve_session_launch?: boolean;
 }
 
 export interface RoleModelDefaultUpdatePayload {
@@ -516,6 +518,7 @@ export interface RoleModelDefaultUpdatePayload {
 export interface UpdateSuperAgentModelRoutingRequest {
   main_assistant: string;
   role_defaults: Record<string, RoleModelDefaultUpdatePayload>;
+  auto_approve_session_launch?: boolean;
 }
 
 export type WorkProposalMode =
@@ -595,7 +598,9 @@ export interface WorkProposalPayload extends Partial<{
 }
 
 export type DispatchMode = "start" | "steer" | "next_turn";
-export type DispatchCapabilitiesPayload = Record<DispatchMode, boolean>;
+export type DispatchCapabilitiesPayload = Record<DispatchMode, boolean> & {
+  auto_approve?: boolean;
+};
 export type DispatchStatus =
   | "pending_claim" | "claimed" | "queued" | "authorized" | "consumed"
   | "held" | "rejected" | "unconfirmed" | "withdrawn";

@@ -2215,13 +2215,17 @@ export async function updateSuperAgentModelRouting(
   transport: WebUIMutationTransport,
   payload: UpdateSuperAgentModelRoutingRequest,
 ): Promise<SuperAgentModelRoutingPayload> {
+  const body: Record<string, unknown> = {
+    main_assistant: payload.main_assistant,
+    role_defaults: payload.role_defaults,
+  };
+  if (typeof payload.auto_approve_session_launch === "boolean") {
+    body.auto_approve_session_launch = payload.auto_approve_session_launch;
+  }
   return mutation<SuperAgentModelRoutingPayload>(
     transport,
     "settings.superagent.model_routing.update",
-    {
-      main_assistant: payload.main_assistant,
-      role_defaults: payload.role_defaults,
-    },
+    body,
   );
 }
 
