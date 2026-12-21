@@ -7751,7 +7751,22 @@ class AgentLoop:
                     action: str | None = None
                     try:
                         try:
-                            scope = options.admission_scope(key) if options.admission_scope else nullcontext(_AdmittedTurnIO())
+                            if options.admission_scope is not None:
+                                scope = options.admission_scope(key)
+                            elif routed_turn and target.channel == "websocket":
+                                routed_msg = InboundMessage(
+                                    channel=target.channel,
+                                    sender_id=request.sender_id,
+                                    chat_id=target.chat_id or "",
+                                    content=request.content,
+                                    media=list(request.media) if request.media else None,
+                                    attachments=request.attachments,
+                                    metadata=dict(request.metadata),
+                                    session_key_override=key,
+                                )
+                                scope = self._bus_turn_scope(routed_msg, key)
+                            else:
+                                scope = nullcontext(_AdmittedTurnIO())
                             async with scope as io:
                                 activity = self._source_activity_admissions.get(key)
                                 if io.pending_queue is not None and activity is not None:
