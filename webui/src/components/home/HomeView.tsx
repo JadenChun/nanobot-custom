@@ -225,20 +225,25 @@ export function HomeView({
   ) : null;
 
   return (
-    <div data-testid="home-work-strip" className="relative z-20 w-full shrink-0">
-      <LiveWorkStrip
-        overview={overview}
-        isStale={isStale}
-        staleReason={staleReason}
-        unavailable={unavailable}
-        accessRevoked={accessRevoked}
-        onOpenProjects={onOpenProjects}
-        onOpenChat={onOpenChat}
-        onRefresh={onRefresh}
-        extraBadge={extraBadge}
-        overlayContent={overlayContent}
-        hasOverlayItems={hasOverlayItems}
-      />
+    <div
+      data-testid="home-work-strip"
+      className="pointer-events-none relative z-20 h-0 w-full shrink-0 overflow-visible"
+    >
+      <div className="absolute inset-x-0 top-1.5 z-20">
+        <LiveWorkStrip
+          overview={overview}
+          isStale={isStale}
+          staleReason={staleReason}
+          unavailable={unavailable}
+          accessRevoked={accessRevoked}
+          onOpenProjects={onOpenProjects}
+          onOpenChat={onOpenChat}
+          onRefresh={onRefresh}
+          extraBadge={extraBadge}
+          overlayContent={overlayContent}
+          hasOverlayItems={hasOverlayItems}
+        />
+      </div>
     </div>
   );
 }

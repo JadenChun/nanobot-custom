@@ -71,10 +71,10 @@ export function LiveWorkStrip({
         data-testid="live-work-strip"
         role="region"
         aria-label={t("projects.live.aria")}
-        className="relative mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+        className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
       >
-        <div className="relative rounded-lg border border-border/70 bg-muted/30 text-[12px] text-muted-foreground">
-          <div className="flex min-h-11 items-center justify-between gap-2 px-3 py-1.5 sm:min-h-9">
+        <div className="pointer-events-auto relative inline-flex max-w-full flex-col rounded-full border border-border/75 bg-background/85 text-[12px] text-muted-foreground shadow-sm backdrop-blur-md">
+          <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-1 sm:min-h-8">
             <div className="flex min-w-0 items-center gap-2">
               {unavailable ? (
                 <>
@@ -129,7 +129,7 @@ export function LiveWorkStrip({
           {expanded && overlayContent ? (
             <div
               data-testid="home-work-overlay"
-              className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 p-2 shadow-lg backdrop-blur-md"
+              className="pointer-events-auto absolute left-1/2 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] w-[min(calc(100vw-1.5rem),47.5rem)] -translate-x-1/2 space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 p-2 shadow-lg backdrop-blur-md"
             >
               {overlayContent}
             </div>
@@ -156,10 +156,10 @@ export function LiveWorkStrip({
       data-testid="live-work-strip"
       role="region"
       aria-label={t("projects.live.aria")}
-      className="relative mx-auto w-full max-w-[49.5rem] px-3 pt-1.5 sm:px-4"
+      className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
     >
-      <div className="relative rounded-lg border border-border/70 bg-muted/25 text-[12px]">
-        <div className="flex min-h-11 items-center justify-between gap-2 px-2.5 py-1 sm:min-h-9 sm:px-3">
+      <div className="pointer-events-auto relative inline-flex max-w-full items-center rounded-full border border-border/75 bg-background/85 text-[12px] shadow-sm backdrop-blur-md">
+        <div className="flex min-h-9 items-center gap-2 px-3 py-0.5 sm:min-h-8">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {overview.active_run_count > 0 ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
@@ -227,7 +227,7 @@ export function LiveWorkStrip({
         {expanded ? (
           <div
             data-testid="live-work-strip-details"
-            className="absolute inset-x-0 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
+            className="pointer-events-auto absolute left-1/2 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] w-[min(calc(100vw-1.5rem),47.5rem)] -translate-x-1/2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
           >
             {(topAttention || liveRows.length > 0 || !hasOverlayItems) ? (
               <div className="divide-y divide-border/60">
