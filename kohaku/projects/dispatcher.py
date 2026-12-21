@@ -27,7 +27,7 @@ from kohaku.projects.checkout_overlap import Writer, WriterInventory, assess_che
 from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
 from kohaku.projects.models import SourceOrigin, utc_now
 from kohaku.projects.projection import ModelLocality
-from kohaku.projects.protocols import SavedSourceReader
+from kohaku.projects.protocols import SavedSourceReader, SavedSourceStateLike
 from kohaku.projects.receipts import (
     canonical_payload_digest,
     get_receipt_by_operation_id_in_tx,
@@ -480,7 +480,7 @@ class ProjectsDispatcher:
         config: Config | None = None,
         gate_timeout: float = 10.0,
         active_model: Callable[[str, str], ResolvedModelChoice | None] | None = None,
-        settle_interrupted: Callable[[str], Awaitable[bool]] | None = None,
+        settle_interrupted: Callable[[SavedSourceStateLike], Awaitable[bool]] | None = None,
     ):
         self.store = store
         self.queue = queue
@@ -543,15 +543,8 @@ class ProjectsDispatcher:
             if not meta or not req.expected_origin.same_origin(meta.state):
                 raise DispatchError("origin_mismatch")
             if meta.recovery_required:
-                if (
-                    allow_interrupted_settle
-                    and req.mode == "start"
-                    and self.settle_interrupted is not None
-                    and not meta.has_execution_lease
-                ):
-                    if not await self.settle_interrupted(req.expected_origin.session_key):
-                        raise DispatchError("origin_mismatch")
-                else:
+                if not (allow_interrupted_settle and req.mode == "start"
+                        and self.settle_interrupted and not meta.has_execution_lease):
                     raise DispatchError("origin_mismatch")
         snapshot = self.writers()
         inventory = snapshot if isinstance(snapshot, WriterInventory) else await snapshot
@@ -569,7 +562,9 @@ class ProjectsDispatcher:
         return " · ".join(assessment.warnings) or None
 
     @_translate_store_errors
-    async def confirm_dispatch(self, **kwargs: Any) -> DispatchStatusPayload:
+    async def confirm_dispatch(
+        self, *, expected_start_revision: int | None = None, **kwargs: Any
+    ) -> DispatchStatusPayload:
         binding = kwargs.get("model_binding")
         if isinstance(binding, dict):
             kwargs["model_binding"] = {
@@ -608,6 +603,13 @@ class ProjectsDispatcher:
             return _siblings(c, req.assignment_id)
 
         siblings = await self.store.run_read(inspect)
+        start_state = None
+        if req.mode == "start" and self.source_reader:
+            saved = self.source_reader.read_saved_source_metadata(origin.session_key)
+            if not saved or (expected_start_revision is not None
+                             and saved.state.revision != expected_start_revision):
+                raise DispatchError("origin_mismatch")
+            start_state = saved.state
         warning = await self._overlap(req, siblings, allow_interrupted_settle=True)
 
         # Reconcile only this requested step before attempting the partial-index insert.
@@ -698,6 +700,15 @@ class ProjectsDispatcher:
 
         if not await self.store.run_write(claim):
             return await self._view(action)
+        if start_state and self.source_reader:
+            meta = self.source_reader.read_saved_source_metadata(origin.session_key)
+            if (not meta or meta.state != start_state or not origin.same_origin(meta.state)
+                    or (meta.recovery_required and (
+                        meta.has_execution_lease or not self.settle_interrupted
+                        or not await self.settle_interrupted(start_state)
+                    ))):
+                await self.store.run_write(lambda c: _source_hold(c, action, "unknown_effects"))
+                raise DispatchError("origin_mismatch")
         args: dict[str, Any] = dict(
             action_id=action,
             receipt_id=receipt_id,

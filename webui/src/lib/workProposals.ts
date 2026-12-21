@@ -137,8 +137,7 @@ export function extractWorkProposals(
       }
       if (!isProposal(value)) continue;
       if (value.mode !== "clarify") {
-        // Drop superseded clarify cards and older proposals for the same
-        // project + role once a newer actionable proposal succeeds.
+        // Only a clarification can be superseded without an explicit decision.
         for (const [id, prev] of [...latest.entries()]) {
           if (
             prev.mode === "clarify"
@@ -146,15 +145,6 @@ export function extractWorkProposals(
           ) {
             latest.delete(id);
             continue;
-          }
-          if (
-            value.project_id !== null
-            && prev.project_id === value.project_id
-            && (prev.role ?? null) === (value.role ?? null)
-            && prev.mode !== "read_only"
-            && value.mode !== "read_only"
-          ) {
-            latest.delete(id);
           }
         }
       }

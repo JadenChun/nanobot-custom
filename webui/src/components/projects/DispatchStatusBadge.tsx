@@ -26,7 +26,7 @@ export function collectDispatches(
 
 export const dispatchButton = "touch-target inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-0 items-center justify-center rounded-md border border-border/80 bg-background/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50";
 
-function statusLabel(
+export function dispatchStatusLabel(
   item: DispatchStatusPayload,
   t: ReturnType<typeof useTranslation>["t"],
 ) {
@@ -109,7 +109,7 @@ function Delivery({ dispatch, transport, isStale, onRefresh }: BadgeProps) {
     <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs [overflow-wrap:anywhere]">
       <div className="min-w-0 flex-1 basis-40" role="status">
         <p>{item.destination_label} · {item.model_label}</p>
-        <p className="font-medium">{statusLabel(item, t)}</p>
+        <p className="font-medium">{dispatchStatusLabel(item, t)}</p>
         {item.overlap_warning && <p>{item.overlap_warning}</p>}
         {result?.withdrawn_before_claim && <p>{t("projects.dispatch.before")}</p>}
         {transport && actionable && markNotSent && (

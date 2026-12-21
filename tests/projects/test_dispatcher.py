@@ -21,6 +21,7 @@ from kohaku.projects.dispatcher import (
 from kohaku.projects.model_routing import resolve_routing_choice
 from kohaku.projects.models import SourceOrigin, WorkEntryPayload
 from kohaku.projects.mutations import ProjectsMutationService
+from kohaku.projects.protocols import SavedSourceStateLike
 from kohaku.projects.store import WorkStore
 from kohaku.session.input_attempt import InputAttemptSource
 
@@ -607,8 +608,8 @@ async def test_confirm_start_settles_interrupted_session_when_callback_succeeds(
 
     settled_keys: list[str] = []
 
-    async def settle_ok(key: str) -> bool:
-        settled_keys.append(key)
+    async def settle_ok(state: SavedSourceStateLike) -> bool:
+        settled_keys.append(state.session_key)
         meta_state["recovery_required"] = False
         return True
 
@@ -622,7 +623,7 @@ async def test_confirm_start_settles_interrupted_session_when_callback_succeeds(
     # When settlement refuses (e.g., unresolved filesystem effects), confirm fails closed.
     meta_state["recovery_required"] = True
 
-    async def settle_fail(_key: str) -> bool:
+    async def settle_fail(_state: SavedSourceStateLike) -> bool:
         return False
 
     dispatcher.settle_interrupted = settle_fail

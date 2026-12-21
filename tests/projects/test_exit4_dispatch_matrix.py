@@ -252,7 +252,7 @@ async def test_unclean(tmp_path: Path, reason: str) -> None:
     assert (await service.list_active_dispatches("p"))[0]["status"] == "held"
 
 
-@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("mode", (*MODES, "fresh"))
 async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     from kohaku.agent.tools.exec_session import ExecSessionManager
     from kohaku.agent.turn import TurnRequest, TurnSource
@@ -295,7 +295,7 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     config.agents.defaults.workspace = str(workspace)
-    setattr(config.superagent.dispatch, mode, True)
+    setattr(config.superagent.dispatch, "start" if mode == "fresh" else mode, True)
     config.model_presets = {
         name: ModelPresetConfig(provider="openai", model=model, context_window_tokens=128000)
         for name, model in [("once", "openai/gpt-4.1"), ("direct", "openai/o3")]
@@ -329,7 +329,10 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
     dest = handle.sessions.routed_backend
     origin = SourceOrigin.from_origin(dest.source.load_source_snapshot(KEY).state)
     store = WorkStore(tmp_path / "work.db", owner_store_id=origin.store_identity)
-    await link(store, origin)
+    if mode == "fresh":
+        await store.create_project(name="Project", project_id="p")
+    else:
+        await link(store, origin)
     runtime = GatewayDispatch(
         store,
         loop,
@@ -341,6 +344,36 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
     try:
         args = request(origin, mode)
         choice = resolve_routing_choice(config, preset_name="once")
+        if mode == "fresh":
+            from kohaku.projects.assistant_tools import (
+                ProposalModelChoice,
+                ProposalWorkspaceScope,
+                WorkProposalPayload,
+            )
+            from kohaku.projects.creation import ProjectCreation
+
+            service = ProjectCreation(runtime)
+            proposal = await service.offer(WorkProposalPayload(
+                project_id="p", proposal_id="prop_fresh", mode="start_fresh",
+                role="Review", destination_label="Review", instruction="Review costs",
+                executable_in_inc3=False, fit_rationale="Independent review",
+                model_choice=ProposalModelChoice.model_validate(choice, from_attributes=True),
+                workspace_scope=ProposalWorkspaceScope(
+                    folder_path=str(workspace), shared_context_summary="Project",
+                ),
+            ), origin)
+            assert not proposal.blocked_reason
+            await asyncio.gather(*(service.decide("p", "prop_fresh", "accept") for _ in range(2)))
+            resume.set()
+            async with asyncio.timeout(8):
+                while runtime.tasks:
+                    await asyncio.gather(*runtime.tasks)
+                    await asyncio.sleep(0)
+            links = await store.list_assignments(project_id="p", active_only=True)
+            (worker,) = [a for a in links if a.role == "Review"]
+            snapshot = dest.source.load_source_snapshot(worker.origin.session_key)
+            assert str(snapshot.events).count("Review costs") == 1
+            return
         args["model_binding"] = choice.model_dump(
             include={
                 "preset",

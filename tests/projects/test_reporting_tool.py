@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -536,7 +536,8 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
             channel="websocket",
             chat_id="acme-research",
             session_key=origin.session_key,
-            turn_id="turn-42",
+            turn_id="trace-42",
+            metadata={"webui_turn_id": "turn-42"},
             workspace=workspace,
             source_state=_FakeSourceState(
                 store_identity=origin.store_identity,
@@ -635,6 +636,17 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
     assert outcome_after.next_action == "Draft cost section using comparison v2"
     assert outcome_after.revision == 3
 
+    reopened = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    await reopened.initialize()
+    projection = ProjectsReadProjection(reopened, source_reader=_FakeSavedSourceReader(settled_meta))
+    assert settled_meta.last_settled_turn
+    different_turn = replace(settled_meta, last_settled_turn=replace(
+        settled_meta.last_settled_turn, turn_id="turn-other",
+    ))
+    other = await ProjectsReadProjection(
+        reopened, source_reader=_FakeSavedSourceReader(different_turn)
+    ).overview()
+    assert other.projects[0].outcomes[0].sessions[0].progress.settlement_status == "unconfirmed"
     final_detail = await projection.detail(project_id)
     assert final_detail is not None
     final_row = final_detail.project.outcomes[0].sessions[0]
@@ -759,7 +771,8 @@ async def test_runner_report_crash_recovery_replay_conflict_and_new_call_id(
             channel="websocket",
             chat_id="acme-research",
             session_key=session.key,
-            turn_id="turn-10",
+            turn_id="internal-trace",
+            metadata={"webui_turn_id": "turn-10"},
             source_state=owner.read_snapshot().state,
         )
         with request_context(outer_ctx):

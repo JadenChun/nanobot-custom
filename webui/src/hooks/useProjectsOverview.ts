@@ -121,7 +121,8 @@ function errorMessageOf(error: unknown): string {
 
 function hasAnyActiveRun(overview: ProjectsOverviewResponse | null): boolean {
   if (!overview) return false;
-  return overview.has_active_runs || overview.active_run_count > 0;
+  return overview.has_active_runs || overview.active_run_count > 0
+    || Boolean(overview.work_proposals?.some(p => p.sending));
 }
 
 function isDisconnectedStatus(status: string, wsWasOpen: boolean): boolean {

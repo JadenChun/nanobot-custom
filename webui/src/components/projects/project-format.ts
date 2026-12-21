@@ -84,13 +84,32 @@ export function formatObservedTimestamp(iso: string | null, locale: string, now 
   }
 }
 
+// The gateway includes approval waits and stopping turns in its refresh count.
+// Retain totals for sessions outside the loaded page.
+export function runningCount(active: number, rows: SessionAssignmentRowPayload[]): number {
+  const waiting = rows.filter(row => row.live_activity.state === "waiting_approval"
+    || row.live_activity.state === "stopping"
+    || (row.live_activity.state === "running" && (row.recovery_required || row.attention.pending_approvals.length)));
+  return Math.max(0, active - waiting.length);
+}
+
 export function formatStripSummary(overview: ProjectsOverviewResponse, t: TFunction): string {
   const parts: string[] = [];
-  if (overview.active_run_count > 0) {
-    parts.push(t("projects.counts.running", { count: overview.active_run_count }));
+  const rows = overview.projects.flatMap(collectProjectSessions);
+  const running = runningCount(overview.active_run_count, rows);
+  if (running > 0) {
+    parts.push(t("projects.counts.running", { count: running }));
   }
   if (overview.needs_attention_count > 0) {
     parts.push(t("projects.counts.needsYou", { count: overview.needs_attention_count }));
+  }
+  if (!parts.length) {
+    if (rows.some(row => row.recovery_required || row.progress.settlement_status === "interrupted")) {
+      return t("projects.result.interrupted");
+    }
+    if (rows.some(row => row.live_activity.state === "unknown")) return t("projects.activity.unknown");
+    if (rows.some(row => row.live_activity.state === "stopping")) return t("projects.dispatch.stopping");
+    if (rows.some(row => row.live_activity.state === "waiting_approval")) return t("projects.activity.waitingApproval");
   }
   return parts.length ? parts.join(" · ") : t("projects.activity.allIdle");
 }

@@ -4719,6 +4719,7 @@ def close_orphaned_transcript_tail(
     session_key: str,
     *,
     outcome: str = "cancelled",
+    expected_turn_id: str | None = None,
 ) -> bool:
     """Append a terminal ``turn_end`` for an orphaned active transcript tail.
 
@@ -4757,6 +4758,9 @@ def close_orphaned_transcript_tail(
             max_seq = seq
         if rec.get("event") == "user":
             break
+
+    if expected_turn_id is not None and expected_turn_id != turn_id:
+        return False
 
     record: dict[str, Any] = {
         "event": "turn_end",

@@ -3941,11 +3941,23 @@ class GatewayHTTPHandler:
                     raise DispatchError("projects_unavailable")
                 # Both clients represent the same owner, including for capacity and withdrawal.
                 if action == "projects.dispatch.confirm":
-                    if "actor_id" in payload:
-                        raise ValueError("actor_id is server assigned")
-                    result = await dispatcher.confirm_dispatch(
-                        **{**payload, "operation_id": operation_id}
-                    )
+                    if "proposal_id" in payload:
+                        if service.creation is None:
+                            raise DispatchError("projects_unavailable")
+                        if set(payload) != {"proposal_id", "project_id", "decision", "operation_id"}:
+                            raise ValueError("Invalid proposal decision fields")
+                        decision = await service.creation.decide(
+                            self._req_str(payload, "project_id"),
+                            self._req_str(payload, "proposal_id"),
+                            self._req_str(payload, "decision"),
+                        )
+                        return 200, {**decision, "operation_id": operation_id}
+                    if str(payload.get("step_id", "")).startswith("prop_"):
+                        raise ValueError("Use the proposal decision")
+                    if "actor_id" in payload or "expected_start_revision" in payload:
+                        raise ValueError("Dispatch identity is server assigned")
+                    request_fields: dict[str, Any] = {**payload, "operation_id": operation_id}
+                    result = await dispatcher.confirm_dispatch(**request_fields)
                 else:
                     acknowledge = payload.get("acknowledge_uncertain", False)
                     if not isinstance(acknowledge, bool):

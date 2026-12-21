@@ -1469,7 +1469,7 @@ function Shell({
       return next;
     });
   }, [homeSessionKey]);
-  const homeProposals = useMemo(() => (
+  const transcriptProposals = useMemo(() => (
     homeProposalState?.sessionKey === homeSessionKey
       ? homeProposalState.proposals.filter(p => !dismissedHomeProposals.has(`${homeSessionKey}\0${p.proposal_id}`))
       : []
@@ -1514,6 +1514,10 @@ function Shell({
         ? "timed" : "invalidation"
     ),
   });
+  const pendingProposals = projectsOverview.overview?.work_proposals;
+  const homeProposals = pendingProposals
+    ? [...pendingProposals, ...transcriptProposals.filter(p => p.mode === "confirm_decision")]
+    : transcriptProposals.filter(p => !p.managed);
   const [focusDecisionJump, setFocusDecisionJump] = useState<{
     projectId: string;
     decisionEntryId: string;
@@ -3193,7 +3197,7 @@ function Shell({
                     mutationsEnabled={projectsOwnerAllowed}
                     onOpenProjects={onOpenProjects}
                     onOpenChat={onSelectChat}
-                    onRefresh={() => void projectsOverview.refresh({ force: true })}
+                    onRefresh={() => onProjectsMutated()}
                     onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
                     onJumpToDecision={onJumpToProjectDecision}
                   />
@@ -3212,7 +3216,7 @@ function Shell({
                     mutationsEnabled={projectsOwnerAllowed}
                     onOpenProjects={onOpenProjects}
                     onOpenChat={onSelectChat}
-                    onRefresh={() => void projectsOverview.refresh({ force: true })}
+                    onRefresh={() => onProjectsMutated()}
                     onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
                     onJumpToDecision={onJumpToProjectDecision}
                   />

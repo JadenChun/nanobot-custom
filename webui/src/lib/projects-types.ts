@@ -181,6 +181,7 @@ export interface ProjectsOverviewResponse {
   next_cursor: string | null;
   total_projects: number;
   dispatch_capabilities?: DispatchCapabilitiesPayload;
+  work_proposals?: WorkProposalPayload[];
   resolved_proposal_ids?: string[];
 }
 
@@ -578,6 +579,11 @@ export interface WorkProposalPayload extends Partial<{
   [K in keyof DispatchContext]: DispatchContext[K] | null;
 }> {
   proposal_id: string;
+  managed?: boolean;
+  sending?: boolean;
+  delivery_unconfirmed?: boolean;
+  replacement?: string | null;
+  blocked_reason?: string | null;
   presentation_id: string | null;
   mode: WorkProposalMode;
   executable_in_inc3: boolean;

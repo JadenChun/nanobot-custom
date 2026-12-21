@@ -2925,6 +2925,15 @@ export async function revokeProjectArtifact(
 }
 
 // Keep the operation ID on the caller's intent across transport retries.
+export function decideWorkProposal(
+  transport: WebUIMutationTransport, project_id: string, proposal_id: string,
+  decision: "accept" | "dismiss",
+) {
+  return projectMutation(transport, "projects.dispatch.confirm", {
+    project_id, proposal_id, decision, operation_id: decision + "_" + proposal_id,
+  });
+}
+
 export function confirmProjectDispatch(
   transport: WebUIMutationTransport,
   payload: ConfirmDispatchRequest,

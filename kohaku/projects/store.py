@@ -32,7 +32,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 9
+CURRENT_SCHEMA_VERSION = 10
 
 _T = TypeVar("_T")
 
@@ -770,6 +770,14 @@ def _migrate_v9(conn: sqlite3.Connection) -> None:
             conn.execute(index)
 
 
+def _migrate_v10(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS work_proposals (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
+        expires_at INTEGER NOT NULL, reason TEXT
+    )""")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -780,6 +788,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     7: _migrate_v7,
     8: _migrate_v8,
     9: _migrate_v9,
+    10: _migrate_v10,
 }
 
 

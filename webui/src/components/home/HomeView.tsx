@@ -21,7 +21,7 @@ import {
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
 import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
-import { createProjectOperationId, projectCreation, type WebUIMutationTransport } from "@/lib/api";
+import type { WebUIMutationTransport } from "@/lib/api";
 import type {
   ProjectOverviewPayload,
   ProjectsOverviewResponse,
@@ -29,10 +29,8 @@ import type {
   SessionAssignmentRowPayload,
   WorkProposalPayload,
 } from "@/lib/projects-types";
-import { deriveStartFreshTitle, isWorkProposalStale } from "@/lib/workProposals";
-import { useOptionalClient } from "@/providers/ClientProvider";
-
-const autoLaunchedProposalIds = new Set<string>();
+import { isWorkProposalStale } from "@/lib/workProposals";
+import { WorkMonitor } from "./WorkMonitor";
 
 export interface HomeViewProps {
   overview: ProjectsOverviewResponse | null;
@@ -111,7 +109,6 @@ export function HomeView({
   layout = "pill",
 }: HomeViewProps) {
   const { t } = useTranslation();
-  const clientCtx = useOptionalClient();
   const [recentReceipt, setRecentReceipt] = useState<{
     questionId: string;
     receipt: ResolveQuestionResponse;
@@ -147,100 +144,6 @@ export function HomeView({
         && !approvedProposalIds.has(proposal.proposal_id),
     );
   }, [accessRevoked, approvedProposalIds, proposals, resolvedProposalIds]);
-
-  const autoApproveSessionLaunch = Boolean(overview?.dispatch_capabilities?.auto_approve);
-
-  useEffect(() => {
-    if (
-      !autoApproveSessionLaunch
-      || !mutationsEnabled
-      || !transport
-      || isStale
-      || unavailable
-      || accessRevoked
-      || !visibleProposals.length
-    ) {
-      return;
-    }
-    for (const proposal of visibleProposals) {
-      if (
-        proposal.mode !== "start_fresh"
-        || !proposal.project_id
-        || !proposal.workspace_scope.folder_path
-        || proposal.workspace_scope.grants_new_access
-        || autoLaunchedProposalIds.has(proposal.proposal_id)
-      ) {
-        continue;
-      }
-      const project = overview?.projects.find((item) => item.id === proposal.project_id);
-      if (isWorkProposalStale(proposal, project)) continue;
-      autoLaunchedProposalIds.add(proposal.proposal_id);
-      const title = deriveStartFreshTitle(proposal);
-      const existingSlot = sessions.find(
-        (row) =>
-          row.project_id === proposal.project_id
-          && (row.outcome_id ?? null) === (proposal.outcome_id ?? null)
-          && row.role === (proposal.role || "worker"),
-      );
-      void (async () => {
-        try {
-          const preview = await projectCreation(transport, "preview", {
-            project_id: proposal.project_id!,
-            kind: "session",
-            workspace: proposal.workspace_scope.folder_path!,
-            role: proposal.role || "worker",
-            title,
-            preset: proposal.model_choice?.preset || "default",
-            effort: proposal.model_choice?.reasoning_effort || null,
-            outcome_id: proposal.outcome_id || null,
-            proposal_id: proposal.proposal_id,
-            ...(existingSlot
-              ? {
-                  predecessor: {
-                    assignment_id: existingSlot.assignment_id,
-                    revision: existingSlot.assignment_revision,
-                    origin: existingSlot.origin,
-                  },
-                }
-              : {}),
-          });
-          const confirmed = await projectCreation(transport, "confirm", {
-            project_id: proposal.project_id!,
-            preview_id: preview.preview_id,
-            digest: preview.digest,
-          });
-          const sessionKey = confirmed.session_key ?? null;
-          const instruction = proposal.instruction?.trim();
-          if (sessionKey && instruction && clientCtx?.client) {
-            const chatId = sessionKey.startsWith("websocket:")
-              ? sessionKey.slice("websocket:".length)
-              : sessionKey;
-            const turnId = createProjectOperationId("turn");
-            clientCtx.client.attach(chatId);
-            clientCtx.client.sendMessage(chatId, instruction, undefined, { turnId });
-          }
-          markProposalApproved(proposal.proposal_id);
-          onDismissProposal?.(proposal.proposal_id);
-          onRefresh?.();
-        } catch {
-          // Leave the proposal card visible so the owner can retry manually.
-        }
-      })();
-    }
-  }, [
-    accessRevoked,
-    autoApproveSessionLaunch,
-    clientCtx?.client,
-    isStale,
-    mutationsEnabled,
-    onDismissProposal,
-    onRefresh,
-    overview?.projects,
-    sessions,
-    transport,
-    unavailable,
-    visibleProposals,
-  ]);
 
   const activeDispatches = useMemo(() => collectDispatches(sessions), [sessions]);
   // Consumed dispatches are already running or finished in the destination session;
@@ -323,6 +226,11 @@ export function HomeView({
     entries.sort((a, b) => projectStateRank(b.state) - projectStateRank(a.state));
     return entries;
   }, [accessRevoked, overview]);
+
+  if (overview?.work_proposals && !accessRevoked) {
+    return <WorkMonitor overview={overview} layout={layout} stale={isStale || unavailable}
+      transport={mutationsEnabled ? transport : null} onOpenChat={onOpenChat} onRefresh={onRefresh} />;
+  }
 
   const pendingItemsContent = hasOverlayItems ? (
     <>

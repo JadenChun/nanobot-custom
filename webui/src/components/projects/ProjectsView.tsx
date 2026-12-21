@@ -66,6 +66,7 @@ import { WorkQuestionCard } from "./WorkQuestionCard";
 import { ProjectActionConfirm } from "./ProjectActionConfirm";
 import {
   collectProjectSessions,
+  runningCount,
   formatActivityDirection,
   formatAttentionKindLabel,
   formatModelMetadata,
@@ -440,7 +441,8 @@ function ProjectsSection({
   const Heading = controls ? "h2" : "h1";
   const projects = overview?.projects ?? [];
   const totalCount = overview?.total_projects ?? projects.length;
-  const activeRunCount = overview?.active_run_count ?? 0;
+  const activeRunCount = overview
+    ? runningCount(overview.active_run_count, overview.projects.flatMap(collectProjectSessions)) : 0;
   const needsAttentionCount = overview?.needs_attention_count ?? 0;
 
   return (
@@ -798,6 +800,7 @@ function ProjectRow({
   }, [focusDecisionId, onClearFocusDecision]);
 
   const activeSessions = useMemo(() => collectProjectSessions(project), [project]);
+  const running = runningCount(project.counts.active_runs, activeSessions);
   const active = collectDispatches(activeSessions, detail?.active_dispatches);
   const decisions = detail?.decisions ?? [];
   const flaggedResults = detail?.flagged_results ?? [];
@@ -1008,10 +1011,10 @@ function ProjectRow({
             <h2 className="break-words text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
               {project.name}
             </h2>
-            {project.counts.active_runs > 0 ? (
+            {running > 0 ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-                {t("projects.counts.running", { count: project.counts.active_runs })}
+                {t("projects.counts.running", { count: running })}
               </span>
             ) : null}
             {project.counts.needs_attention > 0 ? (

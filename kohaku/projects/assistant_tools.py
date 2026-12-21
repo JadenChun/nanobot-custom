@@ -1,4 +1,4 @@
-"""Main-assistant-only lookup and suggest-only proposal tools (Increment 3 WP-9)."""
+"""Project lookup and work proposals for the Home assistant."""
 
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ from kohaku.projects.store import SchemaMigrationError, WorkStore, WorkStoreErro
 
 if TYPE_CHECKING:
     from kohaku.config.schema import Config
+    from kohaku.projects.creation import ProjectCreation
 
 LOOKUP_TOOL_NAME = "lookup_project_work"
 PROPOSE_TOOL_NAME = "propose_work_action"
@@ -132,6 +133,7 @@ class _ProposalDispatchContext(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    start_revision: int | None = None
     step_id: str
     step_revision: PositiveInt
     assignment_revision: PositiveInt
@@ -143,11 +145,17 @@ class _ProposalDispatchContext(BaseModel):
 
 
 class WorkProposalPayload(BaseModel):
-    """Frozen Section 3 suggest-only work proposal payload."""
+    """Work proposal with gateway-verified dispatch fields."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     proposal_id: str
+    start_revision: int | None = None
+    managed: bool = False
+    sending: bool = False
+    delivery_unconfirmed: bool = False
+    blocked_reason: str | None = None
+    replacement: str | None = None
     presentation_id: str | None = None
     mode: ProposalMode
     executable_in_inc3: bool
@@ -284,9 +292,13 @@ def _serialize_project_match(
                 "session_key": r.session_key,
                 "origin_status": r.origin_status,
                 "live_state": r.live_activity.state,
-                "is_running": r.live_activity.state in {"running", "waiting_approval", "stopping"},
+                "is_running": r.live_activity.state == "running",
                 "recovery_required": r.recovery_required,
                 "working_direction": r.live_activity.direction,
+                "dispatches": [
+                    {"mode": item.mode, "status": item.status, "label": item.delivery_label}
+                    for item in r.active_dispatches
+                ],
                 "settlement_status": r.progress.settlement_status,
                 "last_settled_disposition": r.progress.last_settled_disposition,
                 "last_settled_at": r.progress.last_settled_at,
@@ -305,8 +317,8 @@ def _serialize_project_match(
                     else (
                         {
                             "status_note": (
-                                "Session is NOT running (live state unknown / unclean turn boundary). "
-                                "Do not report it as running; inspect or propose mode='start_fresh'."
+                                "Kohaku cannot verify the current session state. "
+                                "Check the session before proposing more work."
                             )
                         }
                         if r.live_activity.state == "unknown"
@@ -640,7 +652,7 @@ def _to_proposal_model_choice(choice: ResolvedModelChoice | None) -> ProposalMod
 
 
 class ProposeWorkActionTool(Tool):
-    """Suggest-only work action proposal tool for Kohaku Home (never sends or mutates)."""
+    """Offer a work action under the owner dispatch policy."""
 
     def __init__(
         self,
@@ -667,6 +679,7 @@ class ProposeWorkActionTool(Tool):
         self._session_reader = session_reader
         self._default_workspace = default_workspace
         self._reuse_policy = ReusePolicy(work_store)
+        self.creation: ProjectCreation | None = None
 
     def _current_config(self) -> Config | None:
         if self._config_provider is None:
@@ -685,8 +698,8 @@ class ProposeWorkActionTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Emit a structured, gateway-validated, suggest-only work proposal for the owner. "
-            "Never sends routed turns, never modifies work state, and never grants workspace access. "
+            "Offer work to the owner. The gateway can automatically start a new session "
+            "only under the owner policy. Check the receipt before you report delivery. "
             "Returns mode='clarify' whenever targets are ambiguous, references are expired/prose, "
             "constraints conflict, or negative instructions appear."
         )
@@ -818,6 +831,9 @@ class ProposeWorkActionTool(Tool):
             )
 
         proposal = await self._build_validated_proposal(req_ctx=req_ctx, params=kwargs)
+        if (self.creation and req_ctx and req_ctx.source_state and proposal.project_id
+                and proposal.mode in {"reuse_idle", "steer_active", "queue_next_turn", "start_fresh"}):
+            proposal = await self.creation.offer(proposal, SourceOrigin.from_origin(req_ctx.source_state))
         return json.dumps(proposal.model_dump(mode="json"), ensure_ascii=False)
 
     async def _build_validated_proposal(
@@ -1464,8 +1480,7 @@ class ProposeWorkActionTool(Tool):
                 folder_path=folder_path,
                 shared_context_summary=scope_summary,
                 fit_rationale=(
-                    f"Proposes allocating a fresh Sandbox session for {project_rec.name if project_rec else 'project'} "
-                    "(suggest-only in Increment 3)."
+                    f"New sandbox session for {project_rec.name if project_rec else 'project'}."
                 ),
                 warnings=warnings,
                 clarification_prompt=None,
@@ -1609,13 +1624,12 @@ class ProposeWorkActionTool(Tool):
                 )
             rationale = (
                 f"{dest_row.title} is actively running on {project_rec.name}; "
-                "proposes mid-turn steering guidance (suggest-only in Increment 3)."
+                "send guidance to the active turn."
             )
         else:
             # queue_next_turn
             rationale = (
-                f"Proposes queuing a follow-up turn for {dest_row.title} on {project_rec.name} "
-                "(suggest-only in Increment 3)."
+                f"Queue a follow-up turn for {dest_row.title} on {project_rec.name}."
             )
 
         return await self._finalize(
@@ -2010,7 +2024,9 @@ class ProposeWorkActionTool(Tool):
             ):
                 return None
             if mode == "reuse_idle":
-                return context if run is None and not meta.has_execution_lease else None
+                if run is None and not meta.has_execution_lease:
+                    return context.model_copy(update={"start_revision": meta.state.revision})
+                return None
             if run is not None:
                 turn_id = _opt_str(run.get("turn_id"))
                 run_id = _opt_str(run.get("run_id"))
@@ -2079,6 +2095,8 @@ class ProposeWorkActionTool(Tool):
                 )
             if dispatch_context is None:
                 warnings = [*warnings, (
+                    "Dispatch context could not be verified. No verified predecessor turn is available. Check the session before queuing work."
+                    if mode == "queue_next_turn" else
                     "Dispatch context could not be verified. Refresh and ask Home for a new proposal."
                 )]
 

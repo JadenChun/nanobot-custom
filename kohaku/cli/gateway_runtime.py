@@ -502,6 +502,8 @@ def attach_home_assistant_tools(
         session_reader=session_reader,
         default_workspace=default_workspace,
     )
+    if mutations is not None:
+        propose_tool.creation = mutations.creation
     home_tools: list[tuple[str, Tool]] = [
         (LOOKUP_TOOL_NAME, lookup_tool),
         (PROPOSE_TOOL_NAME, propose_tool),
@@ -730,6 +732,7 @@ def _run_gateway(
             )
             projects_projection = ProjectsReadProjection(
                 work_store,
+                home_key=_home_session_key,
                 dispatcher=dispatch_runtime.dispatcher,
                 source_reader=session_manager,
                 run_state_reader=agent.run_control,
@@ -742,7 +745,7 @@ def _run_gateway(
             projects_mutations = ProjectsMutationService(
                 work_store,
                 dispatcher=dispatch_runtime.dispatcher,
-                creation=ProjectCreation(dispatch_runtime),
+                creation=ProjectCreation(dispatch_runtime, home_key=_home_session_key),
                 shared_artifacts=shared_artifacts,
                 memory_guard=memory_guard,
                 source_reader=session_manager,

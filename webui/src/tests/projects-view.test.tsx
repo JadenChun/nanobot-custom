@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { HomeView } from "@/components/home/HomeView";
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import { ProjectsView } from "@/components/projects/ProjectsView";
 import { useProjectsOverview } from "@/hooks/useProjectsOverview";
@@ -1030,6 +1031,43 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     }];
     return proposal;
   }
+
+  it("keeps same-role requests separate after refresh and explains a missing predecessor", async () => {
+    const p = { ...seedHomeProposal(), managed: true };
+    const overview = appProposalOverview!;
+    const transport = { requestMutation: vi.fn().mockResolvedValue({ state: "sending" }) };
+    const props = { transport, isStale: false, onOpenProjects: vi.fn(), onOpenChat: vi.fn() };
+    const second = { ...p, step_id: "prop_b", proposal_id: "prop_b", instruction: "Review estimates" };
+    const blocked = { ...p, mode: "queue_next_turn" as const, proposal_id: "prop_c",
+      blocked_reason: "No verified predecessor turn is available.", instruction: "Follow up" };
+    const view = (items: WorkProposalPayload[]) => <HomeView {...props} layout="rail"
+      overview={{ ...overview, work_proposals: items }} />;
+    const { rerender } = render(view([p, second, blocked]));
+    rerender(view([p, second, blocked]));
+    expect(screen.getByText(blocked.blocked_reason)).toBeVisible();
+    const buttons = screen.getAllByRole("button", { name: "Accept" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledTimes(1));
+    rerender(view([second, blocked]));
+    expect(screen.getByText("Review estimates")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+  });
+
+  it("distinguishes approval waits from running sessions and keeps unknown mobile status visible", () => {
+    const overview = sampleOverview();
+    overview.work_proposals = [];
+    const rows = overview.projects[0].outcomes[0].sessions;
+    rows[1].live_activity.state = "waiting_approval";
+    const props = { overview, isStale: false, onOpenProjects: vi.fn(), onOpenChat: vi.fn() };
+    const { rerender } = render(<HomeView {...props} layout="rail" />);
+    expect(screen.getByText(/1 running/)).toBeVisible();
+    expect(screen.getByText("Needs tool approval")).toBeVisible();
+    rows[0].live_activity.state = "unknown";
+    rerender(<HomeView {...props} layout="pill" />);
+    expect(screen.getByText(/Status unknown/)).toBeVisible();
+    expect(screen.queryByText(/All idle/)).toBeNull();
+  });
 
   it.each([
     { label: "missing control chat", controlSessionKey: "", failure: null, missing: true },

@@ -7,8 +7,10 @@ import base64
 import binascii
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
@@ -21,6 +23,7 @@ from kohaku.projects.models import (
     AssignmentRecord,
     OutcomeDisposition,
     ProjectRecord,
+    SourceOrigin,
     WorkEntryRecord,
     utc_now,
 )
@@ -308,6 +311,7 @@ class ProjectsOverviewResponse(BaseModel):
     next_cursor: str | None = None
     total_projects: int
     dispatch_capabilities: DispatchCapabilitiesPayload | None = None
+    work_proposals: list[dict[str, Any]] = Field(default_factory=list)
     resolved_proposal_ids: list[str] = Field(default_factory=list)
 
 
@@ -742,6 +746,7 @@ class ProjectsReadProjection:
         self,
         store: WorkStore,
         *,
+        home_key: Callable[[], str | None] | None = None,
         source_reader: SavedSourceReader | None = None,
         run_state_reader: RunStateReader | None = None,
         approvals_reader: ApprovalsReader | None = None,
@@ -754,6 +759,7 @@ class ProjectsReadProjection:
         mutations_enabled: bool = False,
     ) -> None:
         self._store = store
+        self._home_key = home_key
         self._source_reader = source_reader
         self._run_state_reader = run_state_reader
         self._approvals_reader = approvals_reader
@@ -780,79 +786,86 @@ class ProjectsReadProjection:
 
         return await export_project(self._store, project_id)
 
-    async def _resolved_proposal_ids(self) -> list[str]:
-        """Return proposal IDs already fulfilled by a dispatch or completed session launch."""
+    async def _proposals(
+        self, projects: set[str], metadata: _RequestMetadata
+    ) -> tuple[list[str], list[dict[str, Any]]]:
+        current = None
+        if self._home_key:
+            home = self._home_key()
+            if not home:
+                return [], []
+            _, current, _ = await self._read_saved_metadata(home)
+            if not current:
+                return [], []
 
-        def _query(conn: Any) -> list[str]:
-            resolved: set[str] = set()
-            for row in conn.execute(
-                """SELECT DISTINCT step_id FROM dispatch_attempts
-                   WHERE status NOT IN ('rejected', 'withdrawn')
-                     AND step_id IS NOT NULL AND step_id != ''"""
-            ).fetchall():
-                resolved.add(str(row[0]))
-            for row in conn.execute(
-                """SELECT DISTINCT json_extract(preview, '$.draft.proposal_id')
-                   FROM creation_previews
-                   WHERE state = 'ready'
-                     AND json_extract(preview, '$.draft.proposal_id') IS NOT NULL"""
-            ).fetchall():
-                if row[0]:
-                    resolved.add(str(row[0]))
-            latest_activity_by_project: dict[str, str] = {}
-            for row in conn.execute(
-                "SELECT project_id, MAX(started_at) FROM assignments GROUP BY project_id"
-            ).fetchall():
-                if row[0] and row[1]:
-                    latest_activity_by_project[str(row[0])] = str(row[1])
-            for row in conn.execute(
-                """SELECT project_id, MAX(created_at) FROM dispatch_attempts
-                   WHERE status NOT IN ('rejected', 'withdrawn')
-                   GROUP BY project_id"""
-            ).fetchall():
-                if row[0] and row[1]:
-                    pid, ts = str(row[0]), str(row[1])
-                    if ts > latest_activity_by_project.get(pid, ""):
-                        latest_activity_by_project[pid] = ts
-
-            presentations: list[tuple[str, str, str]] = []
-            latest_proposal_by_project: dict[str, str] = {}
-            for row in conn.execute(
-                """SELECT items_json, created_at FROM delivered_presentations
-                   WHERE card_kind = 'work_proposal'"""
-            ).fetchall():
-                created_at = str(row[1] or "")
-                try:
-                    items = json.loads(row[0])
-                except Exception:
+        def read(conn: Any) -> tuple[list[str], list[dict[str, Any]]]:
+            resolved: list[str] = []
+            pending: list[dict[str, Any]] = []
+            for row in conn.execute("""SELECT w.*, w.expires_at <= unixepoch() AS expired,
+                    EXISTS(SELECT 1 FROM dispatch_attempts d WHERE d.step_id=w.id
+                    AND d.project_id=w.project_id AND d.status!='rejected') AS submitted
+                    FROM work_proposals w WHERE w.expires_at > unixepoch() - 900
+                    OR w.state IN ('sending','uncertain') ORDER BY w.rowid DESC"""):
+                if row["project_id"] not in projects:
                     continue
-                if not isinstance(items, list):
+                if current and not SourceOrigin.model_validate_json(row["source"]).same_origin(current.state):
                     continue
-                for item in items:
-                    if not isinstance(item, dict):
-                        continue
-                    item_id = item.get("item_id")
-                    proj_id = item.get("project_id")
-                    if isinstance(item_id, str) and isinstance(proj_id, str):
-                        presentations.append((item_id, proj_id, created_at))
-                        if created_at > latest_proposal_by_project.get(proj_id, ""):
-                            latest_proposal_by_project[proj_id] = created_at
-
-            for item_id, proj_id, created_at in presentations:
-                if not created_at:
-                    continue
-                latest_activity = latest_activity_by_project.get(proj_id, "")
-                latest_prop = latest_proposal_by_project.get(proj_id, "")
-                if (latest_activity and latest_activity >= created_at) or (
-                    latest_prop and latest_prop > created_at
+                if row["submitted"] or row["state"] in ("accepted", "dismissed") or (
+                    row["expired"] and row["state"] == "pending"
                 ):
-                    resolved.add(item_id)
-            return sorted(resolved)
+                    resolved.append(row["id"])
+                    continue
+                payload: dict[str, Any] = json.loads(row["payload"])
+                if row["state"] == "uncertain":
+                    payload["delivery_unconfirmed"] = True
+                if row["state"] == "sending":
+                    payload["sending"] = True
+                if row["reason"]:
+                    payload["blocked_reason"] = row["reason"]
+                pending.append(payload)
+            return resolved, pending
 
-        try:
-            return await self._store.run_read(_query)
-        except Exception:
-            return []
+        resolved, pending = await self._store.run_read(read)
+        config = self._current_config()
+        for p in pending:
+            if p.get("sending") or p.get("blocked_reason"):
+                continue
+            mode = {"steer_active": "steer", "queue_next_turn": "next_turn"}.get(p["mode"], "start")
+            if config and not getattr(config.superagent.dispatch, mode):
+                p["blocked_reason"] = "The owner disabled this dispatch mode."
+                continue
+            if config and p.get("model_choice"):
+                from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
+
+                choice = ResolvedModelChoice.model_validate(p["model_choice"])
+                if not recheck_model_choice(config, choice).ok:
+                    p["blocked_reason"] = "The model changed. Ask for a new proposal."
+                    continue
+            if p["mode"] == "start_fresh":
+                continue
+            key = p["destination_session_key"]
+            saved = metadata.saved.get(key)
+            target = saved[1] if saved else None
+            if (not target or not SourceOrigin.model_validate(p["expected_origin"]).same_origin(target.state)
+                    or (mode == "start" and (target.has_execution_lease
+                                            or target.state.revision != p["start_revision"]))):
+                p["blocked_reason"] = "The destination changed. Ask for a new proposal."
+                continue
+            if mode in {"steer", "next_turn"}:
+                run = self._run_state_reader.snapshot(key) if self._run_state_reader else None
+                if mode == "steer":
+                    if (not run or run.get("run_id") != p["target_run_id"]
+                            or run.get("turn_id") != p["target_turn_id"]
+                            or run.get("state") != "running" or run.get("can_steer") is not True):
+                        p["blocked_reason"] = "The run changed. Ask for a new proposal."
+                else:
+                    settled = target.last_settled_turn
+                    prior = run.get("turn_id") if run else (
+                        settled.turn_id if settled and settled.disposition == "completed" else None
+                    )
+                    if not prior or prior != p["predecessor_turn_id"]:
+                        p["blocked_reason"] = "The previous turn changed. Ask for a new proposal."
+        return resolved, pending
 
     def _current_capabilities(self) -> DispatchCapabilitiesPayload | None:
         if self._capabilities is None:
@@ -974,7 +987,7 @@ class ProjectsReadProjection:
             else None
         )
 
-        resolved_proposal_ids = await self._resolved_proposal_ids()
+        resolved_proposal_ids, proposals = await self._proposals(page_ids, metadata)
         return ProjectsOverviewResponse(
             observed_at=utc_now().isoformat(),
             freshness=self._freshness,
@@ -987,6 +1000,7 @@ class ProjectsReadProjection:
             total_projects=len(all_projects),
             dispatch_capabilities=self._current_capabilities(),
             resolved_proposal_ids=resolved_proposal_ids,
+            work_proposals=proposals,
         )
 
     async def detail(
@@ -1619,6 +1633,16 @@ class ProjectsReadProjection:
         elif not settled_in_scope or settled is None:
             settlement_status = "none"
         elif settled.disposition == "completed":
+            # Older worker reports stored the internal session clock ID. Only one
+            # such trace may correspond to this exact run in the assignment.
+            run_turns = {
+                e.payload.source_turn_id for e in result_entries
+                if e.payload.source_run_id == settled.run_id and e.payload.covers_turn
+            }
+            legacy = next(iter(run_turns)) if len(run_turns) == 1 else None
+            trace = legacy and re.fullmatch(
+                re.escape(assignment.origin.session_key) + r":[0-9]{19}", legacy
+            )
             covered = any(
                 entry.payload.covers_turn
                 and entry.payload.source_origin is not None
@@ -1627,6 +1651,14 @@ class ProjectsReadProjection:
                 and (
                     settled.turn_id is None
                     or entry.payload.source_turn_id == settled.turn_id
+                    or (
+                        bool(trace)
+                        and entry.actor_kind == "worker"
+                        and entry.actor_id == assignment.origin.session_key
+                        and (entry.operation_id or "").startswith("op_wr_")
+                        and entry.payload.source_revision is not None
+                        and entry.created_at <= datetime.fromisoformat(settled.settled_at)
+                    )
                 )
                 and (
                     entry.payload.source_revision is None

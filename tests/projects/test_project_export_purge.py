@@ -81,10 +81,12 @@ async def test_export_content_all_tables_json_and_no_blobs(tmp_path: Path) -> No
     assert body['format'] == 'kohaku.project-export' and body['version'] == 1
     assert body['exported_at']
     tables = body['tables']
-    assert set(tables) == {'projects', 'outcomes', 'assignments', 'work_entries', 'shared_artifacts',
+    populated_tables = {'projects', 'outcomes', 'assignments', 'work_entries', 'shared_artifacts',
                            'delivered_presentations', 'dispatch_attempts', 'launch_reservations',
                            'creation_previews', 'memory_exclusions', 'operation_receipts'}
-    assert all(tables.values())
+    assert set(tables) == populated_tables | {'work_proposals'}
+    assert all(tables[name] for name in populated_tables)
+    assert not tables['work_proposals']
     assert tables['projects'][0]['workspace_refs'] == [str(tmp_path)]
     assert tables['work_entries'][0]['payload']['summary'] == 'Archive me'
     assert tables['launch_reservations'][0]['confirmed'] == {}
@@ -228,7 +230,7 @@ async def test_purge_v8_migration_keeps_original_receipt_scope(tmp_path: Path, m
             (id,store_identity,session_key,reason,project_id,created_at)
             VALUES ('x','store','websocket:old','project_linked',?,'now')""", (project_id,)).rowcount)
     store = WorkStore(store.db_path, owner_store_id='store')
-    assert await store.initialize() == 9
+    assert await store.initialize() == schema.CURRENT_SCHEMA_VERSION
     service = ProjectsMutationService(store)
     await service.purge_project(operation_id='purge', project_id=project_id, confirm_name='Migrated')
     assert (await service.create_project(operation_id='create', name='Migrated'))['replayed']

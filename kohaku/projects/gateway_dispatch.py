@@ -19,6 +19,7 @@ from kohaku.projects.model_routing import (
     ResolvedModelChoice,
     resolve_routing_choice,
 )
+from kohaku.projects.protocols import SavedSourceStateLike
 from kohaku.projects.reuse_policy import extract_workspace_scope_fields
 from kohaku.session.pending_followups import ROUTED_STEER_SENDER, restore_pending_followup_id
 from kohaku.session.routed_queue import DestinationRoutedQueue, RoutedInputRecord
@@ -72,14 +73,18 @@ class GatewayDispatch:
             settle_interrupted=self.settle_interrupted,
         )
 
-    async def settle_interrupted(self, session_key: str) -> bool:
+    async def settle_interrupted(self, expected: SavedSourceStateLike) -> bool:
         """Settle dangling tool calls after explicit owner dispatch confirmation."""
         from kohaku.bus.outbound_events import RecoveryStateEvent, outbound_message_for_event
         from kohaku.session.execution_owner import ExecutionBusyError
         from kohaku.session.recovery import RecoveryCoordinator, recovery_state_from_metadata
         from kohaku.session.source import SourceValidationError
+        from kohaku.session.source_store import SourceState
         from kohaku.webui.session_identity import webui_chat_id
 
+        if not isinstance(expected, SourceState):
+            return False
+        session_key = expected.session_key
         backend = self.agent.sessions.source_backend(session_key)
         if backend is None:
             return False
@@ -88,7 +93,9 @@ class GatewayDispatch:
         meta = raw_meta if isinstance(raw_meta, dict) else {}
         prior_state = recovery_state_from_metadata(meta)
         try:
-            await asyncio.to_thread(backend.source.acknowledge_interrupted_execution, session_key)
+            await asyncio.to_thread(
+                backend.source.acknowledge_interrupted_execution, session_key, expected=expected
+            )
         except (SourceValidationError, ExecutionBusyError):
             return False
         self.agent.sessions.invalidate(session_key)
@@ -121,6 +128,12 @@ class GatewayDispatch:
         except Exception:
             logger.warning("Projects creation startup sweep requires owner review")
         await self.dispatcher.reconcile_all_pending(interrupt_delivery=True)
+        # A restart must never turn an uncertain send into another first instruction.
+        await self.dispatcher.store.run_write(lambda c: c.execute(
+            """UPDATE work_proposals SET state='uncertain',
+               reason='Delivery interrupted. Check the session in Projects.'
+               WHERE state='sending'"""
+        ).rowcount)
         self.agent.on_turn_settled = lambda key, turn, clean: self.spawn(
             self.settle(key, turn, clean)
         )

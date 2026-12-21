@@ -19,7 +19,7 @@ import {
   correctProjectDecision,
   createProjectOperationId,
   parseProjectMutationError,
-  projectCreation,
+  decideWorkProposal,
   resolveProjectQuestion,
   updateProjectOutcome,
   type WebUIMutationTransport,
@@ -41,7 +41,6 @@ import type {
   WorkProposalPayload,
 } from "@/lib/projects-types";
 import { cn } from "@/lib/utils";
-import { deriveStartFreshTitle } from "@/lib/workProposals";
 import { useOptionalClient } from "@/providers/ClientProvider";
 
 import { DispatchStatusBadge, dispatchButton } from "./DispatchStatusBadge";
@@ -201,7 +200,6 @@ async function executeInc2OwnerHint(
 
 export function WorkProposalCard({
   proposal,
-  replaceAssignment = null,
   dispatchCapabilities,
   onDispatchConfirmed,
   activeDispatches,
@@ -235,14 +233,6 @@ export function WorkProposalCard({
 
   const isClarify = proposal.mode === "clarify";
   const intent = dispatchIntent(proposal);
-  const canLaunchStartFresh = Boolean(
-    proposal.mode === "start_fresh"
-    && mutationsEnabled
-    && transport
-    && proposal.project_id
-    && proposal.workspace_scope.folder_path
-    && !proposal.workspace_scope.grants_new_access,
-  );
   const isRoutedPreview = ROUTED_SEND_MODES.has(proposal.mode);
   const hint = proposal.owner_action_hint;
   const canShowOwnerConfirm = Boolean(
@@ -335,6 +325,11 @@ export function WorkProposalCard({
     hint && isAllowedInc2Action(hint.action)
       ? (hint.label?.trim() || defaultConfirmButtonLabel(hint.action, t))
       : "";
+
+  if (proposal.managed) {
+    return <ProposalDecision proposal={proposal} transport={mutationsEnabled ? transport : null}
+      isStale={isStale} onRefresh={onRefresh} allowDismiss />;
+  }
 
   const headerProject = proposal.project_name?.trim() || null;
   const headerDestination = proposal.destination_label?.trim() || null;
@@ -693,16 +688,6 @@ export function WorkProposalCard({
               onDispatchConfirmed={onDispatchConfirmed}
               activeDispatches={activeDispatches}
             />
-          ) : canLaunchStartFresh && transport ? (
-            <StartFreshControl
-              proposal={proposal}
-              replaceAssignment={replaceAssignment}
-              transport={transport}
-              isStale={isStale}
-              onOpenChat={onOpenChat}
-              onDismiss={onDismiss}
-              onRefresh={onRefresh}
-            />
           ) : isRoutedPreview ? (
             <span
               data-testid="work-proposal-preview-notice"
@@ -794,126 +779,59 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
   };
 }
 
-function StartFreshControl({
-  proposal,
-  replaceAssignment = null,
-  transport,
-  isStale,
-  onOpenChat,
-  onDismiss,
-  onRefresh,
-}: {
-  proposal: WorkProposalPayload;
-  replaceAssignment?: SessionAssignmentRowPayload | null;
-  transport: WebUIMutationTransport;
-  isStale: boolean;
-  onOpenChat?: (sessionKey: string) => void;
-  onDismiss?: (proposalId: string) => void;
-  onRefresh?: () => void;
-}) {
+export function ProposalDecision({
+  proposal: p, transport, isStale, onRefresh, allowDismiss = false,
+}: WorkProposalCardProps & { allowDismiss?: boolean }) {
   const { t } = useTranslation();
-  const clientCtx = useOptionalClient();
-  const [busy, setBusy] = useState(false);
-  const [createdSessionKey, setCreatedSessionKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const launch = async () => {
-    if (busy || isStale || createdSessionKey || !proposal.project_id || !proposal.workspace_scope.folder_path) return;
-    setBusy(true);
-    setError(null);
-    const title = deriveStartFreshTitle(proposal);
+  const [decision, setDecision] = useState<"accept" | "dismiss" | null>(null);
+  const [failed, setFailed] = useState<WorkProposalPayload | null>(null);
+  const error = failed === p || p.delivery_unconfirmed;
+  const sending = p.sending || (decision === "accept" && !p.blocked_reason);
+  const reason = p.blocked_reason || (isStale ? t("projects.stale.badge") : null);
+  const details = <>
+    {p.replacement && <p>{t("projects.monitor.replaces", "Replaces")} {p.replacement}</p>}
+    <p className="whitespace-pre-wrap">{p.instruction}</p>
+    <div className="text-xs leading-relaxed text-muted-foreground">
+      {p.workspace_scope.folder_path}
+      {p.mode === "start_fresh" && <p>{t("projects.monitor.scope", "Sandbox · Allow writes in this folder")}</p>}
+      <p>{p.workspace_scope.shared_context_summary}</p>
+      <p>{p.model_choice?.locality_disclosure}</p>
+    </div>
+    {p.warnings.filter(w => w !== reason).map(w => <p key={w}>{w}</p>)}
+  </>;
+  async function decide(action: "accept" | "dismiss") {
+    if (!transport || !p.project_id || sending || isStale || decision === "dismiss") return;
+    setDecision(action);
     try {
-      const preview = await projectCreation(transport, "preview", {
-        project_id: proposal.project_id,
-        kind: "session",
-        workspace: proposal.workspace_scope.folder_path,
-        role: proposal.role || "worker",
-        title,
-        preset: proposal.model_choice?.preset || "default",
-        effort: proposal.model_choice?.reasoning_effort || null,
-        outcome_id: proposal.outcome_id || null,
-        proposal_id: proposal.proposal_id,
-        ...(replaceAssignment
-          ? {
-              predecessor: {
-                assignment_id: replaceAssignment.assignment_id,
-                revision: replaceAssignment.assignment_revision,
-                origin: replaceAssignment.origin,
-              },
-            }
-          : {}),
-      });
-      const confirmed = await projectCreation(transport, "confirm", {
-        project_id: proposal.project_id,
-        preview_id: preview.preview_id,
-        digest: preview.digest,
-      });
-      const sessionKey = confirmed.session_key ?? null;
-      setCreatedSessionKey(sessionKey);
-      const instruction = proposal.instruction?.trim();
-      if (sessionKey && instruction && clientCtx?.client) {
-        const chatId = sessionKey.startsWith("websocket:")
-          ? sessionKey.slice("websocket:".length)
-          : sessionKey;
-        const turnId = createProjectOperationId("turn");
-        clientCtx.client.attach(chatId);
-        clientCtx.client.sendMessage(chatId, instruction, undefined, { turnId });
-      }
-      if (sessionKey) {
-        onDismiss?.(proposal.proposal_id);
-      }
-      onRefresh?.();
-    } catch (reason) {
-      const parsed = parseProjectMutationError(reason);
-      setError(
-        parsed?.detail
-        || (reason instanceof Error ? reason.message : t("projects.dispatch.failed")),
-      );
+      await decideWorkProposal(transport, p.project_id, p.proposal_id, action);
+    } catch {
+      setFailed(p);
+      setDecision(null);
     } finally {
-      setBusy(false);
+      onRefresh?.();
     }
-  };
-
-  if (createdSessionKey) {
-    return (
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-        <span role="status" className="font-medium text-foreground">
-          {t("projects.proposal.sessionStarted", { defaultValue: "Session started." })}
-        </span>
-        {onOpenChat ? (
-          <button
-            type="button"
-            className={dispatchButton}
-            onClick={() => onOpenChat(createdSessionKey)}
-          >
-            {t("projects.actions.openChat", { defaultValue: "Open chat" })}
-          </button>
-        ) : null}
-      </div>
-    );
   }
-
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-      {error ? (
-        <span role="alert" className="text-destructive">
-          {error}
-        </span>
-      ) : null}
-      <button
-        type="button"
-        data-testid="work-proposal-launch-session"
-        className="inline-flex min-h-8 shrink-0 items-center rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
-        disabled={busy || isStale}
-        onClick={() => void launch()}
-      >
-        {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-        <span>
-          {replaceAssignment
-            ? t("projects.proposal.replaceAndLaunch", { defaultValue: "Replace & launch session" })
-            : t("projects.proposal.launchSession", { defaultValue: "Launch session" })}
-        </span>
-      </button>
+    <div className="my-2 space-y-2 rounded-xl bg-amber-500/[.07] p-3 text-sm [overflow-wrap:anywhere]">
+      <div role="status" className="text-xs font-medium text-amber-800 dark:text-amber-300">
+        {sending ? t("projects.monitor.sending", "Sending") : decision === "dismiss" ? t("projects.proposal.dismiss")
+          : error ? t("projects.dispatch.unconfirmed") : reason ? t("projects.monitor.blocked", "Cannot dispatch")
+          : t("projects.monitor.approval", "Needs approval")}
+      </div>
+      <p className="font-medium">{formatModeLabel(p.mode, t)} · {p.destination_label || p.role}</p>
+      {reason && <p>{reason}</p>}
+      {reason || sending || error ? <details className="space-y-2">
+        <summary className="cursor-pointer text-xs text-muted-foreground">
+          {t("projects.monitor.details", "Instruction and access")}
+        </summary>
+        {details}
+      </details> : details}
+      {transport && !sending && decision !== "dismiss" && <div className="flex flex-wrap items-center justify-end gap-2">
+        {allowDismiss && <button type="button" className={dispatchButton} disabled={isStale}
+          onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
+        {!reason && !error && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
+          onClick={() => void decide("accept")}>{t("projects.monitor.accept", "Accept")}</button>}
+      </div>}
     </div>
   );
 }

@@ -686,7 +686,10 @@ async def commit_worker_report(
         if isinstance(raw_revision, int) and not isinstance(raw_revision, bool) and raw_revision >= 0
         else None
     )
-    raw_turn_id = request_ctx.turn_id
+    from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
+
+    # Root settlement uses the admitted WebUI ID. The tool trace has its own clock ID.
+    raw_turn_id = getattr(request_ctx, "metadata", {}).get(WEBUI_TURN_METADATA_KEY) or request_ctx.turn_id
     turn_id = raw_turn_id.strip() if isinstance(raw_turn_id, str) and raw_turn_id.strip() else None
 
     operation_id = derive_worker_report_operation_id(origin, tool_exec.execution_id)

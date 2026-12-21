@@ -1021,7 +1021,11 @@ class RecoveryCoordinator:
         try:
             from kohaku.webui.transcript import close_orphaned_transcript_tail
 
-            close_orphaned_transcript_tail(session_key, outcome=outcome)
+            raw_id = cast(dict[str, object], settled).get("turn_id") if isinstance(settled, dict) else None
+            expected = raw_id if isinstance(raw_id, str) and raw_id else None
+            if outcome in {"failed", "completed"} and not expected:
+                return
+            close_orphaned_transcript_tail(session_key, outcome=outcome, expected_turn_id=expected)
         except (OSError, ValueError, TypeError):
             logger.debug("Orphaned WebUI transcript tail cleanup skipped for {}", session_key)
 

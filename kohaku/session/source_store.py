@@ -1216,7 +1216,9 @@ class SourceSessionStore:
         except SourceValidationError:
             return False
 
-    def acknowledge_interrupted_execution(self, key: str) -> SourceSnapshot:
+    def acknowledge_interrupted_execution(
+        self, key: str, *, expected: SourceState | None = None
+    ) -> SourceSnapshot:
         """Atomically settle dangling tool calls after explicit owner continuation.
 
         Appends a synthetic interrupted ``tool`` result for each dangling
@@ -1232,6 +1234,8 @@ class SourceSessionStore:
 
         with execution_lock_guard(self._backend, key), self._backend.locked_session_files():
             header, committed = self._read_unlocked(key)
+            if expected is not None and self._state(header) != expected:
+                raise SourceValidationError("The interrupted turn changed")
             metadata = header["metadata"]
             checkpoint = self._backend.get_runtime_checkpoint_path(key)
             if checkpoint.exists() or checkpoint.is_symlink():

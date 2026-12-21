@@ -178,11 +178,16 @@ def _format_home_project_lines(
     *,
     decisions: Sequence[Mapping[str, Any]] = (),
 ) -> list[str]:
+    all_rows = [
+        *[row for outcome in project.outcomes for row in outcome.sessions],
+        *project.project_sessions,
+    ]
+    running = sum(row.live_activity.state == "running" for row in all_rows)
     lines = [
         "Project: "
         f"id={runtime_metadata_value(project.id)} "
         f'name="{runtime_metadata_value(project.name)}" '
-        f"active_runs={project.counts.active_runs} "
+        f"running={running} "
         f"needs_attention={project.counts.needs_attention} "
         f'summary="{runtime_metadata_value(_clip(project.summary, 180))}"'
     ]
@@ -217,10 +222,6 @@ def _format_home_project_lines(
             f"{readiness}{next_act}"
         )
 
-    all_rows = [
-        *[row for outcome in project.outcomes for row in outcome.sessions],
-        *project.project_sessions,
-    ]
     for row in all_rows[:6]:
         direction = (
             f' direction="{runtime_metadata_value(_clip(row.live_activity.direction, 90))}"'
@@ -245,7 +246,8 @@ def _format_home_project_lines(
             f'title="{runtime_metadata_value(_clip(row.title, 80))}" '
             f"session_key={runtime_metadata_value(row.session_key)} "
             f"origin={row.origin_status} "
-            f"state={row.live_activity.state}"
+            f"state={row.live_activity.state} "
+            f"dispatches={','.join(item.status for item in row.active_dispatches) or 'none'}"
             f"{direction} "
             f"settlement={row.progress.settlement_status}"
             f"{last_res}"
@@ -576,9 +578,9 @@ def build_projects_runtime_context_provider(
         auto_approve = bool(dispatch.auto_approve) if dispatch else False
         policy = (
             "Execution_Policy: auto_launch_enabled (routed send modes enabled: "
-            f"{', '.join(enabled_modes)}; new sessions in already-authorized project folders "
+            f"{', '.join(enabled_modes)}; new sessions without replacements in the default workspace "
             "launch automatically without waiting for manual confirmation)."
-            if enabled_modes and auto_approve
+            if "start" in enabled_modes and auto_approve
             else (
                 "Execution_Policy: propose_then_owner_confirms (routed send modes enabled: "
                 f"{', '.join(enabled_modes)}; nothing is sent until the owner confirms the card)."
@@ -607,7 +609,7 @@ def build_projects_runtime_context_provider(
             "Permitted_Actions: lookup_project_work (read-only), manage_projects (create, "
             "archive, or unarchive a Project directly when the owner asks; check for duplicates "
             "first; put future/backlog items in Board Notes instead of outcomes), "
-            "propose_work_action (suggest-only; starting or steering session work), "
+            "propose_work_action (check the dispatch policy and the delivery receipt), "
             "owner actions via confirmation [projects.question.resolve, projects.decision.correct, "
             "projects.outcome.update, projects.assignment.attach].",
             "Session_History: to review past or other sessions (for example to suggest Projects), "
@@ -664,6 +666,12 @@ def build_projects_runtime_context_provider(
                     except (WorkStoreError, sqlite3.Error, OSError):
                         decisions_dicts = []
                 lines.extend(_format_home_project_lines(proj, decisions=decisions_dicts))
+                pending = [p for p in overview.work_proposals if p.get("project_id") == proj.id]
+                for proposal in pending[:5]:
+                    status = proposal.get("blocked_reason") or (
+                        "Sending" if proposal.get("sending") else "Needs approval"
+                    )
+                    lines.append(f"Proposal {proposal['proposal_id']} ({proposal['mode']}): {status}")
 
         if presentations is not None and request_ctx.source_state is not None:
             try:
