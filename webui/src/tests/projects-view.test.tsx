@@ -454,8 +454,7 @@ describe("ProjectsView", () => {
     fireEvent.click(within(acmeRow).getByRole("button", { name: /Acme/ }));
     fireEvent.click(within(kohakuRow).getByRole("button", { name: /Kohaku/ }));
 
-    // Outcome + sessions + 3 facts + model/locality metadata.
-    expect(within(acmeRow).getByText("Prepare cost section")).toBeInTheDocument();
+    // Sessions + 3 facts + model/locality metadata.
     expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
     expect(within(acmeRow).getByText("gemini-pro · Cloud")).toBeInTheDocument();
     expect(within(acmeRow).getByText("strata-local · Local")).toBeInTheDocument();
@@ -734,7 +733,7 @@ describe("ProjectsView detail freshness", () => {
     expect(screen.queryByText(/private_detail_read_failure/)).toBeNull();
     expect(screen.getByText("25,000")).toBeVisible();
     expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
-    expect(within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "New outcome" })).toBeDisabled();
+    expect(within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "Link chat" })).toBeDisabled();
     await act(async () => { fireEvent.click(within(marker).getByRole("button", { name: "Refresh" })); });
     expect(detailRead).toHaveBeenCalledTimes(3);
     expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
@@ -1631,24 +1630,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
 
   const confirmationCases = [
     {
-      label: "Cancel outcome",
-      title: "Cancel this outcome?",
-      keep: "Keep outcome",
-      testId: "outcome-block-out_cost",
-      action: "projects.outcome.update",
-      payload: { project_id: "proj_acme", outcome_id: "out_cost", expected_revision: 2, disposition: "cancelled" },
-      destructive: true,
-    },
-    {
-      label: "Reopen",
-      title: "Reopen this outcome?",
-      keep: "Not now",
-      testId: "outcome-block-out_cost",
-      action: "projects.outcome.update",
-      payload: { project_id: "proj_acme", outcome_id: "out_cost", expected_revision: 2, disposition: "open" },
-      destructive: false,
-    },
-    {
       label: "End link",
       title: "End this chat's link?",
       keep: "Keep link",
@@ -1814,22 +1795,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(2));
       expect(requestMutation.mock.calls[1]![1]).toEqual(firstPayload);
     });
-  });
-
-  it("groups Accept and Hold separately from the quiet destructive Cancel outcome action", () => {
-    const { open } = confirmationView(confirmationCases[0]!);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Keep outcome" }));
-    const block = screen.getByTestId("outcome-block-out_cost");
-    const accept = within(block).getByRole("button", { name: "Accept" });
-    const hold = within(block).getByRole("button", { name: "Hold" });
-    const cancel = within(block).getByRole("button", { name: "Cancel outcome" });
-    expect(accept.parentElement).toBe(hold.parentElement);
-    expect(cancel.parentElement).not.toBe(accept.parentElement);
-    expect(cancel.parentElement).toHaveClass("w-full", "sm:ms-auto");
-    expect(cancel).toHaveClass("text-destructive");
-    expect(within(block).queryByRole("button", { name: "Cancel", exact: true })).not.toBeInTheDocument();
-    open();
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
 
   it("renders WorkQuestionCard separately from runtime ApprovalRequestCard and resolves questions with stable operation_id", async () => {
@@ -2168,30 +2133,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       expect.any(Number),
     ));
 
-    // 2. Outcome controls: Accept, Hold, Cancel
-    const outcomeBlock = screen.getByTestId("outcome-block-out_cost");
-    fireEvent.click(within(outcomeBlock).getByRole("button", { name: "Hold" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.outcome.update",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        outcome_id: "out_cost",
-        expected_revision: 2,
-        held: true,
-      }),
-      expect.any(Number),
-    ));
-    fireEvent.click(within(outcomeBlock).getByRole("button", { name: "Accept" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.outcome.update",
-      expect.objectContaining({
-        outcome_id: "out_cost",
-        disposition: "accepted",
-      }),
-      expect.any(Number),
-    ));
-
-    // 3. Attach chat -> 409 reuse_denied -> "Start a new chat" action
+    // 2. Attach chat -> 409 reuse_denied -> "Start a new chat" action
     const acmeRow = screen.getByTestId("project-row-proj_acme");
     fireEvent.click(within(acmeRow).getByRole("button", { name: "Link chat" }));
     const attachForm = screen.getByTestId("attach-assignment-form-proj_acme");
@@ -2456,37 +2398,8 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       expect.any(Number),
     ));
 
-    // Create outcome
-    const acmeRow = screen.getByTestId("project-row-proj_acme");
-    fireEvent.click(within(acmeRow).getByRole("button", { name: "New outcome" }));
-    const outcomeForm = screen.getByTestId("create-outcome-form-proj_acme");
-    fireEvent.change(within(outcomeForm).getByLabelText("Outcome objective"), {
-      target: { value: "Verify pricing" },
-    });
-    fireEvent.click(within(outcomeForm).getByRole("button", { name: "Create outcome" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.outcome.create",
-      expect.objectContaining({ project_id: "proj_acme", objective: "Verify pricing" }),
-      expect.any(Number),
-    ));
-
-    // Cancel open outcome and Reopen accepted outcome
-    fireEvent.click(within(screen.getByTestId("outcome-block-out_cost")).getByRole("button", { name: "Cancel outcome" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel outcome" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.outcome.update",
-      expect.objectContaining({ outcome_id: "out_cost", disposition: "cancelled" }),
-      expect.any(Number),
-    ));
-    fireEvent.click(within(screen.getByTestId("outcome-block-out_done")).getByRole("button", { name: "Reopen" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reopen" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.outcome.update",
-      expect.objectContaining({ outcome_id: "out_done", disposition: "open", expected_revision: 4 }),
-      expect.any(Number),
-    ));
-
     // Share snapshot
+    const acmeRow = screen.getByTestId("project-row-proj_acme");
     fireEvent.click(within(acmeRow).getByRole("button", { name: "Share snapshot" }));
     const shareForm = screen.getByTestId("share-artifact-form-proj_acme");
     fireEvent.change(within(shareForm).getByLabelText("Source session key"), {

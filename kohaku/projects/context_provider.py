@@ -584,8 +584,9 @@ def build_projects_runtime_context_provider(
         lines: list[str] = [
             "Projects_Role: owner_home",
             policy,
-            "Permitted_Actions: lookup_project_work (read-only), manage_projects (create a "
-            "Project or add an outcome directly when the owner asks; check for duplicates first), "
+            "Permitted_Actions: lookup_project_work (read-only), manage_projects (create, "
+            "archive, or unarchive a Project directly when the owner asks; check for duplicates "
+            "first; put future/backlog items in Board Notes instead of outcomes), "
             "propose_work_action (suggest-only; starting or steering session work), "
             "owner actions via confirmation [projects.question.resolve, projects.decision.correct, "
             "projects.outcome.update, projects.assignment.attach].",

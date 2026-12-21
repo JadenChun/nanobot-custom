@@ -760,6 +760,118 @@ class ProjectsMutationService:
             self._notify_work_changed(project_id=proj_id)
         return response
 
+    async def archive_project(
+        self,
+        *,
+        operation_id: str,
+        project_id: str,
+        archived: bool = True,
+        expected_revision: int | None = None,
+        actor_kind: str = "owner",
+        actor_id: str = "owner",
+        owner_authorized: bool = True,
+    ) -> dict[str, Any]:
+        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
+        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
+        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
+        if not isinstance(cast(object, archived), bool):
+            raise InvalidMutationRequestError("archived must be a boolean")
+        if expected_revision is not None:
+            _require_positive_int(expected_revision, field_name="expected_revision")
+
+        canonical_input = {
+            "project_id": cleaned_proj,
+            "archived": archived,
+            "expected_revision": expected_revision,
+        }
+        payload_digest = canonical_payload_digest(canonical_input)
+
+        def _tx(conn: sqlite3.Connection) -> tuple[dict[str, Any], bool]:
+            existing = get_receipt_by_operation_id_in_tx(conn, cleaned_op)
+            if existing is not None:
+                matched = find_replay_receipt_in_tx(
+                    conn,
+                    operation_id=cleaned_op,
+                    operation_kind="projects.project.archive",
+                    actor_kind=actor_kind,
+                    actor_id=cleaned_actor,
+                    payload_digest=payload_digest,
+                    project_id=cleaned_proj,
+                )
+                assert matched is not None
+                return {**matched.result, "operation_id": cleaned_op, "replayed": True}, False
+
+            row = conn.execute(
+                "SELECT * FROM projects WHERE id = ?", (cleaned_proj,)
+            ).fetchone()
+            if row is None:
+                raise RecordNotFoundError(f"Project {cleaned_proj!r} not found")
+            current = _row_to_project(row)
+            if expected_revision is not None and current.revision != expected_revision:
+                raise RevisionConflictError(
+                    f"Project {cleaned_proj!r} revision is {current.revision}, "
+                    f"expected {expected_revision}"
+                )
+
+            now = utc_now()
+            changed = current.archived != archived
+            if changed:
+                updated = ProjectRecord(
+                    id=current.id,
+                    name=current.name,
+                    purpose=current.purpose,
+                    workspace_refs=current.workspace_refs,
+                    archived=archived,
+                    revision=current.revision + 1,
+                    created_at=current.created_at,
+                    updated_at=now,
+                )
+                cursor = conn.execute(
+                    """
+                    UPDATE projects
+                    SET archived = ?, revision = ?, updated_at = ?
+                    WHERE id = ? AND revision = ?
+                    """,
+                    (
+                        1 if updated.archived else 0,
+                        updated.revision,
+                        updated.updated_at.isoformat(),
+                        cleaned_proj,
+                        current.revision,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise RevisionConflictError(
+                        f"Project {cleaned_proj!r} was modified concurrently"
+                    )
+            else:
+                updated = current
+
+            result_body: dict[str, Any] = {
+                "operation_id": cleaned_op,
+                "replayed": False,
+                "changed": changed,
+                "project": updated.model_dump(mode="json"),
+            }
+            record_receipt_in_tx(
+                conn,
+                operation_id=cleaned_op,
+                operation_kind="projects.project.archive",
+                actor_kind=actor_kind,
+                actor_id=cleaned_actor,
+                payload_digest=payload_digest,
+                status="committed",
+                project_id=cleaned_proj,
+                result=result_body,
+                created_at=now,
+            )
+            return result_body, changed
+
+        response, changed = await self._store.run_write(_tx)
+        if not response["replayed"] and changed:
+            self._notify_work_changed(project_id=cleaned_proj)
+        return response
+
     # ------------------------------------------------------------------
     # 2. projects.outcome.create
     # ------------------------------------------------------------------

@@ -42,10 +42,11 @@ The sketch shows one note in edit mode and one expanded project. The vertical ba
 
 ### Page layout
 
-- Reuse the [Projects view](../../webui/src/components/projects/ProjectsView.tsx) header, sidebar toggle, host insets, Back behavior and 760 px content width.
-- Use the current theme, type sizes, icons, focus rings and [shared controls](../../webui/src/components/ui).
-- Separate sections with space. Use muted dates and light row dividers. Keep the page header free of section actions.
-- On narrow screens, stack notes and place dates below titles. Keep row actions visible with the existing 44 px touch targets.
+- Reuse the [Projects view](../../webui/src/components/projects/ProjectsView.tsx) header, sidebar toggle, host insets, Back behavior, and a responsive 960 px desktop content width.
+- Render Reminders and Notes as side-by-side cards on desktop (`md:grid-cols-2`) above the Projects section, stacking cleanly on narrow mobile viewports.
+- Use the current theme, type sizes, icons, soft focus rings and [shared controls](../../webui/src/components/ui).
+- Separate sections with space and light card surfaces. Keep the page header free of section actions.
+- On narrow screens, stack cards and place dates below titles. Keep touch targets at 44 px (`min-h-11`) on mobile and compact (`sm:min-h-8`) on desktop.
 - Keep actions accessible by keyboard and touch. Give each icon an accessible name. Show status with text as well as color.
 - Expand longer lists in place. A link to an item reveals it in its section, even when the item is outside the first batch.
 - Give each section its own loading, empty and error states. Keep the other sections usable if one fails.
@@ -71,8 +72,9 @@ Create the record on the first nonempty save. Use the first nonempty line as a d
 
 ### Projects
 
-Render the current project list in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
-Keep summaries, counts and attention items visible on collapsed rows. Expand any number of rows in place for sessions, decisions and management controls.
+Render the current project list as scannable cards in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
+Keep summaries, live status badges (`running`, `needs you`, linked session count) and attention items visible on collapsed cards. Expand any number of cards in place for **active/linked sessions**, live progress, decisions, and work proposals—with workspace folder chips and work actions at the top and **Manage** (`Export data`, `Delete project…`) in a quiet footer at the bottom.
+Projects focus on tracking active progress and linked sessions rather than manual backlog checklists: future ideas and backlog items belong in **Notes**, not as clickable outcome status buttons on project cards.
 Preserve approvals, proposals, archive actions and existing confirmation steps. Only an explicit chat action opens a conversation.
 
 In [App.tsx](../../webui/src/App.tsx), let Board own the page header and scroll container. Extract the existing Projects content as a section.

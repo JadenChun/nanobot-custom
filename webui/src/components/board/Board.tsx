@@ -506,9 +506,12 @@ function Notes({ active }: { active: boolean }) {
   const draftKey = useRef(crypto.randomUUID());
   const keys = useRef(new Map<string, string>());
   return (
-    <section className="mb-6" aria-labelledby="board-notes">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 id="board-notes" className="text-[15px] font-semibold">
+    <section
+      className="rounded-xl border border-border/60 bg-card/30 p-4"
+      aria-labelledby="board-notes"
+    >
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <h2 id="board-notes" className="text-[14px] font-semibold text-foreground">
           {t("board.notes")}
         </h2>
         <button
@@ -527,25 +530,31 @@ function Notes({ active }: { active: boolean }) {
             : t("board.newNote", { defaultValue: "+ New note" })}
         </button>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(newNote ? [newNote, ...visible] : visible).map((n) => (
-          <NoteEditor
-            key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
-            note={n}
-            onCreated={
-              n.id
-                ? undefined
-                : (created) => {
-                    keys.current.set(created.id, draftKey.current);
-                    draftKey.current = crypto.randomUUID();
-                    setHeld((old) => [created, ...old]);
-                    setNewNote(null);
-                  }
-            }
-            onDeleted={(id) => setHeld((old) => old.filter((item) => item.id !== id))}
-          />
-        ))}
-      </div>
+      {!newNote && visible.length === 0 ? (
+        <p className="text-[13px] text-muted-foreground">
+          {t("board.noNotes", { defaultValue: "No notes" })}
+        </p>
+      ) : (
+        <div className="grid gap-3">
+          {(newNote ? [newNote, ...visible] : visible).map((n) => (
+            <NoteEditor
+              key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
+              note={n}
+              onCreated={
+                n.id
+                  ? undefined
+                  : (created) => {
+                      keys.current.set(created.id, draftKey.current);
+                      draftKey.current = crypto.randomUUID();
+                      setHeld((old) => [created, ...old]);
+                      setNewNote(null);
+                    }
+              }
+              onDeleted={(id) => setHeld((old) => old.filter((item) => item.id !== id))}
+            />
+          ))}
+        </div>
+      )}
       {footer}
     </section>
   );
@@ -768,10 +777,13 @@ export function BoardSections({ active }: { active: boolean }) {
   }, []);
   const list = useList<Reminder>(history ? "history" : "reminders", active);
   return (
-    <>
-      <section className="mb-6" aria-labelledby="board-reminders">
-        <div className="flex items-center justify-between">
-          <h2 id="board-reminders" className="text-[15px] font-semibold">
+    <div className="mb-7 grid gap-4 md:grid-cols-2">
+      <section
+        className="rounded-xl border border-border/60 bg-card/30 p-4"
+        aria-labelledby="board-reminders"
+      >
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h2 id="board-reminders" className="text-[14px] font-semibold text-foreground">
             {t("board.reminders")}
           </h2>
           <button className={link} onClick={() => setHistory(!history)}>
@@ -784,14 +796,14 @@ export function BoardSections({ active }: { active: boolean }) {
           <ReminderRow r={r} key={r.id} />
         ))}
         {list.ready && !list.rows.length && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             {t("board.noReminders", { defaultValue: "No reminders" })}
           </p>
         )}
         {list.footer}
       </section>
       <Notes active={active} />
-    </>
+    </div>
   );
 }
 

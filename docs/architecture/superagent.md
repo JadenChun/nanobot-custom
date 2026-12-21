@@ -138,17 +138,22 @@ recovery. It cannot schedule dependent work or become another input queue.
 
 ### What the main assistant may change directly
 
-**2026-12-18 update.** The main assistant in the Kohaku conversation can
-create a project, with optional folders and first outcomes, and add an
-outcome to an existing project when the owner asks. It uses
-[`manage_projects`](../../kohaku/projects/home_management_tool.py). These are
-records only: they start no session, send nothing and grant no folder access.
-The owner can archive or purge them.
+**2026-12-21 update.** The main assistant in the Kohaku conversation can
+create, archive, or unarchive a project (and add an outcome when needed) when
+the owner asks. It uses [`manage_projects`](../../kohaku/projects/home_management_tool.py).
+These are records only: they start no session, send nothing and grant no folder
+access. Archiving is reversible (`unarchive_project`) and hides finished or
+unwanted projects from the active Board without deleting their history;
+permanent deletion still requires owner purge confirmation. For future ideas
+and backlog items, Kohaku Home writes **Board Notes** (`notes` tool) instead of
+creating project outcomes, keeping Projects focused on active/linked sessions
+and live progress.
 
 - It refuses a second active project with the same name and points to the
-  existing one. Repeating a request reuses an open outcome with the same
-  objective. If an outcome fails after the project exists, the result names
-  the project and the missing outcomes so a retry does not create it again.
+  existing one. Archiving and unarchiving are idempotent (`already_archived` /
+  `already_active`). Repeating an outcome request reuses an open outcome with
+  the same objective. If an outcome fails after the project exists, the result
+  names the project and the missing outcomes so a retry does not create it again.
 - A project's folders later bound where sessions for it can be launched. The
   owner still confirms every launch, so folder choice is reviewed on that card.
 - Starting, steering or queueing work in a session still goes through

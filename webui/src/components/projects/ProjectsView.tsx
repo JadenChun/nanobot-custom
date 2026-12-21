@@ -17,6 +17,7 @@ import {
   Clock,
   Eye,
   FileText,
+  Folder,
   Link2,
   Loader2,
   Menu,
@@ -35,7 +36,6 @@ import {
   correctProjectDecision,
   createProject,
   createProjectOperationId,
-  createProjectOutcome,
   endProjectAssignment,
   downloadProjectExport,
   purgeProject,
@@ -43,7 +43,6 @@ import {
   reconnectProjectAssignment,
   revokeProjectArtifact,
   shareProjectArtifact,
-  updateProjectOutcome,
   ApiError,
   type WebUIMutationTransport,
 } from "@/lib/api";
@@ -51,7 +50,6 @@ import type {
   ApprovalTargetPayload,
   AttentionItemPayload,
   FlaggedResultPayload,
-  OutcomeOverviewPayload,
   ProjectDecisionPayload,
   ProjectDetailResponse,
   ProjectOverviewPayload,
@@ -279,7 +277,7 @@ export function ProjectsView(props: ProjectsViewProps) {
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="mx-auto w-full max-w-[760px] px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mx-auto w-full max-w-[960px] px-4 py-6 sm:px-6 sm:py-7">
           {board && <BoardSections active={active} />}
           {showProjects && <ProjectsSection {...props} controls={board ? controls : null} />}
         </div>
@@ -479,7 +477,7 @@ function ProjectsSection({
               setCreateProjectError(null);
             }}
             disabled={isStale}
-            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />
             <span>{t("projects.create.toggle", { defaultValue: "New project" })}</span>
@@ -629,7 +627,7 @@ function ProjectsSection({
           {t("projects.empty")}
         </div>
       ) : (
-        <div className="divide-y divide-border/70 border-y border-border/70">
+        <div className="space-y-3">
           {projects.map((project) => {
             const detail = detailsByProjectId[project.id];
             const detailFetchedAt = detailFetchedAtByProjectId[project.id];
@@ -685,7 +683,6 @@ function ProjectsSection({
 
 type ProjectActionTarget =
   | { kind: "project"; id: string; revision: number; name: string }
-  | { kind: "outcome"; id: string; revision: number }
   | { kind: "assignment"; id: string; revision: number }
   | { kind: "artifact"; id: string; version: string };
 
@@ -775,15 +772,9 @@ function ProjectRow({
   const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [newOutcomeOpen, setNewOutcomeOpen] = useState(false);
-  const [newOutcomeObjective, setNewOutcomeObjective] = useState("");
-  const [newOutcomeCriteria, setNewOutcomeCriteria] = useState("");
-  const [creatingOutcome, setCreatingOutcome] = useState(false);
-
   const [attachOpen, setAttachOpen] = useState(false);
   const [attachRole, setAttachRole] = useState("");
   const [attachSessionKey, setAttachSessionKey] = useState("");
-  const [attachOutcomeId, setAttachOutcomeId] = useState("");
   const [attaching, setAttaching] = useState(false);
   const [reuseDenied, setReuseDenied] = useState<{ detail: string; details: ReuseDeniedDetails } | null>(null);
 
@@ -817,11 +808,6 @@ function ProjectRow({
     switch (target.kind) {
       case "project":
         return project.id === target.id && project.revision === target.revision && project.name === target.name;
-      case "outcome": {
-        const current = project.outcomes.find((item) => item.id === target.id);
-        return current?.project_id === confirmation.projectId
-          && (current.outcome_revision ?? current.revision) === target.revision;
-      }
       case "assignment": {
         const current = activeSessions.find((item) => item.assignment_id === target.id);
         return current?.project_id === confirmation.projectId
@@ -845,15 +831,12 @@ function ProjectRow({
     return map;
   }, [flaggedResults]);
 
-  const countsLabel = [
-    project.counts.active_runs > 0 ? t("projects.counts.running", { count: project.counts.active_runs }) : null,
-    project.counts.needs_attention > 0 ? t("projects.counts.needsYou", { count: project.counts.needs_attention }) : null,
-    project.counts.open_outcomes > 0
-      ? t("projects.counts.openOutcomes", { count: project.counts.open_outcomes })
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const countsLabel = activeSessions.length > 0
+    ? t("projects.counts.sessions", {
+      count: activeSessions.length,
+      defaultValue: activeSessions.length === 1 ? "1 session" : "{{count}} sessions",
+    })
+    : "";
 
   const handleExport = async () => {
     if (!clientCtx || exporting) return;
@@ -895,42 +878,6 @@ function ProjectRow({
     }
   };
 
-  const handleCreateOutcome = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!transport || !mutationsEnabled || isStale) return;
-    const objective = newOutcomeObjective.trim();
-    if (!objective) return;
-    const criteria = newOutcomeCriteria.trim();
-    const payload = {
-      project_id: project.id,
-      objective,
-      ...(criteria ? { criteria } : {}),
-    };
-    const operationId = getOpId("projects.outcome.create", payload);
-    setCreatingOutcome(true);
-    setActionError(null);
-    try {
-      await createProjectOutcome(transport, { operation_id: operationId, ...payload });
-      setNewOutcomeObjective("");
-      setNewOutcomeCriteria("");
-      setNewOutcomeOpen(false);
-      setStatusNotice({
-        text: t("projects.outcomes.created", { defaultValue: "Outcome created." }),
-      });
-      onMutated();
-    } catch (err) {
-      setActionError(
-        formatMutationErrorText(
-          err,
-          t("projects.outcomes.createFailed", { defaultValue: "Could not create outcome." }),
-          t,
-        ),
-      );
-    } finally {
-      setCreatingOutcome(false);
-    }
-  };
-
   const handleAttachSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!transport || !mutationsEnabled || isStale) return;
@@ -941,7 +888,6 @@ function ProjectRow({
       project_id: project.id,
       role,
       session_key: sessionKey,
-      ...(attachOutcomeId ? { outcome_id: attachOutcomeId } : {}),
     };
     const operationId = getOpId("projects.assignment.attach", payload);
     setAttaching(true);
@@ -951,7 +897,6 @@ function ProjectRow({
       await attachProjectAssignment(transport, { operation_id: operationId, ...payload });
       setAttachRole("");
       setAttachSessionKey("");
-      setAttachOutcomeId("");
       setAttachOpen(false);
       setStatusNotice({
         text: t("projects.assignments.attached", {
@@ -1055,15 +1000,20 @@ function ProjectRow({
   return (
     <article
       data-testid={`project-row-${project.id}`}
-      className="py-4"
+      className={cn(
+        "rounded-xl border transition-colors",
+        expanded
+          ? "border-border bg-card/55 shadow-sm"
+          : "border-border/65 bg-card/30 hover:border-border",
+      )}
     >
       <button
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="touch-target group flex min-h-11 w-full items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="touch-target group flex min-h-11 w-full items-start gap-3 rounded-xl px-4 py-3.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
       >
-        <span className="mt-1 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
+        <span className="mt-0.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground">
           {expanded ? (
             <ChevronDown className="h-4 w-4" aria-hidden />
           ) : (
@@ -1071,36 +1021,49 @@ function ProjectRow({
           )}
         </span>
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2 className="break-words text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
                 {project.name}
               </h2>
+              {project.counts.active_runs > 0 ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
+                  {t("projects.counts.running", { count: project.counts.active_runs })}
+                </span>
+              ) : null}
+              {project.counts.needs_attention > 0 ? (
+                <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  {t("projects.counts.needsYou", { count: project.counts.needs_attention })}
+                </span>
+              ) : null}
               {project.archived ? (
-                <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground">
                   {t("projects.archived")}
                 </span>
               ) : null}
               {overviewIsStale ? (
-                <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                   {t("projects.stale.badge")}
                 </span>
               ) : null}
             </div>
             {countsLabel ? (
-              <span className="text-[12px] text-muted-foreground">
+              <span className="shrink-0 rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                 {countsLabel}
               </span>
             ) : null}
           </div>
-          <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-            {project.summary || project.purpose}
-          </p>
+          {project.summary || project.purpose ? (
+            <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+              {project.summary || project.purpose}
+            </p>
+          ) : null}
         </div>
       </button>
 
       {project.attention_items.length > 0 ? (
-        <div className="mt-3 space-y-2 pl-6">
+        <div className="space-y-2 px-4 pb-3.5">
           {project.attention_items.map((item) => {
             const canResolveQuestion = Boolean(
               item.kind === "question"
@@ -1159,35 +1122,24 @@ function ProjectRow({
       ) : null}
 
       {expanded ? (
-        <div className="mt-4 space-y-5 pl-6">
-          {mutationsEnabled && transport ? (
-            <section aria-label={t("projects.manage.title")} className="min-w-0 space-y-2">
-              <h3 className="text-sm font-medium">{t("projects.manage.title")}</h3>
-              <div className="flex flex-wrap gap-2">
-                {!getMobileRuntime() && clientCtx ? (
-                  <button type="button" disabled={exporting || isStale} onClick={() => void handleExport()}
-                    className="min-h-11 rounded-md border border-border px-3 text-sm disabled:opacity-50">
-                    {t("projects.manage.export")}
-                  </button>
-                ) : null}
-                <button type="button" disabled={purging || isStale || detailLoading}
-                  className="min-h-11 rounded-md border border-destructive/40 px-3 text-sm text-destructive disabled:opacity-50"
-                  onClick={() => setConfirmation({
-                    projectId: project.id,
-                    target: { kind: "project", id: project.id, revision: project.revision, name: project.name },
-                    title: t("projects.manage.deleteTitle"), description: t("projects.manage.deleteDescription"),
-                    confirmLabel: t("projects.manage.deleteConfirm"), keepLabel: t("projects.manage.keep"),
-                    destructive: true, requiredName: project.name, onConfirm: () => void handlePurge(),
-                  })}>
-                  {t("projects.manage.delete")}
-                </button>
-              </div>
-            </section>
+        <div className="space-y-4 border-t border-border/60 px-4 pb-4 pt-3.5">
+          {project.purpose && project.purpose !== project.summary ? (
+            <p className="break-words text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+              {project.purpose}
+            </p>
           ) : null}
-          {mutationsEnabled && transport && detail?.creation ? (
-            <ProjectCreationControls project={detail.project} options={detail.creation}
-              transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
-              stale={isStale || detailLoading} />
+          {project.workspace_refs.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {project.workspace_refs.map((ref) => (
+                <span
+                  key={ref}
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/50 bg-muted/35 px-2 py-0.5 font-mono text-[11px] leading-normal text-muted-foreground break-all"
+                >
+                  <Folder className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
+                  <span>{ref}</span>
+                </span>
+              ))}
+            </div>
           ) : null}
           {active.map(item => (
             <DispatchStatusBadge key={item.action_id} dispatch={item}
@@ -1205,15 +1157,6 @@ function ProjectRow({
               onOpenChat={onOpenChat} onDismiss={onDismissProposal}
               onRefresh={onMutated} />
           ))}
-          {project.workspace_refs.length > 0 ? (
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-mono text-muted-foreground">
-              {project.workspace_refs.map((ref) => (
-                <span key={ref} className="break-all">
-                  {ref}
-                </span>
-              ))}
-            </div>
-          ) : null}
 
           {detailLoading ? (
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
@@ -1273,118 +1216,47 @@ function ProjectRow({
           ) : null}
 
           {mutationsEnabled ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                aria-expanded={newOutcomeOpen}
-                disabled={isStale}
-                onClick={() => {
-                  setNewOutcomeOpen((open) => !open);
-                  setActionError(null);
-                }}
-                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
-                <span>{t("projects.outcomes.new", { defaultValue: "New outcome" })}</span>
-              </button>
-              <button
-                type="button"
-                aria-expanded={attachOpen}
-                disabled={isStale}
-                onClick={() => {
-                  setAttachOpen((open) => !open);
-                  setActionError(null);
-                  setReuseDenied(null);
-                }}
-                className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
-              >
-                <Link2 className="h-3.5 w-3.5" aria-hidden />
-                <span>{t("projects.assignments.linkChat", { defaultValue: "Link chat" })}</span>
-              </button>
-              {activeSessions.length > 0 ? (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  aria-expanded={shareOpen}
+                  aria-expanded={attachOpen}
                   disabled={isStale}
                   onClick={() => {
-                    if (!shareTargetAssignmentId && activeSessions[0]) {
-                      setShareTargetAssignmentId(activeSessions[0].assignment_id);
-                    }
-                    setShareOpen((open) => !open);
+                    setAttachOpen((open) => !open);
                     setActionError(null);
+                    setReuseDenied(null);
                   }}
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50"
+                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
                 >
-                  <FileText className="h-3.5 w-3.5" aria-hidden />
-                  <span>{t("projects.artifacts.shareToggle", { defaultValue: "Share snapshot" })}</span>
+                  <Link2 className="h-3.5 w-3.5" aria-hidden />
+                  <span>{t("projects.assignments.linkChat", { defaultValue: "Link chat" })}</span>
                 </button>
+                {activeSessions.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-expanded={shareOpen}
+                    disabled={isStale}
+                    onClick={() => {
+                      if (!shareTargetAssignmentId && activeSessions[0]) {
+                        setShareTargetAssignmentId(activeSessions[0].assignment_id);
+                      }
+                      setShareOpen((open) => !open);
+                      setActionError(null);
+                    }}
+                    className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden />
+                    <span>{t("projects.artifacts.shareToggle", { defaultValue: "Share snapshot" })}</span>
+                  </button>
+                ) : null}
+              </div>
+              {transport && detail?.creation ? (
+                <ProjectCreationControls project={detail.project} options={detail.creation}
+                  transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
+                  stale={isStale || detailLoading} />
               ) : null}
             </div>
-          ) : null}
-
-          {newOutcomeOpen && mutationsEnabled ? (
-            <form
-              onSubmit={handleCreateOutcome}
-              data-testid={`create-outcome-form-${project.id}`}
-              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
-            >
-              <div className="space-y-1">
-                <label
-                  htmlFor={`outcome-objective-${project.id}`}
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.outcomes.objectiveLabel", { defaultValue: "Outcome objective" })}
-                </label>
-                <input
-                  id={`outcome-objective-${project.id}`}
-                  type="text"
-                  required
-                  value={newOutcomeObjective}
-                  disabled={creatingOutcome}
-                  onChange={(event) => setNewOutcomeObjective(event.target.value)}
-                  placeholder={t("projects.outcomes.objectivePlaceholder", {
-                    defaultValue: "e.g. Prepare cost section",
-                  })}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground"
-                />
-              </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor={`outcome-criteria-${project.id}`}
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.outcomes.criteriaLabel", { defaultValue: "Acceptance criteria (optional)" })}
-                </label>
-                <input
-                  id={`outcome-criteria-${project.id}`}
-                  type="text"
-                  value={newOutcomeCriteria}
-                  disabled={creatingOutcome}
-                  onChange={(event) => setNewOutcomeCriteria(event.target.value)}
-                  placeholder={t("projects.outcomes.criteriaPlaceholder", {
-                    defaultValue: "Confirmed support fee comparison and budget ceiling",
-                  })}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground"
-                />
-              </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewOutcomeOpen(false)}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                >
-                  {t("common.cancel", { defaultValue: "Cancel" })}
-                </button>
-                <button
-                  type="submit"
-                  disabled={creatingOutcome || !newOutcomeObjective.trim() || isStale}
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {creatingOutcome ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                  <span>{t("projects.outcomes.createSubmit", { defaultValue: "Create outcome" })}</span>
-                </button>
-              </div>
-            </form>
           ) : null}
 
           {attachOpen && mutationsEnabled ? (
@@ -1393,49 +1265,23 @@ function ProjectRow({
               data-testid={`attach-assignment-form-${project.id}`}
               className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
             >
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`attach-role-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.assignments.roleLabel", { defaultValue: "Role" })}
-                  </label>
-                  <input
-                    id={`attach-role-${project.id}`}
-                    type="text"
-                    required
-                    value={attachRole}
-                    disabled={attaching}
-                    onChange={(event) => setAttachRole(event.target.value)}
-                    placeholder={t("projects.assignments.rolePlaceholder")}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`attach-outcome-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.assignments.outcomeLabel", { defaultValue: "Outcome (optional)" })}
-                  </label>
-                  <select
-                    id={`attach-outcome-${project.id}`}
-                    value={attachOutcomeId}
-                    disabled={attaching}
-                    onChange={(event) => setAttachOutcomeId(event.target.value)}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                  >
-                    <option value="">
-                      {t("projects.assignments.projectLevel", { defaultValue: "Project-wide" })}
-                    </option>
-                    {project.outcomes.map((outcome) => (
-                      <option key={outcome.id} value={outcome.id}>
-                        {outcome.objective}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`attach-role-${project.id}`}
+                  className="block text-[12px] font-medium text-foreground"
+                >
+                  {t("projects.assignments.roleLabel", { defaultValue: "Role" })}
+                </label>
+                <input
+                  id={`attach-role-${project.id}`}
+                  type="text"
+                  required
+                  value={attachRole}
+                  disabled={attaching}
+                  onChange={(event) => setAttachRole(event.target.value)}
+                  placeholder={t("projects.assignments.rolePlaceholder")}
+                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
+                />
               </div>
               <div className="space-y-1">
                 <label
@@ -1695,31 +1541,18 @@ function ProjectRow({
             </div>
           ) : null}
 
-          {project.outcomes.map((outcome) => (
-            <OutcomeBlock
-              key={outcome.id}
-              outcome={outcome}
-              isStale={isStale}
-              transport={transport}
-              mutationsEnabled={mutationsEnabled}
-              flaggedByAssignmentId={flaggedByAssignmentId}
-              onStatusNotice={(notice) => setStatusNotice(notice)}
-              onError={(message) => setActionError(message)}
-              onMutated={onMutated}
-              onOpenChat={onOpenChat}
-              onApproveRuntimeApproval={onApproveRuntimeApproval}
-              projectName={project.name}
-              onRequestConfirm={setConfirmation}
-            />
-          ))}
-
-          {project.project_sessions.length > 0 ? (
-            <div className="space-y-2">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {t("projects.sessions")}
               </h3>
-              <div className="divide-y divide-border/50 border-t border-border/50">
-                {project.project_sessions.map((row) => (
+              {activeSessions.length > 0 ? (
+                <span className="text-[11px] text-muted-foreground">{activeSessions.length}</span>
+              ) : null}
+            </div>
+            {activeSessions.length > 0 ? (
+              <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-background/60 px-3">
+                {activeSessions.map((row) => (
                   <SessionAssignmentRow
                     key={row.assignment_id}
                     row={row}
@@ -1736,8 +1569,14 @@ function ProjectRow({
                   />
                 ))}
               </div>
-            </div>
-          ) : null}
+            ) : (
+              <p className="rounded-lg border border-dashed border-border/60 px-3 py-3 text-[12.5px] text-muted-foreground">
+                {t("projects.sessionsEmpty", {
+                  defaultValue: "No linked sessions yet. Link an existing chat or start a new session to track active progress here.",
+                })}
+              </p>
+            )}
+          </div>
 
           {sharedArtifacts.length > 0 ? (
             <div data-testid={`shared-artifacts-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
@@ -1812,6 +1651,43 @@ function ProjectRow({
                 ))}
               </div>
             </details>
+          ) : null}
+
+          {mutationsEnabled && transport ? (
+            <section
+              aria-label={t("projects.manage.title")}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3"
+            >
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                {t("projects.manage.title")}
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {!getMobileRuntime() && clientCtx ? (
+                  <button
+                    type="button"
+                    disabled={exporting || isStale}
+                    onClick={() => void handleExport()}
+                    className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/70 bg-background/60 px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
+                  >
+                    {t("projects.manage.export")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={purging || isStale || detailLoading}
+                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-destructive/35 px-2.5 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50 sm:min-h-8"
+                  onClick={() => setConfirmation({
+                    projectId: project.id,
+                    target: { kind: "project", id: project.id, revision: project.revision, name: project.name },
+                    title: t("projects.manage.deleteTitle"), description: t("projects.manage.deleteDescription"),
+                    confirmLabel: t("projects.manage.deleteConfirm"), keepLabel: t("projects.manage.keep"),
+                    destructive: true, requiredName: project.name, onConfirm: () => void handlePurge(),
+                  })}
+                >
+                  {t("projects.manage.delete")}
+                </button>
+              </div>
+            </section>
           ) : null}
         </div>
       ) : null}
@@ -2146,194 +2022,6 @@ function AttentionRow({
         >
           {t("projects.actions.openChat")}
         </button>
-      ) : null}
-    </div>
-  );
-}
-
-function OutcomeBlock({
-  outcome,
-  isStale,
-  transport,
-  mutationsEnabled,
-  flaggedByAssignmentId,
-  onStatusNotice,
-  onError,
-  onMutated,
-  onOpenChat,
-  projectName,
-  onRequestConfirm,
-}: {
-  projectName: string;
-  onRequestConfirm: (action: PendingProjectAction) => void;
-  outcome: OutcomeOverviewPayload;
-  isStale: boolean;
-  transport: WebUIMutationTransport | null;
-  mutationsEnabled: boolean;
-  flaggedByAssignmentId: Map<string, FlaggedResultPayload[]>;
-  onStatusNotice: (notice: { text: string; saveOnly?: boolean }) => void;
-  onError: (message: string | null) => void;
-  onMutated: () => void;
-  onOpenChat: (sessionKey: string, focusId?: string) => void;
-  onApproveRuntimeApproval?: (
-    target: ApprovalTargetPayload,
-    decision: ApprovalDecisionPayload["decision"],
-  ) => Promise<void> | void;
-}) {
-  const { t } = useTranslation();
-  const getOpId = useStableOperationId();
-  const [updating, setUpdating] = useState(false);
-
-  const expectedRevision = outcome.outcome_revision ?? outcome.revision;
-
-  const updateDisposition = async (patch: {
-    disposition?: "open" | "accepted" | "cancelled";
-    held?: boolean;
-  }, revision = expectedRevision) => {
-    if (!transport || !mutationsEnabled || isStale) return;
-    const payload = {
-      project_id: outcome.project_id,
-      outcome_id: outcome.id,
-      expected_revision: revision,
-      ...patch,
-    };
-    const operationId = getOpId("projects.outcome.update", payload);
-    setUpdating(true);
-    onError(null);
-    try {
-      await updateProjectOutcome(transport, { operation_id: operationId, ...payload });
-      onStatusNotice({
-        text: t("projects.outcomes.updated", { defaultValue: "Outcome updated." }),
-      });
-      onMutated();
-    } catch (err) {
-      onError(
-        formatMutationErrorText(
-          err,
-          t("projects.outcomes.updateFailed", { defaultValue: "Could not update outcome." }),
-          t,
-        ),
-      );
-    } finally {
-      setUpdating(false);
-    }
-  };
-
-  const requestDisposition = (disposition: "cancelled" | "open") => {
-    const cancelling = disposition === "cancelled";
-    const revision = expectedRevision;
-    onRequestConfirm({
-      projectId: outcome.project_id,
-      target: { kind: "outcome", id: outcome.id, revision },
-      title: t(cancelling ? "projects.confirm.cancelTitle" : "projects.confirm.reopenTitle"),
-      description: t(cancelling ? "projects.confirm.cancelDescription" : "projects.confirm.reopenDescription"),
-      confirmLabel: t(cancelling ? "projects.outcomes.cancelOutcome" : "projects.outcomes.reopen"),
-      keepLabel: t(cancelling ? "projects.confirm.keepOutcome" : "projects.confirm.notNow"),
-      destructive: cancelling,
-      onConfirm: () => void updateDisposition({ disposition }, revision),
-    });
-  };
-
-  return (
-    <div data-testid={`outcome-block-${outcome.id}`} className="space-y-2 border-t border-border/50 pt-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <h3 className="break-words text-[13px] font-medium text-foreground [overflow-wrap:anywhere]">
-            {outcome.objective}
-          </h3>
-          {outcome.readiness_label ? (
-            <p className="mt-0.5 break-words text-[12px] font-medium text-foreground/85 [overflow-wrap:anywhere]">
-              {outcome.readiness_label}
-            </p>
-          ) : null}
-          {outcome.next_action ? (
-            <p className="mt-0.5 break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
-              {t("projects.result.next", { action: outcome.next_action })}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-          <span className="capitalize">{t(`projects.outcomes.disposition.${outcome.disposition}`)}</span>
-          {outcome.held ? (
-            <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px]">
-              {t("projects.dispatch.held")}
-            </span>
-          ) : null}
-          {(outcome.flagged_review_count ?? 0) > 0 ? (
-            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground">
-              {t("projects.counts.needsReview", { count: outcome.flagged_review_count })}
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      {mutationsEnabled ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {outcome.disposition === "open" ? (
-            <>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={updating || isStale}
-                  onClick={() => void updateDisposition({ disposition: "accepted" })}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-                >
-                  {t("projects.outcomes.accept", { defaultValue: "Accept" })}
-                </button>
-                <button
-                  type="button"
-                  disabled={updating || isStale}
-                  onClick={() => void updateDisposition({ held: !outcome.held })}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-                >
-                  {outcome.held
-                    ? t("projects.outcomes.resume", { defaultValue: "Resume" })
-                    : t("projects.outcomes.hold", { defaultValue: "Hold" })}
-                </button>
-              </div>
-              <div className="flex w-full justify-end sm:ms-auto sm:w-auto sm:ps-4">
-                <button
-                  type="button"
-                  disabled={updating || isStale}
-                  onClick={() => requestDisposition("cancelled")}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                >
-                  {t("projects.outcomes.cancelOutcome", { defaultValue: "Cancel outcome" })}
-                </button>
-              </div>
-            </>
-          ) : (
-            <button
-              type="button"
-              disabled={updating || isStale}
-              onClick={() => requestDisposition("open")}
-              className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-            >
-              {t("projects.outcomes.reopen", { defaultValue: "Reopen" })}
-            </button>
-          )}
-        </div>
-      ) : null}
-
-      {outcome.sessions.length > 0 ? (
-        <div className="divide-y divide-border/50">
-          {outcome.sessions.map((row) => (
-            <SessionAssignmentRow
-              key={row.assignment_id}
-              row={row}
-              isStale={isStale}
-              transport={transport}
-              mutationsEnabled={mutationsEnabled}
-              flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
-              onStatusNotice={onStatusNotice}
-              onError={onError}
-              onMutated={onMutated}
-              onOpenChat={onOpenChat}
-              projectName={projectName}
-              onRequestConfirm={onRequestConfirm}
-            />
-          ))}
-        </div>
       ) : null}
     </div>
   );

@@ -111,12 +111,14 @@ class ManageProjectsTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Create a Project or add an outcome to an existing Project when the owner asks "
-            "you to set up or organize work. A Project groups related sessions; an outcome "
-            "is one concrete goal inside it. Check lookup_project_work first so you do not "
-            "create a duplicate. Repeating a call is safe: an open outcome with the same "
-            "objective is reused, not added twice. This only records the plan; to start work "
-            "in a session, use propose_work_action so the owner can confirm it."
+            "Create, archive, or unarchive a Project when the owner asks you to organize or "
+            "clean up active work. A Project groups active/linked sessions and tracks their "
+            "live progress. For future ideas, backlog items, or reminders, save them as Board "
+            "Notes (notes tool) rather than creating project outcomes. Check lookup_project_work "
+            "first so you do not create a duplicate. Archiving hides a finished or unwanted "
+            "Project from the active board without deleting its history, and unarchive_project "
+            "restores it. To start or steer work in a session, use propose_work_action so the "
+            "owner can confirm it."
         )
 
     @property
@@ -135,9 +137,16 @@ class ManageProjectsTool(Tool):
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create_project", "add_outcome"],
+                    "enum": [
+                        "create_project",
+                        "add_outcome",
+                        "archive_project",
+                        "unarchive_project",
+                    ],
                     "description": "create_project makes a new Project; add_outcome adds a goal "
-                    "to an existing Project.",
+                    "to an existing Project; archive_project hides a Project from the active "
+                    "board without deleting its data; unarchive_project restores an archived "
+                    "Project.",
                 },
                 "name": {
                     "type": "string",
@@ -161,7 +170,8 @@ class ManageProjectsTool(Tool):
                 },
                 "project_id": {
                     "type": "string",
-                    "description": "Target Project ID (add_outcome).",
+                    "description": "Target Project ID (add_outcome, archive_project, "
+                    "unarchive_project).",
                 },
                 "objective": {
                     "type": "string",
@@ -190,11 +200,18 @@ class ManageProjectsTool(Tool):
                 return await self._create_project(kwargs)
             if action == "add_outcome":
                 return await self._add_outcome(kwargs)
+            if action == "archive_project":
+                return await self._set_archived(kwargs, archived=True)
+            if action == "unarchive_project":
+                return await self._set_archived(kwargs, archived=False)
         except ValueError as exc:
             return ToolResult.error(f"Error: {exc}")
         except (WorkStoreError, sqlite3.Error, OSError) as exc:
             return ToolResult.error(f"Projects update failed: {exc}")
-        return ToolResult.error("Error: action must be 'create_project' or 'add_outcome'")
+        return ToolResult.error(
+            "Error: action must be 'create_project', 'add_outcome', 'archive_project', or "
+            "'unarchive_project'"
+        )
 
     async def _existing_project_named(self, name: str) -> dict[str, str] | None:
         wanted = name.casefold()
@@ -310,6 +327,36 @@ class ManageProjectsTool(Tool):
             },
             ensure_ascii=False,
         )
+
+    async def _set_archived(self, kwargs: dict[str, Any], *, archived: bool) -> str:
+        action_name = "archive_project" if archived else "unarchive_project"
+        project_id = _text(kwargs.get("project_id"), limit=128)
+        if not project_id:
+            raise ValueError(f"{action_name} needs a project_id")
+        detail = await self._projection.detail(project_id, include_history=False)
+        if detail is None:
+            raise ValueError(f"no Project with id {project_id!r}")
+        response = await self._mutations.archive_project(
+            operation_id=f"home-{uuid.uuid4().hex}",
+            project_id=project_id,
+            archived=archived,
+            expected_revision=detail.project.revision,
+        )
+        project = cast(dict[str, Any], response["project"])
+        changed = bool(response.get("changed"))
+        result: dict[str, Any] = {
+            "archived": bool(project.get("archived")),
+            "changed": changed,
+            "project": {
+                "id": project.get("id"),
+                "name": project.get("name"),
+                "archived": bool(project.get("archived")),
+                "revision": project.get("revision"),
+            },
+        }
+        if not changed:
+            result["already_archived" if archived else "already_active"] = True
+        return json.dumps(result, ensure_ascii=False)
 
 
 def _outcome_summary(outcome: dict[str, Any]) -> dict[str, Any]:

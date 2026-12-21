@@ -180,3 +180,43 @@ async def test_outcome_failure_reports_the_created_project(
     assert "database is locked" in result["error"]
     assert "do not create the Project again" in result["next_step"]
     assert [p.name for p in (await projection.overview()).projects] == ["Migration"]
+
+
+async def test_home_archives_and_unarchives_project(tmp_path: Path) -> None:
+    _, projection, mutations = await _env(tmp_path)
+    tool = _tool(projection, mutations)
+
+    with request_context(_home_ctx()):
+        created = json.loads(str(await tool.execute(action="create_project", name="Scratch")))
+        project_id = created["project"]["id"]
+
+        archived = json.loads(
+            str(await tool.execute(action="archive_project", project_id=project_id))
+        )
+        repeat_archive = json.loads(
+            str(await tool.execute(action="archive_project", project_id=project_id))
+        )
+
+    assert archived["archived"] is True and archived["changed"] is True
+    assert repeat_archive["archived"] is True and repeat_archive["changed"] is False
+    assert repeat_archive["already_archived"] is True
+    assert (await projection.overview(include_archived=False)).projects == []
+    all_projects = (await projection.overview(include_archived=True)).projects
+    assert [(p.id, p.archived) for p in all_projects] == [(project_id, True)]
+
+    with request_context(_home_ctx()):
+        restored = json.loads(
+            str(await tool.execute(action="unarchive_project", project_id=project_id))
+        )
+        repeat_restore = json.loads(
+            str(await tool.execute(action="unarchive_project", project_id=project_id))
+        )
+        missing = await tool.execute(action="archive_project", project_id="proj_missing")
+
+    assert restored["archived"] is False and restored["changed"] is True
+    assert repeat_restore["archived"] is False and repeat_restore["changed"] is False
+    assert repeat_restore["already_active"] is True
+    assert "no Project with id" in str(missing)
+    assert [p.id for p in (await projection.overview(include_archived=False)).projects] == [
+        project_id
+    ]

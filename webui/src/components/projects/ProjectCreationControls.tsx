@@ -212,16 +212,9 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
               </select>
             </label>
             <label>{t("projects.creation.title")}<input className={field} name="title" required /></label>
-            {!old && <>
+            {!old && (
               <label>{t("projects.assignments.roleLabel")}<input className={field} name="role" required /></label>
-              <label>{t("projects.assignments.outcomeLabel")}
-                <select className={field} name="outcome">
-                  <option value="">{t("projects.assignments.projectLevel")}</option>
-                  {project.outcomes.filter(o => !o.held && o.disposition === "open").map(o =>
-                    <option key={o.id} value={o.id}>{o.objective}</option>)}
-                </select>
-              </label>
-            </>}
+            )}
             <label>{t("projects.creation.preset")}
               <select className={field} name="preset" defaultValue="default">
                 {options.presets.map(p => <option key={p}>{p}</option>)}

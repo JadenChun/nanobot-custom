@@ -24,7 +24,7 @@ export function collectDispatches(
   return [...new Map([...rows, ...active].map(item => [item.action_id, item])).values()];
 }
 
-export const dispatchButton = "touch-target min-h-11 min-w-11 rounded-md border border-border px-3 text-xs font-medium hover:bg-muted disabled:opacity-50";
+export const dispatchButton = "touch-target inline-flex min-h-11 min-w-11 sm:min-h-8 sm:min-w-0 items-center justify-center rounded-md border border-border/80 bg-background/70 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50";
 
 function statusLabel(
   item: DispatchStatusPayload,
