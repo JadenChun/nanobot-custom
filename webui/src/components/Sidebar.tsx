@@ -8,7 +8,7 @@ import {
   Archive,
   Brain,
   CalendarClock,
-  FolderKanban,
+  LayoutDashboard,
   Menu,
   MessageSquarePlus,
   Plus,
@@ -209,7 +209,13 @@ export function Sidebar(props: SidebarProps) {
         )}
       >
         {props.onGoHome ? (
-          <div data-testid="sidebar-kohaku-home" className="group/home relative w-full">
+          <div
+            data-testid="sidebar-kohaku-home"
+            className={cn(
+              "group/home relative",
+              collapsed ? "flex justify-center" : "w-full",
+            )}
+          >
             <SidebarActionButton
               collapsed={collapsed}
               label={t("sidebar.kohakuHome", { defaultValue: "Kohaku" })}
@@ -284,7 +290,7 @@ export function Sidebar(props: SidebarProps) {
             onClick={props.onOpenProjects}
             active={projectsActive}
             selectionRef={activeActionRef}
-            icon={<FolderKanban className="h-4 w-4" />}
+            icon={<LayoutDashboard className="h-4 w-4" />}
             badge={
               !collapsed && (props.projectsBadgeCount ?? 0) > 0
                 ? String(props.projectsBadgeCount)
