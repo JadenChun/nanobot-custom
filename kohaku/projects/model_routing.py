@@ -162,7 +162,26 @@ def resolve_preset_spec(config: Config, preset_name: str) -> ResolvedPresetSpec:
     elif cleaned in config.model_presets:
         preset = config.model_presets[cleaned]
     else:
-        raise ModelRoutingError("invalid_preset", f"Unknown model preset: {cleaned!r}")
+        needle = cleaned.casefold()
+        ci_exact = [k for k in config.model_presets if k.casefold() == needle]
+        if len(ci_exact) == 1:
+            cleaned = ci_exact[0]
+            preset = config.model_presets[cleaned]
+        else:
+            fuzzy = [
+                k
+                for k, p in config.model_presets.items()
+                if needle in k.casefold() or needle in (p.model or "").casefold()
+            ]
+            if len(fuzzy) == 1:
+                cleaned = fuzzy[0]
+                preset = config.model_presets[cleaned]
+            else:
+                available = ", ".join(sorted(config.model_presets)) or "default"
+                raise ModelRoutingError(
+                    "invalid_preset",
+                    f"Unknown model preset: {cleaned!r}. Available presets: {available}.",
+                )
 
     matched_provider = config.get_provider_name(preset.model, preset=preset)
     provider_label = matched_provider or (

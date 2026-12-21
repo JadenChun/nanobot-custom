@@ -581,9 +581,16 @@ def build_projects_runtime_context_provider(
             "creating Projects and outcomes with manage_projects when the owner asks, only "
             "owner-confirmed actions may change work state)."
         )
+        preset_names = sorted(config.model_presets) if config is not None else []
+        presets_line = (
+            f"Available_Presets: {', '.join(preset_names)}"
+            if preset_names
+            else None
+        )
         lines: list[str] = [
             "Projects_Role: owner_home",
             policy,
+            *( [presets_line] if presets_line else [] ),
             "Routing_Policy: handle questions, lookups, status checks, Board notes/reminders, "
             "project organization, and quick one-off tasks directly in Home. When a request "
             "involves multi-step or ongoing work (repo edits, long media/build pipelines, or "

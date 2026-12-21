@@ -232,6 +232,7 @@ export function WorkProposalCard({
   const transport = propTransport ?? clientCtx?.client ?? null;
 
   const [submitting, setSubmitting] = useState(false);
+  const [showFullPrompt, setShowFullPrompt] = useState(false);
   const [confirmedReceipt, setConfirmedReceipt] = useState<{ label: string } | null>(null);
   const [confirmError, setConfirmError] = useState<{ detail: string; canRetry: boolean } | null>(null);
   const intentRef = useRef<{ signature: string; operationId: string } | null>(null);
@@ -440,78 +441,124 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
-      {/* Exact proposed instruction */}
-      {proposal.instruction?.trim() ? (
-        <div
-          data-testid="work-proposal-instruction"
-          className="space-y-1 rounded-md border border-border/70 bg-muted/25 px-3 py-2"
-        >
-          <p className="text-[11px] font-medium text-muted-foreground">
-            {t("projects.proposal.instructionLabel", { defaultValue: "Proposed instruction" })}
-          </p>
-          <p className="break-words text-[13px] leading-snug text-foreground [overflow-wrap:anywhere]">
-            {proposal.instruction}
-          </p>
-        </div>
-      ) : null}
-
-      {/* Model + Local/Cloud/Unknown locality disclosure before sharing context */}
-      {modelChoice ? (
-        <div
-          data-testid="work-proposal-model-section"
-          className="space-y-1.5 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-[12px]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate font-medium text-foreground">
-                {modelChoice.preset}
-              </span>
-              <span className="truncate text-muted-foreground">
-                ({modelChoice.provider} / {modelChoice.model})
-              </span>
-              {modelChoice.reasoning_effort ? (
-                <span className="rounded border border-border/75 bg-muted/40 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                  {modelChoice.reasoning_effort}
-                </span>
-              ) : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className="text-[11px] text-muted-foreground">
-                {formatModelScopeLabel(modelChoice.scope, t)}
-              </span>
-              <span
-                data-testid="work-proposal-locality-badge"
-                data-locality={modelChoice.locality}
-                className="inline-flex items-center rounded-full border border-border/80 bg-muted/55 px-2 py-0.5 text-[11px] font-medium text-foreground"
+      {/* Compact proposed instruction summary with optional full prompt reveal */}
+      {proposal.instruction?.trim() ? (() => {
+        const text = proposal.instruction.trim();
+        const isLong = text.length > 160 || text.includes("\n");
+        return (
+          <div
+            data-testid="work-proposal-instruction"
+            className="space-y-1 rounded-md border border-border/60 bg-muted/20 px-3 py-2"
+          >
+            <p
+              className={cn(
+                "break-words text-[13px] leading-snug text-foreground [overflow-wrap:anywhere]",
+                isLong && !showFullPrompt && "line-clamp-2",
+              )}
+            >
+              {text}
+            </p>
+            {isLong ? (
+              <button
+                type="button"
+                onClick={() => setShowFullPrompt((open) => !open)}
+                className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
-                {localityText}
-              </span>
-            </div>
+                {showFullPrompt
+                  ? t("projects.proposal.hidePrompt", { defaultValue: "Hide full prompt" })
+                  : t("projects.proposal.showPrompt", { defaultValue: "Show full prompt" })}
+              </button>
+            ) : null}
           </div>
-          {localityDisclosureText ? (
-            <p
-              data-testid="work-proposal-locality-disclosure"
-              className="break-words text-[11.5px] text-muted-foreground [overflow-wrap:anywhere]"
-            >
-              {localityDisclosureText}
-            </p>
-          ) : null}
-          {!modelChoice.matches_requested_locality ? (
-            <p
-              data-testid="work-proposal-locality-mismatch"
-              className="flex items-center gap-1.5 text-[11.5px] font-medium text-foreground"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>
-                {t("projects.proposal.localityMismatch", {
-                  defaultValue: "Resolved model locality does not match your requested locality constraint.",
-                })}
+        );
+      })() : null}
+
+      {/* Compact Model + Workspace scope strip */}
+      <div className="space-y-1.5 rounded-md border border-border/60 bg-background/50 px-3 py-2 text-[11.5px]">
+        {modelChoice ? (
+          <div data-testid="work-proposal-model-section" className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate font-medium text-foreground">
+                  {modelChoice.preset}
+                </span>
+                {modelChoice.reasoning_effort ? (
+                  <span className="rounded border border-border/75 bg-muted/40 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+                    {modelChoice.reasoning_effort}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">
+                  {formatModelScopeLabel(modelChoice.scope, t)}
+                </span>
+                <span
+                  data-testid="work-proposal-locality-badge"
+                  data-locality={modelChoice.locality}
+                  className="inline-flex items-center rounded-full border border-border/80 bg-muted/55 px-2 py-0.5 text-[10.5px] font-medium text-foreground"
+                >
+                  {localityText}
+                </span>
+              </div>
+            </div>
+            {localityDisclosureText ? (
+              <p
+                data-testid="work-proposal-locality-disclosure"
+                className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
+              >
+                {localityDisclosureText}
+              </p>
+            ) : null}
+            {!modelChoice.matches_requested_locality ? (
+              <p
+                data-testid="work-proposal-locality-mismatch"
+                className="flex items-center gap-1.5 text-[11px] font-medium text-foreground"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  {t("projects.proposal.localityMismatch", {
+                    defaultValue: "Resolved model locality does not match your requested locality constraint.",
+                  })}
+                </span>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div
+          data-testid="work-proposal-workspace-scope"
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-2",
+            modelChoice && "border-t border-border/50 pt-1.5",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FolderLock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            {proposal.workspace_scope.folder_path ? (
+              <span className="truncate font-mono text-[11px] text-foreground">
+                {proposal.workspace_scope.folder_path}
               </span>
-            </p>
-          ) : null}
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
+              </span>
+            )}
+          </div>
+          <span
+            data-testid="work-proposal-no-new-access"
+            className="shrink-0 rounded-full border border-border/75 bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+          >
+            {proposal.workspace_scope.grants_new_access
+              ? t("projects.proposal.accessGrantBlocked", {
+                  defaultValue: "Folder access change not allowed in preview",
+                })
+              : t("projects.proposal.noNewFolderAccess", {
+                  defaultValue: "No new folder access granted",
+                })}
+          </span>
         </div>
-      ) : null}
+      </div>
 
       {/* Verified source evidence list */}
       {proposal.source_evidence.length > 0 ? (
@@ -556,49 +603,8 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
-      {/* Workspace scope & explicit no-new-folder-access notice */}
-      <div
-        data-testid="work-proposal-workspace-scope"
-        className="space-y-1 rounded-md border border-border/70 bg-muted/20 px-3 py-2 text-[12px]"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <FolderLock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="text-[11px] font-medium text-muted-foreground">
-              {t("projects.proposal.workspaceScopeLabel", { defaultValue: "Workspace scope" })}
-            </span>
-          </div>
-          <span
-            data-testid="work-proposal-no-new-access"
-            className="rounded-full border border-border/75 bg-background px-2 py-0.5 text-[10.5px] font-medium text-foreground"
-          >
-            {proposal.workspace_scope.grants_new_access
-              ? t("projects.proposal.accessGrantBlocked", {
-                  defaultValue: "Folder access change not allowed in preview",
-                })
-              : t("projects.proposal.noNewFolderAccess", {
-                  defaultValue: "No new folder access granted",
-                })}
-          </span>
-        </div>
-        {proposal.workspace_scope.folder_path ? (
-          <p className="break-all font-mono text-[11.5px] text-foreground">
-            {proposal.workspace_scope.folder_path}
-          </p>
-        ) : (
-          <p className="text-[11.5px] text-muted-foreground">
-            {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
-          </p>
-        )}
-        {proposal.workspace_scope.shared_context_summary ? (
-          <p className="break-words text-[11.5px] text-muted-foreground [overflow-wrap:anywhere]">
-            {proposal.workspace_scope.shared_context_summary}
-          </p>
-        ) : null}
-      </div>
-
-      {/* Fit rationale */}
-      {proposal.fit_rationale?.trim() ? (
+      {/* Fit rationale (only when no instruction text is shown, e.g. clarify/read-only) */}
+      {proposal.fit_rationale?.trim() && !proposal.instruction?.trim() ? (
         <p
           data-testid="work-proposal-fit-rationale"
           className="break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]"

@@ -79,6 +79,18 @@ export function extractWorkProposals(
         try { value = JSON.parse(value); } catch { continue; }
       }
       if (!isProposal(value)) continue;
+      if (value.mode !== "clarify") {
+        // Drop superseded clarify retry cards for the same project (or unscoped)
+        // once a valid proposal succeeds in the same thread.
+        for (const [id, prev] of [...latest.entries()]) {
+          if (
+            prev.mode === "clarify"
+            && (prev.project_id === value.project_id || prev.project_id === null)
+          ) {
+            latest.delete(id);
+          }
+        }
+      }
       latest.delete(value.proposal_id);
       latest.set(value.proposal_id, value);
     }
@@ -93,13 +105,15 @@ export function isWorkProposalStale(
 ): boolean {
   if (proposal.step_id == null && proposal.assignment_revision == null) return false;
   if (!project || project.archived) return true;
-  const outcome = project.outcomes.find(row => row.id === proposal.outcome_id);
+  const outcome = proposal.outcome_id
+    ? project.outcomes.find(row => row.id === proposal.outcome_id)
+    : null;
   const assignment = [...project.project_sessions, ...project.outcomes.flatMap(row => row.sessions)]
     .find(row => row.assignment_id === proposal.destination_assignment_id);
   const expected = proposal.expected_origin;
-  // The step is the proposal itself (its own claim key), so the outcome only
-  // has to stay open and unheld; required inputs are rechecked on confirm.
-  return !outcome || outcome.disposition !== "open" || outcome.held
+  // The step is the proposal itself (its own claim key), so any referenced outcome
+  // only has to stay open and unheld; required inputs are rechecked on confirm.
+  return (proposal.outcome_id != null && (!outcome || outcome.disposition !== "open" || outcome.held))
     || !assignment || assignment.assignment_revision !== proposal.assignment_revision
     || assignment.origin_status !== "verified" || !expected
     || assignment.origin.session_key !== proposal.destination_session_key
