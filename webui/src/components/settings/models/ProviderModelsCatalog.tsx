@@ -16,6 +16,7 @@ import {
 } from "@/components/settings/shared/SettingsControls";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { modelBrandKey } from "@/lib/provider-brand";
 import { fetchProviderModels } from "@/lib/api";
 import type { ProviderModelsPayload, ProviderModelToggle, SettingsPayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -89,6 +90,7 @@ function matchesSearch(model: CatalogModel, provider: Provider, search: string):
 }
 
 export function ProviderModelsCatalog({
+  children,
   token,
   settings,
   modelCallOrder,
@@ -98,6 +100,7 @@ export function ProviderModelsCatalog({
   orderSaving,
   onToggleProviderModel,
 }: {
+  children?: (labels: ReadonlyMap<string, string>) => React.ReactNode;
   token: string;
   settings: SettingsPayload;
   modelCallOrder: string[];
@@ -231,12 +234,22 @@ export function ProviderModelsCatalog({
     }
   }
 
+  const presetLabels = new Map<string, string>();
   const groups = providers.flatMap((provider) => {
-    if (filter && filter !== provider.name) return [];
     const cached = results[provider.name];
     const revision = catalogRevision(provider, token, providerCatalogRefreshKey);
     const result = cached?.revision === revision ? cached : undefined;
     const rows = result?.payload?.models ?? [];
+    // Older presets used a slug of the catalog label as their saved name.
+    for (const model of rows) {
+      const names = enabledByModel.get(providerModelKey(provider.name, model.id));
+      if (!names) continue;
+      const label = catalogModelName(model);
+      const slug = label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^[-_]+/, "").slice(0, 48).replace(/[-_]+$/, "");
+      if (names.has(slug)) presetLabels.set(slug, label);
+    }
+    if (filter && filter !== provider.name) return [];
     const matches = search ? rows.filter((model) => matchesSearch(model, provider, search)) : rows;
     if (search && result?.payload?.status === "available" && !result.loading && !matches.length) {
       return [];
@@ -249,6 +262,8 @@ export function ProviderModelsCatalog({
   );
 
   return (
+    <>
+    {children?.(presetLabels)}
     <section className="space-y-3" aria-label={t("settings.models.catalog.title", { defaultValue: "Available models" })}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -380,8 +395,10 @@ export function ProviderModelsCatalog({
                   const enabledCount = enabledByModel.get(key)?.size ?? 0;
                   const enabled = enabledCount > 0;
                   const displayName = catalogModelName(model);
+                  const brandKey = showBrandLogos && modelBrandKey(model.id);
                   return (
                     <div key={model.id} className="flex min-h-12 items-center gap-2 px-4 py-3 sm:gap-4 sm:pl-[3.25rem] sm:pr-5">
+                      {brandKey && <ProviderPickerIcon provider={brandKey} showBrandLogos={showBrandLogos} />}
                       <div className="min-w-0 flex-1">
                         <div className="break-words [overflow-wrap:anywhere] text-[14px] font-medium leading-5">{displayName}</div>
                         {displayName !== model.id || model.description ? (
@@ -435,5 +452,6 @@ export function ProviderModelsCatalog({
         ) : null}
       </div>
     </section>
+    </>
   );
 }

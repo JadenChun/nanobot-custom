@@ -154,6 +154,7 @@ const PROVIDER_LABEL_ALIASES: Record<string, string> = {
 const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
   aihubmix: brand("aihubmix.com", "#111827", "AH"),
   ant_ling: brand("ant-ling.com", "#7C3AED", "AL"),
+  antigravity: brand("antigravity.google", "#4285F4", "AG", ["/brand/antigravity.svg"]),
   anthropic: brand("anthropic.com", "#D97757", "A"),
   assemblyai: brand("assemblyai.com", "#111827", "AA"),
   atomic_chat: brand("atomic.chat", "#111827", "AC"),
@@ -162,12 +163,13 @@ const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
   bocha: brand("bochaai.com", "#2563EB", "B"),
   brave: brand("brave.com", "#FB542B", "B"),
   byteplus: brand("byteplus.com", "#325CFF", "BP"),
+  claude: brand("claude.ai", "#D97757", "C", ["/brand/claude.svg"]),
   commandcode: brand("commandcode.ai", "#111827", "CC", ["/brand/commandcode.png"]),
   dashscope: brand("dashscope.aliyun.com", "#FF6A00", "DS"),
   deepseek: brand("deepseek.com", "#4D6BFE", "DS"),
   duckduckgo: brand("duckduckgo.com", "#DE5833", "DDG"),
   exa: brand("exa.ai", "#5B5BF6", "E"),
-  gemini: brand("gemini.google.com", "#4285F4", "G"),
+  gemini: brand("gemini.google.com", "#4285F4", "G", ["/brand/gemini.svg"]),
   github_copilot: brand("github.com", "#24292F", "GH"),
   groq: brand("groq.com", "#F55036", "GQ"),
   huggingface: brand("huggingface.co", "#FF9D00", "HF"),
@@ -218,6 +220,12 @@ const PROVIDER_BRANDS: Record<string, ProviderBrand> = {
   ]),
 };
 
+// A gateway can serve multiple brands. Keep its routing identity separate.
+export function modelBrandKey(model: string | null | undefined): string | null {
+  const leaf = model?.trim().toLowerCase().split("/").pop();
+  return leaf?.match(/^(gemini|claude)(?:[-_.: ]|$)/)?.[1] ?? null;
+}
+
 export function providerBrand(provider: string | null | undefined): ProviderBrand | null {
   if (!provider) return null;
   const key = PROVIDER_BRAND_ALIASES[provider] ?? provider;
@@ -238,6 +246,7 @@ export function inferProviderFromModelName(modelName: string | null | undefined)
   const normalized = (modelName ?? "").trim().toLowerCase();
   if (!normalized) return null;
   const prefix = normalized.split(/[/:]/)[0];
+  if (prefix === "claude") return "anthropic";
   if (providerBrand(prefix)) return prefix;
   if (/claude|anthropic/.test(normalized)) return "anthropic";
   if (/gpt-|^o\d|chatgpt|openai/.test(normalized)) return "openai";

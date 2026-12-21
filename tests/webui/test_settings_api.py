@@ -2768,8 +2768,8 @@ def test_toggle_provider_model_persists_and_reuses_discovered_preset(tmp_path) -
         {**query, "enabled": ["true"], "label": ["Profile 32K"], "contextWindowTokens": ["32768"]},
         config_path=config_path,
     )
-    assert enabled["model_call_order"] == ["primary", "profile-32k"]
-    discovered = next(preset for preset in enabled["model_presets"] if preset["name"] == "profile-32k")
+    assert enabled["model_call_order"] == ["primary", "Profile 32K"]
+    discovered = next(preset for preset in enabled["model_presets"] if preset["name"] == "Profile 32K")
     assert discovered["provider"] == "local_manager"
     assert discovered["model"] == "profile-32k"
     assert discovered["context_window_tokens"] == 32768
@@ -2786,7 +2786,32 @@ def test_toggle_provider_model_persists_and_reuses_discovered_preset(tmp_path) -
     )
     assert reenabled["model_call_order"] == enabled["model_call_order"]
     assert reenabled["model_presets"] == enabled["model_presets"]
-    assert load_config(config_path).agents.defaults.fallback_models == ["profile-32k"]
+    assert load_config(config_path).agents.defaults.fallback_models == ["Profile 32K"]
+
+
+@pytest.mark.parametrize(("saved_name", "expected"), [
+    ("muse-glimmer-1-5-30b", "Muse Glimmer 1.5 30B"),
+    ("Team Muse", "Team Muse"),
+])
+def test_reenable_provider_model_preserves_custom_names(tmp_path, saved_name, expected) -> None:
+    path = tmp_path / "config.json"
+    config = Config()
+    config.providers.local_manager.api_base = "http://127.0.0.1:8082/v1"
+    model = "Muse Glimmer 1.5 30B"
+    config.model_presets = {
+        "primary": ModelPresetConfig(model="primary", provider="local_manager"),
+        saved_name: ModelPresetConfig(model=model, provider="local_manager"),
+    }
+    config.agents.defaults.model_preset = "primary"
+    save_config(config, path)
+
+    result = toggle_provider_model(
+        {"provider": ["local_manager"], "model": [model], "label": [model], "enabled": ["true"]},
+        config_path=path,
+    )
+
+    assert result["model_call_order"] == ["primary", expected]
+    assert any(row["name"] == expected and row["model"] == model for row in result["model_presets"])
 
 
 def test_toggle_provider_model_materializes_legacy_call_order(tmp_path) -> None:

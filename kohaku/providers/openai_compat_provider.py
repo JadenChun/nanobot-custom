@@ -1233,7 +1233,8 @@ class OpenAICompatProvider(LLMProvider):
         if reasoning_effort is not None and self.provider_name == "local_manager":
             from kohaku.providers.model_catalog import peek_discovered_reasoning_efforts
 
-            if levels := peek_discovered_reasoning_efforts(self.provider_name, model_name):
+            levels = peek_discovered_reasoning_efforts(self.provider_name, model_name)
+            if levels is not None:
                 requested_effort = reasoning_effort.lower()
                 reasoning_effort = next(
                     (level for level in levels if level.lower() == requested_effort), None
@@ -1341,7 +1342,7 @@ class OpenAICompatProvider(LLMProvider):
 
         if strip_effort:
             wire_effort = None
-        elif wire_effort and semantic_effort != "none":
+        elif wire_effort and (semantic_effort != "none" or self.provider_name == "local_manager"):
             kwargs["reasoning_effort"] = wire_effort
 
         # Only send thinking controls when reasoning_effort is explicit so

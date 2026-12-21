@@ -108,7 +108,7 @@ def _peek_cached_catalog_reasoning_efforts(
                         for item in cast(tuple[object, ...], efforts)
                         if isinstance(item, str) and item
                     )
-                    if str_efforts:
+                    if str_efforts or provider_name == "local_manager":
                         return str_efforts
     return None
 
@@ -129,7 +129,7 @@ def reasoning_effort_values_for(provider_name: str, model: str) -> list[str]:
             )
             return ["", *levels]
     cached_efforts = _peek_cached_catalog_reasoning_efforts(provider_name, spec, model)
-    if cached_efforts:
+    if cached_efforts is not None:
         return ["", *cached_efforts]
     if spec is not None:
         for entry in spec.builtin_models:

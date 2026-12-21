@@ -273,38 +273,6 @@ export function SettingsPage({
       case "models":
         return (
           <div className="space-y-8">
-            <ModelsSettings
-              token={token}
-              form={form}
-              setForm={setForm}
-              editingPresetName={modelPresetEditingName}
-              presetNameError={modelPresetNameError}
-              settings={settings}
-              dirty={modelDirty}
-              creating={modelPresetCreating}
-              creatingSaving={modelConfigurationSaving}
-              callOrder={modelCallOrder}
-              saving={saving}
-              orderSaving={modelCallOrderSaving || modelConfigurationSaving || pendingProviderModelToggles.size > 0}
-              autoFallbackSaving={autoFallbackSaving}
-              migrationSaving={modelMigrationSaving}
-              showBrandLogos={localPrefs.brandLogos}
-              providerSaving={providerSaving}
-              onChangeCallOrder={changeModelCallOrder}
-              onToggleAutoFallback={toggleAutoFallback}
-              onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
-              onSave={saveModelSettings}
-              onMigrate={handleMigrateModelConfigurations}
-              onBeginCreate={beginModelPresetCreation}
-              onCancelCreate={cancelModelPresetCreation}
-              onClearPresetNameError={() => setModelPresetNameError(null)}
-              onSelectConfiguration={(name) => {
-                setModelPresetCreating(false);
-                setModelPresetEditingName(name);
-                setModelPresetNameError(null);
-                modelPresetBeforeCreateRef.current = null;
-              }}
-            />
             <ProviderModelsCatalog
               token={token}
               settings={settings}
@@ -314,7 +282,43 @@ export function SettingsPage({
               pendingToggles={pendingProviderModelToggles}
               orderSaving={modelCallOrderSaving || modelConfigurationSaving}
               onToggleProviderModel={toggleProviderModel}
-            />
+            >
+              {(presetLabels) => (
+                <ModelsSettings
+                  presetLabels={presetLabels}
+                  token={token}
+                  form={form}
+                  setForm={setForm}
+                  editingPresetName={modelPresetEditingName}
+                  presetNameError={modelPresetNameError}
+                  settings={settings}
+                  dirty={modelDirty}
+                  creating={modelPresetCreating}
+                  creatingSaving={modelConfigurationSaving}
+                  callOrder={modelCallOrder}
+                  saving={saving}
+                  orderSaving={modelCallOrderSaving || modelConfigurationSaving || pendingProviderModelToggles.size > 0}
+                  autoFallbackSaving={autoFallbackSaving}
+                  migrationSaving={modelMigrationSaving}
+                  showBrandLogos={localPrefs.brandLogos}
+                  providerSaving={providerSaving}
+                  onChangeCallOrder={changeModelCallOrder}
+                  onToggleAutoFallback={toggleAutoFallback}
+                  onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
+                  onSave={saveModelSettings}
+                  onMigrate={handleMigrateModelConfigurations}
+                  onBeginCreate={beginModelPresetCreation}
+                  onCancelCreate={cancelModelPresetCreation}
+                  onClearPresetNameError={() => setModelPresetNameError(null)}
+                  onSelectConfiguration={(name) => {
+                    setModelPresetCreating(false);
+                    setModelPresetEditingName(name);
+                    setModelPresetNameError(null);
+                    modelPresetBeforeCreateRef.current = null;
+                  }}
+                />
+              )}
+            </ProviderModelsCatalog>
             <ProvidersSettings
               settings={settings}
               nanobotFeatures={nanobotFeatures}

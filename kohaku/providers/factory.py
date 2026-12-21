@@ -373,8 +373,6 @@ def _deduplicate_fallback_presets(
 def _with_lowest_preset_effort(
     config: Config, preset: ModelPresetConfig, model: str | None = None,
 ) -> ModelPresetConfig:
-    if preset.reasoning_effort:
-        return preset
     model = model or preset.model
     provider_name = config.get_provider_name(model, preset=preset) or preset.provider
     if provider_name == "local_manager":
@@ -383,11 +381,13 @@ def _with_lowest_preset_effort(
             peek_discovered_reasoning_efforts,
         )
 
-        if not peek_discovered_reasoning_efforts(provider_name, model):
+        if peek_discovered_reasoning_efforts(provider_name, model) is None:
             spec = find_by_name(provider_name)
             settings = config.get_provider(model, preset=preset)
             if spec is not None and settings is not None:
                 discover_provider_models(spec, settings, provider_key=provider_name, timeout=1.0)
+    if preset.reasoning_effort:
+        return preset
     effort = lowest_reasoning_effort(reasoning_effort_values_for(provider_name, model))
     return preset.model_copy(update={"reasoning_effort": effort}) if effort else preset
 

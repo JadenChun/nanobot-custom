@@ -198,17 +198,21 @@ def _success_body(model: str = MODEL) -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize(("levels", "saved", "expected"), [
-    (["medium", "high"], "low", None),
-    (["medium", "high"], "high", "high"),
-    (None, "low", "low"),
+@pytest.mark.parametrize(("levels", "serving", "saved", "expected"), [
+    (["medium", "high"], False, "low", None),
+    (["medium", "high"], False, "high", "high"),
+    (None, False, "low", "low"),
+    (None, True, "medium", None),
+    (["low", "medium", "high"], True, "medium", "medium"),
 ])
 async def test_local_manager_request_uses_discovered_reasoning_efforts(
-    levels: list[str] | None, saved: str, expected: str | None,
+    levels: list[str] | None, serving: bool, saved: str, expected: str | None,
 ) -> None:
     model = "Catalog-effort-test-model"
     received: list[dict[str, object]] = []
     row: dict[str, object] = {"id": model}
+    if serving:
+        row["serving"] = {"configured": {"adapter": "local_manager"}}
     if levels is not None:
         row["reasoning_efforts"] = levels
 

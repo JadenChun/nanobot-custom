@@ -261,6 +261,30 @@ def create_model_configuration(
     return payload
 
 
+def _save_model_settings(
+    config: Config,
+    config_path: Path | None,
+    names_before: set[str],
+    rename_model_preset: Callable[[str, str], int] | None,
+) -> None:
+    removed = names_before - set(config.model_presets)
+    added = set(config.model_presets) - names_before
+    rename = (
+        (next(iter(removed)), next(iter(added)))
+        if len(removed) == len(added) == 1
+        else None
+    )
+    if rename is not None and rename_model_preset is not None:
+        rename_model_preset(*rename)
+        try:
+            _save_settings_config(config, config_path)
+        except BaseException:
+            rename_model_preset(rename[1], rename[0])
+            raise
+    else:
+        _save_settings_config(config, config_path)
+
+
 def update_model_configuration(
     query: QueryParams,
     *,
@@ -275,22 +299,7 @@ def update_model_configuration(
         oauth_status=_oauth_status_for(config_path),
     )
     if changed:
-        removed = names_before - set(config.model_presets)
-        added = set(config.model_presets) - names_before
-        rename = (
-            (next(iter(removed)), next(iter(added)))
-            if len(removed) == len(added) == 1
-            else None
-        )
-        if rename is not None and rename_model_preset is not None:
-            rename_model_preset(*rename)
-            try:
-                _save_settings_config(config, config_path)
-            except BaseException:
-                rename_model_preset(rename[1], rename[0])
-                raise
-        else:
-            _save_settings_config(config, config_path)
+        _save_model_settings(config, config_path, names_before, rename_model_preset)
     return settings_payload(config_path=config_path)
 
 
@@ -327,10 +336,12 @@ def toggle_provider_model(
     query: QueryParams,
     *,
     config_path: Path | None = None,
+    rename_model_preset: Callable[[str, str], int] | None = None,
 ) -> dict[str, Any]:
     config = _load_settings_config(config_path)
+    names_before = set(config.model_presets)
     if models.toggle_provider_model(config, query, oauth_status=_oauth_status_for(config_path)):
-        _save_settings_config(config, config_path)
+        _save_model_settings(config, config_path, names_before, rename_model_preset)
     return settings_payload(config_path=config_path)
 
 

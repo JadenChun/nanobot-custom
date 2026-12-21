@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/floating-surface";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
-import { inferProviderFromModelName, providerBrand } from "@/lib/provider-brand";
+import { inferProviderFromModelName, modelBrandKey, providerBrand } from "@/lib/provider-brand";
 import { cn } from "@/lib/utils";
 
 const pickerWidthClassName = "w-[min(19.5rem,calc(100vw-2rem))]";
@@ -940,7 +940,7 @@ export function PresetProviderIcon({
   isHero: boolean;
 }) {
   const inferredProvider = provider || inferProviderFromModelName(modelDetail || label);
-  const brand = providerBrand(inferredProvider);
+  const brand = providerBrand(modelBrandKey(modelDetail || label) ?? inferredProvider);
   const { logoUrl, onLogoError, onLogoLoad } = useLogoFallback(brand?.logoUrls);
   return (
     <span

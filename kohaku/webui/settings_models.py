@@ -754,11 +754,15 @@ def _provider_display_name_exists(
     return False
 
 
-def _unique_model_configuration_name(config: Config, label: str) -> str:
-    """Return a stable, unused preset name for a migrated model configuration."""
+def _unique_model_configuration_name(
+    config: Config, label: str, *, preserve_label: bool = False,
+) -> str:
+    """Use the provider display name when it is valid, or generate a preset name."""
     try:
-        base = _model_configuration_slug(label)
+        base = _model_configuration_name(label) if preserve_label else _model_configuration_slug(label)
     except WebUISettingsError:
+        if preserve_label:
+            return _unique_model_configuration_name(config, label)
         base = "model"
     candidate = base
     suffix = 2
@@ -901,7 +905,7 @@ def _local_manager_efforts(config: Config) -> dict[str, tuple[list[str], str | N
     catalog = discover_provider_models(spec, settings, provider_key=key, timeout=1.0)
     efforts: dict[str, tuple[list[str], str | None]] = {}
     for model in catalog.get("models", []):
-        if levels := model.get("reasoning_efforts"):
+        if (levels := model.get("reasoning_efforts")) is not None:
             efforts[model["id"].lower()] = (levels, model.get("default_reasoning_effort"))
     return efforts
 
@@ -1364,11 +1368,26 @@ def toggle_provider_model(
             matching = _provider_model_preset_names(config, provider, model)
             if any(name in order for name in matching):
                 return True
+        label = (query_first(query, "label") or "").strip()
         if matching:
             preferred = matching[0]
+            # Older toggles saved a slug of the catalog label as the preset name.
+            if label and label != preferred:
+                try:
+                    display_name = _model_configuration_name(label)
+                    legacy_name = _model_configuration_slug(label)
+                except WebUISettingsError:
+                    pass
+                else:
+                    if preferred == legacy_name and not _model_configuration_name_exists(
+                        config, display_name, exclude=preferred,
+                    ):
+                        _rename_model_configuration(config, preferred, display_name)
+                        preferred = display_name
         else:
-            label = (query_first(query, "label") or "").strip() or _model_configuration_label(model)
-            preferred = _unique_model_configuration_name(config, label)
+            preferred = _unique_model_configuration_name(
+                config, label or _model_configuration_label(model), preserve_label=bool(label),
+            )
             config.model_presets[preferred] = ModelPresetConfig(
                 model=model,
                 provider=provider,
@@ -1919,9 +1938,9 @@ class ModelSettingsHandler:
                     restart_section="runtime",
                 )
 
-            if action == "model-update":
+            if action in {"model-update", "provider-model-toggle"}:
                 payload = self.settings.mutate(
-                    operations.update_model,
+                    operations.update_model if action == "model-update" else operations.toggle_provider_model,
                     request.query,
                     rename_model_preset=self.settings.rename_model_preset,
                 )
@@ -1933,7 +1952,6 @@ class ModelSettingsHandler:
                 "model-delete": operations.delete_model,
                 "models-migrate": operations.migrate_models,
                 "call-order-update": operations.update_call_order,
-                "provider-model-toggle": operations.toggle_provider_model,
                 "provider-create": operations.create_provider,
                 "provider-delete": operations.delete_provider,
             }.get(action)

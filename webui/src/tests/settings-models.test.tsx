@@ -179,6 +179,7 @@ describe("Settings models", () => {
 
     fireEvent.click(toggle);
     const presetRow = await screen.findByTestId("model-call-order-row-profile-32k");
+    expect(within(presetRow).getByText("Profile 32K")).toBeInTheDocument();
     expect(presetRow).toHaveAttribute("draggable", "true");
     expect(toggle).toBeChecked();
     expect(requestMutationMock).toHaveBeenNthCalledWith(1, "settings.provider_model.toggle", {

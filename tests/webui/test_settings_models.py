@@ -69,6 +69,7 @@ def test_local_manager_presets_use_declared_gateway_efforts() -> None:
     declared: dict[str, object] = {
         "id": "Declared", "reasoning_efforts": ["medium", "HiGh", "LiTe"],
     }
+    managed: dict[str, object] = {"id": "managed-model", "serving": {"configured": {"adapter": "local_manager"}}}
     native_efforts = ["off", "low", "high", "xhigh"]
     native = {"id": "Native", "reasoning_efforts": native_efforts, "default_reasoning_effort": "low"}
     invalid = {"id": "Invalid", "reasoning_efforts": native_efforts, "default_reasoning_effort": "medium"}
@@ -78,7 +79,7 @@ def test_local_manager_presets_use_declared_gateway_efforts() -> None:
             if self.path != "/v1/models":
                 self.send_error(404)
                 return
-            body = json.dumps({"data": [declared, {"id": "Legacy"}, native, invalid]}).encode()
+            body = json.dumps({"data": [declared, {"id": "Legacy"}, native, invalid, managed]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -97,12 +98,14 @@ def test_local_manager_presets_use_declared_gateway_efforts() -> None:
                     "apiBase": f"http://127.0.0.1:{gateway.server_port}/v1", "apiKey": "local-test",
                 }},
                 "modelPresets": {
+                    "Managed": {"provider": "local_manager", "model": "managed-model", "reasoningEffort": "medium"},
                     "Legacy": {"provider": "local_manager", "model": "Legacy", "reasoningEffort": "legacy"},
                     "Native": {"provider": "local_manager", "model": "Native", "reasoningEffort": "high"},
                     "Invalid": {"provider": "local_manager", "model": "Invalid"},
                 },
             })
             payload = model_settings_payload(config, oauth_status=_oauth_status)
+            managed["reasoning_efforts"] = ["low", "medium", "high"]
             del declared["reasoning_efforts"]
             fallback = model_settings_payload(config, oauth_status=_oauth_status)
         finally:
@@ -110,6 +113,11 @@ def test_local_manager_presets_use_declared_gateway_efforts() -> None:
             worker.join()
 
     presets = {preset["model"]: preset for preset in payload["model_presets"]}
+    assert presets["managed-model"]["reasoning_effort_values"] == [""]
+    assert presets["managed-model"]["effective_reasoning_effort"] is None
+    refreshed = next(row for row in fallback["model_presets"] if row["model"] == "managed-model")
+    assert refreshed["reasoning_effort_values"] == ["", "low", "medium", "high"]
+    assert refreshed["effective_reasoning_effort"] == "medium"
     assert presets["Declared"]["reasoning_effort_values"] == ["", "medium", "HiGh", "LiTe"]
     assert presets["Declared"]["reasoning_effort"] is None
     assert "default_reasoning_effort" not in presets["Declared"]

@@ -22,6 +22,7 @@ import {
   StatusPill,
 } from "@/components/settings/shared/SettingsControls";
 import { ModelRoutingSection } from "@/components/settings/models/ModelRoutingSection";
+import { modelBrandKey } from "@/lib/provider-brand";
 import { useSuperAgentEnabled } from "@/providers/ClientProvider";
 import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ export function agentDraftFromPayload(
 }
 
 export function ModelsSettings({
+  presetLabels,
   form,
   setForm,
   editingPresetName,
@@ -114,6 +116,7 @@ export function ModelsSettings({
   onClearPresetNameError,
   onSelectConfiguration,
 }: {
+  presetLabels?: ReadonlyMap<string, string>;
   token?: string;
   form: AgentSettingsDraft;
   setForm: Dispatch<SetStateAction<AgentSettingsDraft>>;
@@ -499,6 +502,7 @@ export function ModelsSettings({
           ) : (
             <div role="list" className="divide-y divide-border/45">
               {presetRows.map(({ key, name, orderIndex, preset }) => {
+                const displayName = presetLabels?.get(name) ?? name;
                 const provider = preset
                   ? modelPresetProviderKey(preset, settings)
                   : settings.agent.resolved_provider ?? settings.agent.provider;
@@ -525,7 +529,7 @@ export function ModelsSettings({
                   <div
                     tabIndex={0}
                     draggable={!callOrderBusy}
-                    aria-label={`${name}. ${tx("settings.models.dragToReorder", "Drag to reorder")}`}
+                    aria-label={`${displayName}. ${tx("settings.models.dragToReorder", "Drag to reorder")}`}
                     data-testid={`model-call-order-row-${name}`}
                     onDragStart={(event) => {
                       if (callOrderBusy) {
@@ -601,14 +605,14 @@ export function ModelsSettings({
                         {orderIndex + 1}
                       </span>
                       <ProviderPickerIcon
-                        provider={provider}
+                        provider={modelBrandKey(preset?.model) ?? provider}
                         showBrandLogos={showBrandLogos}
                         unconfigured={!presetConfigured}
                       />
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 flex-wrap items-center gap-2">
                           <span className="truncate text-[14px] font-medium text-foreground">
-                            {name}
+                            {displayName}
                           </span>
                           {orderIndex === 0 ? (
                             <StatusPill tone="success">

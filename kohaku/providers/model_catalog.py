@@ -71,21 +71,24 @@ def record_discovered_reasoning_efforts(
     provider_key = provider_name.strip().lower()
     if not provider_key:
         return
-    updates: list[tuple[tuple[str, str], tuple[str, ...]]] = []
+    updates: list[tuple[tuple[str, str], tuple[str, ...] | None]] = []
     for row in models:
         efforts = row.get("reasoning_efforts", [])
         cleaned = tuple(dict.fromkeys(e.strip() for e in efforts if e.strip()))
         model_id = row["id"].strip().lower()
         slug = model_id.rsplit("/", 1)[-1]
-        updates.append(((provider_key, model_id), cleaned))
+        # An empty tuple means runtime-managed effort. None means no catalog evidence.
+        declared = provider_key == "local_manager" and "reasoning_efforts" in row
+        value = cleaned if cleaned or declared else None
+        updates.append(((provider_key, model_id), value))
         if slug != model_id:
-            updates.append(((provider_key, slug), cleaned))
+            updates.append(((provider_key, slug), value))
     if not updates:
         return
     with _DISCOVERED_REASONING_EFFORTS_LOCK:
         for key, value in updates:
             _DISCOVERED_REASONING_EFFORTS.pop(key, None)
-            if value:
+            if value is not None:
                 _DISCOVERED_REASONING_EFFORTS[key] = value
         while len(_DISCOVERED_REASONING_EFFORTS) > _DISCOVERED_REASONING_EFFORTS_MAX:
             oldest = next(iter(_DISCOVERED_REASONING_EFFORTS))
@@ -103,8 +106,8 @@ def peek_discovered_reasoning_efforts(
         return None
     slug = model_lower.rsplit("/", 1)[-1]
     with _DISCOVERED_REASONING_EFFORTS_LOCK:
-        return _DISCOVERED_REASONING_EFFORTS.get((provider_key, model_lower)) or (
-            _DISCOVERED_REASONING_EFFORTS.get((provider_key, slug))
+        return _DISCOVERED_REASONING_EFFORTS.get(
+            (provider_key, model_lower), _DISCOVERED_REASONING_EFFORTS.get((provider_key, slug))
         )
 
 
@@ -245,7 +248,7 @@ def _model_row_payload(row: object) -> DiscoveredModelPayload | None:
     return payload
 
 
-def _extract_model_rows(body: object) -> list[DiscoveredModelPayload]:
+def _extract_model_rows(body: object, *, local_manager: bool = False) -> list[DiscoveredModelPayload]:
     raw_rows = cast(dict[object, object], body).get("data") if isinstance(body, dict) else body
     if not isinstance(raw_rows, list):
         return []
@@ -255,6 +258,12 @@ def _extract_model_rows(body: object) -> list[DiscoveredModelPayload]:
         row = _model_row_payload(raw_row)
         if row is None or row["id"] in seen:
             continue
+        # Manager serving metadata describes a runtime. A budget or launch default
+        # alone does not declare any selectable per-request effort levels.
+        if local_manager and isinstance(raw_row, dict) and isinstance(
+            cast(dict[object, object], raw_row).get("serving"), dict
+        ):
+            row.setdefault("reasoning_efforts", [])
         seen.add(row["id"])
         rows.append(row)
     return rows
@@ -384,7 +393,7 @@ def discover_provider_models(
             follow_redirects=False,
         )
         response.raise_for_status()
-        models = _extract_model_rows(response.json())
+        models = _extract_model_rows(response.json(), local_manager=spec.name == "local_manager")
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status in {401, 403}:
