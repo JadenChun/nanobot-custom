@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -217,6 +218,19 @@ class NativeNetworkPlugin : Plugin() {
     @PluginMethod
     fun abiVersion(call: PluginCall) {
         call.resolve(JSObject().put("version", NativeNetwork.abiVersion()))
+    }
+
+    @PluginMethod
+    fun setSystemBarBackground(call: PluginCall) {
+        val color = call.getString("color")
+        if (color == null || !color.matches(Regex("#[0-9a-fA-F]{6}"))) {
+            call.reject("Use a six-digit hex color.")
+            return
+        }
+        mainHandler.post {
+            (activity as MainActivity).setSystemBarBackground(Color.parseColor(color))
+            call.resolve()
+        }
     }
 
     @PluginMethod

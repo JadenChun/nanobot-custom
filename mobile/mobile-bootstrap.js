@@ -4,6 +4,18 @@
   const plugin = capacitor?.Plugins?.NativeNetwork;
   if (!plugin) return;
 
+  const themeColor = window.document?.querySelector('meta[name="theme-color"]');
+  if (themeColor && plugin.setSystemBarBackground) {
+    const syncBars = () => {
+      void plugin.setSystemBarBackground({ color: themeColor.content }).catch(console.warn);
+    };
+    syncBars();
+    new MutationObserver(syncBars).observe(themeColor, {
+      attributes: true,
+      attributeFilter: ["content"],
+    });
+  }
+
   const subscribe = async (name, listener) => {
     const handle = await plugin.addListener(name, listener);
     return () => { void Promise.resolve(handle.remove()).catch(() => {}); };

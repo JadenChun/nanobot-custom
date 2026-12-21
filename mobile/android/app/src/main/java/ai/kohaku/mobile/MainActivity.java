@@ -4,10 +4,13 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Window;
 import android.webkit.WebView;
 import android.widget.Toast;
 
@@ -15,6 +18,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +41,7 @@ public class MainActivity extends BridgeActivity {
     };
 
     private OnBackPressedCallback backCallback;
+    private Integer systemBarBackground;
     private long lastBackPressAt = 0;
     private ActivityResultLauncher<String[]> microphonePermissionLauncher;
     private boolean microphonePermissionRequestInFlight;
@@ -63,6 +69,31 @@ public class MainActivity extends BridgeActivity {
             }
         };
         getOnBackPressedDispatcher().addCallback(this, backCallback);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        // Capacitor restores the Android theme on configuration changes.
+        if (systemBarBackground != null) setSystemBarBackground(systemBarBackground);
+    }
+
+    public void setSystemBarBackground(int color) {
+        systemBarBackground = color;
+        Window window = getWindow();
+        // Capacitor pads the decor view around the WebView for viewport-fit=auto.
+        window.getDecorView().setBackgroundColor(color);
+        boolean light = Color.luminance(color) > 0.5;
+        WindowInsetsControllerCompat controller =
+            WindowCompat.getInsetsController(window, window.getDecorView());
+        controller.setAppearanceLightStatusBars(light);
+        controller.setAppearanceLightNavigationBars(light);
+        if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT < 35) {
+            window.setStatusBarColor(color);
+            // Android 7 only supports white navigation icons.
+            if (Build.VERSION.SDK_INT >= 26) window.setNavigationBarColor(color);
+        }
     }
 
     @Override
