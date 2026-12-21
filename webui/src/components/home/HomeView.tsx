@@ -4,7 +4,6 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Loader2,
-  RefreshCw,
   ShieldAlert,
   X,
 } from "lucide-react";
@@ -491,21 +490,9 @@ export function HomeView({
               {t("projects.live.workStatus", { defaultValue: "Work status" })}
             </h2>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <span className="px-1 text-[11.5px] tabular-nums text-muted-foreground">
-              {summaryText}
-            </span>
-            {onRefresh ? (
-              <button
-                type="button"
-                aria-label={t("projects.actions.refresh", { defaultValue: "Refresh" })}
-                onClick={onRefresh}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/60 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            ) : null}
-          </div>
+          <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">
+            {summaryText}
+          </span>
         </div>
 
         {/* Stale / access notice */}
