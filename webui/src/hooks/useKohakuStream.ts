@@ -456,11 +456,12 @@ export function useKohakuStream(
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
   const [messageOwnerChatId, setMessageOwnerChatId] = useState(chatId);
-  /** If history ends in unfinished agent activity, keep the loading spinner alive. */
+  /** If history ends in unfinished agent activity, keep the loading spinner alive
+   * unless the server authoritatively reported no active run (``run_state: null``). */
   const initialStreaming = hasPendingAgentActivity(initialMessages);
+  const initialRunAuthoritativelyIdle = initialRunState === null;
   const [isStreaming, setIsStreaming] = useState(
-    initialStreaming
-    || hasPendingToolCalls
+    (!initialRunAuthoritativelyIdle && (initialStreaming || hasPendingToolCalls))
     || initialRunStartedAt !== null
     || (initialRunState !== undefined && initialRunState !== null),
   );
@@ -1168,9 +1169,9 @@ export function useKohakuStream(
       : (chatId ? client.getRunStartedAt(chatId) : null);
     setMessages(initialMessages);
     setMessageOwnerChatId(chatId);
+    const restoredRunAuthoritativelyIdle = restoredRunState === null;
     setIsStreaming(
-      hasPendingAgentActivity(initialMessages)
-      || hasPendingToolCalls
+      (!restoredRunAuthoritativelyIdle && (hasPendingAgentActivity(initialMessages) || hasPendingToolCalls))
       || restoredRunStartedAt !== null
       || (restoredRunState !== undefined && restoredRunState !== null),
     );
@@ -1211,7 +1212,7 @@ export function useKohakuStream(
   }, [chatId, client, clearActivitySegment, clearPendingStreamWork]);
 
   useEffect(() => {
-    if (hasPendingToolCalls) setIsStreaming(true);
+    if (hasPendingToolCalls && runStateRef.current !== null) setIsStreaming(true);
   }, [hasPendingToolCalls]);
 
   useEffect(() => {

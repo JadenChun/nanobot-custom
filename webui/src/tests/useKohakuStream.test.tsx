@@ -5195,6 +5195,73 @@ describe("useKohakuStream", () => {
     expect(result.current.runState?.direction_sequence).toBe(3);
   });
 
+  it("does not resurrect a stuck Working timer when run_state is authoritatively null despite unfinished transcript tail", () => {
+    const fake = fakeClient();
+    const chatId = "chat-interrupted-restart";
+    const interruptedHistory: UIMessage[] = [
+      {
+        id: "u-1",
+        role: "user",
+        content: "check status",
+        turnId: "turn-interrupted",
+        createdAt: 1_700_000_000_000,
+      },
+      {
+        id: "t-1",
+        role: "tool",
+        kind: "trace",
+        content: "Completed Propose work action",
+        turnId: "turn-interrupted",
+        createdAt: 1_700_000_010_000,
+      },
+    ];
+
+    // Case 1: attached arrives with run_state: null, then history arrives with hasPendingToolCalls: true
+    const { result, rerender } = renderHook(
+      ({
+        msgs,
+        pending,
+        initialRunState,
+      }: {
+        msgs: UIMessage[];
+        pending: boolean;
+        initialRunState: RunState | null | undefined;
+      }) =>
+        useKohakuStream(
+          chatId,
+          msgs,
+          pending,
+          undefined,
+          chatId,
+          null,
+          undefined,
+          false,
+          false,
+          initialRunState,
+        ),
+      {
+        initialProps: {
+          msgs: EMPTY_MESSAGES,
+          pending: false,
+          initialRunState: undefined as RunState | null | undefined,
+        },
+        wrapper: wrap(fake.client),
+      },
+    );
+
+    act(() => fake.emit(chatId, {
+      event: "attached",
+      chat_id: chatId,
+      run_state: null,
+      stop_target: null,
+    }));
+    expect(result.current.isStreaming).toBe(false);
+
+    rerender({ msgs: interruptedHistory, pending: true, initialRunState: null });
+    expect(result.current.isStreaming).toBe(false);
+    expect(result.current.runStartedAt).toBeNull();
+  });
+
 });
 
 describe("live/replay projection before canonical-event revision migration", () => {
