@@ -25,6 +25,40 @@ export function saveDismissedWorkProposals(keys: ReadonlySet<string>): void {
     // Ignore storage quota or private-mode failures.
   }
 }
+
+const GENERIC_ROLE_LABELS = new Set(["planning", "coding", "research", "writing", "worker"]);
+
+function trimTitleAtWord(raw: string, max = 64): string {
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (normalized.length <= max) return normalized;
+  const cut = normalized.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 24 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:–—-]+$/, "");
+}
+
+/** Derive a descriptive title for a newly launched session instead of bare role names. */
+export function deriveStartFreshTitle(proposal: WorkProposalPayload): string {
+  const explicit = proposal.destination_label?.trim();
+  if (explicit && !GENERIC_ROLE_LABELS.has(explicit.toLowerCase())) {
+    return trimTitleAtWord(explicit, 80);
+  }
+  const objective = proposal.outcome_objective?.trim();
+  if (objective) {
+    return trimTitleAtWord(objective, 64);
+  }
+  const firstLine = proposal.instruction
+    ?.split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (firstLine) {
+    const firstSentence = firstLine.split(/(?<=[.!?])\s+/)[0] || firstLine;
+    return trimTitleAtWord(firstSentence, 64);
+  }
+  if (proposal.project_name && proposal.role) {
+    return trimTitleAtWord(`${proposal.project_name} · ${proposal.role}`, 64);
+  }
+  return trimTitleAtWord(proposal.project_name || proposal.role || "Working session", 64);
+}
 const modes = new Set([
   "read_only", "reuse_idle", "steer_active", "queue_next_turn", "start_fresh",
   "confirm_decision", "clarify",

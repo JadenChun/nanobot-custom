@@ -702,6 +702,10 @@ class ProposeWorkActionTool(Tool):
                     "type": "string",
                     "description": "Target role (e.g. planning, coding, research, writing).",
                 },
+                "session_title": {
+                    "type": "string",
+                    "description": "Short descriptive title for a new session when mode='start_fresh' (e.g. 'Sena Gate 1 story ideation'), never just the role name.",
+                },
                 "instruction": {
                     "type": "string",
                     "description": "Proposed instruction for the destination session.",
@@ -819,6 +823,7 @@ class ProposeWorkActionTool(Tool):
         outcome_id = _opt_str(params.get("outcome_id"))
         dest_assignment_id = _opt_str(params.get("destination_assignment_id"))
         role = _opt_str(params.get("role"))
+        session_title_arg = _opt_str(params.get("session_title"))
         instruction = _opt_str(params.get("instruction"))
         card_reference = _opt_str(params.get("card_reference"))
         presentation_id_arg = _opt_str(params.get("presentation_id"))
@@ -1399,6 +1404,19 @@ class ProposeWorkActionTool(Tool):
                     source_evidence=verified_evidence,
                     prompt="What instruction should the fresh worker session execute?",
                 )
+            fresh_label = session_title_arg
+            if not fresh_label:
+                candidate = (
+                    (matched_outcome.objective if matched_outcome else None)
+                    or user_intent
+                    or (f"{project_rec.name} ({role})" if project_rec and role else None)
+                    or (project_rec.name if project_rec else None)
+                )
+                if candidate:
+                    clean = " ".join(candidate.split()).strip()
+                    if len(clean) > 64:
+                        clean = clean[:64].rsplit(" ", 1)[0].rstrip(" ,;:-") or clean[:64]
+                    fresh_label = clean
             return await self._finalize(
                 req_ctx=req_ctx,
                 record_presentation=record_presentation,
@@ -1411,7 +1429,7 @@ class ProposeWorkActionTool(Tool):
                 outcome_objective=matched_outcome.objective if matched_outcome else None,
                 dest_assignment_id=None,
                 dest_session_key=None,
-                dest_label=None,
+                dest_label=fresh_label,
                 role=role,
                 instruction=instruction,
                 source_evidence=verified_evidence,

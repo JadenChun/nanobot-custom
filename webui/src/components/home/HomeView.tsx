@@ -1,4 +1,4 @@
-import { isWorkProposalStale } from "@/lib/workProposals";
+import { deriveStartFreshTitle, isWorkProposalStale } from "@/lib/workProposals";
 import { collectProjectSessions } from "@/components/projects/project-format";
 import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useState } from "react";
@@ -94,12 +94,7 @@ export function HomeView({
       const project = overview?.projects.find((item) => item.id === proposal.project_id);
       if (isWorkProposalStale(proposal, project)) continue;
       autoLaunchedProposalIds.add(proposal.proposal_id);
-      const title = (
-        proposal.destination_label
-        || proposal.role
-        || proposal.project_name
-        || "Working session"
-      ).slice(0, 80);
+      const title = deriveStartFreshTitle(proposal);
       const existingSlot = sessions.find(
         (row) =>
           row.project_id === proposal.project_id

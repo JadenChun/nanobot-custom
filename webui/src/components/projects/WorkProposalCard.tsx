@@ -41,6 +41,7 @@ import type {
   WorkProposalPayload,
 } from "@/lib/projects-types";
 import { cn } from "@/lib/utils";
+import { deriveStartFreshTitle } from "@/lib/workProposals";
 import { useOptionalClient } from "@/providers/ClientProvider";
 
 import { DispatchStatusBadge, dispatchButton } from "./DispatchStatusBadge";
@@ -826,7 +827,7 @@ function StartFreshControl({
     if (busy || isStale || createdSessionKey || !proposal.project_id || !proposal.workspace_scope.folder_path) return;
     setBusy(true);
     setError(null);
-    const title = (proposal.destination_label || proposal.role || proposal.project_name || "Working session").slice(0, 80);
+    const title = deriveStartFreshTitle(proposal);
     try {
       const preview = await projectCreation(transport, "preview", {
         project_id: proposal.project_id,
