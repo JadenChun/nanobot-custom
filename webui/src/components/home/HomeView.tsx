@@ -543,7 +543,7 @@ export function HomeView({
                 })}
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y divide-border/45">
                 {railSessionEntries.map(({ projectId, projectName, row }) => {
                   const running = isRunningRow(row);
                   const waiting = !running && Boolean(row.attention.external_wait?.trim());
@@ -559,7 +559,7 @@ export function HomeView({
                   return (
                     <div
                       key={`${projectId}:${row.assignment_id}`}
-                      className="flex flex-col gap-2 rounded-xl border border-border/65 bg-background/70 p-3 text-left transition-colors hover:border-border"
+                      className="flex flex-col gap-1.5 py-2.5 first:pt-1 last:pb-0 text-left"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1 space-y-0.5">
@@ -574,7 +574,7 @@ export function HomeView({
                               }
                               aria-hidden
                             />
-                            <span className="break-words text-[13px] font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">
+                            <span className="break-words text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
                               {label}
                             </span>
                           </div>
@@ -586,21 +586,21 @@ export function HomeView({
                         <button
                           type="button"
                           onClick={() => onOpenChat(row.session_key)}
-                          className="shrink-0 rounded-md border border-border/80 bg-background px-2.5 py-1 text-[11.5px] font-medium text-foreground transition-colors hover:bg-accent/60"
+                          className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
                         >
                           {t("projects.actions.openChat", { defaultValue: "Open chat" })}
                         </button>
                       </div>
 
                       {statusText ? (
-                        <div className="rounded-lg bg-muted/35 px-2.5 py-2 text-[12px] leading-relaxed text-foreground/90">
+                        <div className="space-y-0.5 pl-3.5 text-[12px] leading-relaxed text-foreground/85">
                           {waiting ? (
-                            <span className="mb-0.5 flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            <span className="flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
                               <Clock className="h-3 w-3 shrink-0" aria-hidden />
                               {t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
                             </span>
                           ) : running ? (
-                            <span className="mb-0.5 block text-[11px] font-medium text-sky-600 dark:text-sky-400">
+                            <span className="block text-[11px] font-medium text-sky-600 dark:text-sky-400">
                               {t("projects.activity.runningShort", { defaultValue: "Running" })}
                             </span>
                           ) : null}

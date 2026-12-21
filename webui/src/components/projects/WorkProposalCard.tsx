@@ -36,7 +36,6 @@ import type {
   UpdateOutcomeRequest,
   WorkProposalInc2OwnerAction,
   WorkProposalMode,
-  WorkProposalModelScope,
   WorkProposalOwnerActionHint,
   WorkProposalPayload,
 } from "@/lib/projects-types";
@@ -139,21 +138,6 @@ function formatLocalityLabel(
       return t("projects.proposal.locality.cloud", { defaultValue: "Cloud" });
     default:
       return t("projects.proposal.locality.unknown", { defaultValue: "Unknown" });
-  }
-}
-
-function formatModelScopeLabel(
-  scope: WorkProposalModelScope,
-  t: ReturnType<typeof useTranslation>["t"],
-): string {
-  switch (scope) {
-    case "this_action":
-      return t("projects.proposal.modelScope.this_action", { defaultValue: "This action" });
-    case "session_default":
-      return t("projects.proposal.modelScope.session_default", { defaultValue: "Session default" });
-    case "role_default":
-    default:
-      return t("projects.proposal.modelScope.role_default", { defaultValue: "Role default" });
   }
 }
 
@@ -354,6 +338,21 @@ export function WorkProposalCard({
   const headerProject = proposal.project_name?.trim() || null;
   const headerDestination = proposal.destination_label?.trim() || null;
   const headerRole = proposal.role?.trim() || null;
+  const showDestination = Boolean(
+    headerDestination && headerDestination.toLowerCase() !== headerProject?.toLowerCase(),
+  );
+  const showRole = Boolean(
+    headerRole
+    && headerRole.toLowerCase() !== headerDestination?.toLowerCase()
+    && headerRole.toLowerCase() !== headerProject?.toLowerCase(),
+  );
+  const folderPath = proposal.workspace_scope.folder_path;
+  const shortFolderName = folderPath
+    ? (folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath)
+    : null;
+  const showVisibleLocalityDisclosure = Boolean(
+    modelChoice && (modelChoice.locality === "cloud" || !modelChoice.matches_requested_locality),
+  );
 
   return (
     <section
@@ -364,37 +363,40 @@ export function WorkProposalCard({
       data-testid={testId ?? `work-proposal-card-${proposal.proposal_id}`}
       data-mode={proposal.mode}
       className={cn(
-        "min-w-0 space-y-3 rounded-lg border border-border/80 bg-card px-3.5 py-3 text-foreground",
+        "min-w-0 space-y-2.5 rounded-lg bg-muted/25 px-3 py-2.5 text-foreground",
         className,
       )}
     >
-      {/* Header: Project, destination & role, mode badge, dismiss */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
+      {/* Header: mode badge, project, dismiss */}
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
             <span
               data-testid="work-proposal-mode-badge"
               data-mode={proposal.mode}
-              className="inline-flex items-center rounded-full border border-border/80 bg-muted/55 px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+              className="inline-flex items-center rounded-full bg-background/80 px-2 py-0.5 text-[10.5px] font-medium text-foreground/90"
             >
               {modeLabel}
             </span>
             {headerProject ? (
-              <span className="truncate font-semibold text-foreground">{headerProject}</span>
-            ) : null}
-            {headerDestination ? (
-              <>
-                <span aria-hidden>·</span>
-                <span className="truncate text-foreground/90">{headerDestination}</span>
-              </>
-            ) : null}
-            {headerRole ? (
-              <span className="rounded border border-border/75 bg-muted/35 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                {headerRole}
+              <span className="break-words font-medium text-foreground [overflow-wrap:anywhere]">
+                {headerProject}
               </span>
             ) : null}
+            {showDestination ? (
+              <>
+                <span className="text-muted-foreground" aria-hidden>·</span>
+                <span className="text-muted-foreground">{headerDestination}</span>
+              </>
+            ) : null}
+            {showRole ? (
+              <>
+                <span className="text-muted-foreground" aria-hidden>·</span>
+                <span className="text-muted-foreground">{headerRole}</span>
+              </>
+            ) : null}
           </div>
-          {proposal.outcome_objective ? (
+          {proposal.outcome_objective && !proposal.instruction?.trim() ? (
             <p className="break-words text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
               {proposal.outcome_objective}
             </p>
@@ -405,9 +407,9 @@ export function WorkProposalCard({
             type="button"
             aria-label={t("projects.proposal.dismiss", { defaultValue: "Dismiss proposal" })}
             onClick={() => onDismiss(proposal.proposal_id)}
-            className="touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            className="touch-target -mr-1 -mt-0.5 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7 sm:min-w-7"
           >
-            <X className="h-4 w-4" aria-hidden />
+            <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         ) : null}
       </div>
@@ -416,28 +418,21 @@ export function WorkProposalCard({
       {isClarify ? (
         <div
           data-testid="work-proposal-clarification"
-          className="flex items-start gap-2 rounded-md border border-border/80 bg-muted/35 px-3 py-2.5 text-[12.5px]"
+          className="flex items-start gap-2 text-[12.5px]"
         >
-          <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="text-[11px] font-medium text-muted-foreground">
-              {t("projects.proposal.clarificationTitle", {
-                defaultValue: "Clarification needed before taking action",
+          <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+          <p className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere]">
+            {proposal.clarification_prompt?.trim()
+              || t("projects.proposal.clarificationFallback", {
+                defaultValue: "Please clarify which project, target, or decision you mean.",
               })}
-            </p>
-            <p className="break-words text-foreground [overflow-wrap:anywhere]">
-              {proposal.clarification_prompt?.trim()
-                || t("projects.proposal.clarificationFallback", {
-                  defaultValue: "Please clarify which project, target, or decision you mean.",
-                })}
-            </p>
-          </div>
+          </p>
         </div>
       ) : null}
 
       {isStale ? (
         <div role="status" data-testid="work-proposal-stale"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3 text-xs">
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{t("projects.proposal.staleNotice")}</span>
           {onRefresh ? <button type="button" className={dispatchButton} onClick={onRefresh}>
             {t("projects.actions.refresh")}
@@ -445,18 +440,15 @@ export function WorkProposalCard({
         </div>
       ) : null}
 
-      {/* Compact proposed instruction summary with optional full prompt reveal */}
+      {/* Flat proposed instruction summary with optional full prompt reveal */}
       {proposal.instruction?.trim() ? (() => {
         const text = proposal.instruction.trim();
         const isLong = text.length > 160 || text.includes("\n");
         return (
-          <div
-            data-testid="work-proposal-instruction"
-            className="space-y-1 rounded-md border border-border/60 bg-muted/20 px-3 py-2"
-          >
+          <div data-testid="work-proposal-instruction" className="space-y-1">
             <p
               className={cn(
-                "break-words text-[13px] leading-snug text-foreground [overflow-wrap:anywhere]",
+                "break-words text-[12.5px] leading-relaxed text-foreground/95 [overflow-wrap:anywhere]",
                 isLong && !showFullPrompt && "line-clamp-2",
               )}
             >
@@ -477,39 +469,32 @@ export function WorkProposalCard({
         );
       })() : null}
 
-      {/* Compact Model + Workspace scope strip */}
-      <div className="space-y-1.5 rounded-md border border-border/60 bg-background/50 px-3 py-2 text-[11.5px]">
+      {/* Minimal inline Model + Folder metadata (no nested boxes) */}
+      <div className="space-y-1 text-[11.5px] text-muted-foreground">
         {modelChoice ? (
-          <div data-testid="work-proposal-model-section" className="space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <span className="truncate font-medium text-foreground">
-                  {modelChoice.preset}
-                </span>
-                {modelChoice.reasoning_effort ? (
-                  <span className="rounded border border-border/75 bg-muted/40 px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
-                    {modelChoice.reasoning_effort}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <span className="text-[11px] text-muted-foreground">
-                  {formatModelScopeLabel(modelChoice.scope, t)}
-                </span>
-                <span
-                  data-testid="work-proposal-locality-badge"
-                  data-locality={modelChoice.locality}
-                  className="inline-flex items-center rounded-full border border-border/80 bg-muted/55 px-2 py-0.5 text-[10.5px] font-medium text-foreground"
-                >
-                  {localityText}
-                </span>
-              </div>
+          <div data-testid="work-proposal-model-section" className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Cpu className="h-3 w-3 shrink-0" aria-hidden />
+              <span className="font-medium text-foreground/85">{modelChoice.preset}</span>
+              {modelChoice.reasoning_effort ? (
+                <span>· {modelChoice.reasoning_effort}</span>
+              ) : null}
+              <span>·</span>
+              <span
+                data-testid="work-proposal-locality-badge"
+                data-locality={modelChoice.locality}
+              >
+                {localityText}
+              </span>
             </div>
             {localityDisclosureText ? (
               <p
                 data-testid="work-proposal-locality-disclosure"
-                className="break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
+                className={
+                  showVisibleLocalityDisclosure
+                    ? "break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
+                    : "sr-only"
+                }
               >
                 {localityDisclosureText}
               </p>
@@ -532,26 +517,21 @@ export function WorkProposalCard({
 
         <div
           data-testid="work-proposal-workspace-scope"
-          className={cn(
-            "flex flex-wrap items-center justify-between gap-2",
-            modelChoice && "border-t border-border/50 pt-1.5",
-          )}
+          className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
         >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <FolderLock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            {proposal.workspace_scope.folder_path ? (
-              <span className="truncate font-mono text-[11px] text-foreground">
-                {proposal.workspace_scope.folder_path}
-              </span>
-            ) : (
-              <span className="text-[11px] text-muted-foreground">
-                {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
-              </span>
-            )}
-          </div>
+          <FolderLock className="h-3 w-3 shrink-0" aria-hidden />
+          {folderPath ? (
+            <span className="truncate" title={folderPath}>
+              {shortFolderName}
+            </span>
+          ) : (
+            <span>
+              {t("projects.proposal.noFolderAttached", { defaultValue: "No folder attached" })}
+            </span>
+          )}
           <span
             data-testid="work-proposal-no-new-access"
-            className="shrink-0 rounded-full border border-border/75 bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
+            className={proposal.workspace_scope.grants_new_access ? "text-destructive" : "sr-only"}
           >
             {proposal.workspace_scope.grants_new_access
               ? t("projects.proposal.accessGrantBlocked", {
@@ -686,7 +666,7 @@ export function WorkProposalCard({
       ) : null}
 
       {!isClarify ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {intent ? (
             <DispatchControl
               key={JSON.stringify([proposal.proposal_id, intent])}
@@ -732,31 +712,29 @@ export function WorkProposalCard({
             </span>
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {proposal.destination_session_key && onOpenChat ? (
-              <button
-                type="button"
-                data-testid="work-proposal-open-chat"
-                onClick={() => onOpenChat(proposal.destination_session_key!)}
-                className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50"
-              >
-                {t("projects.actions.openChat", { defaultValue: "Open chat" })}
-              </button>
-            ) : null}
+          {canShowOwnerConfirm && !confirmedReceipt ? (
+            <button
+              type="button"
+              data-testid="work-proposal-confirm-button"
+              disabled={submitting || !canExecuteOwnerConfirm}
+              onClick={() => void handleConfirm()}
+              className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8"
+            >
+              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+              <span>{confirmButtonLabel}</span>
+            </button>
+          ) : null}
 
-            {canShowOwnerConfirm && !confirmedReceipt ? (
-              <button
-                type="button"
-                data-testid="work-proposal-confirm-button"
-                disabled={submitting || !canExecuteOwnerConfirm}
-                onClick={() => void handleConfirm()}
-                className="touch-target inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
-              >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                <span>{confirmButtonLabel}</span>
-              </button>
-            ) : null}
-          </div>
+          {proposal.destination_session_key && onOpenChat ? (
+            <button
+              type="button"
+              data-testid="work-proposal-open-chat"
+              onClick={() => onOpenChat(proposal.destination_session_key!)}
+              className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-8"
+            >
+              {t("projects.actions.openChat", { defaultValue: "Open chat" })}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -909,7 +887,7 @@ function StartFreshControl({
       <button
         type="button"
         data-testid="work-proposal-launch-session"
-        className={dispatchButton}
+        className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8"
         disabled={busy || isStale}
         onClick={() => void launch()}
       >
@@ -939,7 +917,6 @@ function DispatchControl({
   const [heldReason, setHeldReason] = useState<string>();
   const [override, setOverride] = useState(false);
   const operation = useRef<string | null>(null);
-  const { preset, locality } = intent.model_binding;
 
   async function send() {
     if (!transport || !enabled || isStale || pending || response) return;
@@ -990,18 +967,24 @@ function DispatchControl({
   }
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs [overflow-wrap:anywhere]">
-      <span>{destination} · {preset} ({formatLocalityLabel(locality, t)})</span>
+      {enabled && (!error || override || error === "unconfirmed") && (
+        <button
+          type="button"
+          className="touch-target inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:min-h-8 sm:min-w-0"
+          disabled={pending || isStale}
+          onClick={send}
+        >
+          {override ? t("projects.dispatch.override") : t("projects.dispatch." + intent.mode, { destination })}
+        </button>
+      )}
       {error ? (
-        <span role="alert">{error === "stale_required_input"
+        <span role="alert" className="text-destructive">{error === "stale_required_input"
           ? formatHeldReason(heldReason ?? error, t)
           : error === "unconfirmed" ? t("projects.dispatch.unconfirmed") : formatProjectReason(error, t)}</span>
       ) : (
-        <span role="status">{pending ? t("projects.dispatch.pending") : t("projects.dispatch.ready")}</span>
-      )}
-      {enabled && (!error || override || error === "unconfirmed") && (
-        <button type="button" className={dispatchButton} disabled={pending || isStale} onClick={send}>
-          {override ? t("projects.dispatch.override") : t("projects.dispatch." + intent.mode, { destination })}
-        </button>
+        <span role="status" className="text-[11px] text-muted-foreground">
+          {pending ? t("projects.dispatch.pending") : t("projects.dispatch.ready")}
+        </span>
       )}
       {error && onRefresh && <button type="button" className={dispatchButton} onClick={onRefresh}>
         {t("projects.actions.refresh", { defaultValue: "Refresh" })}
