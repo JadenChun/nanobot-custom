@@ -637,4 +637,16 @@ class ProjectCreation:
         finally:
             if not draft:
                 self.runtime.invalidator.notify_work_changed(project_id=project.id)
-        return dict(self._view(row), operation_id=body.operation_id)
+        view = dict(self._view(row), operation_id=body.operation_id)
+        if row["kind"] == "session":
+            launch = await self.store.run_read(
+                lambda c: c.execute(
+                    """SELECT state AS allocation, session_key FROM launch_reservations
+                    WHERE request_id=? AND installation=? AND principal='owner'""",
+                    (row["id"], self.owner.installation),
+                ).fetchone()
+            )
+            if launch is not None:
+                view["allocation"] = launch["allocation"]
+                view["session_key"] = launch["session_key"]
+        return view

@@ -765,9 +765,6 @@ describe("LiveWorkStrip", () => {
 
     fireEvent.click(within(details).getAllByRole("button", { name: "Open chat" })[0]!);
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting");
-
-    fireEvent.click(within(strip).getByRole("button", { name: "Projects" }));
-    expect(onOpenProjects).toHaveBeenCalledTimes(1);
   });
 });
 

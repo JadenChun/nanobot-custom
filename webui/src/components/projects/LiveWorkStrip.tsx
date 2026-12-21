@@ -2,7 +2,6 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
   ChevronDown,
   ChevronUp,
   CircleHelp,
@@ -42,7 +41,6 @@ export function LiveWorkStrip({
   staleReason,
   unavailable = false,
   accessRevoked = false,
-  onOpenProjects,
   onOpenChat,
   onRefresh,
   extraBadge = null,
@@ -74,8 +72,17 @@ export function LiveWorkStrip({
         className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
       >
         <div className="pointer-events-auto relative inline-flex max-w-full flex-col rounded-full border border-border/75 bg-background/85 text-[12px] text-muted-foreground shadow-sm backdrop-blur-md">
-          <div className="flex min-h-9 items-center justify-between gap-2 px-3 py-1 sm:min-h-8">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-h-9 items-center gap-1.5 px-3 py-1 sm:min-h-8">
+            <button
+              type="button"
+              disabled={!hasOverlayItems}
+              aria-expanded={hasOverlayItems ? expanded : undefined}
+              aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
+              onClick={() => {
+                if (hasOverlayItems) setExpanded((current) => !current);
+              }}
+              className="touch-target flex min-w-0 items-center gap-2 rounded-full text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
+            >
               {unavailable ? (
                 <>
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -90,41 +97,23 @@ export function LiveWorkStrip({
                   <span className="truncate font-medium text-foreground">{extraBadge || t("projects.title")}</span>
                 </>
               )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
               {hasOverlayItems ? (
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
-                  onClick={() => setExpanded((current) => !current)}
-                  className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7 sm:min-w-7"
-                >
-                  {expanded ? (
-                    <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                  )}
-                </button>
+                expanded ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                )
               ) : null}
-              {onRefresh && unavailable ? (
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7"
-                >
-                  {t("projects.actions.retry")}
-                </button>
-              ) : null}
+            </button>
+            {onRefresh && unavailable ? (
               <button
                 type="button"
-                onClick={onOpenProjects}
-                className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
+                onClick={onRefresh}
+                className="touch-target inline-flex min-h-8 items-center rounded-full px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7"
               >
-                <span>{t("projects.title")}</span>
-                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                {t("projects.actions.retry")}
               </button>
-            </div>
+            ) : null}
           </div>
           {expanded && overlayContent ? (
             <div
@@ -158,71 +147,56 @@ export function LiveWorkStrip({
       aria-label={t("projects.live.aria")}
       className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
     >
-      <div className="pointer-events-auto relative inline-flex max-w-full items-center rounded-full border border-border/75 bg-background/85 text-[12px] shadow-sm backdrop-blur-md">
-        <div className="flex min-h-9 items-center gap-2 px-3 py-0.5 sm:min-h-8">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {overview.active_run_count > 0 ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
-            ) : (
-              <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            )}
-            <span className="shrink-0 font-medium text-foreground">
-              {summary}
+      <div className="pointer-events-auto relative inline-flex max-w-full items-center rounded-full border border-border/75 bg-background/85 text-[12px] shadow-sm backdrop-blur-md transition-colors hover:border-border">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
+          onClick={() => setExpanded((current) => !current)}
+          className="touch-target flex min-h-9 min-w-0 items-center gap-2 rounded-full px-3.5 py-0.5 text-left transition-colors hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:min-h-8"
+        >
+          {overview.active_run_count > 0 ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
+          ) : (
+            <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          )}
+          <span className="shrink-0 font-medium text-foreground">
+            {summary}
+          </span>
+          {extraBadge ? (
+            <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+              {extraBadge}
             </span>
-            {extraBadge ? (
-              <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
-                {extraBadge}
-              </span>
-            ) : null}
-            {topAttention ? (
-              <span
-                className="hidden min-w-0 truncate text-muted-foreground sm:inline"
-                title={`${topAttention.project_name}: ${topAttention.title || topAttention.prompt}`}
-              >
-                · {topAttention.project_name}: {topAttention.title || topAttention.prompt}
-              </span>
-            ) : null}
-            {isStale ? (
-              <span
-                data-testid="live-work-strip-stale"
-                title={
-                  staleReason === "disconnected"
-                    ? t("projects.live.disconnected")
-                    : staleReason === "unavailable"
-                      ? t("projects.live.unavailable")
-                      : t("projects.stale.expired")
-                }
-                className="shrink-0 rounded border border-border/80 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-              >
-                {t("projects.stale.badge")}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
-              onClick={() => setExpanded((current) => !current)}
-              className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground sm:min-h-7 sm:min-w-7"
+          ) : null}
+          {topAttention ? (
+            <span
+              className="hidden min-w-0 truncate text-muted-foreground sm:inline"
+              title={`${topAttention.project_name}: ${topAttention.title || topAttention.prompt}`}
             >
-              {expanded ? (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenProjects}
-              className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-7"
+              · {topAttention.project_name}: {topAttention.title || topAttention.prompt}
+            </span>
+          ) : null}
+          {isStale ? (
+            <span
+              data-testid="live-work-strip-stale"
+              title={
+                staleReason === "disconnected"
+                  ? t("projects.live.disconnected")
+                  : staleReason === "unavailable"
+                    ? t("projects.live.unavailable")
+                    : t("projects.stale.expired")
+              }
+              className="shrink-0 rounded border border-border/80 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
             >
-              <span>{t("projects.title")}</span>
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-            </button>
-          </div>
-        </div>
+              {t("projects.stale.badge")}
+            </span>
+          ) : null}
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          )}
+        </button>
 
         {expanded ? (
           <div
