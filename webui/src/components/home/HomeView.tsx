@@ -24,6 +24,7 @@ import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import { createProjectOperationId, projectCreation, type WebUIMutationTransport } from "@/lib/api";
 import type {
+  ProjectOverviewPayload,
   ProjectsOverviewResponse,
   ResolveQuestionResponse,
   SessionAssignmentRowPayload,
@@ -54,10 +55,10 @@ export interface HomeViewProps {
   layout?: "pill" | "rail";
 }
 
-interface RailSessionEntry {
-  projectId: string;
-  projectName: string;
-  row: SessionAssignmentRowPayload;
+interface RailProjectEntry {
+  project: ProjectOverviewPayload;
+  sessions: SessionAssignmentRowPayload[];
+  state: "running" | "waiting" | "idle";
 }
 
 function isRunningRow(row: SessionAssignmentRowPayload): boolean {
@@ -66,6 +67,14 @@ function isRunningRow(row: SessionAssignmentRowPayload): boolean {
     || row.live_activity.state === "stopping"
     || row.live_activity.state === "waiting_approval"
   );
+}
+
+function isWaitingRow(row: SessionAssignmentRowPayload): boolean {
+  return !isRunningRow(row) && Boolean(row.attention.external_wait?.trim());
+}
+
+function projectStateRank(state: RailProjectEntry["state"]): number {
+  return state === "running" ? 2 : state === "waiting" ? 1 : 0;
 }
 
 /**
@@ -272,15 +281,27 @@ export function HomeView({
     })
     : null;
 
-  const railSessionEntries = useMemo<RailSessionEntry[]>(() => {
+  const railProjects = useMemo<RailProjectEntry[]>(() => {
     if (accessRevoked || !overview) return [];
-    const entries: RailSessionEntry[] = [];
+    const entries: RailProjectEntry[] = [];
     for (const project of overview.projects) {
-      for (const row of collectProjectSessions(project)) {
-        entries.push({ projectId: project.id, projectName: project.name, row });
-      }
+      if (project.archived) continue;
+      const projectSessions = [...collectProjectSessions(project)].sort((a, b) => {
+        const rankA = isRunningRow(a) ? 2 : isWaitingRow(a) ? 1 : 0;
+        const rankB = isRunningRow(b) ? 2 : isWaitingRow(b) ? 1 : 0;
+        return rankB - rankA;
+      });
+      const hasRunning = project.counts.active_runs > 0 || projectSessions.some(isRunningRow);
+      const hasWaiting = !hasRunning && (
+        project.counts.needs_attention > 0 || projectSessions.some(isWaitingRow)
+      );
+      entries.push({
+        project,
+        sessions: projectSessions,
+        state: hasRunning ? "running" : hasWaiting ? "waiting" : "idle",
+      });
     }
-    entries.sort((a, b) => Number(isRunningRow(b.row)) - Number(isRunningRow(a.row)));
+    entries.sort((a, b) => projectStateRank(b.state) - projectStateRank(a.state));
     return entries;
   }, [accessRevoked, overview]);
 
@@ -524,99 +545,142 @@ export function HomeView({
           </section>
         ) : null}
 
-        {/* Active & linked project sessions */}
+        {/* Active projects & their sessions */}
         {!accessRevoked ? (
           <section className="space-y-1.5 border-t border-border/45 pt-3">
             <div className="flex items-center justify-between px-0.5">
               <h3 className="text-[12px] font-medium text-muted-foreground">
-                {t("projects.live.sessionsHeading", { defaultValue: "Project sessions" })}
+                {t("projects.live.projectsHeading", { defaultValue: "Projects" })}
               </h3>
-              {railSessionEntries.length > 0 ? (
+              {railProjects.length > 0 ? (
                 <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted-foreground">
-                  {railSessionEntries.length}
+                  {railProjects.length}
                 </span>
               ) : null}
             </div>
 
-            {railSessionEntries.length === 0 ? (
+            {railProjects.length === 0 ? (
               <p className="px-0.5 py-1 text-[12px] text-muted-foreground/80">
-                {t("projects.live.noActiveSessions", {
-                  defaultValue: "No active project sessions.",
+                {t("projects.live.noActiveProjects", {
+                  defaultValue: "No active projects.",
                 })}
               </p>
             ) : (
               <div className="divide-y divide-border/40">
-                {railSessionEntries.map(({ projectId, projectName, row }) => {
-                  const running = isRunningRow(row);
-                  const waiting = !running && Boolean(row.attention.external_wait?.trim());
-                  const activity = formatActivityDirection(row.live_activity, t);
-                  const statusText = running
-                    ? activity.text
-                    : waiting
-                      ? row.attention.external_wait!.trim()
-                      : formatSettlementResult(row.progress, t);
-                  const label = row.title?.trim() || row.role;
-                  const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
+                {railProjects.map(({ project, sessions: projectSessions, state }) => {
+                  const projectSubtitle = project.summary?.trim() || project.purpose?.trim() || "";
+                  const openChatLabel = t("projects.actions.openChat", { defaultValue: "Open chat" });
 
                   return (
                     <div
-                      key={`${projectId}:${row.assignment_id}`}
-                      className="group/session-row flex flex-col gap-1.5 px-0.5 py-2.5 text-left first:pt-1.5 last:pb-0.5"
+                      key={project.id}
+                      data-testid={`rail-project-${project.id}`}
+                      className="space-y-2 px-0.5 py-2.5 text-left first:pt-1.5 last:pb-0.5"
                     >
+                      {/* Project header: status dot + Project Name + state */}
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-start gap-2">
-                            <span
-                              className={
-                                running
-                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 ring-2 ring-sky-500/25 motion-safe:animate-pulse"
-                                  : waiting
-                                    ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
-                                    : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
-                              }
-                              aria-hidden
-                            />
-                            <span className="break-words text-[13px] font-medium leading-snug tracking-[-0.005em] text-foreground [overflow-wrap:anywhere]">
-                              {label}
-                            </span>
+                        <div className="flex min-w-0 flex-1 items-start gap-2">
+                          <span
+                            className={
+                              state === "running"
+                                ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 ring-2 ring-sky-500/25 motion-safe:animate-pulse"
+                                : state === "waiting"
+                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
+                                  : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
+                            }
+                            aria-hidden
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words text-[13px] font-medium leading-snug tracking-[-0.005em] text-foreground [overflow-wrap:anywhere]">
+                              {project.name}
+                            </p>
+                            {projectSessions.length === 0 && projectSubtitle ? (
+                              <p className="mt-0.5 break-words text-[12px] leading-[1.45] text-muted-foreground text-pretty [overflow-wrap:anywhere]">
+                                {projectSubtitle}
+                              </p>
+                            ) : null}
                           </div>
-                          <p className="break-words pl-3.5 text-[11.5px] leading-snug text-muted-foreground/85 [overflow-wrap:anywhere]">
-                            {projectName}
-                            {modelMeta ? ` · ${modelMeta}` : ""}
-                          </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenChat(row.session_key)}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] [@media(hover:hover)]:hover:bg-muted/65 [@media(pointer:coarse)]:min-h-9"
-                        >
-                          <span>{t("projects.actions.openChat", { defaultValue: "Open chat" })}</span>
-                          <ArrowUpRight className="h-3 w-3 opacity-65 transition-opacity duration-150 group-hover/session-row:opacity-100" aria-hidden />
-                        </button>
-                      </div>
-
-                      {statusText ? (
-                        <div
+                        <span
                           className={
-                            waiting
-                              ? "ml-3.5 space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                              : running
-                                ? "ml-3.5 space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                : "pl-3.5 text-[12px] leading-[1.5] text-foreground/80"
+                            state === "running"
+                              ? "shrink-0 pt-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
+                              : state === "waiting"
+                                ? "shrink-0 pt-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
+                                : "shrink-0 pt-0.5 text-[11px] text-muted-foreground/70"
                           }
                         >
-                          {waiting ? (
-                            <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              {t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
-                            </span>
-                          ) : running ? (
-                            <span className="block text-[11px] font-medium text-sky-600 dark:text-sky-400">
-                              {t("projects.activity.runningShort", { defaultValue: "Running" })}
-                            </span>
-                          ) : null}
-                          <p className="whitespace-pre-wrap break-words text-pretty [overflow-wrap:anywhere]">
-                            {statusText}
-                          </p>
+                          {state === "running"
+                            ? t("projects.activity.runningShort", { defaultValue: "Running" })
+                            : state === "waiting"
+                              ? t("projects.attention.waitingShort", { defaultValue: "Waiting" })
+                              : t("projects.activity.idle", { defaultValue: "Idle" })}
+                        </span>
+                      </div>
+
+                      {/* Sessions belonging to this project */}
+                      {projectSessions.length > 0 ? (
+                        <div className="space-y-2 pl-3.5">
+                          {projectSessions.map((row) => {
+                            const running = isRunningRow(row);
+                            const waiting = isWaitingRow(row);
+                            const activity = formatActivityDirection(row.live_activity, t);
+                            const statusText = running
+                              ? activity.text
+                              : waiting
+                                ? row.attention.external_wait!.trim()
+                                : formatSettlementResult(row.progress, t);
+                            const label = row.title?.trim() || row.role;
+                            const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
+
+                            return (
+                              <div
+                                key={row.assignment_id}
+                                className="group/session-row space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="min-w-0 flex-1 truncate text-[12px] leading-snug">
+                                    <span className="font-medium text-foreground/90">{label}</span>
+                                    {modelMeta ? (
+                                      <span className="text-[11px] text-muted-foreground/80">
+                                        {` · ${modelMeta}`}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-label={openChatLabel}
+                                    title={openChatLabel}
+                                    onClick={() => onOpenChat(row.session_key)}
+                                    className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/70 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
+                                  >
+                                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                                  </button>
+                                </div>
+
+                                {statusText ? (
+                                  <div
+                                    className={
+                                      waiting
+                                        ? "space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                        : running
+                                          ? "space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
+                                          : "text-[12px] leading-[1.5] text-muted-foreground"
+                                    }
+                                  >
+                                    {waiting ? (
+                                      <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                        {t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
+                                      </span>
+                                    ) : null}
+                                    <p className="whitespace-pre-wrap break-words text-pretty [overflow-wrap:anywhere]">
+                                      {statusText}
+                                    </p>
+                                  </div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : null}
                     </div>

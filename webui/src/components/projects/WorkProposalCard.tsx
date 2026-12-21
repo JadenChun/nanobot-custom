@@ -743,11 +743,12 @@ export function WorkProposalCard({
             <button
               type="button"
               data-testid="work-proposal-open-chat"
+              aria-label={t("projects.actions.openChat", { defaultValue: "Open chat" })}
+              title={t("projects.actions.openChat", { defaultValue: "Open chat" })}
               onClick={() => onOpenChat(proposal.destination_session_key!)}
-              className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-lg px-2.5 text-[12px] font-medium text-muted-foreground transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] [@media(hover:hover)]:hover:bg-muted/65 [@media(pointer:coarse)]:min-h-11"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground/80 transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/65 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
             >
-              <span>{t("projects.actions.openChat", { defaultValue: "Open chat" })}</span>
-              <ArrowUpRight className="h-3 w-3 opacity-70" aria-hidden />
+              <ArrowUpRight className="h-4 w-4" aria-hidden />
             </button>
           ) : null}
         </div>
