@@ -12,7 +12,7 @@ import json
 import os
 import stat
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -1164,13 +1164,66 @@ class SourceSessionStore:
             ):
                 return self._write(header, merged)
 
+    @staticmethod
+    def can_settle_interrupted_events(events: Sequence[Mapping[str, Any]]) -> bool:
+        """Return whether dangling tool calls in ``events`` can be settled cleanly.
+
+        Returns False if ``events`` contain unresolved filesystem effects or
+        structural execution linkage errors that cannot be cleared by pairing
+        dangling tool calls with interrupted tool results.
+        """
+        from kohaku.session.execution_owner import validate_execution_links
+
+        pending_calls: dict[str, tuple[str, str, Any]] = {}
+        for event in events:
+            if "tool_calls" in event and event.get("role") == "assistant":
+                calls = event.get("tool_calls") or []
+                identities = event.get("_execution_ids") or []
+                for identity, call in zip(identities, calls):
+                    if not isinstance(identity, str) or not isinstance(call, dict):
+                        continue
+                    provider_id = call.get("id")
+                    fn = call.get("function")
+                    tool_name = (
+                        fn.get("name")
+                        if isinstance(fn, dict) and isinstance(fn.get("name"), str)
+                        else "tool"
+                    )
+                    if isinstance(provider_id, str) and provider_id:
+                        pending_calls[identity] = (provider_id, tool_name, event.get("_run_id"))
+            elif event.get("role") == "tool":
+                identity = event.get("_execution_id")
+                if isinstance(identity, str):
+                    pending_calls.pop(identity, None)
+
+        synthetic: list[dict[str, Any]] = []
+        for identity, (provider_id, tool_name, run_id) in pending_calls.items():
+            row: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": provider_id,
+                "name": tool_name,
+                "content": "[Interrupted before the tool returned.]",
+                "_event_id": f"check-{identity}",
+                "_execution_id": identity,
+                "_outcome_status": "interrupted",
+                "_dispatched": False,
+            }
+            if run_id is not None:
+                row["_run_id"] = run_id
+            synthetic.append(row)
+        try:
+            return not validate_execution_links([*events, *synthetic])
+        except SourceValidationError:
+            return False
+
     def acknowledge_interrupted_execution(self, key: str) -> SourceSnapshot:
-        """Atomically settle dangling tool calls after explicit owner acknowledgement.
+        """Atomically settle dangling tool calls after explicit owner continuation.
 
         Appends a synthetic interrupted ``tool`` result for each dangling
-        ``_execution_id``, verifies that ``validate_execution_links`` is clear,
-        and removes the ``execution_recovery_required`` fence so the session
-        can safely accept new turns without wiping history.
+        ``_execution_id``, verifies that ``validate_execution_links`` is clear
+        (refusing if unresolved filesystem effects remain), and removes the
+        ``execution_recovery_required`` fence so the session can continue cleanly
+        without fabricating fake assistant turns.
         """
         from kohaku.session.execution_owner import (
             execution_lock_guard,
@@ -1180,6 +1233,11 @@ class SourceSessionStore:
         with execution_lock_guard(self._backend, key), self._backend.locked_session_files():
             header, committed = self._read_unlocked(key)
             metadata = header["metadata"]
+            checkpoint = self._backend.get_runtime_checkpoint_path(key)
+            if checkpoint.exists() or checkpoint.is_symlink():
+                raise SourceValidationError(
+                    "Session has a legacy runtime checkpoint that must be resolved first"
+                )
             pending_calls: dict[str, tuple[str, str, Any]] = {}
             for event in committed:
                 if "tool_calls" in event and event.get("role") == "assistant":
@@ -1209,8 +1267,8 @@ class SourceSessionStore:
                     "tool_call_id": provider_id,
                     "name": tool_name,
                     "content": (
-                        "[Interrupted by gateway restart before the tool returned. "
-                        "Owner acknowledged the interruption; check external outputs "
+                        "[Interrupted before the tool returned. "
+                        "External effects may have completed; check outputs "
                         "before re-running this tool.]"
                     ),
                     "_event_id": uuid.uuid4().hex,
@@ -1222,31 +1280,7 @@ class SourceSessionStore:
                     result_event["_run_id"] = run_id
                 synthetic_results.append(result_event)
 
-            closing_events: list[dict[str, Any]] = list(synthetic_results)
-            needs_assistant_close = bool(synthetic_results) or (
-                bool(committed)
-                and committed[-1].get("role") == "tool"
-                and committed[-1].get("_outcome_status") == "interrupted"
-            )
-            if needs_assistant_close:
-                last_run_id = (
-                    synthetic_results[-1].get("_run_id")
-                    if synthetic_results
-                    else committed[-1].get("_run_id")
-                )
-                closing_assistant: dict[str, Any] = {
-                    "role": "assistant",
-                    "content": (
-                        "The previous turn was interrupted by a gateway restart during a tool call "
-                        "and has been unlocked. Ready to continue."
-                    ),
-                    "_event_id": uuid.uuid4().hex,
-                }
-                if last_run_id is not None:
-                    closing_assistant["_run_id"] = last_run_id
-                closing_events.append(closing_assistant)
-
-            merged = [*committed, *closing_events]
+            merged = [*committed, *synthetic_results]
             remaining = validate_execution_links(merged)
             if remaining:
                 raise SourceValidationError(
@@ -1257,7 +1291,7 @@ class SourceSessionStore:
                 "execution_recovery_required" in metadata
                 or "execution_lease" in metadata
             )
-            if not closing_events and not had_fence:
+            if not synthetic_results and not had_fence:
                 return self._snapshot(header, committed)
 
             metadata.pop("execution_recovery_required", None)
@@ -1282,12 +1316,12 @@ class SourceSessionStore:
                     source_revision=int(header["revision"]),
                     event_count=len(merged),
                     settled_at=datetime.now(timezone.utc).isoformat(),
-                    disposition="stopped",
+                    disposition="interrupted" if synthetic_results else "stopped",
                 ).to_dict()
 
             with _publication_override(
-                published_records=closing_events,
-                skip_publication=(not closing_events),
+                published_records=synthetic_results,
+                skip_publication=(not synthetic_results),
             ):
                 return self._write(header, merged)
 

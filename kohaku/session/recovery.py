@@ -422,7 +422,7 @@ def recovery_state_from_metadata(metadata: Mapping[str, Any] | None) -> dict[str
                 "status": "awaiting_user",
                 "recovery_id": f"canonical:{run_id}",
                 "reason": "execution_recovery_required",
-                "can_continue": True,
+                "can_continue": False,
             }
         return None
     state = cast(dict[str, Any], value)
@@ -685,30 +685,10 @@ class RecoveryCoordinator:
             raise RecoveryActionError("missing recovery_id")
         session_key = self._session_key(chat_id)
         if recovery_id.startswith("canonical:"):
-            backend = self.sessions.source_backend(session_key)
-            if backend is None:
-                raise RecoveryActionError("canonical session source is unavailable", status=409)
-            header_meta = self.sessions.read_session_metadata(session_key)
-            raw_meta = header_meta.get("metadata") if header_meta else None
-            meta = cast(dict[str, Any], raw_meta) if isinstance(raw_meta, dict) else {}
-            state = recovery_state_from_metadata(meta)
-            if not state or state["recovery_id"] != recovery_id:
-                raise RecoveryActionError("recovery state is stale", status=409)
-            if action not in {"dismiss", "continue"}:
-                raise RecoveryActionError("unknown recovery action")
-            try:
-                backend.source.acknowledge_interrupted_execution(session_key)
-            except Exception as exc:
-                raise RecoveryActionError(str(exc) or "Could not unlock interrupted session", status=409) from exc
-            self.sessions.invalidate(session_key)
-            self._close_orphaned_canonical_webui_tail(session_key, meta)
-            next_state: dict[str, Any] = {
-                "status": "recovered",
-                "recovery_id": recovery_id,
-                "reason": "acknowledged",
-            }
-            await self._publish(chat_id, next_state)
-            return next_state
+            raise RecoveryActionError(
+                "Interrupted canonical sessions continue automatically when you send a new message.",
+                status=409,
+            )
 
         session = self.sessions.get_or_create(session_key)
         if external_binding(session.metadata) is not None:

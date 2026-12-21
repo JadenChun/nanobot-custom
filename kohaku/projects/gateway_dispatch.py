@@ -69,7 +69,46 @@ class GatewayDispatch:
             capabilities=DispatchCapabilities(**config.superagent.dispatch.model_dump()),
             writers=self.writers,
             active_model=self.active_model,
+            settle_interrupted=self.settle_interrupted,
         )
+
+    async def settle_interrupted(self, session_key: str) -> bool:
+        """Settle dangling tool calls after explicit owner dispatch confirmation."""
+        from kohaku.bus.outbound_events import RecoveryStateEvent, outbound_message_for_event
+        from kohaku.session.execution_owner import ExecutionBusyError
+        from kohaku.session.recovery import RecoveryCoordinator, recovery_state_from_metadata
+        from kohaku.session.source import SourceValidationError
+        from kohaku.webui.session_identity import webui_chat_id
+
+        backend = self.agent.sessions.source_backend(session_key)
+        if backend is None:
+            return False
+        header_meta = self.agent.sessions.read_session_metadata(session_key)
+        raw_meta = header_meta.get("metadata") if header_meta else None
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        prior_state = recovery_state_from_metadata(meta)
+        try:
+            await asyncio.to_thread(backend.source.acknowledge_interrupted_execution, session_key)
+        except (SourceValidationError, ExecutionBusyError):
+            return False
+        self.agent.sessions.invalidate(session_key)
+        RecoveryCoordinator._close_orphaned_canonical_webui_tail(session_key, meta)
+        chat_id = webui_chat_id(session_key)
+        if chat_id and self.agent.bus is not None and prior_state is not None:
+            recovery_id = prior_state.get("recovery_id")
+            if isinstance(recovery_id, str) and recovery_id:
+                await self.agent.bus.publish_outbound(
+                    outbound_message_for_event(
+                        "websocket",
+                        chat_id,
+                        RecoveryStateEvent(
+                            status="recovered",
+                            recovery_id=recovery_id,
+                            reason="acknowledged",
+                        ),
+                    )
+                )
+        return True
 
     async def start(self) -> None:
         # A previous process cannot still own a live mailbox or a scheduled wake.

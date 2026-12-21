@@ -7015,6 +7015,57 @@ class AgentLoop:
             self.sessions.invalidate(key)
             await self._publish_stop_target_for_session(key)
 
+    async def _settle_interrupted_canonical_if_safe(
+        self,
+        backend: JsonlSessionStore,
+        key: str,
+    ) -> None:
+        """Settle dangling tool calls when an interactive owner explicitly continues.
+
+        Leaves genuinely unresolvable fences (unresolved filesystem effects,
+        legacy runtime checkpoints, or an actively held execution lock) intact
+        so ``_acquire_source_execution_owner`` still fails closed.
+        """
+        from kohaku.bus.outbound_events import RecoveryStateEvent, outbound_message_for_event
+        from kohaku.session.execution_owner import ExecutionBusyError
+        from kohaku.session.recovery import RecoveryCoordinator, recovery_state_from_metadata
+        from kohaku.session.source import SourceValidationError
+        from kohaku.webui.session_identity import webui_chat_id
+
+        try:
+            snapshot = backend.source.load_source_snapshot(key)
+        except Exception:
+            return
+        metadata = snapshot.header["metadata"]
+        needs_settle = (
+            metadata.get("execution_recovery_required") is True
+            or bool(validate_execution_links(snapshot.events))
+        )
+        if not needs_settle:
+            return
+        prior_state = recovery_state_from_metadata(metadata)
+        try:
+            backend.source.acknowledge_interrupted_execution(key)
+        except (SourceValidationError, ExecutionBusyError):
+            return
+        self.sessions.invalidate(key)
+        RecoveryCoordinator._close_orphaned_canonical_webui_tail(key, metadata)
+        chat_id = webui_chat_id(key)
+        if chat_id and self.bus is not None and prior_state is not None:
+            recovery_id = prior_state.get("recovery_id")
+            if isinstance(recovery_id, str) and recovery_id:
+                await self.bus.publish_outbound(
+                    outbound_message_for_event(
+                        "websocket",
+                        chat_id,
+                        RecoveryStateEvent(
+                            status="recovered",
+                            recovery_id=recovery_id,
+                            reason="superseded",
+                        ),
+                    )
+                )
+
     @asynccontextmanager
     async def _source_execution(
         self,
@@ -7188,6 +7239,15 @@ class AgentLoop:
             ):
                 raise WorkspaceScopeError("full_access_unavailable", status=409)
 
+        reconcile_stale = (
+            request is not None
+            and request.source in {TurnSource.DIRECT, TurnSource.GATEWAY, TurnSource.SDK, TurnSource.API}
+            and not reset
+            and workspace_access_continuation is None
+        )
+        if reconcile_stale and expected_source_state is None:
+            await self._settle_interrupted_canonical_if_safe(backend, key)
+
         async with self._source_root_binding_scope(key), self._acquire_source_execution_owner(
             backend,
             key,
@@ -7198,12 +7258,7 @@ class AgentLoop:
             ),
             expected_source_state=expected_source_state,
             expected_source_token=source_token if isinstance(source_token, str) else None,
-            reconcile_stale=(
-                request is not None
-                and request.source in {TurnSource.DIRECT, TurnSource.GATEWAY, TurnSource.SDK, TurnSource.API}
-                and not reset
-                and workspace_access_continuation is None
-            ),
+            reconcile_stale=reconcile_stale,
             validate_extra=_validate_full_access if workspace_full_reference is not None else None,
         ) as owner:
             attempt = request.metadata.get(INPUT_ATTEMPT_METADATA_KEY) if request else None

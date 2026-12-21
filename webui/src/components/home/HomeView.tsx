@@ -643,7 +643,7 @@ export function HomeView({
                               ? activity.text
                               : interrupted
                                 ? t("projects.activity.interruptedDetail", {
-                                  defaultValue: "Stopped mid-run — start a fresh session to continue.",
+                                  defaultValue: "Stopped mid-tool — check outputs before continuing.",
                                 })
                                 : waiting
                                   ? row.attention.external_wait!.trim()

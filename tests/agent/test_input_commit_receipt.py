@@ -36,7 +36,7 @@ from tests.session.test_execution_auto_recovery import add_unresolved_call
 engine_config = engine_fixtures.engine_config
 
 
-async def test_interrupted_exec_refuses_the_next_browser_send_with_its_turn_id(
+async def test_unresolvable_filesystem_effect_refuses_the_next_browser_send_with_its_turn_id(
     engine_config, monkeypatch,
 ):
     monkeypatch.setattr("kohaku.agent.tools.sandbox.managed_bwrap_available", lambda: False)
@@ -45,7 +45,25 @@ async def test_interrupted_exec_refuses_the_next_browser_send_with_its_turn_id(
     provider = ScriptedProvider([])
     loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
     backend = upgrade(loop, key)
-    add_unresolved_call(backend, key, tool="exec")
+    add_unresolved_call(backend, key, tool="write_file")
+    snap = backend.source.load_source_snapshot(key)
+    backend.source.append_source_events(
+        key,
+        snap.state,
+        [
+            {
+                "role": "tool",
+                "tool_call_id": "call-comfy",
+                "name": "write_file",
+                "content": "interrupted write",
+                "_event_id": "ev-dirty-write",
+                "_execution_id": "exec-comfy",
+                "_run_id": "run-comfy",
+                "_dispatched": True,
+                "_outcome_status": "error",
+            }
+        ],
+    )
     before = backend.source.load_source_snapshot(key).events
     channel = WebSocketChannel(
         {"enabled": True, "allowFrom": ["*"], "host": "127.0.0.1"},
@@ -94,6 +112,53 @@ async def test_interrupted_exec_refuses_the_next_browser_send_with_its_turn_id(
             frame["event"] == "goal_status" and frame.get("status") == "running"
             for frame in _sent_ws_payloads(reconnected)
         )
+    finally:
+        try:
+            await channel.stop()
+        finally:
+            await loop.aclose()
+
+
+async def test_interrupted_tool_call_settles_cleanly_on_explicit_browser_send(
+    engine_config, monkeypatch,
+):
+    monkeypatch.setattr("kohaku.agent.tools.sandbox.managed_bwrap_available", lambda: False)
+    chat_id = "chat-recovery-continue"
+    key = f"websocket:{chat_id}"
+    provider = ScriptedProvider([LLMResponse(content="Checked and continuing.")])
+    loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
+    backend = upgrade(loop, key)
+    add_unresolved_call(backend, key, tool="mcp_comfy_generate_image")
+    channel = WebSocketChannel(
+        {"enabled": True, "allowFrom": ["*"], "host": "127.0.0.1"},
+        loop.bus,
+        gateway=_basic_handler(
+            loop.bus, session_manager=loop.sessions, workspace_path=engine_config.workspace_path,
+        ),
+    )
+    conn = AsyncMock()
+    _authenticate_local_webui_connection(channel, conn)
+    channel._attach(conn, chat_id)
+    try:
+        await channel._dispatch_envelope(conn, "webui-client", {
+            "type": "message", "chat_id": chat_id, "turn_id": "attempt-continue-1",
+            "content": "Continue from the rendered image.", "webui": True,
+        })
+        assert loop.bus.inbound_size == 1
+        await loop._dispatch(await loop.bus.consume_inbound())
+        while loop.bus.outbound_size:
+            await channel.send(await loop.bus.consume_outbound())
+
+        frames = _sent_ws_payloads(conn)
+        assert [frame for frame in frames if frame["event"] == "error"] == []
+        assert len(provider.calls) == 1
+        reloaded = backend.source.load_source_snapshot(key)
+        assert "execution_recovery_required" not in reloaded.header["metadata"]
+        tool_events = [ev for ev in reloaded.events if ev.get("role") == "tool"]
+        assert len(tool_events) == 1
+        assert tool_events[0]["_outcome_status"] == "interrupted"
+        assert reloaded.events[-1]["role"] == "assistant"
+        assert reloaded.events[-1]["content"] == "Checked and continuing."
     finally:
         try:
             await channel.stop()

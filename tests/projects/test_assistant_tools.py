@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -593,6 +594,7 @@ async def _dispatch_proposal(env: Any, mode: str, **overrides: Any) -> WorkPropo
         work_store=env["store"], projection=env["projection"], home_session_key="websocket:home",
         config_provider=env["cfg"], source_reader=env["source_reader"],
         run_state_reader=env["run_state_reader"], approvals_reader=env["approvals_reader"],
+        session_reader=env.get("session_reader"),
     )
     args: dict[str, Any] = dict(
         user_intent="Continue the draft", mode=mode, project_id=env["acme"].id,
@@ -755,13 +757,36 @@ async def test_non_dispatch_proposals_and_legacy_payloads_have_no_dispatch_field
     assert legacy == proposal
 
 
-async def test_recovery_required_session_reports_stopped_and_guides_start_fresh(
+async def test_recovery_required_session_allows_owner_confirmed_reuse_idle_when_resolvable(
     tmp_path: Path,
 ) -> None:
     env: Any = await _seed_environment(tmp_path)
     key = env["draft_origin"].session_key
     meta = env["source_reader"].items[key]
     env["source_reader"].items[key] = replace(meta, recovery_required=True)
+    # Seed a resolvable interrupted tool call snapshot (no unresolved filesystem effects).
+    env["session_reader"] = SimpleNamespace(
+        read_session_snapshot=lambda _k: SimpleNamespace(
+            messages=[
+                {"role": "user", "content": "render keyframe", "_event_id": "ev-u1"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-comfy-1",
+                            "type": "function",
+                            "function": {"name": "mcp_comfy_generate_image", "arguments": "{}"},
+                        }
+                    ],
+                    "_event_id": "ev-a1",
+                    "_execution_ids": ["exec-comfy-1"],
+                },
+            ],
+            metadata={"execution_recovery_required": True, "workspace_scope": meta.workspace_scope},
+            last_consolidated=0,
+        )
+    )
 
     tool = LookupProjectWorkTool(
         work_store=env["store"],
@@ -786,12 +811,92 @@ async def test_recovery_required_session_reports_stopped_and_guides_start_fresh(
     assert draft_row["is_running"] is False
     assert draft_row["recovery_required"] is True
     assert "STOPPED" in draft_row["status_note"]
-    assert "start_fresh" in draft_row["status_note"]
+    assert "reuse_idle" in draft_row["status_note"]
 
+    # Owner-confirmed reuse_idle succeeds with full dispatch_context and an explicit warning.
     proposal = await _dispatch_proposal(env, "reuse_idle")
-    assert proposal.mode == "clarify"
-    assert "session_recovery_required" in proposal.warnings
-    assert proposal.clarification_prompt is not None
-    assert "stopped, not running" in proposal.clarification_prompt
-    assert "start_fresh" in proposal.clarification_prompt
-    assert "steer the active turn" not in proposal.clarification_prompt
+    assert proposal.mode == "reuse_idle"
+    assert proposal.step_id is not None
+    assert proposal.expected_origin == env["draft_origin"]
+    assert any("interrupted during a tool call" in w for w in proposal.warnings)
+
+    # Unresolvable filesystem effects still fail closed to clarify.
+    env["session_reader"] = SimpleNamespace(
+        read_session_snapshot=lambda _k: SimpleNamespace(
+            messages=[
+                {"role": "user", "content": "write file", "_event_id": "ev-u1"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-w1",
+                            "type": "function",
+                            "function": {"name": "write_file", "arguments": "{}"},
+                        }
+                    ],
+                    "_event_id": "ev-a1",
+                    "_execution_ids": ["exec-w1"],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-w1",
+                    "name": "write_file",
+                    "content": "interrupted",
+                    "_event_id": "ev-t1",
+                    "_execution_id": "exec-w1",
+                    "_dispatched": True,
+                    "_outcome_status": "error",
+                },
+            ],
+            metadata={"execution_recovery_required": True, "workspace_scope": meta.workspace_scope},
+            last_consolidated=0,
+        )
+    )
+    blocked = await _dispatch_proposal(env, "reuse_idle")
+    assert blocked.mode == "clarify"
+    assert "session_recovery_required" in blocked.warnings
+
+
+async def test_reuse_idle_allows_settled_turn_ending_in_tool_result(
+    tmp_path: Path,
+) -> None:
+    env: Any = await _seed_environment(tmp_path)
+    key = env["draft_origin"].session_key
+    meta = env["source_reader"].items[key]
+    env["session_reader"] = SimpleNamespace(
+        read_session_snapshot=lambda _k: SimpleNamespace(
+            messages=[
+                {"role": "user", "content": "render keyframe", "_event_id": "ev-u1"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-comfy-1",
+                            "type": "function",
+                            "function": {"name": "mcp_comfy_generate_image", "arguments": "{}"},
+                        }
+                    ],
+                    "_event_id": "ev-a1",
+                    "_execution_ids": ["exec-comfy-1"],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-comfy-1",
+                    "name": "mcp_comfy_generate_image",
+                    "content": "[Interrupted before the tool returned.]",
+                    "_event_id": "ev-t1",
+                    "_execution_id": "exec-comfy-1",
+                    "_outcome_status": "interrupted",
+                    "_dispatched": False,
+                },
+            ],
+            metadata={"workspace_scope": meta.workspace_scope},
+            last_consolidated=0,
+        )
+    )
+    proposal = await _dispatch_proposal(env, "reuse_idle")
+    assert proposal.mode == "reuse_idle"
+    assert proposal.step_id is not None
+    assert proposal.expected_origin == env["draft_origin"]

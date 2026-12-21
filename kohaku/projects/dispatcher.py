@@ -480,6 +480,7 @@ class ProjectsDispatcher:
         config: Config | None = None,
         gate_timeout: float = 10.0,
         active_model: Callable[[str, str], ResolvedModelChoice | None] | None = None,
+        settle_interrupted: Callable[[str], Awaitable[bool]] | None = None,
     ):
         self.store = store
         self.queue = queue
@@ -490,6 +491,7 @@ class ProjectsDispatcher:
         self.config = config
         self.gate_timeout = gate_timeout
         self.active_model = active_model
+        self.settle_interrupted = settle_interrupted
 
     def _validate(self, req: DispatchRequest) -> None:
         if not getattr(self.capabilities, req.mode):
@@ -529,15 +531,28 @@ class ProjectsDispatcher:
             ) != _wire_binding(req.model_binding):
                 raise DispatchError("model_binding_changed", "Held · active model changed")
 
-    async def _overlap(self, req: DispatchRequest, siblings: set[str]) -> str | None:
+    async def _overlap(
+        self,
+        req: DispatchRequest,
+        siblings: set[str],
+        *,
+        allow_interrupted_settle: bool = False,
+    ) -> str | None:
         if self.source_reader:
             meta = self.source_reader.read_saved_source_metadata(req.expected_origin.session_key)
-            if (
-                not meta
-                or not req.expected_origin.same_origin(meta.state)
-                or meta.recovery_required
-            ):
+            if not meta or not req.expected_origin.same_origin(meta.state):
                 raise DispatchError("origin_mismatch")
+            if meta.recovery_required:
+                if (
+                    allow_interrupted_settle
+                    and req.mode == "start"
+                    and self.settle_interrupted is not None
+                    and not meta.has_execution_lease
+                ):
+                    if not await self.settle_interrupted(req.expected_origin.session_key):
+                        raise DispatchError("origin_mismatch")
+                else:
+                    raise DispatchError("origin_mismatch")
         snapshot = self.writers()
         inventory = snapshot if isinstance(snapshot, WriterInventory) else await snapshot
         writers = [
@@ -593,7 +608,7 @@ class ProjectsDispatcher:
             return _siblings(c, req.assignment_id)
 
         siblings = await self.store.run_read(inspect)
-        warning = await self._overlap(req, siblings)
+        warning = await self._overlap(req, siblings, allow_interrupted_settle=True)
 
         # Reconcile only this requested step before attempting the partial-index insert.
         step_rows = await self.store.run_read(lambda c: c.execute(

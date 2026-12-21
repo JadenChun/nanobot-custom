@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
@@ -294,9 +295,10 @@ def _serialize_project_match(
                 **(
                     {
                         "status_note": (
-                            "Session is STOPPED (interrupted mid-turn and requires recovery). "
-                            "It is NOT running and cannot be reused; propose mode='start_fresh' "
-                            "to launch a fresh replacement session."
+                            "Session is STOPPED (interrupted mid-tool). It is NOT running. "
+                            "Propose mode='reuse_idle' to resume this session (confirming will "
+                            "settle the interrupted tool call — remind the owner to check "
+                            "external outputs first), or mode='start_fresh' for a replacement."
                         )
                     }
                     if r.recovery_required
@@ -1507,22 +1509,18 @@ class ProposeWorkActionTool(Tool):
             )
 
         if requested_mode == "reuse_idle":
-            if dest_row.live_activity.state != "idle":
+            can_attempt_recovery_reuse = (
+                dest_row.live_activity.state == "unknown"
+                and dest_row.recovery_required
+            )
+            if dest_row.live_activity.state != "idle" and not can_attempt_recovery_reuse:
                 if dest_row.live_activity.state == "unknown":
-                    if dest_row.recovery_required:
-                        warnings.append("session_recovery_required")
-                        clarify_prompt = (
-                            f"{dest_row.title} was interrupted mid-turn and requires recovery "
-                            "(it is stopped, not running). Propose mode='start_fresh' to launch "
-                            "a fresh replacement session instead of reusing it."
-                        )
-                    else:
-                        warnings.append("destination_not_idle:unknown")
-                        clarify_prompt = (
-                            f"{dest_row.title} is not at a clean idle turn boundary "
-                            "(stopped / unverified state, not running). Inspect the session or "
-                            "propose mode='start_fresh' to launch a replacement session."
-                        )
+                    warnings.append("destination_not_idle:unknown")
+                    clarify_prompt = (
+                        f"{dest_row.title} is not at a clean idle turn boundary "
+                        "(stopped / unverified state, not running). Inspect the session or "
+                        "propose mode='start_fresh' to launch a replacement session."
+                    )
                 else:
                     warnings.append(f"destination_not_idle:{dest_row.live_activity.state}")
                     clarify_prompt = (
@@ -1554,8 +1552,11 @@ class ProposeWorkActionTool(Tool):
                 session_reader=self._session_reader,
                 default_workspace=self._default_workspace,
                 origin=dest_row.origin if self._source_reader is None else None,
+                allow_interrupted_recovery=can_attempt_recovery_reuse,
             )
             if not reuse_decision.allowed:
+                if can_attempt_recovery_reuse:
+                    warnings.append("session_recovery_required")
                 warnings.append(reuse_decision.reason_code)
                 return await self._clarify_from_error(
                     req_ctx=req_ctx,
@@ -1570,6 +1571,11 @@ class ProposeWorkActionTool(Tool):
                     source_evidence=verified_evidence,
                     prompt=reuse_decision.detail,
                 )
+            if can_attempt_recovery_reuse:
+                warnings.append(
+                    "Previous turn was interrupted during a tool call. External effects may "
+                    "have completed — check outputs before confirming."
+                )
             rationale = (
                 f"{dest_row.title} is idle on {project_rec.name}"
                 + (f" / {matched_outcome.objective}" if matched_outcome else "")
@@ -1579,8 +1585,9 @@ class ProposeWorkActionTool(Tool):
             if dest_row.live_activity.state != "running":
                 warnings.append(f"cannot_steer_{dest_row.live_activity.state}")
                 steer_prompt = (
-                    f"{dest_row.title} was interrupted mid-turn and requires recovery "
-                    "(it is stopped, not running). Propose mode='start_fresh' instead."
+                    f"{dest_row.title} was interrupted mid-tool (it is stopped, not running). "
+                    "Propose mode='reuse_idle' to resume after checking external outputs, "
+                    "or mode='start_fresh' for a replacement session."
                     if dest_row.recovery_required
                     else (
                         f"{dest_row.title} is {dest_row.live_activity.state} and cannot be steered; "
@@ -1969,9 +1976,34 @@ class ProposeWorkActionTool(Tool):
             context = await self._store.run_read(read)
             meta = self._source_reader.read_saved_source_metadata(session_key)
             run = self._run_state_reader.snapshot(session_key)
-            if (context is None or meta is None or meta.recovery_required
-                    or not context.expected_origin.same_origin(meta.state)):
+            if (
+                context is None
+                or meta is None
+                or not context.expected_origin.same_origin(meta.state)
+            ):
                 return None
+            if meta.recovery_required:
+                if mode != "reuse_idle" or run is not None or meta.has_execution_lease:
+                    return None
+                if self._session_reader is None:
+                    return None
+                snapshot = await asyncio.to_thread(
+                    self._session_reader.read_session_snapshot, session_key
+                )
+                if snapshot is None:
+                    return None
+                from kohaku.session.source_store import SourceSessionStore
+
+                raw_msgs = getattr(snapshot, "messages", None)
+                if not isinstance(raw_msgs, Sequence) or isinstance(raw_msgs, (str, bytes)):
+                    return None
+                events = [
+                    cast(Mapping[str, Any], m)
+                    for m in cast(Sequence[object], raw_msgs)
+                    if isinstance(m, Mapping) and not cast(Mapping[str, Any], m).get("_command")
+                ]
+                if not SourceSessionStore.can_settle_interrupted_events(events):
+                    return None
             if run is not None and (
                 run.get("source_incarnation") != meta.state.incarnation
                 or run.get("state") not in {"running", "waiting_approval"}

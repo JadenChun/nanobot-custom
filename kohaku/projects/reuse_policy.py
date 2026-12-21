@@ -162,16 +162,21 @@ def extract_workspace_scope_fields(
 
 def _inspect_session_snapshot(
     snapshot: object,
+    *,
+    allow_interrupted_recovery: bool = False,
 ) -> tuple[bool, bool, bool, bool, object | None]:
     """Return ``(has_history, has_summary, has_pending_effects, has_unsettled_turn, scope)``."""
+    from kohaku.session.source_store import SourceSessionStore
+
     messages_obj = getattr(snapshot, "messages", None)
     metadata_obj = getattr(snapshot, "metadata", None)
     last_consolidated_obj = getattr(snapshot, "last_consolidated", 0)
 
     has_history = False
     has_unsettled_turn = False
+    non_command: list[Mapping[str, Any]] = []
     if isinstance(messages_obj, Sequence) and not isinstance(messages_obj, (str, bytes)):
-        non_command: list[Mapping[str, Any]] = []
+        pending_tool_call_ids: set[str] = set()
         for item in cast(Sequence[object], messages_obj):
             if not isinstance(item, Mapping):
                 continue
@@ -181,13 +186,26 @@ def _inspect_session_snapshot(
             role = msg.get("role")
             if role in {"user", "assistant", "tool"}:
                 non_command.append(msg)
+                if role == "assistant":
+                    raw_calls = msg.get("tool_calls")
+                    if isinstance(raw_calls, list):
+                        for call in cast(list[object], raw_calls):
+                            if isinstance(call, Mapping):
+                                call_id = cast(Mapping[str, Any], call).get("id")
+                                if isinstance(call_id, str) and call_id:
+                                    pending_tool_call_ids.add(call_id)
+                elif role == "tool":
+                    call_id = msg.get("tool_call_id")
+                    if isinstance(call_id, str) and call_id:
+                        pending_tool_call_ids.discard(call_id)
         if non_command:
             has_history = True
-            last_role = non_command[-1].get("role")
-            if last_role in {"user", "tool"}:
-                has_unsettled_turn = True
-            elif last_role == "assistant" and non_command[-1].get("tool_calls"):
-                has_unsettled_turn = True
+            if pending_tool_call_ids:
+                if not (
+                    allow_interrupted_recovery
+                    and SourceSessionStore.can_settle_interrupted_events(non_command)
+                ):
+                    has_unsettled_turn = True
 
     has_summary = False
     if isinstance(last_consolidated_obj, int) and not isinstance(last_consolidated_obj, bool):
@@ -205,11 +223,16 @@ def _inspect_session_snapshot(
             has_summary = True
         if (
             "execution_lease" in meta
-            or meta.get("execution_recovery_required") is True
             or "runtime_checkpoint" in meta
             or "pending_user_turn" in meta
         ):
             has_pending_effects = True
+        elif meta.get("execution_recovery_required") is True:
+            if not (
+                allow_interrupted_recovery
+                and SourceSessionStore.can_settle_interrupted_events(non_command)
+            ):
+                has_pending_effects = True
         scope_obj = meta.get("workspace_scope")
 
     return has_history, has_summary, has_pending_effects, has_unsettled_turn, scope_obj
@@ -249,6 +272,7 @@ class ReusePolicy:
         default_workspace: Path | str | None = None,
         required_access_mode: Literal["restricted", "full"] | None = None,
         allow_role_change: bool = False,
+        allow_interrupted_recovery: bool = False,
     ) -> ReuseDecision:
         """Evaluate session reuse / live-linking safety against WorkStore and runtime state."""
         if not owner_authorized or actor_kind != "owner":
@@ -346,12 +370,15 @@ class ReusePolicy:
                 )
 
         # Check source turn boundary, crash leases, and settled disposition
+        interrupted_recovery_pending = False
         if resolved_meta is not None:
             if resolved_meta.recovery_required:
-                return _deny(
-                    "unverified_crash_lease",
-                    "Session has an unverified crash lease requiring recovery before reuse.",
-                )
+                if not allow_interrupted_recovery:
+                    return _deny(
+                        "unverified_crash_lease",
+                        "Session has an unverified crash lease requiring recovery before reuse.",
+                    )
+                interrupted_recovery_pending = True
             if resolved_meta.has_execution_lease:
                 return _deny(
                     "active_execution_lease",
@@ -388,6 +415,12 @@ class ReusePolicy:
                     "Session history could not be inspected safely.",
                 )
 
+        if interrupted_recovery_pending and effective_snapshot is None:
+            return _deny(
+                "unverified_crash_lease",
+                "Session has an unverified crash lease requiring recovery before reuse.",
+            )
+
         snap_history = False
         snap_summary = False
         snap_pending = False
@@ -400,7 +433,10 @@ class ReusePolicy:
                 snap_pending,
                 snap_unsettled,
                 snap_scope,
-            ) = _inspect_session_snapshot(effective_snapshot)
+            ) = _inspect_session_snapshot(
+                effective_snapshot,
+                allow_interrupted_recovery=allow_interrupted_recovery,
+            )
 
         effective_has_history = (
             snap_history if has_retained_history is None else has_retained_history

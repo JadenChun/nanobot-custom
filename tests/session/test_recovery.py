@@ -774,13 +774,13 @@ async def test_bus_remains_quiet_after_recovered_state(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_canonical_execution_recovery_required_can_be_acknowledged_and_unlocked(
+async def test_canonical_execution_recovery_is_informational_and_settles_without_fake_assistant(
     tmp_path: Path,
 ) -> None:
     from kohaku.session.execution_owner import acquire_execution, validate_execution_links
-    from kohaku.session.recovery import recovery_state_from_metadata
+    from kohaku.session.recovery import RecoveryActionError, recovery_state_from_metadata
 
-    coordinator, bus, sessions = _coordinator(tmp_path)
+    coordinator, _bus, sessions = _coordinator(tmp_path)
     key = "websocket:canonical-interrupted"
     session = sessions.get_or_create(key)
     _persist(sessions, session)
@@ -833,27 +833,22 @@ async def test_canonical_execution_recovery_required_can_be_acknowledged_and_unl
         "status": "awaiting_user",
         "recovery_id": "canonical:run-crash-1",
         "reason": "execution_recovery_required",
-        "can_continue": True,
+        "can_continue": False,
     }
 
-    result = await coordinator.handle_action(
-        "dismiss",
-        {"chat_id": "canonical-interrupted", "recovery_id": "canonical:run-crash-1"},
-    )
-    assert result["status"] == "recovered"
-    assert result["reason"] == "acknowledged"
-    published = bus.outbound.get_nowait().event
-    assert isinstance(published, RecoveryStateEvent)
-    assert published.status == "recovered"
+    # No separate Unlock RPC action: canonical sessions settle on explicit continuation.
+    with pytest.raises(RecoveryActionError):
+        await coordinator.handle_action(
+            "dismiss",
+            {"chat_id": "canonical-interrupted", "recovery_id": "canonical:run-crash-1"},
+        )
 
-    # Session is now unlocked: execution_recovery_required cleared, dangling call settled,
-    # and a clean assistant turn boundary appended so reuse_idle succeeds.
+    # Direct settlement appends only the honest interrupted tool result (no fake assistant turn).
+    backend.source.acknowledge_interrupted_execution(key)
     reloaded = backend.source.load_source_snapshot(key)
     assert "execution_recovery_required" not in reloaded.header["metadata"]
     assert validate_execution_links(reloaded.events) == frozenset()
-    assert reloaded.events[-2]["role"] == "tool"
-    assert reloaded.events[-2]["_execution_id"] == "exec-comfy-1"
-    assert reloaded.events[-2]["_outcome_status"] == "interrupted"
-    assert reloaded.events[-1]["role"] == "assistant"
-    assert "tool_calls" not in reloaded.events[-1]
+    assert reloaded.events[-1]["role"] == "tool"
+    assert reloaded.events[-1]["_execution_id"] == "exec-comfy-1"
+    assert reloaded.events[-1]["_outcome_status"] == "interrupted"
     assert recovery_state_from_metadata(reloaded.header["metadata"]) is None

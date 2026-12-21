@@ -2111,6 +2111,12 @@ function Shell({
       } else {
         setLandingMode("manual");
       }
+      if (!selected && !selectedTemporary) {
+        // Keep a newly launched session (e.g. start_fresh from Home) open while
+        // the sidebar session list catches up instead of bouncing to an empty chat.
+        pendingCreatedSessionKeyRef.current = key;
+        void refresh();
+      }
       if (selected?.workspaceScope) {
         setDraftWorkspaceScope(normalizeWorkspaceScope(selected.workspaceScope));
       } else {
@@ -2125,7 +2131,7 @@ function Shell({
       });
       setMobileSidebarOpen(false);
     },
-    [homeSessionKey, navigate, sessions],
+    [homeSessionKey, navigate, refresh, sessions],
   );
 
 
@@ -2435,10 +2441,11 @@ function Shell({
 
   const onProjectsMutated = useCallback((projectId?: string) => {
     void projectsOverview.refresh({ force: true });
+    void refresh();
     if (projectId && (expandedProjectIds.has(projectId) || projectsOverview.detailsByProjectId[projectId])) {
       void projectsOverview.loadProjectDetail(projectId, { force: true });
     }
-  }, [expandedProjectIds, projectsOverview]);
+  }, [expandedProjectIds, projectsOverview, refresh]);
 
   const onJumpToProjectDecision = useCallback((decisionEntryId: string, projectId: string) => {
     setFocusDecisionJump({ projectId, decisionEntryId });

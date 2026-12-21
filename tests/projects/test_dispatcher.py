@@ -583,3 +583,49 @@ async def test_owner_withdraws_store_only_hold(
     )
     assert result["status"] == "withdrawn"
     assert await dispatcher.list_active_dispatches("p") == []
+
+
+async def test_confirm_start_settles_interrupted_session_when_callback_succeeds(
+    dispatcher: ProjectsDispatcher,
+) -> None:
+    """Owner-confirmed start dispatch settles an interrupted session cleanly."""
+    from types import SimpleNamespace
+
+    meta_state = {"recovery_required": True}
+
+    def read_meta(_key: str) -> Any:
+        return SimpleNamespace(
+            state=SimpleNamespace(
+                store_identity=origin.store_identity,
+                session_key=origin.session_key,
+                incarnation=origin.incarnation,
+                generation=origin.generation,
+            ),
+            recovery_required=meta_state["recovery_required"],
+            has_execution_lease=False,
+        )
+
+    settled_keys: list[str] = []
+
+    async def settle_ok(key: str) -> bool:
+        settled_keys.append(key)
+        meta_state["recovery_required"] = False
+        return True
+
+    dispatcher.source_reader = SimpleNamespace(read_saved_source_metadata=read_meta)  # type: ignore[assignment]
+    dispatcher.settle_interrupted = settle_ok
+
+    result = await dispatcher.confirm_dispatch(**request("start", op="settle-ok"))
+    assert settled_keys == [origin.session_key]
+    assert result["status"] == "authorized"
+
+    # When settlement refuses (e.g., unresolved filesystem effects), confirm fails closed.
+    meta_state["recovery_required"] = True
+
+    async def settle_fail(_key: str) -> bool:
+        return False
+
+    dispatcher.settle_interrupted = settle_fail
+    with pytest.raises(DispatchError) as exc_info:
+        await dispatcher.confirm_dispatch(**{**request("start", op="settle-fail"), "step_id": "s2"})
+    assert exc_info.value.code == "origin_mismatch"

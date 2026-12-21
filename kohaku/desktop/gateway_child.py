@@ -119,8 +119,10 @@ def main(argv: list[str] | None = None) -> int:
     except RuntimePreflightError:
         sys.stderr.write("Kohaku Desktop gateway child: runtime_preflight_refused\n")
         return 3
-    except Exception:
-        sys.stderr.write("Kohaku Desktop gateway child: startup_failed\n")
+    except Exception as exc:
+        sys.stderr.write(
+            f"Kohaku Desktop gateway child: startup_failed ({type(exc).__name__})\n"
+        )
         return 1
     return 0
 
