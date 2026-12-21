@@ -225,3 +225,54 @@ def test_unknown_binary_still_rejected_with_415(tmp_path: Path) -> None:
     with pytest.raises(WebUIFilePreviewError) as payload_exc:
         file_preview_payload(str(blob), scope=scope)
     assert payload_exc.value.status == 415
+
+
+def test_linux_reveal_uses_dolphin_when_xdg_default_is_dolphin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kohaku.webui import file_preview as fp
+
+    target = tmp_path / "clip.mp4"
+    target.write_bytes(b"video")
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(fp.sys, "platform", "linux")
+    monkeypatch.setattr(fp, "_linux_default_file_manager_id", lambda: "org.kde.dolphin.desktop")
+    monkeypatch.setattr(
+        fp.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in {"dolphin", "gdbus", "xdg-open"} else None,
+    )
+    monkeypatch.setattr(fp, "_spawn_detached", lambda cmd: spawned.append(list(cmd)))
+
+    def _forbid_gdbus(*args: object, **kwargs: object) -> object:
+        raise AssertionError("gdbus org.freedesktop.FileManager1 should not be called when Dolphin is default")
+
+    monkeypatch.setattr(fp.subprocess, "run", _forbid_gdbus)
+
+    res = fp.open_local_file_preview_path(target, action="reveal")
+    assert res == {"ok": True, "action": "reveal", "path": str(target)}
+    assert spawned == [["/usr/bin/dolphin", "--select", str(target)]]
+
+
+def test_linux_reveal_falls_back_to_xdg_open_for_other_default_file_manager(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kohaku.webui import file_preview as fp
+
+    target = tmp_path / "notes.md"
+    target.write_text("hi", encoding="utf-8")
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(fp.sys, "platform", "linux")
+    monkeypatch.setattr(fp, "_linux_default_file_manager_id", lambda: "thunar.desktop")
+    monkeypatch.setattr(
+        fp.shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in {"gdbus", "xdg-open"} else None,
+    )
+    monkeypatch.setattr(fp, "_spawn_detached", lambda cmd: spawned.append(list(cmd)))
+
+    res = fp.open_local_file_preview_path(target, action="reveal")
+    assert res == {"ok": True, "action": "reveal", "path": str(target)}
+    assert spawned == [["/usr/bin/xdg-open", str(tmp_path)]]

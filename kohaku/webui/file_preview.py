@@ -727,6 +727,91 @@ def _spawn_detached(argv: Sequence[str]) -> None:
         raise WebUIFilePreviewError(500, "failed to launch desktop application") from exc
 
 
+def _linux_default_file_manager_id() -> str:
+    """Return the user's XDG default file manager desktop ID (e.g. ``org.kde.dolphin.desktop``)."""
+    xdg_mime = shutil.which("xdg-mime")
+    if not xdg_mime:
+        return ""
+    try:
+        proc = subprocess.run(
+            [xdg_mime, "query", "default", "inode/directory"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return ""
+
+
+def _reveal_linux_path(path: Path) -> None:
+    """Reveal ``path`` using the user's configured default file manager on Linux/BSD."""
+    default_fm = _linux_default_file_manager_id().lower()
+
+    if "dolphin" in default_fm:
+        dolphin = shutil.which("dolphin")
+        if dolphin:
+            cmd = [dolphin, str(path)] if path.is_dir() else [dolphin, "--select", str(path)]
+            _spawn_detached(cmd)
+            return
+
+    if "nautilus" in default_fm:
+        nautilus = shutil.which("nautilus")
+        if nautilus:
+            cmd = [nautilus, str(path)] if path.is_dir() else [nautilus, "--select", str(path)]
+            _spawn_detached(cmd)
+            return
+
+    if "nemo" in default_fm:
+        nemo = shutil.which("nemo")
+        if nemo:
+            _spawn_detached([nemo, str(path)])
+            return
+
+    # Only fall back to D-Bus FileManager1 when no explicit XDG default is known;
+    # on multi-DE systems (e.g. Fedora with both Nautilus and Dolphin installed),
+    # org.freedesktop.FileManager1 can activate Nautilus even when Dolphin is default.
+    if not default_fm and not path.is_dir() and shutil.which("gdbus"):
+        try:
+            uri = path.resolve().as_uri()
+            escaped_uri = uri.replace("\\", "\\\\").replace("'", "\\'")
+            proc = subprocess.run(
+                [
+                    "gdbus",
+                    "call",
+                    "--session",
+                    "--dest",
+                    "org.freedesktop.FileManager1",
+                    "--object-path",
+                    "/org/freedesktop/FileManager1",
+                    "--method",
+                    "org.freedesktop.FileManager1.ShowItems",
+                    f"['{escaped_uri}']",
+                    "",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    folder = path if path.is_dir() else path.parent
+    opener = shutil.which("xdg-open") or shutil.which("gio")
+    if opener and opener.endswith("gio"):
+        _spawn_detached([opener, "open", str(folder)])
+    elif opener:
+        _spawn_detached([opener, str(folder)])
+    else:
+        raise WebUIFilePreviewError(503, "no desktop file manager opener available")
+
+
 def open_local_file_preview_path(
     path: Path,
     *,
@@ -768,41 +853,7 @@ def open_local_file_preview_path(
 
     # Linux / BSD desktop
     if action == "reveal":
-        if not path.is_dir() and shutil.which("gdbus"):
-            try:
-                uri = path.resolve().as_uri()
-                escaped_uri = uri.replace("\\", "\\\\").replace("'", "\\'")
-                proc = subprocess.run(
-                    [
-                        "gdbus",
-                        "call",
-                        "--session",
-                        "--dest",
-                        "org.freedesktop.FileManager1",
-                        "--object-path",
-                        "/org/freedesktop/FileManager1",
-                        "--method",
-                        "org.freedesktop.FileManager1.ShowItems",
-                        f"['{escaped_uri}']",
-                        "",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5.0,
-                    check=False,
-                )
-                if proc.returncode == 0:
-                    return {"ok": True, "action": action, "path": str(path)}
-            except (OSError, subprocess.SubprocessError):
-                pass
-        folder = path if path.is_dir() else path.parent
-        opener = shutil.which("xdg-open") or shutil.which("gio")
-        if opener and opener.endswith("gio"):
-            _spawn_detached([opener, "open", str(folder)])
-        elif opener:
-            _spawn_detached([opener, str(folder)])
-        else:
-            raise WebUIFilePreviewError(503, "no desktop file manager opener available")
+        _reveal_linux_path(path)
         return {"ok": True, "action": action, "path": str(path)}
 
     if action == "open_with" and app_id:
