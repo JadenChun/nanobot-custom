@@ -2354,7 +2354,10 @@
       "unknown": "Atividade desconhecida",
       "idle": "Inativo",
       "allIdle": "Todos inativos",
-      "noRuns": "Nenhuma execução ativa no momento."
+      "noRuns": "Nenhuma execução ativa no momento.",
+      "runningShort": "Em execução",
+      "interruptedShort": "Interrompido",
+      "interruptedDetail": "Parou durante o uso de uma ferramenta. Verifique os resultados antes de continuar."
     },
     "result": {
       "completed": "Concluído",
@@ -2379,14 +2382,22 @@
       "needsYou": "Precisa de você",
       "needsKind": "Precisa de você · {{kind}}",
       "externalWaitLabel": "Espera externa:",
-      "externalWait": "Espera externa: {{reason}}"
+      "externalWait": "Espera externa: {{reason}}",
+      "waiting": "Aguardando você",
+      "waitingShort": "Aguardando"
     },
     "live": {
       "aria": "Trabalho em andamento",
       "disconnected": "Desconectado do gateway",
       "unavailable": "Armazenamento de projetos indisponível",
       "hide": "Ocultar direções atuais",
-      "show": "Mostrar direções atuais"
+      "show": "Mostrar direções atuais",
+      "workStatus": "Status do trabalho",
+      "loading": "Carregando…",
+      "noActiveProjects": "Nenhum projeto ativo.",
+      "needsReview": "Precisa de confirmação",
+      "projectsHeading": "Projetos",
+      "accessRevoked": "Você não tem mais acesso ao status dos projetos."
     },
     "subjects": {
       "budget": "o orçamento",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "Não foi possível excluir o projeto.",
       "exportFailed": "Não foi possível exportar o projeto.",
       "exportTooLarge": "Este projeto excede o limite de exportação de 32 MiB."
+    },
+    "monitor": {
+      "sending": "Enviando",
+      "blocked": "Não é possível enviar",
+      "approval": "Precisa de aprovação",
+      "accept": "Aceitar",
+      "scope": "Sandbox · Permitir gravação nesta pasta",
+      "replaces": "Substitui",
+      "queued": "Na fila",
+      "unknown": "Status desconhecido",
+      "interruptedCount": "Interrupções: {{count}}",
+      "tool": "Precisa aprovar uma ferramenta",
+      "external": "Aguardando trabalho externo",
+      "question": "Precisa da sua resposta",
+      "review": "Precisa da sua revisão",
+      "last": "Último status conhecido",
+      "interrupted": "Verifique os resultados antes de continuar.",
+      "lastReport": "Último relatório: {{summary}}",
+      "startedAt": "Início: {{time}}",
+      "showEarlier": "Mostrar mais {{count}}",
+      "showFewer": "Mostrar menos"
     }
   }
 }

@@ -2397,7 +2397,10 @@
       "unknown": "Activity unknown",
       "idle": "Idle",
       "allIdle": "All idle",
-      "noRuns": "No active runs right now."
+      "noRuns": "No active runs right now.",
+      "runningShort": "Running",
+      "interruptedShort": "Interrupted",
+      "interruptedDetail": "Stopped mid-tool — check outputs before continuing."
     },
     "result": {
       "completed": "Completed",
@@ -2422,14 +2425,22 @@
       "needsYou": "Needs you",
       "needsKind": "Needs you · {{kind}}",
       "externalWaitLabel": "External wait:",
-      "externalWait": "External wait: {{reason}}"
+      "externalWait": "External wait: {{reason}}",
+      "waiting": "Waiting on you",
+      "waitingShort": "Waiting"
     },
     "live": {
       "aria": "Live work",
       "disconnected": "Disconnected from gateway",
       "unavailable": "Projects store unavailable",
       "hide": "Hide live directions",
-      "show": "Show live directions"
+      "show": "Show live directions",
+      "workStatus": "Work status",
+      "loading": "Loading…",
+      "noActiveProjects": "No active projects.",
+      "needsReview": "Needs confirmation",
+      "projectsHeading": "Projects",
+      "accessRevoked": "You no longer have access to project status."
     },
     "subjects": {
       "budget": "budget",
@@ -2461,7 +2472,7 @@
       "running_one": "{{count}} running",
       "running_other": "{{count}} running",
       "needsYou_one": "{{count}} needs you",
-      "needsYou_other": "{{count}} needs you",
+      "needsYou_other": "{{count}} need you",
       "projects_one": "{{count}} project",
       "projects_other": "{{count}} projects",
       "openOutcomes_one": "{{count}} open outcome",
@@ -2484,6 +2495,27 @@
       "deleteFailed": "Could not delete the project.",
       "exportFailed": "Could not export the project.",
       "exportTooLarge": "This project exceeds the 32 MiB export limit."
+    },
+    "monitor": {
+      "sending": "Sending",
+      "blocked": "Cannot dispatch",
+      "approval": "Needs approval",
+      "accept": "Accept",
+      "scope": "Sandbox · Allow writes in this folder",
+      "replaces": "Replaces",
+      "queued": "Queued",
+      "unknown": "Status unknown",
+      "interruptedCount": "{{count}} interrupted",
+      "tool": "Needs tool approval",
+      "external": "Waiting on external work",
+      "question": "Needs your answer",
+      "review": "Needs your review",
+      "last": "Last known status",
+      "interrupted": "Check the outputs before you continue.",
+      "lastReport": "Last report: {{summary}}",
+      "startedAt": "Started {{time}}",
+      "showEarlier": "Show {{count}} more",
+      "showFewer": "Show fewer"
     }
   }
 }

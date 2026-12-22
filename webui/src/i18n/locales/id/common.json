@@ -2354,7 +2354,10 @@
       "unknown": "Aktivitas tidak diketahui",
       "idle": "Tidak aktif",
       "allIdle": "Semua tidak aktif",
-      "noRuns": "Tidak ada proses yang berjalan saat ini."
+      "noRuns": "Tidak ada proses yang berjalan saat ini.",
+      "runningShort": "Berjalan",
+      "interruptedShort": "Terputus",
+      "interruptedDetail": "Berhenti saat alat berjalan. Periksa hasilnya sebelum melanjutkan."
     },
     "result": {
       "completed": "Selesai",
@@ -2379,14 +2382,22 @@
       "needsYou": "Perlu Anda",
       "needsKind": "Perlu Anda · {{kind}}",
       "externalWaitLabel": "Menunggu pihak luar:",
-      "externalWait": "Menunggu pihak luar: {{reason}}"
+      "externalWait": "Menunggu pihak luar: {{reason}}",
+      "waiting": "Menunggu Anda",
+      "waitingShort": "Menunggu"
     },
     "live": {
       "aria": "Pekerjaan langsung",
       "disconnected": "Terputus dari gateway",
       "unavailable": "Penyimpanan proyek tidak tersedia",
       "hide": "Sembunyikan arahan langsung",
-      "show": "Tampilkan arahan langsung"
+      "show": "Tampilkan arahan langsung",
+      "workStatus": "Status pekerjaan",
+      "loading": "Memuat…",
+      "noActiveProjects": "Tidak ada proyek aktif.",
+      "needsReview": "Perlu konfirmasi",
+      "projectsHeading": "Proyek",
+      "accessRevoked": "Anda tidak lagi memiliki akses ke status proyek."
     },
     "subjects": {
       "budget": "anggaran",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "Tidak dapat menghapus proyek.",
       "exportFailed": "Tidak dapat mengekspor proyek.",
       "exportTooLarge": "Proyek ini melebihi batas ekspor 32 MiB."
+    },
+    "monitor": {
+      "sending": "Mengirim",
+      "blocked": "Tidak dapat dikirim",
+      "approval": "Perlu persetujuan",
+      "accept": "Terima",
+      "scope": "Sandbox · Izinkan penulisan di folder ini",
+      "replaces": "Menggantikan",
+      "queued": "Dalam antrean",
+      "unknown": "Status tidak diketahui",
+      "interruptedCount": "{{count}} terputus",
+      "tool": "Perlu persetujuan alat",
+      "external": "Menunggu pekerjaan eksternal",
+      "question": "Perlu jawaban Anda",
+      "review": "Perlu tinjauan Anda",
+      "last": "Status terakhir diketahui",
+      "interrupted": "Periksa hasilnya sebelum melanjutkan.",
+      "lastReport": "Laporan terakhir: {{summary}}",
+      "startedAt": "Dimulai {{time}}",
+      "showEarlier": "Tampilkan {{count}} lagi",
+      "showFewer": "Tampilkan lebih sedikit"
     }
   }
 }

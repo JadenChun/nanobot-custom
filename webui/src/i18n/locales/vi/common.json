@@ -2354,7 +2354,10 @@
       "unknown": "Chưa rõ hoạt động",
       "idle": "Nhàn rỗi",
       "allIdle": "Tất cả đều nhàn rỗi",
-      "noRuns": "Hiện không có lượt chạy nào."
+      "noRuns": "Hiện không có lượt chạy nào.",
+      "runningShort": "Đang chạy",
+      "interruptedShort": "Bị gián đoạn",
+      "interruptedDetail": "Đã dừng khi đang chạy công cụ. Hãy kiểm tra kết quả trước khi tiếp tục."
     },
     "result": {
       "completed": "Đã hoàn thành",
@@ -2379,14 +2382,22 @@
       "needsYou": "Cần bạn xử lý",
       "needsKind": "Cần bạn xử lý · {{kind}}",
       "externalWaitLabel": "Đang chờ bên ngoài:",
-      "externalWait": "Đang chờ bên ngoài: {{reason}}"
+      "externalWait": "Đang chờ bên ngoài: {{reason}}",
+      "waiting": "Đang chờ bạn",
+      "waitingShort": "Đang chờ"
     },
     "live": {
       "aria": "Công việc đang diễn ra",
       "disconnected": "Đã ngắt kết nối với cổng",
       "unavailable": "Kho dữ liệu dự án không khả dụng",
       "hide": "Ẩn hướng xử lý hiện tại",
-      "show": "Hiện hướng xử lý hiện tại"
+      "show": "Hiện hướng xử lý hiện tại",
+      "workStatus": "Trạng thái công việc",
+      "loading": "Đang tải…",
+      "noActiveProjects": "Không có dự án nào đang hoạt động.",
+      "needsReview": "Cần xác nhận",
+      "projectsHeading": "Dự án",
+      "accessRevoked": "Bạn không còn quyền xem trạng thái dự án."
     },
     "subjects": {
       "budget": "ngân sách",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "Không thể xóa dự án.",
       "exportFailed": "Không thể xuất dự án.",
       "exportTooLarge": "Dự án này vượt quá giới hạn xuất 32 MiB."
+    },
+    "monitor": {
+      "sending": "Đang gửi",
+      "blocked": "Không thể gửi",
+      "approval": "Cần phê duyệt",
+      "accept": "Chấp nhận",
+      "scope": "Sandbox · Cho phép ghi vào thư mục này",
+      "replaces": "Thay thế",
+      "queued": "Đang xếp hàng",
+      "unknown": "Không rõ trạng thái",
+      "interruptedCount": "{{count}} bị gián đoạn",
+      "tool": "Cần phê duyệt công cụ",
+      "external": "Đang chờ công việc bên ngoài",
+      "question": "Cần bạn trả lời",
+      "review": "Cần bạn xem xét",
+      "last": "Trạng thái gần nhất",
+      "interrupted": "Hãy kiểm tra kết quả trước khi tiếp tục.",
+      "lastReport": "Báo cáo gần nhất: {{summary}}",
+      "startedAt": "Bắt đầu {{time}}",
+      "showEarlier": "Hiện thêm {{count}}",
+      "showFewer": "Thu gọn"
     }
   }
 }

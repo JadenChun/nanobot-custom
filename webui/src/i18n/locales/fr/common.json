@@ -2354,7 +2354,10 @@
       "unknown": "Activité inconnue",
       "idle": "Inactif",
       "allIdle": "Tout est inactif",
-      "noRuns": "Aucune exécution en cours."
+      "noRuns": "Aucune exécution en cours.",
+      "runningShort": "En cours",
+      "interruptedShort": "Interrompu",
+      "interruptedDetail": "Arrêté pendant l’exécution d’un outil. Vérifiez les résultats avant de continuer."
     },
     "result": {
       "completed": "Terminé",
@@ -2379,14 +2382,22 @@
       "needsYou": "Votre aide est requise",
       "needsKind": "Votre aide est requise · {{kind}}",
       "externalWaitLabel": "Attente externe :",
-      "externalWait": "Attente externe : {{reason}}"
+      "externalWait": "Attente externe : {{reason}}",
+      "waiting": "En attente de votre réponse",
+      "waitingShort": "En attente"
     },
     "live": {
       "aria": "Travail en cours",
       "disconnected": "Déconnecté de la passerelle",
       "unavailable": "Stockage des projets indisponible",
       "hide": "Masquer les objectifs en cours",
-      "show": "Afficher les objectifs en cours"
+      "show": "Afficher les objectifs en cours",
+      "workStatus": "État du travail",
+      "loading": "Chargement…",
+      "noActiveProjects": "Aucun projet actif.",
+      "needsReview": "À confirmer",
+      "projectsHeading": "Projets",
+      "accessRevoked": "Vous n’avez plus accès à l’état des projets."
     },
     "subjects": {
       "budget": "le budget",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "Impossible de supprimer le projet.",
       "exportFailed": "Impossible d’exporter le projet.",
       "exportTooLarge": "Ce projet dépasse la limite d’exportation de 32 Mio."
+    },
+    "monitor": {
+      "sending": "Envoi en cours",
+      "blocked": "Envoi impossible",
+      "approval": "Approbation requise",
+      "accept": "Accepter",
+      "scope": "Bac à sable · Écriture autorisée dans ce dossier",
+      "replaces": "Remplace",
+      "queued": "En file d’attente",
+      "unknown": "État inconnu",
+      "interruptedCount": "Interruptions : {{count}}",
+      "tool": "Approbation d’un outil requise",
+      "external": "En attente d’un travail externe",
+      "question": "Votre réponse est requise",
+      "review": "Votre vérification est requise",
+      "last": "Dernier état connu",
+      "interrupted": "Vérifiez les résultats avant de continuer.",
+      "lastReport": "Dernier rapport : {{summary}}",
+      "startedAt": "Démarré à {{time}}",
+      "showEarlier": "En afficher {{count}} de plus",
+      "showFewer": "Afficher moins"
     }
   }
 }

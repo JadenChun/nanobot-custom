@@ -2354,7 +2354,10 @@
       "unknown": "動作状況不明",
       "idle": "待機中",
       "allIdle": "すべて待機中",
-      "noRuns": "現在実行中の処理はありません。"
+      "noRuns": "現在実行中の処理はありません。",
+      "runningShort": "実行中",
+      "interruptedShort": "中断",
+      "interruptedDetail": "ツールの実行中に停止しました。続行する前に出力を確認してください。"
     },
     "result": {
       "completed": "完了",
@@ -2379,14 +2382,22 @@
       "needsYou": "対応が必要",
       "needsKind": "対応が必要 · {{kind}}",
       "externalWaitLabel": "外部の応答待ち:",
-      "externalWait": "外部の応答待ち: {{reason}}"
+      "externalWait": "外部の応答待ち: {{reason}}",
+      "waiting": "あなたの対応待ち",
+      "waitingShort": "待機中"
     },
     "live": {
       "aria": "作業状況",
       "disconnected": "ゲートウェイとの接続が切れています",
       "unavailable": "プロジェクトストアを利用できません",
       "hide": "現在の方針を非表示",
-      "show": "現在の方針を表示"
+      "show": "現在の方針を表示",
+      "workStatus": "作業状況",
+      "loading": "読み込み中…",
+      "noActiveProjects": "アクティブなプロジェクトはありません。",
+      "needsReview": "確認が必要",
+      "projectsHeading": "プロジェクト",
+      "accessRevoked": "プロジェクトの状況を表示する権限がなくなりました。"
     },
     "subjects": {
       "budget": "予算",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "プロジェクトを削除できませんでした。",
       "exportFailed": "プロジェクトをエクスポートできませんでした。",
       "exportTooLarge": "このプロジェクトはエクスポート上限の32 MiBを超えています。"
+    },
+    "monitor": {
+      "sending": "送信中",
+      "blocked": "送信できません",
+      "approval": "承認が必要",
+      "accept": "承認",
+      "scope": "サンドボックス · このフォルダーへの書き込みを許可",
+      "replaces": "置き換え対象:",
+      "queued": "キュー待ち",
+      "unknown": "状態不明",
+      "interruptedCount": "{{count}} 件中断",
+      "tool": "ツールの承認が必要",
+      "external": "外部の作業を待っています",
+      "question": "回答が必要",
+      "review": "確認が必要",
+      "last": "最後に確認された状態",
+      "interrupted": "続行する前に出力を確認してください。",
+      "lastReport": "前回の報告: {{summary}}",
+      "startedAt": "{{time}} 開始",
+      "showEarlier": "さらに {{count}} 件表示",
+      "showFewer": "表示を減らす"
     }
   }
 }

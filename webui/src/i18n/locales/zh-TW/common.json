@@ -2354,7 +2354,10 @@
       "unknown": "活動狀態不明",
       "idle": "閒置",
       "allIdle": "全部閒置",
-      "noRuns": "目前沒有執行中的工作。"
+      "noRuns": "目前沒有執行中的工作。",
+      "runningShort": "執行中",
+      "interruptedShort": "已中斷",
+      "interruptedDetail": "在工具執行中途停止，請先檢查輸出再繼續。"
     },
     "result": {
       "completed": "已完成",
@@ -2379,14 +2382,22 @@
       "needsYou": "需要你處理",
       "needsKind": "需要你處理 · {{kind}}",
       "externalWaitLabel": "等待外部回應：",
-      "externalWait": "等待外部回應：{{reason}}"
+      "externalWait": "等待外部回應：{{reason}}",
+      "waiting": "等待你處理",
+      "waitingShort": "等待中"
     },
     "live": {
       "aria": "即時工作",
       "disconnected": "已與閘道中斷連線",
       "unavailable": "專案儲存空間無法使用",
       "hide": "隱藏即時方向",
-      "show": "顯示即時方向"
+      "show": "顯示即時方向",
+      "workStatus": "工作狀態",
+      "loading": "載入中…",
+      "noActiveProjects": "沒有進行中的專案。",
+      "needsReview": "需要確認",
+      "projectsHeading": "專案",
+      "accessRevoked": "你已無權查看專案狀態。"
     },
     "subjects": {
       "budget": "預算",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "無法刪除專案。",
       "exportFailed": "無法匯出專案。",
       "exportTooLarge": "此專案超過 32 MiB 的匯出限制。"
+    },
+    "monitor": {
+      "sending": "正在傳送",
+      "blocked": "無法派發",
+      "approval": "需要核准",
+      "accept": "接受",
+      "scope": "沙箱 · 允許寫入此資料夾",
+      "replaces": "取代",
+      "queued": "已排入佇列",
+      "unknown": "狀態不明",
+      "interruptedCount": "{{count}} 個已中斷",
+      "tool": "需要核准工具",
+      "external": "等待外部工作",
+      "question": "需要你回答",
+      "review": "需要你審核",
+      "last": "上次已知狀態",
+      "interrupted": "繼續之前請檢查輸出。",
+      "lastReport": "上次報告：{{summary}}",
+      "startedAt": "{{time}} 開始",
+      "showEarlier": "再顯示 {{count}} 個",
+      "showFewer": "收合"
     }
   }
 }

@@ -389,9 +389,9 @@ export function HomeView({
   if (layout === "rail") {
     const summaryText = overview
       ? formatStripSummary(overview, t)
-      : unavailable
-        ? t("projects.live.unavailable", { defaultValue: "Unavailable" })
-        : t("projects.live.allIdle", { defaultValue: "All idle" });
+      : unavailable || accessRevoked
+        ? ""
+        : t("projects.live.loading", { defaultValue: "Loading…" });
 
     return (
       <div
@@ -460,8 +460,8 @@ export function HomeView({
           </section>
         ) : null}
 
-        {/* Active projects & their sessions */}
-        {!accessRevoked ? (
+        {/* Active projects & their sessions. Without an overview there is nothing to claim yet. */}
+        {!accessRevoked && overview ? (
           <section className="space-y-1.5 border-t border-border/45 pt-3">
             <div className="flex items-center justify-between px-0.5">
               <h3 className="text-[12px] font-medium text-muted-foreground">

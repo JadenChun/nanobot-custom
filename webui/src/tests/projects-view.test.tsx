@@ -1069,6 +1069,76 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(screen.queryByText(/All idle/)).toBeNull();
   });
 
+  it("surfaces every owner request, puts live work first, and keeps results of unsuccessful runs", () => {
+    const overview = sampleOverview();
+    overview.work_proposals = [];
+    const [acme, kohaku] = overview.projects;
+    const [research, drafting] = acme.outcomes[0].sessions;
+    const csv = kohaku.project_sessions[0];
+    acme.project_sessions = [];
+    acme.outcomes[0].sessions = [
+      { ...research, assignment_id: "failed", title: "Crawl", live_activity: { ...research.live_activity, state: "idle" },
+        progress: { ...research.progress, settlement_status: "failed", last_result_summary: "Fetched 40 pages" } },
+      { ...research, assignment_id: "review", title: "Fees", live_activity: { ...research.live_activity, state: "idle" },
+        attention: { ...research.attention, needs_review_reason: "Budget changed" } },
+      research,
+      drafting,
+    ];
+    kohaku.project_sessions = [{ ...csv, live_activity: { ...csv.live_activity, state: "idle" } }];
+    const empty = { ...kohaku, id: "proj_empty", name: "Empty", project_sessions: [], outcomes: [], summary: "Nothing linked" };
+    overview.projects = [empty, kohaku, acme];
+    const onOpenChat = vi.fn();
+    render(<HomeView overview={overview} isStale={false} onOpenProjects={vi.fn()} onOpenChat={onOpenChat} layout="rail" />);
+
+    // The question stays visible although the session is running.
+    expect(screen.getByText("Needs your answer: Choose a budget for the cost section")).toBeVisible();
+    expect(screen.getByText("Needs your review")).toBeVisible();
+    expect(screen.getByText("Budget changed")).toBeVisible();
+    expect(screen.getByText("Last report: Fetched 40 pages")).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 3 }).map(h => h.textContent)).toEqual(["Acme", "Kohaku", "Empty"]);
+    const states = screen.getAllByRole("button").map(b => b.getAttribute("data-state")).filter(Boolean);
+    expect(states).toEqual(["review", "running", "running", "failed", "covered"]);
+    fireEvent.click(screen.getByText("Crawl"));
+    expect(onOpenChat).toHaveBeenCalledWith(research.session_key);
+  });
+
+  it("folds older finished sessions and shows requests for projects outside the loaded page", () => {
+    const p = { ...seedHomeProposal(), managed: true };
+    const overview = sampleOverview();
+    const csv = overview.projects[1].project_sessions[0];
+    overview.projects = [{ ...overview.projects[1], project_sessions: [1, 2, 3, 4, 5].map(day => ({
+      ...csv, assignment_id: `done_${day}`, title: `Done ${day}`,
+      live_activity: { ...csv.live_activity, state: "idle" as const },
+      progress: { ...csv.progress, last_settled_at: `2026-12-0${day}T10:00:00Z` },
+    })) }];
+    overview.needs_attention_count = 0;
+    overview.work_proposals = [{ ...p, project_id: "proj_far", project_name: "Far project", work_summary: "Remote request" }];
+    render(<HomeView overview={overview} isStale={false} onOpenProjects={vi.fn()} onOpenChat={vi.fn()} layout="rail" />);
+
+    expect(screen.getByRole("heading", { name: "Far project" })).toBeVisible();
+    expect(screen.getByText("Remote request")).toBeVisible();
+    // Its project cannot be checked, so it is withheld rather than counted as ready to accept.
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(screen.queryByText(/needs? you/)).toBeNull();
+    expect(screen.getByText("Done 5")).toBeVisible();
+    expect(screen.queryByText("Done 1")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
+    expect(screen.getByText("Done 1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    expect(screen.queryByText("Done 1")).toBeNull();
+  });
+
+  it("does not report idle or empty work before the first overview arrives", () => {
+    const props = { overview: null, isStale: false, onOpenProjects: vi.fn(), onOpenChat: vi.fn(), layout: "rail" as const };
+    const { rerender } = render(<HomeView {...props} />);
+    expect(screen.getByText("Loading…")).toBeVisible();
+    expect(screen.queryByText("All idle")).toBeNull();
+    expect(screen.queryByText("No active projects.")).toBeNull();
+    rerender(<HomeView {...props} accessRevoked />);
+    expect(screen.getByText("You no longer have access to project status.")).toBeVisible();
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+
   it.each([
     { label: "missing control chat", controlSessionKey: "", failure: null, missing: true },
     { label: "empty websocket chat", controlSessionKey: "websocket:", failure: null, missing: true },

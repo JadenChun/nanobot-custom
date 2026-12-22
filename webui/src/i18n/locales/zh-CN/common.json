@@ -2354,7 +2354,10 @@
       "unknown": "活动未知",
       "idle": "空闲",
       "allIdle": "全部空闲",
-      "noRuns": "当前没有正在运行的任务。"
+      "noRuns": "当前没有正在运行的任务。",
+      "runningShort": "运行中",
+      "interruptedShort": "已中断",
+      "interruptedDetail": "在工具执行中途停止，请先检查输出再继续。"
     },
     "result": {
       "completed": "已完成",
@@ -2379,14 +2382,22 @@
       "needsYou": "需要你处理",
       "needsKind": "需要你处理 · {{kind}}",
       "externalWaitLabel": "等待外部响应：",
-      "externalWait": "等待外部响应：{{reason}}"
+      "externalWait": "等待外部响应：{{reason}}",
+      "waiting": "等待你处理",
+      "waitingShort": "等待中"
     },
     "live": {
       "aria": "实时工作",
       "disconnected": "已与网关断开连接",
       "unavailable": "项目存储不可用",
       "hide": "隐藏实时方向",
-      "show": "显示实时方向"
+      "show": "显示实时方向",
+      "workStatus": "工作状态",
+      "loading": "加载中…",
+      "noActiveProjects": "没有进行中的项目。",
+      "needsReview": "需要确认",
+      "projectsHeading": "项目",
+      "accessRevoked": "你已无权查看项目状态。"
     },
     "subjects": {
       "budget": "预算",
@@ -2441,6 +2452,27 @@
       "deleteFailed": "无法删除项目。",
       "exportFailed": "无法导出项目。",
       "exportTooLarge": "此项目超过 32 MiB 的导出限制。"
+    },
+    "monitor": {
+      "sending": "正在发送",
+      "blocked": "无法派发",
+      "approval": "需要批准",
+      "accept": "接受",
+      "scope": "沙盒 · 允许写入此文件夹",
+      "replaces": "替换",
+      "queued": "已排队",
+      "unknown": "状态未知",
+      "interruptedCount": "{{count}} 个已中断",
+      "tool": "需要批准工具",
+      "external": "等待外部工作",
+      "question": "需要你回答",
+      "review": "需要你审核",
+      "last": "上次已知状态",
+      "interrupted": "继续之前请检查输出。",
+      "lastReport": "上次报告：{{summary}}",
+      "startedAt": "{{time}} 开始",
+      "showEarlier": "再显示 {{count}} 个",
+      "showFewer": "收起"
     }
   }
 }
