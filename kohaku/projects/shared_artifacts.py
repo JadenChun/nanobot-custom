@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
     ended_raw = row["ended_at"]
+    archived_raw = row["archived_at"]
     return AssignmentRecord(
         id=str(row["id"]),
         project_id=str(row["project_id"]),
@@ -51,6 +52,9 @@ def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
         revision=int(row["revision"]),
         started_at=datetime.fromisoformat(str(row["started_at"])),
         ended_at=datetime.fromisoformat(str(ended_raw)) if ended_raw is not None else None,
+        archived_at=(
+            datetime.fromisoformat(str(archived_raw)) if archived_raw is not None else None
+        ),
     )
 
 ArtifactStatus = Literal["active", "revoked", "expired"]

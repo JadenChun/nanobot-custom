@@ -14,6 +14,7 @@ from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.cli.gateway_runtime import attach_home_assistant_tools
 from kohaku.projects.assistant_tools import MANAGE_PROJECTS_TOOL_NAME
 from kohaku.projects.home_management_tool import ManageProjectsTool
+from kohaku.projects.models import SourceOrigin
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.projection import ProjectsReadProjection
 from kohaku.projects.store import WorkStore, WorkStoreError
@@ -220,3 +221,30 @@ async def test_home_archives_and_unarchives_project(tmp_path: Path) -> None:
     assert [p.id for p in (await projection.overview(include_archived=False)).projects] == [
         project_id
     ]
+
+
+async def test_home_archives_and_restores_a_session(tmp_path: Path) -> None:
+    store, projection, mutations = await _env(tmp_path)
+    tool = _tool(projection, mutations)
+    project = await store.create_project(name="Sample")
+    link = await store.link_session(
+        project_id=project.id, role="Drafting",
+        origin=SourceOrigin(store_identity=store.owner_store_id, session_key="websocket:draft",
+                            incarnation="inc", generation=0),
+    )
+    target = {"project_id": project.id, "assignment_id": link.id}
+    with request_context(_home_ctx()):
+        archived = json.loads(str(await tool.execute(action="archive_session", **target)))
+        assert archived["archived"] is True and archived["changed"] is True
+        detail = await projection.detail(project.id)
+        assert detail is not None
+        assert [row.assignment_id for row in detail.archived_sessions] == [link.id]
+        restored = json.loads(str(await tool.execute(action="restore_session", **target)))
+        assert restored["archived"] is False and restored["changed"] is True
+        missing = await tool.execute(
+            action="archive_session", project_id=project.id, assignment_id="asg_missing")
+        incomplete = await tool.execute(action="archive_session", project_id=project.id)
+    assert "no linked session" in str(missing)
+    assert "needs a project_id and an assignment_id" in str(incomplete)
+    refused = await tool.execute(action="archive_session", **target)
+    assert "only available to the Kohaku Home" in str(refused)

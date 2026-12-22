@@ -21,14 +21,16 @@ beside `work.db`, and the memory guard falls back to that file.
 
 **Presentation retention.** The gateway sweeps delivered display cards after
 startup recovery and every 24 hours. These are configurable defaults; both values
-must be integers of at least 1, and changes require a gateway restart:
+must be integers of at least 1, and changes require a gateway restart.
+`autoArchiveSessionsDays` belongs to automatic archiving, described below:
 
 ```json
 {
   "superagent": {
     "retention": {
       "deliveredPresentationsDays": 7,
-      "cleanupIntervalHours": 24
+      "cleanupIntervalHours": 24,
+      "autoArchiveSessionsDays": 7
     }
   }
 }
@@ -40,6 +42,15 @@ are kept regardless of age or display expiry. Unknown action bindings are kept
 conservatively. The sweep never prunes operation receipts, memory-exclusion
 markers/tombstones, dispatch or launch payloads, or routed receipts: replay still
 verifies their original payload digests. No payload compaction is performed.
+
+**Automatic archiving.** The same sweep archives finished project sessions, which
+hides them on the Board and keeps their links and history. A session qualifies after
+`autoArchiveSessionsDays` without activity (default 7; 0 turns this off), or once its
+outcome was accepted or cancelled after its last activity. It is skipped while it runs,
+after a failed or interrupted run, when its chat was reset, or while it has an open
+question, approval, review, external wait, held outcome or dispatch. Restoring
+a session or answering its question counts as activity. New activity brings an archived session back.
+
 When a session is deleted, Projects asynchronously ends its assignments through
 the usual retirement mutation, revokes the target artifacts with reason
 `session_deleted`, and withdraws queued/held routed input through the existing

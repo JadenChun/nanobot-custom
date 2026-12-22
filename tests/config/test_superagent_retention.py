@@ -13,6 +13,7 @@ def test_retention_config_defaults_and_serialization() -> None:
     assert config.model_dump(by_alias=True)["superagent"]["retention"] == {
         "deliveredPresentationsDays": 7,
         "cleanupIntervalHours": 24,
+        "autoArchiveSessionsDays": 7,
     }
     assert "terminal_payload_days" not in SuperAgentRetentionConfig.model_fields
 
@@ -38,7 +39,16 @@ def test_retention_config_requires_positive_integers(field: str, value: object) 
 @pytest.mark.parametrize("camel,snake", [
     ("deliveredPresentationsDays", "delivered_presentations_days"),
     ("cleanupIntervalHours", "cleanup_interval_hours"),
+    ("autoArchiveSessionsDays", "auto_archive_sessions_days"),
 ])
 def test_retention_config_rejects_conflicting_aliases(camel: str, snake: str) -> None:
     with pytest.raises(ValidationError, match="Specify only one"):
         SuperAgentRetentionConfig.model_validate({camel: 7, snake: 7})
+
+
+def test_auto_archive_can_be_turned_off_but_not_negative() -> None:
+    for field in ("autoArchiveSessionsDays", "auto_archive_sessions_days"):
+        assert SuperAgentRetentionConfig.model_validate({field: 0}).auto_archive_sessions_days == 0
+        for value in (-1, True, "7", 1.5):
+            with pytest.raises(ValidationError):
+                SuperAgentRetentionConfig.model_validate({field: value})

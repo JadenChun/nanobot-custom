@@ -346,6 +346,20 @@ def _serialize_project_match(
         ],
     }
     if detail is not None:
+        # Hidden on the owner's Board, but still this project's history and reusable.
+        result["archived_sessions"] = [
+            {
+                "assignment_id": r.assignment_id,
+                "outcome_id": r.outcome_id,
+                "role": r.role,
+                "title": r.title,
+                "session_key": r.session_key,
+                "last_settled_at": r.progress.last_settled_at,
+                "last_result_summary": r.progress.last_result_summary,
+                "revision": r.assignment_revision,
+            }
+            for r in detail.archived_sessions[-20:]
+        ]
         result["decisions"] = [d.model_dump(mode="json") for d in detail.decisions]
         result["flagged_results"] = [
             f.model_dump(mode="json") for f in detail.flagged_results
@@ -603,6 +617,7 @@ def _load_records_for_proposal_in_tx(
                 "SELECT * FROM assignments WHERE project_id = ?", (project_id,)
             ).fetchall():
                 ended_raw = _col_opt_str(asg_row, "ended_at")
+                archived_raw = _col_opt_str(asg_row, "archived_at")
                 asg_rec = AssignmentRecord(
                     id=_col_str(asg_row, "id"),
                     project_id=_col_str(asg_row, "project_id"),
@@ -624,6 +639,9 @@ def _load_records_for_proposal_in_tx(
                     revision=_col_int(asg_row, "revision"),
                     started_at=datetime.fromisoformat(_col_str(asg_row, "started_at")),
                     ended_at=datetime.fromisoformat(ended_raw) if ended_raw else None,
+                    archived_at=(
+                        datetime.fromisoformat(archived_raw) if archived_raw is not None else None
+                    ),
                 )
                 assignments[asg_rec.id] = asg_rec
 

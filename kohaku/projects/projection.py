@@ -361,6 +361,7 @@ class ProjectDetailResponse(BaseModel):
     freshness: ProjectsFreshnessPolicy
     project: ProjectOverviewPayload
     historical_assignments: list[SessionAssignmentRowPayload] = Field(default_factory=list)
+    archived_sessions: list[SessionAssignmentRowPayload] = Field(default_factory=list)
     decisions: list[DecisionRecordPayload] = Field(default_factory=list)
     flagged_results: list[FlaggedResultPayload] = Field(default_factory=list)
     shared_artifacts: list[SharedArtifactSummaryPayload] = Field(default_factory=list)
@@ -1012,7 +1013,9 @@ class ProjectsReadProjection:
         project = await self._store.get_project(project_id)
         if project is None:
             return None
-        payload, historical, decisions, flagged_results, dispatches = await self._project_detail_parts(
+        (
+            payload, historical, decisions, flagged_results, dispatches, archived_sessions,
+        ) = await self._project_detail_parts(
             project, include_history=include_history, metadata=_RequestMetadata()
         )
         artifacts = await SharedArtifactStore(self._store).list_artifacts(
@@ -1036,6 +1039,7 @@ class ProjectsReadProjection:
             freshness=self._freshness,
             project=payload,
             historical_assignments=historical,
+            archived_sessions=archived_sessions,
             decisions=decisions,
             flagged_results=flagged_results,
             dispatch_capabilities=self._current_capabilities(),
@@ -1051,7 +1055,7 @@ class ProjectsReadProjection:
         include_history: bool,
         metadata: _RequestMetadata | None = None,
     ) -> tuple[ProjectOverviewPayload, list[SessionAssignmentRowPayload]]:
-        payload, historical, _decisions, _flagged, _dispatches = await self._project_detail_parts(
+        payload, historical, _decisions, _flagged, _dispatches, _archived = await self._project_detail_parts(
             project, include_history=include_history, metadata=metadata or _RequestMetadata()
         )
         return payload, historical
@@ -1068,6 +1072,7 @@ class ProjectsReadProjection:
         list[DecisionRecordPayload],
         list[FlaggedResultPayload],
         list[DispatchStatusPayload],
+        list[SessionAssignmentRowPayload],
     ]:
         dispatches = [
             DispatchStatusPayload.model_validate(item)
@@ -1099,6 +1104,7 @@ class ProjectsReadProjection:
         }
         project_sessions: list[SessionAssignmentRowPayload] = []
         historical_assignments: list[SessionAssignmentRowPayload] = []
+        archived_sessions: list[SessionAssignmentRowPayload] = []
         project_attention: list[AttentionItemPayload] = []
 
         for assignment in assignments:
@@ -1122,6 +1128,11 @@ class ProjectsReadProjection:
                         "active_dispatches": by_assignment.get(assignment.id, []),
                     }
                 )
+            if assignment.active and assignment.archived_at and not by_assignment.get(assignment.id):
+                _origin, saved_meta, _header = await self._assignment_metadata(assignment, metadata)
+                if self._stays_archived(assignment, row.live_activity, saved_meta, row_attention):
+                    archived_sessions.append(row)
+                    continue
             if assignment.active:
                 project_attention.extend(row_attention)
                 if assignment.outcome_id is not None:
@@ -1222,6 +1233,7 @@ class ProjectsReadProjection:
             decisions_payload,
             flagged_payload,
             dispatches,
+            archived_sessions,
         )
 
     @staticmethod
@@ -1356,11 +1368,38 @@ class ProjectsReadProjection:
                     assignment, entries_by_assignment.get(assignment.id, ())
                 ),
             )
-            attention.extend(items)
+            if not self._stays_archived(assignment, live_activity, saved_meta, items):
+                attention.extend(items)
         attention.extend(self._unassigned_attention(
             project, unassigned_entries, outcome_ids=outcome_ids
         ))
         return active_runs, attention
+
+    @staticmethod
+    def _stays_archived(
+        assignment: AssignmentRecord,
+        live_activity: SessionLiveActivityPayload,
+        saved_meta: SavedSourceMetadataLike | None,
+        attention: Sequence[AttentionItemPayload],
+    ) -> bool:
+        """An archived session comes back once anything happens after it was archived."""
+        archived_at = assignment.archived_at
+        if archived_at is None:
+            return False
+        if live_activity.state in {"running", "waiting_approval", "stopping"}:
+            return False
+        # Live approvals carry no time and always need the owner.
+        if any(
+            item.created_at is None or datetime.fromisoformat(item.created_at) > archived_at
+            for item in attention
+        ):
+            return False
+        settled = saved_meta.last_settled_turn if saved_meta is not None else None
+        return not (
+            settled is not None
+            and assignment.origin.same_origin(settled)
+            and datetime.fromisoformat(settled.settled_at) > archived_at
+        )
 
     async def _build_assignment_row(
         self,

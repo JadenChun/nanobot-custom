@@ -1097,6 +1097,9 @@ class DispatchConfig(Base):
 class SuperAgentRetentionConfig(Base):
     """Configurable defaults: retain delivered cards for 7 days and sweep every 24 hours.
 
+    The same sweep archives finished project sessions that have been quiet for
+    ``auto_archive_sessions_days``; 0 turns that off.
+
     Unresolved work, operation receipts, memory exclusions and replay payloads are
     retained regardless of age. Changes take effect after a gateway restart.
     """
@@ -1115,6 +1118,13 @@ class SuperAgentRetentionConfig(Base):
         validation_alias=AliasChoices("cleanupIntervalHours", "cleanup_interval_hours"),
         serialization_alias="cleanupIntervalHours",
     )
+    auto_archive_sessions_days: int = Field(
+        default=7,
+        ge=0,
+        strict=True,
+        validation_alias=AliasChoices("autoArchiveSessionsDays", "auto_archive_sessions_days"),
+        serialization_alias="autoArchiveSessionsDays",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -1124,6 +1134,7 @@ class SuperAgentRetentionConfig(Base):
             for camel, snake in (
                 ("deliveredPresentationsDays", "delivered_presentations_days"),
                 ("cleanupIntervalHours", "cleanup_interval_hours"),
+                ("autoArchiveSessionsDays", "auto_archive_sessions_days"),
             ):
                 if camel in data and snake in data:
                     raise ValueError(f"Specify only one of {camel!r} or {snake!r}")

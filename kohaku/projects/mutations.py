@@ -313,6 +313,7 @@ def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
 
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_raw = _col_opt_str(row, "ended_at")
+    archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
@@ -330,6 +331,9 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
         revision=_col_int(row, "revision"),
         started_at=datetime.fromisoformat(_col_str(row, "started_at")),
         ended_at=datetime.fromisoformat(ended_raw) if ended_raw is not None else None,
+        archived_at=(
+            datetime.fromisoformat(archived_raw) if archived_raw is not None else None
+        ),
     )
 
 
@@ -918,10 +922,14 @@ class ProjectsMutationService:
             if expected_revision is not None and expected_revision != project["revision"]:
                 raise RevisionConflictError("Project revision changed; refresh before deleting.")
             counts = {
-                "active_assignments": conn.execute(
-                    "SELECT count(*) FROM assignments WHERE project_id=? AND active=1",
-                    (cleaned_proj,),
-                ).fetchone()[0],
+                # An archived session no longer holds the project open unless it is running.
+                "active_assignments": sum(
+                    1 for row in conn.execute(
+                        "SELECT session_key,archived_at FROM assignments WHERE project_id=? AND active=1",
+                        (cleaned_proj,),
+                    ).fetchall()
+                    if row["archived_at"] is None or self._session_is_live(str(row["session_key"]))
+                ),
                 "active_dispatch_claims": conn.execute(
                     "SELECT count(*) FROM dispatch_attempts WHERE project_id=? AND claim_state='active'",
                     (cleaned_proj,),
@@ -955,7 +963,7 @@ class ProjectsMutationService:
                 counts["queued_or_held_rows"] = len(routed_ids)
             if any(counts.values()):
                 raise ProjectsMutationError(
-                    "End active links, withdraw routed work, and finish or abandon launches before deleting.",
+                    "Archive its sessions, withdraw routed work, and finish or abandon launches before deleting.",
                     error_code="project_busy", status_code=409, details=counts,
                 )
             paths = [str(row[0]) for row in conn.execute(
@@ -1670,6 +1678,138 @@ class ProjectsMutationService:
                 project_id=cleaned_proj,
                 session_key=retired.origin.session_key,
             )
+        return response
+
+    def _session_is_live(self, session_key: str) -> bool:
+        if self._run_state_reader is None:
+            return False
+        try:
+            run = self._run_state_reader.snapshot(session_key)
+        except Exception:
+            # An unreadable run state must not pass for a quiet session.
+            return True
+        return run is not None and run.get("state") in {"running", "waiting_approval", "stopping"}
+
+    async def archive_assignment(
+        self,
+        *,
+        operation_id: str,
+        project_id: str,
+        assignment_id: str,
+        archived: bool,
+        expected_revision: int,
+        actor_kind: str = "owner",
+        actor_id: str = "owner",
+        owner_authorized: bool = True,
+        seen_at: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Hide a quiet session on the Board, or restore it. The link stays active.
+
+        ``seen_at`` is when the caller looked at the session. Anything newer brings it back,
+        so a question that arrives during the decision is never hidden.
+        """
+        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
+        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
+        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
+        cleaned_asg = _require_non_empty(assignment_id, field_name="assignment_id")
+        if not isinstance(cast(object, archived), bool):
+            raise InvalidMutationRequestError("archived must be a boolean")
+        exp_rev = _require_positive_int(expected_revision, field_name="expected_revision")
+        payload_digest = canonical_payload_digest({
+            "project_id": cleaned_proj,
+            "assignment_id": cleaned_asg,
+            "archived": archived,
+            "expected_revision": exp_rev,
+        })
+
+        def _tx(conn: sqlite3.Connection) -> tuple[dict[str, Any], str | None]:
+            existing = find_replay_receipt_in_tx(
+                conn,
+                operation_id=cleaned_op,
+                operation_kind="projects.assignment.archive",
+                actor_kind=actor_kind,
+                actor_id=cleaned_actor,
+                payload_digest=payload_digest,
+                project_id=cleaned_proj,
+            )
+            if existing is not None:
+                return {**existing.result, "operation_id": cleaned_op, "replayed": True}, None
+
+            row = conn.execute(
+                "SELECT * FROM assignments WHERE id = ?", (cleaned_asg,)
+            ).fetchone()
+            if row is None:
+                raise RecordNotFoundError(f"Assignment {cleaned_asg!r} not found")
+            current = _row_to_assignment(row)
+            if current.project_id != cleaned_proj:
+                raise CrossProjectReferenceError(
+                    f"Assignment {cleaned_asg!r} belongs to project {current.project_id!r}"
+                )
+            if current.revision != exp_rev:
+                raise RevisionConflictError(
+                    f"Assignment {cleaned_asg!r} revision is {current.revision}, expected {exp_rev}"
+                )
+            if not current.active:
+                raise RevisionConflictError(f"Assignment {cleaned_asg!r} has already ended")
+
+            now = utc_now()
+            # Archiving again moves the cutoff, which hides a session that had come back.
+            changed = archived or current.archived_at is not None
+            updated = current
+            if changed:
+                # Queued work is bound to the current revision, so changing it would hold that work.
+                if self._session_is_live(current.origin.session_key) or conn.execute(
+                    "SELECT 1 FROM dispatch_attempts WHERE assignment_id=? AND claim_state='active'",
+                    (cleaned_asg,),
+                ).fetchone() is not None:
+                    raise ProjectsMutationError(
+                        "This session is running or has work on the way. Try again when it is done.",
+                        error_code="worker_busy", status_code=409,
+                    )
+                updated = current.model_copy(update={
+                    "archived_at": (seen_at or now) if archived else None,
+                    "revision": current.revision + 1,
+                })
+                cursor = conn.execute(
+                    """
+                    UPDATE assignments SET archived_at = ?, revision = ?
+                    WHERE id = ? AND revision = ? AND active = 1
+                    """,
+                    (
+                        (seen_at or now).isoformat() if archived else None,
+                        updated.revision,
+                        cleaned_asg,
+                        exp_rev,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise RevisionConflictError(
+                        f"Assignment {cleaned_asg!r} was modified concurrently"
+                    )
+            result_body: dict[str, Any] = {
+                "operation_id": cleaned_op,
+                "replayed": False,
+                "changed": changed,
+                "assignment": updated.model_dump(mode="json"),
+            }
+            record_receipt_in_tx(
+                conn,
+                operation_id=cleaned_op,
+                operation_kind="projects.assignment.archive",
+                actor_kind=actor_kind,
+                actor_id=cleaned_actor,
+                payload_digest=payload_digest,
+                status="committed",
+                project_id=cleaned_proj,
+                origin=updated.origin,
+                result=result_body,
+                created_at=now,
+            )
+            return result_body, updated.origin.session_key if changed else None
+
+        response, changed_key = await self._store.run_write(_tx)
+        if changed_key is not None:
+            self._notify_work_changed(project_id=cleaned_proj, session_key=changed_key)
         return response
 
     # ------------------------------------------------------------------

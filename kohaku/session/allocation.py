@@ -45,14 +45,17 @@ class SandboxChat:
     def metadata(self) -> dict[str, object]:
         if (self.scope.access_mode != "restricted" or not self.scope.restrict_to_workspace
                 or self.scope.selection_source != "user"
-                or not self.title.strip() or not self.preset.strip()):
+                or (self.title and not self.title.strip()) or not self.preset.strip()):
             raise ValueError("expected a confirmed Sandbox chat")
         data: dict[str, object] = {
-            "webui": True, "title": self.title, "title_user_edited": True,
+            "webui": True,
             "workspace_scope": self.scope.metadata(),
             SESSION_MODEL_PRESET_METADATA_KEY: self.preset,
             "_allocation_id": self.identity, "_allocation_digest": self.digest,
         }
+        # Without a title, the first completed turn names the chat like any other.
+        if self.title:
+            data.update(title=self.title, title_user_edited=True)
         if self.effort is not None:
             data[SESSION_REASONING_EFFORT_METADATA_KEY] = self.effort
         return data

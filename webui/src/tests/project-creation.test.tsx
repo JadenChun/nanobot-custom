@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ProjectCreationControls } from "@/components/projects/ProjectCreationControls";
+import { NewSessionButton, ProjectCreationControls } from "@/components/projects/ProjectCreationControls";
 import type { CreationItem, ProjectOverviewPayload } from "@/lib/projects-types";
 
 const project: ProjectOverviewPayload = {
@@ -15,22 +15,48 @@ const view: CreationItem = {
 const options = { roots: ["/repo"], presets: ["default"], items: [] };
 afterEach(cleanup);
 
-it("only confirms the displayed Git preview and never starts a session", async () => {
-  const requestMutation = vi.fn().mockResolvedValueOnce(view).mockResolvedValueOnce({ ...view, state: "ready" });
-  const refresh = vi.fn();
-  render(<ProjectCreationControls project={project} options={options} transport={{ requestMutation }}
-    onOpenChat={vi.fn()} onRefresh={refresh} stale={false} />);
-  fireEvent.click(screen.getByText("Create Git worktree"));
-  fireEvent.change(screen.getByLabelText("New branch"), { target: { value: "review" } });
-  fireEvent.click(screen.getByText("Review"));
-  await screen.findByText("Shared refs");
-  expect(requestMutation).toHaveBeenCalledTimes(1);
-  expect(requestMutation.mock.calls[0][0]).toBe("projects.creation.preview");
-  fireEvent.click(screen.getByText("Confirm creation"));
-  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-  expect(requestMutation.mock.calls[1]).toEqual(["projects.creation.confirm",
-    { operation_id: expect.any(String), project_id: "p", preview_id: "tree", digest: "abc" }, expect.any(Number)]);
-  expect(requestMutation).toHaveBeenCalledTimes(2);
+const draft = { kind: "session", preview_id: "s1", digest: "d1", state: "preview" };
+const launched = { ...draft, state: "ready", session_key: "websocket:new" };
+const button = (over: Partial<Parameters<typeof NewSessionButton>[0]> = {}) => {
+  const props = { project, options, transport: { requestMutation: vi.fn() }, disabled: false,
+    onRefresh: vi.fn(), onOpenChat: vi.fn(), onError: vi.fn(), ...over };
+  render(<NewSessionButton {...props} />);
+  return props;
+};
+
+it("starts a session from one click, opens it, and ignores a second click", async () => {
+  const requestMutation = vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(launched);
+  const props = button({ transport: { requestMutation } });
+  const start = screen.getByRole("button", { name: "New session in Acme" });
+  fireEvent.click(start);
+  fireEvent.click(start);
+  await waitFor(() => expect(props.onOpenChat).toHaveBeenCalledWith("websocket:new"));
+  expect(requestMutation.mock.calls).toEqual([
+    ["projects.creation.preview", { operation_id: expect.any(String), project_id: "p", kind: "session", workspace: "/repo" }, expect.any(Number)],
+    ["projects.creation.confirm", { operation_id: expect.any(String), project_id: "p", preview_id: "s1", digest: "d1" }, expect.any(Number)],
+  ]);
+  expect(props.onRefresh).toHaveBeenCalledOnce();
+});
+
+it("leaves the folder to the gateway when the project has none", async () => {
+  const requestMutation = vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(launched);
+  button({ project: { ...project, workspace_refs: [] }, options: null, transport: { requestMutation } });
+  fireEvent.click(screen.getByRole("button", { name: "New session in Acme" }));
+  await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(2));
+  expect(requestMutation.mock.calls[0][1]).toMatchObject({ workspace: "" });
+});
+
+it("reports a failed start without opening a chat, and can be tried again", async () => {
+  const requestMutation = vi.fn().mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(draft).mockResolvedValueOnce(launched);
+  const props = button({ transport: { requestMutation } });
+  const start = screen.getByRole("button", { name: "New session in Acme" });
+  fireEvent.click(start);
+  await waitFor(() => expect(props.onError).toHaveBeenLastCalledWith("Could not start the session. Try again."));
+  expect(props.onOpenChat).not.toHaveBeenCalled();
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  await waitFor(() => expect(props.onOpenChat).toHaveBeenCalledWith("websocket:new"));
 });
 
 it("keeps a recovered request inert until an explicit reconciliation", async () => {
@@ -46,23 +72,17 @@ it("keeps a recovered request inert until an explicit reconciliation", async () 
   expect(requestMutation.mock.calls[0][0]).toBe("projects.creation.reconcile");
 });
 
-it("requires separate folder authorization after creating a checkout", async () => {
-  const requestMutation = vi.fn().mockResolvedValue({
-    kind: "session", title: "Draft", role: "Writer", workspace: view.destination,
-  });
-  render(<ProjectCreationControls project={project}
-    options={{ ...options, items: [{ ...view, state: "ready" }] }}
-    transport={{ requestMutation }} onOpenChat={vi.fn()} onRefresh={vi.fn()} stale={false} />);
-  fireEvent.click(screen.getByText("New session"));
-  fireEvent.change(screen.getByLabelText("Working folder"), { target: { value: view.destination } });
-  fireEvent.change(screen.getByLabelText("Session title"), { target: { value: "Draft" } });
-  fireEvent.change(screen.getByLabelText("Role"), { target: { value: "Writer" } });
-  fireEvent.click(screen.getByText("Review"));
-  await screen.findByText("Sandbox · /repo-review");
+it("asks only which folder to use when a worktree can also be used", async () => {
+  const requestMutation = vi.fn().mockResolvedValueOnce(draft).mockResolvedValueOnce(launched);
+  const props = button({ options: { ...options, items: [{ ...view, state: "ready" }] }, transport: { requestMutation } });
+  fireEvent.keyDown(screen.getByRole("button", { name: "New session in Acme" }), { key: "Enter" });
+  expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+  expect(requestMutation).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("menuitem", { name: /repo-review/ }));
+  await waitFor(() => expect(props.onOpenChat).toHaveBeenCalledWith("websocket:new"));
   expect(requestMutation.mock.calls[0][1]).toMatchObject({
-    checkout_id: "tree", workspace: view.destination, role: "Writer", title: "Draft", kind: "session",
+    checkout_id: "tree", workspace: view.destination, kind: "session",
   });
-  expect(requestMutation).toHaveBeenCalledTimes(1);
 });
 
 it.each(["reserved", "unknown"] as const)("confirms abandonment of a %s launch even on a stale archived project", async allocation => {
@@ -158,10 +178,11 @@ it("keeps an older-revision worktree removable but out of the launch folder list
   render(<ProjectCreationControls project={project} options={{ ...options, items: [item] }}
     transport={{ requestMutation: vi.fn() }} onOpenChat={vi.fn()} onRefresh={vi.fn()} stale={false} />);
   expect(screen.getByRole("button", { name: "Remove worktree" })).toBeEnabled();
-  fireEvent.click(screen.getByText("New session"));
-  const folders = Array.from((screen.getByLabelText("Working folder") as HTMLSelectElement).options)
-    .map(option => option.value);
-  expect(folders).not.toContain("/repo-review");
+  const requestMutation = vi.fn().mockResolvedValue(draft);
+  button({ options: { ...options, items: [item] }, transport: { requestMutation } });
+  // With the worktree left out there is one folder, so there is no menu.
+  fireEvent.click(screen.getByRole("button", { name: "New session in Acme" }));
+  expect(requestMutation.mock.calls[0][1]).toMatchObject({ workspace: "/repo" });
 });
 
 it("confirms worktree removal once with branch and ignored-file disclosures", async () => {

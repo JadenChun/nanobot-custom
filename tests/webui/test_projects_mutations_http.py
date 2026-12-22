@@ -515,6 +515,23 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert r_reconn.status_code == 200
         new_asg_id = json.loads(bytes(r_reconn.body))["assignment"]["id"]
 
+        # 9b. assignments.archive hides the session and keeps its link
+        archive_body: dict[str, Any] = {
+            "operation_id": "op_archive_1", "project_id": project_id,
+            "assignment_id": new_asg_id, "archived": "yes", "expected_revision": 1,
+        }
+        r_bad = await http.dispatch_webui_mutation(conn, "projects.assignment.archive", archive_body)
+        assert r_bad.status_code == 400
+        for step, archived in ((1, True), (2, False)):
+            r_archive = await http.dispatch_webui_mutation(conn, "projects.assignment.archive", {
+                **archive_body, "operation_id": f"op_archive_{step}",
+                "archived": archived, "expected_revision": step,
+            })
+            assert r_archive.status_code == 200
+            archived_link = json.loads(bytes(r_archive.body))["assignment"]
+            assert archived_link["active"] is True
+            assert (archived_link["archived_at"] is not None) is archived
+
         # 10. assignments.end
         r_end = await http.dispatch_webui_mutation(
             conn,
@@ -523,7 +540,7 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
                 "operation_id": "op_end_1",
                 "project_id": project_id,
                 "assignment_id": new_asg_id,
-                "expected_revision": 1,
+                "expected_revision": 3,
             },
         )
         assert r_end.status_code == 200

@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 61,
+      "row_count": 62,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -501,6 +501,68 @@
           "checks": {
             "positive": [
               "owner ends assignment and revokes artifacts"
+            ],
+            "negative": [
+              "non-owner denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "kohaku/projects/mutations.py",
+              "kohaku/webui/ws_http.py"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.projects.assignment.archive",
+          "category": "chat",
+          "feature": "Projects",
+          "action": "Archive or restore session",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_projects_routes"
+            ],
+            "tests": [
+              "tests/webui/test_projects_mutations_http.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "POST",
+            "path": "/api/projects/assignments/archive",
+            "mutation_action": "projects.assignment.archive",
+            "ws_type": "webui_request"
+          },
+          "ui": {
+            "entry": "Projects detail"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "projects.assignment.archive",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 65536,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner archives and restores a session without ending its link"
             ],
             "negative": [
               "non-owner denied"

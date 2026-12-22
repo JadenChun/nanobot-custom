@@ -412,6 +412,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
+    "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
@@ -434,6 +435,7 @@ _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
+    "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",
@@ -4043,6 +4045,20 @@ class GatewayHTTPHandler:
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
                     assignment_id=self._req_str(payload, "assignment_id"),
+                    expected_revision=self._req_int(payload, "expected_revision"),
+                    actor_kind="owner",
+                    actor_id=actor_id,
+                    owner_authorized=owner_authorized,
+                )
+            elif action == "projects.assignment.archive":
+                raw_archived = payload.get("archived")
+                if not isinstance(raw_archived, bool):
+                    raise ValueError("archived must be a boolean")
+                result = await service.archive_assignment(
+                    operation_id=operation_id,
+                    project_id=self._req_str(payload, "project_id"),
+                    assignment_id=self._req_str(payload, "assignment_id"),
+                    archived=raw_archived,
                     expected_revision=self._req_int(payload, "expected_revision"),
                     actor_kind="owner",
                     actor_id=actor_id,

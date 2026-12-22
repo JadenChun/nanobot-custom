@@ -1167,6 +1167,26 @@
       }
     },
     {
+      "id": "projects.assignment.archive",
+      "inventory_row": "chat.projects.assignment.archive",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/projects/assignments/archive",
+      "action": "projects.assignment.archive",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 65536,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "projects.assignment.attach",
       "inventory_row": "chat.projects.assignment.attach",
       "category": "chat",

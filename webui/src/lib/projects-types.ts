@@ -223,6 +223,8 @@ export interface ProjectDetailResponse {
   freshness: ProjectsFreshnessPolicy;
   project: ProjectOverviewPayload;
   historical_assignments: SessionAssignmentRowPayload[];
+  /** Linked sessions the owner put away. Absent on older gateways. */
+  archived_sessions?: SessionAssignmentRowPayload[];
   decisions?: ProjectDecisionPayload[];
   flagged_results?: FlaggedResultPayload[];
   shared_artifacts?: SharedArtifactPayload[];
@@ -242,7 +244,7 @@ export type ProjectMutationAction =
   | "projects.outcome.create"
   | "projects.outcome.update"
   | "projects.assignment.attach"
-  | "projects.assignment.end"
+  | "projects.assignment.archive"
   | "projects.assignment.reconnect"
   | "projects.question.resolve"
   | "projects.decision.correct"
@@ -412,18 +414,19 @@ export interface AttachAssignmentResponse {
   assignment: SessionAssignmentRowPayload;
 }
 
-export interface EndAssignmentRequest {
+export interface ArchiveAssignmentRequest {
   operation_id?: string;
   project_id: string;
   assignment_id: string;
+  archived: boolean;
   expected_revision: number;
 }
 
-export interface EndAssignmentResponse {
+export interface ArchiveAssignmentResponse {
   operation_id: string;
   replayed: boolean;
-  assignment: SessionAssignmentRowPayload;
-  revoked_artifact_ids: string[];
+  changed: boolean;
+  assignment: { id: string; revision: number; archived_at: string | null };
 }
 
 export interface ReconnectAssignmentRequest {

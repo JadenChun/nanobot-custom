@@ -32,7 +32,7 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 11
 
 _T = TypeVar("_T")
 
@@ -778,6 +778,12 @@ def _migrate_v10(conn: sqlite3.Connection) -> None:
     )""")
 
 
+def _migrate_v11(conn: sqlite3.Connection) -> None:
+    # Archiving only hides a session on the Board. It is separate from `active`, which
+    # project context, reporting and dispatch all require.
+    conn.execute("ALTER TABLE assignments ADD COLUMN archived_at TEXT NULL")
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -789,6 +795,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     8: _migrate_v8,
     9: _migrate_v9,
     10: _migrate_v10,
+    11: _migrate_v11,
 }
 
 
@@ -874,6 +881,7 @@ def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
 
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_at_raw = _col_opt_str(row, "ended_at")
+    archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
@@ -891,6 +899,9 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
         revision=_col_int(row, "revision"),
         started_at=datetime.fromisoformat(_col_str(row, "started_at")),
         ended_at=datetime.fromisoformat(ended_at_raw) if ended_at_raw is not None else None,
+        archived_at=(
+            datetime.fromisoformat(archived_raw) if archived_raw is not None else None
+        ),
     )
 
 
@@ -1885,6 +1896,7 @@ class WorkStore:
                     revision=current.revision + 1,
                     started_at=current.started_at,
                     ended_at=now,
+                    archived_at=current.archived_at,
                 )
                 cursor = conn.execute(
                     """
@@ -1970,6 +1982,7 @@ class WorkStore:
                     revision=current.revision + 1,
                     started_at=current.started_at,
                     ended_at=current.ended_at,
+                    archived_at=current.archived_at,
                 )
                 cursor = conn.execute(
                     """

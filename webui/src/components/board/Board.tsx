@@ -1,5 +1,6 @@
-import { Bell, ChevronDown, Circle, Pin, StickyNote, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, Circle, Pencil, Pin, Plus, StickyNote, Trash2 } from "lucide-react";
 import { MarkdownText } from "@/components/MarkdownText";
+import { ProjectActionConfirm } from "@/components/projects/ProjectActionConfirm";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readBoard } from "@/lib/api";
@@ -77,6 +78,11 @@ const link =
   "touch-target rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const field =
   "min-w-0 w-full resize-none rounded bg-transparent px-1 outline-none focus:ring-1 focus:ring-ring";
+const iconButton =
+  "touch-target inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+// WebKit does not focus a clicked button, so a click here would blur the editor and
+// redraw the note before the click lands.
+const keepFocus = (event: React.MouseEvent) => event.preventDefault();
 const changed = (kind?: "note" | "reminder") =>
   window.dispatchEvent(new CustomEvent("board-change", { detail: { kind } }));
 
@@ -202,10 +208,13 @@ function NoteEditor({
   note,
   onCreated,
   onDeleted,
+  onDiscard,
 }: {
   note: Note;
   onCreated?: (n: Note) => void;
-  onDeleted?: (id: string) => void;
+  onDeleted?: (n: Note) => void;
+  /** Closes a new note that was left empty. */
+  onDiscard?: () => void;
 }) {
   const { t } = useTranslation();
   const { client } = useClient();
@@ -215,8 +224,10 @@ function NoteEditor({
   const latest = useRef(note);
   const saved = useRef(note);
   const pending = useRef<{ value: Note; op: string } | null>(null);
-  const busy = useRef(false);
+  const inFlight = useRef<Promise<boolean> | null>(null);
+  const deleting = useRef(false);
   const mounted = useRef(true);
+  const editButton = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [dirty, setDirty] = useState(false);
 
@@ -247,13 +258,22 @@ function NoteEditor({
 
   async function save() {
     clearTimeout(timer.current);
-    if (busy.current || latest.current === saved.current) return;
+    if (inFlight.current || deleting.current || latest.current === saved.current) return;
     if (!latest.current.title.trim() && !latest.current.body.trim()) {
       if (saved.current.id)
         setIssue(t("board.noteEmptyError", { defaultValue: "A note needs a title or text." }));
       return;
     }
-    busy.current = true;
+    const run = commit();
+    inFlight.current = run;
+    const ok = await run;
+    if (inFlight.current === run) inFlight.current = null;
+    // Something was typed while this save was on its way. A failed save waits for the owner.
+    if (ok && mounted.current && latest.current !== saved.current) void save();
+  }
+
+  /** False when the save failed. */
+  async function commit(): Promise<boolean> {
     const prev = saved.current;
     const { value, op } = (pending.current ??= {
       value: latest.current,
@@ -277,7 +297,7 @@ function NoteEditor({
       );
       pending.current = null;
       saved.current = updated;
-      if (!mounted.current) return;
+      if (!mounted.current) return true;
       setIssue("");
       if (latest.current === value) {
         latest.current = updated;
@@ -285,28 +305,30 @@ function NoteEditor({
         setDirty(false);
         onCreated?.(updated);
         changed("note");
-      } else {
-        timer.current = setTimeout(save, 0);
       }
+      return true;
     } catch (e) {
-      if (!mounted.current) return;
+      if (!mounted.current) return false;
       const msg = e instanceof Error ? e.message : t("board.saveError", { defaultValue: "Could not save." });
       setIssue(msg);
       if (/conflict|Invalid|missing/i.test(String(e))) pending.current = null;
       if (/conflict/i.test(String(e))) changed("note");
-    } finally {
-      busy.current = false;
+      return false;
     }
   }
 
   async function remove() {
+    if (deleting.current) return;
+    deleting.current = true;
+    clearTimeout(timer.current);
+    // An unfinished save changes the revision that the deletion must name.
+    await inFlight.current;
     const current = saved.current;
-    if (!current.id || busy.current) return;
-    if (!window.confirm(t("board.deleteNoteConfirm", { defaultValue: "Delete this note?" }))) {
+    if (!current.id) {
+      deleting.current = false;
+      onDiscard?.();
       return;
     }
-    clearTimeout(timer.current);
-    busy.current = true;
     const op = crypto.randomUUID();
     try {
       await client.requestMutation(
@@ -325,15 +347,23 @@ function NoteEditor({
         setDirty(false);
         setIssue("");
       }
-      onDeleted?.(current.id);
+      onDeleted?.({ ...latest.current, id: current.id });
       changed("note");
     } catch (e) {
       if (!mounted.current) return;
       setIssue(e instanceof Error ? e.message : t("board.deleteError", { defaultValue: "Could not delete." }));
       if (/conflict/i.test(String(e))) changed("note");
     } finally {
-      busy.current = false;
+      deleting.current = false;
     }
+  }
+
+  function close(refocus = false) {
+    setEditing(false);
+    // The field that had focus is about to go away.
+    if (refocus) requestAnimationFrame(() => editButton.current?.focus());
+    if (!latest.current.id && !latest.current.title.trim() && !latest.current.body.trim()) onDiscard?.();
+    else void save();
   }
 
   function edit(change: Partial<Note>) {
@@ -350,70 +380,100 @@ function NoteEditor({
   return (
     <article
       id={note.id}
-      className="min-w-0 scroll-mt-24 border-t border-border/60 py-3 last:pb-0 [overflow-wrap:anywhere]"
+      className="min-w-0 scroll-mt-24 rounded-lg border border-border/70 bg-background p-3 transition-colors focus-within:border-ring/60 hover:border-border [overflow-wrap:anywhere]"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) {
-          setEditing(false);
-          void save();
+        if (editing && !e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+      onKeyDown={(e) => {
+        if (editing && e.key === "Escape") {
+          e.stopPropagation();
+          close(true);
         }
       }}
     >
-      <div className="flex items-center gap-1">
-        <input
-          aria-label={t("board.noteTitleLabel", { defaultValue: "Note title" })}
-          className={field + " text-sm font-semibold"}
-          maxLength={200}
-          placeholder={t("board.noteTitlePlaceholder", { defaultValue: "Title" })}
-          value={draft.title}
-          onChange={(e) => edit({ title: e.target.value })}
-        />
+      <div className="flex items-start gap-1">
+        {editing ? (
+          <input
+            aria-label={t("board.noteTitleLabel", { defaultValue: "Note title" })}
+            className={field + " min-h-8 text-sm font-semibold"}
+            maxLength={200}
+            placeholder={t("board.noteTitlePlaceholder", { defaultValue: "Title" })}
+            value={draft.title}
+            onChange={(e) => edit({ title: e.target.value })}
+          />
+        ) : (
+          <h3
+            className="min-h-8 min-w-0 flex-1 cursor-text px-1 py-1.5 text-sm font-semibold leading-snug text-foreground"
+            onClick={() => setEditing(true)}
+          >
+            {draft.title}
+          </h3>
+        )}
+        {!editing && (
+          <button
+            ref={editButton}
+            type="button"
+            className={iconButton}
+            title={t("board.editNote", { defaultValue: "Edit note" })}
+            aria-label={t("board.editNote", { defaultValue: "Edit note" })}
+            onClick={() => setEditing(true)}
+          >
+            <Pencil className="size-4" aria-hidden />
+          </button>
+        )}
         <button
-          className={link + " shrink-0 aria-pressed:bg-accent aria-pressed:text-foreground"}
+          type="button"
+          className={iconButton + " aria-pressed:text-foreground"}
           aria-label={draft.pinned ? t("board.unpin") : t("board.pin")}
           title={draft.pinned ? t("board.unpin") : t("board.pin")}
           aria-pressed={draft.pinned}
+          onMouseDown={keepFocus}
           onClick={() => edit({ pinned: !draft.pinned })}
         >
           <Pin className="size-4" fill={draft.pinned ? "currentColor" : "none"} aria-hidden />
         </button>
-        {saved.current.id && (
-          <button
-            className={link}
-            title={t("board.deleteNote")}
-            aria-label={t("board.deleteNote", { defaultValue: "Delete note" })}
-            onClick={() => void remove()}
-          >
-            <Trash2 className="size-4" aria-hidden />
-          </button>
-        )}
+        <button
+          type="button"
+          className={iconButton + " hover:text-destructive"}
+          title={t("board.deleteNote")}
+          aria-label={t("board.deleteNote", { defaultValue: "Delete note" })}
+          onMouseDown={keepFocus}
+          onClick={() => void remove()}
+        >
+          <Trash2 className="size-4" aria-hidden />
+        </button>
       </div>
       {editing ? (
-        <textarea
-          autoFocus
-          aria-label={t("board.noteTextLabel", { defaultValue: "Note text" })}
-          className={field + " text-sm leading-6"}
-          rows={Math.min(16, Math.max(3, lines.length))}
-          placeholder={t("board.noteTextPlaceholder", { defaultValue: "Write a note…" })}
-          maxLength={16000}
-          value={draft.body}
-          onChange={(e) => edit({ body: e.target.value })}
-        />
-      ) : (
+        <>
+          <textarea
+            autoFocus
+            aria-label={t("board.noteTextLabel", { defaultValue: "Note text" })}
+            className={field + " text-sm leading-6"}
+            rows={Math.min(16, Math.max(3, lines.length))}
+            placeholder={t("board.noteTextPlaceholder", { defaultValue: "Write a note…" })}
+            maxLength={16000}
+            value={draft.body}
+            onChange={(e) => edit({ body: e.target.value })}
+          />
+          <div className="flex justify-end">
+            <button type="button" className={link} onMouseDown={keepFocus} onClick={() => close(true)}>
+              {t("board.done", { defaultValue: "Done" })}
+            </button>
+          </div>
+        </>
+      ) : draft.body.trim() ? (
         <div
-          role="button"
-          tabIndex={0}
-          aria-label={t("board.editNoteText", { defaultValue: "Edit note text" })}
-          className="mt-1 min-h-10 cursor-text break-words px-1 text-sm leading-relaxed text-foreground/85"
-          onClick={() => setEditing(true)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") setEditing(true);
+          className="cursor-text break-words px-1 text-sm leading-relaxed text-foreground/85"
+          onClick={(e) => {
+            // Links and checkboxes keep their own action, and selecting text is not a click.
+            if ((e.target as Element).closest("a,button,input,label") || window.getSelection()?.toString()) return;
+            setEditing(true);
           }}
         >
           {blocks.map((block) =>
             block.kind === "task" ? (
               <label
                 key={block.lineIndex}
-                onClick={(event) => event.stopPropagation()}
                 className="flex items-start gap-2 break-words text-sm"
               >
                 <input
@@ -438,7 +498,7 @@ function NoteEditor({
             ),
           )}
         </div>
-      )}
+      ) : null}
       {issue ? (
         <div role="alert" className="text-xs">
           {issue}
@@ -472,11 +532,11 @@ function NoteEditor({
                 {t("board.saveMyVersion", { defaultValue: "Save my version" })}
               </button>
             </>
-          ) : (
+          ) : dirty ? (
             <button className={link} onClick={() => void save()}>
               {t("board.retry", { defaultValue: "Retry" })}
             </button>
-          )}
+          ) : null}
         </div>
       ) : (
         dirty && (
@@ -491,6 +551,7 @@ function NoteEditor({
 
 function Notes({ active }: { active: boolean }) {
   const { t } = useTranslation();
+  const { client } = useClient();
   const { rows, footer, more, ready } = useList<Note>("notes", active);
   const [newNote, setNewNote] = useState<Note | null>(null);
   const [held, setHeld] = useState<Note[]>([]);
@@ -503,9 +564,40 @@ function Notes({ active }: { active: boolean }) {
     }
   }, [rows, held]);
 
-  const visible = rows.slice();
-  for (const n of held)
-    if (!visible.some((row) => row.id === n.id)) visible.push(n);
+  const [deleted, setDeleted] = useState<Note | null>(null);
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [undoError, setUndoError] = useState(false);
+  const undoing = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deleted || undoError) return;
+    const timer = setTimeout(() => setDeleted(null), 10000);
+    return () => clearTimeout(timer);
+  }, [deleted, undoError]);
+
+  async function undo(note: Note) {
+    if (undoing.current) return;
+    const op = crypto.randomUUID();
+    undoing.current = op;
+    try {
+      const restored = await client.requestMutation<Note>(
+        "board.change",
+        { action: "note.create", operation_id: op, title: note.title, body: note.body, pinned: note.pinned },
+        20000,
+        op,
+      );
+      setHeld((old) => [restored, ...old]);
+      setDeleted(null);
+      setUndoError(false);
+      changed("note");
+    } catch {
+      setUndoError(true);
+    } finally {
+      undoing.current = null;
+    }
+  }
+
+  const visible = [...held.filter((n) => !rows.some((row) => row.id === n.id)), ...rows]
+    .filter((n) => !gone.has(n.id));
   const draftKey = useRef(crypto.randomUUID());
   const keys = useRef(new Map<string, string>());
   return (
@@ -519,28 +611,33 @@ function Notes({ active }: { active: boolean }) {
           {t("board.notes")}
           {ready && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{visible.length}{more && "+"}</span>}
         </h2>
-        <button
-          className={link}
-          onClick={() => {
-            if (!newNote || window.confirm(t("board.discardDraft", { defaultValue: "Discard this draft?" })))
-              setNewNote(
-                newNote
-                  ? null
-                  : { id: "", revision: 0, body: "", title: "", pinned: false },
-              );
-          }}
-        >
-          {newNote
-            ? t("board.closeDraft", { defaultValue: "Close draft" })
-            : t("board.newNote", { defaultValue: "+ New note" })}
-        </button>
       </div>
+      <button
+        type="button"
+        className="mb-2.5 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border/70 bg-background px-3 text-left text-sm text-muted-foreground hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setNewNote({ id: "", revision: 0, body: "", title: "", pinned: false })}
+      >
+        <Plus className="size-4 shrink-0" aria-hidden />
+        {t("board.addNote", { defaultValue: "Take a note…" })}
+      </button>
+      {deleted && (
+        <div role="status" className="mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]">
+          <span>
+            {undoError
+              ? t("board.undoError", { defaultValue: "Could not restore the note." })
+              : t("board.noteDeleted", { defaultValue: "Note deleted" })}
+          </span>
+          <button type="button" className={link + " font-medium text-foreground"} onClick={() => void undo(deleted)}>
+            {t("board.undo", { defaultValue: "Undo" })}
+          </button>
+        </div>
+      )}
       {ready && !newNote && visible.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           {t("board.noNotes", { defaultValue: "No notes" })}
         </p>
       ) : (
-        <div className="grid min-w-0 grid-cols-1">
+        <div className="grid min-w-0 grid-cols-1 gap-2.5">
           {(newNote ? [newNote, ...visible] : visible).map((n) => (
             <NoteEditor
               key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
@@ -555,7 +652,13 @@ function Notes({ active }: { active: boolean }) {
                       setNewNote(null);
                     }
               }
-              onDeleted={(id) => setHeld((old) => old.filter((item) => item.id !== id))}
+              onDiscard={n.id ? undefined : () => setNewNote(null)}
+              onDeleted={(note) => {
+                setGone((old) => new Set(old).add(note.id));
+                setHeld((old) => old.filter((item) => item.id !== note.id));
+                setUndoError(false);
+                setDeleted(note);
+              }}
             />
           ))}
         </div>
@@ -565,14 +668,113 @@ function Notes({ active }: { active: boolean }) {
   );
 }
 
+type Repeat = { minute: number; hour: number; days: string };
+
+/** Daily, weekday and weekly schedules. Anything else is too specific for a simple picker. */
+export function parseRepeat(expr = ""): Repeat | null {
+  const match = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-7])$/.exec(expr.trim());
+  if (!match || Number(match[1]) > 59 || Number(match[2]) > 23) return null;
+  return { minute: Number(match[1]), hour: Number(match[2]), days: match[3] === "7" ? "0" : match[3] };
+}
+
+const UNITS = [["days", 86400], ["hours", 3600], ["minutes", 60]] as const;
+const localInput = (ms: number) =>
+  new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const control = "min-h-9 min-w-0 rounded-md border border-border bg-background px-2 text-sm";
+
+function RescheduleControls({ r, onSave, onClose }: {
+  r: Reminder;
+  onSave: (params: Record<string, unknown>) => void;
+  onClose: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const { kind, tz } = r.schedule;
+  const repeat = parseRepeat(r.schedule.expr);
+  const seconds = Math.max(60, Math.round((r.schedule.everyMs ?? 0) / 1000));
+  const startUnit = UNITS.find(([, size]) => seconds % size === 0) ?? UNITS[2];
+  const [amount, setAmount] = useState(String(Math.max(1, Math.round(seconds / startUnit[1]))));
+  const [unit, setUnit] = useState<number>(startUnit[1]);
+  const [days, setDays] = useState(repeat?.days ?? "*");
+  const [time, setTime] = useState(
+    `${String(repeat?.hour ?? 9).padStart(2, "0")}:${String(repeat?.minute ?? 0).padStart(2, "0")}`,
+  );
+  const [date, setDate] = useState(() => localInput(Math.max(r.due, Date.now() + 3600000)));
+  // 4 January 1970 was a Sunday, which cron counts as day 0.
+  const weekday = (day: number) =>
+    new Intl.DateTimeFormat(i18n.language, { weekday: "long", timeZone: "UTC" }).format((3 + day) * 86400000);
+  return (
+    <form
+      className="flex w-full flex-wrap items-center gap-2 py-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (kind === "every") onSave({ every_seconds: Math.trunc(Number(amount)) * unit, tz });
+        else if (kind === "cron") {
+          const [hour, minute] = time.split(":").map(Number);
+          onSave({ cron_expr: `${minute} ${hour} * * ${days}`, tz });
+        } else onSave({ at: new Date(date).toISOString() });
+      }}
+    >
+      {kind === "every" ? (
+        <>
+          <span className="text-xs text-muted-foreground">{t("board.every", { defaultValue: "Every" })}</span>
+          <input type="number" required min={1} step={1} className={control + " w-20"} value={amount}
+            aria-label={t("board.every", { defaultValue: "Every" })} onChange={(e) => setAmount(e.target.value)} />
+          <select className={control} value={unit} aria-label={t("board.unit", { defaultValue: "Unit" })}
+            onChange={(e) => setUnit(Number(e.target.value))}>
+            {[...UNITS].reverse().map(([name, size]) => (
+              <option key={name} value={size}>{t(`board.${name}`)}</option>
+            ))}
+          </select>
+        </>
+      ) : kind === "cron" ? (
+        <>
+          <select className={control} value={days} aria-label={t("board.repeats", { defaultValue: "Repeats" })}
+            onChange={(e) => setDays(e.target.value)}>
+            <option value="*">{t("board.everyDay", { defaultValue: "Every day" })}</option>
+            <option value="1-5">{t("board.weekdays", { defaultValue: "Weekdays" })}</option>
+            {[1, 2, 3, 4, 5, 6, 0].map((day) => (
+              <option key={day} value={day}>
+                {t("board.everyWeekday", { defaultValue: "Every {{day}}", day: weekday(day) })}
+              </option>
+            ))}
+          </select>
+          <input type="time" required className={control} value={time} title={tz}
+            aria-label={t("board.time", { defaultValue: "Time" })} onChange={(e) => setTime(e.target.value)} />
+        </>
+      ) : (
+        <>
+          <button type="button" className={link} onClick={() => onSave({ in_seconds: 3600 })}>
+            {t("board.inOneHour", { defaultValue: "In 1 hour" })}
+          </button>
+          <button type="button" className={link} onClick={() => {
+            const tomorrow = new Date();
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            tomorrow.setHours(9, 0, 0, 0);
+            onSave({ at: tomorrow.toISOString() });
+          }}>
+            {t("board.tomorrowMorning", { defaultValue: "Tomorrow at 9:00" })}
+          </button>
+          <input type="datetime-local" required className={control} value={date}
+            aria-label={t("board.localDateTime", { defaultValue: "Local date and time" })}
+            onChange={(e) => setDate(e.target.value)} />
+        </>
+      )}
+      <button className={link + " font-medium text-foreground"}>{t("board.save", { defaultValue: "Save" })}</button>
+      <button className={link} type="button" onClick={onClose}>
+        {t("common.cancel", { defaultValue: "Cancel" })}
+      </button>
+    </form>
+  );
+}
+
 function ReminderRow({ r }: { r: Reminder }) {
   const { t, i18n } = useTranslation();
   const { client } = useClient();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [edit, setEdit] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const pendingOp = useRef<{ sig: string; op: string } | null>(null);
-  const interval = r.schedule.kind === "every";
   const recurring = r.schedule.kind !== "at";
   async function change(action: string, params: Record<string, unknown> = {}) {
     const sig = JSON.stringify([action, r.id, r.revision, params]);
@@ -596,10 +798,10 @@ function ReminderRow({ r }: { r: Reminder }) {
         op,
       );
       pendingOp.current = null;
-      setEdit(null);
+      setEditing(false);
       setError("");
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
       if (/conflict|Invalid|missing|closed|future/i.test(String(e))) {
         pendingOp.current = null;
       }
@@ -664,104 +866,51 @@ function ReminderRow({ r }: { r: Reminder }) {
             >
               {t("board.snooze10m", { defaultValue: "Snooze 10 min" })}
             </button>
-            <button
-              className={link}
-              onClick={() =>
-                setEdit(
-                  interval
-                    ? String((r.schedule.everyMs ?? 0) / 1000)
-                    : recurring
-                      ? (r.schedule.expr ?? "")
-                      : new Date(
-                          r.due - new Date(r.due).getTimezoneOffset() * 60000,
-                        )
-                          .toISOString()
-                          .slice(0, 16),
-                )
-              }
-            >
-              {t("board.reschedule", { defaultValue: "Reschedule" })}
-            </button>
-            {edit !== null && (
-              <form
-                className="flex w-full flex-wrap items-center gap-1"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (
-                    recurring &&
-                    !window.confirm(
-                      t("board.rescheduleSeriesConfirm", {
-                        defaultValue: "Reschedule the whole series?",
-                      }),
-                    )
-                  ) {
-                    return;
-                  }
-                  void change(
-                    "reschedule",
-                    interval
-                      ? { every_seconds: Math.trunc(Number(edit)), tz: r.schedule.tz }
-                      : recurring
-                        ? { cron_expr: edit, tz: r.schedule.tz }
-                        : { at: new Date(edit).toISOString() },
-                  );
-                }}
-              >
-                <label className="min-w-0 flex-1 text-xs">
-                  {interval
-                    ? t("board.intervalSeconds", { defaultValue: "Interval in seconds" })
-                    : recurring
-                      ? t("board.cronScheduleIn", { defaultValue: "Cron schedule in {{tz}}", tz: r.schedule.tz })
-                      : t("board.localDateTime", { defaultValue: "Local date and time" })}
-                  <input
-                    required
-                    className={field}
-                    type={
-                      interval
-                        ? "number"
-                        : recurring
-                          ? "text"
-                          : "datetime-local"
-                    }
-                    min={interval ? 60 : undefined}
-                    step={interval ? 1 : undefined}
-                    value={edit}
-                    onChange={(event) => setEdit(event.target.value)}
-                  />
-                </label>
-                <button className={link}>{t("board.save", { defaultValue: "Save" })}</button>
-                <button
-                  className={link}
-                  type="button"
-                  onClick={() => setEdit(null)}
-                >
-                  {t("board.discard", { defaultValue: "Discard" })}
-                </button>
-              </form>
+            {r.schedule.kind === "cron" && !parseRepeat(r.schedule.expr) ? (
+              <span className="px-2 text-xs text-muted-foreground">
+                {t("board.customSchedule", { defaultValue: "Custom schedule. Ask Kohaku to change it." })}
+              </span>
+            ) : (
+              <button className={link} aria-expanded={editing} onClick={() => setEditing(!editing)}>
+                {t("board.reschedule", { defaultValue: "Reschedule" })}
+              </button>
             )}
-            <button
-              className={link}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    recurring
-                      ? t("board.cancelSeriesConfirm", { defaultValue: "Cancel the whole series?" })
-                      : t("board.cancelReminderConfirm", { defaultValue: "Cancel this reminder?" }),
-                  )
-                )
-                  void change("cancel");
-              }}
-            >
-              {recurring
-                ? t("board.cancelSeries", { defaultValue: "Cancel series" })
-                : t("board.cancel", { defaultValue: "Cancel" })}
-            </button>
+            {editing && (
+              <RescheduleControls r={r} onClose={() => setEditing(false)}
+                onSave={(params) => void change("reschedule", params)} />
+            )}
+            {/* The open form has its own Cancel, which only closes it. */}
+            {!editing && (
+              <button className={link} onClick={() => setConfirming(true)}>
+                {recurring
+                  ? t("board.cancelSeries", { defaultValue: "Cancel series" })
+                  : t("board.cancelReminder", { defaultValue: "Cancel reminder" })}
+              </button>
+            )}
           </fieldset>
         ) : (
           r.state
         )}
       </details>
-      {error && <span role="alert">{error}</span>}
+      {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+      <ProjectActionConfirm
+        open={confirming}
+        destructive
+        busy={busy}
+        title={recurring
+          ? t("board.cancelSeriesConfirm", { defaultValue: "Cancel the whole series?" })
+          : t("board.cancelReminderConfirm", { defaultValue: "Cancel this reminder?" })}
+        description={r.text}
+        confirmLabel={recurring
+          ? t("board.cancelSeries", { defaultValue: "Cancel series" })
+          : t("board.cancelReminder", { defaultValue: "Cancel reminder" })}
+        keepLabel={t("board.keepReminder", { defaultValue: "Keep it" })}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          void change("cancel");
+        }}
+      />
     </div>
   );
 }

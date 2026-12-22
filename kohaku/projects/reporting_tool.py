@@ -184,6 +184,7 @@ def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
 
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_at_raw = _col_opt_str(row, "ended_at")
+    archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
@@ -201,6 +202,9 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
         revision=_col_int(row, "revision"),
         started_at=datetime.fromisoformat(_col_str(row, "started_at")),
         ended_at=datetime.fromisoformat(ended_at_raw) if ended_at_raw is not None else None,
+        archived_at=(
+            datetime.fromisoformat(archived_raw) if archived_raw is not None else None
+        ),
     )
 
 

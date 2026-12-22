@@ -2,10 +2,10 @@ import { BoardSections } from "@/components/board/Board";
 import type { TFunction } from "i18next";
 import { formatProjectReason } from "./project-reasons";
 import { isWorkProposalStale } from "@/lib/workProposals";
-import { ProjectCreationControls } from "./ProjectCreationControls";
+import { NewSessionButton, ProjectCreationControls } from "./ProjectCreationControls";
 import { WorkProposalCard } from "./WorkProposalCard";
 import type { WorkProposalPayload } from "@/lib/projects-types";
-import { collectDispatches, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
+import { collectDispatches, dispatchButton, dispatchStatusLabel, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -16,35 +16,32 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
-  Clock,
   Eye,
-  FileText,
   Folder,
-  Link2,
   Loader2,
   Menu,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Unlink2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ApprovalRequestCard } from "@/components/thread/ApprovalRequestCard";
 import { isProjectDetailStale, type ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import {
+  archiveProjectAssignment,
   attachProjectAssignment,
   correctProjectDecision,
   createProject,
   createProjectOperationId,
-  endProjectAssignment,
   downloadProjectExport,
   purgeProject,
   parseProjectMutationError,
   reconnectProjectAssignment,
   revokeProjectArtifact,
-  shareProjectArtifact,
   ApiError,
   type WebUIMutationTransport,
 } from "@/lib/api";
@@ -69,12 +66,13 @@ import { ProjectActionConfirm } from "./ProjectActionConfirm";
 import {
   collectProjectSessions,
   runningCount,
-  formatActivityDirection,
   formatAttentionKindLabel,
   formatModelMetadata,
-  formatObservedTimestamp,
   formatSettlementResult,
 } from "./project-format";
+import {
+  pendingDeliveries, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
+} from "./session-status";
 
 export interface ProjectsViewProps {
   board?: boolean;
@@ -355,8 +353,8 @@ function ProjectsSection({
 
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
-  const [newProjectPurpose, setNewProjectPurpose] = useState("");
-  const [newProjectRefs, setNewProjectRefs] = useState("");
+  // Null until the owner asks to add one.
+  const [newProjectFolder, setNewProjectFolder] = useState<string | null>(null);
   const [creatingProject, setCreatingProject] = useState(false);
   const [createProjectError, setCreateProjectError] = useState<string | null>(null);
   const getOpId = useStableOperationId();
@@ -421,15 +419,10 @@ function ProjectsSection({
     if (!transport || !effectiveMutationsEnabled || isStale) return;
     const name = newProjectName.trim();
     if (!name) return;
-    const purpose = newProjectPurpose.trim();
-    const workspaceRefs = newProjectRefs
-      .split(/[\n,]/)
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const folder = newProjectFolder?.trim();
     const payload = {
       name,
-      ...(purpose ? { purpose } : {}),
-      ...(workspaceRefs.length > 0 ? { workspace_refs: workspaceRefs } : {}),
+      ...(folder ? { workspace_refs: [folder] } : {}),
     };
     const operationId = getOpId("projects.project.create", payload);
     setCreatingProject(true);
@@ -440,8 +433,7 @@ function ProjectsSection({
         ...payload,
       });
       setNewProjectName("");
-      setNewProjectPurpose("");
-      setNewProjectRefs("");
+      setNewProjectFolder(null);
       setCreateProjectOpen(false);
       onMutated?.(response.project.id);
       onExpandProject?.(response.project.id);
@@ -487,12 +479,12 @@ function ProjectsSection({
                 isStale ? "text-muted-foreground" : "text-muted-foreground",
               )}
             >
-              {t("projects.counts.projects", { count: totalCount })}
-              {" · "}
-              {t("projects.counts.running", { count: activeRunCount })}
-              {" · "}
-              {t("projects.counts.needsYou", { count: needsAttentionCount })}
-              {isStale ? ` · ${t("projects.stale.badge")}` : ""}
+              {[
+                t("projects.counts.projects", { count: totalCount }),
+                activeRunCount > 0 && t("projects.counts.running", { count: activeRunCount }),
+                needsAttentionCount > 0 && t("projects.counts.needsYou", { count: needsAttentionCount }),
+                isStale && t("projects.stale.badge"),
+              ].filter(Boolean).join(" · ")}
             </p>
           ) : null}
         </div>
@@ -528,70 +520,51 @@ function ProjectsSection({
         <form
           onSubmit={handleCreateProject}
           data-testid="create-project-form"
-          className="mb-6 space-y-3 rounded-lg border border-border/80 bg-muted/20 p-4"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !creatingProject) setCreateProjectOpen(false);
+          }}
+          className="mb-6 space-y-2 rounded-xl border border-border/80 bg-muted/20 p-3"
         >
-          <div className="space-y-1">
-            <label
-              htmlFor="new-project-name"
-              className="block text-[12px] font-medium text-foreground"
-            >
-              {t("projects.create.nameLabel", { defaultValue: "Project name" })}
-            </label>
+          <input
+            type="text"
+            required
+            autoFocus
+            aria-label={t("projects.create.nameLabel")}
+            value={newProjectName}
+            disabled={creatingProject}
+            onChange={(event) => setNewProjectName(event.target.value)}
+            placeholder={t("projects.create.nameLabel")}
+            className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          {newProjectFolder !== null ? (
             <input
-              id="new-project-name"
               type="text"
-              required
-              value={newProjectName}
+              autoFocus
+              aria-label={t("projects.create.folderLabel")}
+              value={newProjectFolder}
               disabled={creatingProject}
-              onChange={(event) => setNewProjectName(event.target.value)}
-              placeholder={t("projects.create.namePlaceholder", { defaultValue: "e.g. Acme proposal" })}
-              className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="new-project-purpose"
-              className="block text-[12px] font-medium text-foreground"
-            >
-              {t("projects.create.purposeLabel", { defaultValue: "Purpose (optional)" })}
-            </label>
-            <input
-              id="new-project-purpose"
-              type="text"
-              value={newProjectPurpose}
-              disabled={creatingProject}
-              onChange={(event) => setNewProjectPurpose(event.target.value)}
-              placeholder={t("projects.create.purposePlaceholder", {
-                defaultValue: "Short summary of what this project delivers",
-              })}
-              className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="new-project-refs"
-              className="block text-[12px] font-medium text-foreground"
-            >
-              {t("projects.create.workspaceRefsLabel", {
-                defaultValue: "Workspace paths (optional, comma-separated)",
-              })}
-            </label>
-            <input
-              id="new-project-refs"
-              type="text"
-              value={newProjectRefs}
-              disabled={creatingProject}
-              onChange={(event) => setNewProjectRefs(event.target.value)}
+              onChange={(event) => setNewProjectFolder(event.target.value)}
               placeholder={t("projects.create.workspacePlaceholder")}
               className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-          </div>
+          ) : null}
           {createProjectError ? (
             <p role="alert" className="text-[12px] text-destructive">
               {createProjectError}
             </p>
           ) : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {newProjectFolder === null ? (
+              <button
+                type="button"
+                disabled={creatingProject}
+                onClick={() => setNewProjectFolder("")}
+                className="touch-target mr-auto inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+              >
+                <Folder className="size-4" aria-hidden />
+                {t("projects.create.addFolder")}
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={creatingProject}
@@ -712,8 +685,10 @@ function ProjectsSection({
 
 type ProjectActionTarget =
   | { kind: "project"; id: string; revision: number; name: string }
-  | { kind: "assignment"; id: string; revision: number }
   | { kind: "artifact"; id: string; version: string };
+
+/** Sessions listed on a closed card before the rest fold away. */
+const COLLAPSED_SESSIONS = 3;
 
 interface PendingProjectAction {
   projectId: string;
@@ -798,24 +773,35 @@ function ProjectRow({
   // Attention items come from the overview; everything in the expanded body uses details.
   const isStale = overviewIsStale || detailStale || !!detailError;
 
-  const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean; undo?: () => void } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const [attachOpen, setAttachOpen] = useState(false);
-  const [attachRole, setAttachRole] = useState("");
-  const [attachSessionKey, setAttachSessionKey] = useState("");
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkFilter, setLinkFilter] = useState("");
   const [attaching, setAttaching] = useState(false);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
   const [reuseDenied, setReuseDenied] = useState<{ detail: string; details: ReuseDeniedDetails } | null>(null);
 
-  const [shareOpen, setShareOpen] = useState(false);
-  const [shareTargetAssignmentId, setShareTargetAssignmentId] = useState("");
-  const [shareSourceSessionKey, setShareSourceSessionKey] = useState("");
-  const [shareSourcePath, setShareSourcePath] = useState("");
-  const [shareLabel, setShareLabel] = useState("");
-  const [sharingArtifact, setSharingArtifact] = useState(false);
   const [revokingArtifactId, setRevokingArtifactId] = useState<string | null>(null);
-  // Owned by the project so removing an outcome, link or snapshot leaves a safe dialog.
+  // Owned by the project so removing a snapshot leaves a safe dialog.
   const [confirmation, setConfirmation] = useState<PendingProjectAction | null>(null);
+  const confirmOpener = useRef<HTMLElement | null>(null);
+  const requestConfirm = (action: PendingProjectAction) => {
+    // The menu that holds the action is still open here, so its trigger is easy to find.
+    confirmOpener.current = document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+      ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    setConfirmation(action);
+  };
+  const confirming = confirmation !== null;
+  useEffect(() => {
+    if (!confirming) return;
+    return () => {
+      // Runs after the dialog's own attempt, which only knows the closed menu's item.
+      setTimeout(() => {
+        if (confirmOpener.current?.isConnected) confirmOpener.current.focus();
+      }, 0);
+    };
+  }, [confirming]);
 
   const [correctingDecisionId, setCorrectingDecisionId] = useState<string | null>(null);
 
@@ -832,17 +818,13 @@ function ProjectRow({
   const decisions = detail?.decisions ?? [];
   const flaggedResults = detail?.flagged_results ?? [];
   const sharedArtifacts = detail?.shared_artifacts ?? [];
+  const archivedSessions = detail?.archived_sessions ?? [];
   const confirmationMatches = (() => {
     if (!confirmation || confirmation.projectId !== project.id) return false;
     const target = confirmation.target;
     switch (target.kind) {
       case "project":
         return project.id === target.id && project.revision === target.revision && project.name === target.name;
-      case "assignment": {
-        const current = activeSessions.find((item) => item.assignment_id === target.id);
-        return current?.project_id === confirmation.projectId
-          && (current.assignment_revision ?? 1) === target.revision;
-      }
       case "artifact": {
         const current = sharedArtifacts.find((item) => item.id === target.id);
         return !!current && current.status === "active" && artifactVersion(current) === target.version;
@@ -861,13 +843,23 @@ function ProjectRow({
     return map;
   }, [flaggedResults]);
 
-  const countsLabel = activeSessions.length > 0
-    ? t("projects.counts.sessions", {
-      count: activeSessions.length,
-      defaultValue: activeSessions.length === 1 ? "1 session" : "{{count}} sessions",
-    })
-    : "";
-
+  const sortedSessions = sortRows(activeSessions);
+  // Folding a single row would cost as much space as showing it.
+  const visibleSessions = expanded || sortedSessions.length <= COLLAPSED_SESSIONS + 1
+    ? sortedSessions : sortedSessions.slice(0, COLLAPSED_SESSIONS);
+  const hiddenSessions = sortedSessions.length - visibleSessions.length;
+  // The gateway builds `summary` from the sessions, so it only adds something without them.
+  const description = activeSessions.length > 0 ? project.purpose : project.summary || project.purpose;
+  const linkedKeys = new Set([...activeSessions, ...archivedSessions].map((row) => row.session_key));
+  const linkable = availableSessions.filter((session) => !linkedKeys.has(session.key));
+  const chatName = (session: ChatSummary) =>
+    (session.title || session.preview || session.key).replace(/\s+/g, " ").trim();
+  const linkMatches = linkable.filter((session) =>
+    chatName(session).toLowerCase().includes(linkFilter.trim().toLowerCase()));
+  const sessionName = (assignmentId: string) => {
+    const row = [...activeSessions, ...archivedSessions, ...historicalAssignments].find(item => item.assignment_id === assignmentId);
+    return row ? sessionTitle(row) : assignmentId;
+  };
   const handleExport = async () => {
     if (!clientCtx || exporting) return;
     setExporting(true);
@@ -908,26 +900,58 @@ function ProjectRow({
     }
   };
 
-  const handleAttachSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!transport || !mutationsEnabled || isStale) return;
-    const role = attachRole.trim();
-    const sessionKey = attachSessionKey.trim();
-    if (!role || !sessionKey) return;
+  const setArchived = async (
+    row: Pick<SessionAssignmentRowPayload, "assignment_id" | "assignment_revision" | "title" | "role" | "session_key">,
+    archived: boolean,
+  ) => {
+    if (!transport || !mutationsEnabled || archivingId) return;
     const payload = {
       project_id: project.id,
-      role,
-      session_key: sessionKey,
+      assignment_id: row.assignment_id,
+      archived,
+      expected_revision: row.assignment_revision ?? 1,
     };
+    const name = sessionTitle(row);
+    setArchivingId(row.assignment_id);
+    setActionError(null);
+    try {
+      const saved = await archiveProjectAssignment(transport, {
+        operation_id: getOpId("projects.assignment.archive", payload), ...payload,
+      });
+      setStatusNotice({
+        text: t(archived ? "projects.assignments.archived" : "projects.assignments.restored", { name }),
+        undo: archived
+          ? () => void latestSetArchived.current({ ...row, assignment_revision: saved.assignment.revision }, false)
+          : undefined,
+      });
+      onMutated();
+    } catch (error) {
+      const busy = parseProjectMutationError(error)?.code === "worker_busy";
+      setActionError(busy ? t("projects.assignments.archiveBusy", { name }) : formatMutationErrorText(error,
+        t(archived ? "projects.assignments.archiveFailed" : "projects.assignments.restoreFailed"), t));
+    } finally {
+      setArchivingId(null);
+    }
+  };
+  // Undo outlives the render that archived the session, so it must not keep that render's state.
+  const latestSetArchived = useRef(setArchived);
+  latestSetArchived.current = setArchived;
+
+  const handleLink = async (session: ChatSummary) => {
+    if (!transport || !mutationsEnabled || isStale || attaching) return;
+    // Active roles are unique within a project, so a repeated chat name gets a number.
+    const name = chatName(session).slice(0, 80).trim();
+    const taken = new Set([...activeSessions, ...archivedSessions].map((row) => row.role));
+    let role = name;
+    for (let n = 2; taken.has(role); n += 1) role = `${name} ${n}`;
+    const payload = { project_id: project.id, role, session_key: session.key };
     const operationId = getOpId("projects.assignment.attach", payload);
     setAttaching(true);
     setActionError(null);
     setReuseDenied(null);
     try {
       await attachProjectAssignment(transport, { operation_id: operationId, ...payload });
-      setAttachRole("");
-      setAttachSessionKey("");
-      setAttachOpen(false);
+      setLinkOpen(false);
       setStatusNotice({
         text: t("projects.assignments.attached", {
           defaultValue: "Chat linked as {{role}}.",
@@ -953,49 +977,6 @@ function ProjectRow({
       }
     } finally {
       setAttaching(false);
-    }
-  };
-
-  const handleShareSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!transport || !mutationsEnabled || isStale) return;
-    const targetAssignmentId = shareTargetAssignmentId || activeSessions[0]?.assignment_id || "";
-    const sourceSessionKey = shareSourceSessionKey.trim();
-    const sourcePath = shareSourcePath.trim();
-    if (!targetAssignmentId || !sourceSessionKey || !sourcePath) return;
-    const label = shareLabel.trim();
-    const payload = {
-      project_id: project.id,
-      target_assignment_id: targetAssignmentId,
-      source_session_key: sourceSessionKey,
-      source_path: sourcePath,
-      ...(label ? { label } : {}),
-    };
-    const operationId = getOpId("projects.artifact.share", payload);
-    setSharingArtifact(true);
-    setActionError(null);
-    try {
-      const res = await shareProjectArtifact(transport, { operation_id: operationId, ...payload });
-      setShareSourcePath("");
-      setShareLabel("");
-      setShareOpen(false);
-      setStatusNotice({
-        text: t("projects.artifacts.shared", {
-          defaultValue: "Shared snapshot: {{label}}.",
-          label: res.artifact.label,
-        }),
-      });
-      onMutated();
-    } catch (err) {
-      setActionError(
-        formatMutationErrorText(
-          err,
-          t("projects.artifacts.shareFailed", { defaultValue: "Could not share snapshot." }),
-          t,
-        ),
-      );
-    } finally {
-      setSharingArtifact(false);
     }
   };
 
@@ -1032,64 +1013,81 @@ function ProjectRow({
       data-testid={`project-row-${project.id}`}
       className="min-w-0 rounded-xl border border-border/75 bg-card/35 transition-colors hover:border-border [overflow-wrap:anywhere]"
     >
-      <div className="space-y-1.5 px-4 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <h2 className="min-w-0 break-words text-base font-semibold text-foreground [overflow-wrap:anywhere]">
-              {project.name}
+      <div className="relative px-4 py-3.5">
+        <div className="flex items-start gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="min-w-0 text-base font-semibold text-foreground">
+              {/* The overlay makes the whole header open the card. */}
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={onToggle}
+                className="flex min-w-0 items-start gap-2 text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+              >
+                <ChevronRight
+                  aria-hidden
+                  className={cn("mt-1 size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                    expanded && "rotate-90")}
+                />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
+              </button>
             </h2>
-            {running > 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />
-                {t("projects.counts.running", { count: running })}
-              </span>
-            ) : null}
             {project.counts.needs_attention > 0 ? (
               <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                 {t("projects.counts.needsYou", { count: project.counts.needs_attention })}
               </span>
             ) : null}
+            {running > 0 ? (
+              <span className="inline-flex items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                {t("projects.counts.running", { count: running })}
+              </span>
+            ) : null}
             {project.archived ? (
-              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] text-muted-foreground">
+              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
                 {t("projects.archived")}
               </span>
             ) : null}
             {overviewIsStale ? (
-              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                 {t("projects.stale.badge")}
               </span>
             ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {countsLabel ? (
-              <span className="rounded-full border border-border/60 bg-muted/35 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                {countsLabel}
-              </span>
-            ) : null}
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-label={t("projects.manage.toggle", {
-                name: project.name,
-                defaultValue: "Manage {{name}}",
-              })}
-              onClick={onToggle}
-              className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:min-h-7"
-            >
-              <span>{t("projects.manage.title")}</span>
-              {expanded ? (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-              )}
-            </button>
-          </div>
+          {mutationsEnabled && transport && (!detail || detail.creation) ? (
+            <NewSessionButton project={project} options={detail?.creation} transport={transport}
+              disabled={isStale || project.archived} onRefresh={onMutated} onOpenChat={onOpenChat}
+              onError={setActionError} />
+          ) : null}
+          {expanded && mutationsEnabled && transport ? (
+            <CardMenu label={t("projects.card.more", { name: project.name })}>
+              <CardMenuItem title={t("projects.assignments.linkChat")} hint={t("projects.card.linkHint")}
+                disabled={isStale} onSelect={() => {
+                  setLinkOpen(true);
+                  setLinkFilter("");
+                  setReuseDenied(null);
+                  setActionError(null);
+                }} />
+              {!getMobileRuntime() && clientCtx ? (
+                <CardMenuItem title={t("projects.manage.export")} hint={t("projects.card.exportHint")}
+                  disabled={exporting || isStale} onSelect={() => void handleExport()} />
+              ) : null}
+              <DropdownMenuSeparator />
+              <CardMenuItem title={t("projects.manage.delete")} destructive
+                disabled={purging || isStale || detailLoading}
+                onSelect={() => requestConfirm({
+                  projectId: project.id,
+                  target: { kind: "project", id: project.id, revision: project.revision, name: project.name },
+                  title: t("projects.manage.deleteTitle"), description: t("projects.manage.deleteDescription"),
+                  confirmLabel: t("projects.manage.deleteConfirm"), keepLabel: t("projects.manage.keep"),
+                  destructive: true, requiredName: project.name, onConfirm: () => void handlePurge(),
+                })} />
+            </CardMenu>
+          ) : null}
         </div>
-        {project.summary || project.purpose ? (
-          <p className={cn("text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
-            !expanded && "line-clamp-3")}>
-            {project.summary || project.purpose}
+        {description ? (
+          <p className={cn("mt-1 pl-6 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
+            !expanded && "line-clamp-2")}>
+            {description}
           </p>
         ) : null}
       </div>
@@ -1153,49 +1151,49 @@ function ProjectRow({
         </div>
       ) : null}
 
-      {activeSessions.length > 0 ? (
-        <div className="border-t border-border/50 px-4">
-          <div className="divide-y divide-border/50">
-            {activeSessions.map((row) => (
-              <SessionAssignmentRow
-                key={row.assignment_id}
-                row={row}
-                isStale={isStale}
-                transport={transport}
-                mutationsEnabled={mutationsEnabled}
-                flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
-                onStatusNotice={(notice) => setStatusNotice(notice)}
-                onError={(message) => setActionError(message)}
-                onMutated={onMutated}
-                onOpenChat={onOpenChat}
-                projectName={project.name}
-                onRequestConfirm={expanded ? setConfirmation : undefined}
-              />
-            ))}
-          </div>
+      {statusNotice || actionError ? (
+        <div className="space-y-2 px-4 pb-3.5">
+          {statusNotice ? (
+            <div
+              role="status"
+              data-testid={`project-status-${project.id}`}
+              className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-[12px]"
+            >
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{statusNotice.text}</p>
+                {statusNotice.saveOnly ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("projects.question.saveOnlyNotice", {
+                      defaultValue: "Saved only · nothing was auto-sent.",
+                    })}
+                  </p>
+                ) : null}
+              </div>
+              {statusNotice.undo ? (
+                <button type="button" onClick={statusNotice.undo} disabled={archivingId !== null}
+                  className="touch-target -my-1 inline-flex min-h-11 shrink-0 items-center rounded-md px-2 font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-6">
+                  {t("projects.assignments.undo")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {actionError ? (
+            <div
+              role="alert"
+              data-testid={`project-action-error-${project.id}`}
+              className="flex items-start gap-2 rounded-md border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <span className="break-words [overflow-wrap:anywhere]">{actionError}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
       {expanded ? (
-        <div className="space-y-4 border-t border-border/60 bg-muted/10 px-4 pb-4 pt-3.5">
-          {project.purpose && project.purpose !== project.summary ? (
-            <p className="break-words text-[12.5px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-              {project.purpose}
-            </p>
-          ) : null}
-          {project.workspace_refs.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
-              {project.workspace_refs.map((ref) => (
-                <span
-                  key={ref}
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/50 bg-muted/35 px-2 py-0.5 font-mono text-[11px] leading-normal text-muted-foreground break-all"
-                >
-                  <Folder className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                  <span>{ref}</span>
-                </span>
-              ))}
-            </div>
-          ) : null}
+        <div className="space-y-3 px-4 pb-3.5 empty:hidden">
           {active.map(item => (
             <DispatchStatusBadge key={item.action_id} dispatch={item}
               transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading}
@@ -1212,7 +1210,6 @@ function ProjectRow({
               onOpenChat={onOpenChat} onDismiss={onDismissProposal}
               onRefresh={onMutated} />
           ))}
-
           {detailLoading ? (
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -1238,151 +1235,51 @@ function ProjectRow({
               </button>
             </div>
           ) : null}
+        </div>
+      ) : null}
 
-          {statusNotice ? (
-            <div
-              role="status"
-              data-testid={`project-status-${project.id}`}
-              className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-[12px]"
-            >
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium text-foreground">{statusNotice.text}</p>
-                {statusNotice.saveOnly ? (
-                  <p className="text-[11px] text-muted-foreground">
-                    {t("projects.question.saveOnlyNotice", {
-                      defaultValue: "Saved only · nothing was auto-sent.",
-                    })}
-                  </p>
-                ) : null}
-              </div>
-            </div>
+      {activeSessions.length > 0 || expanded ? (
+        <section aria-label={t("projects.card.sessions")} className="border-t border-border/50 px-4 py-1">
+          {expanded ? (
+            <h3 className="py-2 text-[13px] font-medium text-foreground">{t("projects.card.sessions")}</h3>
           ) : null}
 
-          {actionError ? (
-            <div
-              role="alert"
-              data-testid={`project-action-error-${project.id}`}
-              className="flex items-start gap-2 rounded-md border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive"
-            >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span className="break-words [overflow-wrap:anywhere]">{actionError}</span>
-            </div>
-          ) : null}
-
-          {mutationsEnabled ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  aria-expanded={attachOpen}
-                  disabled={isStale}
-                  onClick={() => {
-                    setAttachOpen((open) => !open);
-                    setActionError(null);
-                    setReuseDenied(null);
-                  }}
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
-                >
-                  <Link2 className="h-3.5 w-3.5" aria-hidden />
-                  <span>{t("projects.assignments.linkChat", { defaultValue: "Link chat" })}</span>
-                </button>
-                {activeSessions.length > 0 ? (
-                  <button
-                    type="button"
-                    aria-expanded={shareOpen}
-                    disabled={isStale}
-                    onClick={() => {
-                      if (!shareTargetAssignmentId && activeSessions[0]) {
-                        setShareTargetAssignmentId(activeSessions[0].assignment_id);
-                      }
-                      setShareOpen((open) => !open);
-                      setActionError(null);
-                    }}
-                    className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
-                  >
-                    <FileText className="h-3.5 w-3.5" aria-hidden />
-                    <span>{t("projects.artifacts.shareToggle", { defaultValue: "Share snapshot" })}</span>
-                  </button>
-                ) : null}
-              </div>
+          {expanded && mutationsEnabled ? (
+            <div className="space-y-3 pb-2 empty:hidden">
               {transport && detail?.creation ? (
                 <ProjectCreationControls project={detail.project} options={detail.creation}
                   transport={transport} onRefresh={onMutated} onOpenChat={onOpenChat}
                   stale={isStale || detailLoading} />
               ) : null}
-            </div>
-          ) : null}
-
-          {attachOpen && mutationsEnabled ? (
-            <form
-              onSubmit={handleAttachSubmit}
-              data-testid={`attach-assignment-form-${project.id}`}
-              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
-            >
-              <div className="space-y-1">
-                <label
-                  htmlFor={`attach-role-${project.id}`}
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.assignments.roleLabel", { defaultValue: "Role" })}
-                </label>
-                <input
-                  id={`attach-role-${project.id}`}
-                  type="text"
-                  required
-                  value={attachRole}
-                  disabled={attaching}
-                  onChange={(event) => setAttachRole(event.target.value)}
-                  placeholder={t("projects.assignments.rolePlaceholder")}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                />
-              </div>
-              <div className="space-y-1">
-                <label
-                  htmlFor={`attach-session-${project.id}`}
-                  className="block text-[12px] font-medium text-foreground"
-                >
-                  {t("projects.assignments.sessionKeyLabel", { defaultValue: "Chat session key" })}
-                </label>
-                {availableSessions.length > 0 ? (
-                  <select
-                    aria-label={t("projects.assignments.pickExistingChat", {
-                      defaultValue: "Choose existing chat",
-                    })}
-                    value={availableSessions.some((s) => s.key === attachSessionKey) ? attachSessionKey : ""}
-                    onChange={(event) => {
-                      if (event.target.value) setAttachSessionKey(event.target.value);
-                    }}
-                    className="mb-1.5 min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                  >
-                    <option value="">
-                      {t("projects.assignments.pickChatOption", {
-                        defaultValue: "Select an existing chat or type key below…",
-                      })}
-                    </option>
-                    {availableSessions.map((session) => (
-                      <option key={session.key} value={session.key}>
-                        {session.title || session.preview || session.key}
-                      </option>
-                    ))}
-                  </select>
-                ) : null}
-                <input
-                  id={`attach-session-${project.id}`}
-                  type="text"
-                  required
-                  value={attachSessionKey}
-                  disabled={attaching}
-                  onChange={(event) => {
-                    setAttachSessionKey(event.target.value);
-                    setReuseDenied(null);
-                  }}
-                  placeholder={t("projects.assignments.sessionPlaceholder")}
-                  className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
-                />
-              </div>
-
+              {linkOpen ? (
+                <div data-testid={`link-chat-${project.id}`}
+                  className="space-y-2 rounded-lg border border-border/80 bg-muted/20 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-[13px] font-medium text-foreground">{t("projects.assignments.pickExistingChat")}</h4>
+                    <button type="button" onClick={() => setLinkOpen(false)}
+                      className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground sm:min-h-8">
+                      {t("common.cancel", { defaultValue: "Cancel" })}
+                    </button>
+                  </div>
+                  {linkable.length > 6 ? (
+                    <input type="search" value={linkFilter} onChange={(event) => setLinkFilter(event.target.value)}
+                      aria-label={t("projects.assignments.searchChats")} placeholder={t("projects.assignments.searchChats")}
+                      className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground" />
+                  ) : null}
+                  {linkMatches.length > 0 ? (
+                    <ul className="max-h-64 overflow-y-auto">
+                      {linkMatches.map((session) => (
+                        <li key={session.key}>
+                          <button type="button" disabled={attaching || isStale} onClick={() => void handleLink(session)}
+                            className="flex min-h-11 w-full items-center rounded-md px-2 text-left text-[13px] text-foreground hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-8">
+                            <span className="truncate">{chatName(session)}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[12px] text-muted-foreground">{t("projects.assignments.noChats")}</p>
+                  )}
               {reuseDenied ? (
                 <div
                   role="alert"
@@ -1409,138 +1306,46 @@ function ProjectRow({
                   ) : null}
                 </div>
               ) : null}
-
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAttachOpen(false);
-                    setReuseDenied(null);
-                  }}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                >
-                  {t("common.cancel", { defaultValue: "Cancel" })}
-                </button>
-                <button
-                  type="submit"
-                  disabled={attaching || !attachRole.trim() || !attachSessionKey.trim() || isStale}
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {attaching ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                  <span>{t("projects.assignments.attachSubmit", { defaultValue: "Link chat" })}</span>
-                </button>
-              </div>
-            </form>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
-          {shareOpen && mutationsEnabled && activeSessions.length > 0 ? (
-            <form
-              onSubmit={handleShareSubmit}
-              data-testid={`share-artifact-form-${project.id}`}
-              className="space-y-2.5 rounded-lg border border-border/80 bg-muted/20 p-3.5"
-            >
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`share-target-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.artifacts.targetLabel", { defaultValue: "Recipient session" })}
-                  </label>
-                  <select
-                    id={`share-target-${project.id}`}
-                    value={shareTargetAssignmentId || activeSessions[0]?.assignment_id || ""}
-                    onChange={(event) => setShareTargetAssignmentId(event.target.value)}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                  >
-                    {activeSessions.map((session) => (
-                      <option key={session.assignment_id} value={session.assignment_id}>
-                        {session.title || session.role} ({session.role})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`share-source-session-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.artifacts.sourceSessionLabel", { defaultValue: "Source session key" })}
-                  </label>
-                  <input
-                    id={`share-source-session-${project.id}`}
-                    type="text"
-                    required
-                    value={shareSourceSessionKey}
-                    onChange={(event) => setShareSourceSessionKey(event.target.value)}
-                    placeholder={t("projects.artifacts.sessionPlaceholder")}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`share-path-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.artifacts.sourcePathLabel", { defaultValue: "Source file path" })}
-                  </label>
-                  <input
-                    id={`share-path-${project.id}`}
-                    type="text"
-                    required
-                    value={shareSourcePath}
-                    onChange={(event) => setShareSourcePath(event.target.value)}
-                    placeholder={t("projects.artifacts.pathPlaceholder")}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 font-mono text-[12px] text-foreground"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label
-                    htmlFor={`share-label-${project.id}`}
-                    className="block text-[12px] font-medium text-foreground"
-                  >
-                    {t("projects.artifacts.labelInput", { defaultValue: "Label (optional)" })}
-                  </label>
-                  <input
-                    id={`share-label-${project.id}`}
-                    type="text"
-                    value={shareLabel}
-                    onChange={(event) => setShareLabel(event.target.value)}
-                    placeholder={t("projects.artifacts.labelPlaceholder")}
-                    className="min-h-11 w-full rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-                  />
-                </div>
-              </div>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShareOpen(false)}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                >
-                  {t("common.cancel", { defaultValue: "Cancel" })}
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    sharingArtifact
-                    || !shareSourceSessionKey.trim()
-                    || !shareSourcePath.trim()
-                    || isStale
-                  }
-                  className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                >
-                  {sharingArtifact ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                  <span>{t("projects.artifacts.shareSubmit", { defaultValue: "Share snapshot" })}</span>
-                </button>
-              </div>
-            </form>
+          <div className="divide-y divide-border/50">
+            {visibleSessions.map((row) => (
+              <SessionAssignmentRow
+                key={row.assignment_id}
+                row={row}
+                detailed={expanded}
+                isStale={isStale}
+                transport={transport}
+                mutationsEnabled={mutationsEnabled}
+                flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
+                onStatusNotice={(notice) => setStatusNotice(notice)}
+                onError={(message) => setActionError(message)}
+                onMutated={onMutated}
+                onOpenChat={onOpenChat}
+                archiving={archivingId === row.assignment_id}
+                onArchive={expanded && mutationsEnabled && transport
+                  ? () => void setArchived(row, true) : undefined}
+              />
+            ))}
+          </div>
+          {hiddenSessions > 0 ? (
+            <button type="button" onClick={onToggle}
+              className="touch-target flex min-h-11 items-center gap-2.5 text-[12px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8">
+              <ChevronDown className="size-4 shrink-0" aria-hidden />
+              {t("projects.monitor.showEarlier", { count: hiddenSessions })}
+            </button>
           ) : null}
+        </section>
+      ) : null}
 
+      {expanded ? (
+        <div className="space-y-3 px-4 pb-4 empty:hidden">
           {flaggedResults.length > 0 ? (
             <div data-testid={`flagged-results-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <h3 className="text-[13px] font-medium text-foreground">
                 {t("projects.flaggedResults.heading", { defaultValue: "Results needing review" })}
               </h3>
               <div className="space-y-2">
@@ -1553,10 +1358,10 @@ function ProjectRow({
                     <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-medium text-foreground">
-                        {t("projects.flaggedResults.revisions", { summary: result.summary, used: result.used_revision, current: result.current_revision })}
+                        {result.summary}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
-                        {result.stale_reason} ({result.superseded_subject})
+                        {result.stale_reason}
                       </p>
                     </div>
                   </div>
@@ -1567,7 +1372,7 @@ function ProjectRow({
 
           {decisions.length > 0 ? (
             <div data-testid={`project-decisions-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <h3 className="text-[13px] font-medium text-foreground">
                 {t("projects.decisions.heading", { defaultValue: "Decisions" })}
               </h3>
               <div className="divide-y divide-border/50 rounded-md border border-border/70">
@@ -1598,7 +1403,7 @@ function ProjectRow({
 
           {sharedArtifacts.length > 0 ? (
             <div data-testid={`shared-artifacts-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
-              <h3 className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <h3 className="text-[13px] font-medium text-foreground">
                 {t("projects.artifacts.heading", { defaultValue: "Shared snapshots" })}
               </h3>
               <div className="divide-y divide-border/50 rounded-md border border-border/70">
@@ -1618,7 +1423,7 @@ function ProjectRow({
                       <p className="text-[11px] text-muted-foreground">
                         {t("projects.artifacts.recipient", {
                           defaultValue: "Recipient: {{assignment}}",
-                          assignment: artifact.target_assignment_id,
+                          assignment: sessionName(artifact.target_assignment_id),
                         })}
                       </p>
                     </div>
@@ -1626,7 +1431,7 @@ function ProjectRow({
                       <button
                         type="button"
                         disabled={isStale || revokingArtifactId === artifact.id}
-                        onClick={() => setConfirmation({
+                        onClick={() => requestConfirm({
                           projectId: project.id,
                           target: { kind: "artifact", id: artifact.id, version: artifactVersion(artifact) },
                           title: t("projects.confirm.revokeTitle"),
@@ -1649,7 +1454,27 @@ function ProjectRow({
               </div>
             </div>
           ) : null}
-
+          {archivedSessions.length > 0 ? (
+            <details data-testid={`archived-sessions-${project.id}`} className="border-t border-border/50 pt-3">
+              <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground hover:text-foreground">
+                {t("projects.counts.archivedSessions", { count: archivedSessions.length })}
+              </summary>
+              <div className="mt-2 divide-y divide-border/50">
+                {sortRows(archivedSessions).map((row) => (
+                  <SessionAssignmentRow
+                    key={row.assignment_id}
+                    row={row}
+                    isStale={isStale}
+                    detailed
+                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
+                    onOpenChat={onOpenChat}
+                    archiving={archivingId === row.assignment_id}
+                    onRestore={mutationsEnabled && transport ? () => void setArchived(row, false) : undefined}
+                  />
+                ))}
+              </div>
+            </details>
+          ) : null}
           {historicalAssignments.length > 0 ? (
             <details className="border-t border-border/50 pt-3">
               <summary className="cursor-pointer text-[12px] font-medium text-muted-foreground hover:text-foreground">
@@ -1661,6 +1486,7 @@ function ProjectRow({
                     key={row.assignment_id}
                     row={row}
                     isStale={isStale}
+                    detailed
                     transport={null}
                     mutationsEnabled={false}
                     flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
@@ -1670,42 +1496,13 @@ function ProjectRow({
               </div>
             </details>
           ) : null}
-
-          {mutationsEnabled && transport ? (
-            <section
-              aria-label={t("projects.manage.title")}
-              className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3"
-            >
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {t("projects.manage.title")}
-              </h3>
-              <div className="flex flex-wrap items-center gap-2">
-                {!getMobileRuntime() && clientCtx ? (
-                  <button
-                    type="button"
-                    disabled={exporting || isStale}
-                    onClick={() => void handleExport()}
-                    className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/70 bg-background/60 px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:opacity-50 sm:min-h-8"
-                  >
-                    {t("projects.manage.export")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={purging || isStale || detailLoading}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md border border-destructive/35 px-2.5 text-[12px] font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50 sm:min-h-8"
-                  onClick={() => setConfirmation({
-                    projectId: project.id,
-                    target: { kind: "project", id: project.id, revision: project.revision, name: project.name },
-                    title: t("projects.manage.deleteTitle"), description: t("projects.manage.deleteDescription"),
-                    confirmLabel: t("projects.manage.deleteConfirm"), keepLabel: t("projects.manage.keep"),
-                    destructive: true, requiredName: project.name, onConfirm: () => void handlePurge(),
-                  })}
-                >
-                  {t("projects.manage.delete")}
-                </button>
-              </div>
-            </section>
+          {project.workspace_refs.length > 0 ? (
+            <div className="space-y-1 border-t border-border/50 pt-3">
+              <h3 className="text-[13px] font-medium text-foreground">{t("projects.card.folders")}</h3>
+              <ul className="space-y-0.5 text-[12px] text-muted-foreground">
+                {project.workspace_refs.map((ref) => <li key={ref} className="break-all">{ref}</li>)}
+              </ul>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -1757,14 +1554,12 @@ function DecisionRow({
   const { t } = useTranslation();
   const getOpId = useStableOperationId();
   const [newValue, setNewValue] = useState(decision.value);
-  const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (editing) {
       setNewValue(decision.value);
-      setReason("");
       setError(null);
     }
   }, [decision.value, editing]);
@@ -1774,13 +1569,11 @@ function DecisionRow({
     if (!transport || !mutationsEnabled || isStale) return;
     const trimmedValue = newValue.trim();
     if (!trimmedValue) return;
-    const trimmedReason = reason.trim();
     const payload = {
       project_id: projectId,
       decision_entry_id: decision.entry_id,
       expected_revision: decision.revision,
       new_value: trimmedValue,
-      ...(trimmedReason ? { reason: trimmedReason } : {}),
     };
     const operationId = getOpId("projects.decision.correct", payload);
     setSubmitting(true);
@@ -1809,11 +1602,8 @@ function DecisionRow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-foreground">{decision.subject}</span>
-            <span className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
-              {decision.value}
-            </span>
-            <span className="text-[11px] text-muted-foreground">{t("projects.decisions.revision", { revision: decision.revision })}</span>
+            <span className="text-muted-foreground">{decision.subject.replace(/_/g, " ")}</span>
+            <span className="font-medium text-foreground">{decision.value}</span>
           </div>
           {decision.reason ? (
             <p className="text-[11px] text-muted-foreground">{decision.reason}</p>
@@ -1825,9 +1615,10 @@ function DecisionRow({
             disabled={isStale}
             data-testid={`correct-decision-btn-${decision.entry_id}`}
             onClick={onStartEdit}
-            className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
+            aria-label={`${t("projects.decisions.correctAction")}: ${decision.subject.replace(/_/g, " ")}`}
+            className={dispatchButton}
           >
-            {t("projects.decisions.correctAction", { defaultValue: "Correct decision" })}
+            {t("projects.card.change")}
           </button>
         ) : null}
       </div>
@@ -1850,20 +1641,6 @@ function DecisionRow({
               disabled={submitting}
               onChange={(event) => setNewValue(event.target.value)}
               placeholder={t("projects.decisions.newValuePlaceholder", { defaultValue: "New decision value" })}
-              className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-            />
-            <label className="sr-only" htmlFor={`decision-reason-${decision.entry_id}`}>
-              {t("projects.decisions.reasonLabel", { defaultValue: "Reason" })}
-            </label>
-            <input
-              id={`decision-reason-${decision.entry_id}`}
-              type="text"
-              value={reason}
-              disabled={submitting}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder={t("projects.decisions.reasonPlaceholder", {
-                defaultValue: "Reason for correction",
-              })}
               className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
             />
           </div>
@@ -2045,8 +1822,50 @@ function AttentionRow({
   );
 }
 
+function CardMenu({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger
+        aria-label={label}
+        className="touch-target relative z-[1] -my-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:min-w-8"
+      >
+        <MoreHorizontal className="size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="w-72 max-w-[calc(100vw-2rem)]"
+        // The menu finishes closing after that dialog opens and must not take focus back.
+        onCloseAutoFocus={(event) => {
+          if (document.querySelector('[role="alertdialog"]')) event.preventDefault();
+        }}
+      >
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function CardMenuItem({ title, hint, destructive = false, disabled, onSelect }: {
+  title: string;
+  hint?: string;
+  destructive?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <DropdownMenuItem disabled={disabled} onSelect={onSelect} textValue={title}
+      tone={destructive ? "destructive" : "default"} className="min-h-11 sm:min-h-8">
+      <span className="min-w-0">
+        <span className="block">{title}</span>
+        {hint ? <span className="block text-[12px] leading-snug text-muted-foreground">{hint}</span> : null}
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
 function SessionAssignmentRow({
   row,
+  detailed = false,
   isStale,
   transport = null,
   mutationsEnabled = false,
@@ -2055,12 +1874,16 @@ function SessionAssignmentRow({
   onError,
   onMutated,
   onOpenChat,
-  projectName,
-  onRequestConfirm,
+  archiving = false,
+  onArchive,
+  onRestore,
 }: {
-  projectName?: string;
-  onRequestConfirm?: (action: PendingProjectAction) => void;
+  archiving?: boolean;
+  onArchive?: () => void;
+  onRestore?: () => void;
   row: SessionAssignmentRowPayload;
+  /** Adds the report, next step, model and link controls. */
+  detailed?: boolean;
   isStale: boolean;
   transport?: WebUIMutationTransport | null;
   mutationsEnabled?: boolean;
@@ -2072,18 +1895,33 @@ function SessionAssignmentRow({
 }) {
   const { t, i18n } = useTranslation();
   const getOpId = useStableOperationId();
-  const [busyAction, setBusyAction] = useState<"reconnect" | "end" | null>(null);
+  const [busyAction, setBusyAction] = useState<"reconnect" | null>(null);
 
-  const direction = formatActivityDirection(row.live_activity, t);
-  const resultText = formatSettlementResult(row.progress, t);
-  const longReport = resultText.length > 180 || resultText.split("\n").length > 3;
-  const resultTime = formatObservedTimestamp(row.progress.last_result_at, i18n.language);
-  const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
+  const [reportOpen, setReportOpen] = useState(false);
+  const state = sessionState(row);
+  const { Icon, color } = stateStyle(state);
+  const { progress, attention, live_activity: live } = row;
+  const deliveries = pendingDeliveries(row);
+  const active = state === "running" || state === "approval" || state === "stopping";
+  const working = active || deliveries.length > 0;
+  const stamp = active ? null : settledAt(row);
+  const time = stamp && shortStamp(stamp, i18n.language);
+  const summary = progress.last_result_summary?.trim();
+  const settled = progress.settlement_status;
+  // Never let an older report read as the outcome of a run that did not finish cleanly.
+  const report = !summary
+    ? state !== settled && settled !== "covered" && settled !== "none" ? formatSettlementResult(progress, t) : null
+    : state !== settled && settled !== "covered" && settled !== "none" ? formatSettlementResult(progress, t)
+      : state === "covered" || state === "none" ? summary
+        : t("projects.monitor.lastReport", { summary });
+  const longReport = Boolean(report && (report.length > 180 || report.split("\n").length > 2));
+  const now = state === "running" || state === "stopping" || state === "approval" ? live.direction?.trim()
+    : state === "interrupted" ? t("projects.monitor.interrupted") : null;
+  const facts = [
+    row.role !== sessionTitle(row) && row.role,
+    formatModelMetadata(row.model_preset, row.model_locality, t),
+  ].filter(Boolean).join(" · ");
   const focusId = `session:${row.assignment_id}`;
-  const isRunning =
-    row.live_activity.state === "running"
-    || row.live_activity.state === "waiting_approval"
-    || row.live_activity.state === "stopping";
   const canReconnect = Boolean(
     mutationsEnabled
     && transport
@@ -2127,174 +1965,83 @@ function SessionAssignmentRow({
     }
   };
 
-  const handleEndLink = async (revision: number) => {
-    if (!transport || !mutationsEnabled || isStale) return;
-    const payload = {
-      project_id: row.project_id,
-      assignment_id: row.assignment_id,
-      expected_revision: revision,
-    };
-    const operationId = getOpId("projects.assignment.end", payload);
-    setBusyAction("end");
-    onError?.(null);
-    try {
-      await endProjectAssignment(transport, { operation_id: operationId, ...payload });
-      onStatusNotice?.({
-        text: t("projects.assignments.ended", {
-          defaultValue: "Ended link for {{role}}.",
-          role: row.role,
-        }),
-      });
-      onMutated?.();
-    } catch (err) {
-      onError?.(
-        formatMutationErrorText(
-          err,
-          t("projects.assignments.endFailed", { defaultValue: "Could not end link." }),
-          t,
-        ),
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   return (
     <div
       data-testid={`session-row-${row.assignment_id}`}
-      className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4"
+      data-state={state}
+      className="flex items-start gap-2.5 py-2.5"
     >
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {isRunning ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
-          ) : null}
-          <span className="break-words text-[13px] font-medium text-foreground [overflow-wrap:anywhere]">
-            {row.title || row.role}
-          </span>
-          {row.role && row.title && row.role.toLowerCase() !== row.title.toLowerCase() ? (
-            <span className="text-[11px] text-muted-foreground">
-              {row.role}
-            </span>
-          ) : null}
-          {modelMeta ? (
-            <span className="text-[11px] text-muted-foreground">
-              {modelMeta}
-            </span>
+      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color,
+        state === "running" && "animate-spin motion-reduce:animate-none")} />
+      <div className="min-w-0 flex-1 text-[13px] leading-snug">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="font-medium text-foreground [overflow-wrap:anywhere]">{sessionTitle(row)}</span>
+          <span className={cn("text-xs font-medium", color)}>{sessionStateLabel(state, t)}</span>
+          {stamp && time ? (
+            <time dateTime={stamp} title={new Date(stamp).toLocaleString(i18n.language)}
+              className="text-xs tabular-nums text-muted-foreground">{time}</time>
           ) : null}
           {row.origin_status !== "verified" ? (
-            <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {row.origin_status === "origin_reset" || row.can_reconnect === true
                 ? t("projects.assignments.originReset", { defaultValue: "Chat reset (/new)" })
-                : t("projects.assignments.startedFrom", { status: t(`projects.assignments.originStatus.${row.origin_status}`) })}
+                : t(`projects.assignments.originStatus.${row.origin_status}`)}
             </span>
           ) : null}
-          {flaggedResults.length > 0 ? (
+          {flaggedResults.length > 0 && state !== "review" ? (
             <span
               data-testid={`session-needs-review-badge-${row.assignment_id}`}
-              className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+              className="text-xs font-medium text-amber-700 dark:text-amber-400"
             >
               {t("projects.flaggedResults.badge", { defaultValue: "Needs review" })}
             </span>
           ) : null}
-          {isStale ? (
-            <span className="rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              {t("projects.stale.badge")}
-            </span>
-          ) : null}
         </div>
 
-        {/* Fact 1: Current direction */}
-        <p
-          className={cn(
-            "break-words text-[12.5px] leading-snug [overflow-wrap:anywhere]",
-            direction.unavailable ? "italic text-muted-foreground" : "text-foreground/90",
-          )}
-        >
-          {direction.text}
-        </p>
-
-        <div className="space-y-1.5 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-          {row.progress.next_action && (
-            <p className="border-l-2 border-primary/40 pl-2.5 text-foreground">
-              {t("projects.result.next", { action: row.progress.next_action })}
-            </p>
-          )}
-          {longReport ? (
-            <details>
-              <summary className="cursor-pointer py-1 font-medium hover:text-foreground">
-                {row.progress.settlement_status !== "covered" && (
-                  <span>{formatSettlementResult({ ...row.progress, last_result_summary: null }, t)} · </span>
-                )}
-                {t("board.fullReport", "Full report")}{resultTime && ` · ${resultTime}`}
-              </summary>
-              <p className="whitespace-pre-wrap py-1">{resultText}</p>
-            </details>
-          ) : (
-            <p><span>{resultText}</span>{resultTime && <span className="text-xs"> · {resultTime}</span>}</p>
-          )}
-          {row.progress.evidence_status === "unavailable" && (
-            <p>{t("projects.result.evidenceUnavailable")}</p>
-          )}
-        </div>
-
-        {/* Fact 3: Attention / External wait (explicitly separated) */}
-        {row.attention.external_wait ? (
-          <p
-            data-testid={`external-wait-${row.assignment_id}`}
-            className="flex items-start gap-1.5 text-[12px] text-muted-foreground"
-          >
-            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium text-foreground/80">{t("projects.attention.externalWaitLabel")}</span>{" "}
-              {row.attention.external_wait}
-            </span>
+        {/* Questions, approvals and reviews have their own card above, so rows only name the status. */}
+        {now ? (
+          <p className={cn("mt-0.5 text-foreground/90 [overflow-wrap:anywhere]", !detailed && "line-clamp-1")}>{now}</p>
+        ) : null}
+        {attention.external_wait ? (
+          <p data-testid={`external-wait-${row.assignment_id}`}
+            className={cn("mt-0.5 text-muted-foreground [overflow-wrap:anywhere]", !detailed && "line-clamp-1")}>
+            {state === "external" ? attention.external_wait
+              : t("projects.attention.externalWait", { reason: attention.external_wait })}
           </p>
         ) : null}
+        {!detailed && !now && !attention.external_wait && summary && state === settled ? (
+          <p className="mt-0.5 line-clamp-1 text-muted-foreground [overflow-wrap:anywhere]">{report}</p>
+        ) : null}
+        {deliveries.length > 0 && !detailed ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">{dispatchStatusLabel(deliveries[0], t)}</p>
+        ) : null}
 
-        {row.attention.open_questions.map((q) => (
-          <p
-            key={q.id}
-            data-testid={`owner-attention-${row.assignment_id}`}
-            className="flex items-start gap-1.5 text-[12px] text-foreground"
-          >
-            <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("question", t) })}:</span>{" "}
-              {q.prompt || q.title}
-            </span>
-          </p>
-        ))}
-
-        {row.attention.pending_approvals.map((approval) => (
-          <p
-            key={approval.approval_id}
-            data-testid={`owner-attention-approval-${row.assignment_id}`}
-            className="flex items-start gap-1.5 text-[12px] text-foreground"
-          >
-            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("approval", t) })}:</span>{" "}
-              {approval.summary}
-            </span>
-          </p>
-        ))}
-
-        {row.attention.needs_review_reason ? (
-          <p
-            data-testid={`owner-attention-review-${row.assignment_id}`}
-            className="flex items-start gap-1.5 text-[12px] text-foreground"
-          >
-            <Eye className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="break-words [overflow-wrap:anywhere]">
-              <span className="font-medium">{t("projects.attention.needsKind", { kind: formatAttentionKindLabel("review", t) })}:</span>{" "}
-              {row.attention.needs_review_reason}
-            </span>
-          </p>
+        {detailed ? (
+          <>
+            {progress.next_action ? (
+              <p className="mt-1 text-foreground [overflow-wrap:anywhere]">
+                {t("projects.result.next", { action: progress.next_action })}
+              </p>
+            ) : null}
+            {report ? (
+              <p className={cn("mt-1 whitespace-pre-line leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
+                longReport && !reportOpen && "line-clamp-2")}>{report}</p>
+            ) : null}
+            {longReport ? (
+              <button type="button" aria-expanded={reportOpen} onClick={() => setReportOpen(!reportOpen)}
+                className="touch-target inline-flex min-h-11 items-center text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-7">
+                {t(reportOpen ? "projects.card.lessReport" : "projects.card.fullReport")}
+              </button>
+            ) : null}
+            {progress.evidence_status === "unavailable" ? (
+              <p className="mt-1 text-xs text-muted-foreground">{t("projects.result.evidenceUnavailable")}</p>
+            ) : null}
+            {facts ? <p className="mt-1 text-xs text-muted-foreground">{facts}</p> : null}
+          </>
         ) : null}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="-my-1 flex shrink-0 flex-wrap items-center justify-end gap-1">
         {canReconnect ? (
           <button
             type="button"
@@ -2312,44 +2059,29 @@ function SessionAssignmentRow({
             </span>
           </button>
         ) : null}
-        {mutationsEnabled && transport && onRequestConfirm ? (
-          <button
-            type="button"
-            disabled={isStale || busyAction !== null}
-            onClick={() => {
-              const revision = expectedRevision;
-              onRequestConfirm({
-                projectId: row.project_id,
-                target: { kind: "assignment", id: row.assignment_id, revision },
-                title: t("projects.confirm.endTitle"),
-                description: t("projects.confirm.endDescription", {
-                  project: projectName,
-                  role: row.role,
-                }),
-                confirmLabel: t("projects.assignments.endLink"),
-                keepLabel: t("projects.confirm.keepLink"),
-                destructive: true,
-                onConfirm: () => void handleEndLink(revision),
-              });
-            }}
-            className="touch-target inline-flex min-h-11 items-center gap-1 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground disabled:opacity-50"
-          >
-            {busyAction === "end" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-            ) : (
-              <Unlink2 className="h-3.5 w-3.5" aria-hidden />
-            )}
-            <span>{t("projects.assignments.endLink", { defaultValue: "End link" })}</span>
-          </button>
-        ) : null}
         <button
           type="button"
           data-focus-id={focusId}
           onClick={() => onOpenChat(row.session_key, focusId)}
-          className="touch-target inline-flex min-h-11 shrink-0 items-center justify-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
+          className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
         >
           {t("projects.actions.openChat")}
         </button>
+        {onRestore ? (
+          <button type="button" disabled={isStale || archiving} onClick={onRestore}
+            aria-label={t("projects.assignments.restoreNamed", { name: sessionTitle(row) })}
+            className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-8">
+            {t("projects.assignments.restore")}
+          </button>
+        ) : null}
+        {onArchive ? (
+          <CardMenu label={t("projects.card.more", { name: sessionTitle(row) })}>
+            <CardMenuItem title={t("projects.assignments.archive")}
+              hint={t(working ? "projects.card.archiveBusyHint" : "projects.card.archiveHint")}
+              disabled={isStale || archiving || busyAction !== null || working}
+              onSelect={onArchive} />
+          </CardMenu>
+        ) : null}
       </div>
     </div>
   );

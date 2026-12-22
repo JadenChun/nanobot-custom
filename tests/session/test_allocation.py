@@ -43,6 +43,18 @@ async def test_independent_allocators(tmp_path: Path) -> None:
     assert len(list(reopened.sessions.sessions_dir.glob("*.jsonl"))) == 1
 
 
+def test_untitled_chat_is_left_for_its_first_turn_to_name(tmp_path: Path) -> None:
+    target = allocator(tmp_path)
+    spec = replace(chat(tmp_path), title="")
+    source = target.allocate(spec)
+    assert target.allocate(spec).state == source.state
+    saved = target.sessions.read_existing_canonical_source(spec.key)
+    assert saved
+    assert not {"title", "title_user_edited"} & saved[1].header["metadata"].keys()
+    with pytest.raises(ValueError, match="Sandbox"):
+        target.allocate(replace(spec, identity="c" * 64, title=" "))
+
+
 @pytest.mark.parametrize("mode,selection", [("full", "user"), ("restricted", "tool")])
 def test_reject_unverified_scope(tmp_path: Path, mode: str, selection: str) -> None:
     spec = replace(chat(tmp_path), scope=build_workspace_scope(

@@ -146,6 +146,9 @@ describe("WorkQuestionCard", () => {
     fireEvent.change(screen.getByLabelText("Decision answer"), {
       target: { value: "RM 22,500" },
     });
+    // One field until the owner asks for the second.
+    expect(screen.queryByLabelText("Reason (optional)")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add reason" }));
     fireEvent.change(screen.getByLabelText("Reason (optional)"), {
       target: { value: "Hold buffer for support" },
     });

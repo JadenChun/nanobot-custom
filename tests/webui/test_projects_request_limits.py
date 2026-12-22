@@ -28,6 +28,7 @@ ROUTES = {
     "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
+    "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
     "projects.question.resolve": "/api/projects/questions/resolve",
     "projects.decision.correct": "/api/projects/decisions/correct",

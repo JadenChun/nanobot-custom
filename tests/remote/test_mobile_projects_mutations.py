@@ -52,6 +52,7 @@ PROJECT_MUTATION_ACTIONS = (
     "projects.outcome.update",
     "projects.assignment.attach",
     "projects.assignment.end",
+    "projects.assignment.archive",
     "projects.assignment.reconnect",
     "projects.question.resolve",
     "projects.decision.correct",

@@ -1,9 +1,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleAlert, CircleCheck, CircleHelp, Clock, Folder, Loader2, MinusCircle, ChevronDown } from "lucide-react";
+import { CircleHelp, Folder, Loader2, ChevronDown } from "lucide-react";
 import { dispatchStatusLabel } from "@/components/projects/DispatchStatusBadge";
 import { ProposalDecision } from "@/components/projects/WorkProposalCard";
 import { collectProjectSessions, formatObservedTimestamp } from "@/components/projects/project-format";
+import {
+  pendingDeliveries, rowRank, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
+  type SessionState,
+} from "@/components/projects/session-status";
 import { isWorkProposalStale } from "@/lib/workProposals";
 import { cn } from "@/lib/utils";
 import type {
@@ -16,59 +20,6 @@ import type { HomeViewProps } from "./HomeView";
 
 /** Finished or idle rows shown per project before the rest fold away. */
 const VISIBLE_SETTLED_ROWS = 2;
-
-function sessionState(row: SessionAssignmentRowPayload) {
-  const { state } = row.live_activity;
-  const settled = row.progress.settlement_status;
-  if (row.recovery_required) return "interrupted";
-  if (row.attention.pending_approvals.length || state === "waiting_approval") return "approval";
-  if (state !== "idle") return state;
-  if (row.attention.open_questions.length) return "question";
-  if (row.attention.external_wait) return "external";
-  // A failed or interrupted run stays the headline; its review request shows below it.
-  if (row.attention.needs_review_reason && settled !== "failed" && settled !== "interrupted") return "review";
-  return settled;
-}
-
-type SessionState = ReturnType<typeof sessionState>;
-
-function pendingDeliveries(row: SessionAssignmentRowPayload) {
-  return row.active_dispatches?.filter(d => d.status !== "consumed") ?? [];
-}
-
-function asksOwner(row: SessionAssignmentRowPayload) {
-  const { pending_approvals, open_questions, needs_review_reason } = row.attention;
-  return row.live_activity.state === "waiting_approval" || pending_approvals.length > 0
-    || open_questions.length > 0 || Boolean(needs_review_reason);
-}
-
-/** Lower sorts first: needs the owner, live, broken, waiting, then settled. */
-function rowRank(row: SessionAssignmentRowPayload): number {
-  if (asksOwner(row)) return 0;
-  const state = sessionState(row);
-  if (state === "running" || state === "stopping") return 1;
-  if (state === "interrupted" || state === "failed" || state === "unknown") return 2;
-  if (state === "external" || pendingDeliveries(row).length) return 3;
-  return state === "none" ? 5 : 4;
-}
-
-function settledAt(row: SessionAssignmentRowPayload) {
-  return row.progress.last_settled_at || row.progress.last_result_at;
-}
-
-function sortRows(rows: SessionAssignmentRowPayload[]) {
-  return [...rows].sort((a, b) => rowRank(a) - rowRank(b)
-    || (Date.parse(settledAt(b) ?? "") || 0) - (Date.parse(settledAt(a) ?? "") || 0));
-}
-
-/** Time for today, a short date otherwise. The full timestamp stays in the tooltip. */
-function shortStamp(iso: string, locale: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toDateString() === new Date().toDateString()
-    ? formatObservedTimestamp(iso, locale)
-    : new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
-}
 
 interface WorkGroup {
   id: string;
@@ -103,26 +54,6 @@ function collectGroups(overview: ProjectsOverviewResponse): WorkGroup[] {
   return groups.sort((a, b) => groupRank(a) - groupRank(b) || live(b) - live(a));
 }
 
-function stateStyle(state: SessionState) {
-  switch (state) {
-    case "approval":
-    case "question":
-    case "review":
-      return { Icon: CircleHelp, color: "text-amber-700 dark:text-amber-400" };
-    case "external":
-      return { Icon: Clock, color: "text-amber-700 dark:text-amber-400" };
-    case "failed":
-    case "interrupted":
-      return { Icon: CircleAlert, color: "text-destructive" };
-    case "covered":
-      return { Icon: CircleCheck, color: "text-emerald-700 dark:text-emerald-400" };
-    case "running":
-      return { Icon: Loader2, color: "text-sky-700 dark:text-sky-400" };
-    default:
-      return { Icon: MinusCircle, color: "text-muted-foreground" };
-  }
-}
-
 function SessionRow({ row, onOpenChat }: {
   row: SessionAssignmentRowPayload;
   onOpenChat: (sessionKey: string) => void;
@@ -130,21 +61,6 @@ function SessionRow({ row, onOpenChat }: {
   const { t, i18n } = useTranslation();
   const state = sessionState(row);
   const { live_activity: live, attention, progress } = row;
-  const labels: Record<SessionState, string> = {
-    running: t("projects.activity.runningShort", "Running"),
-    approval: t("projects.monitor.tool", "Needs tool approval"),
-    stopping: t("projects.dispatch.stopping"),
-    unknown: t("projects.monitor.unknown", "Status unknown"),
-    interrupted: t("projects.activity.interruptedShort", "Interrupted"),
-    external: t("projects.monitor.external", "Waiting on external work"),
-    question: t("projects.monitor.question", "Needs your answer"),
-    review: t("projects.monitor.review", "Needs your review"),
-    covered: t("projects.result.completed"),
-    unconfirmed: t("projects.result.unconfirmed"),
-    failed: t("projects.result.failed"),
-    stopped: t("projects.result.stopped"),
-    none: t("projects.activity.idle"),
-  };
   const active = state === "running" || state === "approval" || state === "stopping";
   const stamp = active ? (live.started_at ? new Date(live.started_at * 1000).toISOString() : null) : settledAt(row);
   const time = stamp && shortStamp(stamp, i18n.language);
@@ -171,9 +87,9 @@ function SessionRow({ row, onOpenChat }: {
   const detail = details[state];
   // Requests the headline status does not already describe, such as a question on a running session.
   const requests = [
-    state !== "approval" && approvals && `${labels.approval}: ${approvals}`,
-    state !== "question" && questions && `${labels.question}: ${questions}`,
-    state !== "review" && attention.needs_review_reason && `${labels.review}: ${attention.needs_review_reason}`,
+    state !== "approval" && approvals && `${sessionStateLabel("approval", t)}: ${approvals}`,
+    state !== "question" && questions && `${sessionStateLabel("question", t)}: ${questions}`,
+    state !== "review" && attention.needs_review_reason && `${sessionStateLabel("review", t)}: ${attention.needs_review_reason}`,
   ].filter((text): text is string => Boolean(text));
   const deliveries = pendingDeliveries(row);
   const pending = state === "none" && deliveries.length > 0;
@@ -186,10 +102,10 @@ function SessionRow({ row, onOpenChat }: {
         state === "running" && "animate-spin motion-reduce:animate-none")} />
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] font-medium leading-snug text-foreground">
-          {row.title === row.session_key ? row.role : row.title || row.role}
+          {sessionTitle(row)}
         </span>
         <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-          <span className={cn("font-medium", color)}>{pending ? dispatchStatusLabel(deliveries[0], t) : labels[state]}</span>
+          <span className={cn("font-medium", color)}>{pending ? dispatchStatusLabel(deliveries[0], t) : sessionStateLabel(state, t)}</span>
           {stamp && time && <time dateTime={stamp} title={new Date(stamp).toLocaleString(i18n.language)}
             className="tabular-nums text-muted-foreground">
             {active ? t("projects.monitor.startedAt", { time, defaultValue: "Started {{time}}" }) : time}

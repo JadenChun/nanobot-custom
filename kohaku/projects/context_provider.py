@@ -328,6 +328,7 @@ def _load_worker_scope_in_tx(
     if asg_row is None:
         return None
     ended_at_raw = _col_opt_str(asg_row, "ended_at")
+    archived_raw = _col_opt_str(asg_row, "archived_at")
     assignment = AssignmentRecord(
         id=_col_str(asg_row, "id"),
         project_id=_col_str(asg_row, "project_id"),
@@ -349,6 +350,9 @@ def _load_worker_scope_in_tx(
         revision=_col_int(asg_row, "revision"),
         started_at=datetime.fromisoformat(_col_str(asg_row, "started_at")),
         ended_at=datetime.fromisoformat(ended_at_raw) if ended_at_raw is not None else None,
+        archived_at=(
+            datetime.fromisoformat(archived_raw) if archived_raw is not None else None
+        ),
     )
     if not assignment.active or not assignment.origin.same_origin(origin):
         return None

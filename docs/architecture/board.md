@@ -22,7 +22,7 @@ The sketch shows one note in edit mode and one expanded project. The vertical ba
   ○  Send the revised quote                Overdue · 09:00    ⋯
   ○  Call the printer                        Today · 14:00    ⋯
 
-  Notes                                              + New note
+  Notes                                         + Take a note…
   Print order                       Shopping list
   Ask for a paper sample.|          ☑ Envelopes
   Compare both quotes.              ☐ Labels
@@ -55,16 +55,18 @@ The sketch shows one note in edit mode and one expanded project. The vertical ba
 
 Show overdue reminders first, then upcoming reminders in time order. Show three initially. **Show more** extends the list in place.
 The circle completes one occurrence. The row expands to show the local date, time and available source links.
-The menu offers **Snooze**, **Reschedule** and **Cancel**. For a series, show which occurrences will change before confirmation.
+The expanded row offers **Snooze**, **Reschedule** and **Cancel reminder** (or **Cancel series**), and asks before cancelling.
+Reschedule offers plain choices: in an hour, tomorrow morning or a date for one reminder; every few minutes, hours or days for an interval; daily, weekdays or one weekday at a time for a series. Kohaku changes any other schedule from chat.
 **History** reveals completed reminders in this section.
 
 ### Notes
 
-**New note** belongs beside **Notes**, including when the list is empty. It inserts a blank note there and focuses the body.
+**Take a note…** sits above the list, including when it is empty. It inserts a blank note there and focuses the body. A note left empty disappears.
 Create the record on the first nonempty save. Use the first nonempty line as a display title when the owner omits a title.
 
 - Show two notes initially, pinned first and then by latest edit. **Show more** adds notes below them.
-- Click or tap the title or body to type at that position. Keyboard users can focus the same fields and type directly.
+- Click the title or text, or use the pencil button, to edit. **Done**, Escape or leaving the note saves and closes it.
+- Pin and Delete are always visible. Delete acts at once and offers **Undo** for ten seconds. Undo saves the same text as a new note, so a reminder linked to the old one loses its link.
 - Expand long text in place on focus. Keep the editor in the same position when the keyboard opens on Mobile.
 - Support plain text, Markdown and checklists. Toggle a checkbox directly. A checklist item has no alarm unless the owner asks for one.
 - Save after a short pause and flush pending changes on blur. Keep the active note in place while the owner types.
@@ -73,8 +75,13 @@ Create the record on the first nonempty save. Use the first nonempty line as a d
 ### Projects
 
 Render the current project list as flat, scannable cards in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
-Show the full latest progress summary, live status badges (`running`, `needs you`, linked session count), attention items, and **active/linked sessions directly on each flat card**—no click-to-expand required to check running sessions.
-Tuck secondary project controls (`Link chat`, `New session`, `Create Git worktree`, workspace folders, decisions, shared snapshots, `Export data`, `Delete project…`) behind a quiet **Manage** toggle on the card header so cards stay clean and uncluttered.
+A closed card shows the project's purpose, live status badges (`running`, `needs you`), attention items, and one short row per linked session, most urgent first. After three sessions, **Show more** opens the card. Show each question, approval or review once, in its attention item.
+The card header opens the card. An open card adds each session's next step, latest report (two lines, then **Show full report**), role and model, followed by results needing review, decisions, shared snapshots, archived sessions, past sessions and folders when they exist.
+**New session** sits in every card header, open or closed. One click starts a session in the project's folder and opens its chat; the gateway supplies the role and model, and the chat takes its title from its first turn. A project with several folders or usable worktrees asks only which one to use.
+A `⋯` menu on the open card holds the rarely used actions: **Link chat**, **Export data** and **Delete project…**. Link chat is a list of chats to pick from, and the role comes from the chat name. Each session's `⋯` menu holds **Archive**. **New project** needs only a name; a folder is optional.
+**Archive** hides a quiet session at once, with **Undo**. Its link, history, decisions and shared snapshots stay, so it is still project context for Kohaku. It is refused while the session runs, waits for approval, or has work on the way.
+Archived sessions sit in a folded **Archived sessions** list with **Open chat** and **Restore**, and do not count toward the card's badges. A session returns to the card by itself when it runs again, asks something new, or finishes another turn. Archived sessions block project deletion only while they run. The gateway's daily cleanup also archives finished sessions with nothing open, once their outcome is closed or after seven quiet days, and the owner can ask Kohaku to archive or restore one; see [automatic archiving](superagent.md). The Board has no action to unlink a chat.
+The owner normally asks Kohaku for this work, so the card has no worktree or snapshot form. Existing worktrees keep their recovery and removal controls, and existing snapshots can still be revoked.
 Projects focus on tracking active progress and linked sessions rather than manual backlog checklists: future ideas and backlog items belong in **Notes**, not as clickable outcome status buttons on project cards.
 Preserve approvals, proposals, archive actions and existing confirmation steps. Only an explicit chat action opens a conversation.
 

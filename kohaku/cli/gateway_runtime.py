@@ -1059,6 +1059,7 @@ def _run_gateway(
                             sessions=agent.sessions,
                             queue=dispatch_runtime.queue,
                             config=config.superagent,
+                            projection=projects_projection,
                         )
                         projects_retention.start()
                     if http_handler is not None:

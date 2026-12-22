@@ -498,16 +498,14 @@ export function WorkQuestionCard({
                   {t("projects.question.customAnswer", { defaultValue: "Custom answer" })}
                 </button>
               ) : null}
-              {!customOpen ? (
-                <button
-                  type="button"
-                  aria-expanded={reasonOpen}
-                  onClick={() => setReasonOpen((open) => !open)}
-                  className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
-                >
-                  {t("projects.question.addReason", { defaultValue: "Add reason" })}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                aria-expanded={reasonOpen}
+                onClick={() => setReasonOpen((open) => !open)}
+                className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+              >
+                {t("projects.question.addReason", { defaultValue: "Add reason" })}
+              </button>
             </div>
           ) : null}
 
@@ -547,20 +545,24 @@ export function WorkQuestionCard({
                   })}
                   className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
-                <label className="sr-only" htmlFor={`work-question-custom-reason-${item.id}`}>
-                  {t("projects.question.reasonPlaceholder", { defaultValue: "Reason (optional)" })}
-                </label>
-                <input
-                  id={`work-question-custom-reason-${item.id}`}
-                  type="text"
-                  value={reasonValue}
-                  disabled={submitting}
-                  onChange={(event) => setReasonValue(event.target.value)}
-                  placeholder={t("projects.question.reasonPlaceholder", {
-                    defaultValue: "Reason (optional)",
-                  })}
-                  className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
+                {reasonOpen ? (
+                  <>
+                    <label className="sr-only" htmlFor={`work-question-custom-reason-${item.id}`}>
+                      {t("projects.question.reasonPlaceholder", { defaultValue: "Reason (optional)" })}
+                    </label>
+                    <input
+                      id={`work-question-custom-reason-${item.id}`}
+                      type="text"
+                      value={reasonValue}
+                      disabled={submitting}
+                      onChange={(event) => setReasonValue(event.target.value)}
+                      placeholder={t("projects.question.reasonPlaceholder", {
+                        defaultValue: "Reason (optional)",
+                      })}
+                      className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                  </>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {choices.length > 0 ? (
@@ -571,6 +573,15 @@ export function WorkQuestionCard({
                     className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
                   >
                     {t("common.cancel", { defaultValue: "Cancel" })}
+                  </button>
+                ) : !reasonOpen ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setReasonOpen(true)}
+                    className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                  >
+                    {t("projects.question.addReason", { defaultValue: "Add reason" })}
                   </button>
                 ) : null}
                 <button

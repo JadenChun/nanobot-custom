@@ -84,8 +84,8 @@ import type {
   CreateProjectRequest,
   CreateProjectResponse,
   DirectInputConflictDetails,
-  EndAssignmentRequest,
-  EndAssignmentResponse,
+  ArchiveAssignmentRequest,
+  ArchiveAssignmentResponse,
   ProjectDetailResponse,
   ConfirmDispatchRequest,
   ConfirmDispatchResponse,
@@ -2791,16 +2791,17 @@ export async function attachProjectAssignment(
   );
 }
 
-export async function endProjectAssignment(
+export async function archiveProjectAssignment(
   transport: WebUIMutationTransport,
-  input: EndAssignmentRequest,
-): Promise<EndAssignmentResponse> {
-  return projectMutation<EndAssignmentResponse>(
+  input: ArchiveAssignmentRequest,
+): Promise<ArchiveAssignmentResponse> {
+  return projectMutation<ArchiveAssignmentResponse>(
     transport,
-    "projects.assignment.end",
+    "projects.assignment.archive",
     {
       project_id: input.project_id,
       assignment_id: input.assignment_id,
+      archived: input.archived,
       expected_revision: input.expected_revision,
       ...(input.operation_id ? { operation_id: input.operation_id } : {}),
     },

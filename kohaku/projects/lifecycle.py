@@ -61,7 +61,8 @@ class LaunchRequest(_Frozen):
     project_id: Text
     outcome_id: Text | None = None
     role: Text
-    title: Text
+    # Empty when the owner did not name the session. Its first turn names it.
+    title: Annotated[str, StringConstraints(max_length=512, pattern=r"^(\S(.*\S)?)?$")]
     choice: ResolvedModelChoice
     workspace: str = Field(min_length=1, max_length=4096)
     worktree_branch: Text | None = None

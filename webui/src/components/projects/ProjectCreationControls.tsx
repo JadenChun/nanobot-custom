@@ -1,12 +1,84 @@
+import { Folder, Loader2, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { createProjectOperationId, parseProjectMutationError, projectCreation, type WebUIMutationTransport } from "@/lib/api";
 import type { CreationItem, ProjectCreationOptions, ProjectOverviewPayload } from "@/lib/projects-types";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { dispatchButton } from "./DispatchStatusBadge";
 import { ProjectActionConfirm } from "./ProjectActionConfirm";
 
-const field = "mt-1 block min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 text-sm text-foreground";
+const newSession = "touch-target relative z-[1] -my-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-8 sm:min-w-8";
 
+/** Starts a session in this project and opens it. Only a choice of folders needs a second click. */
+export function NewSessionButton({ project, options, transport, disabled, onRefresh, onOpenChat, onError }: {
+  project: ProjectOverviewPayload;
+  /** Present once the card's details have loaded. Adds the project's worktrees. */
+  options?: ProjectCreationOptions | null;
+  transport: WebUIMutationTransport;
+  disabled: boolean;
+  onRefresh: () => void;
+  onOpenChat: (key: string) => void;
+  onError: (message: string | null) => void;
+}) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const trees = (options?.items ?? []).filter(item => item.kind === "worktree" && item.state === "ready"
+    && item.worktree_present !== false && item.worktree_launchable !== false && item.destination);
+  // The gateway picks its default folder for a project that has none.
+  const folders: { path: string; checkout?: string }[] = [
+    ...(project.workspace_refs.length ? project.workspace_refs : [""]).map(path => ({ path })),
+    ...trees.map(item => ({ path: item.destination!, checkout: item.preview_id })),
+  ];
+
+  async function start(folder: (typeof folders)[number]) {
+    if (inFlight.current || disabled) return;
+    inFlight.current = true;
+    setBusy(true);
+    onError(null);
+    try {
+      const draft = await projectCreation(transport, "preview", {
+        project_id: project.id, kind: "session", workspace: folder.path,
+        ...(folder.checkout ? { checkout_id: folder.checkout } : {}),
+      });
+      const created = await projectCreation(transport, "confirm", {
+        project_id: project.id, preview_id: draft.preview_id, digest: draft.digest,
+      });
+      if (created.session_key) onOpenChat(created.session_key);
+    } catch {
+      onError(t("projects.creation.startFailed"));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+      onRefresh();
+    }
+  }
+
+  const label = t("projects.creation.sessionIn", { name: project.name });
+  const face = <>
+    {busy ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Plus className="size-4" aria-hidden />}
+    <span className="hidden sm:inline">{t("projects.creation.session")}</span>
+  </>;
+  if (folders.length === 1) {
+    return <button type="button" aria-label={label} aria-busy={busy} disabled={disabled || busy}
+      className={newSession} onClick={() => void start(folders[0])}>{face}</button>;
+  }
+  return <DropdownMenu modal={false}>
+    <DropdownMenuTrigger aria-label={label} aria-busy={busy} disabled={disabled || busy} className={newSession}>{face}</DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
+      {folders.map(folder => <DropdownMenuItem key={folder.path} textValue={folder.path}
+        className="min-h-11 sm:min-h-8" onSelect={() => void start(folder)}>
+        <Folder className="mr-2 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0">
+          <span className="block">{folder.path.split(/[\\/]/).filter(Boolean).pop() ?? folder.path}</span>
+          <span className="block break-all text-[12px] leading-snug text-muted-foreground">{folder.path}</span>
+        </span>
+      </DropdownMenuItem>)}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+/** Unfinished launches and existing worktrees. Renders nothing for most projects. */
 export function ProjectCreationControls({ project, options, transport, onRefresh, onOpenChat, stale }: {
   project: ProjectOverviewPayload;
   options: ProjectCreationOptions;
@@ -16,9 +88,6 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   stale: boolean;
 }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<CreationItem["kind"] | null>(null);
-  const [preview, setPreview] = useState<CreationItem | null>(null);
-  const [replaceId, setReplaceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
@@ -26,26 +95,19 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
   const removalIds = useRef(new Map<string, string>());
   const [dirty, setDirty] = useState<{ path: string; files: string[]; total: number } | null>(null);
   const [exit, setExit] = useState<{ item: CreationItem; step: "abandon" | "discard" } | null>(null);
-  const sessions = [...project.project_sessions, ...project.outcomes.flatMap(o => o.sessions)];
-  const old = sessions.find(s => s.assignment_id === replaceId);
   const trees = options.items.filter(item => item.kind === "worktree" && item.state === "ready"
     && item.worktree_present !== false);
-  // Older-revision checkouts stay listed for removal but cannot start a launch.
-  const launchTrees = trees.filter(item => item.worktree_launchable !== false);
   const disabled = stale || busy || project.archived;
 
-  function reset(next: typeof mode = null) {
-    setMode(next);
-    setPreview(null);
+  function reset() {
     setExit(null);
     setRemoval(null);
     setDirty(null);
-    setReplaceId("");
     setError("");
     setDone("");
   }
 
-  async function send(step: "preview" | "confirm" | "reconcile" | "abandon" | "discard" | "remove", data: Record<string, unknown>) {
+  async function send(step: "reconcile" | "abandon" | "discard" | "remove", data: Record<string, unknown>) {
     const ownerExit = step === "abandon" || step === "discard" || step === "remove";
     if (ownerExit ? busy : disabled) return;
     setBusy(true);
@@ -53,13 +115,10 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
     setError("");
     setDone("");
     try {
-      const result = await projectCreation(transport, step, { project_id: project.id, ...data });
-      if (step === "preview") setPreview(result);
-      else {
-        reset();
-        setDone(t(step === "remove" ? "projects.creation.removed"
-          : ownerExit ? "projects.creation.exitDone" : "projects.creation.done"));
-      }
+      await projectCreation(transport, step, { project_id: project.id, ...data });
+      reset();
+      setDone(t(step === "remove" ? "projects.creation.removed"
+        : ownerExit ? "projects.creation.exitDone" : "projects.creation.done"));
     } catch (reason) {
       const parsed = parseProjectMutationError(reason);
       const details = parsed?.details;
@@ -73,31 +132,11 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
           : parsed?.code === "worktree_unverified" ? t("projects.creation.unverified")
           : reason instanceof Error ? reason.message : t("projects.dispatch.failed"));
       }
-      setPreview(null);
       setExit(null);
       setRemoval(null);
     } finally {
       setBusy(false);
-      if (step !== "preview") onRefresh();
-    }
-  }
-
-  function review(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const value = (key: string) => String(data.get(key) ?? "").trim();
-    const workspace = value("workspace");
-    if (mode === "worktree") {
-      void send("preview", { kind: mode, workspace, branch: value("branch") });
-    } else if (mode === "session" && (!replaceId || old?.assignment_revision)) {
-      void send("preview", {
-        kind: mode, workspace, checkout_id: launchTrees.find(item => item.destination === workspace)?.preview_id,
-        role: old?.role ?? value("role"), title: value("title"), preset: value("preset"),
-        effort: value("effort") || null, outcome_id: old ? old.outcome_id : value("outcome") || null,
-        predecessor: old ? {
-          assignment_id: old.assignment_id, revision: old.assignment_revision, origin: old.origin,
-        } : null,
-      });
+      onRefresh();
     }
   }
 
@@ -123,20 +162,17 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
           <p>{item.notice}</p>
         </details>
       </> : <>
-        <strong>{item.title} · {item.role}</strong>
+        <strong>{[item.title, item.role].filter(Boolean).join(" · ")}</strong>
         <p>{project.outcomes.find(o => o.id === item.outcome_id)?.objective
           ?? item.outcome_id ?? t("projects.assignments.projectLevel")}</p>
         <p className="break-all">{t("projects.creation.sandbox", { workspace: item.workspace })}</p>
         <p>{[item.preset, item.model, item.effort].filter(Boolean).join(" · ")}</p>
         {item.replaces && <p className="break-all">{t("projects.creation.replace")} · {item.replaces}</p>}
-        {item.state === "preview" && <p>{t("projects.creation.idle")}</p>}
       </>}
       <div className="flex flex-wrap gap-2">
-        {!abandoned && !failed && <button type="button" className={dispatchButton} disabled={disabled}
-          onClick={() => void send(pending ? "reconcile" : "confirm", {
-            preview_id: item.preview_id, digest: item.digest,
-          })}>
-          {pending ? t("projects.creation.checkStatus") : t("projects.creation.confirm")}
+        {pending && !abandoned && <button type="button" className={dispatchButton} disabled={disabled}
+          onClick={() => void send("reconcile", { preview_id: item.preview_id, digest: item.digest })}>
+          {t("projects.creation.checkStatus")}
         </button>}
         {(canAbandon || canDiscard) && <button type="button" className={dispatchButton} disabled={busy}
           onClick={() => setExit({ item, step: canAbandon ? "abandon" : "discard" })}>
@@ -148,7 +184,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
     </div>;
   }
 
-  return <div className="min-w-0 space-y-2 text-xs">
+  return <div className="min-w-0 space-y-2 text-xs empty:hidden">
     {options.items.filter(item => item.state === "pending" || item.state === "failed").map(receipt)}
     {trees.filter(item => item.worktree_removable).map(item => <div key={item.preview_id}
       className="min-w-0 space-y-2 rounded-md border border-border p-3 [overflow-wrap:anywhere]">
@@ -187,48 +223,6 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
         </button>
       </div>
     </div>}
-    {!mode ? <div className="flex flex-wrap gap-2">
-      {(["session", "worktree"] as const).map(kind =>
-        <button key={kind} type="button" className={dispatchButton} disabled={disabled}
-          onClick={() => reset(kind)}>{t(`projects.creation.${kind}`)}</button>)}
-    </div> : <>
-      {preview ? receipt(preview) : <form onSubmit={review}>
-        <fieldset disabled={disabled} className="grid min-w-0 gap-3 sm:grid-cols-2">
-          <label className="min-w-0 sm:col-span-2">{t("projects.creation.folder")}
-            <select className={field} name="workspace" required>
-              {options.roots.map(path => <option key={path}>{path}</option>)}
-              {mode === "session" && launchTrees.map(item =>
-                <option key={item.preview_id}>{item.destination}</option>)}
-            </select>
-          </label>
-          {mode === "worktree" ? <label>{t("projects.creation.branch")}
-            <input name="branch" className={field} required maxLength={64} pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]*" />
-          </label> : <>
-            <label>{t("projects.creation.replace")}
-              <select className={field} value={replaceId} onChange={e => setReplaceId(e.target.value)}>
-                <option value="">{t("projects.creation.session")}</option>
-                {sessions.filter(s => s.assignment_revision).map(s =>
-                  <option key={s.assignment_id} value={s.assignment_id}>{s.title} · {s.role}</option>)}
-              </select>
-            </label>
-            <label>{t("projects.creation.title")}<input className={field} name="title" required /></label>
-            {!old && (
-              <label>{t("projects.assignments.roleLabel")}<input className={field} name="role" required /></label>
-            )}
-            <label>{t("projects.creation.preset")}
-              <select className={field} name="preset" defaultValue="default">
-                {options.presets.map(p => <option key={p}>{p}</option>)}
-              </select>
-            </label>
-            <label>{t("projects.creation.effort")}<input className={field} name="effort" /></label>
-          </>}
-          <button className={dispatchButton} disabled={!!replaceId && !old?.assignment_revision}>{t("projects.creation.review")}</button>
-        </fieldset>
-      </form>}
-      <button type="button" className={dispatchButton} disabled={busy} onClick={() => reset()}>
-        {t("projects.outcomes.cancel")}
-      </button>
-    </>}
     {dirty && <div role="alert" className="min-w-0 space-y-1 text-destructive [overflow-wrap:anywhere]">
       <p>{t("projects.creation.dirtyHint", { path: dirty.path })}</p>
       <ul className="list-inside list-disc">{dirty.files.map(file => <li key={file}>{file}</li>)}</ul>

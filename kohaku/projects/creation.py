@@ -333,8 +333,22 @@ class ProjectCreation:
         )
         return tree
 
+    async def _next_role(self, project_id: str) -> str:
+        """Name a session the owner started without a role. Past names stay unique."""
+        rows = await self.store.run_read(lambda c: c.execute(
+            """SELECT role FROM assignments WHERE project_id=?
+               UNION SELECT role FROM launch_reservations WHERE project_id=?""",
+            (project_id, project_id),
+        ).fetchall())
+        taken = {str(row["role"]) for row in rows}
+        number = 1
+        while f"Session {number}" in taken:
+            number += 1
+        return f"Session {number}"
+
     async def _prepare(self, project: ProjectRecord, draft: _Draft) -> _Preview:
-        root = Path(draft.workspace)
+        # Without a folder, start in the project's first one.
+        root = Path(draft.workspace or self._roots(project)[0])
         checkout = None
         if draft.checkout_id and draft.kind == "session":
             checkout = await self._checkout(project, draft.checkout_id)
@@ -364,7 +378,7 @@ class ProjectCreation:
                 request_id=draft.operation_id,
                 project_id=project.id,
                 outcome_id=draft.outcome_id,
-                role=draft.role,
+                role=draft.role or await self._next_role(project.id),
                 title=draft.title,
                 choice=choice,
                 workspace=str(root),
@@ -767,7 +781,7 @@ class ProjectCreation:
             state=row["state"],
             failure_reason=row["failure_reason"],
             kind=row["kind"],
-            workspace=p.draft.workspace,
+            workspace=p.request.workspace if p.request else p.draft.workspace,
         )
         if p.tree:
             item.update(

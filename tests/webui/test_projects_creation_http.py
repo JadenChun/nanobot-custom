@@ -159,6 +159,18 @@ async def test_creation(tmp_path: Path) -> None:
         assert current.id != old.id and sessions.read_existing_canonical_source(
             old.origin.session_key
         )
+        # One click: the owner names no role, chat, folder or model.
+        for number in (1, 2):
+            quick = await post("preview", f"quick{number}", kind="session", workspace="")
+            assert (quick["role"], quick["title"]) == (f"Session {number}", "")
+            assert quick["workspace"] == str(root)
+            started = await post("confirm", f"start{number}", **confirmation(quick))
+            assert started["allocation"] == "linked"
+            opened = sessions.read_existing_canonical_source(started["session_key"])
+            assert opened and "title" not in opened[1].header["metadata"]
+        assert {a.role for a in await store.list_assignments(active_only=True)} == {
+            "Reader", "Session 1", "Session 2",
+        }
         agent.execute_turn.assert_not_called()
     finally:
         await processes.close_all()

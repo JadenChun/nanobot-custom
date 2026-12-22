@@ -425,51 +425,70 @@ function sampleOverview(): ProjectsOverviewResponse {
   };
 }
 
-describe("ProjectsView", () => {
-  it("renders Acme and Kohaku summaries and attention items even when collapsed, and renders 3 facts + truthful uncertainty when expanded", () => {
-    const onOpenChat = vi.fn();
-    render(
-      <ProjectsView
-        overview={sampleOverview()}
-        loading={false}
-        isStale={false}
-        onRefresh={vi.fn()}
-        onOpenChat={onOpenChat}
-      />,
-    );
+/** Opens a card or session menu and picks an item. Item names also carry a hint. */
+function pickFromMenu(scope: HTMLElement, menu: string, item: string) {
+  fireEvent.keyDown(within(scope).getByRole("button", { name: menu }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${item}`) }));
+}
 
+describe("ProjectsView", () => {
+  it("keeps a closed card short: purpose, one copy of the question, and one status per session", () => {
+    const onOpenChat = vi.fn();
+    const props = { overview: sampleOverview(), loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat };
+    const view = render(<ProjectsView {...props} />);
     const acmeRow = screen.getByTestId("project-row-proj_acme");
     const kohakuRow = screen.getByTestId("project-row-proj_kohaku");
 
-    // Summaries and inline owner attention items visible while collapsed.
-    expect(
-      within(acmeRow).getByText("Research checking support fees; Drafting waiting on budget choice."),
-    ).toBeInTheDocument();
-    expect(
-      within(kohakuRow).getByText("CSV export testing 100,000 rows; Reconnect waiting on device."),
-    ).toBeInTheDocument();
+    expect(within(acmeRow).getByText("Enterprise proposal")).toBeInTheDocument();
+    expect(within(kohakuRow).getByText("Framework reliability")).toBeInTheDocument();
+    // The gateway summary only repeats the session rows.
+    expect(acmeRow).not.toHaveTextContent("Research checking support fees; Drafting");
     expect(within(acmeRow).getByTestId("attention-item-att_budget")).toBeInTheDocument();
-    // Active/linked sessions are visible directly on the flat card without expanding.
+    expect(within(acmeRow).getAllByText(/Choose a budget for the cost section/)).toHaveLength(1);
+
     expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
-    expect(within(acmeRow).getByText("gemini-pro · Cloud")).toBeInTheDocument();
-    expect(within(acmeRow).getByText("strata-local · Local")).toBeInTheDocument();
-    expect(within(acmeRow).getByText("Running · direction unavailable")).toBeInTheDocument();
-    expect(within(acmeRow).getByTestId("owner-attention-asg_drafting")).toHaveTextContent(
-      "Needs you · Question: Choose a budget for the cost section",
-    );
+    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveAttribute("data-state", "running");
+    expect(within(kohakuRow).getByTestId("session-row-asg_csv")).toHaveAttribute("data-state", "unknown");
+    expect(within(kohakuRow).getByTestId("external-wait-asg_reconnect")).toHaveTextContent("Waiting for a paired phone");
+    expect(acmeRow).not.toHaveTextContent("gemini-pro");
+    expect(within(acmeRow).queryByRole("button", { name: /^More actions/ })).not.toBeInTheDocument();
 
-    // Kohaku project-only sessions: Activity unknown, unconfirmed settlement, external wait separated from owner attention.
-    expect(within(kohakuRow).getByText("Activity unknown")).toBeInTheDocument();
-    expect(within(kohakuRow).getByText(/Run ended · result unconfirmed/)).toBeInTheDocument();
-    expect(within(kohakuRow).getByText("edge-model · Unknown")).toBeInTheDocument();
-    expect(within(kohakuRow).getByTestId("external-wait-asg_reconnect")).toHaveTextContent(
-      "External wait: Waiting for a paired phone",
-    );
-    expect(within(kohakuRow).queryByTestId("owner-attention-asg_reconnect")).not.toBeInTheDocument();
-
-    // Open chat works directly.
     fireEvent.click(within(screen.getByTestId("session-row-asg_research")).getByRole("button", { name: "Open chat" }));
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-research", "session:asg_research");
+
+    // Opening adds the next step, model and an honest account of an unconfirmed run.
+    view.rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_acme", "proj_kohaku"])} />);
+    expect(within(acmeRow).getByText("gemini-pro · Cloud")).toBeInTheDocument();
+    expect(within(acmeRow).getByText("strata-local · Local")).toBeInTheDocument();
+    expect(within(acmeRow).getByText("Next: Finish comparison for Drafting")).toBeInTheDocument();
+    expect(within(kohakuRow).getByText(/Run ended · result unconfirmed/)).toBeInTheDocument();
+    expect(within(kohakuRow).getByText("/workspaces/kohaku")).toBeInTheDocument();
+  });
+
+  it("folds sessions after three on a closed card and long reports on an open one", () => {
+    const overview = sampleOverview();
+    const project = overview.projects[1]!;
+    const base = project.project_sessions[0]!;
+    project.project_sessions = ["a", "b", "c", "d", "e"].map((id) => ({
+      ...base, assignment_id: id, title: `Session ${id}`,
+      live_activity: { ...base.live_activity, state: "idle" as const },
+      progress: { ...base.progress, last_result_summary: id === "a" ? `Start ${"long report ".repeat(30)}end` : "Short" },
+    }));
+    const onToggleProject = vi.fn();
+    const props = { overview, loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat: vi.fn(), onToggleProject };
+    const view = render(<ProjectsView {...props} expandedProjectIds={new Set()} />);
+    const card = screen.getByTestId("project-row-proj_kohaku");
+    expect(within(card).getAllByTestId(/^session-row-/)).toHaveLength(3);
+    fireEvent.click(within(card).getByRole("button", { name: "Show 2 more" }));
+    expect(onToggleProject).toHaveBeenCalledWith("proj_kohaku");
+
+    view.rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_kohaku"])} />);
+    expect(within(card).getAllByTestId(/^session-row-/)).toHaveLength(5);
+    const more = within(card).getByRole("button", { name: "Show full report" });
+    expect(within(card).getByText(/^Start long report/)).toHaveClass("line-clamp-2");
+    fireEvent.click(more);
+    expect(within(card).getByText(/^Start long report/)).not.toHaveClass("line-clamp-2");
+    expect(more).toHaveAttribute("aria-expanded", "true");
   });
 
   it("marks totals and rows Stale while keeping Open chat usable", () => {
@@ -728,7 +747,11 @@ describe("ProjectsView detail freshness", () => {
     expect(screen.queryByText(/private_detail_read_failure/)).toBeNull();
     expect(screen.getByText("25,000")).toBeVisible();
     expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
-    expect(within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "Link chat" })).toBeDisabled();
+    const menu = within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "More actions for Acme" });
+    fireEvent.keyDown(menu, { key: "Enter" });
+    for (const item of screen.getAllByRole("menuitem")) expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: /^Link chat/ })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     await act(async () => { fireEvent.click(within(marker).getByRole("button", { name: "Refresh" })); });
     expect(detailRead).toHaveBeenCalledTimes(3);
     expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
@@ -1241,7 +1264,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const sidebar = await screen.findByRole("navigation", { name: "Sidebar navigation" });
     fireEvent.click(within(sidebar).getByRole("button", { name: "Projects" }));
     const row = await screen.findByTestId("project-row-proj_acme");
-    fireEvent.click(within(row).getByRole("button", { name: /Acme/ }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Acme/ }));
     const projectCard = await within(row).findByTestId("work-proposal-card-prop_from_home");
     expect(projectCard).toHaveTextContent("Draft the cost section");
     expect(within(screen.getByTestId("project-row-proj_kohaku")).queryByTestId("work-proposal-card-prop_from_home")).toBeNull();
@@ -1278,7 +1301,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     window.history.replaceState(null, "", "/#/projects");
     render(<App />);
     const row = await screen.findByTestId("project-row-proj_acme");
-    fireEvent.click(within(row).getByRole("button", { name: /Acme/ }));
+    fireEvent.click(within(row).getByRole("button", { name: /^Acme/ }));
     expect(await within(row).findByTestId("work-proposal-card-prop_from_home")).toHaveTextContent("Draft the cost section");
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).indexOf("websocket%3Ahome-1/webui-thread") >= 0)).toBe(true);
     expect(appRequestMutationSpy).not.toHaveBeenCalled();
@@ -1323,7 +1346,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
 
     // Expand Acme in Projects, then navigate back to Home: still zero sessions created.
     const acmeRow = screen.getByTestId("project-row-proj_acme");
-    fireEvent.click(within(acmeRow).getByRole("button", { name: /Acme/ }));
+    fireEvent.click(within(acmeRow).getByRole("button", { name: /^Acme/ }));
     expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
@@ -1637,9 +1660,17 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       transport: { requestMutation }, mutationsEnabled: true,
     };
     const view = render(<ProjectsView {...props} />);
-    const open = () => fireEvent.click(screen.getByRole("button", { name: "Delete project…" }));
+    const open = () => pickFromMenu(screen.getByTestId("project-row-proj_acme"), "More actions for Acme", "Delete project…");
     return { ...view, props, requestMutation, open };
   }
+
+  it("returns focus to the menu button after a confirmation closes", async () => {
+    const { open } = manageView();
+    open();
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "More actions for Acme" })).toHaveFocus());
+  });
 
   it("purge requires the exact typed project name and submits once before refreshing", async () => {
     const { props, requestMutation, open } = manageView();
@@ -1674,7 +1705,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Acme" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
     expect(await screen.findByTestId("project-action-error-proj_acme"))
-      .toHaveTextContent("End active links (2), withdraw dispatch claims (3) and queued or held work (4), and finish or abandon launches (5) before deleting.");
+      .toHaveTextContent("Archive its sessions (2), withdraw dispatch claims (3) and queued or held work (4), and finish or abandon launches (5) before deleting.");
   });
 
   it("purge confirmation survives window focus so the owner can switch apps to copy the name", () => {
@@ -1716,7 +1747,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
           detailsByProjectId={{ proj_acme: detail }} expandedProjectIds={new Set(["proj_acme"])}
           mutationsEnabled onRefresh={vi.fn()} onOpenChat={vi.fn()} />
       </ClientProvider>);
-      fireEvent.click(screen.getByRole("button", { name: "Export data" }));
+      pickFromMenu(screen.getByTestId("project-row-proj_acme"), "More actions for Acme", "Export data");
       await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
       expect(fetchMock).toHaveBeenCalledWith("/api/projects/export?project_id=proj_acme", expect.objectContaining({
         headers: { Authorization: "Bearer owner-token" }, cache: "no-store",
@@ -1728,16 +1759,96 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     }
   });
 
+  describe("archiving a session", () => {
+    function archiveView(edit?: (detail: ProjectDetailResponse) => void) {
+      const overview = sampleInc2Overview();
+      const detail = sampleInc2Detail(overview);
+      const drafting = detail.project.outcomes[0]!.sessions[1]!;
+      drafting.live_activity = { ...drafting.live_activity, state: "idle" };
+      edit?.(detail);
+      const requestMutation = vi.fn(async (_action: string, payload?: Record<string, unknown>) => ({
+        operation_id: "op", replayed: false, changed: true,
+        assignment: { id: "asg_drafting", revision: Number(payload!.expected_revision) + 1, archived_at: null },
+      }));
+      const props = {
+        overview, loading: false, isStale: false, detailsByProjectId: { proj_acme: detail },
+        expandedProjectIds: new Set(["proj_acme"]), onRefresh: vi.fn(), onOpenChat: vi.fn(), onMutated: vi.fn(),
+        transport: { requestMutation } as unknown as WebUIMutationTransport, mutationsEnabled: true,
+      };
+      const view = render(<ProjectsView {...props} />);
+      const putAway = () => {
+        const next = structuredClone(detail);
+        const [row] = next.project.outcomes[0]!.sessions.splice(1, 1);
+        next.archived_sessions = [{ ...row!, assignment_revision: 4 }];
+        view.rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: next }} />);
+      };
+      return { ...view, props, detail, requestMutation, putAway };
+    }
+    const archive = () => pickFromMenu(
+      screen.getByTestId("session-row-asg_drafting"), "More actions for Drafting", "Archive");
+
+    it("archives in one click, and Undo still works after the row has moved", async () => {
+      const { props, requestMutation, putAway } = archiveView();
+      archive();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      await waitFor(() => expect(props.onMutated).toHaveBeenCalledTimes(1));
+      expect(requestMutation).toHaveBeenCalledWith("projects.assignment.archive", {
+        project_id: "proj_acme", assignment_id: "asg_drafting", archived: true, expected_revision: 3,
+        operation_id: expect.stringMatching(/^op_proj/),
+      }, expect.any(Number));
+      putAway();
+      expect(screen.getByText("Archived Drafting.")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(props.onMutated).toHaveBeenCalledTimes(2));
+      expect(requestMutation).toHaveBeenLastCalledWith("projects.assignment.archive",
+        expect.objectContaining({ archived: false, expected_revision: 4 }), expect.any(Number));
+      expect(screen.getByText("Restored Drafting.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+      const ids = requestMutation.mock.calls.map(call => call[1]!.operation_id);
+      expect(new Set(ids).size).toBe(2);
+    });
+
+    it("lists archived sessions apart, with their chat and Restore", async () => {
+      const { props, requestMutation, putAway } = archiveView();
+      putAway();
+      const group = screen.getByTestId("archived-sessions-proj_acme");
+      expect(group).not.toHaveAttribute("open");
+      expect(group).toHaveTextContent("Archived sessions (1)");
+      const row = within(group).getByTestId("session-row-asg_drafting");
+      expect(within(row).queryByText("Reconnect this chat")).not.toBeInTheDocument();
+      fireEvent.click(within(row).getByText("Open chat"));
+      expect(props.onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting", "session:asg_drafting");
+      fireEvent.click(within(row).getByText("Restore"));
+      await waitFor(() => expect(requestMutation).toHaveBeenCalledWith("projects.assignment.archive",
+        expect.objectContaining({ archived: false, expected_revision: 4 }), expect.any(Number)));
+    });
+
+    it.each(["running", "delivery"])("cannot archive with work in progress (%s)", (busy) => {
+      const { requestMutation } = archiveView((detail) => {
+        const row = detail.project.outcomes[0]!.sessions[1]!;
+        if (busy === "running") row.live_activity.state = "running";
+        else row.active_dispatches = [{ status: "queued" }] as typeof row.active_dispatches;
+      });
+      fireEvent.keyDown(within(screen.getByTestId("session-row-asg_drafting"))
+        .getByRole("button", { name: "More actions for Drafting" }), { key: "Enter" });
+      const item = screen.getByRole("menuitem", { name: /^Archive/ });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      expect(item).toHaveTextContent("Available when its current work is done.");
+      fireEvent.click(item);
+      expect(requestMutation).not.toHaveBeenCalled();
+    });
+
+    it("explains a refusal when the session started working meanwhile", async () => {
+      const { props, requestMutation } = archiveView();
+      requestMutation.mockRejectedValueOnce(new ProjectMutationError(409, "worker_busy", "Busy"));
+      archive();
+      expect(await screen.findByTestId("project-action-error-proj_acme"))
+        .toHaveTextContent("Drafting still has work in progress. Try again when it is done.");
+      expect(props.onMutated).not.toHaveBeenCalled();
+    });
+  });
+
   const confirmationCases = [
-    {
-      label: "End link",
-      title: "End this chat's link?",
-      keep: "Keep link",
-      testId: "session-row-asg_drafting",
-      action: "projects.assignment.end",
-      payload: { project_id: "proj_acme", assignment_id: "asg_drafting", expected_revision: 3 },
-      destructive: true,
-    },
     {
       label: "Revoke",
       title: "Revoke this snapshot?",
@@ -1768,7 +1879,10 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       mutationsEnabled: true,
     };
     const view = render(<ProjectsView {...props} />);
-    const open = () => fireEvent.click(within(screen.getByTestId(action.testId)).getByRole("button", { name: action.label }));
+    const open = () => {
+      const target = screen.getByTestId(action.testId);
+      fireEvent.click(within(target).getByRole("button", { name: action.label }));
+    };
     open();
     return { ...view, props, detail, requestMutation, open };
   }
@@ -1783,10 +1897,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       const confirm = within(dialog).getByRole("button", { name: action.label });
       expect(confirm).toHaveClass("min-h-11");
       expect(confirm.classList.contains("bg-destructive")).toBe(action.destructive);
-      if (action.label === "End link") {
-        expect(dialog).toHaveTextContent("Acme as Drafting");
-        expect(dialog).toHaveTextContent("Shared snapshots for this link are also revoked.");
-      }
       if (action.label === "Revoke") expect(dialog).toHaveTextContent("Comparison v2");
       expect(requestMutation).not.toHaveBeenCalled();
       fireEvent.click(keep);
@@ -1827,9 +1937,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     it("blocks a changed revision or snapshot record until closed and checked again", () => {
       const { props, detail, rerender, requestMutation } = confirmationView(action);
       const changedDetail = structuredClone(detail);
-      if (action.label === "End link") {
-        changedDetail.project.outcomes[0]!.sessions[1]!.assignment_revision = 4;
-      } else if (action.label === "Revoke") {
+      if (action.label === "Revoke") {
         changedDetail.shared_artifacts![0]!.created_at = "2026-12-13T11:21:00Z";
       } else {
         changedDetail.project.outcomes[0]!.outcome_revision = 3;
@@ -1849,9 +1957,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     it("blocks confirmation if its target disappears", () => {
       const { props, detail, rerender, requestMutation } = confirmationView(action);
       const changedDetail = structuredClone(detail);
-      if (action.label === "End link") {
-        changedDetail.project.outcomes[0]!.sessions.splice(1, 1);
-      } else if (action.label === "Revoke") {
+      if (action.label === "Revoke") {
         changedDetail.shared_artifacts = [];
       } else {
         changedDetail.project.outcomes = [];
@@ -2122,10 +2228,11 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       />,
     );
 
-    // Dependent flagged result renders with exact revision mismatch, and ONLY Drafting is badged.
-    expect(screen.getByTestId("flagged-result-ent_draft_v3")).toHaveTextContent(
-      "Draft v3 needs review — used rev 1, current rev 2",
-    );
+    // The flagged result says why, without revision numbers, and ONLY Drafting is badged.
+    const flagged = screen.getByTestId("flagged-result-ent_draft_v3");
+    expect(flagged).toHaveTextContent("Draft v3 needs review");
+    expect(flagged).toHaveTextContent("Budget ceiling changed after draft v3 was produced");
+    expect(flagged).not.toHaveTextContent(/\brev\b/);
     expect(screen.getByTestId("session-needs-review-badge-asg_drafting")).toBeInTheDocument();
     expect(screen.queryByTestId("session-needs-review-badge-asg_research")).not.toBeInTheDocument();
 
@@ -2133,9 +2240,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     const form = screen.getByTestId("correct-decision-form-ent_d1");
     fireEvent.change(within(form).getByLabelText("New value"), {
       target: { value: "RM 22,000" },
-    });
-    fireEvent.change(within(form).getByLabelText("Reason"), {
-      target: { value: "Reserve money for support" },
     });
     fireEvent.click(within(form).getByRole("button", { name: "Save correction" }));
 
@@ -2146,7 +2250,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
         decision_entry_id: "ent_d1",
         expected_revision: 1,
         new_value: "RM 22,000",
-        reason: "Reserve money for support",
       }),
       expect.any(Number),
     ));
@@ -2156,7 +2259,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     expect(onMutated).toHaveBeenCalledWith("proj_acme");
   });
 
-  it("handles origin_reset Reconnect this chat, End link, reuse_denied attach with Start a new chat, outcome controls, and artifacts", async () => {
+  it("handles origin_reset Reconnect this chat, reuse_denied attach with Start a new chat, outcome controls, and artifacts", async () => {
     const onStartNewChat = vi.fn();
     const transport: WebUIMutationTransport = {
       requestMutation: vi.fn(async (action, payload) => {
@@ -2169,21 +2272,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
               details: { reason_code: "mixed_history", requires_fresh_session: true },
             }),
           );
-        }
-        if (action === "projects.artifact.share") {
-          return {
-            operation_id: String(payload?.operation_id ?? ""),
-            replayed: false,
-            artifact: {
-              id: "shart_2",
-              target_assignment_id: "asg_drafting",
-              label: "Quotes",
-              byte_size: 512,
-              media_type: "text/plain",
-              status: "active",
-              created_at: "2026-12-13T11:30:00Z",
-            },
-          };
         }
         return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
       }),
@@ -2203,10 +2291,14 @@ describe("ProjectsView Increment 2 owner mutations", () => {
         transport={transport}
         mutationsEnabled
         onStartNewChat={onStartNewChat}
+        availableSessions={[
+          { key: "websocket:acme-research", title: "Already linked" },
+          { key: "websocket:mixed-chat", title: "Drafting" },
+        ] as ChatSummary[]}
       />,
     );
 
-    // 1. Reconnect this chat on origin_reset session + End link
+    // 1. Reconnect this chat on origin_reset session
     const draftingRow = screen.getByTestId("session-row-asg_drafting");
     expect(draftingRow).toHaveTextContent("Chat reset (/new)");
     fireEvent.click(within(draftingRow).getByRole("button", { name: "Reconnect this chat" }));
@@ -2221,27 +2313,18 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       expect.any(Number),
     ));
 
-    fireEvent.click(within(draftingRow).getByRole("button", { name: "End link" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End link" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.assignment.end",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        assignment_id: "asg_drafting",
-        expected_revision: 3,
-      }),
-      expect.any(Number),
-    ));
-
     // 2. Attach chat -> 409 reuse_denied -> "Start a new chat" action
     const acmeRow = screen.getByTestId("project-row-proj_acme");
-    fireEvent.click(within(acmeRow).getByRole("button", { name: "Link chat" }));
-    const attachForm = screen.getByTestId("attach-assignment-form-proj_acme");
-    fireEvent.change(within(attachForm).getByLabelText("Role"), { target: { value: "Review" } });
-    fireEvent.change(within(attachForm).getByLabelText("Chat session key"), {
-      target: { value: "websocket:mixed-chat" },
-    });
-    fireEvent.click(within(attachForm).getByRole("button", { name: "Link chat" }));
+    pickFromMenu(acmeRow, "More actions for Acme", "Link chat");
+    const chats = screen.getByTestId("link-chat-proj_acme");
+    expect(within(chats).queryByRole("button", { name: "Already linked" })).not.toBeInTheDocument();
+    fireEvent.click(within(chats).getByRole("button", { name: "Drafting" }));
+    // The role comes from the chat name, numbered because Drafting is taken.
+    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
+      "projects.assignment.attach",
+      expect.objectContaining({ project_id: "proj_acme", session_key: "websocket:mixed-chat", role: "Drafting 2" }),
+      expect.any(Number),
+    ));
 
     const deniedBanner = await screen.findByTestId("reuse-denied-proj_acme");
     expect(deniedBanner).toHaveTextContent("Chat contains incompatible history");
@@ -2404,7 +2487,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     );
   });
 
-  it("supports projects.project.create, projects.outcome.create, outcome cancel/reopen, and projects.artifact.share", async () => {
+  it("creates a project from a name and an optional folder, and offers no snapshot form", async () => {
     const transport: WebUIMutationTransport = {
       requestMutation: vi.fn(async (action, payload) => {
         if (action === "projects.project.create") {
@@ -2432,21 +2515,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
               next_action: null,
               revision: 1,
               sessions: [],
-            },
-          };
-        }
-        if (action === "projects.artifact.share") {
-          return {
-            operation_id: String(payload?.operation_id ?? ""),
-            replayed: false,
-            artifact: {
-              id: "shart_new",
-              target_assignment_id: String(payload?.target_assignment_id ?? ""),
-              label: String(payload?.label ?? "Snapshot"),
-              byte_size: 1024,
-              media_type: "text/markdown",
-              status: "active",
-              created_at: "2026-12-13T11:30:00Z",
             },
           };
         }
@@ -2488,39 +2556,22 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     fireEvent.change(within(projForm).getByLabelText("Project name"), {
       target: { value: "Beacon" },
     });
-    fireEvent.change(within(projForm).getByLabelText("Purpose (optional)"), {
-      target: { value: "Mobile sync" },
+    expect(within(projForm).getAllByRole("textbox")).toHaveLength(1);
+    fireEvent.click(within(projForm).getByRole("button", { name: "Add a folder" }));
+    fireEvent.change(within(projForm).getByLabelText("Folder path"), {
+      target: { value: "/workspaces/beacon" },
     });
     fireEvent.click(within(projForm).getByRole("button", { name: "Create project" }));
     await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
       "projects.project.create",
-      expect.objectContaining({ name: "Beacon", purpose: "Mobile sync" }),
+      expect.objectContaining({ name: "Beacon", workspace_refs: ["/workspaces/beacon"] }),
       expect.any(Number),
     ));
 
-    // Share snapshot
-    const acmeRow = screen.getByTestId("project-row-proj_acme");
-    fireEvent.click(within(acmeRow).getByRole("button", { name: "Share snapshot" }));
-    const shareForm = screen.getByTestId("share-artifact-form-proj_acme");
-    fireEvent.change(within(shareForm).getByLabelText("Source session key"), {
-      target: { value: "websocket:acme-research" },
-    });
-    fireEvent.change(within(shareForm).getByLabelText("Source file path"), {
-      target: { value: "/workspaces/acme/comparison.md" },
-    });
-    fireEvent.change(within(shareForm).getByLabelText("Label (optional)"), {
-      target: { value: "Comparison v2" },
-    });
-    fireEvent.click(within(shareForm).getByRole("button", { name: "Share snapshot" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.artifact.share",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        source_session_key: "websocket:acme-research",
-        source_path: "/workspaces/acme/comparison.md",
-        label: "Comparison v2",
-      }),
-      expect.any(Number),
-    ));
+    const more = within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "More actions for Acme" });
+    fireEvent.keyDown(more, { key: "Enter" });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Link chat/), expect.stringMatching(/^Delete project/),
+    ]);
   });
 });

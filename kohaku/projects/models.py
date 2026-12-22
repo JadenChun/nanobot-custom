@@ -209,6 +209,8 @@ class AssignmentRecord(BaseModel):
     revision: int = 1
     started_at: datetime = Field(default_factory=utc_now)
     ended_at: datetime | None = None
+    # Hidden from the Board's session list; the link itself stays active.
+    archived_at: datetime | None = None
 
     @field_validator("id", "project_id", "role")
     @classmethod
@@ -245,7 +247,7 @@ class AssignmentRecord(BaseModel):
     def _validate_started_at(cls, value: datetime) -> datetime:
         return _normalize_utc_datetime(value)
 
-    @field_validator("ended_at")
+    @field_validator("ended_at", "archived_at")
     @classmethod
     def _validate_ended_at(cls, value: datetime | None) -> datetime | None:
         if value is None:
