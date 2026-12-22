@@ -993,3 +993,22 @@
     --tw-exit-rotate: 0 !important;
   }
 }
+
+/* Use the available Board width after the desktop sidebar takes its share. */
+@container (min-width: 42rem) {
+  .board-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 64rem) {
+  .board-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 30%);
+  }
+  .board-layout > .board-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .board-jump {
+    display: none;
+  }
+}

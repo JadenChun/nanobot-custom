@@ -1,3 +1,4 @@
+import { Bell, ChevronDown, Circle, Pin, StickyNote, Trash2 } from "lucide-react";
 import { MarkdownText } from "@/components/MarkdownText";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -178,6 +179,7 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
   }, [active, getToken, kind, limit, session]);
   return {
     rows,
+    more,
     ready,
     footer: (
       <>
@@ -348,7 +350,7 @@ function NoteEditor({
   return (
     <article
       id={note.id}
-      className="min-w-0 rounded-lg border border-border/70 p-3"
+      className="min-w-0 scroll-mt-24 border-t border-border/60 py-3 last:pb-0 [overflow-wrap:anywhere]"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           setEditing(false);
@@ -366,21 +368,22 @@ function NoteEditor({
           onChange={(e) => edit({ title: e.target.value })}
         />
         <button
-          className={link}
+          className={link + " shrink-0 aria-pressed:bg-accent aria-pressed:text-foreground"}
+          aria-label={draft.pinned ? t("board.unpin") : t("board.pin")}
+          title={draft.pinned ? t("board.unpin") : t("board.pin")}
           aria-pressed={draft.pinned}
           onClick={() => edit({ pinned: !draft.pinned })}
         >
-          {draft.pinned
-            ? t("board.unpin", { defaultValue: "Unpin" })
-            : t("board.pin", { defaultValue: "Pin" })}
+          <Pin className="size-4" fill={draft.pinned ? "currentColor" : "none"} aria-hidden />
         </button>
         {saved.current.id && (
           <button
             className={link}
+            title={t("board.deleteNote")}
             aria-label={t("board.deleteNote", { defaultValue: "Delete note" })}
             onClick={() => void remove()}
           >
-            {t("board.delete", { defaultValue: "Delete" })}
+            <Trash2 className="size-4" aria-hidden />
           </button>
         )}
       </div>
@@ -400,7 +403,7 @@ function NoteEditor({
           role="button"
           tabIndex={0}
           aria-label={t("board.editNoteText", { defaultValue: "Edit note text" })}
-          className="min-h-12 cursor-text break-words px-1 text-sm"
+          className="mt-1 min-h-10 cursor-text break-words px-1 text-sm leading-relaxed text-foreground/85"
           onClick={() => setEditing(true)}
           onKeyDown={(e) => {
             if (e.key === "Enter") setEditing(true);
@@ -488,7 +491,7 @@ function NoteEditor({
 
 function Notes({ active }: { active: boolean }) {
   const { t } = useTranslation();
-  const { rows, footer } = useList<Note>("notes", active);
+  const { rows, footer, more, ready } = useList<Note>("notes", active);
   const [newNote, setNewNote] = useState<Note | null>(null);
   const [held, setHeld] = useState<Note[]>([]);
 
@@ -507,12 +510,14 @@ function Notes({ active }: { active: boolean }) {
   const keys = useRef(new Map<string, string>());
   return (
     <section
-      className="rounded-xl border border-border/60 bg-card/30 p-4"
+      className="min-w-0 rounded-xl border border-border/70 bg-muted/20 p-4"
       aria-labelledby="board-notes"
     >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <h2 id="board-notes" className="text-[14px] font-semibold text-foreground">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="board-notes" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
+          <StickyNote className="size-4 text-muted-foreground" aria-hidden />
           {t("board.notes")}
+          {ready && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{visible.length}{more && "+"}</span>}
         </h2>
         <button
           className={link}
@@ -530,12 +535,12 @@ function Notes({ active }: { active: boolean }) {
             : t("board.newNote", { defaultValue: "+ New note" })}
         </button>
       </div>
-      {!newNote && visible.length === 0 ? (
+      {ready && !newNote && visible.length === 0 ? (
         <p className="text-[13px] text-muted-foreground">
           {t("board.noNotes", { defaultValue: "No notes" })}
         </p>
       ) : (
-        <div className="grid gap-3">
+        <div className="grid min-w-0 grid-cols-1">
           {(newNote ? [newNote, ...visible] : visible).map((n) => (
             <NoteEditor
               key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
@@ -561,7 +566,7 @@ function Notes({ active }: { active: boolean }) {
 }
 
 function ReminderRow({ r }: { r: Reminder }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { client } = useClient();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -607,21 +612,22 @@ function ReminderRow({ r }: { r: Reminder }) {
   return (
     <div
       id={r.id}
-      className="flex items-start gap-2 border-b border-border/60 py-2 text-sm"
+      className="flex scroll-mt-24 items-start gap-1 border-t border-border/60 py-2 text-sm last:pb-0"
     >
       {r.state === "active" && (
         <button
           aria-label={t("board.completeReminder", { defaultValue: "Complete {{text}}", text: r.text })}
           disabled={busy}
-          className="touch-target text-lg"
+          className="touch-target inline-flex size-8 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
           onClick={() => change("complete")}
         >
-          ○
+          <Circle className="size-4" aria-hidden />
         </button>
       )}
-      <details className="min-w-0 flex-1">
-        <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-1 py-1">
-          <span className="break-words [overflow-wrap:anywhere]">{r.text}</span>
+      <details className="group min-w-0 flex-1">
+        <summary className="grid min-h-11 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 py-1.5">
+          <span className="font-medium [overflow-wrap:anywhere]">{r.text}</span>
+          <ChevronDown className="size-4 text-muted-foreground group-open:rotate-180" aria-hidden />
           <span
             className={
               overdue
@@ -630,7 +636,7 @@ function ReminderRow({ r }: { r: Reminder }) {
             }
           >
             {overdue ? t("board.overduePrefix", { defaultValue: "Overdue · " }) : ""}
-            {new Date(r.due).toLocaleString()}
+            {new Date(r.due).toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" })}
             {recurring ? " ↻" : ""}
           </span>
         </summary>
@@ -777,14 +783,16 @@ export function BoardSections({ active }: { active: boolean }) {
   }, []);
   const list = useList<Reminder>(history ? "history" : "reminders", active);
   return (
-    <div className="mb-7 grid gap-4 md:grid-cols-2">
+    <div className="board-tools grid min-w-0 grid-cols-1 items-start gap-5">
       <section
-        className="rounded-xl border border-border/60 bg-card/30 p-4"
+        className="min-w-0 rounded-xl border border-border/70 bg-muted/20 p-4"
         aria-labelledby="board-reminders"
       >
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <h2 id="board-reminders" className="text-[14px] font-semibold text-foreground">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="board-reminders" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
+            <Bell className="size-4 text-muted-foreground" aria-hidden />
             {t("board.reminders")}
+            {list.ready && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{list.rows.length}{list.more && "+"}</span>}
           </h2>
           <button className={link} onClick={() => setHistory(!history)}>
             {history

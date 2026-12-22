@@ -10,6 +10,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Bell,
+  StickyNote,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -267,7 +269,7 @@ export function ProjectsView(props: ProjectsViewProps) {
             </button>
           ) : null}
         </div>
-        {board ? <h1 className="text-[15px] font-semibold">{title}</h1> : controls}
+        {board ? <h1 className="mr-auto text-[15px] font-semibold">{title}</h1> : controls}
       </header>
 
       <div
@@ -276,11 +278,36 @@ export function ProjectsView(props: ProjectsViewProps) {
         onScroll={(event) => {
           onScrollPositionChange?.(event.currentTarget.scrollTop);
         }}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [container-type:inline-size]"
       >
-        <div className="mx-auto w-full max-w-[960px] px-4 py-6 sm:px-6 sm:py-7">
+        {board && showProjects && (
+          <nav aria-label={title} className="board-jump sticky top-0 z-10 flex flex-wrap justify-evenly border-b border-border bg-background">
+            {[
+              { id: "board-projects", label: t("projects.title"), Icon: Folder },
+              { id: "board-reminders", label: t("board.reminders"), Icon: Bell },
+              { id: "board-notes", label: t("board.notes"), Icon: StickyNote },
+            ].map(({ id, label, Icon }) => (
+              <button key={id} type="button"
+                className="inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => {
+                  const heading = document.getElementById(id);
+                  heading?.scrollIntoView({ block: "start" });
+                  heading?.focus({ preventScroll: true });
+                }}>
+                <Icon className="size-4" aria-hidden />{label}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className={cn("mx-auto w-full px-4 py-5 sm:px-6 sm:py-7",
+          board && showProjects ? "board-layout grid max-w-[1280px] items-start gap-6" : "max-w-[960px]",
+        )}>
+          {showProjects && (
+            <div className="min-w-0">
+              <ProjectsSection {...props} controls={board ? controls : null} />
+            </div>
+          )}
           {board && <BoardSections active={active} />}
-          {showProjects && <ProjectsSection {...props} controls={board ? controls : null} />}
         </div>
       </div>
     </section>
@@ -449,7 +476,7 @@ function ProjectsSection({
     <>
       <div className={cn("mb-6 flex flex-wrap items-center gap-2", !controls && "justify-between")}>
         <div className={controls ? "contents" : undefined}>
-          <Heading className={cn("font-semibold tracking-tight text-foreground",controls?"mr-auto text-[15px]":"text-[20px]")}>
+          <Heading id="board-projects" tabIndex={-1} className="mr-auto scroll-mt-24 text-xl font-semibold tracking-tight text-foreground">
             {t("projects.title")}
           </Heading>
           {overview ? (
@@ -1003,12 +1030,13 @@ function ProjectRow({
   return (
     <article
       data-testid={`project-row-${project.id}`}
-      className="rounded-xl border border-border/65 bg-card/35 transition-colors hover:border-border/90"
+      className="min-w-0 rounded-xl border border-border/75 bg-card/35 transition-colors hover:border-border [overflow-wrap:anywhere]"
     >
       <div className="space-y-1.5 px-4 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 className="break-words text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
+            <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <h2 className="min-w-0 break-words text-base font-semibold text-foreground [overflow-wrap:anywhere]">
               {project.name}
             </h2>
             {running > 0 ? (
@@ -1059,7 +1087,8 @@ function ProjectRow({
           </div>
         </div>
         {project.summary || project.purpose ? (
-          <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className={cn("text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]",
+            !expanded && "line-clamp-3")}>
             {project.summary || project.purpose}
           </p>
         ) : null}
@@ -1125,7 +1154,7 @@ function ProjectRow({
       ) : null}
 
       {activeSessions.length > 0 ? (
-        <div className="border-t border-border/50 px-4 py-3">
+        <div className="border-t border-border/50 px-4">
           <div className="divide-y divide-border/50">
             {activeSessions.map((row) => (
               <SessionAssignmentRow
@@ -1140,7 +1169,7 @@ function ProjectRow({
                 onMutated={onMutated}
                 onOpenChat={onOpenChat}
                 projectName={project.name}
-                onRequestConfirm={setConfirmation}
+                onRequestConfirm={expanded ? setConfirmation : undefined}
               />
             ))}
           </div>
@@ -1976,7 +2005,7 @@ function AttentionRow({
   return (
     <div
       data-testid={`attention-item-${item.id}`}
-      className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2.5 sm:flex-nowrap"
+      className="flex flex-col items-start gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2.5 sm:flex-row sm:justify-between"
     >
       <div className="flex min-w-0 flex-1 items-start gap-2">
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
@@ -2047,6 +2076,7 @@ function SessionAssignmentRow({
 
   const direction = formatActivityDirection(row.live_activity, t);
   const resultText = formatSettlementResult(row.progress, t);
+  const longReport = resultText.length > 180 || resultText.split("\n").length > 3;
   const resultTime = formatObservedTimestamp(row.progress.last_result_at, i18n.language);
   const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
   const focusId = `session:${row.assignment_id}`;
@@ -2184,17 +2214,29 @@ function SessionAssignmentRow({
           {direction.text}
         </p>
 
-        {/* Fact 2: Last confirmed result + next step */}
-        <p className="break-words text-[12px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
-          <span>{resultText}</span>
-          {resultTime ? <span> · {resultTime}</span> : null}
-          {row.progress.next_action ? (
-            <span> · {t("projects.result.next", { action: row.progress.next_action })}</span>
-          ) : null}
-          {row.progress.evidence_status === "unavailable" ? (
-            <span> · {t("projects.result.evidenceUnavailable")}</span>
-          ) : null}
-        </p>
+        <div className="space-y-1.5 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          {row.progress.next_action && (
+            <p className="border-l-2 border-primary/40 pl-2.5 text-foreground">
+              {t("projects.result.next", { action: row.progress.next_action })}
+            </p>
+          )}
+          {longReport ? (
+            <details>
+              <summary className="cursor-pointer py-1 font-medium hover:text-foreground">
+                {row.progress.settlement_status !== "covered" && (
+                  <span>{formatSettlementResult({ ...row.progress, last_result_summary: null }, t)} · </span>
+                )}
+                {t("board.fullReport", "Full report")}{resultTime && ` · ${resultTime}`}
+              </summary>
+              <p className="whitespace-pre-wrap py-1">{resultText}</p>
+            </details>
+          ) : (
+            <p><span>{resultText}</span>{resultTime && <span className="text-xs"> · {resultTime}</span>}</p>
+          )}
+          {row.progress.evidence_status === "unavailable" && (
+            <p>{t("projects.result.evidenceUnavailable")}</p>
+          )}
+        </div>
 
         {/* Fact 3: Attention / External wait (explicitly separated) */}
         {row.attention.external_wait ? (
