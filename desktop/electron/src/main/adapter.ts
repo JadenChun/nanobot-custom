@@ -42,6 +42,8 @@ export type LifecycleResult = {
   handle: string | null;
 };
 
+export type BrowserHostAddress = { url: string; token: string; pid: number };
+
 export type BootstrapResult = {
   origin: string;
   secret: string;
@@ -88,6 +90,7 @@ export class PipeAdapter {
   private requestId = 0;
   private outstanding: PendingResponse | null = null;
   private foregroundAttach = false;
+  private browserHost = false;
   /** Frames and the single terminal failure, in arrival order. */
   private readonly inbox: Array<Buffer | AdapterFailure> = [];
   private inputEnded = false;
@@ -176,6 +179,7 @@ export class PipeAdapter {
       throw new AdapterFailure("protocol_invalid");
     }
     this.foregroundAttach = value.capabilities.includes("foreground-attach-v1");
+    this.browserHost = value.capabilities.includes("browser-host-v1");
     return value;
   }
 
@@ -240,6 +244,22 @@ export class PipeAdapter {
 
   status(handle: string): Promise<LifecycleResult> {
     return this.lifecycle("status", { handle }, 3_000);
+  }
+
+  /** Whether the backend can hand the in-app browser to the gateway. Known after `hello`. */
+  get browserHostSupported(): boolean {
+    return this.browserHost;
+  }
+
+  /** Publishes where the gateway finds the in-app browser. Older backends have no such op. */
+  async publishBrowserHost(handle: string, host: BrowserHostAddress): Promise<void> {
+    if (!this.browserHost) return;
+    await this.request("browser_host", { handle, ...host }, 3_000);
+  }
+
+  async clearBrowserHost(handle: string): Promise<void> {
+    if (!this.browserHost) return;
+    await this.request("browser_host", { handle, clear: true }, 3_000);
   }
 
   async bootstrap(handle: string): Promise<BootstrapResult> {

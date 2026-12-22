@@ -651,3 +651,100 @@ describe("Computer use preview docked under the session summary", () => {
     expect(screen.getByTestId("dock")).toContainElement(docked);
   });
 });
+
+describe("Computer use preview with browser tiles", () => {
+  const browser = (over: Partial<ComputerUseStateEvent> = {}) =>
+    state({
+      window_id: "browser:view-1",
+      session: "websocket:chat-a",
+      app: "Browser",
+      title: "Sign in",
+      ...over,
+    });
+
+  function setup() {
+    const client = makeClient();
+    client.connect();
+    const socket = lastSocket();
+    socket.fakeOpen();
+    render(
+      <ClientProvider client={client} token="t">
+        <ComputerUseProvider sessionKey={null}>
+          <div className="relative">
+            <ComputerUsePip />
+          </div>
+        </ComputerUseProvider>
+      </ClientProvider>,
+    );
+    return { socket };
+  }
+
+  const takeControl = vi.fn();
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    takeControl.mockClear();
+    (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop = {
+      browser: { available: async () => true, place: vi.fn(), navigate: vi.fn(), takeControl, onEvent: () => () => {} },
+    };
+  });
+
+  afterEach(() => {
+    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+  });
+
+  it("turns Stop into Take over, which holds the page through the desktop app", () => {
+    const { socket } = setup();
+    act(() => socket.fakeMessage(browser()));
+    act(() => socket.fakeMessage(frame({ window_id: "browser:view-1", ts: 1 })));
+    expect(screen.getByText("Browser · Sign in")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByTestId("computer-use-stop-all")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("computer-use-take-over"));
+    expect(takeControl).toHaveBeenCalledWith({ session_key: "websocket:chat-a", held: true });
+    expect(socket.frames().some((f) => f.type === "computer_use_stop")).toBe(false);
+  });
+
+  it("hands the page back while the user is in control", () => {
+    const { socket } = setup();
+    act(() => socket.fakeMessage(browser({ state: "paused" })));
+    const button = screen.getByTestId("computer-use-take-over");
+    expect(button).toHaveTextContent("Hand back");
+    fireEvent.click(button);
+    expect(takeControl).toHaveBeenCalledWith({ session_key: "websocket:chat-a", held: false });
+  });
+
+  it("is disabled once the page has gone", () => {
+    const { socket } = setup();
+    act(() => socket.fakeMessage(browser({ state: "stopped" })));
+    expect(screen.getByTestId("computer-use-take-over")).toBeDisabled();
+    act(() => socket.fakeMessage(browser({ state: "working" })));
+    expect(screen.getByTestId("computer-use-take-over")).toBeEnabled();
+  });
+
+  it("asks the gateway when there is no desktop bridge, as Mobile does", () => {
+    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+    const { socket } = setup();
+    act(() => socket.fakeMessage(browser()));
+    fireEvent.click(screen.getByTestId("computer-use-take-over"));
+    expect(takeControl).not.toHaveBeenCalled();
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_take_control", session: "websocket:chat-a", held: true,
+    });
+
+    act(() => socket.fakeMessage(browser({ state: "paused" })));
+    fireEvent.click(screen.getByTestId("computer-use-take-over"));
+    expect(socket.sent.map((raw) => JSON.parse(raw)).at(-1)).toEqual({
+      type: "browser_take_control", session: "websocket:chat-a", held: false,
+    });
+  });
+
+  it("keeps Stop for screen windows and marks the card as an overlay", () => {
+    const { socket } = setup();
+    act(() => socket.fakeMessage(state()));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(screen.queryByTestId("computer-use-take-over")).toBeNull();
+    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-browser-overlay");
+  });
+});

@@ -1341,6 +1341,8 @@ export interface SettingsPayload {
     browser: {
       cdp_url: string;
       attached: boolean;
+      target: "auto" | "desktop" | "external" | "isolated";
+      desktop_available: boolean;
       pin_tab: boolean;
       session: string;
       launch_command: string;
@@ -1953,6 +1955,7 @@ export interface WebSearchSettingsUpdate {
   useJinaReader?: boolean;
   fetchProvider?: string;
   browserCdpUrl?: string;
+  browserTarget?: "auto" | "desktop" | "external" | "isolated";
   browserPinTab?: boolean;
   browserSession?: string;
   browserLaunchCommand?: string;
@@ -2088,6 +2091,26 @@ export interface ComputerUseStateEvent {
   state: ComputerUseTileState;
 }
 
+/** One page of Kohaku Desktop's in-app browser, as the gateway reports it. */
+export interface BrowserViewState {
+  view_id: string;
+  session_key: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  can_go_back: boolean;
+  can_go_forward: boolean;
+  user_control: boolean;
+  crashed: boolean;
+}
+
+/** The full list on every change; `available` is false when no Desktop host is published. */
+export interface BrowserViewStateEvent {
+  event: "browser_view_state";
+  available: boolean;
+  views: BrowserViewState[];
+}
+
 export interface ComputerUseFrameEvent {
   event: "computer_use_frame";
   window_id: string;
@@ -2100,6 +2123,7 @@ export type InboundEvent =
   | { event: "ready"; chat_id: string; client_id: string; harness_capabilities?: HarnessCapabilities }
   | ComputerUseStateEvent
   | ComputerUseFrameEvent
+  | BrowserViewStateEvent
   | {
       event: "external_approval";
       chat_id: string;
@@ -2687,6 +2711,9 @@ export type Outbound =
   | { type: "computer_use_unsubscribe"; frames: boolean }
   | { type: "computer_use_stop"; session: string }
   | { type: "computer_use_stop_all" }
+  | { type: "browser_view_subscribe" }
+  | { type: "browser_view_unsubscribe" }
+  | { type: "browser_take_control"; session: string; held: boolean }
   | {
       type: "attachment";
       request_id: string;

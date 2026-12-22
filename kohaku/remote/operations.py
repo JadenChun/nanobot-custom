@@ -25,6 +25,13 @@ CHAT_MUTATIONS = frozenset({
 })
 
 
+# Live View and browser-view subscriptions only watch: a viewer needs read access, not write.
+VIEW_ONLY_FRAMES = frozenset({
+    "computer_use_subscribe", "computer_use_unsubscribe",
+    "browser_view_subscribe", "browser_view_unsubscribe",
+})
+
+
 def mobile_mutation_allowed(scopes: Collection[str], action: str) -> bool:
     """Intersect the operation allowlist with the live grant's action scope."""
     if action in {"run.stop", "run.steer", "run.approve"}:
@@ -58,6 +65,10 @@ def mobile_frame_allowed(scopes: Collection[str], envelope: Mapping[str, object]
         return False
     if kind == "attach":
         return "chat.read" in scopes
+    if kind in VIEW_ONLY_FRAMES:
+        return "chat.read" in scopes and "owner" in scopes and any(
+            spec.enabled and spec.scope in scopes for spec in specs
+        )
     if "chat.write" not in scopes:
         return False
     if kind == "message":

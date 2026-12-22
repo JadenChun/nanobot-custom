@@ -1,5 +1,6 @@
 import {
   ArrowRightLeft,
+  Hand,
   Maximize2,
   Minimize2,
   Minus,
@@ -29,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
+import { desktopBrowserApi } from "@/lib/desktop-host";
 import type { KohakuClient } from "@/lib/kohaku-client";
 import type {
   ComputerUseFrameEvent,
@@ -320,6 +322,11 @@ const DOT_CLASS: Record<ComputerUseTile["state"], string> = {
 
 function frameSrc(frame: string): string {
   return `data:image/jpeg;base64,${frame}`;
+}
+
+/** Tiles of the agent's in-app browser (window id `browser:<view_id>`), not of a screen window. */
+function isBrowserTile(tile: ComputerUseTile): boolean {
+  return tile.windowId.startsWith("browser:");
 }
 
 function tileLabel(tile: ComputerUseTile): string {
@@ -843,6 +850,7 @@ export function ComputerUsePip({
   if (!live || !live.shown || !live.tile) return null;
   const { tile, list } = live;
   const stateLabel = (state: ComputerUseTile["state"]) => t(`thread.computerUse.state.${state}`);
+  const browserApi = desktopBrowserApi();
   const floating = narrow || docked ? undefined : floatingStyle(corner, rightInset, bottomInset);
   const placementAttr = narrow ? "top" : placement;
   const movePreview = () => {
@@ -860,6 +868,7 @@ export function ComputerUsePip({
       key="pill"
       ref={cardRef}
       data-testid="computer-use-pip"
+      data-browser-overlay=""
       data-collapsed="true"
       data-placement={placementAttr}
       style={floating}
@@ -895,6 +904,7 @@ export function ComputerUsePip({
       role="region"
       aria-label={t("thread.computerUse.title")}
       data-testid="computer-use-pip"
+      data-browser-overlay=""
       data-placement={placementAttr}
       data-size={narrow || docked ? "compact" : prefs.size}
       data-dragging={dragView ? "true" : undefined}
@@ -1047,18 +1057,42 @@ export function ComputerUsePip({
             </span>
           )}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 px-2"
-          disabled={tile.state === "stopped"}
-          onClick={() => live.client.stopComputerUse(tile.session)}
-        >
-          <Square className="mr-1 h-3 w-3" aria-hidden />
-          {t("thread.computerUse.stop")}
-        </Button>
-        {list.length > 1 ? (
+        {isBrowserTile(tile) ? (
+          // The agent's browser is a page in the desktop app, not a process to stop: the
+          // button hands the page to the user (and back).
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 px-2"
+            data-testid="computer-use-take-over"
+            disabled={tile.state === "stopped"}
+            onClick={() => {
+              const held = tile.state !== "paused";
+              // Desktop holds the page itself; any other client asks the gateway to.
+              if (browserApi) browserApi.takeControl({ session_key: tile.session, held });
+              else live.client.takeBrowserControl(tile.session, held);
+            }}
+          >
+            <Hand className="mr-1 h-3 w-3" aria-hidden />
+            {tile.state === "paused"
+              ? t("thread.browser.handBack", "Hand back")
+              : t("thread.browser.takeOver", "Take over")}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 px-2"
+            disabled={tile.state === "stopped"}
+            onClick={() => live.client.stopComputerUse(tile.session)}
+          >
+            <Square className="mr-1 h-3 w-3" aria-hidden />
+            {t("thread.computerUse.stop")}
+          </Button>
+        )}
+        {list.some((entry) => !isBrowserTile(entry)) && list.length > 1 ? (
           <Button
             type="button"
             variant="outline"
@@ -1086,6 +1120,7 @@ export function ComputerUsePip({
           <div
             aria-hidden
             data-testid="computer-use-pip-ghost"
+            data-browser-overlay=""
             data-target={dragView?.target}
             className="absolute z-[15] rounded-xl border-2 border-dashed border-primary/50 bg-primary/[0.06] transition-[left,top,width,height] duration-150 ease-out motion-reduce:transition-none"
             style={{

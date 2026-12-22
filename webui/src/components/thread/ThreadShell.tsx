@@ -2,7 +2,7 @@ import { BoardNotices } from "@/components/board/Board";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FilePen, FileText, Images, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
+import { Bot, FilePen, FileText, Globe, Images, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -27,6 +27,7 @@ import {
   ComputerUsePip,
   ComputerUseProvider,
 } from "@/components/thread/ComputerUseLiveView";
+import { BrowserPanel } from "@/components/thread/browser/BrowserPanel";
 import { GeneratedAssetsPanel } from "@/components/thread/GeneratedAssetsSheet";
 import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
@@ -61,6 +62,7 @@ import type {
 import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { SessionProcessStrip } from "@/components/thread/SessionProcessList";
+import { useBrowserViews, useDesktopBrowserAvailable } from "@/hooks/useBrowserViews";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
 import { ProcessTerminalPanel } from "@/components/thread/process/ProcessTerminalPanel";
@@ -2107,7 +2109,40 @@ export function ThreadShell({
   const activeChildHistoryInspection = childHistoryInspection?.parentKey === historyKey
     ? childHistoryInspection
     : null;
+  // The agent's browser, when this is the desktop app and the gateway has a page for the chat.
+  const { gatewayAvailable: browserGatewayAvailable, views: browserViews } = useBrowserViews();
+  const browserAvailable = useDesktopBrowserAvailable(browserGatewayAvailable);
+  const browserView = browserAvailable && historyKey && !temporary
+    ? browserViews.find((candidate) => candidate.session_key === historyKey) ?? null
+    : null;
+  // Open the tab when a page appears while the chat is on screen, not for pages that were
+  // already there when the chat was opened.
+  const browserSeenRef = useRef<{ key: string | null; ids: Set<string> | null }>({ key: null, ids: null });
+  const browserViewId = browserView?.view_id ?? null;
+  // In a narrow window the panel is a full-screen modal; a new page must not pop that open.
+  const browserDockableRef = useRef(false);
+  browserDockableRef.current = shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
+  useEffect(() => {
+    const seen = browserSeenRef.current;
+    if (seen.key !== historyKey) {
+      browserSeenRef.current = { key: historyKey, ids: null };
+    }
+    if (!browserAvailable) return;
+    const known = browserSeenRef.current.ids;
+    if (known === null) {
+      // The first report for this chat only records what already exists.
+      browserSeenRef.current.ids = new Set(browserViewId ? [browserViewId] : []);
+      return;
+    }
+    if (browserViewId && !known.has(browserViewId)) {
+      known.add(browserViewId);
+      if (!browserDockableRef.current) return;
+      openInspectorTab("browser");
+      setInspectorCollapsed(false);
+    }
+  }, [browserAvailable, browserViewId, historyKey, openInspectorTab]);
   const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
+    if (key === "browser") return browserView !== null;
     if (key === "assets") return Boolean(historyKey) && !temporary;
     if (key === "subagent") return activeChildHistoryInspection !== null;
     if (key.startsWith("file:")) return Boolean(historyKey);
@@ -3894,6 +3929,15 @@ export function ThreadShell({
     setInspectorCollapsed(false);
   }, [closeInspectorTab, historyKey, inspectorCollapsed, inspectorTab, openInspectorTab, temporary]);
 
+  const handleToggleBrowserInspector = useCallback(() => {
+    if (inspectorTab === "browser" && !inspectorCollapsed) {
+      closeInspectorTab("browser");
+      return;
+    }
+    openInspectorTab("browser");
+    setInspectorCollapsed(false);
+  }, [closeInspectorTab, inspectorCollapsed, inspectorTab, openInspectorTab]);
+
   const hasSessionProcesses = !!processControls?.processes.length;
   const handleToggleInspectorPanel = useCallback(() => {
     if (inspectorOpen) {
@@ -4328,6 +4372,19 @@ export function ThreadShell({
   const canToggleInspector = Boolean(historyKey && !temporary) || hasSessionProcesses || inspectorTab !== null;
   const generatedAssetsAction = canToggleInspector ? (
     <>
+      {browserView ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t("thread.browser.open", "Browser")}
+          aria-pressed={inspectorOpen && inspectorTab === "browser"}
+          onClick={handleToggleBrowserInspector}
+          className="host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85 hover:bg-accent/40 hover:text-foreground"
+        >
+          <Globe className="h-4 w-4" aria-hidden />
+        </Button>
+      ) : null}
       {historyKey && !temporary ? (
         <Button
           type="button"
@@ -4604,6 +4661,24 @@ export function ThreadShell({
         label: t("thread.inspector.subagents", "Subagents"),
         closeLabel: t("thread.delegatedChild.closeActivity", "Close subagent activity"),
         content: childHistoryOverlay,
+      });
+    } else if (key === "browser") {
+      if (!historyKey || !browserView) continue;
+      inspectorTabs.push({
+        key,
+        icon: Globe,
+        label: t("thread.browser.title", "Browser"),
+        closeLabel: t("thread.browser.close", "Close browser"),
+        content: (
+          <BrowserPanel
+            key={browserView.view_id}
+            sessionKey={historyKey}
+            view={browserView}
+            docked={inspectorDocked}
+            visible={inspectorVisible && isSelected}
+            onClose={() => closeInspectorTab(key)}
+          />
+        ),
       });
     } else if (key === "assets") {
       if (!historyKey) continue;

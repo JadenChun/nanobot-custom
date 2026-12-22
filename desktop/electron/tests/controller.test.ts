@@ -163,6 +163,21 @@ class FakeAdapter implements ControllerAdapter {
     return this.answer<BootstrapResult>(this.world.bootstrapResponse);
   }
 
+  browserHostSupported = false;
+  readonly browserHostCalls: string[] = [];
+  browserHostFails = false;
+
+  async publishBrowserHost(handle: string, host: { url: string; token: string; pid: number }): Promise<void> {
+    this.use(`browser_host ${handle}`);
+    this.browserHostCalls.push(`publish ${handle} ${host.url} ${host.pid}`);
+    if (this.browserHostFails) throw new AdapterFailure("adapter_timeout");
+  }
+
+  async clearBrowserHost(handle: string): Promise<void> {
+    this.use(`browser_host_clear ${handle}`);
+    this.browserHostCalls.push(`clear ${handle}`);
+  }
+
   async shutdown(): Promise<void> {
     if (!this.closed) this.world.log.push("shutdown");
     this.closed = true;
@@ -1113,5 +1128,83 @@ describe("operation replies", () => {
     const disposed = create();
     await disposed.dispose();
     await expect(disposed.openChat()).rejects.toBe("desktop_unavailable");
+  });
+});
+
+describe("in-app browser descriptor", () => {
+  const spawnWith = (supported: boolean, setup?: (adapter: FakeAdapter) => void) => () => {
+    const adapter = new FakeAdapter(world);
+    adapter.browserHostSupported = supported;
+    setup?.(adapter);
+    world.adapters.push(adapter);
+    return adapter;
+  };
+  const publisher = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      browserHost: {
+        pid: 777,
+        address: async () => {
+          calls.push("address");
+          return { url: "http://127.0.0.1:5000", token: "t".repeat(64) };
+        },
+      },
+    };
+  };
+
+  it("publishes the host once the chat page is running", async () => {
+    const { calls, browserHost } = publisher();
+    await connected({ browserHost, spawnAdapter: spawnWith(true) });
+
+    expect(calls).toEqual(["address"]);
+    expect(world.adapters[0]?.browserHostCalls).toEqual([
+      expect.stringMatching(/^publish .+ http:\/\/127\.0\.0\.1:5000 777$/),
+    ]);
+  });
+
+  it("does not start the host for a backend without the capability", async () => {
+    const { calls, browserHost } = publisher();
+    await connected({ browserHost, spawnAdapter: spawnWith(false) });
+
+    expect(calls).toEqual([]);
+    expect(world.adapters[0]?.browserHostCalls).toEqual([]);
+  });
+
+  it("keeps the chat running when publishing fails, and retires only that adapter", async () => {
+    const { browserHost } = publisher();
+    const controller = await connected({
+      browserHost,
+      spawnAdapter: spawnWith(true, (adapter) => {
+        adapter.browserHostFails = true;
+      }),
+    });
+
+    expect(controller.snapshot()).toMatchObject({ state: "running", code: "gateway_ready" });
+    expect(world.adapters[0]?.closed).toBe(true);
+  });
+
+  it("keeps the adapter when the in-app browser itself cannot start", async () => {
+    const controller = await connected({
+      browserHost: { pid: 777, address: () => Promise.reject(new Error("no port")) },
+      spawnAdapter: spawnWith(true),
+    });
+
+    expect(controller.snapshot()).toMatchObject({ state: "running", code: "gateway_ready" });
+    expect(controller.browserPublished).toBe(false);
+    expect(world.adapters[0]?.closed).toBe(false);
+    expect(world.adapters[0]?.browserHostCalls).toEqual([]);
+  });
+
+  it("clears the descriptor before the app exits", async () => {
+    const { browserHost } = publisher();
+    const controller = await connected({ browserHost, spawnAdapter: spawnWith(true) });
+    const adapter = world.adapters[0]!;
+
+    await controller.quit();
+    await advance();
+
+    expect(adapter.browserHostCalls.at(-1)).toMatch(/^clear /);
+    expect(host.exits).toEqual([0]);
   });
 });

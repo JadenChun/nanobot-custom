@@ -17,6 +17,7 @@ export type InspectorTabKey =
   | "subagents"
   | "subagent"
   | "assets"
+  | "browser"
   | `process:${string}`
   | `file:${string}`;
 

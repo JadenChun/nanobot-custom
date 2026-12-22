@@ -30,6 +30,7 @@ export const DEFAULT_WEB_SEARCH_FORM: WebSearchSettingsUpdate = {
   useJinaReader: true,
   fetchProvider: "auto",
   browserCdpUrl: "",
+  browserTarget: "auto",
   browserPinTab: true,
   browserSession: "default",
   browserLaunchCommand: "",
@@ -49,6 +50,7 @@ export function webSearchFormFromPayload(
     useJinaReader: payload.web.fetch.use_jina_reader,
     fetchProvider: payload.web.fetch.provider,
     browserCdpUrl: payload.web.browser.cdp_url,
+    browserTarget: payload.web.browser.target,
     browserPinTab: payload.web.browser.pin_tab,
     browserSession: payload.web.browser.session,
     browserLaunchCommand: payload.web.browser.launch_command,
@@ -121,7 +123,14 @@ export function WebSettings({
   const effectiveFetchProvider = form.fetchProvider ?? settings.web.fetch.provider;
   const browser = settings.web.browser;
   const effectiveCdpUrl = form.browserCdpUrl ?? browser.cdp_url;
+  const effectiveTarget = form.browserTarget ?? browser.target;
   const effectivePinTab = form.browserPinTab ?? browser.pin_tab;
+  const targetOptions: { name: typeof browser.target; label: string }[] = [
+    { name: "auto", label: tx("settings.values.auto", "Auto") },
+    { name: "desktop", label: tx("settings.values.browserTargetDesktop", "Kohaku Desktop") },
+    { name: "external", label: tx("settings.values.browserTargetExternal", "Shared Chrome") },
+    { name: "isolated", label: tx("settings.values.browserTargetIsolated", "Isolated") },
+  ];
   const effectiveSession = form.browserSession ?? browser.session;
   const effectiveLaunchCommand = form.browserLaunchCommand ?? browser.launch_command;
   const effectiveLaunchWait = form.browserLaunchWaitSeconds ?? browser.launch_wait_seconds;
@@ -133,6 +142,7 @@ export function WebSettings({
   ];
   const browserDirty =
     effectiveCdpUrl !== browser.cdp_url ||
+    effectiveTarget !== browser.target ||
     effectivePinTab !== browser.pin_tab ||
     effectiveSession !== browser.session ||
     effectiveLaunchCommand !== browser.launch_command ||
@@ -324,6 +334,31 @@ export function WebSettings({
       <section>
         <SettingsSectionTitle>{tx("settings.sections.browserSession", "Browser session")}</SettingsSectionTitle>
         <SettingsGroup>
+          <SettingsRow
+            title={tx("settings.rows.browserTarget", "Browser")}
+            description={tx(
+              "settings.help.browserTarget",
+              "Where the agent's browser runs. Auto uses the in-app browser in Kohaku Desktop when it is running, then the shared Chrome below, then an isolated profile.",
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <StatusPill tone={browser.desktop_available ? "success" : "neutral"}>
+                {browser.desktop_available
+                  ? tx("settings.values.desktopBrowserReady", "Desktop browser ready")
+                  : tx("settings.values.desktopBrowserAbsent", "Desktop browser not running")}
+              </StatusPill>
+              <ProviderPicker
+                providers={targetOptions}
+                value={effectiveTarget}
+                emptyLabel={tx("settings.values.auto", "Auto")}
+                showProviderLogos={false}
+                onChange={(name) => {
+                  const browserTarget = targetOptions.find((option) => option.name === name)?.name;
+                  if (browserTarget) onChangeForm((prev) => ({ ...prev, browserTarget }));
+                }}
+              />
+            </div>
+          </SettingsRow>
           <SettingsRow
             title={tx("settings.rows.browserAttach", "Attach URL")}
             description={tx(

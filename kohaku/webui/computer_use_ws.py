@@ -11,18 +11,23 @@ The WebSocket channel owns transport; this module owns the four client actions
 
 Server events are ``computer_use_state`` and ``computer_use_frame`` (see
 ``kohaku.computer_use.live_view``). Only authenticated WebUI connections may use these.
-When ``computer_use`` is disabled or its extra is missing, subscribe is a no-op.
+When ``computer_use`` is disabled or its extra is missing, there are no windows to show; the
+subscription still serves Kohaku Desktop's browser tiles (``kohaku.webui.browser_live``), which
+use the same events with window ids ``browser:<view_id>``.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from loguru import logger
+
+from kohaku.webui.browser_live import BrowserLiveSource
 
 if TYPE_CHECKING:
     from kohaku.computer_use.live_view import FrameEvent, LiveView, StateEvent
@@ -33,6 +38,8 @@ COMPUTER_USE_TYPES = frozenset({
     "computer_use_stop", "computer_use_stop_all",
 })
 _MAX_SESSION_LENGTH = 256
+# A phone watches over a private network link: at most one picture a second per window.
+MOBILE_FRAME_INTERVAL_S = 1.0
 _INVALID = "invalid_computer_use_payload"
 
 
@@ -78,6 +85,13 @@ class _Subscription:
     viewers: int = 0  # subscriptions that want frames
 
 
+async def _configured_fps(config_path: Path | None) -> float:
+    from kohaku.config.loader import load_config
+
+    config = await asyncio.to_thread(load_config, config_path)
+    return float(config.tools.computer_use.live_view_fps)
+
+
 async def _default_live_view(config_path: Path | None) -> LiveView | None:
     from kohaku.agent.tools.computer_use import live_view_for
     from kohaku.config.loader import load_config
@@ -100,8 +114,14 @@ class ComputerUseWire:
         trusted: Callable[[Any], bool],
         live_view: Callable[[], Awaitable[LiveView | None]],
         service: Callable[[], ComputerUseService | None] = _default_service,
+        browser: BrowserLiveSource | None = None,
+        frame_interval: Callable[[Any], float] = lambda _connection: 0.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._send = send_event
+        self._frame_interval = frame_interval
+        self._clock = clock
+        self._browser = browser if browser is not None else BrowserLiveSource()
         self._trusted = trusted
         self._live_view = live_view
         self._service = service
@@ -111,9 +131,12 @@ class ComputerUseWire:
     def for_config_path(
         cls, send_event: SendEvent, *, trusted: Callable[[Any], bool],
         config_path: Callable[[], Path | None],
+        frame_interval: Callable[[Any], float] = lambda _connection: 0.0,
     ) -> ComputerUseWire:
         return cls(send_event, trusted=trusted,
-                   live_view=lambda: _default_live_view(config_path()))
+                   live_view=lambda: _default_live_view(config_path()),
+                   browser=BrowserLiveSource(fps=lambda: _configured_fps(config_path())),
+                   frame_interval=frame_interval)
 
     def subscriber_count(self, connection: Any) -> tuple[int, int]:
         sub = self._subs.get(connection)
@@ -142,16 +165,35 @@ class ComputerUseWire:
                 # Unknown sessions are ignored so a stale tile can't pre-stop a future run.
                 await service.stop(command["session"] or "")
 
+    def _sink(self, connection: Any) -> Callable[[str, Mapping[str, Any]], Awaitable[None]]:
+        last_frame: dict[str, float] = {}
+
+        async def sink(event: str, payload: Mapping[str, Any]) -> None:
+            if event == "computer_use_frame":
+                # Frames are whole pictures, so a slow link just sees fewer of them.
+                interval = self._frame_interval(connection)
+                window = str(payload.get("window_id", ""))
+                now = self._clock()
+                if interval > 0 and now - last_frame.get(window, -interval) < interval:
+                    return
+                last_frame[window] = now
+            await self._send(connection, event, dict(payload))
+
+        return sink
+
     async def _subscribe(self, connection: Any, *, frames: bool) -> None:
-        live = await self._live_view()
+        await self._browser.subscribe(connection, self._sink(connection), frames=frames)
+        try:
+            live = await self._live_view()
+        except Exception:
+            # Unwind, so a failed subscribe does not keep a browser stream counted until disconnect.
+            await self._browser.unsubscribe(connection, frames=frames)
+            raise
         if live is None:
-            return  # computer_use disabled or not installed: harmless no-op
+            return  # computer_use disabled or not installed: only the browser tiles remain
         sub = self._subs.get(connection)
         if sub is None:
-            async def sink(event: str, payload: FrameEvent | StateEvent) -> None:
-                await self._send(connection, event, dict(payload))
-
-            sub = self._subs[connection] = _Subscription(sink)
+            sub = self._subs[connection] = _Subscription(self._sink(connection))
         if frames:
             sub.viewers += 1
         else:
@@ -159,6 +201,7 @@ class ComputerUseWire:
         await live.subscribe(sub.sink, frames=sub.viewers > 0)
 
     async def _unsubscribe(self, connection: Any, *, frames: bool) -> None:
+        await self._browser.unsubscribe(connection, frames=frames)
         sub = self._subs.get(connection)
         if sub is None:
             return
@@ -175,6 +218,10 @@ class ComputerUseWire:
             await live.subscribe(sub.sink, frames=sub.viewers > 0)
 
     async def cleanup_connection(self, connection: Any) -> None:
+        try:
+            await self._browser.cleanup_connection(connection)
+        except Exception as exc:  # disconnect cleanup must not fail the transport
+            logger.debug("computer_use: browser cleanup failed: {}", exc)
         sub = self._subs.pop(connection, None)
         if sub is None:
             return

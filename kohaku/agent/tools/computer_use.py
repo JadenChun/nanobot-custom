@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 from kohaku.agent.tools.base import Tool, ToolResult
-from kohaku.agent.tools.context import current_request_context
+from kohaku.agent.tools.context import calling_session_key
 from kohaku.computer_use.cua_adapter import ActKind, CuaDriverAdapter
 from kohaku.computer_use.live_view import FocusWatcher, LiveView
 from kohaku.computer_use.service import (
@@ -96,20 +96,6 @@ async def close_computer_use() -> None:
         await focus.close()
     if service is not None:
         await service.close()
-
-
-def _session_from(context: object) -> str:
-    """The calling Kohaku session. Delegated children carry their own key."""
-    key = getattr(context, "session_key", None)
-    if isinstance(key, str) and key:
-        return key
-    request = current_request_context()
-    if request is not None:
-        if request.session_key:
-            return request.session_key
-        if request.channel and request.chat_id:
-            return f"{request.channel}:{request.chat_id}"
-    return "kohaku-default"
 
 
 def _dumps(payload: object) -> str:
@@ -260,10 +246,10 @@ class ComputerUseTool(Tool):
         return shared_service(self._config)
 
     async def execute_with_context(self, context: object, /, **kwargs: Any) -> Any:
-        return await self._run(_session_from(context), kwargs)
+        return await self._run(calling_session_key(context), kwargs)
 
     async def execute(self, action: str = "", **kwargs: Any) -> Any:
-        return await self._run(_session_from(None), {"action": action, **kwargs})
+        return await self._run(calling_session_key(None), {"action": action, **kwargs})
 
     async def _run(self, session: str, args: dict[str, Any]) -> Any:
         service = self._service()

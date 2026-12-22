@@ -120,6 +120,8 @@ function baseSettingsPayload() {
       browser: {
         cdp_url: "",
         attached: false,
+        target: "auto",
+        desktop_available: false,
         pin_tab: true,
         session: "default",
         launch_command: "",
@@ -2870,6 +2872,8 @@ describe("App layout", () => {
                 browser: {
                   cdp_url: "",
                   attached: false,
+                  target: "auto",
+                  desktop_available: false,
                   pin_tab: true,
                   session: "default",
                   launch_command: "",
@@ -3363,6 +3367,8 @@ describe("App layout", () => {
                 browser: {
                   cdp_url: "",
                   attached: false,
+                  target: "auto",
+                  desktop_available: false,
                   pin_tab: true,
                   session: "default",
                   launch_command: "",

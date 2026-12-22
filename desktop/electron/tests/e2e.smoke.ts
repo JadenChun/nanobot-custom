@@ -16,11 +16,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer as createHttpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
 import { PipeAdapter } from "../src/main/adapter";
 
 const APP = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
@@ -40,6 +42,15 @@ for (const [what, path] of [
     : [["the built WebUI", join(REPO, "kohaku", "web", "dist", "index.html")] as const]),
 ] as const) {
   if (!existsSync(path)) throw new Error(`the smoke test needs ${what}: ${path}`);
+}
+
+function hasAgentBrowser(): boolean {
+  try {
+    execFileSync("agent-browser", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const sleep = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
@@ -225,7 +236,9 @@ class App {
   window<T = any>(expression: string): Promise<T> {
     return this.main<T>(
       `(({ BrowserWindow }) => {
-        const w = BrowserWindow.getAllWindows()[0];
+        // The browser host parks its views in a blank window of its own: skip it.
+        const all = BrowserWindow.getAllWindows();
+        const w = all.find((win) => /^(file|https?):/.test(win.webContents.getURL())) ?? all[0];
         return ${expression};
       })(require("electron"))`,
     );
@@ -269,6 +282,48 @@ async function chatLoaded(app: App): Promise<void> {
     "the chat page",
     60_000,
   );
+}
+
+/** From the setup page or a saved selection to a chat page whose gateway knows the browser host. */
+async function openBrowserHost(app: App) {
+  // Alone, a scenario starts on the setup page; after the others a saved selection starts the
+  // gateway by itself, and selecting again would be refused as busy.
+  const selectIfNeeded = () =>
+    app.page(
+      `(async () => {
+        if (typeof window.kohakuSetup !== "object") return "chat";
+        const { state } = await window.kohakuSetup.invoke("desktop_state");
+        if (state !== "setup") return state;
+        await window.kohakuSetup.invoke("select_backend", ${JSON.stringify({
+          configPath: config,
+          interpreterPath: INTERPRETER,
+          workspace: null,
+        })});
+        return "selected";
+      })()`,
+    );
+  await until(() => selectIfNeeded().then(() => true, () => false), "the backend selection");
+  await chatLoaded(app).catch(async (error) => {
+    const state = await app.page(`window.kohakuSetup?.invoke("desktop_state")`).catch(() => null);
+    throw new Error(`${error.message}: ${JSON.stringify(state)}`);
+  });
+  recordDescendants();
+  const descriptorFile = join(home, ".kohaku", "run", "gateway.browser.json");
+  const descriptor: { pid: number; url: string; token: string } = await until(
+    () => (existsSync(descriptorFile) ? JSON.parse(readFileSync(descriptorFile, "utf8")) : null),
+    "the browser descriptor",
+  );
+  const auth = { authorization: `Bearer ${descriptor.token}` };
+  const openView = async (sessionKey: string) => {
+    const created = await fetch(`${descriptor.url}/views`, {
+      method: "POST",
+      headers: { ...auth, "content-type": "application/json" },
+      body: JSON.stringify({ session_key: sessionKey }),
+    });
+    expect(created.status).toBe(200);
+    return (await created.json()) as { view_id: string; ws_url: string };
+  };
+  return { descriptorFile, descriptor, auth, openView };
 }
 
 async function assertGatewayGone(): Promise<void> {
@@ -396,14 +451,26 @@ describe("built app", () => {
     // Functions cannot be returned from the page, so the bridge is described there.
     expect(
       await app.page(
-        `Object.fromEntries(Object.entries(window.kohakuDesktop).map(
-           ([name, value]) => [name, typeof value === "function" ? "function" : value]))`,
+        `(function describe(object) {
+           return Object.fromEntries(Object.entries(object).map(([name, value]) => [
+             name,
+             typeof value === "function" ? "function"
+               : value !== null && typeof value === "object" ? describe(value) : value,
+           ]));
+         })(window.kohakuDesktop)`,
       ),
     ).toEqual({
       shell: "electron",
       platform: process.platform,
       windowControlsOverlay: true,
       setTheme: "function",
+      browser: {
+        available: "function",
+        place: "function",
+        navigate: "function",
+        takeControl: "function",
+        onEvent: "function",
+      },
     });
     expect(await app.page(`typeof window.kohakuSetup`)).toBe("undefined");
 
@@ -587,6 +654,285 @@ describe("built app", () => {
       await stop(app);
     }
   }, 240_000);
+
+  it.skipIf(!hasAgentBrowser())("gives the agent a browser view that the filter confines", async () => {
+    const page = createHttpServer((_request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        `<title>smoke page</title><button id="go" onclick="document.title='clicked'">Go</button>`,
+      );
+    });
+    await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
+    const pagePort = (page.address() as { port: number }).port;
+    const agent = (...args: string[]) =>
+      promisify(execFile)("agent-browser", ["--session", "ksmoke", ...args], {
+        env,
+        cwd: root,
+        timeout: 30_000,
+      });
+    const app = await App.launch();
+    try {
+      // The controller handed the host to the gateway: one descriptor beside its state file.
+      const { descriptorFile, descriptor, openView } = await openBrowserHost(app);
+      expect(descriptor.pid).toBe(app.child.pid);
+      expect(descriptor.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      if (process.platform !== "win32") expect(statSync(descriptorFile).mode & 0o777).toBe(0o600);
+
+      // Without the token the host answers nothing.
+      expect((await fetch(`${descriptor.url}/views`, { method: "POST" })).status).toBe(401);
+      const view = await openView("smoke:1");
+      expect(view.ws_url).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/page\//);
+
+      // The real agent-browser, through the production filter.
+      const opened = await agent("--cdp", view.ws_url, "open", `http://127.0.0.1:${pagePort}/`);
+      expect(opened.stdout + opened.stderr).not.toMatch(/error/i);
+      const snapshot = await agent("--cdp", view.ws_url, "snapshot");
+      expect(snapshot.stdout).toMatch(/Go/);
+      const ref = /button "Go".*?\[ref=(e\d+)\]/.exec(snapshot.stdout)?.[1];
+      expect(ref, snapshot.stdout).toBeDefined();
+      await agent("--cdp", view.ws_url, "click", `@${ref}`);
+      expect((await agent("--cdp", view.ws_url, "get", "title")).stdout).toMatch(/clicked/);
+      const shot = join(root, "tmp", "smoke.png");
+      await agent("--cdp", view.ws_url, "screenshot", shot);
+      expect(statSync(shot).size).toBeGreaterThan(100);
+      const tabs = await agent("--cdp", view.ws_url, "tab", "list");
+      // Exactly one tab: the view itself.
+      expect(tabs.stdout.split("\n").filter((line) => /\[t\d+\]/.test(line)), tabs.stdout).toHaveLength(1);
+
+      // Kohaku's own services are not reachable from the page, whatever the address.
+      for (const target of [
+        `http://127.0.0.1:${websocketPort}/`,
+        `http://localhost:${websocketPort}/`,
+        `http://[::1]:${websocketPort}/`,
+        new URL(descriptor.url).origin + "/views",
+        "file:///etc/hosts",
+      ]) {
+        const refused = await agent("--cdp", view.ws_url, "open", target).then(
+          () => false,
+          () => true,
+        );
+        expect(refused, target).toBe(true);
+      }
+      expect((await agent("--cdp", view.ws_url, "get", "url")).stdout).toContain(`:${pagePort}/`);
+    } finally {
+      await agent("close").catch(() => {});
+      page.close();
+    }
+    recordDescendants();
+    app.detach();
+    app.child.kill("SIGTERM");
+    expect(await app.exit()).toEqual({ code: 0, signal: null });
+    await assertGatewayGone();
+    // The descriptor is removed with the gateway.
+    expect(existsSync(join(home, ".kohaku", "run", "gateway.browser.json"))).toBe(false);
+  }, 180_000);
+
+  // The capture gate for the floating preview: a view must produce pictures wherever it is, with
+  // no window of its own and without the chat window having to show it.
+  it("captures frames of a view that is parked, shown and hidden again", async () => {
+    const app = await App.launch();
+    const { descriptor, auth, openView } = await openBrowserHost(app);
+    const { view_id: viewId } = await openView("smoke:frames");
+
+    // A frame as the gateway asks for it: a JPEG, at the tile size.
+    const frame = (label: string) =>
+      new Promise<Buffer>((resolveFrame, reject) => {
+        const socket = new WebSocket(
+          `${descriptor.url.replace("http", "ws")}/views/${viewId}/frames?max_edge=640&fps=5`,
+          { headers: auth },
+        );
+        const timer = setTimeout(() => {
+          socket.terminate();
+          reject(new Error(`no frame while ${label}`));
+        }, 15_000);
+        socket.on("message", (data: Buffer) => {
+          clearTimeout(timer);
+          socket.close();
+          resolveFrame(data);
+        });
+        socket.on("error", (error: Error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+      });
+    const isJpeg = (data: Buffer) => data[0] === 0xff && data[1] === 0xd8;
+
+    expect(isJpeg(await frame("parked")), "parked").toBe(true);
+    const place = (visible: boolean) =>
+      app.page(
+        `window.kohakuDesktop.browser.place(${JSON.stringify({
+          session_key: "smoke:frames",
+          rect: { x: 120, y: 120, width: 480, height: 320 },
+          visible,
+        })})`,
+      );
+    await place(true);
+    expect(isJpeg(await frame("shown")), "shown").toBe(true);
+    await place(false);
+    expect(isJpeg(await frame("hidden again")), "hidden again").toBe(true);
+    // A client without the chat page (Mobile, through the gateway) can take the view over too.
+    const control = (held: boolean) =>
+      fetch(`${descriptor.url}/views/${viewId}/control`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ held }),
+      });
+    const heldNow = async () =>
+      ((await (await fetch(`${descriptor.url}/views/${viewId}`, { headers: auth })).json()) as {
+        user_control: boolean;
+      }).user_control;
+    expect((await control(true)).status).toBe(204);
+    expect(await heldNow()).toBe(true);
+    expect((await control(false)).status).toBe(204);
+    expect(await heldNow()).toBe(false);
+    // The park window is shown so views render, but it cannot take focus: the chat window is the
+    // only one the user could be in.
+    expect(
+      await app.main(
+        `require("electron").BrowserWindow.getAllWindows().filter((w) => w.isVisible() && w.isFocusable()).length`,
+      ),
+    ).toBe(1);
+    // Hiding the chat window is what sleeping looks like to the view.
+    await app.main(`require("electron").BrowserWindow.getAllWindows().forEach((w) => w.hide())`);
+    expect(isJpeg(await frame("the window is hidden")), "the window is hidden").toBe(true);
+
+    recordDescendants();
+    app.detach();
+    app.child.kill("SIGTERM");
+    expect(await app.exit()).toEqual({ code: 0, signal: null });
+    await assertGatewayGone();
+  }, 180_000);
+
+  // The one thing no unit test can show: the native view sits exactly on the panel's placeholder.
+  it("shows the page in the Browser tab and moves it with the panel", async () => {
+    const page = createHttpServer((_request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end("<title>panel page</title><p>panel</p>");
+    });
+    await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
+    const pageUrl = `http://127.0.0.1:${(page.address() as { port: number }).port}/`;
+    const app = await App.launch();
+    try {
+      const { descriptor, auth, openView } = await openBrowserHost(app);
+      await app.window(`w.setContentSize(1400, 860)`);
+
+      // A chat of its own. The model is unreachable, which does not matter here.
+      // The composer may still be settling, so type and send again until the text has gone.
+      const draft = () => app.page<string>(`document.querySelector("textarea").value`);
+      const chatKey = () =>
+        app.page<string | null>(
+          `decodeURIComponent(/^#\\/chat\\/(websocket.+)$/.exec(location.hash)?.[1] ?? "") || null`,
+        );
+      await until(async () => {
+        if ((await chatKey()) !== null) return true;
+        await app.page(`document.querySelector("textarea").focus()`);
+        if ((await draft()) === "") await app.window(`w.webContents.insertText("hello")`);
+        await sleep(300);
+        for (const type of ["keyDown", "char", "keyUp"]) {
+          await app.window(`w.webContents.sendInputEvent({ type: "${type}", keyCode: "Enter" })`);
+        }
+        await sleep(1_000);
+        return (await draft()) === "";
+      }, "the message to be sent");
+      const sessionKey = await until(chatKey, "the new chat");
+
+      // The agent opens a page: the tab opens by itself and the view covers its placeholder.
+      const { view_id: viewId } = await openView(sessionKey);
+      await until(
+        () => app.page(`document.querySelector('[data-testid="browser-view-placeholder"]') !== null`),
+        "the Browser tab (is kohaku/web/dist up to date?)",
+      );
+      const placeholder = () =>
+        app.page<{ x: number; y: number; width: number; height: number }>(
+          `(() => {
+             const box = document.querySelector('[data-testid="browser-view-placeholder"]').getBoundingClientRect();
+             return { x: box.x, y: box.y, width: box.width, height: box.height };
+           })()`,
+        );
+      const native = () =>
+        app.window<{ visible: boolean; x: number; y: number; width: number; height: number } | null>(
+          `(() => {
+             const view = w.contentView.children.find((child) => child.webContents && child.webContents !== w.webContents);
+             return view ? { visible: view.getVisible(), ...view.getBounds() } : null;
+           })()`,
+        );
+      const aligned = async () => {
+        const [box, view] = [await placeholder(), await native()];
+        return (
+          view !== null && view.visible && box.width > 100 && box.height > 100 &&
+          (["x", "y", "width", "height"] as const).every((side) => Math.abs(view[side] - box[side]) <= 1)
+        );
+      };
+      const hidden = async () => (await native())?.visible !== true;
+      const describeBoth = async () => JSON.stringify([await placeholder(), await native()]);
+      await until(aligned, "the view to cover the placeholder", 10_000).catch(async (error) => {
+        throw new Error(`${error.message}: ${await describeBoth()}`);
+      });
+
+      // The user's address bar drives the same page.
+      await app.page(
+        `(() => {
+           const input = document.querySelector('[data-testid="browser-panel"] input');
+           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(pageUrl)});
+           input.dispatchEvent(new Event("input", { bubbles: true }));
+           input.form.requestSubmit();
+         })()`,
+      );
+      const state = async () =>
+        (await (await fetch(`${descriptor.url}/views/${viewId}`, { headers: auth })).json()) as {
+          title: string;
+          user_control: boolean;
+        };
+      await until(async () => (await state()).title === "panel page", "the page to load");
+
+      // It follows a resize, and steps aside for a dialog.
+      const before = await placeholder();
+      await app.window(`w.setContentSize(1300, 760)`);
+      await until(async () => (await placeholder()).height < before.height, "the panel to resize");
+      await until(aligned, "the view to follow the resize", 10_000);
+      await app.page(
+        `document.body.append(Object.assign(document.createElement("div"), {
+           id: "smoke-dialog", role: "dialog", ariaModal: "true", textContent: "dialog",
+         }));
+         document.querySelector("#smoke-dialog").style.cssText = "position:fixed;inset:0;z-index:9999;background:white";`,
+      );
+      await until(hidden, "the view to hide behind a dialog", 10_000);
+      await app.page(`document.querySelector("#smoke-dialog").remove()`);
+      await until(aligned, "the view to return after the dialog", 10_000);
+
+      // Take over and hand back, with the panel's own button.
+      const press = (label: string) =>
+        until(
+          () =>
+            app.page(
+              `(() => {
+                 const button = [...document.querySelectorAll('[data-testid="browser-panel"] button')]
+                   .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)});
+                 if (!button || button.disabled) return false;
+                 button.click();
+                 return true;
+               })()`,
+            ),
+          `the ${label} button`,
+          10_000,
+        );
+      await press("Take over");
+      await until(async () => (await state()).user_control, "the user to have control", 10_000);
+      await press("Hand back");
+      await until(async () => !(await state()).user_control, "the agent to have control", 10_000);
+
+      // Leaving the chat puts the view away.
+      await app.page(`void (location.hash = "#/new")`);
+      await until(hidden, "the view to leave with the chat", 10_000);
+    } finally {
+      page.close();
+    }
+    recordDescendants();
+    app.detach();
+    app.child.kill("SIGTERM");
+    expect(await app.exit()).toEqual({ code: 0, signal: null });
+    await assertGatewayGone();
+  }, 180_000);
 
   it("stops the gateway on SIGTERM", async () => {
     // The saved selection starts the gateway by itself.

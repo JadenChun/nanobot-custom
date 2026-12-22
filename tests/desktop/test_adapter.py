@@ -14,6 +14,7 @@ from typing import Any, Callable
 import pytest
 
 from kohaku.desktop.adapter import DesktopAdapter, DesktopError
+from kohaku.desktop.browser_descriptor import descriptor_path, write_descriptor
 from kohaku.gateway.darwin_desktop_process import darwin_desktop_available
 
 
@@ -123,7 +124,7 @@ def test_hello_is_read_only_and_does_not_return_credentials(tmp_path: Path) -> N
     rendered = json.dumps(result)
 
     assert result["protocol_version"] == 1
-    expected = ["managed-gateway-v1", "foreground-attach-v1"]
+    expected = ["managed-gateway-v1", "foreground-attach-v1", "browser-host-v1"]
     if darwin_desktop_available():
         expected.append("darwin-identity-stop-v1")
     assert result["capabilities"] == expected
@@ -1477,3 +1478,127 @@ def test_hello_refuses_non_loopback_gateway_configuration(tmp_path: Path) -> Non
 
     assert error.value.code == "loopback_required"
 
+
+
+_HOST_TOKEN = "a" * 64
+
+
+def _browser_host_params(handle: str, **overrides: object) -> dict[str, object]:
+    params: dict[str, object] = {
+        "handle": handle,
+        "url": "http://127.0.0.1:41234",
+        "token": _HOST_TOKEN,
+        "pid": 4242,
+    }
+    params.update(overrides)
+    return params
+
+
+def _hello(adapter: DesktopAdapter, tmp_path: Path, *, workspace: str | None = None) -> Path:
+    config_path = tmp_path / "profile" / "config.json"
+    _prepared_config(config_path, tmp_path / "workspace")
+    adapter.handle("hello", {"config_path": str(config_path), "workspace": workspace})
+    assert adapter._runtime is not None
+    return adapter._runtime.paths.state_path
+
+
+@pytest.mark.parametrize("handle", ["managed-handle", "foreground"])
+def test_browser_host_is_published_beside_the_state_file_of_the_gateway_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handle: str,
+) -> None:
+    adapter = DesktopAdapter()
+    state_path = _hello(adapter, tmp_path)
+    seen: list[str] = []
+
+    def identity(requested: str) -> object:
+        seen.append(requested)
+        return SimpleNamespace(handle=requested)
+
+    monkeypatch.setattr(adapter, "_connection_identity", identity)
+
+    assert adapter.handle("browser_host", _browser_host_params(handle)) == {
+        "published": True,
+        "cleared": False,
+    }
+
+    path = descriptor_path(state_path)
+    assert seen == [handle]
+    assert path.parent == state_path.parent
+    assert path.name == state_path.name.replace(".json", ".browser.json")
+    assert json.loads(path.read_text(encoding="utf-8")) | {"written_at": 0} == {
+        "url": "http://127.0.0.1:41234",
+        "token": _HOST_TOKEN,
+        "pid": 4242,
+        "written_at": 0,
+    }
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_browser_host_follows_the_selected_instance_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = DesktopAdapter()
+    state_path = _hello(adapter, tmp_path, workspace=str(tmp_path / "other"))
+    monkeypatch.setattr(adapter, "_connection_identity", lambda handle: SimpleNamespace(handle=handle))
+
+    adapter.handle("browser_host", _browser_host_params("h"))
+
+    assert state_path.name != "gateway.json"
+    assert descriptor_path(state_path).name == state_path.name.replace(".json", ".browser.json")
+    assert descriptor_path(state_path).exists()
+    assert not (state_path.parent / "gateway.browser.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("handle", "code"),
+    [("managed-handle", "gateway_stopped"), ("foreground", "gateway_external_offline")],
+)
+def test_browser_host_is_not_published_without_a_live_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handle: str, code: str,
+) -> None:
+    from kohaku.gateway.runtime import FOREGROUND_CONNECTION_HANDLE
+
+    adapter = DesktopAdapter()
+    state_path = _hello(adapter, tmp_path)
+    monkeypatch.setattr(adapter, "_connection_identity", lambda _handle: None)
+    handle = FOREGROUND_CONNECTION_HANDLE if handle == "foreground" else handle
+
+    with pytest.raises(DesktopError) as error:
+        adapter.handle("browser_host", _browser_host_params(handle))
+
+    assert error.value.code == code
+    assert not descriptor_path(state_path).exists()
+
+
+def test_browser_host_clear_removes_only_its_own_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = DesktopAdapter()
+    state_path = _hello(adapter, tmp_path)
+    monkeypatch.setattr(adapter, "_connection_identity", lambda handle: SimpleNamespace(handle=handle))
+    path = descriptor_path(state_path)
+    # Another desktop instance wrote this one; leave it.
+    write_descriptor(
+        state_path, url="http://127.0.0.1:1", token="t" * 48, pid=os.getppid() + 1,
+    )
+    assert adapter.handle("browser_host", {"handle": "h", "clear": True}) == {
+        "published": False,
+        "cleared": False,
+    }
+    assert path.exists()
+
+    # Clearing uses the pid this adapter published, even when it is not the adapter's parent.
+    adapter.handle("browser_host", _browser_host_params("h", pid=os.getppid() + 7))
+    assert adapter.handle("browser_host", {"handle": "h", "clear": True})["cleared"] is True
+    assert not path.exists()
+    # Clearing needs no live gateway and is harmless when nothing is published.
+    monkeypatch.setattr(adapter, "_connection_identity", lambda _handle: None)
+    assert adapter.handle("browser_host", {"handle": "h", "clear": True})["cleared"] is False
+
+
+def test_browser_host_requires_hello(tmp_path: Path) -> None:
+    with pytest.raises(DesktopError) as error:
+        DesktopAdapter().handle("browser_host", _browser_host_params("h"))
+
+    assert error.value.code == "hello_required"
