@@ -2307,6 +2307,8 @@
       "start": "发送至 {{destination}}",
       "steer": "发送指导",
       "next_turn": "下一轮排队",
+      "startAnyway": "仍然启动",
+      "sharedFolder": "{{name}} 也可能写入此文件夹。同时编辑可能导致冲突。",
       "checkout_overlap_refused": "可写目录可能重叠，同时编辑可能导致冲突。",
       "duplicate_step_claim": "其他设备已领取此步骤。",
       "worker_busy": "工作进程繁忙",

@@ -177,11 +177,33 @@ class GatewayDispatch:
         assignments = await self.dispatcher.store.list_assignments(active_only=True)
         roots: dict[str, Root] = {}
         linked: set[str] = set()
+        idle: set[str] = set()
+        labels: dict[str, str] = {}
+        queued = {
+            row.session_key for row in await asyncio.to_thread(self.queue.snapshot_records)
+            if row.status in {"queued", "authorized", "unconfirmed"}
+        }
+        processes = await self.processes.active_writer_roots()
         for assignment in assignments:
             key = assignment.origin.session_key
-            linked.add(key)
             meta = sessions.read_saved_source_metadata(key)
             if meta and assignment.origin.same_origin(meta.state):
+                linked.add(key)
+                handle = self.agent.run_control.active_run(key)
+                # A paused turn keeps its lease. Helpers and processes count separately.
+                quiet = (
+                    handle.state == "waiting_approval" if handle else
+                    not meta.has_execution_lease
+                    and not websocket_turn_reserved(key.removeprefix("websocket:"))
+                )
+                if quiet and not meta.recovery_required and key not in queued:
+                    idle.add(assignment.id)
+                else:
+                    header = sessions.read_session_metadata(key) or {}
+                    title = header.get("metadata", {}).get("title")
+                    labels[assignment.id] = (
+                        title.strip() if isinstance(title, str) and title.strip() else assignment.role
+                    )
                 roots[assignment.id] = (
                     extract_workspace_scope_fields(meta.workspace_scope)[0]
                     if meta.workspace_scope_present
@@ -189,7 +211,7 @@ class GatewayDispatch:
                 )
         others = [
             Writer(owner or "background", cwd, "process")
-            for owner, cwd in await self.processes.active_writer_roots()
+            for owner, cwd in processes
         ]
         children = self.agent.delegated_writer_roots()
         if children is None or children or self.agent.subagents.get_running_count():
@@ -197,12 +219,12 @@ class GatewayDispatch:
         for key in self.agent.run_control.active_keys():
             handle = self.agent.run_control.active_run(key)
             if handle:
-                if key not in linked:
+                if key not in linked and handle.state != "waiting_approval":
                     others.append(
                         Writer(key, extract_workspace_scope_fields(handle.workspace_scope)[0])
                     )
                 others.extend(Writer(child, None, "helper") for child in handle.active_children)
-        return WriterInventory(roots, tuple(others))
+        return WriterInventory(roots, tuple(others), frozenset(idle), labels)
 
     def direct_pending(self, row: RoutedInputRecord) -> bool:
         if self.agent.pending_approvals_for_key(row.session_key):

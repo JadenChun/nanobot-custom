@@ -790,7 +790,9 @@ export function ProposalDecision({
   const [decision, setDecision] = useState<"accept" | "dismiss" | null>(null);
   const [failed, setFailed] = useState<WorkProposalPayload | null>(null);
   const error = failed === p || p.delivery_unconfirmed;
-  const sending = p.sending || (decision === "accept" && !p.blocked_reason);
+  const [pending, setPending] = useState(false);
+  const conflict = p.workspace_conflict;
+  const sending = p.sending || pending || (decision === "accept" && !p.blocked_reason && !conflict);
   const reason = p.blocked_reason || (isStale ? t("projects.stale.badge") : null);
   const destination = p.destination_label?.trim() || p.role;
   const summary = p.work_summary?.trim();
@@ -800,15 +802,17 @@ export function ProposalDecision({
   const effort = model?.reasoning_effort;
   const mode = formatModeLabel(p.mode, t);
   const fresh = p.mode === "start_fresh";
-  async function decide(action: "accept" | "dismiss") {
+  async function decide(action: Parameters<typeof decideWorkProposal>[3]) {
     if (!transport || !p.project_id || sending || isStale || decision === "dismiss") return;
-    setDecision(action);
+    setPending(true);
+    setDecision(action === "dismiss" ? "dismiss" : "accept");
     try {
       await decideWorkProposal(transport, p.project_id, p.proposal_id, action);
     } catch {
       setFailed(p);
       setDecision(null);
     } finally {
+      setPending(false);
       onRefresh?.();
     }
   }
@@ -841,6 +845,11 @@ export function ProposalDecision({
       {model && model.locality !== "local" && <p className="text-[13px]">{model.locality_disclosure}</p>}
       {p.warnings.filter(w => w !== reason).map(w => <p key={w}>{w}</p>)}
       {reason && <p>{reason}</p>}
+      {conflict?.scope && !reason && !sending && !error && (
+        <p>{conflict.label
+          ? t("projects.dispatch.sharedFolder", { name: conflict.label })
+          : t("projects.dispatch.checkout_overlap_refused")}</p>
+      )}
       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
         <Dialog>
           <DialogTrigger className="touch-target mr-auto inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
@@ -875,8 +884,14 @@ export function ProposalDecision({
         {transport && !sending && decision !== "dismiss" && <>
           {allowDismiss && <button type="button" className={dispatchButton} disabled={isStale}
             onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
-          {!reason && !error && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
-            onClick={() => void decide("accept")}>{t("projects.monitor.accept", "Accept")}</button>}
+          {conflict && !isStale && !error && (!reason || !conflict.scope) &&
+            <button type="button" className={dispatchButton} onClick={() => void decide("retry")}>
+              {t("board.retry")}
+            </button>}
+          {!reason && !error && (!conflict || conflict.scope) && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
+            onClick={() => void decide(conflict?.scope ? `override:${conflict.scope}` : "accept")}>
+            {conflict ? t("projects.dispatch.startAnyway") : t("projects.monitor.accept", "Accept")}
+          </button>}
         </>}
       </div>
     </div>

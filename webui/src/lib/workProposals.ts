@@ -91,6 +91,8 @@ function isProposal(value: unknown): value is WorkProposalPayload {
     || !["presentation_id", "project_id", "project_name", "outcome_id", "outcome_objective",
       "destination_assignment_id", "destination_session_key", "destination_label", "role",
       "instruction", "clarification_prompt"].every(key => nullableText(value[key]))
+    || (value.workspace_conflict != null && (!record(value.workspace_conflict)
+      || !nullableText(value.workspace_conflict.scope) || typeof value.workspace_conflict.label !== "string"))
     || !Array.isArray(value.warnings) || !value.warnings.every(w => typeof w === "string")
     || !Array.isArray(value.source_evidence) || !value.source_evidence.every(e => record(e)
       && text(e.kind) && text(e.entry_id) && typeof e.label === "string" && typeof e.verified === "boolean")

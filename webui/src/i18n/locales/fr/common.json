@@ -2307,6 +2307,8 @@
       "start": "Envoyer à {{destination}}",
       "steer": "Envoyer les consignes",
       "next_turn": "Mettre le prochain tour en file",
+      "startAnyway": "Démarrer quand même",
+      "sharedFolder": "{{name}} peut aussi écrire dans ce dossier. Des modifications simultanées peuvent créer des conflits.",
       "checkout_overlap_refused": "Les dossiers modifiables peuvent se chevaucher et créer des conflits.",
       "duplicate_step_claim": "Un autre appareil a déjà pris cette étape.",
       "worker_busy": "Agent occupé",

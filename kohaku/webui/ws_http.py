@@ -51,7 +51,7 @@ from kohaku.cron.service import (
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
 from kohaku.harness.claude_sdk import harness_capabilities
-from kohaku.projects.dispatcher import DispatchError
+from kohaku.projects.dispatcher import DispatchError, WorkspaceConflictError
 from kohaku.projects.export import ProjectExportTooLargeError
 from kohaku.projects.lifecycle import LaunchHeldError
 from kohaku.projects.model_routing import (
@@ -3744,6 +3744,11 @@ class GatewayHTTPHandler:
             return 409, {"error": "worktree_unverified", "detail": str(exc), "details": {}}
         if isinstance(exc, LaunchHeldError):
             return 409, {"error": "launch_held", "detail": str(exc), "details": {}}
+        if isinstance(exc, WorkspaceConflictError):
+            return 409, {
+                "error": exc.code, "detail": str(exc),
+                "details": {"allow_manual_overlap_override": bool(exc.assessment.signature)},
+            }
         if isinstance(exc, DispatchError):
             return exc.status_code, {"error": exc.code, "detail": str(exc), "details": {}}
         if isinstance(exc, ProjectsMutationError):
@@ -3956,7 +3961,7 @@ class GatewayHTTPHandler:
                         return 200, {**decision, "operation_id": operation_id}
                     if str(payload.get("step_id", "")).startswith("prop_"):
                         raise ValueError("Use the proposal decision")
-                    if "actor_id" in payload or "expected_start_revision" in payload:
+                    if {"actor_id", "expected_start_revision", "confirmed_scope"} & payload.keys():
                         raise ValueError("Dispatch identity is server assigned")
                     request_fields: dict[str, Any] = {**payload, "operation_id": operation_id}
                     result = await dispatcher.confirm_dispatch(**request_fields)

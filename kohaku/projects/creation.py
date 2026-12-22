@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sqlite3
 import subprocess
@@ -183,7 +184,9 @@ class ProjectCreation:
                 reason = "Check the project folder and model before starting a session."
             auto = bool(not reason and not old and self.runtime.config.superagent.dispatch.auto_approve
                         and folder == str(self.sessions.workspace))
-        proposal = proposal.model_copy(update={"managed": True, "blocked_reason": reason})
+        proposal = proposal.model_copy(update={
+            "managed": True, "blocked_reason": reason, "workspace_conflict": None,
+        })
         await self.store.run_write(lambda c: c.execute(
             """INSERT INTO work_proposals(id,project_id,source,payload,state,expires_at,reason)
                VALUES(?,?,?,?,'pending',unixepoch()+900,?)""",
@@ -199,9 +202,10 @@ class ProjectCreation:
         self, pid: str, key: str, decision: str, *, automatic: bool = False
     ) -> dict[str, Any]:
         """One durable claim across owner devices. A disconnect cannot cancel delivery."""
-        if decision not in {"accept", "dismiss"}:
+        scope = decision.removeprefix("override:") if decision.startswith("override:") else None
+        if decision not in {"accept", "dismiss", "retry"} and not scope:
             raise ValueError("Invalid proposal decision")
-        state = "sending" if decision == "accept" else "dismissed"
+        state = "dismissed" if decision == "dismiss" else "sending"
 
         home = self.home_key() if self.home_key else None
 
@@ -212,26 +216,35 @@ class ProjectCreation:
                            SourceOrigin.model_validate_json(row["source"]).session_key != home):
                 raise LaunchHeldError("Proposal unavailable")
             if row["state"] == "pending" or (row["state"] == "uncertain" and state == "dismissed"):
-                if state == "sending" and (row["reason"] or row["expires_at"] <= time.time()):
-                    raise LaunchHeldError("Ask for a new proposal")
-                c.execute("UPDATE work_proposals SET state=? WHERE id=?", (state, key))
+                if state == "sending":
+                    conflict = json.loads(row["payload"]).get("workspace_conflict")
+                    if row["expires_at"] <= time.time() or (row["reason"] and not conflict):
+                        raise LaunchHeldError("Ask for a new proposal")
+                    if (scope or decision == "retry") and (
+                        automatic or not conflict or (scope and scope != conflict["scope"])
+                    ):
+                        raise LaunchHeldError("Review the current workspace conflict")
+                c.execute("UPDATE work_proposals SET state=?, reason=NULL WHERE id=?", (state, key))
             elif row["state"] != state and not (state == "sending" and row["state"] == "accepted"):
                 raise LaunchHeldError("The proposal changed")
             return row
 
         row = await self.store.run_write(claim)
         if state == "sending" and row["state"] == "pending":
-            self.runtime.spawn(self._deliver_proposal(row, automatic))
+            self.runtime.spawn(self._deliver_proposal(row, automatic, scope))
         self.runtime.invalidator.notify_work_changed(project_id=pid)
         return {"project_id": pid, "proposal_id": key, "state": state if row["state"] in ("pending", "uncertain") else row["state"]}
 
-    async def _deliver_proposal(self, row: sqlite3.Row, automatic: bool) -> None:
-        from kohaku.projects.assistant_tools import WorkProposalPayload
-        from kohaku.projects.dispatcher import DispatchError
+    async def _deliver_proposal(
+        self, row: sqlite3.Row, automatic: bool, scope: str | None = None,
+    ) -> None:
+        from kohaku.projects.assistant_tools import WorkProposalPayload, WorkspaceConflictNotice
+        from kohaku.projects.dispatcher import DispatchError, WorkspaceConflictError
 
         key, pid = str(row["id"]), str(row["project_id"])
         reason = None
         uncertain = False
+        notice = None
         try:
             p = WorkProposalPayload.model_validate_json(row["payload"])
             source = SourceOrigin.model_validate_json(row["source"])
@@ -257,17 +270,17 @@ class ProjectCreation:
                 project = await self.store.get_project(pid)
                 if not preview or not project or project.archived:
                     raise LaunchHeldError("Project changed")
-                draft = _Preview.model_validate_json(preview["preview"]).draft
-                excluded = draft.predecessor.assignment_id if draft.predecessor else None
-                inventory = await self.runtime.writers()
-                writers = [Writer(a.id, inventory.assignments.get(a.id), "assignment")
-                           for a in await self.store.list_assignments(active_only=True)
-                           if a.id != excluded]
-                assessment = await asyncio.to_thread(
-                    assess_checkout_overlap, draft.workspace, [*writers, *inventory.others]
-                )
-                if assessment.status == "refused_overlap":
-                    raise DispatchError("checkout_overlap_refused")
+                if preview["state"] != "ready":
+                    draft = _Preview.model_validate_json(preview["preview"]).draft
+                    excluded = draft.predecessor.assignment_id if draft.predecessor else None
+                    inventory = await self.runtime.writers()
+                    siblings = [a.id for a in await self.store.list_assignments(active_only=True)
+                                if a.id != excluded]
+                    assessment = await asyncio.to_thread(
+                        assess_checkout_overlap, draft.workspace, inventory.writers_for(siblings),
+                    )
+                    if assessment.status != "safe" and (not scope or scope != assessment.signature):
+                        raise WorkspaceConflictError(assessment)
                 await self._confirm(project, _Confirmation(
                     operation_id=key, project_id=pid, preview_id=key, digest=preview["digest"],
                 ), False)
@@ -282,6 +295,7 @@ class ProjectCreation:
             receipt = await self.runtime.dispatcher.confirm_dispatch(
                 project_id=pid, operation_id="dispatch_" + key, step_id=key,
                 expected_start_revision=p.start_revision,
+                allow_manual_overlap_override=bool(scope), confirmed_scope=scope,
                 step_revision=p.step_revision or 1, assignment_id=assignment,
                 assignment_revision=revision, expected_origin=origin, outcome_id=p.outcome_id,
                 mode=mode,
@@ -292,9 +306,17 @@ class ProjectCreation:
             )
             if receipt["status"] == "rejected":
                 reason = "The session rejected the instruction. Check the session in Projects."
+        except WorkspaceConflictError as exc:
+            assessment = exc.assessment
+            labels = dict.fromkeys(w.label for w in assessment.conflicting_writers if w.label)
+            notice = WorkspaceConflictNotice(scope=assessment.signature, label=", ".join(labels))
+            if not notice.scope:
+                reason = "Kohaku cannot verify the active work or its folder. Check Projects and retry."
         except DispatchError as exc:
+            if exc.code == "checkout_overlap_refused":
+                notice = WorkspaceConflictNotice(scope=None, label="")
             reason = {
-                "checkout_overlap_refused": "Another session may write to this folder. Check the sessions in Projects.",
+                "checkout_overlap_refused": "The project sessions changed. Retry the workspace check.",
                 "origin_mismatch": "The destination changed. Ask for a new proposal.",
                 "model_binding_changed": "The model changed. Ask for a new proposal.",
                 "stale_required_input": "The project changed. Ask for a new proposal.",
@@ -305,9 +327,11 @@ class ProjectCreation:
             uncertain = True
             logger.exception("Project dispatch needs review for {}", key)
             reason = "Kohaku could not confirm delivery. Check the session in Projects."
+        state = "uncertain" if uncertain else "pending" if reason or notice else "accepted"
         await self.store.run_write(lambda c: c.execute(
-            "UPDATE work_proposals SET state=?, reason=? WHERE id=?",
-            ("uncertain" if uncertain else "pending" if reason else "accepted", reason, key),
+            """UPDATE work_proposals SET state=?, reason=?,
+               payload=json_set(payload, '$.workspace_conflict', json(?)) WHERE id=?""",
+            (state, reason, notice.model_dump_json() if notice else "null", key),
         ).rowcount)
         self.runtime.invalidator.notify_work_changed(project_id=pid)
 

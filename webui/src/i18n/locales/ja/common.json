@@ -2307,6 +2307,8 @@
       "start": "{{destination}} に送信",
       "steer": "指示を送信",
       "next_turn": "次のターンを予約",
+      "startAnyway": "そのまま開始",
+      "sharedFolder": "{{name}} もこのフォルダーに書き込む可能性があります。同時に編集すると競合することがあります。",
       "checkout_overlap_refused": "書き込み先が重複し、編集が競合する可能性があります。",
       "duplicate_step_claim": "別の端末がこのステップを取得済みです。",
       "worker_busy": "ワーカー使用中",

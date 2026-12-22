@@ -2307,6 +2307,8 @@
       "start": "Gửi đến {{destination}}",
       "steer": "Gửi hướng dẫn",
       "next_turn": "Xếp hàng lượt tiếp theo",
+      "startAnyway": "Vẫn bắt đầu",
+      "sharedFolder": "{{name}} cũng có thể ghi vào thư mục này. Các thay đổi đồng thời có thể gây xung đột.",
       "checkout_overlap_refused": "Thư mục ghi có thể trùng nhau và gây xung đột.",
       "duplicate_step_claim": "Thiết bị khác đã nhận bước này.",
       "worker_busy": "Tác nhân đang bận",

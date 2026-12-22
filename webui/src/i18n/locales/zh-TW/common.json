@@ -2307,6 +2307,8 @@
       "start": "傳送至 {{destination}}",
       "steer": "傳送指引",
       "next_turn": "下一輪排隊",
+      "startAnyway": "仍要啟動",
+      "sharedFolder": "{{name}} 也可能寫入此資料夾。同時編輯可能導致衝突。",
       "checkout_overlap_refused": "可寫入目錄可能重疊，同時編輯可能導致衝突。",
       "duplicate_step_claim": "其他裝置已領取此步驟。",
       "worker_busy": "工作程序忙碌",

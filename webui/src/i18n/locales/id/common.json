@@ -2307,6 +2307,8 @@
       "start": "Kirim ke {{destination}}",
       "steer": "Kirim panduan",
       "next_turn": "Antrekan giliran berikut",
+      "startAnyway": "Tetap mulai",
+      "sharedFolder": "{{name}} juga dapat menulis ke folder ini. Pengeditan bersamaan dapat menyebabkan konflik.",
       "checkout_overlap_refused": "Direktori tulis mungkin tumpang tindih dan memicu konflik.",
       "duplicate_step_claim": "Perangkat lain sudah mengambil langkah ini.",
       "worker_busy": "Agen sibuk",

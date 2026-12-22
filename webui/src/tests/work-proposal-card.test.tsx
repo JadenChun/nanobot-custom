@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { WorkMonitor } from "@/components/home/WorkMonitor";
 import { HomeView } from "@/components/home/HomeView";
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
 import { ApiError, type WebUIMutationTransport } from "@/lib/api";
@@ -78,6 +79,23 @@ function makeOverview(): ProjectsOverviewResponse {
 
 describe("WorkProposalCard", () => {
   afterEach(cleanup);
+
+  it.each(["Start anyway", "Retry"])("offers %s for shared work without a dispatch error", async name => {
+    const requestMutation = vi.fn().mockResolvedValue({});
+    const proposal = makeProposal({
+      managed: true, mode: "start_fresh", workspace_conflict: { label: "Editing", scope: "scope" },
+    });
+    render(<WorkMonitor layout="rail" transport={{ requestMutation }} stale={false}
+      overview={{ ...makeOverview(), work_proposals: [proposal] }} onOpenChat={vi.fn()} />);
+    expect(screen.getByText(/Editing may also write/)).toBeVisible();
+    expect(screen.queryByText(/Cannot dispatch/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Start anyway" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(requestMutation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(1));
+    expect(requestMutation.mock.calls[0][1].decision).toBe(name === "Retry" ? "retry" : "override:scope");
+  });
 
   it("renders read_only proposal with verified evidence, scope notice, locality disclosure, and zero commit buttons", () => {
     render(

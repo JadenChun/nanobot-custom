@@ -252,8 +252,13 @@ async def test_unclean(tmp_path: Path, reason: str) -> None:
     assert (await service.list_active_dispatches("p"))[0]["status"] == "held"
 
 
-@pytest.mark.parametrize("mode", (*MODES, "fresh"))
-async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+@pytest.mark.parametrize("mode, shared", [
+    *((mode, None) for mode in MODES),
+    *(("fresh", case) for case in (None, "idle", "archived", "override", "retry", "unknown")),
+])
+async def test_live_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, shared: str | None,
+) -> None:
     from kohaku.agent.tools.exec_session import ExecSessionManager
     from kohaku.agent.turn import TurnRequest, TurnSource
     from kohaku.bus.events import InboundMessage
@@ -331,6 +336,18 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
     store = WorkStore(tmp_path / "work.db", owner_store_id=origin.store_identity)
     if mode == "fresh":
         await store.create_project(name="Project", project_id="p")
+        if shared:
+            sibling = await store.link_session(
+                project_id="p", role="Editing",
+                origin=origin if shared != "unknown" else origin.model_copy(
+                    update={"session_key": "websocket:missing"}
+                ),
+            )
+            if shared == "archived":
+                await ProjectsMutationService(store).archive_assignment(
+                    operation_id="archive", project_id="p", assignment_id=sibling.id,
+                    archived=True, expected_revision=sibling.revision,
+                )
     else:
         await link(store, origin)
     runtime = GatewayDispatch(
@@ -363,12 +380,31 @@ async def test_live_gateway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mod
                 ),
             ), origin)
             assert not proposal.blocked_reason
-            await asyncio.gather(*(service.decide("p", "prop_fresh", "accept") for _ in range(2)))
             resume.set()
-            async with asyncio.timeout(8):
-                while runtime.tasks:
-                    await asyncio.gather(*runtime.tasks)
-                    await asyncio.sleep(0)
+
+            async def decide(action: str) -> None:
+                await asyncio.gather(*(service.decide("p", "prop_fresh", action) for _ in range(2)))
+                async with asyncio.timeout(8):
+                    while runtime.tasks:
+                        await asyncio.gather(*runtime.tasks)
+                        await asyncio.sleep(0)
+
+            if shared in ("override", "retry"):
+                async with acquire_execution(dest, KEY, run_id="editing"):
+                    await decide("accept")
+                    assert len(await store.list_assignments(active_only=True)) == 1
+                    overview = await ProjectsReadProjection(store, source_reader=loop.sessions).overview()
+                    (card,) = overview.work_proposals
+                    assert not card["blocked_reason"]
+                    if shared == "override":
+                        await decide("override:" + card["workspace_conflict"]["scope"])
+                if shared == "retry":
+                    await decide("retry")
+            else:
+                await decide("accept")
+            if shared == "unknown":
+                assert len(await store.list_assignments(active_only=True)) == 1
+                return
             links = await store.list_assignments(project_id="p", active_only=True)
             (worker,) = [a for a in links if a.role == "Review"]
             snapshot = dest.source.load_source_snapshot(worker.origin.session_key)

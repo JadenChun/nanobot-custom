@@ -433,6 +433,16 @@ Keep hard execution ownership per session. A warning cannot isolate writes.
 Do not automatically launch overlapping edits where isolation is unproven.
 Account for helpers, background processes and shared resources.
 
+An idle project link does not reserve a folder, even when the Board hides the session.
+The gateway checks current work before it creates a session and again before it delivers the instruction.
+A paused approval alone does not reserve the folder. The gateway still checks queued work, helpers and background processes.
+
+If another session can write to the same folder or Git checkout, Home shows a warning.
+Select **Retry** to check again after the other work stops.
+Select **Start anyway** to accept the reported overlap for this proposal.
+If Kohaku cannot verify a writer or folder, it withholds this option.
+Kohaku cannot detect all edits from other applications.
+
 ## Failure boundary to prove first
 
 Track one confirmed action with its caller-scoped identity, authorized payload

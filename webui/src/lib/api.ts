@@ -2931,10 +2931,12 @@ export async function revokeProjectArtifact(
 // Keep the operation ID on the caller's intent across transport retries.
 export function decideWorkProposal(
   transport: WebUIMutationTransport, project_id: string, proposal_id: string,
-  decision: "accept" | "dismiss",
+  decision: "accept" | "dismiss" | "retry" | `override:${string}`,
 ) {
   return projectMutation(transport, "projects.dispatch.confirm", {
-    project_id, proposal_id, decision, operation_id: decision + "_" + proposal_id,
+    project_id, proposal_id, decision,
+    operation_id: decision === "retry" || decision.startsWith("override:")
+      ? createProjectOperationId() : decision + "_" + proposal_id,
   });
 }
 

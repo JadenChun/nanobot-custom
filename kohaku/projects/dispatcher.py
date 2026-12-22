@@ -23,7 +23,11 @@ from pydantic import (
 )
 
 from kohaku.config.schema import Config
-from kohaku.projects.checkout_overlap import Writer, WriterInventory, assess_checkout_overlap
+from kohaku.projects.checkout_overlap import (
+    CheckoutOverlapAssessment,
+    WriterInventory,
+    assess_checkout_overlap,
+)
 from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
 from kohaku.projects.models import SourceOrigin, utc_now
 from kohaku.projects.projection import ModelLocality
@@ -155,6 +159,12 @@ class DispatchError(Exception):
         self.code = self.error_code = code
         self.status_code = 503 if code == "projects_unavailable" else 409
         super().__init__(detail or code)
+
+
+class WorkspaceConflictError(DispatchError):
+    def __init__(self, assessment: CheckoutOverlapAssessment):
+        super().__init__("checkout_overlap_refused", "Held · checkout overlap")
+        self.assessment = assessment
 
 
 P = ParamSpec("P")
@@ -537,7 +547,8 @@ class ProjectsDispatcher:
         siblings: set[str],
         *,
         allow_interrupted_settle: bool = False,
-    ) -> str | None:
+        confirmed_scope: str | None = None,
+    ) -> CheckoutOverlapAssessment:
         if self.source_reader:
             meta = self.source_reader.read_saved_source_metadata(req.expected_origin.session_key)
             if not meta or not req.expected_origin.same_origin(meta.state):
@@ -548,22 +559,23 @@ class ProjectsDispatcher:
                     raise DispatchError("origin_mismatch")
         snapshot = self.writers()
         inventory = snapshot if isinstance(snapshot, WriterInventory) else await snapshot
-        writers = [
-            Writer(key, inventory.assignments.get(key), "assignment") for key in sorted(siblings)
-        ]
         assessment = await asyncio.to_thread(
             assess_checkout_overlap,
             inventory.assignments.get(req.assignment_id),
-            [*writers, *inventory.others],
+            inventory.writers_for(siblings),
             allow_manual_overlap_override=req.allow_manual_overlap_override,
         )
-        if assessment.status == "refused_overlap":
-            raise DispatchError("checkout_overlap_refused", "Held · checkout overlap")
-        return " · ".join(assessment.warnings) or None
+        if assessment.status == "refused_overlap" or (
+            assessment.status == "warning" and confirmed_scope is not None
+            and assessment.signature != confirmed_scope
+        ):
+            raise WorkspaceConflictError(assessment)
+        return assessment
 
     @_translate_store_errors
     async def confirm_dispatch(
-        self, *, expected_start_revision: int | None = None, **kwargs: Any
+        self, *, expected_start_revision: int | None = None,
+        confirmed_scope: str | None = None, **kwargs: Any
     ) -> DispatchStatusPayload:
         binding = kwargs.get("model_binding")
         if isinstance(binding, dict):
@@ -610,7 +622,9 @@ class ProjectsDispatcher:
                              and saved.state.revision != expected_start_revision):
                 raise DispatchError("origin_mismatch")
             start_state = saved.state
-        warning = await self._overlap(req, siblings, allow_interrupted_settle=True)
+        overlap = await self._overlap(
+            req, siblings, allow_interrupted_settle=True, confirmed_scope=confirmed_scope,
+        )
 
         # Reconcile only this requested step before attempting the partial-index insert.
         step_rows = await self.store.run_read(lambda c: c.execute(
@@ -678,7 +692,8 @@ class ProjectsDispatcher:
                 result=dict(
                     action_id=action,
                     destination_label=role,
-                    overlap_warning=warning,
+                    overlap_warning=" · ".join(overlap.warnings) or None,
+                    overlap_scope=overlap.signature,
                     manual=req.allow_manual_overlap_override,
                     locality=req.requested_locality,
                 ),
@@ -806,7 +821,7 @@ class ProjectsDispatcher:
 
         records, readable = await asyncio.to_thread(self._ledger_snapshot)
 
-        def snapshot(c: sqlite3.Connection) -> tuple[DispatchRequest, set[str]]:
+        def snapshot(c: sqlite3.Connection) -> tuple[DispatchRequest, set[str], str]:
             row = c.execute(DISPATCH_SELECT + " WHERE action_id=?", (action,)).fetchone()
             if not row:
                 raise DispatchError("origin_mismatch")
@@ -823,10 +838,11 @@ class ProjectsDispatcher:
             supplied, bad = verified_record(row, [record])
             if bad or supplied is None:
                 raise DispatchError("payload_conflict")
-            return req, _siblings(c, req.assignment_id)
+            scope = json.loads(row["result_json"]).get("overlap_scope") or ""
+            return req, _siblings(c, req.assignment_id), scope
 
         try:
-            req, siblings = await self.store.run_read(snapshot)
+            req, siblings, scope = await self.store.run_read(snapshot)
         except DispatchError as exc:
             if exc.code == "payload_conflict":
                 return PreReleaseDecision(False, "unconfirmed", "Delivery unconfirmed")
@@ -834,7 +850,7 @@ class ProjectsDispatcher:
         blocked = None
         try:
             self._check_steer_binding(req)
-            await self._overlap(req, siblings)
+            await self._overlap(req, siblings, confirmed_scope=scope)
         except DispatchError as exc:
             blocked = str(exc)
 
@@ -856,7 +872,7 @@ class ProjectsDispatcher:
                 _source_hold(c, action, reason)
                 return PreReleaseDecision(False, "held", reason, bool(row["review_flagged"]))
             try:
-                fresh, active = snapshot(c)
+                fresh, active, _ = snapshot(c)
                 _check(c, fresh)
                 self._validate(fresh)
                 if blocked:

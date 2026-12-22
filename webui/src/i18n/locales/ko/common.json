@@ -2307,6 +2307,8 @@
       "start": "{{destination}}에 보내기",
       "steer": "지침 보내기",
       "next_turn": "다음 턴 예약",
+      "startAnyway": "계속 시작",
+      "sharedFolder": "{{name}}도 이 폴더에 쓸 수 있습니다. 동시에 편집하면 충돌할 수 있습니다.",
       "checkout_overlap_refused": "쓰기 폴더가 겹쳐 편집 충돌이 발생할 수 있습니다.",
       "duplicate_step_claim": "다른 기기가 이미 이 단계를 선점했습니다.",
       "worker_busy": "작업자 사용 중",

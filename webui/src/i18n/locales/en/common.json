@@ -2307,6 +2307,8 @@
       "start": "Send to {{destination}}",
       "steer": "Send guidance",
       "next_turn": "Queue next turn",
+      "startAnyway": "Start anyway",
+      "sharedFolder": "{{name}} may also write to this folder. Concurrent edits can conflict.",
       "checkout_overlap_refused": "Writable checkouts may overlap. Concurrent edits can conflict.",
       "duplicate_step_claim": "Another device already claimed this step.",
       "worker_busy": "Worker busy",

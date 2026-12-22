@@ -1,7 +1,9 @@
 """Conservative checkout comparisons for a snapshot of active writers."""
 
+import hashlib
+import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -13,6 +15,7 @@ class Writer:
     name: str
     root: Root
     kind: Literal["assignment", "helper", "process", "unknown"] = "unknown"
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,14 @@ class WriterInventory:
 
     assignments: Mapping[str, Root]
     others: tuple[Writer, ...] = ()
+    idle: frozenset[str] = frozenset()
+    labels: Mapping[str, str] = field(default_factory=dict[str, str])
+
+    def writers_for(self, siblings: Iterable[str]) -> list[Writer]:
+        return [
+            Writer(key, self.assignments.get(key), "assignment", self.labels.get(key, ""))
+            for key in sorted(siblings) if key not in self.idle
+        ] + list(self.others)
 
 
 @dataclass(frozen=True)
@@ -31,6 +42,8 @@ class CheckoutOverlapAssessment:
     conflicting_writers: tuple[Writer, ...]
     warnings: tuple[str, ...]
     requires_manual_override: bool
+    # Only known, unchanged conflicts can be confirmed by the owner.
+    signature: str | None = None
 
 
 def _roots(root: Root) -> tuple[Path | None, Path | None]:
@@ -59,6 +72,7 @@ def assess_checkout_overlap(
     path, git = _roots(target_root)
     conflicts: list[Writer] = []
     warnings: list[str] = []
+    identities: list[tuple[str, str, str]] = []
     if path is None:
         warnings.append("Target writable root is unverified")
     for writer in writers:
@@ -71,16 +85,23 @@ def assess_checkout_overlap(
             or (git is not None and git == checkout)
         ):
             conflicts.append(writer)
-            warnings.append(f"Possible overlap with {writer.kind} {writer.name}")
+            if other is not None:
+                identities.append((writer.kind, writer.name, str(other)))
+            warnings.append(f"Possible overlap with {writer.label or writer.kind}")
     if not warnings:
         return CheckoutOverlapAssessment("safe", path, git, (), (), False)
-    if allow_manual_overlap_override:
+    signature = None
+    if path is not None and len(identities) == len(conflicts):
+        scope = json.dumps([str(path), sorted(identities)])
+        signature = hashlib.sha256(scope.encode()).hexdigest()
+    if allow_manual_overlap_override and signature:
         warnings.append("Manual override · coordinate writes before editing")
     return CheckoutOverlapAssessment(
-        "warning" if allow_manual_overlap_override else "refused_overlap",
+        "warning" if allow_manual_overlap_override and signature else "refused_overlap",
         path,
         git,
         tuple(conflicts),
         tuple(warnings),
         True,
+        signature,
     )

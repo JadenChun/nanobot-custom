@@ -2307,6 +2307,8 @@
       "start": "Enviar a {{destination}}",
       "steer": "Enviar indicaciones",
       "next_turn": "Encolar siguiente turno",
+      "startAnyway": "Iniciar de todos modos",
+      "sharedFolder": "{{name}} también puede escribir en esta carpeta. Las ediciones simultáneas pueden causar conflictos.",
       "checkout_overlap_refused": "Los directorios de escritura pueden solaparse y causar conflictos.",
       "duplicate_step_claim": "Otro dispositivo ya tomó este paso.",
       "worker_busy": "Agente ocupado",

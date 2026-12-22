@@ -588,6 +588,7 @@ export interface WorkProposalPayload extends Partial<{
   delivery_unconfirmed?: boolean;
   replacement?: string | null;
   blocked_reason?: string | null;
+  workspace_conflict?: { scope: string | null; label: string } | null;
   presentation_id: string | null;
   mode: WorkProposalMode;
   executable_in_inc3: boolean;

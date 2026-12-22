@@ -144,6 +144,11 @@ class _ProposalDispatchContext(BaseModel):
     predecessor_turn_id: str | None = None
 
 
+class WorkspaceConflictNotice(BaseModel):
+    scope: str | None
+    label: str
+
+
 class WorkProposalPayload(BaseModel):
     """Work proposal with gateway-verified dispatch fields."""
 
@@ -155,6 +160,7 @@ class WorkProposalPayload(BaseModel):
     sending: bool = False
     delivery_unconfirmed: bool = False
     blocked_reason: str | None = None
+    workspace_conflict: WorkspaceConflictNotice | None = None
     replacement: str | None = None
     presentation_id: str | None = None
     mode: ProposalMode

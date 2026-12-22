@@ -2307,6 +2307,8 @@
       "start": "Enviar para {{destination}}",
       "steer": "Enviar orientação",
       "next_turn": "Enfileirar próximo turno",
+      "startAnyway": "Iniciar mesmo assim",
+      "sharedFolder": "{{name}} também pode gravar nesta pasta. Edições simultâneas podem causar conflitos.",
       "checkout_overlap_refused": "Pastas de escrita podem se sobrepor e causar conflitos.",
       "duplicate_step_claim": "Outro dispositivo já assumiu esta etapa.",
       "worker_busy": "Agente ocupado",
