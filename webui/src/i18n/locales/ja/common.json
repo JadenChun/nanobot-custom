@@ -2296,6 +2296,7 @@
       "dismiss": "提案を閉じる",
       "clarificationTitle": "実行前に確認が必要です",
       "clarificationFallback": "対象のプロジェクト、送信先、または決定内容を明確にしてください。",
+      "fullPrompt": "プロンプト全文",
       "instructionLabel": "提案された指示",
       "localityDisclosureFallback": "コンテキストは {{locality}} ({{provider}} / {{model}}) に送信されます。",
       "localityMismatch": "解決されたモデルの配置が指定されたローカル/クラウド制約と一致しません。",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "読み取り専用サマリー",
       "modes": {
         "read_only": "読み取り専用",
-        "reuse_idle": "待機セッション再利用",
+        "reuse_idle": "既存のセッションで続行",
         "steer_active": "実行中セッションへ指示",
         "queue_next_turn": "次のターン",
         "start_fresh": "新規セッション",

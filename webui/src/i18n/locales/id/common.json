@@ -2296,6 +2296,7 @@
       "dismiss": "Tutup usulan",
       "clarificationTitle": "Perlu klarifikasi sebelum mengambil tindakan",
       "clarificationFallback": "Harap jelaskan proyek, tujuan, atau keputusan yang Anda maksud.",
+      "fullPrompt": "Instruksi lengkap",
       "instructionLabel": "Instruksi yang diusulkan",
       "localityDisclosureFallback": "Konteks akan dikirim ke {{locality}} ({{provider}} / {{model}}).",
       "localityMismatch": "Lokalitas model yang diselesaikan tidak cocok dengan batasan lokalitas yang diminta.",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "Ringkasan hanya-baca",
       "modes": {
         "read_only": "Hanya baca",
-        "reuse_idle": "Gunakan ulang sesi diam",
+        "reuse_idle": "Lanjutkan di sesi yang ada",
         "steer_active": "Arahkan sesi aktif",
         "queue_next_turn": "Giliran berikutnya",
         "start_fresh": "Sesi baru",

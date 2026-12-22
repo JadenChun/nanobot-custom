@@ -2296,6 +2296,7 @@
       "dismiss": "Dispensar proposta",
       "clarificationTitle": "Esclarecimento necessário antes de agir",
       "clarificationFallback": "Esclareça qual projeto, destino ou decisão você quer dizer.",
+      "fullPrompt": "Instrução completa",
       "instructionLabel": "Instrução proposta",
       "localityDisclosureFallback": "O contexto será enviado para {{locality}} ({{provider}} / {{model}}).",
       "localityMismatch": "A localidade resolvida do modelo não corresponde à restrição solicitada.",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "Resumo somente leitura",
       "modes": {
         "read_only": "Somente leitura",
-        "reuse_idle": "Reutilizar ociosa",
+        "reuse_idle": "Continuar na sessão existente",
         "steer_active": "Orientar ativa",
         "queue_next_turn": "Próximo turno",
         "start_fresh": "Nova sessão",

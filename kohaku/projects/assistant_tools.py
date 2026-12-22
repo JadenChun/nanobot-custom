@@ -168,6 +168,7 @@ class WorkProposalPayload(BaseModel):
     destination_label: str | None = None
     role: str | None = None
     instruction: str | None = None
+    work_summary: str | None = Field(default=None, max_length=160)
     source_evidence: list[ProposalSourceEvidence] = Field(default_factory=list)
     model_choice: ProposalModelChoice | None = None
     workspace_scope: ProposalWorkspaceScope
@@ -746,9 +747,18 @@ class ProposeWorkActionTool(Tool):
                     "type": "string",
                     "description": "Short descriptive title for a new session when mode='start_fresh' (e.g. 'Sena Gate 1 story ideation'), never just the role name.",
                 },
+                "work_summary": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": (
+                        "For dispatch, describe the proposed work in one short sentence for the owner. "
+                        "Start with a verb. Include the goal and any approval boundary. "
+                        "Keep technical steps in instruction."
+                    ),
+                },
                 "instruction": {
                     "type": "string",
-                    "description": "Proposed instruction for the destination session.",
+                    "description": "Complete instruction for the destination session.",
                 },
                 "card_reference": {
                     "type": "string",
@@ -833,6 +843,9 @@ class ProposeWorkActionTool(Tool):
         proposal = await self._build_validated_proposal(req_ctx=req_ctx, params=kwargs)
         if (self.creation and req_ctx and req_ctx.source_state and proposal.project_id
                 and proposal.mode in {"reuse_idle", "steer_active", "queue_next_turn", "start_fresh"}):
+            summary = " ".join((_opt_str(kwargs.get("work_summary")) or "").split())
+            if summary and len(summary) <= 160 and summary != proposal.instruction:
+                proposal = proposal.model_copy(update={"work_summary": summary})
             proposal = await self.creation.offer(proposal, SourceOrigin.from_origin(req_ctx.source_state))
         return json.dumps(proposal.model_dump(mode="json"), ensure_ascii=False)
 

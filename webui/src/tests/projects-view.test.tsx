@@ -1037,7 +1037,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const overview = appProposalOverview!;
     const transport = { requestMutation: vi.fn().mockResolvedValue({ state: "sending" }) };
     const props = { transport, isStale: false, onOpenProjects: vi.fn(), onOpenChat: vi.fn() };
-    const second = { ...p, step_id: "prop_b", proposal_id: "prop_b", instruction: "Review estimates" };
+    const second = { ...p, step_id: "prop_b", proposal_id: "prop_b", work_summary: "Review estimates", instruction: "Review the cost estimates." };
     const blocked = { ...p, mode: "queue_next_turn" as const, proposal_id: "prop_c",
       blocked_reason: "No verified predecessor turn is available.", instruction: "Follow up" };
     const view = (items: WorkProposalPayload[]) => <HomeView {...props} layout="rail"

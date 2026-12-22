@@ -2296,6 +2296,7 @@
       "dismiss": "关闭建议",
       "clarificationTitle": "执行前需要进一步澄清",
       "clarificationFallback": "请明确说明您指的是哪个项目、目标会话或决策。",
+      "fullPrompt": "完整提示词",
       "instructionLabel": "建议指令",
       "localityDisclosureFallback": "上下文将发送至 {{locality}}（{{provider}} / {{model}}）。",
       "localityMismatch": "解析出的模型运行位置与您请求的本地/云端约束不匹配。",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "只读摘要",
       "modes": {
         "read_only": "只读",
-        "reuse_idle": "复用空闲会话",
+        "reuse_idle": "在现有会话中继续",
         "steer_active": "引导进行中会话",
         "queue_next_turn": "下一轮执行",
         "start_fresh": "新建会话",

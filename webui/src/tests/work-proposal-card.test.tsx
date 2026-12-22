@@ -124,8 +124,43 @@ describe("WorkProposalCard", () => {
     expect(within(card).queryByTestId("work-proposal-confirm-button")).not.toBeInTheDocument();
   });
 
+  it.each(["Inspect retry behavior.", undefined])(
+    "keeps the full prompt optional with work summary %s",
+    async (work_summary) => {
+      const instruction = "Review the retry policy.\nReport the failure cases.";
+      const base = makeProposal();
+      const proposal = makeProposal({
+        managed: true, work_summary, instruction,
+        destination_label: "Continue in existing session",
+        workspace_scope: { ...base.workspace_scope, folder_path: "Studio" },
+        model_choice: { ...base.model_choice!, model: "o4-mini", reasoning_effort: "medium" },
+      });
+      render(<WorkProposalCard proposal={proposal} transport={{ requestMutation: vi.fn() }} />);
+      if (work_summary) expect(screen.getByText(work_summary)).toBeVisible();
+      expect(screen.getAllByText("Continue in existing session")[0]).toBeVisible();
+      expect(screen.getByText("Studio")).toBeVisible();
+      expect(screen.getByText(/o4-mini/)).toBeVisible();
+      expect(screen.getByText(/medium/i)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+      expect(screen.queryByText(/Review the retry policy/)).toBeNull();
+      const trigger = screen.getByRole("button", { name: "Full prompt" });
+      fireEvent.click(trigger);
+      const dialog = screen.getByRole("dialog", { name: "Full prompt" });
+      const prompt = within(dialog).getByText(/Review the retry policy/);
+      expect(prompt).toBeVisible();
+      expect(prompt.textContent).toBe(instruction);
+      expect(within(dialog).queryByRole("button", { name: "Accept" })).toBeNull();
+      if (work_summary) fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      else fireEvent.keyDown(dialog, { key: "Escape" });
+      await waitFor(() => expect(trigger).toHaveFocus());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByText(/Review the retry policy/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+    },
+  );
+
   it.each([
-    ["reuse_idle", "Reuse idle"],
+    ["reuse_idle", "Continue in existing session"],
     ["steer_active", "Steer active"],
     ["queue_next_turn", "Next turn"],
     ["start_fresh", "New session"],

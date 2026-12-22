@@ -2296,6 +2296,7 @@
       "dismiss": "Bỏ qua đề xuất",
       "clarificationTitle": "Cần làm rõ trước khi thực hiện",
       "clarificationFallback": "Vui lòng làm rõ dự án, đích đến hoặc quyết định bạn muốn nói tới.",
+      "fullPrompt": "Câu lệnh đầy đủ",
       "instructionLabel": "Hướng dẫn đề xuất",
       "localityDisclosureFallback": "Ngữ cảnh sẽ được gửi tới {{locality}} ({{provider}} / {{model}}).",
       "localityMismatch": "Vị trí mô hình đã phân giải không khớp với ràng buộc vị trí bạn yêu cầu.",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "Tóm tắt chỉ đọc",
       "modes": {
         "read_only": "Chỉ đọc",
-        "reuse_idle": "Dùng lại phiên rảnh",
+        "reuse_idle": "Tiếp tục trong phiên hiện tại",
         "steer_active": "Điều hướng phiên đang chạy",
         "queue_next_turn": "Lượt tiếp theo",
         "start_fresh": "Phiên mới",

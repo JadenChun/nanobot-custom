@@ -2296,6 +2296,7 @@
       "dismiss": "關閉建議",
       "clarificationTitle": "執行前需要進一步釐清",
       "clarificationFallback": "請明確說明您指的是哪個專案、目標或決策。",
+      "fullPrompt": "完整提示詞",
       "instructionLabel": "建議指令",
       "localityDisclosureFallback": "內容將傳送至 {{locality}}（{{provider}} / {{model}}）。",
       "localityMismatch": "解析出的模型位置與您要求的本機／雲端限制不符。",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "唯讀摘要",
       "modes": {
         "read_only": "唯讀",
-        "reuse_idle": "重用閒置工作階段",
+        "reuse_idle": "在現有工作階段中繼續",
         "steer_active": "引導進行中工作階段",
         "queue_next_turn": "下一輪執行",
         "start_fresh": "新增工作階段",

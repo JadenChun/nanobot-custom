@@ -2296,6 +2296,7 @@
       "dismiss": "Ignorer la proposition",
       "clarificationTitle": "Clarification requise avant d'agir",
       "clarificationFallback": "Veuillez préciser le projet, la cible ou la décision concernée.",
+      "fullPrompt": "Instruction complète",
       "instructionLabel": "Instruction proposée",
       "localityDisclosureFallback": "Le contexte sera envoyé vers {{locality}} ({{provider}} / {{model}}).",
       "localityMismatch": "La localité résolue du modèle ne correspond pas à la contrainte demandée.",
@@ -2313,7 +2314,7 @@
       "readOnlyNotice": "Résumé en lecture seule",
       "modes": {
         "read_only": "Lecture seule",
-        "reuse_idle": "Réutiliser inactive",
+        "reuse_idle": "Continuer dans la session existante",
         "steer_active": "Guider active",
         "queue_next_turn": "Tour suivant",
         "start_fresh": "Nouvelle session",

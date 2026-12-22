@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  FileText,
   Cpu,
   FolderLock,
   HelpCircle,
@@ -12,6 +13,9 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Close as DialogClose, Trigger as DialogTrigger } from "@radix-ui/react-dialog";
+
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 import {
   attachProjectAssignment,
@@ -112,7 +116,7 @@ function formatModeLabel(
     case "read_only":
       return t("projects.proposal.modes.read_only", { defaultValue: "Read-only" });
     case "reuse_idle":
-      return t("projects.proposal.modes.reuse_idle", { defaultValue: "Reuse idle" });
+      return t("projects.proposal.modes.reuse_idle", { defaultValue: "Continue in existing session" });
     case "steer_active":
       return t("projects.proposal.modes.steer_active", { defaultValue: "Steer active" });
     case "queue_next_turn":
@@ -788,17 +792,14 @@ export function ProposalDecision({
   const error = failed === p || p.delivery_unconfirmed;
   const sending = p.sending || (decision === "accept" && !p.blocked_reason);
   const reason = p.blocked_reason || (isStale ? t("projects.stale.badge") : null);
-  const details = <>
-    {p.replacement && <p>{t("projects.monitor.replaces", "Replaces")} {p.replacement}</p>}
-    <p className="whitespace-pre-wrap">{p.instruction}</p>
-    <div className="text-xs leading-relaxed text-muted-foreground">
-      {p.workspace_scope.folder_path}
-      {p.mode === "start_fresh" && <p>{t("projects.monitor.scope", "Sandbox · Allow writes in this folder")}</p>}
-      <p>{p.workspace_scope.shared_context_summary}</p>
-      <p>{p.model_choice?.locality_disclosure}</p>
-    </div>
-    {p.warnings.filter(w => w !== reason).map(w => <p key={w}>{w}</p>)}
-  </>;
+  const destination = p.destination_label?.trim() || p.role;
+  const summary = p.work_summary?.trim();
+  const path = p.workspace_scope.folder_path;
+  const folder = path?.split(/[/\\]/).filter(Boolean).pop() || path;
+  const model = p.model_choice;
+  const effort = model?.reasoning_effort;
+  const mode = formatModeLabel(p.mode, t);
+  const fresh = p.mode === "start_fresh";
   async function decide(action: "accept" | "dismiss") {
     if (!transport || !p.project_id || sending || isStale || decision === "dismiss") return;
     setDecision(action);
@@ -818,20 +819,66 @@ export function ProposalDecision({
           : error ? t("projects.dispatch.unconfirmed") : reason ? t("projects.monitor.blocked", "Cannot dispatch")
           : t("projects.monitor.approval", "Needs approval")}
       </div>
-      <p className="font-medium">{formatModeLabel(p.mode, t)} · {p.destination_label || p.role}</p>
+      <p className="font-medium leading-snug">{summary || destination || p.outcome_objective}</p>
+      <p className="text-[13px] text-muted-foreground">
+        {(summary || destination !== mode) && <span>{mode}</span>}
+        {summary && destination && destination !== summary && destination !== mode && <> · {destination}</>}
+      </p>
+      <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
+        <dt className="text-muted-foreground">{t("settings.overview.workspace")}</dt>
+        <dd title={path || undefined}>{(fresh ? path : folder) || t("projects.proposal.noFolderAttached")}</dd>
+        {model && <>
+          <dt className="text-muted-foreground">{t("settings.rows.model")}</dt>
+          <dd>{model.model} · {formatLocalityLabel(model.locality, t)}</dd>
+          <dt className="text-muted-foreground">{t("message.reasoningSummary")}</dt>
+          <dd>{effort ? t(`thread.composer.reasoningEfforts.${effort}`, {
+            defaultValue: effort === "xhigh" ? "Extra high" : effort.charAt(0).toUpperCase() + effort.slice(1),
+          }) : t("settings.values.default")}</dd>
+        </>}
+      </dl>
+      {fresh && <p>{t("projects.monitor.scope", "Sandbox · Allow writes in this folder")}</p>}
+      {p.replacement && <p>{t("projects.monitor.replaces", "Replaces")} {p.replacement}</p>}
+      {model && model.locality !== "local" && <p className="text-[13px]">{model.locality_disclosure}</p>}
+      {p.warnings.filter(w => w !== reason).map(w => <p key={w}>{w}</p>)}
       {reason && <p>{reason}</p>}
-      {reason || sending || error ? <details className="space-y-2">
-        <summary className="cursor-pointer text-xs text-muted-foreground">
-          {t("projects.monitor.details", "Instruction and access")}
-        </summary>
-        {details}
-      </details> : details}
-      {transport && !sending && decision !== "dismiss" && <div className="flex flex-wrap items-center justify-end gap-2">
-        {allowDismiss && <button type="button" className={dispatchButton} disabled={isStale}
-          onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
-        {!reason && !error && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
-          onClick={() => void decide("accept")}>{t("projects.monitor.accept", "Accept")}</button>}
-      </div>}
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+        <Dialog>
+          <DialogTrigger className="touch-target mr-auto inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <FileText aria-hidden className="size-4" />
+            {t("projects.proposal.fullPrompt")}
+          </DialogTrigger>
+          <DialogContent showCloseButton={false}
+            className="flex max-h-[min(85dvh,100%)] max-w-2xl flex-col gap-0 overflow-hidden p-0">
+            <header className="flex shrink-0 items-start gap-2 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
+              <div className="min-w-0 flex-1 space-y-1">
+                <DialogTitle className="leading-snug">{t("projects.proposal.fullPrompt")}</DialogTitle>
+                <DialogDescription className="line-clamp-2 [overflow-wrap:anywhere]">
+                  {[p.project_name, destination].filter(Boolean).join(" · ")}
+                </DialogDescription>
+              </div>
+              <DialogClose aria-label={t("common.close")}
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                <X aria-hidden className="size-5" />
+              </DialogClose>
+            </header>
+            <div tabIndex={0} role="region" aria-label={t("projects.proposal.instructionLabel")}
+              className="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-6 sm:py-5">
+              <p className="select-text whitespace-pre-wrap text-[15px] leading-7">{p.instruction}</p>
+              <div className="mt-5 space-y-1 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
+                {path && <p className="select-text">{path}</p>}
+                <p>{p.workspace_scope.shared_context_summary}</p>
+                <p>{model?.locality_disclosure}</p>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+        {transport && !sending && decision !== "dismiss" && <>
+          {allowDismiss && <button type="button" className={dispatchButton} disabled={isStale}
+            onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
+          {!reason && !error && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
+            onClick={() => void decide("accept")}>{t("projects.monitor.accept", "Accept")}</button>}
+        </>}
+      </div>
     </div>
   );
 }

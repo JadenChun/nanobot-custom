@@ -580,6 +580,7 @@ export interface WorkProposalPayload extends Partial<{
 }> {
   proposal_id: string;
   managed?: boolean;
+  work_summary?: string | null;
   sending?: boolean;
   delivery_unconfirmed?: boolean;
   replacement?: string | null;

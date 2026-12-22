@@ -2339,6 +2339,7 @@
       "dismiss": "Dismiss proposal",
       "clarificationTitle": "Clarification needed before taking action",
       "clarificationFallback": "Please clarify which project, target, or decision you mean.",
+      "fullPrompt": "Full prompt",
       "instructionLabel": "Proposed instruction",
       "localityDisclosureFallback": "Context will be sent to {{locality}} ({{provider}} / {{model}}).",
       "localityMismatch": "Resolved model locality does not match your requested locality constraint.",
@@ -2356,7 +2357,7 @@
       "readOnlyNotice": "Read-only summary",
       "modes": {
         "read_only": "Read-only",
-        "reuse_idle": "Reuse idle",
+        "reuse_idle": "Continue in existing session",
         "steer_active": "Steer active",
         "queue_next_turn": "Next turn",
         "start_fresh": "New session",

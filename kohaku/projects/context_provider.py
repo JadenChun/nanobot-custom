@@ -606,6 +606,8 @@ def build_projects_runtime_context_provider(
             "follow-ups belonging to an active Project session), check lookup_project_work and "
             "use propose_work_action (reuse_idle, steer_active, queue_next_turn, or start_fresh) "
             "instead of executing the whole multi-step job inside Home.",
+            "For each dispatch proposal, supply work_summary for the owner and instruction for the worker. "
+            "Summarize the task and its stopping point in one sentence of at most 160 characters.",
             "Permitted_Actions: lookup_project_work (read-only), manage_projects (create, "
             "archive, or unarchive a Project directly when the owner asks; check for duplicates "
             "first; put future/backlog items in Board Notes instead of outcomes), "
