@@ -461,6 +461,9 @@ class WebSocketChannel(BaseChannel):
         self._stream_text_buffers: dict[tuple[str, str], list[str]] = {}
         self._reasoning_text_buffers: dict[tuple[str, str], list[str]] = {}
 
+    async def questions_invalidated(self) -> None:
+        await self._commands.broadcast_webui_event("questions_invalidated")
+
     async def board_invalidated(self, kind: str, record_id: str, revision: int) -> None:
         for connection in tuple(self.gateway.endpoint.protocol_connections):
             if connection not in self.gateway.endpoint.webui_connections:

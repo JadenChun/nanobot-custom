@@ -667,6 +667,46 @@
       }
     },
     {
+      "id": "questions.reply",
+      "inventory_row": "chat.questions.reply",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/questions/reply",
+      "action": "questions.reply",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 100000,
+        "max_response_bytes": 2097152,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "questions.read",
+      "inventory_row": "chat.questions.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/questions",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": 100000,
+        "max_response_bytes": 2097152,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "chat.attach",
       "inventory_row": "chat.attach",
       "category": "chat",

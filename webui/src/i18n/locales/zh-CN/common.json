@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "推荐",
+    "custom": "输入你的回答",
+    "failed": "无法发送回答。请重试。",
+    "submit": "提交",
+    "retry": "无法加载问题。重试",
+    "waiting": "等待你回答",
+    "legacy": "回答仅保存到看板，会话不会继续。"
+  },
   "board": {
     "title": "看板",
     "reminders": "提醒",

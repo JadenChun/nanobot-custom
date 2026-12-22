@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "Recommandé",
+    "custom": "Saisissez votre réponse",
+    "failed": "Impossible d’envoyer la réponse. Réessayez.",
+    "submit": "Envoyer",
+    "retry": "Impossible de charger les questions. Réessayer",
+    "waiting": "En attente de votre réponse",
+    "legacy": "La réponse est enregistrée dans le tableau. La session ne reprendra pas."
+  },
   "board": {
     "title": "Tableau",
     "reminders": "Rappels",

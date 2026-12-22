@@ -1018,6 +1018,12 @@ def _run_gateway(
             board_channel = channels.get_channel("websocket")
             web = getattr(board_channel, "gateway", None)
             handler = getattr(web, "http", None)
+            invalidate_questions = getattr(board_channel, "questions_invalidated", None)
+            if handler is not None and invalidate_questions is not None:
+                from kohaku.agent.questions import AskUserTool
+
+                handler.questions = AskUserTool(invalidate_questions)
+                agent.tools.register(handler.questions)
             if handler is not None and projects_identity_notice is None and config.gateway.board:
                 try:
                     root = composition.preflight.runtime_data_root or sessions_root.parent

@@ -8648,7 +8648,7 @@ class AgentLoop:
             route_channel != "websocket"
             or not session.policy.persist
         ):
-            disabled_tools.update({"select_workspace", "request_folder_access"})
+            disabled_tools.update({"select_workspace", "request_folder_access", "ask_user"})
         if not session.policy.persist:
             disabled_tools.update({"repository_catalog", "save_knowledge"})
         grants = self._fork_dependencies.resource_policy.folder_grants

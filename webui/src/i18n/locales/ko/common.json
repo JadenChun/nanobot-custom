@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "추천",
+    "custom": "답변 입력",
+    "failed": "답변을 보내지 못했습니다. 다시 시도하세요.",
+    "submit": "제출",
+    "retry": "질문을 불러오지 못했습니다. 다시 시도",
+    "waiting": "답변 대기 중",
+    "legacy": "답변은 보드에만 저장됩니다. 세션은 재개되지 않습니다."
+  },
   "board": {
     "title": "보드",
     "reminders": "알림",

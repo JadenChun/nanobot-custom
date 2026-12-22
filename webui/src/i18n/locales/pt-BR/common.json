@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "Recomendado",
+    "custom": "Digite sua resposta",
+    "failed": "Não foi possível enviar a resposta. Tente novamente.",
+    "submit": "Enviar",
+    "retry": "Não foi possível carregar as perguntas. Tentar novamente",
+    "waiting": "Aguardando sua resposta",
+    "legacy": "A resposta será salva no quadro. A sessão não será retomada."
+  },
   "board": {
     "title": "Quadro",
     "reminders": "Lembretes",

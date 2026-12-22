@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "Đề xuất",
+    "custom": "Nhập câu trả lời",
+    "failed": "Không thể gửi câu trả lời. Hãy thử lại.",
+    "submit": "Gửi",
+    "retry": "Không thể tải câu hỏi. Thử lại",
+    "waiting": "Đang chờ bạn trả lời",
+    "legacy": "Câu trả lời chỉ được lưu vào bảng. Phiên sẽ không tiếp tục."
+  },
   "board": {
     "title": "Bảng",
     "reminders": "Lời nhắc",

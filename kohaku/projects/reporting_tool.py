@@ -1026,7 +1026,7 @@ class ReportWorkUpdateTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Report a bounded finding, blocker, or owner question for your active project "
+            "Report a bounded finding or blocker for your active project "
             "assignment. Intermediate notes set covers_turn=false; final turn results set "
             "covers_turn=true. Workers cannot create outcomes, authorize sends, or resolve decisions."
         )
@@ -1048,12 +1048,6 @@ class ReportWorkUpdateTool(Tool):
                     "minLength": 1,
                     "maxLength": MAX_BLOCKER_CHARS,
                     "description": "External wait or missing dependency blocking further progress.",
-                },
-                "question": {
-                    "type": ["string", "null"],
-                    "minLength": 1,
-                    "maxLength": MAX_QUESTION_CHARS,
-                    "description": "Exact decision requested from the owner (submitted separately).",
                 },
                 "permitted_evidence": {
                     "type": ["array", "null"],

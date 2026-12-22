@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "Recommended",
+    "custom": "Type your answer",
+    "failed": "Could not send the answer. Try again.",
+    "submit": "Submit",
+    "retry": "Could not load questions. Retry",
+    "waiting": "Waiting for your input",
+    "legacy": "This saves the answer to the board. The session will not resume."
+  },
   "board": {
     "title": "Board",
     "reminders": "Reminders",

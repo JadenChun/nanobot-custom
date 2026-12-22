@@ -3566,6 +3566,126 @@
           "notes": ""
         },
         {
+          "id": "chat.questions.read",
+          "category": "chat",
+          "feature": "Session questions",
+          "action": "Read pending questions",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/test_questions.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/questions"
+          },
+          "ui": {
+            "entry": "Session questions"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "questions.read",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access Session questions."
+            ],
+            "negative": [
+              "Chat-only clients cannot access Session questions."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.questions.reply",
+          "category": "chat",
+          "feature": "Session questions",
+          "action": "Answer or cancel a question",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/test_questions.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "method": "POST",
+            "path": "/api/questions/reply",
+            "mutation_action": "questions.reply",
+            "ws_type": "webui_request"
+          },
+          "ui": {
+            "entry": "Session questions"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "questions.reply",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access Session questions."
+            ],
+            "negative": [
+              "Chat-only clients cannot access Session questions."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
           "id": "chat.live_view.subscribe",
           "category": "chat",
           "feature": "Live View",

@@ -404,6 +404,7 @@ WEBSOCKET_MUTATION_ROUTES = {
     "settings.mcp.oauth_complete": "/api/settings/mcp-oauth/complete",
     "settings.mcp.oauth_cancel": "/api/settings/mcp-oauth/cancel",
     "settings.superagent.model_routing.update": "/api/settings/superagent/model-routing",
+    "questions.reply": "/api/questions/reply",
     "board.change": "/api/board/change",
     "desktop.notify": "/api/desktop/notify",
     "file_preview.open": "/api/file-preview/open",
@@ -749,9 +750,11 @@ class GatewayHTTPHandler:
         log: Any = logger,
     ) -> None:
         self.config = config
+        from kohaku.agent.questions import AskUserTool
         from kohaku.board import Board
         from kohaku.board.tools import Grants
 
+        self.questions: AskUserTool | None = None
         self.board: Board | None = None
         self.board_grants: Grants = {}
         self.session_manager = session_manager
@@ -1352,7 +1355,7 @@ class GatewayHTTPHandler:
             return True
         if re.match(r"^/api/webui/automations/(enable|disable|delete|run|update)$", path):
             return True
-        if path == "/api/board/change":
+        if path in {"/api/board/change", "/api/questions/reply"}:
             return True
         if path in _PROJECTS_MUTATION_PATHS or path == _SUPERAGENT_MODEL_ROUTING_PATH:
             return True
@@ -1470,6 +1473,26 @@ class GatewayHTTPHandler:
         response = await self._dispatch_directory_routes(request, got)
         if response is not None:
             return response
+
+        if got in ("/api/questions", "/api/questions/reply"):
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            if (attached_mobile_identity(connection) is not None and not _typed_owner_identity(connection)) or (
+                connection is None and not getattr(request, "_nanobot_owner_installation", None)
+            ):
+                return _http_error(403, "owner_required")
+            if got == "/api/questions":
+                items = self.questions.pending() if self.questions else []
+                return _http_json_response({"items": items}, extra_headers=_NO_STORE_HEADERS)
+            payload = _mutation_payload(request)
+            if payload is None or not getattr(request, _WEBUI_MUTATION_REQUEST_ATTR, False):
+                return _http_error(405, "WebSocket required")
+            try:
+                if self.questions is None or not self.questions.reply(payload):
+                    return _http_error(409, "question_stale")
+            except ValueError:
+                return _http_error(400, "invalid_answer")
+            return _http_json_response({"answered": True}, extra_headers=_NO_STORE_HEADERS)
 
         if got in ("/api/board", "/api/board/change"):
             return await self._board_request(connection, request, got)

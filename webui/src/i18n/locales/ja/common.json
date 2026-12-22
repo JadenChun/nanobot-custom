@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "推奨",
+    "custom": "回答を入力",
+    "failed": "回答を送信できませんでした。もう一度お試しください。",
+    "submit": "送信",
+    "retry": "質問を読み込めませんでした。再試行",
+    "waiting": "回答待ち",
+    "legacy": "回答はボードに保存されます。セッションは再開されません。"
+  },
   "board": {
     "title": "ボード",
     "reminders": "リマインダー",

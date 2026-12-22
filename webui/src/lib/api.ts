@@ -2971,3 +2971,18 @@ export function readBoard<T>(token: string, kind: string, offset = 0, session = 
   const params = new URLSearchParams({ kind, offset: String(offset), session });
   return request<{ items: T[]; more: boolean }>(`/api/board?${params}`, token);
 }
+
+export interface SessionQuestion {
+  request_id: string;
+  session_key: string;
+  questions: Array<{
+    prompt: string;
+    options?: Array<{ label: string; description?: string; recommended?: boolean }>;
+    multiple?: boolean;
+    allow_custom?: boolean;
+  }>;
+}
+
+export function fetchSessionQuestions(token: string) {
+  return request<{ items: SessionQuestion[] }>("/api/questions", token, undefined, API_READ_TIMEOUT_MS);
+}

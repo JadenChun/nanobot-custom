@@ -1194,7 +1194,7 @@ function ProjectRow({
 
       {expanded ? (
         <div className="space-y-3 px-4 pb-3.5 empty:hidden">
-          {active.map(item => (
+          {active.filter(item => item.status !== "consumed").map(item => (
             <DispatchStatusBadge key={item.action_id} dispatch={item}
               transport={mutationsEnabled ? transport : null} isStale={isStale || detailLoading}
               onRefresh={onMutated} />

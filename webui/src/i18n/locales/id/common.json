@@ -1,4 +1,13 @@
 {
+  "sessionQuestion": {
+    "recommended": "Disarankan",
+    "custom": "Ketik jawaban Anda",
+    "failed": "Jawaban gagal dikirim. Coba lagi.",
+    "submit": "Kirim",
+    "retry": "Pertanyaan gagal dimuat. Coba lagi",
+    "waiting": "Menunggu jawaban Anda",
+    "legacy": "Jawaban hanya disimpan di papan. Sesi tidak akan berlanjut."
+  },
   "board": {
     "title": "Papan",
     "reminders": "Pengingat",

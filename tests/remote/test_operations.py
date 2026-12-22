@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 153
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 153
+    assert len(registry.operations) == 155
+    assert all(spec.enabled for spec in registry.operations.values())
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"

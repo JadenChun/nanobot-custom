@@ -756,7 +756,8 @@ def build_projects_runtime_context_provider(
         assignment, project, outcome, entries, artifacts = scoped
         lines: list[str] = [
             "Projects_Role: linked_worker",
-            "Permitted_Actions: report_work_update (only report progress, findings, blockers, or questions for this assignment).",
+            "Permitted_Actions: report_work_update for progress, findings, or blockers. "
+            "Use ask_user for questions that need an answer before you can continue.",
             # The owner may work in this session directly instead of through Home;
             # without a report those turns leave the project's result stale.
             "Reporting_Rule: end every turn that changes this assignment's state (progress, a result, "

@@ -280,6 +280,11 @@ export function WorkQuestionCard({
             <p className="break-words text-[13px] font-medium leading-snug text-foreground [overflow-wrap:anywhere]">
               {item.prompt}
             </p>
+            {!receipt && !alreadyResolved && (
+              <p className="text-xs text-muted-foreground">
+                {t("sessionQuestion.legacy")}
+              </p>
+            )}
           </div>
         </div>
         {item.session_key && onOpenChat ? (

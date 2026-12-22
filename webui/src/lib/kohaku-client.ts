@@ -2675,6 +2675,10 @@ export class KohakuClient {
       this.emitSidebarStateUpdate(parsed.state);
       return;
     }
+    if (parsed.event === "questions_invalidated") {
+      window.dispatchEvent(new Event("questions-invalidated"));
+      return;
+    }
     if (parsed.event === "board_invalidated") {
       window.dispatchEvent(
         new CustomEvent("board-change", { detail: { kind: parsed.kind } }),

@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { SessionQuestions } from "@/components/thread/SessionQuestions";
 import { createPortal } from "react-dom";
 import { clearComposerDraftsForSession } from "@/lib/composer-drafts";
 import { Eye, EyeOff, Moon, PanelLeft, ShieldCheck, Sun, X } from "lucide-react";
@@ -3149,6 +3150,17 @@ function Shell({
               && "border-t border-sidebar-border/70 min-[900px]:rounded-tl-control min-[900px]:border-l",
           )}
         >
+            {projectsOwnerAllowed && (view === "chat" || view === "projects") && (
+              <SessionQuestions
+                transport={client}
+                getToken={getToken}
+                connected={connectionStatus === "open"}
+                sessionKey={isHome || view === "projects" ? null : activeKey ?? ""}
+                titleFor={key => sidebarState.title_overrides[key]
+                  || sessions.find(row => row.key === key)?.title || key}
+              />
+            )}
+            <div className="relative min-h-0 flex-1">
             <div
               className={cn(
                 "absolute inset-0 flex flex-col",
@@ -3352,6 +3364,7 @@ function Shell({
                 </ErrorBoundary>
               </div>
             )}
+            </div>
           </main>
         </div>
 

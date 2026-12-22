@@ -2380,6 +2380,7 @@ export type InboundEvent =
       event: "sidebar_state_updated";
       state: SidebarStatePayload;
     }
+  | { event: "questions_invalidated" }
   | { event: "board_invalidated"; kind: string; id: string; revision: number }
   | ProjectsInvalidatedEvent
   | { event: "settings_updated" }
