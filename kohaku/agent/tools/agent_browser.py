@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
@@ -11,13 +12,20 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 
+from kohaku.agent.browser_host import BrowserHostError, DesktopBrowserHost, ViewHandle, current_host
+from kohaku.agent.tools.agent_browser_desktop import (
+    desktop_refusal,
+    desktop_session_name,
+    redact_cdp,
+)
 from kohaku.agent.tools.base import Tool
+from kohaku.agent.tools.context import calling_session_key
 from kohaku.agent.tools.process import run_owned_process
 from kohaku.agent.turn import ToolOutcome
 
@@ -420,6 +428,18 @@ def browser_action_metadata(args: Sequence[str]) -> dict[str, Any]:
 classify_agent_browser_action = classify_browser_action
 
 
+_DISCONNECTED_PATTERN = re.compile(
+    r"econnrefused|econnreset|socket hang up|unexpected server response|target closed|"
+    r"not connected|connection (?:closed|refused|reset)|websocket.*(?:closed|error)",
+    re.IGNORECASE,
+)
+_USER_CONTROL_MESSAGE = (
+    "Error: the user is controlling the browser right now. Wait, or ask them to hand it back; "
+    "the browser action was not run."
+)
+_VALID_TARGETS = frozenset({"auto", "desktop", "external", "isolated"})
+
+
 def _resolve_npx() -> str | None:
     """Resolve the runnable npx command, including Windows .cmd launchers."""
 
@@ -447,6 +467,8 @@ class AgentBrowserTool(Tool):
         executable_path: str = "",
         *,
         resource_policy: ResourceAccessPolicy | None = None,
+        target: str = "auto",
+        root_session: Callable[[str], str] | None = None,
     ):
         self.package = package
         self.timeout = timeout
@@ -461,6 +483,16 @@ class AgentBrowserTool(Tool):
         self.launch_wait_seconds = max(1, int(launch_wait_seconds))
         self.executable_path = executable_path.strip()
         self._last_launch_attempt = 0.0
+        self.target = target if target in _VALID_TARGETS else "auto"
+        self._root_session = root_session
+        # The CDP URL each Kohaku session's agent-browser daemon was last started against.
+        self._desktop_urls: dict[str, str] = {}
+        # view_id -> (session key, cwd) of the daemon attached to that view, so the daemon
+        # stops when the host closes the view (idle sweep, gateway switch, crash).
+        self._desktop_views: dict[str, tuple[str, str]] = {}
+        self._watched_host: DesktopBrowserHost | None = None
+        self._unwatch_host: Callable[[], None] | None = None
+        self._closing: set[asyncio.Task[None]] = set()
 
     @property
     def read_only(self) -> bool:
@@ -595,6 +627,14 @@ class AgentBrowserTool(Tool):
             if self.cdp_url
             else ""
         )
+        desktop_hint = (
+            " When Kohaku Desktop is running, the browser is one page per chat that the user "
+            "watches live and can click in. It keeps Kohaku's own sign-ins, not the user's Chrome "
+            "profile; tabs, cookies, saved state and recording are unavailable. If the user has "
+            "taken control, wait or ask them to hand it back."
+            if self.target in {"auto", "desktop"}
+            else ""
+        )
         return (
             "Run agent-browser CLI for browser/electron automation, web-app testing, visual QA, "
             "screenshots, and session recording. Pass CLI args as a string array (for example "
@@ -604,6 +644,7 @@ class AgentBrowserTool(Tool):
             "['screenshot', '--annotate']): it returns the image inline without writing a file or "
             "needing read_file; only pass an output path when the user wants a saved file."
             + session_hint
+            + desktop_hint
         )
 
     @property
@@ -630,12 +671,96 @@ class AgentBrowserTool(Tool):
             "required": ["args"],
         }
 
+    def _root_of(self, session_key: str) -> str:
+        """The root chat session: delegated children share their parent's browser view."""
+        if self._root_session is None:
+            return session_key
+        try:
+            return self._root_session(session_key) or session_key
+        except Exception:
+            return session_key
+
+    def _desktop_target(self) -> tuple[DesktopBrowserHost | None, str | None]:
+        """The Desktop host to use, or a message when ``target`` demands one that is not there."""
+        if self.target in {"external", "isolated"}:
+            return None, None
+        host = current_host()
+        if host is None and self.target == "desktop":
+            return None, (
+                "Error: Kohaku Desktop's browser is not available. Open the Kohaku Desktop app, "
+                "or change the browser target in Settings."
+            )
+        return host, None
+
+    async def _close_daemon(self, npx_command: str, name: str, cwd: str) -> None:
+        """Stop an agent-browser daemon that still holds a CDP socket to a view that is gone."""
+        with contextlib.suppress(Exception):
+            await run_owned_process(
+                [npx_command, "--yes", self.package, "--session", name, "close"],
+                timeout=15,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=cwd,
+            )
+
+    def _track_daemon(
+        self,
+        host: DesktopBrowserHost,
+        npx_command: str,
+        session_key: str,
+        view: ViewHandle,
+        cwd: str,
+    ) -> None:
+        """Remember which view a session's daemon is attached to, and watch the host for closes."""
+        if self._watched_host is not host:
+            if self._unwatch_host is not None:
+                self._unwatch_host()
+            self._desktop_views.clear()
+            self._watched_host = host
+            self._unwatch_host = host.add_listener(
+                lambda event: self._on_host_event(event, npx_command),
+            )
+        for view_id, (key, _cwd) in list(self._desktop_views.items()):
+            if key == session_key:
+                del self._desktop_views[view_id]
+        self._desktop_views[view.view_id] = (session_key, cwd)
+        self._desktop_urls[session_key] = view.ws_url
+
+    def _on_host_event(self, event: dict[str, Any], npx_command: str) -> None:
+        if event.get("type") != "view_closed":
+            return
+        tracked = self._desktop_views.pop(str(event.get("view_id")), None)
+        if tracked is None:
+            return
+        session_key, cwd = tracked
+        self._desktop_urls.pop(session_key, None)
+        task = asyncio.ensure_future(
+            self._close_daemon(npx_command, desktop_session_name(session_key), cwd),
+        )
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
     async def execute(
         self,
         args: list[str],
         timeout: int | None = None,
         working_dir: str | None = None,
+        context: object = None,
         **kwargs: Any,
+    ) -> str | list[dict[str, Any]] | ToolOutcome:
+        # ``context`` is injected by ``Tool.execute_with_context``; it is how a delegated child's
+        # own session key reaches us.
+        return await self._execute(
+            args, timeout, working_dir, session_key=self._root_of(calling_session_key(context)),
+        )
+
+    async def _execute(
+        self,
+        args: list[str],
+        timeout: int | None,
+        working_dir: str | None,
+        *,
+        session_key: str,
     ) -> str | list[dict[str, Any]] | ToolOutcome:
         if not args:
             return "Error: args must include at least one CLI argument"
@@ -695,8 +820,46 @@ class AgentBrowserTool(Tool):
             )
 
         needs_session = self._needs_browser_session(args)
+        host, unavailable = self._desktop_target()
+        if unavailable is not None:
+            return unavailable
+        desktop: ViewHandle | None = None
+        daemon = ""
+        if host is not None:
+            first = next((arg for arg in args if not arg.startswith("-")), "")
+            refusal = (
+                desktop_refusal(args)
+                if needs_session
+                else (f"'{first}' is not available in Kohaku's browser"
+                      if first in self._META_COMMANDS else None)
+            )
+            if refusal is not None:
+                return ToolOutcome(
+                    content=f"Error: {refusal}",
+                    stop_reason="policy_blocked",
+                    policy_metadata={
+                        "policy": "desktop_browser",
+                        "reason": refusal,
+                        "requires_approval": False,
+                    },
+                )
+            if needs_session:
+                if host.user_controlled(session_key):
+                    return _USER_CONTROL_MESSAGE
+                try:
+                    desktop = await host.view_for(session_key)
+                except BrowserHostError as exc:
+                    return self._desktop_error(str(exc), None)
+                daemon = desktop_session_name(session_key)
+                previous = self._desktop_urls.get(session_key)
+                if previous is not None and previous != desktop.ws_url:
+                    await self._close_daemon(npx_command, daemon, cwd)
+                self._track_daemon(host, npx_command, session_key, desktop, cwd)
+
         attached = False
-        if needs_session and self.cdp_url:
+        if desktop is not None:
+            attached = True
+        elif needs_session and self.cdp_url:
             attached = await self._ensure_browser_session()
             if not attached:
                 return json.dumps(
@@ -709,13 +872,30 @@ class AgentBrowserTool(Tool):
                     },
                     ensure_ascii=False,
                 )
-        command = [
-            npx_command,
-            "--yes",
-            self.package,
-            *(self._browser_flags(attached) if needs_session else []),
-            *args,
-        ]
+
+        def command_for(view: ViewHandle | None) -> list[str]:
+            if view is not None:
+                flags = ["--cdp", view.ws_url, "--session", daemon]
+            else:
+                flags = self._browser_flags(attached) if needs_session else []
+            return [npx_command, "--yes", self.package, *flags, *args]
+
+        def session_meta() -> dict[str, Any]:
+            if desktop is not None:
+                return {
+                    "attached": True,
+                    "target": "desktop",
+                    "view_id": desktop.view_id,
+                    "cdp_url": f"desktop:{desktop.view_id}",
+                }
+            return {"attached": attached, "cdp_url": self.cdp_url or None}
+
+        def redacted(text: str) -> str:
+            if desktop is None:
+                return text
+            return redact_cdp(text, desktop.ws_url, desktop.view_id)
+
+        command = command_for(desktop)
 
         async def run() -> Any:
             return await run_owned_process(
@@ -729,15 +909,45 @@ class AgentBrowserTool(Tool):
         try:
             result = await run()
         except Exception as e:
-            return f"Error: failed to start agent-browser: {e}"
+            return redacted(f"Error: failed to start agent-browser: {e}")
 
         stdout_text = result.stdout.decode("utf-8", errors="replace")
         stderr_text = result.stderr.decode("utf-8", errors="replace")
+
+        # The view can vanish while the event stream was down, or its page can crash.
+        # Reading and navigating again is harmless; anything that changes the page is not
+        # repeated, because the first attempt may have partly happened.
+        if (
+            desktop is not None
+            and host is not None
+            and result.returncode != 0
+            and not result.timed_out
+            and classify_browser_action(args) == "read_navigation"
+            and (
+                _DISCONNECTED_PATTERN.search(stdout_text + stderr_text) is not None
+                or bool((host.state_of(session_key) or {}).get("crashed"))
+            )
+        ):
+            host.discard(session_key)
+            try:
+                desktop = await host.view_for(session_key)
+            except BrowserHostError as exc:
+                return self._desktop_error(str(exc), None)
+            await self._close_daemon(npx_command, daemon, cwd)
+            self._track_daemon(host, npx_command, session_key, desktop, cwd)
+            command = command_for(desktop)
+            try:
+                result = await run()
+            except Exception as e:
+                return redacted(f"Error: failed to start agent-browser: {e}")
+            stdout_text = result.stdout.decode("utf-8", errors="replace")
+            stderr_text = result.stderr.decode("utf-8", errors="replace")
 
         # A pinned tab can disappear (the user closed it). Recreate a bound tab
         # once and retry so the session does not stay wedged.
         stale_pinned_tab = (
             attached
+            and desktop is None
             and self.pin_tab
             and result.returncode != 0
             and not result.timed_out
@@ -754,19 +964,16 @@ class AgentBrowserTool(Tool):
             stderr_text = result.stderr.decode("utf-8", errors="replace")
 
         if result.timed_out:
-            return json.dumps(
+            return redacted(json.dumps(
                 {
                     "error": f"agent-browser timed out after {run_timeout} seconds",
                     "command": command,
                     "cwd": cwd,
                     "action_class": classify_browser_action(args),
-                    "browser_session": {
-                        "attached": attached,
-                        "cdp_url": self.cdp_url or None,
-                    },
+                    "browser_session": session_meta(),
                 },
                 ensure_ascii=False,
-            )
+            ))
 
         stdout_truncated = len(stdout_text) > self.max_output_chars
         stderr_truncated = len(stderr_text) > self.max_output_chars
@@ -784,16 +991,13 @@ class AgentBrowserTool(Tool):
             "stdoutTruncated": stdout_truncated,
             "stderrTruncated": stderr_truncated,
             "action_class": classify_browser_action(args),
-            "browser_session": {
-                "attached": attached,
-                "cdp_url": self.cdp_url or None,
-            },
+            "browser_session": session_meta(),
         }
         if result.returncode != 0:
             hint = _outdated_cli_hint(stdout_text, stderr_text)
             if hint is not None:
                 payload["hint"] = hint
-        payload_text = json.dumps(payload, ensure_ascii=False)
+        payload_text = redacted(json.dumps(payload, ensure_ascii=False))
         if result.returncode == 0 and _is_screenshot_invocation(args):
             screenshot_path = _extract_screenshot_path(stdout_text, cwd)
             grants = (
@@ -814,6 +1018,26 @@ class AgentBrowserTool(Tool):
             if image_block is not None:
                 return [{"type": "text", "text": payload_text}, image_block]
         return payload_text
+
+    @staticmethod
+    def _desktop_error(code: str, view: ViewHandle | None) -> str:
+        messages = {
+            "host_unreachable": "Kohaku Desktop's browser did not answer",
+            "host_refused": "Kohaku Desktop's browser refused the connection; restart the app",
+            "view_limit": "Too many browser views are open; close one first",
+        }
+        reason = messages.get(code, "Kohaku Desktop's browser failed")
+        return json.dumps(
+            {
+                "error": f"{reason}; browser action was not run",
+                "browser_session": {
+                    "attached": False,
+                    "target": "desktop",
+                    "view_id": view.view_id if view else None,
+                },
+            },
+            ensure_ascii=False,
+        )
 
 
 __all__ = [

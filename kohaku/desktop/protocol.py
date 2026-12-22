@@ -7,10 +7,13 @@ import re
 from collections.abc import Callable, Mapping
 from typing import BinaryIO, TypeAlias, cast
 
+from kohaku.desktop.browser_descriptor import valid_host_url, valid_pid, valid_token
+
 MAX_FRAME_BYTES = 65_536
 _ERROR_CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _OPS = frozenset({
     "prepare_default_config", "hello", "connect_foreground", "start", "status", "bootstrap", "stop",
+    "browser_host",
 })
 Params: TypeAlias = dict[str, object]
 Dispatch: TypeAlias = Callable[[str, Params], Mapping[str, object]]
@@ -52,6 +55,18 @@ def _params_valid(op: str, value: object) -> bool:
                     and len(cast(str, params["workspace"])) <= 4096
                 )
             )
+        )
+    if op == "browser_host":
+        handle = params.get("handle")
+        if not (isinstance(handle, str) and 1 <= len(handle) <= 2048):
+            return False
+        if set(params) == {"handle", "clear"}:
+            return params.get("clear") is True
+        return (
+            set(params) == {"handle", "url", "token", "pid"}
+            and valid_host_url(params.get("url"))
+            and valid_token(params.get("token"))
+            and valid_pid(params.get("pid"))
         )
     if op == "start":
         return (

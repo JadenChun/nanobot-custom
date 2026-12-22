@@ -50,8 +50,18 @@ export type ControllerAdapter = Pick<
   | "pollLifecycle"
   | "status"
   | "bootstrap"
+  | "browserHostSupported"
+  | "publishBrowserHost"
+  | "clearBrowserHost"
   | "shutdown"
 >;
+
+/** Where the gateway finds this app's in-app browser. Starts it on first use. */
+export type BrowserHostPublisher = {
+  address(): Promise<{ url: string; token: string }>;
+  /** The Electron main process id, which proves the host is alive. */
+  pid: number;
+};
 
 /** The outcome of loading the saved selection, like Rust's `Result<Option<Preferences>, _>`. */
 export type InitialSelection = { preferences: Preferences | null } | { error: string };
@@ -66,6 +76,8 @@ export type ControllerOptions = {
   roots?: Roots;
   spawnAdapter?: (interpreter: string) => ControllerAdapter;
   now?: () => number;
+  /** Absent in tests and builds without the in-app browser. */
+  browserHost?: BrowserHostPublisher;
 };
 
 /**
@@ -265,6 +277,9 @@ export class Controller implements DesktopController {
   private readonly roots: Roots;
   private readonly spawnAdapter: (interpreter: string) => ControllerAdapter;
   private readonly now: () => number;
+  private readonly browserHost: BrowserHostPublisher | null;
+  /** The gateway handle the descriptor was published for, until it is cleared. */
+  private publishedHandle: string | null = null;
 
   // Shared state: read and written both by callers and by the worker loop.
   private current: Snapshot;
@@ -308,6 +323,7 @@ export class Controller implements DesktopController {
     this.roots = options.roots ?? preferencesFile.defaultRoots();
     this.spawnAdapter = options.spawnAdapter ?? ((interpreter) => PipeAdapter.spawn(interpreter));
     this.now = options.now ?? (() => performance.now());
+    this.browserHost = options.browserHost ?? null;
     this.current = this.emptySnapshot();
     this.lastStatusPoll = this.now();
     this.finished = this.run(options.initial);
@@ -537,6 +553,7 @@ export class Controller implements DesktopController {
     if (this.isSelectionLocked()) throw "gateway_conflict";
     const preferences = normalizeSelection(selection, this.roots);
     if (this.preferences !== null && !samePreferences(this.preferences, preferences)) {
+      await this.clearBrowserHost();
       this.returnToSetup();
       this.chatOrigin = null;
     }
@@ -837,6 +854,50 @@ export class Controller implements DesktopController {
     }
     this.chatOrigin = selected;
     this.publish("running", "gateway_ready");
+    await this.publishBrowserHost();
+  }
+
+  /** True while the gateway knows where the in-app browser is. */
+  get browserPublished(): boolean {
+    return this.publishedHandle !== null;
+  }
+
+  /**
+   * Tells the gateway where the in-app browser is. Best effort: without it the agent keeps its
+   * own browser. A failed request leaves the pipe unusable, so that adapter is retired.
+   */
+  private async publishBrowserHost(): Promise<void> {
+    const publisher = this.browserHost;
+    const adapter = this.adapter;
+    const handle = this.handle;
+    if (publisher === null || adapter === null || handle === null) return;
+    if (!adapter.browserHostSupported) return;
+    if (this.publishedHandle !== handle) this.publishedHandle = null;
+    let address: { url: string; token: string };
+    try {
+      address = await publisher.address();
+    } catch {
+      return; // the bridge could not listen; the adapter is fine
+    }
+    try {
+      await adapter.publishBrowserHost(handle, { ...address, pid: publisher.pid });
+      this.publishedHandle = handle;
+    } catch {
+      await this.dropAdapter();
+    }
+  }
+
+  /** Removes the descriptor before the gateway changes or the app quits. Best effort. */
+  private async clearBrowserHost(): Promise<void> {
+    const adapter = this.adapter;
+    const handle = this.publishedHandle;
+    if (adapter === null || handle === null) return;
+    this.publishedHandle = null;
+    try {
+      await adapter.clearBrowserHost(handle);
+    } catch {
+      await this.dropAdapter();
+    }
   }
 
   /**
@@ -984,6 +1045,7 @@ export class Controller implements DesktopController {
   private async changeCurrentSelection(): Promise<void> {
     if (this.isSelectionLocked()) throw "gateway_conflict";
     preferencesFile.remove(this.roots);
+    await this.clearBrowserHost();
     await this.dropAdapter();
     this.preferences = null;
     this.chatOrigin = null;
@@ -1264,6 +1326,7 @@ export class Controller implements DesktopController {
   }
 
   private async exitAfterQuit(): Promise<void> {
+    await this.clearBrowserHost();
     await this.dropAdapter();
     this.busy = false;
     this.quitQueued = false;

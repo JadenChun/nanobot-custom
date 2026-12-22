@@ -16,6 +16,10 @@ import {
   type NativeImage,
   type Session,
 } from "electron";
+import { BROWSER_EVENT_CHANNEL } from "../shared/browser";
+import { installBrowserChatBridge } from "./browser/chat-bridge";
+import { createBrowserRuntime, type BrowserRuntime } from "./browser/electron";
+import type { ChatWindowLike } from "./browser/host";
 import { runCliCommand } from "./cli";
 import { installEditContextMenu } from "./context-menu";
 import { Controller, type InitialSelection } from "./controller";
@@ -165,7 +169,10 @@ async function start(): Promise<void> {
 
   // The controller allows the gateway origin before loading chat and clears it afterwards.
   const gateway = new GatewayOrigin();
+  // Created after the app is ready. The agent's browser views have their own policy.
+  let browser: BrowserRuntime | null = null;
   app.on("web-contents-created", (_event, contents) => {
+    if (browser?.isBrowserContents(contents)) return;
     installNavigationPolicy(contents, {
       gateway,
       openExternal: (url) => shell.openExternal(url),
@@ -246,24 +253,60 @@ async function start(): Promise<void> {
     setWindowOpen: (open) => controller.setWindowOpen(open),
   });
   let tray: AppTray | null = null;
+  const browserRuntime = createBrowserRuntime({
+    gateway,
+    getWindow: () => window,
+    quit: () => controller.quit(),
+  });
+  browser = browserRuntime;
+  // Views belong to a gateway's sessions; a different gateway must not inherit them.
+  const controllerGateway = {
+    allow: (origin: URL): void => {
+      if (gateway.current !== null && gateway.current.origin !== origin.origin) {
+        browserRuntime.host.closeAll();
+      }
+      gateway.allow(origin);
+    },
+    clear: (): void => {
+      gateway.clear();
+      browserRuntime.host.closeAll();
+    },
+  };
   const host = createElectronHost({
     getWindow: () => window,
     lifecycle,
     isRunning: () => controller.snapshot().state === "running",
-    clearGateway: () => gateway.clear(),
+    clearGateway: () => controllerGateway.clear(),
     setTrayStatus: (label, visible) => tray?.setStatus(label, visible),
     exit: (code) => {
       tray?.destroy();
       saveState();
+      void browserRuntime.shutdown();
       quitFlow.exit(code);
     },
   });
+  browserRuntime.host.watchChatWindow(window as unknown as ChatWindowLike);
+  app.on("will-quit", () => void browserRuntime.shutdown());
   const instanceVerified = instance !== null;
   const controller = new Controller({
     host,
-    gateway,
+    gateway: controllerGateway,
+    browserHost: { address: () => browserRuntime.bridge.start(), pid: process.pid },
     initial: selectInitial(instance),
     instanceVerified,
+  });
+  // The WebUI's Browser tab places the session's native view over its own placeholder.
+  installBrowserChatBridge({
+    ipcMain,
+    gateway,
+    host: browserRuntime.host,
+    available: () => controller.browserPublished,
+    zoomFactor: () => window?.webContents.getZoomFactor() ?? 1,
+    send: (event) => {
+      if (window !== null && !window.isDestroyed()) {
+        window.webContents.send(BROWSER_EVENT_CHANNEL, event);
+      }
+    },
   });
   // `focus_control_window`, for a second launch and the tray's Open Chat.
   const focus = (): void => {

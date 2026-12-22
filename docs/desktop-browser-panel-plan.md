@@ -152,13 +152,20 @@ New files under `desktop/electron/src/main/browser/`, each with vitest tests in
   (`show: false`, skip taskbar) at its last panel size, default 1280×800. When the panel shows a
   session, the view moves to the main window's `contentView` (`removeChildView` /
   `addChildView`), and back when the panel hides. Do not assume a newly parked view paints:
-  Spike 2 initially produced no frames. Verify initial painting and capture without showing or
-  focusing an extra window before choosing the Phase 4 frame source.
+  Spike 2 initially produced no frames. **Implementation finding (Phase 1 smoke test):** a view
+  in a park window that was never shown also ignores `Input.dispatchMouseEvent` (both through
+  the debugger and `sendInputEvent`), so `agent-browser click` reported "Done" and did nothing.
+  The park window is therefore *shown* with `showInactive()`, but made unseeable: frameless,
+  transparent, `setIgnoreMouseEvents(true)`, not focusable, opacity 0 where supported, and off
+  screen on Windows and Linux. With that, click, snapshot and screenshot work while parked.
+  Still to verify for Phase 4: that this window does not appear in Mission Control or the
+  window list, does not take focus on macOS, and that capture produces frames from it.
 - **Main hides views on its own,** without waiting for the WebUI: when the chat window starts a
   main-frame navigation away from the current gateway (including the setup page), when its
   renderer crashes or reloads, on gateway change, and when the window hides.
 - Limits: at most 6 live views. Opening a seventh closes the least recently used view that is
-  not on screen and not mid-command. A view idle for 30 minutes is closed. Closing a view sends
+  not on screen and not mid-command. Views still being created count toward the limit. A view
+  idle for 30 minutes is closed. Closing a view sends
   `view_closed` on `/events` (1.4) so the gateway also closes that session's agent-browser
   daemon. The profile (cookies, storage) stays.
 - Crash handling: on `render-process-gone`, close the view's bridge connections and send
@@ -177,6 +184,8 @@ events alone are not enough (review finding 2), so the rules apply in three plac
   `devtools:`, the setup scheme, URLs with credentials, and **any loopback address on the
   gateway's port or the bridge's port**. Loopback means every alias: `localhost`, `127.0.0.0/8`,
   `[::1]`, `0.0.0.0`. Other loopback ports stay allowed, so the agent can test local dev servers.
+  A public name can also point at this machine, so a request by name to one of those ports is
+  looked up first and refused when any address is protected or the lookup fails.
 - **CDP layer** (in the filter, 1.3): `Page.navigate` and `Page.navigateToHistoryEntry` are
   checked against the same rules before they are sent, so the agent gets a clear error.
 - **Navigation events**: kept as a third check for page-initiated navigations. Top-level
@@ -250,7 +259,8 @@ the four aliases sampled in Spike 2 are not a complete network-policy test suite
 - HTTP server on `127.0.0.1`, OS-assigned port, started lazily. Uses the `ws` package (added to
   `desktop/electron/package.json`).
 - **Host token** (32 random bytes) for the control routes, as `Authorization: Bearer <token>`:
-  - `POST /views` `{session_key}` → `{view_id, ws_url}`. Creates or returns the view.
+  - `POST /views` `{session_key}` → `{view_id, ws_url}`. Creates or returns the view. Failures:
+    503 `view_limit` when every view is busy, 502 with a code for other known failures, else 500.
   - `DELETE /views/<view_id>`: closes the view.
   - `GET /views/<view_id>`: `{url, title, loading, crashed, user_control}`.
   - `WS /events`: one stream for the gateway. On connect it sends a snapshot of every view, then
@@ -264,7 +274,8 @@ the four aliases sampled in Spike 2 are not a complete network-policy test suite
 - **Page token**: one per view, created with the view and stable for its lifetime, so the
   agent-browser daemon can reconnect with the same URL. A new connection on the same token
   replaces the old one (newest wins); the bridge then resets debugger state for that view by
-  disabling enabled domains and detaching child sessions.
+  disabling enabled domains and detaching child sessions. An ordinary disconnect gets the same
+  reset.
 - WebSocket upgrades: the path must match, the `Host` must be loopback, and any request with an
   `Origin` header is refused, so no web page can connect.
 - Every other path gets 404, including `/json/*`.
@@ -446,6 +457,26 @@ Placement for resize, zoom and hide; overlay detection; the tab appearing on
 `browser_view_state`; absence when `available()` is false. A desktop smoke step opens the tab
 and checks the view's bounds match the placeholder.
 
+### 3.6 Implementation status
+
+Done: the chat-page bridge (`desktop/electron/src/main/browser/chat-bridge.ts`, preload
+`kohakuDesktop.browser`), the Browser tab (`webui/src/components/thread/browser/`), the
+`browser_view_state` subscription (`hooks/useBrowserViews.ts`), overlay detection, and the unit
+and ThreadShell tests listed in 3.5. Placement is read once per animation frame, not only on
+resize, because the panel slides open and the clipped aside would otherwise leave the view
+misplaced. Modal dialogs and alert dialogs hide the view wherever they are; menus, listboxes,
+tooltips, popper wrappers and toasts hide it only when they overlap it.
+
+The smoke scenario "shows the page in the Browser tab and moves it with the panel" checks the
+real app on macOS: the tab opens by itself, the native view's bounds match the placeholder and
+follow a window resize, a modal dialog hides the view, and the address bar, Take over and Hand
+back work. It needs an up-to-date WebUI bundle in `kohaku/web/dist`.
+
+Not done: opening the tab from the agent-browser tool row (the tab opens when a page appears
+and from a header button). The tab is shown only in the docked panel; the narrow-window sheet shows a message
+instead of the view. The floating-preview drag ghost and the inspector full view are covered in
+4.1.
+
 ## Phase 4: Floating preview and Mobile — about 1 week
 
 Deliver the Desktop floating preview first (4A); Mobile contracts and view-only access follow
@@ -473,6 +504,66 @@ before proceeding. Basic command compatibility and target filtering alone do not
   `operations.py`, with a lower fps cap over Tailscale. This also gives Mobile the computer-use
   preview, which it lacks today. Mobile is view-only, plus take-over through
   `browser_take_control`.
+
+### 4.1 Implementation status (4A, Desktop floating preview)
+
+Done:
+
+- Electron: `WS /views/<id>/frames` on the bridge (host token, binary JPEG, `max_edge` and `fps`
+  query, 2 MB backlog drop, 16-socket cap) and `BrowserHost.startFrames`. It polls
+  `capturePage()` at the requested rate, scales to the longest edge, and sends only changed
+  pictures. Watching is not "use", so the idle sweep still closes the view.
+- Gateway: `DesktopBrowserHost.frames()` and `kohaku/webui/browser_live.py`
+  (`BrowserLiveSource`), wired into `ComputerUseWire`, so browser tiles work with `computer_use`
+  disabled. It reconciles host views against what each connection was told, emits
+  `computer_use_state` (`working`, `paused` for user control, `stopped` for a crash, `released`),
+  and runs one frame pump per view while any connection watches frames, retrying with backoff.
+- WebUI: browser tiles (`window_id` `browser:<view_id>`) in the preview. Stop becomes
+  Take over (Hand back while paused), through `kohakuDesktop.browser.takeControl`, or the
+  gateway's `browser_take_control` without the desktop bridge (4.2). "Stop all" shows only when
+  a screen window is present.
+  The preview card and drag ghost carry `data-browser-overlay`, which the placement code treats as
+  an overlay, so the native view hides when the preview floats over it.
+- Inspector full view needs no extra hiding (the placeholder tracking follows the layout); the
+  narrow sheet already shows a "widen" message instead of the view.
+
+Capture gate (smoke scenario "captures frames of a view that is parked, shown and hidden
+again"): on macOS a view produces JPEG frames while parked, after it is placed visible, after it
+is hidden again, and while the chat window is hidden. The park window never takes focus (it is
+the only extra window, and is not focusable). **Not verified:** Linux, and real sleep/wake.
+Both stay open; until Linux is checked, treat the capture gate as passed on macOS only.
+
+Not done: opening the tab from the agent-browser tool row; translated labels (the new strings
+fall back to English).
+
+### 4.2 Implementation status (4B, Mobile)
+
+Mobile runs the shared WebUI, so the floating preview and its tiles need no Mobile-only UI. What
+4B adds is the path through the remote edge, and a take-over that does not need the Electron chat
+page.
+
+Done:
+
+- Electron bridge: `POST /views/<id>/control {held}` (host token; 204, 400, 404) calls
+  `setUserControl`, the same path as the chat page's take-over.
+- Gateway: `DesktopBrowserHost.set_user_control`, and the `browser_take_control {session, held}`
+  envelope on `BrowserViewWire`. It finds the session's view, and answers `browser_view_unavailable`
+  when there is no host or view. The WebUI uses it when there is no desktop bridge
+  (`KohakuClient.takeBrowserControl`); Desktop still uses its own bridge.
+- Contracts: five rows in `mobile/contracts/desktop-parity.json` (`chat.live_view.subscribe` and
+  `.unsubscribe`, `chat.browser_view.subscribe` and `.unsubscribe`, `chat.browser.take_control`),
+  and `operations-v1.json` regenerated in both places (152 operations).
+- Scopes (`kohaku/remote/operations.py`): the four subscribe frames need the owner and
+  `chat.read` (view-only); take-over needs the owner and `chat.write`. `computer_use_stop` and
+  `computer_use_stop_all` are deliberately not exposed to Mobile.
+- Rate: a mobile connection gets at most one picture per second per window
+  (`MOBILE_FRAME_INTERVAL_S`, applied to computer-use and browser tiles alike). The gateway pump
+  still runs at the configured rate while a Desktop viewer shares it.
+
+Not done / not verified: nothing was run on a phone, a simulator or over Tailscale; only the
+gateway contract, scope and rate behaviour are tested. The frame cap is per window and fixed,
+not adaptive to the link. `mobile/contracts/desktop-parity.json` marks these rows
+`mobile_implementation: partial`.
 
 ## Later
 
@@ -503,10 +594,23 @@ Required before the first build is shared.
 - [ ] Page content stays untrusted in tool results (the agent-browser trust-boundary rules
       already apply).
 
+Known exposure: the page socket URL, page token included, is passed to agent-browser as
+`--cdp <url>`, so another account on the same machine can read it from the process list
+while a command runs. The URL works only on loopback and only for that one view. agent-browser
+0.45 also reads `AGENT_BROWSER_CDP`, but the tool runs an unpinned `npx agent-browser`. An
+older version that ignores the variable would start its own Chrome instead of failing. Switch
+to the variable once the package version is pinned to one that reads it.
+
+Residual risk: the name lookup in 1.2 and the connection that follows are separate, so a name
+whose DNS answer changes in between (DNS rebinding) could still reach the gateway or bridge
+port. Such a request still carries the outside name as its `Host`. The bridge refuses that
+outright, and the gateway does not issue a bootstrap token for it (`is_local_browser_request` in
+`kohaku/webui/http_utils.py`).
+
 ## Gates
 
 - Electron: `cd desktop/electron && bun run typecheck && bun run test`, and `bun run smoke` after
-  `bun run build`.
+  `bun run build` there and in `webui/` (a stale WebUI bundle fails the panel and theme scenarios).
 - Python: ruff, the type-regression check against a base worktree
   (`scripts/check_type_regressions.py`, `PASS_NO_NEW_DIAGNOSTICS`), and the pytest suite set,
   compared with a failing-test list captured before the change.

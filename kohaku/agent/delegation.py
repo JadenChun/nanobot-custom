@@ -1283,6 +1283,12 @@ class ForegroundAgentManager:
         finally:
             self._mcp_connecting = False
 
+    def _root_session_key(self, session_key: str) -> str:
+        """The root chat of a delegation tree. A child shares its root's browser view."""
+        tree = self._delegation_tree
+        child = tree.child_for_session(session_key) if tree is not None else None
+        return child.root_key if child is not None else session_key
+
     def _tools_for_role(self, role: str) -> ToolRegistry:
         """Build a fresh registry from the immutable role capability profile."""
         profile = role_capabilities(role)
@@ -1335,6 +1341,8 @@ class ForegroundAgentManager:
                 launch_wait_seconds=self.agent_browser_config.launch_wait_seconds,
                 executable_path=self.agent_browser_config.executable_path,
                 resource_policy=self.resource_policy,
+                target=self.agent_browser_config.target,
+                root_session=self._root_session_key,
             ))
         if "agent_device" in profile.tools and self.agent_device_config.enabled:
             tools.register(AgentDeviceTool(

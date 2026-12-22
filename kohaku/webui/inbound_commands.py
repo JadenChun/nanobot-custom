@@ -66,8 +66,13 @@ from kohaku.session.webui_turns import (
     websocket_turn_wall_started_at,
 )
 from kohaku.utils.helpers import safe_filename
+from kohaku.webui.browser_view_ws import BROWSER_VIEW_TYPES, BrowserViewWire
 from kohaku.webui.cli_apps_api import normalize_cli_app_mentions
-from kohaku.webui.computer_use_ws import COMPUTER_USE_TYPES, ComputerUseWire
+from kohaku.webui.computer_use_ws import (
+    COMPUTER_USE_TYPES,
+    MOBILE_FRAME_INTERVAL_S,
+    ComputerUseWire,
+)
 from kohaku.webui.forking import handle_webui_fork_chat
 from kohaku.webui.gateway_services import GatewayServices
 from kohaku.webui.mcp_presets_api import normalize_mcp_preset_mentions
@@ -421,6 +426,14 @@ class WebUICommandRouter:
                 connection, event, **fields),
             trusted=lambda connection: connection in self._webui_connections,
             config_path=lambda: self.gateway.settings.config.path,
+            frame_interval=lambda connection: (
+                MOBILE_FRAME_INTERVAL_S if _typed_mobile_identity(connection) is not None else 0.0
+            ),
+        )
+        self.browser_view = BrowserViewWire(
+            lambda connection, event, fields: self._transport.webui_send_event(
+                connection, event, **fields),
+            trusted=lambda connection: connection in self._webui_connections,
         )
         self.live_transcription = LiveTranscriptionWire(
             lambda connection, event, fields: self._transport.webui_send_event(
@@ -502,6 +515,7 @@ class WebUICommandRouter:
         self.discard_request_lock_if_idle(connection)
         await self.live_transcription.cleanup_connection(connection)
         await self.computer_use.cleanup_connection(connection)
+        await self.browser_view.cleanup_connection(connection)
 
     async def broadcast_webui_event(
         self,
@@ -1183,6 +1197,9 @@ class WebUICommandRouter:
             return
         if command_type in COMPUTER_USE_TYPES:
             await self.computer_use.handle(connection, envelope)
+            return
+        if command_type in BROWSER_VIEW_TYPES:
+            await self.browser_view.handle(connection, envelope)
             return
         await self._transport.webui_send_event(
             connection,

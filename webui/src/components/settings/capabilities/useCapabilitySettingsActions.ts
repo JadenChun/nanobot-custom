@@ -152,6 +152,8 @@ export function useCapabilitySettingsActions({
           settings.web.fetch.provider ||
         (webSearchForm.browserCdpUrl ?? settings.web.browser.cdp_url) !==
           settings.web.browser.cdp_url ||
+        (webSearchForm.browserTarget ?? settings.web.browser.target) !==
+          settings.web.browser.target ||
         (webSearchForm.browserPinTab ?? settings.web.browser.pin_tab) !==
           settings.web.browser.pin_tab ||
         (webSearchForm.browserSession ?? settings.web.browser.session) !==
@@ -167,6 +169,7 @@ export function useCapabilitySettingsActions({
         useJinaReader: webSearchForm.useJinaReader,
         fetchProvider: webSearchForm.fetchProvider,
         browserCdpUrl: webSearchForm.browserCdpUrl,
+        browserTarget: webSearchForm.browserTarget,
         browserPinTab: webSearchForm.browserPinTab,
         browserSession: webSearchForm.browserSession,
         browserLaunchCommand: webSearchForm.browserLaunchCommand,
@@ -194,6 +197,7 @@ export function useCapabilitySettingsActions({
         useJinaReader: payload.web.fetch.use_jina_reader,
         fetchProvider: payload.web.fetch.provider,
         browserCdpUrl: payload.web.browser.cdp_url,
+        browserTarget: payload.web.browser.target,
         browserPinTab: payload.web.browser.pin_tab,
         browserSession: payload.web.browser.session,
         browserLaunchCommand: payload.web.browser.launch_command,
@@ -220,6 +224,7 @@ export function useCapabilitySettingsActions({
       useJinaReader: settings.web.fetch.use_jina_reader,
       fetchProvider: settings.web.fetch.provider,
       browserCdpUrl: settings.web.browser.cdp_url,
+      browserTarget: settings.web.browser.target,
       browserPinTab: settings.web.browser.pin_tab,
       browserSession: settings.web.browser.session,
       browserLaunchCommand: settings.web.browser.launch_command,
@@ -240,6 +245,7 @@ export function useCapabilitySettingsActions({
       useJinaReader: prev.useJinaReader ?? settings.web.fetch.use_jina_reader,
       fetchProvider: prev.fetchProvider ?? settings.web.fetch.provider,
       browserCdpUrl: prev.browserCdpUrl ?? settings.web.browser.cdp_url,
+      browserTarget: prev.browserTarget ?? settings.web.browser.target,
       browserPinTab: prev.browserPinTab ?? settings.web.browser.pin_tab,
       browserSession: prev.browserSession ?? settings.web.browser.session,
       browserLaunchCommand: prev.browserLaunchCommand ?? settings.web.browser.launch_command,

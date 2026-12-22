@@ -2315,6 +2315,9 @@ export async function updateWebSearchSettings(
       ...(update.browserCdpUrl !== undefined
         ? { browser_cdp_url: update.browserCdpUrl }
         : {}),
+      ...(update.browserTarget !== undefined
+        ? { browser_target: update.browserTarget }
+        : {}),
       ...(update.browserPinTab !== undefined
         ? { browser_pin_tab: update.browserPinTab }
         : {}),

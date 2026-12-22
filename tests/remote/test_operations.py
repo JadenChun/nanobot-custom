@@ -28,8 +28,8 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 147
-    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 147
+    assert len(registry.operations) == 152
+    assert sum(1 for spec in registry.operations.values() if spec.enabled) == 152
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
     assert artifacts_op.path == "/api/sessions/{key}/artifacts"
@@ -186,3 +186,29 @@ def test_project_export_is_desktop_only_not_a_detail_template_match() -> None:
     registry = load_registry()
     for path in ("/api/projects/export", "/api/projects/export?project_id=p"):
         assert registry.match_read(path) is None
+
+
+def test_live_view_frames_are_view_only_and_take_over_needs_write() -> None:
+    registry = load_registry()
+    for kind in (
+        "computer_use_subscribe", "computer_use_unsubscribe",
+        "browser_view_subscribe", "browser_view_unsubscribe",
+    ):
+        assert any(spec.enabled for spec in registry.ws_frames[kind]), kind
+        frame = {"type": kind}
+        assert mobile_frame_allowed(("owner", "chat.read"), frame), kind
+        assert mobile_frame_allowed(("owner", "chat.read", "chat.write"), frame), kind
+        for scopes in (("chat.read",), ("owner",), ("owner", "chat.write"), ()):
+            assert not mobile_frame_allowed(scopes, frame), (kind, scopes)
+
+    take = {"type": "browser_take_control", "session": "websocket:a", "held": True}
+    assert mobile_frame_allowed(("owner", "chat.write"), take)
+    for scopes in (("owner", "chat.read"), ("chat.write",), ("chat.read",)):
+        assert not mobile_frame_allowed(scopes, take)
+
+
+def test_screen_window_stop_is_not_exposed_to_mobile() -> None:
+    registry = load_registry()
+    for kind in ("computer_use_stop", "computer_use_stop_all"):
+        assert kind not in registry.ws_frames
+        assert not mobile_frame_allowed(("owner", "chat.read", "chat.write"), {"type": kind})

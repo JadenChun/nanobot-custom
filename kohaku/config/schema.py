@@ -93,6 +93,9 @@ class AgentBrowserConfig(Base):
     launch_command: str = ""
     launch_wait_seconds: int = 20
     executable_path: str = ""
+    # Where the browser runs. ``auto`` uses Kohaku Desktop's in-app browser when the app
+    # is running, else the shared Chromium at ``cdp_url``, else an isolated profile.
+    target: Literal["auto", "desktop", "external", "isolated"] = "auto"
 
 class AgentDeviceConfig(Base):
     """Agent Device tool configuration."""

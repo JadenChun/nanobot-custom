@@ -133,6 +133,24 @@ def current_request_session_key() -> str | None:
     return ctx.session_key if ctx else None
 
 
+def calling_session_key(context: object = None) -> str:
+    """The Kohaku session making a tool call.
+
+    A delegated child carries its own key; callers that need the root of a
+    delegation tree map it themselves.
+    """
+    key = getattr(context, "session_key", None)
+    if isinstance(key, str) and key:
+        return key
+    request = current_request_context()
+    if request is not None:
+        if request.session_key:
+            return request.session_key
+        if request.channel and request.chat_id:
+            return f"{request.channel}:{request.chat_id}"
+    return "kohaku-default"
+
+
 @dataclass(frozen=True)
 class ForkToolDependencies:
     """Trusted construction inputs supplied by the owning foreground harness."""

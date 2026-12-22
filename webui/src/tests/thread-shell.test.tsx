@@ -31,6 +31,7 @@ import type {
   WorkspacePermissionProjection,
   WorkspaceScopePayload,
   WorkspacesPayload,
+  BrowserViewStateEvent,
 } from "@/lib/types";
 import {
   folderAccessActionResultFixture,
@@ -52,6 +53,7 @@ function replyText(expected: string) {
 
 function makeClient() {
   const errorHandlers = new Set<(err: StreamError) => void>();
+  const browserViewHandlers = new Set<(event: BrowserViewStateEvent | null) => void>();
   const statusHandlers = new Set<(status: ConnectionStatus) => void>();
   const chatHandlers = new Map<string, Set<(ev: import("@/lib/types").InboundEvent) => void>>();
   const runtimeModelHandlers = new Set<
@@ -171,6 +173,16 @@ function makeClient() {
     },
     onComputerUse: () => () => {},
     subscribeComputerUse: () => () => {},
+    onBrowserViews: (handler: (event: BrowserViewStateEvent | null) => void) => {
+      browserViewHandlers.add(handler);
+      return () => {
+        browserViewHandlers.delete(handler);
+      };
+    },
+    subscribeBrowserViews: () => () => {},
+    emitBrowserViews: (event: BrowserViewStateEvent) => {
+      for (const handler of browserViewHandlers) handler(event);
+    },
     onRunStatus: (handler: (chatId: string, startedAt: number | null) => void) => {
       runStatusHandlers.add(handler);
       for (const [chatId, startedAt] of runStartedAtByChatId) handler(chatId, startedAt);
@@ -722,6 +734,8 @@ function modelSettings(model: string, provider: string): SettingsPayload {
       browser: {
         cdp_url: "",
         attached: false,
+        target: "auto",
+        desktop_available: false,
         pin_tab: true,
         session: "default",
         launch_command: "",
@@ -8367,6 +8381,145 @@ describe("ThreadShell", () => {
     } finally {
       resizeObserver.restore();
     }
+  });
+
+  describe("browser tab", () => {
+    const browserView = {
+      view_id: "view-1",
+      session_key: "websocket:browser-tab",
+      url: "https://example.com/",
+      title: "Example",
+      loading: false,
+      can_go_back: false,
+      can_go_forward: false,
+      user_control: false,
+      crashed: false,
+    };
+
+    function installBridge(available: boolean) {
+      const api = {
+        available: () => Promise.resolve(available),
+        place: vi.fn(),
+        navigate: vi.fn(),
+        takeControl: vi.fn(),
+        onEvent: () => () => {},
+      };
+      (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop = { browser: api };
+      return api;
+    }
+
+    async function renderWide(client: ReturnType<typeof makeClient>, width = 2_000) {
+      const resizeObserver = stubThreadResizeObserver();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL) => Promise.resolve(
+          String(input).includes("websocket%3Abrowser-tab/webui-thread")
+            ? httpJson(transcriptFromSimpleMessages([{ role: "user", content: "open the docs" }]))
+            : new Response(null, { status: 404 }),
+        )),
+      );
+      const { container } = render(wrap(
+        client,
+        <ThreadShell session={session("browser-tab")} title="Browser tab" onToggleSidebar={() => {}} />,
+      ));
+      await screen.findByText("open the docs");
+      const shell = container.querySelector("section") as HTMLElement;
+      const resize = (value: number) => {
+        Object.defineProperty(shell, "clientWidth", { configurable: true, value });
+        const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+        act(() => {
+          observer!.callback([], observer as unknown as ResizeObserver);
+        });
+      };
+      resize(width);
+      return Object.assign(resizeObserver, { resize });
+    }
+
+    it("does not pop the panel open for a new page in a narrow window", async () => {
+      installBridge(true);
+      const client = makeClient();
+      const resizeObserver = await renderWide(client, 600);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
+        });
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        // Widening later shows the header button, not a tab the user never asked for.
+        resizeObserver.resize(2_000);
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+        expect(await screen.findByRole("button", { name: "Browser" })).toBeInTheDocument();
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it("opens the Browser tab when a page appears for the chat", async () => {
+      installBridge(true);
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
+        });
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        expect(await screen.findByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
+        expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("https://example.com/");
+        // The page going away takes the tab with it.
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
+        });
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it("lets the user open a page that already existed from the header", async () => {
+      installBridge(true);
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+        fireEvent.click(await screen.findByRole("button", { name: "Browser" }));
+        expect(await screen.findByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it.each([
+      ["the desktop app has no browser bridge", () => {
+        (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop = {};
+      }],
+      ["the desktop app has not published its browser", () => { installBridge(false); }],
+    ])("shows no Browser tab when %s", async (_name, setup) => {
+      setup();
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Browser" })).not.toBeInTheDocument();
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
   });
 
   it("keeps the assets and file tabs open side by side in the inspector", async () => {

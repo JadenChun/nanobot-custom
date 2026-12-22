@@ -6,10 +6,11 @@ import asyncio
 import os
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, TypedDict
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, TypedDict, cast
 
 import httpx
 
+from kohaku.agent.browser_host import current_host
 from kohaku.agent.tools.web import SEARCH_PROVIDER_OPTIONS
 from kohaku.api.runtime import ApiRuntime, ApiStartOptions
 from kohaku.audio.local_stt import (
@@ -267,6 +268,8 @@ def _browser_session_status(config: Config) -> dict[str, Any]:
         "session": browser.session,
         "launch_command": browser.launch_command,
         "launch_wait_seconds": browser.launch_wait_seconds,
+        "target": browser.target,
+        "desktop_available": current_host() is not None,
     }
 
 
@@ -513,6 +516,16 @@ def update_web_search_settings(config: Config, query: QueryParams) -> tuple[bool
             raise WebUISettingsError("browser_cdp_url must start with http:// or https://")
         if browser.cdp_url != value:
             browser.cdp_url = value.rstrip("/")
+            changed = True
+            restart_required = True
+
+    target = query_first_alias(query, "browser_target", "browserTarget")
+    if target is not None:
+        value = target.strip().lower()
+        if value not in {"auto", "desktop", "external", "isolated"}:
+            raise WebUISettingsError("browser_target must be auto, desktop, external, or isolated")
+        if browser.target != value:
+            browser.target = cast(Literal["auto", "desktop", "external", "isolated"], value)
             changed = True
             restart_required = True
 

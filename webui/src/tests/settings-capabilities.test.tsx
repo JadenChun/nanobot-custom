@@ -198,6 +198,7 @@ describe("Settings capabilities", () => {
           use_jina_reader: true,
           fetch_provider: "auto",
           browser_cdp_url: "",
+          browser_target: "auto",
           browser_pin_tab: true,
           browser_session: "default",
           browser_launch_command: "",

@@ -596,6 +596,7 @@ function PairingCodePopup({
     <div
       ref={popupRef}
       role="dialog"
+      aria-modal="false"
       aria-live="polite"
       aria-label={t("app.pairing.title", { defaultValue: "Pair a chat user" })}
       aria-hidden={open ? undefined : true}

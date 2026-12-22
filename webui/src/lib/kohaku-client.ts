@@ -1,6 +1,7 @@
 import { decodeNotification } from "../../../packages/client-events/notifications";
 import type {
   ApprovalDecisionPayload,
+  BrowserViewStateEvent,
   ChatHarness,
   ComputerUseFrameEvent,
   ComputerUseStateEvent,
@@ -141,6 +142,8 @@ type SidebarStateUpdateHandler = (state: SidebarStatePayload) => void;
 type ProjectsInvalidatedHandler = (event: ProjectsInvalidatedEvent) => void;
 /** `null` means the socket reopened: drop tiles, a fresh snapshot follows. */
 type ComputerUseHandler = (event: ComputerUseStateEvent | ComputerUseFrameEvent | null) => void;
+/** `null`: the socket reopened and the gateway dropped the subscription (it is re-sent). */
+type BrowserViewHandler = (event: BrowserViewStateEvent | null) => void;
 type SettingsUpdatedHandler = () => void;
 type RunStatusHandler = (chatId: string, startedAt: number | null) => void;
 
@@ -429,6 +432,8 @@ export class KohakuClient {
   private computerUseHandlers = new Set<ComputerUseHandler>();
   /** Live View subscriptions held by this client; re-sent after every reconnect. */
   private computerUseSubs = { watch: 0, view: 0 };
+  private browserViewHandlers = new Set<BrowserViewHandler>();
+  private browserViewSubs = 0;
   private settingsUpdatedHandlers = new Set<SettingsUpdatedHandler>();
   private runStatusHandlers = new Set<RunStatusHandler>();
   private taskNotificationHandlers = new Set<TaskNotificationHandler>();
@@ -2214,12 +2219,40 @@ export class KohakuClient {
     };
   }
 
+  onBrowserViews(handler: BrowserViewHandler): Unsubscribe {
+    this.browserViewHandlers.add(handler);
+    return () => {
+      this.browserViewHandlers.delete(handler);
+    };
+  }
+
+  /** Watch the in-app browser's pages. Counted locally and on the gateway. */
+  subscribeBrowserViews(): Unsubscribe {
+    this.browserViewSubs += 1;
+    if (this.socket?.readyState === WS_OPEN) this.rawSend({ type: "browser_view_subscribe" });
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.browserViewSubs = Math.max(0, this.browserViewSubs - 1);
+      if (this.socket?.readyState === WS_OPEN) this.rawSend({ type: "browser_view_unsubscribe" });
+    };
+  }
+
   stopComputerUse(session: string): void {
     this.queueSend({ type: "computer_use_stop", session });
   }
 
   stopAllComputerUse(): void {
     this.queueSend({ type: "computer_use_stop_all" });
+  }
+
+  /**
+   * Takes the session's browser page for the user (`held`), or hands it back. The Desktop app
+   * does this itself through its bridge; this is the way for a client that has none, like Mobile.
+   */
+  takeBrowserControl(session: string, held: boolean): void {
+    this.queueSend({ type: "browser_take_control", session, held });
   }
 
   setSidebarState(
@@ -2289,6 +2322,10 @@ export class KohakuClient {
     }
     for (let i = 0; i < this.computerUseSubs.view; i += 1) {
       this.rawSend({ type: "computer_use_subscribe", frames: true });
+    }
+    for (const handler of this.browserViewHandlers) handler(null);
+    for (let i = 0; i < this.browserViewSubs; i += 1) {
+      this.rawSend({ type: "browser_view_subscribe" });
     }
   }
 
@@ -2515,6 +2552,11 @@ export class KohakuClient {
 
     if (parsed.event === "computer_use_state" || parsed.event === "computer_use_frame") {
       for (const handler of this.computerUseHandlers) handler(parsed);
+      return;
+    }
+
+    if (parsed.event === "browser_view_state") {
+      for (const handler of this.browserViewHandlers) handler(parsed);
       return;
     }
 

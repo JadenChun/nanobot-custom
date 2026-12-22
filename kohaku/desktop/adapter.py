@@ -20,6 +20,7 @@ from kohaku import __version__
 from kohaku.channels.websocket.runtime import WebSocketConfig
 from kohaku.config.loader import load_config, resolve_config_env_vars, set_config_path
 from kohaku.config.schema import Config
+from kohaku.desktop.browser_descriptor import clear_descriptor, write_descriptor
 from kohaku.gateway.darwin_desktop_process import darwin_desktop_available
 from kohaku.gateway.runtime import (
     FOREGROUND_CONNECTION_HANDLE,
@@ -116,6 +117,8 @@ class DesktopAdapter:
     def __init__(self) -> None:
         self._selection: _Selection | None = None
         self._runtime: GatewayRuntime | None = None
+        # The desktop app process this adapter published the browser descriptor for.
+        self._browser_host_pid: int | None = None
 
     def handle(self, op: str, params: dict[str, object]) -> dict[str, object]:
         if op == "prepare_default_config":
@@ -140,6 +143,8 @@ class DesktopAdapter:
                     raise DesktopError(result.message)
                 return self._admission_response(result, selection)
             return self._start()
+        if op == "browser_host":
+            return self._browser_host(params)
         if op == "status":
             return self._status(cast(str, params.get("handle")))
         if op == "bootstrap":
@@ -261,7 +266,7 @@ class DesktopAdapter:
 
     @staticmethod
     def _hello_result(selection: _Selection) -> dict[str, object]:
-        capabilities = [_CAPABILITY, "foreground-attach-v1"]
+        capabilities = [_CAPABILITY, "foreground-attach-v1", "browser-host-v1"]
         if darwin_desktop_available():
             capabilities.append("darwin-identity-stop-v1")
         return {
@@ -356,6 +361,43 @@ class DesktopAdapter:
         if external and state == "starting":
             code = "gateway_external_connecting"
         return self._result(state, "gateway_ready" if ready else code, selection.origin, handle)
+
+    def _browser_host(self, params: dict[str, object]) -> dict[str, object]:
+        """Publish or clear the in-app browser host's descriptor for the gateway in use.
+
+        The descriptor goes beside the state file of the runtime that found this gateway, so
+        it cannot land next to a different instance's file. Publishing needs a live gateway
+        identity; clearing does not, because the gateway may already be gone.
+        """
+        runtime = self._need_runtime()
+        self._need_selection()
+        handle = cast(str, params["handle"])
+        state_path = runtime.paths.state_path
+        if params.get("clear") is True:
+            try:
+                # The pid this adapter published for; a fresh adapter falls back to its parent,
+                # which is the desktop app that would have published.
+                pid = self._browser_host_pid or os.getppid()
+                cleared = clear_descriptor(state_path, pid=pid)
+                self._browser_host_pid = None
+            except OSError:
+                raise DesktopError("browser_host_unavailable") from None
+            return {"published": False, "cleared": cleared}
+        if self._connection_identity(handle) is None:
+            raise DesktopError(
+                "gateway_external_offline" if handle == FOREGROUND_CONNECTION_HANDLE else "gateway_stopped",
+            )
+        try:
+            write_descriptor(
+                state_path,
+                url=cast(str, params["url"]),
+                token=cast(str, params["token"]),
+                pid=cast(int, params["pid"]),
+            )
+        except OSError:
+            raise DesktopError("browser_host_unavailable") from None
+        self._browser_host_pid = cast(int, params["pid"])
+        return {"published": True, "cleared": False}
 
     def _bootstrap(self, handle: str) -> dict[str, object]:
         selection = self._need_selection()

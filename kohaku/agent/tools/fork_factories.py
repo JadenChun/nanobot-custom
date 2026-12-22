@@ -86,6 +86,7 @@ def construct_core_tools(ctx: ToolContext) -> list[Tool]:
             launch_wait_seconds=browser.launch_wait_seconds,
             executable_path=browser.executable_path,
             resource_policy=deps.resource_policy,
+            target=browser.target,
         ),
     ))
     device = ctx.config.agent_device

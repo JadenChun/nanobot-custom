@@ -17,6 +17,7 @@ from loguru import logger
 from rich.console import Console
 
 from kohaku import __logo__, __version__
+from kohaku.agent.browser_host import configure_state_path as configure_browser_host_state_path
 from kohaku.agent.hook import AgentHook, AgentRunHookContext
 from kohaku.agent.tools.base import Tool
 from kohaku.agent.tools.context import current_request_context
@@ -993,6 +994,8 @@ def _run_gateway(
                 raise typer.Exit(1)
             instance = gateway_instance or GatewayInstance.resolve(config_path=config_path)
             gateway_runtime = GatewayRuntime(paths=instance.paths)
+            # Kohaku Desktop publishes its in-app browser beside this instance's state file.
+            configure_browser_host_state_path(instance.paths.state_path)
             if not desktop_managed:
                 from kohaku.utils.workspace_lock import open_workspace_memory_lock
 

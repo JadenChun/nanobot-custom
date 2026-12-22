@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 56,
+      "row_count": 61,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -3498,6 +3498,290 @@
             "mobile_implementation": "partial",
             "evidence": [
               "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.live_view.subscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Watch the agent's browser and windows (preview tiles)",
+          "desktop": {
+            "source": [
+              "kohaku/webui/computer_use_ws.py:ComputerUseWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_live.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "computer_use_subscribe"
+          },
+          "ui": {
+            "entry": "Floating preview and header entry"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.live_view.subscribe",
+            "bounds": {
+              "max_request_bytes": 256,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner subscribes and receives computer_use_state and, with frames, capped-rate computer_use_frame events"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied",
+              "malformed payload rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.live_view.unsubscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Stop watching the preview",
+          "desktop": {
+            "source": [
+              "kohaku/webui/computer_use_ws.py:ComputerUseWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_live.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "computer_use_unsubscribe"
+          },
+          "ui": {
+            "entry": "Floating preview hide"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.live_view.unsubscribe",
+            "bounds": {
+              "max_request_bytes": 256,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "unsubscribing ends the frame stream when the last viewer leaves"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser_view.subscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Watch the agent browser's pages",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_view_subscribe"
+          },
+          "ui": {
+            "entry": "Browser tab state"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser_view.subscribe",
+            "bounds": {
+              "max_request_bytes": 256,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner receives browser_view_state with the full view list"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied",
+              "page debugger address and host token never sent"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI state"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser_view.unsubscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Stop watching the agent browser's pages",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_view_unsubscribe"
+          },
+          "ui": {
+            "entry": "Browser tab close"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser_view.unsubscribe",
+            "bounds": {
+              "max_request_bytes": 256,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "unsubscribing releases the host binding when the last subscriber leaves"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI state"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser.take_control",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Take over the agent's browser page, or hand it back",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_take_control"
+          },
+          "ui": {
+            "entry": "Take over button in the preview"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "chat.write",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser.take_control",
+            "bounds": {
+              "max_request_bytes": 512,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner holds the page: the agent is paused until it is handed back"
+            ],
+            "negative": [
+              "unknown session or missing host reports browser_view_unavailable",
+              "non-owner denied",
+              "malformed payload rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
             ]
           },
           "exception": null,
