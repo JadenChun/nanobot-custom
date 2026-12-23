@@ -723,8 +723,12 @@ class ProposeWorkActionTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Offer work to the owner. The gateway can automatically start a new session "
-            "only under the owner policy. Check the receipt before you report delivery. "
+            "Offer work to the owner or dismiss a pending proposal you previously offered. "
+            "The gateway can automatically start a new session only under the owner policy. "
+            "Check the receipt before you report delivery. "
+            "When replacing a pending proposal (for example with a different model or permissions) "
+            "or when the owner cancels it, call with mode='dismiss', proposal_id, and project_id "
+            "so stale proposals do not linger in Work status. "
             "Returns mode='clarify' whenever targets are ambiguous, references are expired/prose, "
             "constraints conflict, or negative instructions appear."
         )
@@ -748,8 +752,13 @@ class ProposeWorkActionTool(Tool):
                         "start_fresh",
                         "confirm_decision",
                         "clarify",
+                        "dismiss",
                     ],
-                    "description": "Proposed action mode.",
+                    "description": "Proposed action mode. Use 'dismiss' with proposal_id to cancel a pending proposal.",
+                },
+                "proposal_id": {
+                    "type": "string",
+                    "description": "Pending proposal ID to cancel when mode='dismiss'.",
                 },
                 "project_id": {
                     "type": "string",
@@ -864,6 +873,9 @@ class ProposeWorkActionTool(Tool):
                 f"Tool '{PROPOSE_TOOL_NAME}' is only available to the Kohaku Home main assistant."
             )
 
+        if kwargs.get("mode") == "dismiss":
+            return await self._dismiss_proposal(kwargs)
+
         proposal = await self._build_validated_proposal(req_ctx=req_ctx, params=kwargs)
         if (self.creation and req_ctx and req_ctx.source_state and proposal.project_id
                 and proposal.mode in {"reuse_idle", "steer_active", "queue_next_turn", "start_fresh"}):
@@ -872,6 +884,33 @@ class ProposeWorkActionTool(Tool):
                 proposal = proposal.model_copy(update={"work_summary": summary})
             proposal = await self.creation.offer(proposal, SourceOrigin.from_origin(req_ctx.source_state))
         return json.dumps(proposal.model_dump(mode="json"), ensure_ascii=False)
+
+    async def _dismiss_proposal(self, kwargs: dict[str, Any]) -> str | ToolResult:
+        proposal_id = _opt_str(kwargs.get("proposal_id"))
+        if not proposal_id:
+            return ToolResult.error("mode='dismiss' requires proposal_id.")
+        if self.creation is None:
+            return ToolResult.error("Proposal dismissal is unavailable right now.")
+        project_id = _opt_str(kwargs.get("project_id"))
+        try:
+            if not project_id:
+                row = await self._store.run_read(
+                    lambda c: c.execute(
+                        "SELECT project_id FROM work_proposals WHERE id=?",
+                        (proposal_id,),
+                    ).fetchone()
+                )
+                if not row:
+                    return ToolResult.error(f"Proposal '{proposal_id}' not found.")
+                project_id = str(row["project_id"])
+            result = await self.creation.decide(project_id, proposal_id, "dismiss")
+        except Exception as exc:
+            from kohaku.projects.lifecycle import LaunchHeldError
+
+            if isinstance(exc, (LaunchHeldError, ValueError, WorkStoreError, sqlite3.Error, OSError)):
+                return ToolResult.error(f"Could not dismiss proposal '{proposal_id}': {exc}")
+            raise
+        return json.dumps(result, ensure_ascii=False)
 
     async def _build_validated_proposal(
         self,

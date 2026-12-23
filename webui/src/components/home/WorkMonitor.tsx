@@ -142,7 +142,7 @@ function ProjectGroup({ group, stale, transport, onOpenChat, onRefresh }: {
         <span className="min-w-0">{group.name || t("projects.title")}</span>
       </h3>
       {proposals.map(p => <ProposalDecision key={p.proposal_id} proposal={p} transport={transport}
-        isStale={stale || isWorkProposalStale(p, project)} onRefresh={onRefresh} />)}
+        isStale={stale || isWorkProposalStale(p, project)} onRefresh={onRefresh} allowDismiss />)}
       {requests.map(item =>
         <p key={item.id} className="py-1 text-[12px] leading-snug text-amber-800 dark:text-amber-300">{item.prompt || item.title}</p>)}
       {!rows.length && !proposals.length && !requests.length

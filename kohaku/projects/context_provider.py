@@ -615,7 +615,8 @@ def build_projects_runtime_context_provider(
             "Permitted_Actions: lookup_project_work (read-only), manage_projects (create, "
             "archive, or unarchive a Project directly when the owner asks; check for duplicates "
             "first; put future/backlog items in Board Notes instead of outcomes), "
-            "propose_work_action (check the dispatch policy and the delivery receipt), "
+            "propose_work_action (check the dispatch policy and the delivery receipt; use "
+            "mode='dismiss' with proposal_id to cancel superseded or unwanted pending proposals), "
             "owner actions via confirmation [projects.question.resolve, projects.decision.correct, "
             "projects.outcome.update, projects.assignment.attach].",
             "Session_History: to review past or other sessions (for example to suggest Projects), "

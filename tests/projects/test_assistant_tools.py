@@ -900,3 +900,82 @@ async def test_reuse_idle_allows_settled_turn_ending_in_tool_result(
     assert proposal.mode == "reuse_idle"
     assert proposal.step_id is not None
     assert proposal.expected_origin == env["draft_origin"]
+
+
+async def test_propose_work_action_dismisses_pending_proposal(tmp_path: Path) -> None:
+    from kohaku.agent.tools.base import ToolResult
+    from kohaku.projects.lifecycle import LaunchHeldError
+
+    env: Any = await _seed_environment(tmp_path)
+    calls: list[tuple[str, str, str]] = []
+
+    async def fake_decide(pid: str, key: str, decision: str) -> dict[str, Any]:
+        calls.append((pid, key, decision))
+        if key == "prop_locked":
+            raise LaunchHeldError("The proposal changed")
+        return {"project_id": pid, "proposal_id": key, "state": "dismissed"}
+
+    tool = ProposeWorkActionTool(
+        work_store=env["store"],
+        projection=env["projection"],
+        home_session_key="websocket:home",
+        config_provider=env["cfg"],
+    )
+    tool.creation = SimpleNamespace(decide=fake_decide)  # type: ignore[assignment]
+    home_ctx = RequestContext(
+        channel="websocket",
+        chat_id="home",
+        session_key="websocket:home",
+        source_state=env["home_origin"],
+    )
+
+    with request_context(home_ctx):
+        missing = await tool.execute(user_intent="cancel old proposal", mode="dismiss")
+        assert isinstance(missing, ToolResult)
+        assert missing.is_error
+
+        dismissed_raw = await tool.execute(
+            user_intent="cancel old proposal",
+            mode="dismiss",
+            project_id=env["acme"].id,
+            proposal_id="prop_old",
+        )
+        assert json.loads(dismissed_raw) == {
+            "project_id": env["acme"].id,
+            "proposal_id": "prop_old",
+            "state": "dismissed",
+        }
+
+        await env["store"].run_write(
+            lambda c: c.execute(
+                """INSERT INTO work_proposals(id,project_id,source,payload,state,expires_at,reason)
+                   VALUES(?,?,?,?,'pending',unixepoch()+900,NULL)""",
+                ("prop_lookup", env["acme"].id, env["home_origin"].model_dump_json(), "{}"),
+            ).rowcount
+        )
+        inferred_raw = await tool.execute(
+            user_intent="cancel superseded proposal",
+            mode="dismiss",
+            proposal_id="prop_lookup",
+        )
+        assert json.loads(inferred_raw) == {
+            "project_id": env["acme"].id,
+            "proposal_id": "prop_lookup",
+            "state": "dismissed",
+        }
+
+        locked = await tool.execute(
+            user_intent="cancel already-sent proposal",
+            mode="dismiss",
+            project_id=env["acme"].id,
+            proposal_id="prop_locked",
+        )
+        assert isinstance(locked, ToolResult)
+        assert locked.is_error
+        assert "The proposal changed" in locked
+
+    assert calls == [
+        (env["acme"].id, "prop_old", "dismiss"),
+        (env["acme"].id, "prop_lookup", "dismiss"),
+        (env["acme"].id, "prop_locked", "dismiss"),
+    ]

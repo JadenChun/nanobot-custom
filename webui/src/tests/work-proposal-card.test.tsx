@@ -129,6 +129,41 @@ describe("WorkProposalCard", () => {
     expect(requestMutation.mock.calls[0][1].decision).toBe(name === "Retry" ? "retry" : "override:scope");
   });
 
+  it("allows dismissing pending and stale proposals directly from WorkMonitor", async () => {
+    const requestMutation = vi.fn().mockResolvedValue({});
+    const onRefresh = vi.fn();
+    const proposal = makeProposal({
+      proposal_id: "prop_old",
+      managed: true,
+      mode: "start_fresh",
+      step_id: "step_old",
+      assignment_revision: 999,
+    });
+    const overview = makeOverview();
+    const staleOverview = {
+      ...overview,
+      work_proposals: [proposal],
+    };
+    render(<WorkMonitor layout="rail" transport={{ requestMutation }} stale={false}
+      overview={staleOverview} onOpenChat={vi.fn()} onRefresh={onRefresh} />);
+    const dismissButton = screen.getByRole("button", { name: "Dismiss proposal" });
+    expect(dismissButton).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    fireEvent.click(dismissButton);
+    await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(1));
+    expect(requestMutation).toHaveBeenCalledWith(
+      "projects.dispatch.confirm",
+      {
+        project_id: proposal.project_id,
+        proposal_id: "prop_old",
+        decision: "dismiss",
+        operation_id: "dismiss_prop_old",
+      },
+      expect.any(Number),
+    );
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
   it("renders read_only proposal with verified evidence, scope notice, locality disclosure, and zero commit buttons", () => {
     render(
       <WorkProposalCard

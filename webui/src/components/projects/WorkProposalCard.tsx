@@ -803,7 +803,7 @@ export function ProposalDecision({
   const mode = formatModeLabel(p.mode, t);
   const fresh = p.mode === "start_fresh";
   async function decide(action: Parameters<typeof decideWorkProposal>[3]) {
-    if (!transport || !p.project_id || sending || isStale || decision === "dismiss") return;
+    if (!transport || !p.project_id || sending || decision === "dismiss" || (isStale && action !== "dismiss")) return;
     setPending(true);
     setDecision(action === "dismiss" ? "dismiss" : "accept");
     try {
@@ -882,7 +882,7 @@ export function ProposalDecision({
           </DialogContent>
         </Dialog>
         {transport && !sending && decision !== "dismiss" && <>
-          {allowDismiss && <button type="button" className={dispatchButton} disabled={isStale}
+          {allowDismiss && <button type="button" className={dispatchButton}
             onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
           {conflict && !isStale && !error && (!reason || !conflict.scope) &&
             <button type="button" className={dispatchButton} onClick={() => void decide("retry")}>
