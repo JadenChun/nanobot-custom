@@ -8,7 +8,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | --- | --- | --- | --- | --- |
 | Home permissions, MCP access & ad-hoc sessions | `design-notes` (not started) | `superagent`, `permissions`, `mcp` | Give Home selectable Sandbox/Full access modes (Orca-style), read-only MCP introspection + gated self-trust, and standalone ad-hoc session dispatch without mandatory Projects. Includes memory research direction. | [superagent-home-permissions-and-adhoc-sessions.md](../architecture/superagent-home-permissions-and-adhoc-sessions.md) |
 | SuperAgent improvements from herdr comparison | `planned` (not started) | `superagent` | Triage and plan for six ideas from the herdr comparison against SuperAgent (`codex/superagent` `d471d730a`). | [superagent-herdr-improvements-plan.md](../architecture/superagent-herdr-improvements-plan.md) |
-| Desktop browser panel | `ready` (plan; check recent commits for merged pieces) | `desktop`, `browser` | Implementation plan for embedding the agent's browser inside Kohaku Desktop. | [desktop-browser-panel-plan.md](../desktop-browser-panel-plan.md) |
+| WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | Clean up duplicated WebUI-only code and retain the shared Desktop/Mobile surface (no standalone plan doc yet). | *(needs doc)* |
 | SuperAgent defect improvements | `review` (check against current `staging`) | `superagent` | Follow-up defects left open after the SuperAgent merge-blocker fixes. | [superagent-defect-improvements.md](../architecture/superagent-defect-improvements.md) |
 
 ## Research & Comparisons
@@ -28,6 +28,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | Source ownership & runtime flow | [architecture.md](../architecture.md) |
 | SuperAgent architecture (v3) | [superagent.md](../architecture/superagent.md) |
 | SuperAgent implementation plan & Inc 1–5 contracts | [superagent-implementation-plan.md](../architecture/superagent-implementation-plan.md) · `docs/architecture/superagent-inc*-contract.md` |
+| Desktop browser panel (merged in PR #46, `6a286f4d3`) | [desktop-browser-panel-plan.md](../desktop-browser-panel-plan.md) |
 | Permission model review (Phases 1–3 implemented) | [permission-model-review.md](../architecture/permission-model-review.md) |
 | Kohaku Board v1 design & plan | [board.md](../architecture/board.md) · [board-implementation-plan.md](../architecture/board-implementation-plan.md) |
 | Coding harness session design | [coding-harness-session-design.md](../architecture/coding-harness-session-design.md) |
