@@ -1,0 +1,48 @@
+# Kohaku Plans & Pending Work Index
+
+Use this index to find **not-yet-implemented** designs, pending improvements, and active plans. Existing file paths are kept intact so cross-references do not break.
+
+## Pending / Planned Work
+
+| Topic | Status | Area | Summary | Document |
+| --- | --- | --- | --- | --- |
+| Home permissions, MCP access & ad-hoc sessions | `design-notes` (not started) | `superagent`, `permissions`, `mcp` | Give Home selectable Sandbox/Full access modes (Orca-style), read-only MCP introspection + gated self-trust, and standalone ad-hoc session dispatch without mandatory Projects. Includes memory research direction. | [superagent-home-permissions-and-adhoc-sessions.md](../architecture/superagent-home-permissions-and-adhoc-sessions.md) |
+| SuperAgent improvements from herdr comparison | `planned` (not started) | `superagent` | Triage and plan for six ideas from the herdr comparison against SuperAgent (`codex/superagent` `d471d730a`). | [superagent-herdr-improvements-plan.md](../architecture/superagent-herdr-improvements-plan.md) |
+| Desktop browser panel | `ready` (plan; check recent commits for merged pieces) | `desktop`, `browser` | Implementation plan for embedding the agent's browser inside Kohaku Desktop. | [desktop-browser-panel-plan.md](../desktop-browser-panel-plan.md) |
+| SuperAgent defect improvements | `review` (check against current `staging`) | `superagent` | Follow-up defects left open after the SuperAgent merge-blocker fixes. | [superagent-defect-improvements.md](../architecture/superagent-defect-improvements.md) |
+
+## Research & Comparisons
+
+| Topic | Area | Document |
+| --- | --- | --- |
+| Orca Bots & T3 Code comparison | `superagent` | [superagent-orca-t3code.md](../superagent-orca-t3code.md) |
+| SuperAgent compared with herdr | `superagent` | [superagent-herdr-comparison.md](../architecture/superagent-herdr-comparison.md) |
+| Original SuperAgent research & session direction | `superagent` | [superagent-research-and-session-direction.md](../superagent-research-and-session-direction.md) |
+| Work tracking architecture research | `superagent`, `projects` | [work-tracking.md](../architecture/work-tracking.md) |
+| Projects, work tracking & session routing | `superagent`, `projects` | [superagent-projects-and-routing.md](../superagent-projects-and-routing.md) |
+
+## Canonical Designs & Implemented Records
+
+| Topic | Document |
+| --- | --- |
+| Source ownership & runtime flow | [architecture.md](../architecture.md) |
+| SuperAgent architecture (v3) | [superagent.md](../architecture/superagent.md) |
+| SuperAgent implementation plan & Inc 1–5 contracts | [superagent-implementation-plan.md](../architecture/superagent-implementation-plan.md) · `docs/architecture/superagent-inc*-contract.md` |
+| Permission model review (Phases 1–3 implemented) | [permission-model-review.md](../architecture/permission-model-review.md) |
+| Kohaku Board v1 design & plan | [board.md](../architecture/board.md) · [board-implementation-plan.md](../architecture/board-implementation-plan.md) |
+| Coding harness session design | [coding-harness-session-design.md](../architecture/coding-harness-session-design.md) |
+| Managed process control plane | [managed-process-control-plane-design.md](../architecture/managed-process-control-plane-design.md) |
+| Chat page history & composer design | [gui-session-history-design.md](../architecture/gui-session-history-design.md) |
+| A3 architecture record (frozen) | [a3/README.md](../architecture/a3/README.md) |
+
+## Conventions for New Docs
+
+1. Put new **pending plans and design notes** in `docs/roadmap/` (note: `docs/plans/` is gitignored for local scratch plans) and add a row to the **Pending / Planned Work** table above.
+2. Start every plan/design note with a short header:
+   ```markdown
+   Status: design-notes | planned | in-progress | implemented | archived
+   Area: superagent | webui | permissions | mcp | desktop | mobile | ...
+   Updated: YYYY-MM-DD
+   ```
+3. When work lands, update `Status` to `implemented`, move the entry out of **Pending / Planned Work**, and link it from the relevant canonical doc in `docs/architecture/`.
+4. Keep `docs/README.md` focused on user guides and references.

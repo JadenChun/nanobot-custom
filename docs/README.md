@@ -78,6 +78,7 @@ These pages explain implementation and extension points. You do not need them to
 | Goal | Read |
 |---|---|
 | Understand source ownership and runtime flow | [Architecture](./architecture.md) |
+| Find pending plans, design notes, and planned improvements | [Plans & pending work index](./roadmap/README.md) |
 | Check which features staging provides and how to enable them | [Feature map](./feature-map.md) |
 | Review the November 5 findings and acceptance criteria | [Feature implementation audit](./feature-implementation-audit-2026-11-05.md) |
 | Review completed feature repairs and their validation limits | [Feature repair results](./audits/feature-implementation-2026-11-05/repair-results.md) |

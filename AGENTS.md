@@ -62,6 +62,8 @@ Messages flow through an async `MessageBus` (`kohaku/bus/queue.py`) that decoupl
 ## Project-Specific Notes
 
 - Current architecture and feature map: [Architecture](docs/architecture.md) and [Feature Map](docs/feature-map.md)
+- Pending plans, design notes, and planned improvements: [`docs/roadmap/README.md`](docs/roadmap/README.md) (check here first when the user references work "we noted to do"; `docs/plans/` is gitignored for local scratch plans)
+- Canonical designs and contracts live in `docs/architecture/`; research/comparisons are indexed in [`docs/roadmap/README.md`](docs/roadmap/README.md)
 - Architecture constraints: [`.agent/design.md`](.agent/design.md)
 - Security boundaries: [`.agent/security.md`](.agent/security.md)
 - Common gotchas: [`.agent/gotchas.md`](.agent/gotchas.md)
