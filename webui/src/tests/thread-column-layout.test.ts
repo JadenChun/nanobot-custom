@@ -10,8 +10,8 @@ describe("threadColumnLayout", () => {
   it("keeps a wide pane centered with the rail in the empty gutter", () => {
     const layout = threadColumnLayout(1_688);
     expect(layout).toMatchObject({ railFits: true, centered: true, railWidth: 368 });
-    expect(layout.columnStart).toBe(280);
-    expect(layout.columnEnd).toBe(672);
+    expect(layout.columnStart).toBe(476);
+    expect(layout.columnEnd).toBe(476);
     expect(layout.columnStart + THREAD_COLUMN_MAX_WIDTH + layout.columnEnd).toBe(1_688);
   });
 
@@ -20,7 +20,7 @@ describe("threadColumnLayout", () => {
     const wide = threadColumnLayout(1_208);
     expect(wide).toMatchObject({ railFits: true, centered: false, fullColumn: true });
     expect(1_208 - wide.columnStart - wide.columnEnd).toBe(THREAD_COLUMN_MAX_WIDTH);
-    expect(wide.columnEnd).toBeGreaterThanOrEqual(wide.railWidth);
+    expect(wide.columnEnd).toBeGreaterThanOrEqual(wide.railWidth + 24);
     expect(wide.columnStart).toBeLessThan(wide.columnEnd);
     // 1280px window: the column narrows, but never into the prompt rail gutter.
     const laptop = threadColumnLayout(1_048);
@@ -28,19 +28,20 @@ describe("threadColumnLayout", () => {
     expect(1_048 - laptop.columnStart - laptop.columnEnd).toBe(669);
   });
 
-  it("balances the chat in the available area beside the wider Home rail", () => {
+  it("centers the chat when the wide Home rail fits inside the right gutter", () => {
     const layout = threadColumnLayout(1_400, undefined, true);
 
-    expect(layout).toMatchObject({ railFits: true, centered: true, fullColumn: true });
+    expect(layout).toMatchObject({ railFits: true, centered: false, fullColumn: true });
     expect(layout.railWidth).toBe(420);
-    expect(layout.columnStart).toBe(110);
-    expect(layout.columnEnd).toBe(554);
-    expect(layout.columnEnd - layout.railWidth).toBe(layout.columnStart + 24);
+    expect(layout.columnStart).toBe(220);
+    expect(layout.columnEnd).toBe(444);
+    expect(layout.columnEnd - layout.railWidth).toBe(24);
 
     const wide = threadColumnLayout(1_688, undefined, true);
-    expect(wide.columnStart).toBe(254);
-    expect(wide.columnEnd).toBe(698);
-    expect(wide.columnEnd - wide.railWidth).toBe(wide.columnStart + 24);
+    expect(wide).toMatchObject({ railFits: true, centered: true, fullColumn: true });
+    expect(wide.columnStart).toBe(476);
+    expect(wide.columnEnd).toBe(476);
+    expect(wide.columnEnd).toBeGreaterThanOrEqual(wide.railWidth + 24);
   });
 
   it("changes continuously from the moved layout to the centered one", () => {

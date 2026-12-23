@@ -9001,12 +9001,12 @@ describe("ThreadShell", () => {
       const chatPane = shell.firstElementChild as HTMLElement;
       expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("72px");
       expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("326px");
-      // The open panel shifts the transcript into the space before the rail,
-      // including at wide desktop sizes.
+      // On a wide desktop pane the right gutter holds the rail, so the
+      // transcript stays centered in the pane instead of shifting left.
       resize(1_600);
       await waitFor(() => {
-        expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("236px");
-        expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("628px");
+        expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("432px");
+        expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("432px");
       });
 
       // Medium viewport: no room for the rail even beside a narrower column, so the

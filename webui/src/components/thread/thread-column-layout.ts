@@ -2,8 +2,9 @@
  * Geometry of the chat pane: the centered message column and the right rail
  * (session summary card and docked computer-use preview).
  *
- * The transcript is centered in the space left after the right rail is reserved.
- * As the pane narrows, it keeps the rail gap and shrinks only as far as needed.
+ * A wide pane centers the column and fits the rail in the empty right gutter.
+ * On a laptop-sized pane that gutter is too small, so instead of hiding the
+ * rail the column moves left, and narrows only as far as it must, to make room.
  */
 
 /** Widest message column (`max-w-[46rem]`). */
@@ -76,19 +77,15 @@ export function threadColumnLayout(
       columnEnd: COLUMN_EDGE_PADDING,
     };
   }
-  const freeBeforeRail = pane - railReservation - column;
-  const centered = freeBeforeRail / 2 >= minStart;
-  // Center the transcript in the space before the rail. This is the key
-  // transition: opening the panel moves the column left, while closing it lets
-  // the column return to the pane's natural center.
-  const columnStart = centered
-    ? Math.ceil(freeBeforeRail / 2)
-    : minStart;
-  const columnEnd = pane - column - columnStart;
+  const free = pane - column;
+  // Stay centered in the pane when the right gutter fits the rail + gap; on
+  // narrower panes shift left only as far as needed, never past minStart.
+  const columnEnd = Math.ceil(Math.min(Math.max(railReservation, free / 2), free - minStart));
+  const columnStart = free - columnEnd;
   return {
     railFits: true,
     railWidth,
-    centered,
+    centered: column === THREAD_COLUMN_MAX_WIDTH && free / 2 >= railReservation && free / 2 >= minStart,
     fullColumn: column === THREAD_COLUMN_MAX_WIDTH,
     columnStart,
     columnEnd,
