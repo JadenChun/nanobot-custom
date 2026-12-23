@@ -29,7 +29,7 @@ export function ContextCompactionNotice({ compaction }: ContextCompactionNoticeP
       aria-live={compaction.announce ? "polite" : undefined}
       aria-busy={compaction.phase === "started"}
       data-context-compaction={compaction.phase}
-      className="mx-auto flex w-full max-w-[49.5rem] items-center gap-2.5 py-1 text-xs text-muted-foreground"
+      className="mx-auto flex w-full max-w-[46rem] items-center gap-2.5 py-1 text-xs text-muted-foreground"
     >
       <span
         className={cn(

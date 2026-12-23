@@ -1,6 +1,7 @@
 import {
   Component,
   forwardRef,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
   type WheelEvent as ReactWheelEvent,
@@ -75,6 +76,7 @@ interface ThreadViewportProps {
   conversationReady?: boolean;
   conversationLoading?: boolean;
   showScrollToBottomButton?: boolean;
+  showPromptRail?: boolean;
   cliApps?: CliAppInfo[];
   mcpPresets?: McpPresetInfo[];
   slashCommands?: SlashCommand[];
@@ -128,6 +130,9 @@ const DEFAULT_SCROLL_BUTTON_BOTTOM_PX = 192;
 const EXTERNAL_COMPOSER_SCROLL_BUTTON_BOTTOM_PX = 16;
 const SCROLL_BUTTON_COMPOSER_GAP_PX = 16;
 const SOFT_KEYBOARD_MIN_INSET_PX = 80;
+const THREAD_COLUMN_CENTER_STYLE: CSSProperties = {
+  left: "calc((100% + var(--thread-column-start, 1rem) - var(--thread-column-end, 1rem)) / 2)",
+};
 const SESSION_HANDOFF_EXIT_DURATION_MS = 80;
 const SESSION_HANDOFF_OPACITY = 0.82;
 export const INITIAL_HISTORY_WINDOW = 160;
@@ -454,6 +459,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
   conversationReady = true,
   conversationLoading = false,
   showScrollToBottomButton = true,
+  showPromptRail = true,
   cliApps = [],
   mcpPresets = [],
   slashCommands = [],
@@ -1669,7 +1675,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
               >
                 <div
                   ref={messageContentRef}
-                  className="mx-auto w-full max-w-[49.5rem]"
+                  className="mx-auto w-full max-w-[46rem]"
                 >
                   <PrependScrollAnchorBoundary
                     firstMessageId={visibleFirstMessageId}
@@ -1799,7 +1805,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         <div
           role="status"
           data-testid="prompt-reveal-error"
-          className="absolute left-1/2 top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-border bg-background/95 px-3.5 py-1.5 text-center text-xs text-foreground shadow-md backdrop-blur sm:rounded-full"
+          className="absolute top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-border bg-background/95 px-3.5 py-1.5 text-center text-xs text-foreground shadow-md backdrop-blur sm:rounded-full"
+          style={THREAD_COLUMN_CENTER_STYLE}
         >
           <span>
             {pendingReveal.errorCode === "stale_history_cursor"
@@ -1853,7 +1860,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         </div>
       ) : null}
 
-      {hasMessages && !obscured ? (
+      {hasMessages && !obscured && showPromptRail ? (
         <PromptRail
           messages={visibleMessages}
           scrollRef={scrollRef}
@@ -1879,8 +1886,8 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
 
       {scrollButtonPresence.value && (
         <div
-          className="absolute left-1/2 z-20 -translate-x-1/2"
-          style={{ bottom: scrollButtonBottom }}
+          className="absolute z-20 -translate-x-1/2"
+          style={{ ...THREAD_COLUMN_CENTER_STYLE, bottom: scrollButtonBottom }}
           // Leaving: keep it painted for the fade, but out of reach.
           aria-hidden={scrollButtonPresence.open ? undefined : true}
         >

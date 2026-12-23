@@ -80,6 +80,38 @@ function makeOverview(): ProjectsOverviewResponse {
 describe("WorkProposalCard", () => {
   afterEach(cleanup);
 
+  it("keeps an assigned owner question visible when the overview contains work proposals", () => {
+    const question = {
+      id: "att_budget",
+      kind: "question" as const,
+      project_id: "proj_acme",
+      project_name: "Acme",
+      outcome_id: "out_1",
+      assignment_id: "asgn_drafting",
+      session_key: "websocket:acme-drafting",
+      chat_id: "acme-drafting",
+      title: "Budget choice",
+      prompt: "Choose a budget",
+      created_at: "2026-12-13T11:00:00Z",
+      approval_target: null,
+      question_entry_id: "entry_budget",
+      question_revision: 1,
+      choices: [{ id: "opt_1", label: "RM 25,000", value: "RM 25,000" }],
+      allow_custom_answer: true,
+    };
+    render(
+      <HomeView
+        overview={{ ...makeOverview(), needs_attention_count: 1, top_attention: question, work_proposals: [] }}
+        isStale={false}
+        transport={{ requestMutation: vi.fn() }}
+        onOpenChat={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("home-work-question-card")).toBeVisible();
+    expect(screen.getByRole("button", { name: "RM 25,000" })).toBeEnabled();
+  });
+
   it.each(["Start anyway", "Retry"])("offers %s for shared work without a dispatch error", async name => {
     const requestMutation = vi.fn().mockResolvedValue({});
     const proposal = makeProposal({

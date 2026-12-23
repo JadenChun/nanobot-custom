@@ -255,6 +255,24 @@ class SessionAssignmentRowPayload(BaseModel):
     open_question: AttentionItemPayload | None = None
 
 
+def _status_is_counted_running(
+    live_activity: SessionLiveActivityPayload,
+    attention: SessionAttentionPayload,
+    recovery: bool,
+) -> bool:
+    return live_activity.state == "running" and not (
+        recovery or attention.pending_approvals
+    )
+
+
+def _row_is_counted_running(row: SessionAssignmentRowPayload) -> bool:
+    return _status_is_counted_running(row.live_activity, row.attention, row.recovery_required)
+
+
+def _count_running_rows(rows: Sequence[SessionAssignmentRowPayload]) -> int:
+    return sum(1 for row in rows if _row_is_counted_running(row))
+
+
 class OutcomeOverviewPayload(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -305,6 +323,7 @@ class ProjectsOverviewResponse(BaseModel):
     freshness: ProjectsFreshnessPolicy
     has_active_runs: bool
     active_run_count: int
+    running_run_count: int | None = None
     needs_attention_count: int
     top_attention: AttentionItemPayload | None = None
     projects: list[ProjectOverviewPayload] = Field(default_factory=list)
@@ -963,6 +982,7 @@ class ProjectsReadProjection:
         metadata = _RequestMetadata()
         page: list[ProjectOverviewPayload] = []
         active_run_count = 0
+        running_run_count = 0
         needs_attention_count = 0
         top_attention: AttentionItemPayload | None = None
         for project in all_projects:
@@ -972,10 +992,17 @@ class ProjectsReadProjection:
                 )
                 page.append(payload)
                 active_runs = payload.counts.active_runs
+                running_runs = _count_running_rows([
+                    *[row for outcome in payload.outcomes for row in outcome.sessions],
+                    *payload.project_sessions,
+                ])
                 attention = payload.attention_items
             else:
-                active_runs, attention = await self._project_aggregates(project, metadata=metadata)
+                active_runs, running_runs, attention = await self._project_aggregates(
+                    project, metadata=metadata
+                )
             active_run_count += active_runs
+            running_run_count += running_runs
             needs_attention_count += len(attention)
             for item in attention:
                 if top_attention is None or _attention_sort_key(item) < _attention_sort_key(top_attention):
@@ -994,6 +1021,7 @@ class ProjectsReadProjection:
             freshness=self._freshness,
             has_active_runs=active_run_count > 0,
             active_run_count=active_run_count,
+            running_run_count=running_run_count,
             needs_attention_count=needs_attention_count,
             top_attention=top_attention,
             projects=page,
@@ -1200,7 +1228,6 @@ class ProjectsReadProjection:
             for row in all_active_rows
             if row.live_activity.state in {"running", "waiting_approval", "stopping"}
         )
-
         counts = ProjectCountsPayload(
             open_outcomes=sum(1 for o in outcomes if o.disposition == "open"),
             accepted_outcomes=sum(1 for o in outcomes if o.disposition == "accepted"),
@@ -1328,7 +1355,7 @@ class ProjectsReadProjection:
 
     async def _project_aggregates(
         self, project: ProjectRecord, *, metadata: _RequestMetadata
-    ) -> tuple[int, list[AttentionItemPayload]]:
+    ) -> tuple[int, int, list[AttentionItemPayload]]:
         # Exact live/approval origin checks and attention titles still require metadata.
         # Skip progress/evidence, locality, dispatches, readiness and project summaries.
         outcomes = await self._store.list_outcomes(project_id=project.id)
@@ -1346,6 +1373,7 @@ class ProjectsReadProjection:
                 entries_by_assignment.setdefault(entry.assignment_id, []).append(entry)
         attention: list[AttentionItemPayload] = []
         active_runs = 0
+        running_runs = 0
         for assignment in assignments:
             if assignment.project_id != project.id or not assignment.active:
                 continue
@@ -1356,8 +1384,13 @@ class ProjectsReadProjection:
                 assignment=assignment, origin_status=origin_status, saved_meta=saved_meta
             )
             active_runs += live_activity.state in {"running", "waiting_approval", "stopping"}
+            recovery = bool(
+                origin_status == "verified"
+                and saved_meta is not None
+                and saved_meta.recovery_required
+            )
             title, _preset, _verified = _extract_session_title_and_preset(header)
-            _row_attention, items = self._derive_attention(
+            row_attention, items = self._derive_attention(
                 project=project,
                 assignment=assignment,
                 row_title=title or assignment.role,
@@ -1368,12 +1401,14 @@ class ProjectsReadProjection:
                     assignment, entries_by_assignment.get(assignment.id, ())
                 ),
             )
+            if _status_is_counted_running(live_activity, row_attention, recovery):
+                running_runs += 1
             if not self._stays_archived(assignment, live_activity, saved_meta, items):
                 attention.extend(items)
         attention.extend(self._unassigned_attention(
             project, unassigned_entries, outcome_ids=outcome_ids
         ))
-        return active_runs, attention
+        return active_runs, running_runs, attention
 
     @staticmethod
     def _stays_archived(

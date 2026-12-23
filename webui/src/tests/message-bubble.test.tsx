@@ -155,6 +155,23 @@ describe("MessageBubble", () => {
     expect(screen.queryByRole("button", { name: "Fork" })).not.toBeInTheDocument();
   });
 
+  it("keeps assistant markdown at the same base size as user message text", async () => {
+    const { container } = render(
+      <>
+        <MessageBubble
+          message={{ id: "u-typography", role: "user", content: "Question", createdAt: 1 }}
+        />
+        <MessageBubble
+          message={{ id: "a-typography", role: "assistant", content: "Answer", createdAt: 1 }}
+        />
+      </>,
+    );
+
+    expect(screen.getByText("Question")).toHaveClass("text-[14px]/[1.6]");
+    const assistantBody = container.querySelector("[data-assistant-selectable] > div");
+    expect(assistantBody).toHaveClass("text-[14px]", "leading-[1.6]");
+  });
+
   it("renders cross-session input with its public handle", () => {
     const message: UIMessage = {
       id: "session-message:message-1",
@@ -175,6 +192,10 @@ describe("MessageBubble", () => {
     expect(container.querySelector("[data-session-message]")).toBeInTheDocument();
     expect(screen.getByText("@mira-0123456789")).toBeInTheDocument();
     expect(screen.getByText("Please review this.")).toBeInTheDocument();
+    expect(container.querySelector("[data-session-message] [data-assistant-selectable] > div")).toHaveClass(
+      "text-[14px]",
+      "leading-[1.6]",
+    );
   });
 
   it("outlines temporary-chat user messages with a short dashed border", () => {

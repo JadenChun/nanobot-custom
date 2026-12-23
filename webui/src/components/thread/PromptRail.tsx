@@ -413,7 +413,10 @@ export const PromptRail = memo(function PromptRail({
         if (!deltaPx) return;
         scrollEl.scrollTop += deltaPx;
       }}
-      style={{ bottom: Math.max(80, bottomOffset) }}
+      style={{
+        left: "max(1.75rem, calc(var(--thread-column-start, 1rem) - 2.75rem))",
+        bottom: Math.max(80, bottomOffset),
+      }}
     >
       {showLoadOlderButton ? (
         <button

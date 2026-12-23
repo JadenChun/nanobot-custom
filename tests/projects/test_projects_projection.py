@@ -858,6 +858,20 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
             for project in projects
         ]
         active_count = sum(payload.counts.active_runs for payload in payloads)
+        running_count = sum(
+            1
+            for payload in payloads
+            for outcome in payload.outcomes
+            for row in outcome.sessions
+            if row.live_activity.state == "running"
+            and not (row.recovery_required or row.attention.pending_approvals)
+        ) + sum(
+            1
+            for payload in payloads
+            for row in payload.project_sessions
+            if row.live_activity.state == "running"
+            and not (row.recovery_required or row.attention.pending_approvals)
+        )
         attention = sorted(
             (item for payload in payloads for item in payload.attention_items),
             key=_attention_sort_key,
@@ -866,7 +880,8 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
             ProjectsOverviewResponse(
                 observed_at=observed_at.isoformat(), freshness=projection._freshness,
                 has_active_runs=active_count > 0, active_run_count=active_count,
-                needs_attention_count=len(attention), top_attention=attention[0],
+                running_run_count=running_count, needs_attention_count=len(attention),
+                top_attention=attention[0],
                 projects=[payload], total_projects=len(payloads),
                 next_cursor=(
                     _encode_cursor(payload.id, include_archived=include_archived)

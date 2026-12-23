@@ -69,7 +69,7 @@ export function LiveWorkStrip({
         data-testid="live-work-strip"
         role="region"
         aria-label={t("projects.live.aria")}
-        className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
+        className="pointer-events-none relative mx-auto flex w-full max-w-[46rem] justify-center px-3 sm:px-4"
       >
         <div className="pointer-events-auto relative inline-flex max-w-full flex-col rounded-full border border-border/75 bg-background/85 text-[12px] text-muted-foreground shadow-sm backdrop-blur-md">
           <div className="flex min-h-9 items-center gap-1.5 px-3 py-1 sm:min-h-8">
@@ -145,7 +145,7 @@ export function LiveWorkStrip({
       data-testid="live-work-strip"
       role="region"
       aria-label={t("projects.live.aria")}
-      className="pointer-events-none relative mx-auto flex w-full max-w-[49.5rem] justify-center px-3 sm:px-4"
+      className="pointer-events-none relative mx-auto flex w-full max-w-[46rem] justify-center px-3 sm:px-4"
     >
       <div className="pointer-events-auto relative inline-flex max-w-full items-center rounded-full border border-border/75 bg-background/85 text-[12px] shadow-sm backdrop-blur-md transition-colors hover:border-border">
         <button

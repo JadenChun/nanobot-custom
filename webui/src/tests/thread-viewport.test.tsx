@@ -500,6 +500,32 @@ describe("ThreadViewport", () => {
     expect(screen.getByRole("button", { name: "Scroll to bottom" })).toBeInTheDocument();
   });
 
+  it("centers the scroll-to-bottom control in the active thread column", async () => {
+    const { container } = render(
+      <div
+        style={{
+          "--thread-column-start": "236px",
+          "--thread-column-end": "628px",
+        } as React.CSSProperties}
+      >
+        <ThreadViewport messages={messages} isStreaming={false} composer={<div />} />
+      </div>,
+    );
+    const scroller = getScroller(container);
+    Object.defineProperties(scroller, {
+      scrollHeight: { configurable: true, value: 1_200 },
+      clientHeight: { configurable: true, value: 500 },
+      scrollTop: { configurable: true, writable: true, value: 700 },
+    });
+
+    act(() => dispatchUserScroll(scroller));
+
+    const button = screen.getByRole("button", { name: "Scroll to bottom" });
+    expect(button.parentElement).toHaveStyle({
+      left: "calc((100% + var(--thread-column-start, 1rem) - var(--thread-column-end, 1rem)) / 2)",
+    });
+  });
+
   it("pins a waiting prompt to the exact lower scroll boundary", async () => {
     const jumpTo = vi.spyOn(ThreadCameraController.prototype, "jumpTo");
     const threaded: UIMessage[] = [
@@ -3120,7 +3146,7 @@ describe("ThreadViewport", () => {
     expect(layout).toHaveClass("w-full", "h-full");
     expect(layout).not.toHaveClass("max-w-[64rem]");
     expect(scroller).toHaveClass("overflow-y-auto");
-    expect(scroller.firstElementChild).toHaveClass("mx-auto", "max-w-[49.5rem]");
+    expect(scroller.firstElementChild).toHaveClass("mx-auto", "max-w-[46rem]");
 
     Object.defineProperties(scroller, {
       scrollHeight: { configurable: true, value: 2400 },

@@ -3154,10 +3154,10 @@ export function ThreadComposer({
     "w-full resize-none bg-transparent",
     isHero
       ? cn(
-          "min-h-[78px] px-4 text-[16px] leading-6 sm:px-5",
+          "min-h-[78px] px-4 text-[15px] leading-6 sm:px-5",
           relaxedHeroInput ? "pb-2 pt-[27px]" : "pb-1.5 pt-4",
         )
-      : "min-h-[50px] px-3.5 pb-1.5 pt-3 text-[16px] leading-5 sm:px-4",
+      : "min-h-[50px] px-3.5 pb-1.5 pt-3 text-[15px] leading-5 sm:px-4",
   );
   const showContextControls = !voiceRecorder.isRecording && !composerChromeHidden
     && (showWorkspacePicker || contextUsage != null || hasConfiguredModel || recentRoundUsage.length > 0);
@@ -3281,7 +3281,7 @@ export function ThreadComposer({
       {showContextRow ? (
         <div className={cn(
           "thread-composer-context-row mx-auto mb-1.5 flex min-h-7 w-full items-center gap-2 px-2.5 empty:hidden",
-          isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
+          isHero ? "max-w-[58rem]" : "max-w-[46rem]",
         )}>
           {showAboveInput ? (
             <div className="flex min-w-0 items-center">{aboveInput}</div>
@@ -3400,7 +3400,7 @@ export function ThreadComposer({
           "thread-composer-surface group/composer cursor-text relative mx-auto flex w-full flex-col overflow-visible transition-all duration-200",
           isHero
             ? "max-w-[58rem] rounded-prominent bg-muted/30 focus-within:bg-muted/50 dark:bg-card dark:focus-within:bg-white/[0.06]"
-            : "max-w-[49.5rem] rounded-panel bg-muted/30 focus-within:bg-muted/50 dark:bg-card dark:focus-within:bg-white/[0.06]",
+            : "max-w-[46rem] rounded-panel bg-muted/30 focus-within:bg-muted/50 dark:bg-card dark:focus-within:bg-white/[0.06]",
           interactionDisabled && "opacity-60",
           sessionDragPreview && "ring-1 ring-primary/25",
           isDragging && "ring-2 ring-primary/40 motion-reduce:ring-0 motion-reduce:border-primary",
@@ -4186,7 +4186,7 @@ function CliAppMentionPalette({
         floatingSurfaceVisualClassName,
         "absolute left-1/2 z-30 w-[calc(100%-0.5rem)] -translate-x-1/2 overflow-hidden",
         layout.placement === "above" ? "bottom-full mb-2" : "top-full mt-2",
-        isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
+        isHero ? "max-w-[58rem]" : "max-w-[46rem]",
       )}
     >
       <div ref={listRef} className="overflow-y-auto overscroll-contain" style={{ maxHeight: listMaxHeight }}>
@@ -4344,7 +4344,7 @@ function SlashCommandPalette({
         floatingSurfaceVisualClassName,
         "absolute left-1/2 z-30 w-[calc(100%-0.5rem)] -translate-x-1/2 overflow-hidden",
         layout.placement === "above" ? "bottom-full mb-2" : "top-full mt-2",
-        isHero ? "max-w-[58rem]" : "max-w-[49.5rem]",
+        isHero ? "max-w-[58rem]" : "max-w-[46rem]",
       )}
     >
       <div ref={listRef} className="overflow-y-auto overscroll-contain pr-0.5" style={{ maxHeight: listMaxHeight }}>

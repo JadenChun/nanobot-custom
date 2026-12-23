@@ -175,6 +175,8 @@ export interface ProjectsOverviewResponse {
   freshness: ProjectsFreshnessPolicy;
   has_active_runs: boolean;
   active_run_count: number;
+  /** Active sessions currently executing, excluding approval waits and stopping runs. */
+  running_run_count?: number;
   needs_attention_count: number;
   top_attention: AttentionItemPayload | null;
   projects: ProjectOverviewPayload[];

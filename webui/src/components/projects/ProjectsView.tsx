@@ -461,7 +461,7 @@ function ProjectsSection({
   const projects = overview?.projects ?? [];
   const totalCount = overview?.total_projects ?? projects.length;
   const activeRunCount = overview
-    ? runningCount(overview.active_run_count, overview.projects.flatMap(collectProjectSessions)) : 0;
+    ? (overview.running_run_count ?? runningCount(overview.active_run_count, overview.projects.flatMap(collectProjectSessions))) : 0;
   const needsAttentionCount = overview?.needs_attention_count ?? 0;
 
   return (

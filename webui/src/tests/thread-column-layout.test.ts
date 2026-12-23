@@ -10,7 +10,8 @@ describe("threadColumnLayout", () => {
   it("keeps a wide pane centered with the rail in the empty gutter", () => {
     const layout = threadColumnLayout(1_688);
     expect(layout).toMatchObject({ railFits: true, centered: true, railWidth: 368 });
-    expect(layout.columnStart).toBe(layout.columnEnd);
+    expect(layout.columnStart).toBe(280);
+    expect(layout.columnEnd).toBe(672);
     expect(layout.columnStart + THREAD_COLUMN_MAX_WIDTH + layout.columnEnd).toBe(1_688);
   });
 
@@ -21,11 +22,25 @@ describe("threadColumnLayout", () => {
     expect(1_208 - wide.columnStart - wide.columnEnd).toBe(THREAD_COLUMN_MAX_WIDTH);
     expect(wide.columnEnd).toBeGreaterThanOrEqual(wide.railWidth);
     expect(wide.columnStart).toBeLessThan(wide.columnEnd);
-
     // 1280px window: the column narrows, but never into the prompt rail gutter.
     const laptop = threadColumnLayout(1_048);
-    expect(laptop).toMatchObject({ railFits: true, fullColumn: false, columnStart: 72, columnEnd: 283 });
-    expect(1_048 - laptop.columnStart - laptop.columnEnd).toBe(693);
+    expect(laptop).toMatchObject({ railFits: true, fullColumn: false, columnStart: 72, columnEnd: 307 });
+    expect(1_048 - laptop.columnStart - laptop.columnEnd).toBe(669);
+  });
+
+  it("balances the chat in the available area beside the wider Home rail", () => {
+    const layout = threadColumnLayout(1_400, undefined, true);
+
+    expect(layout).toMatchObject({ railFits: true, centered: true, fullColumn: true });
+    expect(layout.railWidth).toBe(420);
+    expect(layout.columnStart).toBe(110);
+    expect(layout.columnEnd).toBe(554);
+    expect(layout.columnEnd - layout.railWidth).toBe(layout.columnStart + 24);
+
+    const wide = threadColumnLayout(1_688, undefined, true);
+    expect(wide.columnStart).toBe(254);
+    expect(wide.columnEnd).toBe(698);
+    expect(wide.columnEnd - wide.railWidth).toBe(wide.columnStart + 24);
   });
 
   it("changes continuously from the moved layout to the centered one", () => {
@@ -37,7 +52,7 @@ describe("threadColumnLayout", () => {
       expect(column).toBeGreaterThanOrEqual(THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL);
       expect(column).toBeLessThanOrEqual(THREAD_COLUMN_MAX_WIDTH);
       expect(layout.columnEnd).toBeGreaterThanOrEqual(layout.railWidth);
-      if (previousStart && pane !== 945) {
+      if (previousStart && (pane < 945 || pane > 960)) {
         expect(Math.abs(layout.columnStart - previousStart)).toBeLessThanOrEqual(1);
       }
       previousStart = layout.columnStart;
@@ -45,8 +60,8 @@ describe("threadColumnLayout", () => {
   });
 
   it("leaves no rail when the column would get too narrow", () => {
-    expect(threadColumnLayout(880).railFits).toBe(true);
-    expect(threadColumnLayout(860).railFits).toBe(false);
+    expect(threadColumnLayout(904).railFits).toBe(true);
+    expect(threadColumnLayout(880).railFits).toBe(false);
     expect(threadColumnLayout(390).railFits).toBe(false);
     expect(threadColumnLayout(0).railFits).toBe(false);
   });

@@ -71,7 +71,7 @@ export function RecoveryNotice({ state, onContinue, onDismiss }: RecoveryNoticeP
       aria-live={waiting ? "assertive" : "polite"}
       aria-busy={state.status === "resuming"}
       data-recovery-status={state.status}
-      className="mx-auto mb-2 flex w-full max-w-[49.5rem] items-center gap-3 rounded-control border border-border/70 bg-muted/35 px-3 py-2 text-sm transition-[background-color,border-color,opacity,transform] duration-200 ease-out motion-reduce:transition-none animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+      className="mx-auto mb-2 flex w-full max-w-[46rem] items-center gap-3 rounded-control border border-border/70 bg-muted/35 px-3 py-2 text-sm transition-[background-color,border-color,opacity,transform] duration-200 ease-out motion-reduce:transition-none animate-in fade-in-0 slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
     >
       {waiting ? (
         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />

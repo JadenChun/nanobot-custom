@@ -7579,6 +7579,12 @@ describe("ThreadShell", () => {
 
     expect(screen.queryByText(replyText("from chat a"))).not.toBeInTheDocument();
     expect(screen.getByText("Loading conversation…")).toBeInTheDocument();
+    const loadingState = screen.getByTestId("conversation-loading-state");
+    expect(loadingState).toHaveClass(
+      "sm:pl-[var(--thread-column-start,1rem)]",
+      "sm:pr-[var(--thread-column-end,1rem)]",
+    );
+    expect(loadingState.querySelector(".max-w-\\[46rem\\]")).toBeInTheDocument();
 
     await act(async () => {
       resolveChatB?.(
@@ -8994,11 +9000,13 @@ describe("ThreadShell", () => {
       expect(await screen.findByTestId("session-summary-gutter")).toBeInTheDocument();
       const chatPane = shell.firstElementChild as HTMLElement;
       expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("72px");
-      expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("302px");
-      // A pane wide enough for the rail beside the centered column moves nothing.
+      expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("326px");
+      // The open panel shifts the transcript into the space before the rail,
+      // including at wide desktop sizes.
       resize(1_600);
       await waitFor(() => {
-        expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("");
+        expect(chatPane.style.getPropertyValue("--thread-column-start")).toBe("236px");
+        expect(chatPane.style.getPropertyValue("--thread-column-end")).toBe("628px");
       });
 
       // Medium viewport: no room for the rail even beside a narrower column, so the
@@ -9053,12 +9061,11 @@ describe("ThreadShell", () => {
       resize(1_400);
       expect(screen.queryByTestId("session-summary-card")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Session details" })).toHaveAttribute("aria-pressed", "false");
-      // With the card closed the column re-centers; where a docked preview would then
-      // cover it, the rail steps aside and the preview floats instead.
+      // With the card closed the column re-centers and the preview floats instead
+      // of reserving an empty right rail.
       expect(screen.queryByTestId("computer-use-dock")).not.toBeInTheDocument();
-      // Where the centered column leaves room, the rail stays for a docked preview.
       resize(1_600);
-      expect(screen.getByTestId("computer-use-dock")).toBeInTheDocument();
+      expect(screen.queryByTestId("computer-use-dock")).not.toBeInTheDocument();
     } finally {
       resizeObserver.restore();
     }

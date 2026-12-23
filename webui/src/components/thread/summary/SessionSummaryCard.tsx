@@ -53,7 +53,7 @@ export function SessionSummaryCard({
           <X className="h-3 w-3" aria-hidden />
         </Button>
       ) : null}
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl px-2 py-2">
+      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl px-2 py-1.5">
         {children ?? (
           <SessionSummarySections {...(sections as SessionSummarySectionsProps)} />
         )}

@@ -3247,6 +3247,8 @@ function Shell({
                 hideSidebarToggleForHostChrome
                 hideSidebarToggle={Boolean(desktopTitleBar)}
                 hideHeader={false}
+                hideHeaderIdentity={!temporaryChatActive}
+                hidePromptRail
                 composerInputAriaLabel={activeSession
                   ? t("thread.composer.inputAriaFor", { title: headerTitle })
                   : undefined}

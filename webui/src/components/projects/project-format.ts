@@ -96,7 +96,7 @@ export function runningCount(active: number, rows: SessionAssignmentRowPayload[]
 export function formatStripSummary(overview: ProjectsOverviewResponse, t: TFunction): string {
   const parts: string[] = [];
   const rows = overview.projects.flatMap(collectProjectSessions);
-  const running = runningCount(overview.active_run_count, rows);
+  const running = overview.running_run_count ?? runningCount(overview.active_run_count, rows);
   if (running > 0) {
     parts.push(t("projects.counts.running", { count: running }));
   }

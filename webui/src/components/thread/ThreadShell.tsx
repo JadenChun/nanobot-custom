@@ -878,6 +878,10 @@ interface ThreadShellProps {
   hideSidebarToggle?: boolean;
   hideThemeButton?: boolean;
   hideHeaderTitle?: boolean;
+  /** Hide the repeated session identity in the main app header while keeping actions. */
+  hideHeaderIdentity?: boolean;
+  /** Hide the persistent left prompt rail in the main app transcript. */
+  hidePromptRail?: boolean;
   inlineHandle?: boolean;
   hideHeader?: boolean;
   headerActions?: ReactNode;
@@ -1208,6 +1212,8 @@ export function ThreadShell({
   hideSidebarToggle = false,
   hideThemeButton = true,
   hideHeaderTitle = false,
+  hideHeaderIdentity = false,
+  hidePromptRail = false,
   inlineHandle = false,
   hideHeader = false,
   headerActions,
@@ -4360,8 +4366,22 @@ export function ThreadShell({
     </div>
   ) : conversationLoading ? (
     awaitingFirstMessage ? null : (
-      <div role="status" className="text-sm text-muted-foreground">
-        {t("thread.loadingConversation")}
+      <div
+        role="status"
+        data-testid="conversation-loading-state"
+        className="w-full px-3 text-sm text-muted-foreground sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
+      >
+        <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-3 py-2">
+          <div className="flex items-center gap-2">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground/70" aria-hidden />
+            <span>{t("thread.loadingConversation")}</span>
+          </div>
+          <div aria-hidden className="animate-pulse space-y-2">
+            <div className="ml-auto h-9 w-3/5 rounded-2xl bg-muted/65" />
+            <div className="h-14 w-4/5 rounded-xl bg-muted/45" />
+            <div className="h-9 w-2/5 rounded-2xl bg-muted/55" />
+          </div>
+        </div>
       </div>
     )
   ) : (
@@ -4424,6 +4444,7 @@ export function ThreadShell({
     effectiveChatPaneWidth,
     inspectorOpen && inspectorDocked ? MIN_DOCKED_CHAT_WIDTH : undefined,
     Boolean(homeMode && homeWorkRail),
+    !hidePromptRail,
   );
   const sessionSummaryAvailable = Boolean(historyKey);
   const sessionSummaryGutterAvailable = sessionSummaryAvailable
@@ -4499,8 +4520,8 @@ export function ThreadShell({
   // leaves no room for it, it is only kept while the card shows (or animates out); the column
   // moves aside for it, and the preview floats over the chat otherwise.
   const rightRailReserved = sessionSummaryGutterAvailable
-    && (columnLayout.centered || sessionSummaryVisible || sessionSummaryRendered);
-  const columnInsetStyle = rightRailReserved && !columnLayout.centered
+    && (sessionSummaryVisible || sessionSummaryRendered);
+  const columnInsetStyle = rightRailReserved
     ? ({
         "--thread-column-start": `${columnLayout.columnStart}px`,
         "--thread-column-end": `${columnLayout.columnEnd}px`,
@@ -4560,12 +4581,14 @@ export function ThreadShell({
     onReferenceArtifact: handleReferenceArtifact,
     resolveJumpToTurn: (artifact: SessionArtifact) => resolveJumpToTurn({ turnId: artifact.turnId }),
   };
+  const summaryLoading = !historyAccessDenied && !historyError && (conversationLoading || !summaryData);
   const sessionSummarySectionProps = {
     artifacts: sessionArtifacts,
     subagents: sessionSubagents,
     processes: processControls,
     fileChanges: summaryData?.files,
     historyPartial: summaryHistoryPartial,
+    loading: summaryLoading,
     onOpenActivity: handleOpenSessionActivity,
     onOpenProcess: (processId: string) => handleOpenSessionActivity("processes", processId),
     onRevealFileChange: handleRevealFileChange,
@@ -4838,14 +4861,14 @@ export function ThreadShell({
     <ThreadHeader
       title={title}
       claude={claudeChat}
-      handle={temporary || (hideHeaderTitle && inlineHandle) ? null : session?.handle}
+      handle={hideHeaderIdentity || temporary || (hideHeaderTitle && inlineHandle) ? null : session?.handle}
       onToggleSidebar={onToggleSidebar}
       theme={theme}
       onToggleTheme={onToggleTheme}
       hideSidebarToggleForHostChrome={hideSidebarToggleForHostChrome}
       hideSidebarToggle={hideSidebarToggle}
       hideThemeButton={hideThemeButton}
-      hideTitle={hideHeaderTitle}
+      hideTitle={hideHeaderIdentity || hideHeaderTitle}
       actions={<>{headerActions}<ComputerUseHeaderButton /></>}
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
@@ -4893,7 +4916,7 @@ export function ThreadShell({
             data-testid="linked-chat-reconnect-banner"
             className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
           >
-            <div className="mx-auto flex w-full max-w-[47.5rem] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
+            <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="font-medium text-foreground">
                   {linkedAssignmentReconnect.projectName} · {linkedAssignmentReconnect.role}
@@ -4930,7 +4953,7 @@ export function ThreadShell({
         {board && historyKey && !temporary && <BoardNotices key={historyKey} session={historyKey} />}
         {!temporary && !homeMode && linkedWorkQuestion ? (
           <div className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]">
-            <div className="mx-auto w-full max-w-[47.5rem]">
+            <div className="mx-auto w-full max-w-[46rem]">
               <WorkQuestionCard
                 item={linkedWorkQuestion}
                 transport={client}
@@ -4974,6 +4997,7 @@ export function ThreadShell({
                 conversationReady={messagesReady}
                 conversationLoading={conversationLoading}
                 showScrollToBottomButton={!!session}
+                showPromptRail={!hidePromptRail}
                 cliApps={cliApps}
                 mcpPresets={mcpPresets}
                 slashCommands={availableSlashCommands}

@@ -104,6 +104,18 @@ describe("SessionSummaryMenu and shared sections", () => {
     expect(menu.className).not.toMatch(/bg-popover\/(?!(?:\d*[05])(?:\s|$))/);
   });
 
+  it("shows a structured loading state instead of an empty summary frame", () => {
+    render(
+      <SessionSummaryCard
+        loading
+        ariaLabel="Session details"
+      />,
+    );
+
+    expect(screen.getByTestId("session-summary-loading")).toBeVisible();
+    expect(screen.queryByTestId("session-summary-empty")).not.toBeInTheDocument();
+  });
+
   it("lists session subagents newest first and opens each subagent directly on click", async () => {
     const user = userEvent.setup();
     const older: DelegatedChildPayload = {

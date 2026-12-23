@@ -86,6 +86,7 @@ describe("project labels", () => {
       projects: [], next_cursor: null, total_projects: 0,
     };
     expect(formatStripSummary(overview, t)).toBe("3 running · 2 need you");
+    expect(formatStripSummary({ ...overview, running_run_count: 1 }, t)).toBe("1 running · 2 need you");
     expect(formatStripSummary(overview, i18n.getFixedT("es"))).toBe("3 en ejecución · 2 te necesitan");
     expect(formatStripSummary({ ...overview, active_run_count: 0, needs_attention_count: 1 }, i18n.getFixedT("es"))).toBe("1 te necesita");
   });

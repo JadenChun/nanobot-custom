@@ -227,7 +227,14 @@ export function HomeView({
     return entries;
   }, [accessRevoked, overview]);
 
-  if (overview?.work_proposals && !accessRevoked) {
+  const hasOwnerDecisionSurface = Boolean(
+    topAttention
+    && (
+      topAttention.kind === "approval"
+      || (topAttention.kind === "question" && isResolvableQuestion)
+    ),
+  );
+  if (overview?.work_proposals && !accessRevoked && !hasOwnerDecisionSurface) {
     return <WorkMonitor overview={overview} layout={layout} stale={isStale || unavailable}
       transport={mutationsEnabled ? transport : null} onOpenChat={onOpenChat} onRefresh={onRefresh} />;
   }

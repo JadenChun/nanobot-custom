@@ -929,7 +929,7 @@ export function DelegatedChildHistoryOverlay({
           }}
         >
           {hasMoreBefore ? (
-            <div className="mx-auto mb-3 flex w-full max-w-[49.5rem] justify-center">
+            <div className="mx-auto mb-3 flex w-full max-w-[46rem] justify-center">
               <Button type="button" variant="outline" size="sm" disabled={loadingOlder} onClick={() => void loadOlder()}>
                 {loadingOlder
                   ? t("thread.delegatedChild.loadingEarlier", { defaultValue: "Loading earlier activity…" })
@@ -942,7 +942,7 @@ export function DelegatedChildHistoryOverlay({
               {t("thread.delegatedChild.loadingHistory", { defaultValue: "Loading subagent activity…" })}
             </p>
           ) : displayMessages.length > 0 ? (
-            <div ref={contentRef} className="mx-auto w-full max-w-[49.5rem]">
+            <div ref={contentRef} className="mx-auto w-full max-w-[46rem]">
               <ThreadMessages
                 messages={displayMessages}
                 isStreaming={childLive}

@@ -2,23 +2,24 @@
  * Geometry of the chat pane: the centered message column and the right rail
  * (session summary card and docked computer-use preview).
  *
- * A wide pane centers the column and fits the rail in the empty right gutter.
- * On a laptop-sized pane that gutter is too small, so instead of hiding the
- * rail the column moves left, and narrows only as far as it must, to make room.
+ * The transcript is centered in the space left after the right rail is reserved.
+ * As the pane narrows, it keeps the rail gap and shrinks only as far as needed.
  */
 
-/** Widest message column (`max-w-[49.5rem]`). */
-export const THREAD_COLUMN_MAX_WIDTH = 792;
+/** Widest message column (`max-w-[46rem]`). */
+export const THREAD_COLUMN_MAX_WIDTH = 736;
 /** Narrowest message column that may sit beside the rail. */
 export const THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL = 600;
 export const THREAD_RAIL_MIN_WIDTH = 264;
 export const THREAD_RAIL_MAX_WIDTH = 368;
 const THREAD_RAIL_WIDTH_RATIO = 0.27;
-export const HOME_WORK_RAIL_MIN_WIDTH = 340;
-export const HOME_WORK_RAIL_MAX_WIDTH = 460;
-const HOME_WORK_RAIL_WIDTH_RATIO = 0.34;
+export const HOME_WORK_RAIL_MIN_WIDTH = 320;
+export const HOME_WORK_RAIL_MAX_WIDTH = 420;
+const HOME_WORK_RAIL_WIDTH_RATIO = 0.31;
 /** The column's own side padding (`sm:px-4`). */
 const COLUMN_EDGE_PADDING = 16;
+/** Extra breathing room between the transcript and the summary rail. */
+const THREAD_RAIL_GAP = 24;
 /**
  * Above this pane width the prompt rail shows at the left edge
  * (`.thread-prompt-rail`: hidden in a `thread-viewport` container up to 59rem).
@@ -50,6 +51,7 @@ export function threadColumnLayout(
   paneWidth: number,
   minColumnWidth = THREAD_COLUMN_MIN_WIDTH_BESIDE_RAIL,
   wideRail = false,
+  promptRailVisible = true,
 ): ThreadColumnLayout {
   const pane = Math.max(0, Math.floor(paneWidth));
   const minRail = wideRail ? HOME_WORK_RAIL_MIN_WIDTH : THREAD_RAIL_MIN_WIDTH;
@@ -59,8 +61,11 @@ export function threadColumnLayout(
     minRail,
     Math.min(maxRail, Math.round(pane * ratio)),
   );
-  const minStart = pane > PROMPT_RAIL_PANE_MIN_WIDTH ? PROMPT_RAIL_GUTTER : COLUMN_EDGE_PADDING;
-  const column = Math.min(THREAD_COLUMN_MAX_WIDTH, pane - minStart - railWidth);
+  const minStart = promptRailVisible && pane > PROMPT_RAIL_PANE_MIN_WIDTH
+    ? PROMPT_RAIL_GUTTER
+    : COLUMN_EDGE_PADDING;
+  const railReservation = railWidth + THREAD_RAIL_GAP;
+  const column = Math.min(THREAD_COLUMN_MAX_WIDTH, pane - minStart - railReservation);
   if (column < minColumnWidth) {
     return {
       railFits: false,
@@ -71,14 +76,19 @@ export function threadColumnLayout(
       columnEnd: COLUMN_EDGE_PADDING,
     };
   }
-  const free = pane - column;
-  // Stay as close to centered as the rail allows, never closer than minStart on the left.
-  const columnEnd = Math.ceil(Math.min(Math.max(railWidth, free / 2), free - minStart));
-  const columnStart = free - columnEnd;
+  const freeBeforeRail = pane - railReservation - column;
+  const centered = freeBeforeRail / 2 >= minStart;
+  // Center the transcript in the space before the rail. This is the key
+  // transition: opening the panel moves the column left, while closing it lets
+  // the column return to the pane's natural center.
+  const columnStart = centered
+    ? Math.ceil(freeBeforeRail / 2)
+    : minStart;
+  const columnEnd = pane - column - columnStart;
   return {
     railFits: true,
     railWidth,
-    centered: column === THREAD_COLUMN_MAX_WIDTH && free / 2 >= railWidth && free / 2 >= minStart,
+    centered,
     fullColumn: column === THREAD_COLUMN_MAX_WIDTH,
     columnStart,
     columnEnd,

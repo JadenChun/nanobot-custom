@@ -40,7 +40,7 @@ describe("RecoveryNotice", () => {
     expect(notice).toHaveAttribute("data-recovery-status", "resuming");
     expect(notice).toHaveAttribute("aria-live", "polite");
     expect(notice).toHaveClass(
-      "max-w-[49.5rem]",
+      "max-w-[46rem]",
       "rounded-control",
       "animate-in",
       "fade-in-0",

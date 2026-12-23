@@ -101,7 +101,7 @@ function SessionRow({ row, onOpenChat }: {
       <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color,
         state === "running" && "animate-spin motion-reduce:animate-none")} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[13px] font-medium leading-snug text-foreground">
+        <span className="block text-[12px] font-medium leading-snug text-foreground">
           {sessionTitle(row)}
         </span>
         <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
@@ -111,9 +111,9 @@ function SessionRow({ row, onOpenChat }: {
             {active ? t("projects.monitor.startedAt", { time, defaultValue: "Started {{time}}" }) : time}
           </time>}
         </span>
-        {detail && <span className="mt-1 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{detail}</span>}
+        {detail && <span className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted-foreground">{detail}</span>}
         {requests.map(text => <span key={text}
-          className="mt-1 line-clamp-3 text-[13px] leading-snug text-amber-800 dark:text-amber-300">{text}</span>)}
+          className="mt-1 line-clamp-3 text-[12px] leading-snug text-amber-800 dark:text-amber-300">{text}</span>)}
         {deliveries.slice(pending ? 1 : 0).map(d =>
           <span key={d.action_id} className="mt-1 block text-xs text-muted-foreground">{dispatchStatusLabel(d, t)}</span>)}
       </span>
@@ -136,17 +136,17 @@ function ProjectGroup({ group, stale, transport, onOpenChat, onRefresh }: {
   const summary = project?.summary || project?.purpose || t("projects.activity.idle");
 
   return (
-    <section className="border-t border-border/60 py-3 [overflow-wrap:anywhere]">
-      <h3 className="mb-1 flex items-start gap-2 text-xs font-medium text-muted-foreground">
+    <section className="border-t border-border/60 py-2.5 [overflow-wrap:anywhere]">
+      <h3 className="mb-1 flex items-start gap-2 text-[11.5px] font-medium leading-4 text-muted-foreground">
         <Folder aria-hidden className="mt-px size-3.5 shrink-0" />
         <span className="min-w-0">{group.name || t("projects.title")}</span>
       </h3>
       {proposals.map(p => <ProposalDecision key={p.proposal_id} proposal={p} transport={transport}
         isStale={stale || isWorkProposalStale(p, project)} onRefresh={onRefresh} />)}
       {requests.map(item =>
-        <p key={item.id} className="py-1 text-[13px] leading-snug text-amber-800 dark:text-amber-300">{item.prompt || item.title}</p>)}
+        <p key={item.id} className="py-1 text-[12px] leading-snug text-amber-800 dark:text-amber-300">{item.prompt || item.title}</p>)}
       {!rows.length && !proposals.length && !requests.length
-        && <p className="line-clamp-2 text-[13px] leading-snug text-muted-foreground">{summary}</p>}
+        && <p className="line-clamp-2 text-[12px] leading-snug text-muted-foreground">{summary}</p>}
       {visible.map(row => <SessionRow key={row.assignment_id} row={row} onOpenChat={onOpenChat} />)}
       {folded.length > 0 && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}
         className="-mx-2 flex min-h-8 items-center gap-2.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11">
@@ -198,15 +198,15 @@ export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, on
 
   const content = <>
     {stale && <p className="border-t border-border/60 py-2 text-xs text-muted-foreground">{t("projects.monitor.last", "Last known status")} · {formatObservedTimestamp(overview.observed_at, i18n.language)}</p>}
-    {!groups.length && <p className="border-t border-border/60 py-3 text-[13px] text-muted-foreground">{t("projects.live.noActiveProjects", "No active projects.")}</p>}
+    {!groups.length && <p className="border-t border-border/60 py-3 text-[12px] leading-relaxed text-muted-foreground">{t("projects.live.noActiveProjects", "No active projects.")}</p>}
     {groups.map(group => <ProjectGroup key={group.id} group={group} stale={stale} transport={transport}
       onOpenChat={onOpenChat} onRefresh={onRefresh} />)}
   </>;
 
-  if (layout === "rail") return <div data-testid="home-work-rail" className="min-w-0 px-2">
+  if (layout === "rail") return <div data-testid="home-work-rail" className="min-w-0 px-2 text-[12px]">
     <header className="pb-2.5 pt-1.5" data-testid="live-work-strip">
-      <h2 className="text-sm font-semibold">{heading}</h2>
-      {summary && <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{summary}</p>}
+      <h2 className="text-[12.5px] font-medium leading-5">{heading}</h2>
+      {summary && <p className="mt-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground">{summary}</p>}
     </header>{content}
   </div>;
   if (!groups.length && !stale) return null;

@@ -55,6 +55,8 @@ export interface SessionSummarySectionsProps {
   onRevealFileChange?: (path: string) => void;
   /** Changes when a turn ends so the repository row re-reads git. */
   workspaceRefreshKey?: string | number;
+  /** Show the structured loading state while the conversation is being opened. */
+  loading?: boolean;
 }
 
 /**
@@ -74,6 +76,7 @@ export function SessionSummarySections({
   onOpenProcess,
   onRevealFileChange,
   workspaceRefreshKey,
+  loading = false,
 }: SessionSummarySectionsProps) {
   const { t } = useTranslation("common");
   const { jobs, loadFailed, now } = useSessionAutomationJobs(active, token, sessionKey);
@@ -107,6 +110,11 @@ export function SessionSummarySections({
   const hasProcesses = !!processes?.processes.length;
   const hasChanges = files.length > 0 || !!repository;
   const empty = !pending && !hasArtifacts && !hasChanges && !hasSubagents && !hasProcesses && !showAutomations;
+  const hasKnownSummary = hasArtifacts || hasChanges || hasSubagents || hasProcesses || showAutomations;
+
+  if (loading || (pending && !hasKnownSummary)) {
+    return <SessionSummaryLoading />;
+  }
 
   return (
     <div className="space-y-2" data-testid="session-summary-sections">
@@ -223,6 +231,39 @@ export function SessionSummarySections({
           {t("thread.sessionInfo.nothingYet")}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function SessionSummaryLoading() {
+  const { t } = useTranslation("common");
+  return (
+    <div
+      role="status"
+      data-testid="session-summary-loading"
+      aria-label={t("thread.sessionInfo.loading", { defaultValue: "Loading session details…" })}
+      className="space-y-2.5 px-1.5 py-1"
+    >
+      <span className="sr-only">
+        {t("thread.sessionInfo.loading", { defaultValue: "Loading session details…" })}
+      </span>
+      <div aria-hidden className="animate-pulse space-y-2.5">
+        <div className="flex items-center gap-2">
+          <div className="h-3.5 w-3.5 rounded-full bg-muted-foreground/20" />
+          <div className="h-3 w-28 rounded-full bg-muted-foreground/20" />
+        </div>
+        <div className="space-y-1.5">
+          <div className="h-8 rounded-lg bg-muted/65" />
+          <div className="h-8 rounded-lg bg-muted/45" />
+        </div>
+        <div className="border-t border-border/45 pt-2.5">
+          <div className="mb-2 h-3 w-20 rounded-full bg-muted-foreground/20" />
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="h-7 rounded-lg bg-muted/55" />
+            <div className="h-7 rounded-lg bg-muted/40" />
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

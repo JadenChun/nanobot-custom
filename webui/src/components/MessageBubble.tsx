@@ -120,7 +120,7 @@ export function DelegatedChildRow({
     : t("thread.delegatedChild.showResult", "Show result");
   return (
     <section
-      className="my-1 max-w-[49.5rem] rounded-control outline-none data-[jump-highlighted=true]:bg-primary/5 data-[jump-highlighted=true]:ring-2 data-[jump-highlighted=true]:ring-primary/40"
+      className="my-1 max-w-[46rem] rounded-control outline-none data-[jump-highlighted=true]:bg-primary/5 data-[jump-highlighted=true]:ring-2 data-[jump-highlighted=true]:ring-primary/40"
       data-delegated-child={child.child_id}
       aria-label={taskLabel.short}
       tabIndex={-1}
@@ -484,7 +484,7 @@ function IncomingSessionMessage({
   return (
     <div
       data-session-message
-      className="group w-full text-[15px]"
+      className="group w-full text-[14px]"
       style={{ lineHeight: "var(--cjk-line-height)" }}
     >
       <div
@@ -498,6 +498,7 @@ function IncomingSessionMessage({
           <MarkdownText
             preserveStreamingLayout
             onOpenFilePreview={onOpenFilePreview}
+            className="text-[14px] leading-[1.6]"
           >
             {message.content}
           </MarkdownText>
@@ -641,7 +642,7 @@ export function MessageBubble({
             data-temporary-message={temporary ? "true" : undefined}
             className={cn(
               "ml-auto w-fit max-w-full min-w-0 rounded-floating px-4 py-2",
-              "text-left text-[16px]/[1.75] whitespace-pre-wrap [overflow-wrap:anywhere]",
+              "text-left text-[14px]/[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]",
               temporary
                 ? "border border-dashed border-muted-foreground/40 bg-transparent"
                 : "bg-secondary/70",
@@ -732,7 +733,7 @@ export function MessageBubble({
     && (!empty || hasReasoning || media.length > 0)
     && (showAssistantFooterRow || !suppressReservedFooter);
   return (
-    <div className="w-full text-[15px]" style={{ lineHeight: "var(--cjk-line-height)" }}>
+    <div className="w-full text-[14px]" style={{ lineHeight: "var(--cjk-line-height)" }}>
       {hasReasoning ? (
         <ReasoningBubble
           text={reasoning}
@@ -757,6 +758,7 @@ export function MessageBubble({
                 && message.compactReply === undefined
               }
               onOpenFilePreview={onOpenFilePreview}
+              className="text-[14px] leading-[1.6]"
             >
               {assistantContent}
             </MarkdownText>
