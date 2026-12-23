@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionQuestionCard } from '@/components/thread/SessionQuestionCard'
+import { SessionQuestions } from '@/components/thread/SessionQuestions'
 
 const request = (questions: Array<{
   prompt: string
@@ -151,5 +152,73 @@ describe('SessionQuestionCard', () => {
     await waitFor(() => expect(onReply).toHaveBeenCalledTimes(2))
     expect(onReply).toHaveBeenNthCalledWith(1, [['Concise']])
     expect(onReply).toHaveBeenNthCalledWith(2, [['Concise']])
+  })
+})
+
+describe('SessionQuestions placement variants', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renders dock variant as a composer-dock card scoped to the active session', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      items: [
+        request([{ prompt: 'Active chat question', options: [{ label: 'Yes' }] }]),
+        {
+          request_id: 'request-2',
+          session_key: 'session-2',
+          questions: [{ prompt: 'Other chat question', options: [{ label: 'No' }] }],
+        },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    const transport = { requestMutation: vi.fn().mockResolvedValue({}) }
+    render(
+      <SessionQuestions
+        variant="dock"
+        transport={transport}
+        getToken={() => 'tok'}
+        sessionKey="session-1"
+        titleFor={(key) => `Title ${key}`}
+        connected
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('session-questions-dock')).toBeTruthy())
+    expect(screen.queryByTestId('session-questions-banner')).toBeNull()
+    expect(screen.getByText('Active chat question')).toBeTruthy()
+    expect(screen.queryByText('Other chat question')).toBeNull()
+  })
+
+  it('renders banner variant for cross-session overview', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      items: [
+        request([{ prompt: 'First question', options: [{ label: 'Yes' }] }]),
+        {
+          request_id: 'request-2',
+          session_key: 'session-2',
+          questions: [{ prompt: 'Second question', options: [{ label: 'No' }] }],
+        },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    const transport = { requestMutation: vi.fn().mockResolvedValue({}) }
+    render(
+      <SessionQuestions
+        variant="banner"
+        transport={transport}
+        getToken={() => 'tok'}
+        sessionKey={null}
+        titleFor={(key) => `Title ${key}`}
+        connected
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('session-questions-banner')).toBeTruthy())
+    expect(screen.queryByTestId('session-questions-dock')).toBeNull()
+    expect(screen.getByTestId('session-questions-banner').className).toContain('pointer-events-none')
+    expect(screen.getByTestId('session-questions-banner').className).toContain('absolute')
+    expect(screen.getByText('First question')).toBeTruthy()
+    expect(screen.getByText('Second question')).toBeTruthy()
   })
 })

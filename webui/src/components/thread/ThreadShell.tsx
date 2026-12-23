@@ -909,6 +909,7 @@ interface ThreadShellProps {
   onHomeProposals?: (sessionKey: string, proposals: WorkProposalPayload[]) => void;
   emptyDraftKey?: string | null;
   linkedWorkQuestion?: AttentionItemPayload | null;
+  sessionQuestions?: ReactNode;
   linkedAssignmentReconnect?: {
     projectId: string;
     projectName: string;
@@ -1241,6 +1242,7 @@ export function ThreadShell({
   onHomeProposals,
   emptyDraftKey = null,
   linkedWorkQuestion = null,
+  sessionQuestions = null,
   linkedAssignmentReconnect = null,
   onProjectsMutated,
   onJumpToProjectDecision,
@@ -4189,6 +4191,7 @@ export function ThreadShell({
         ) : null}
         </>
       )}
+      {!temporary ? sessionQuestions : null}
       {processControls?.processes.length ? (
         <SessionProcessStrip
           processes={processControls.processes}

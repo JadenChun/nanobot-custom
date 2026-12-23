@@ -3150,12 +3150,13 @@ function Shell({
               && "border-t border-sidebar-border/70 min-[900px]:rounded-tl-control min-[900px]:border-l",
           )}
         >
-            {projectsOwnerAllowed && (view === "chat" || view === "projects") && (
+            {projectsOwnerAllowed && view === "projects" && (
               <SessionQuestions
+                variant="banner"
                 transport={client}
                 getToken={getToken}
                 connected={connectionStatus === "open"}
-                sessionKey={isHome || view === "projects" ? null : activeKey ?? ""}
+                sessionKey={null}
                 titleFor={key => sidebarState.title_overrides[key]
                   || sessions.find(row => row.key === key)?.title || key}
               />
@@ -3235,6 +3236,17 @@ function Shell({
                   />
                 ) : null}
                 linkedWorkQuestion={linkedChatContext.workQuestion}
+                sessionQuestions={projectsOwnerAllowed && view === "chat" ? (
+                  <SessionQuestions
+                    variant="dock"
+                    transport={client}
+                    getToken={getToken}
+                    connected={connectionStatus === "open"}
+                    sessionKey={isHome ? null : activeKey ?? ""}
+                    titleFor={key => sidebarState.title_overrides[key]
+                      || sessions.find(row => row.key === key)?.title || key}
+                  />
+                ) : null}
                 linkedAssignmentReconnect={linkedChatContext.reconnect}
                 onProjectsMutated={() => onProjectsMutated()}
                 onJumpToProjectDecision={onJumpToProjectDecision}
