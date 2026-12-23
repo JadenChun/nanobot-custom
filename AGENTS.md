@@ -47,6 +47,10 @@ Messages flow through an async `MessageBus` (`kohaku/bus/queue.py`) that decoupl
 - **Session management** (`kohaku/session/`): Canonical history, turn writes, recovery, and sustained goal state. `kohaku/agent/run_control.py` routes Stop, Steer, and approvals to the active run.
 - **Config** (`kohaku/config/schema.py`, `loader.py`): Pydantic-based configuration loaded from `~/.kohaku/config.json`. Supports camelCase aliases for JSON compatibility.
 - **WebUI** (`webui/`): Vite-based React SPA that serves as the **shared UI code for the Desktop App and Mobile App** (not primarily a standalone browser client). It talks to the gateway over a WebSocket multiplex protocol and HTTP API (with the Mobile App connecting through `kohaku/remote/` over private Tailscale). When changing `webui/` or gateway API/WS surfaces, always account for Desktop window hide/focus lifecycle, narrow Mobile touch layouts and sleep/reconnect reconciliation, and `kohaku/remote/` contract/edge allowlists (`contracts/operations-v1.json`, `edge.py`, `operations.py`). The dev server proxies `/api`, `/webui`, `/auth`, and WebSocket traffic to the gateway.
+  - **Updating Kohaku Desktop — where code lives & what to rebuild:**
+    - Chat / Settings / Composer / Projects UI → edit `webui/src/` → run `cd webui && bun run build` (writes `kohaku/web/dist/` served by the gateway) → restart/reload the gateway or Desktop window.
+    - Native shell (window, menu, tray, zoom, embedded browser host, gateway launcher) → edit `desktop/electron/` → rebuild/reinstall (`bun run install:mac` or `bun run dist:linux`).
+    - Pre-gateway setup / loading screen only → edit `desktop/ui/` → rebuild the Desktop app.
 - **API Server** (`kohaku/api/server.py`): OpenAI-compatible HTTP API (`/v1/chat/completions`, `/v1/models`) for programmatic access.
 - **Command Router** (`kohaku/command/`): Slash command routing and built-in command handlers.
 - **Heartbeat** (`kohaku/templates/HEARTBEAT.md`): Retained task list. The standard gateway keeps periodic Heartbeat inactive.

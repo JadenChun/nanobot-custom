@@ -7,6 +7,14 @@ packages or a gateway service. The setup window selects a config file and an ins
 interpreter; the shell runs that interpreter with `-I -m kohaku.desktop` over a private NDJSON
 pipe.
 
+> **Where Desktop UI changes go:** The main chat, settings, composer, and Projects UI shown inside Kohaku Desktop is **`../webui/`** (built into `kohaku/web/dist/` and served by the Python gateway). `desktop/ui/` is **only** the pre-gateway setup/loading screen, and `desktop/electron/` is **only** the native shell.
+>
+> | To update... | Edit | Rebuild / apply |
+> | --- | --- | --- |
+> | Chat, composer, settings, Projects UI | `webui/src/` | `cd webui && bun run build`, then reload/restart the gateway |
+> | Window, tray, menus, zoom, browser host | `desktop/electron/` | `bun run install:mac` or `bun run dist:linux` |
+> | Pre-gateway setup / loading screen | `desktop/ui/` | Rebuild/reinstall the Desktop package |
+
 | | |
 | --- | --- |
 | Name | Kohaku (`Kohaku.app` on macOS) |

@@ -1,6 +1,7 @@
 # Kohaku WebUI Source
 
-This directory contains the React and TypeScript source for Kohaku's WebUI.
+This directory contains the React and TypeScript source for **Kohaku's shared UI — used by Kohaku Desktop, Mobile, and the local gateway WebUI** (not just a standalone browser client).
+To update what Kohaku Desktop displays, run `cd webui && bun run build` (writes `../kohaku/web/dist/`) and reload/restart the gateway. See [`desktop/README.md`](../desktop/README.md) for native shell changes (`desktop/electron/` and `desktop/ui/`).
 For WebUI use, read the user guide in [`docs/webui.md`](../docs/webui.md).
 Install Bun when you build or change the frontend.
 

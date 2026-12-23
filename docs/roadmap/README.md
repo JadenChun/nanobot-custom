@@ -8,7 +8,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | --- | --- | --- | --- | --- |
 | Home permissions, MCP access & ad-hoc sessions | `design-notes` (not started) | `superagent`, `permissions`, `mcp` | Give Home selectable Sandbox/Full access modes (Orca-style), read-only MCP introspection + gated self-trust, and standalone ad-hoc session dispatch without mandatory Projects. Includes memory research direction. | [superagent-home-permissions-and-adhoc-sessions.md](../architecture/superagent-home-permissions-and-adhoc-sessions.md) |
 | SuperAgent improvements from herdr comparison | `planned` (not started) | `superagent` | Triage and plan for six ideas from the herdr comparison against SuperAgent (`codex/superagent` `d471d730a`). | [superagent-herdr-improvements-plan.md](../architecture/superagent-herdr-improvements-plan.md) |
-| WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | Clean up duplicated WebUI-only code and retain the shared Desktop/Mobile surface (no standalone plan doc yet). | *(needs doc)* |
+| WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | `desktop/electron/` is already the single desktop shell; remaining work is scoping any obsolete WebUI-only code vs. the shared Desktop/Mobile UI in `webui/` (and keeping Desktop build docs clear). | *(needs doc)* |
 | SuperAgent defect improvements | `review` (check against current `staging`) | `superagent` | Follow-up defects left open after the SuperAgent merge-blocker fixes. | [superagent-defect-improvements.md](../architecture/superagent-defect-improvements.md) |
 
 ## Research & Comparisons
