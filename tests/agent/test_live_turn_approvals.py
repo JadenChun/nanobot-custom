@@ -161,6 +161,15 @@ async def test_live_folder_access_continues_the_original_turn(tmp_path, monkeypa
         events = backend.source.load_source_snapshot(key).events
         assert [e["content"] for e in events if e.get("role") == "user"] == ["Use a folder I will select."]
         assert not any("Folder access is needed to continue this task" in str(e.get("content")) for e in events)
+        tool_events = [e for e in events if e.get("role") == "tool" and e.get("name") == "request_folder_access"]
+        assert len(tool_events) == 1
+        assert isinstance(tool_events[0]["content"], str)
+        import json
+
+        assert json.loads(tool_events[0]["content"]) == {
+            "status": "allowed",
+            "project_path": str(config.workspace_path),
+        }
 
 
 async def test_live_folder_access_updates_active_run_scope_for_subsequent_steer(tmp_path, monkeypatch):

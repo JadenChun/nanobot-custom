@@ -563,7 +563,7 @@ class TurnContext:
     ] | None = field(default=None, repr=False)
     live_effect_approvals: dict[str, EffectApprovalAuthority] = field(default_factory=dict, repr=False)
     request_live_folder_access: Callable[
-        [ToolOutcome], Awaitable[dict[str, object]]
+        [ToolOutcome], Awaitable[str]
     ] | None = field(default=None, repr=False)
     lock_owner: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)

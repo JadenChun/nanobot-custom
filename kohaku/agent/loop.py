@@ -9112,14 +9112,14 @@ class AgentLoop:
 
     async def _await_live_folder_access(
         self, ctx: TurnContext, outcome: ToolOutcome,
-    ) -> dict[str, object]:
+    ) -> str:
         from kohaku.session.workspace_access_recovery import persist_folder_access_request
         from kohaku.workspace_access_recovery import parse_folder_access_need
 
         key = ctx.session_key
         run = self.run_control.active_run(key)
         context = ctx.run_context
-        denied: dict[str, object] = {"status": "denied", "reason": "folder_access_not_granted"}
+        denied = json.dumps({"status": "denied", "reason": "folder_access_not_granted"})
         if run is None or context is None or context.run_id != run.run_id:
             return denied
         if key in self.sessions.live_folder_access:
@@ -9173,7 +9173,7 @@ class AgentLoop:
                     owner=raw_owner if isinstance(raw_owner, str) and raw_owner else None,
                     turn_id=run.turn_id,
                 )
-            return {"status": "allowed", "project_path": str(granted_path)}
+            return json.dumps({"status": "allowed", "project_path": str(granted_path)})
         finally:
             if self.sessions.live_folder_access.get(key) is waiter:
                 self.sessions.live_folder_access.pop(key)
