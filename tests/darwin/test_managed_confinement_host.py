@@ -192,6 +192,38 @@ def test_shared_temporary_files_are_unreadable(host: _Host) -> None:
         shutil.rmtree(shared)
 
 
+@pytest.mark.parametrize("shell", ["/bin/bash", "/bin/sh", "/bin/zsh"])
+def test_here_documents_work_in_a_read_only_folder(host: _Host, shell: str) -> None:
+    script = "cat <<EOF\nfrom a here document\nEOF"
+
+    result = host.run(f"cd {_q(host.reference)} && {shell} -c {_q(script)}")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "from a here document\n"
+
+
+def test_the_here_document_folder_stays_closed_to_other_files(host: _Host) -> None:
+    folder = Path("/private/var/tmp")
+    unique = str(uuid.uuid4().int)
+    refused = {
+        folder / f"kh-test-{unique}": "echo x > {}",
+        folder / f"sh-thd-{unique}x": "echo x > {}",
+        folder / f"sh-thd-{unique}": "mkdir {}",
+        folder / f"sh-thd-{unique}1": "ln -s /etc/hosts {}",
+    }
+    try:
+        for path, command in refused.items():
+            result = host.run(command.format(_q(path)))
+            assert result.returncode != 0, command
+            assert not os.path.lexists(path), command
+    finally:
+        for path in refused:
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                path.unlink(missing_ok=True)
+
+
 def test_private_storage_is_unreadable_by_any_spelling(host: _Host) -> None:
     (host.project / "link").symlink_to(host.secret)
     canonical = darwin_proc.canonical_path(host.secret)

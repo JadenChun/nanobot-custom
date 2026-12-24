@@ -24,6 +24,11 @@ from kohaku.security.native_admission import (
     process_start_time,
 )
 
+# The supervisor is a fresh Python process, which can take several seconds to
+# start on a busy machine. Nothing has run until it is ready.
+_READY_TIMEOUT_S = 15
+_ROOT_START_TIMEOUT_S = 10
+
 
 class NativeProcessHandle:
     """Expose command-root wait and streams without waiting for tree admission."""
@@ -125,10 +130,7 @@ class NativeProcessHandle:
                     error = RuntimeError(
                         status.message or "native command supervisor failed"
                     )
-                    if not self._ready.done():
-                        self._ready.set_exception(error)
-                    if not self._root_started.done():
-                        self._root_started.set_exception(error)
+                    self._fail_launch(error)
                     if not self._root_done.is_set():
                         self._returncode = -1
                         self._root_done.set()
@@ -138,17 +140,19 @@ class NativeProcessHandle:
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             error = RuntimeError("native supervisor status is unavailable")
             error.__cause__ = exc
-            if not self._ready.done():
-                self._ready.set_exception(error)
-            if not self._root_started.done():
-                self._root_started.set_exception(error)
+            self._fail_launch(error)
         finally:
             if not self._root_done.is_set():
                 self._returncode = -1
                 self._root_done.set()
-            for future in (self._ready, self._root_started):
-                if not future.done():
-                    future.set_exception(RuntimeError("native supervisor exited before command start"))
+            self._fail_launch(RuntimeError("native supervisor exited before command start"))
+
+    def _fail_launch(self, error: RuntimeError) -> None:
+        for future in (self._ready, self._root_started):
+            if not future.done():
+                future.set_exception(error)
+                # A caller that already gave up never awaits the later stage.
+                future.exception()
 
     async def wait(self) -> int:
         await self._root_done.wait()
@@ -398,7 +402,13 @@ async def spawn_native_process(
         await asyncio.to_thread(_write_all, config_write, payload)
         os.close(config_write)
         config_write = -1
-        await asyncio.wait_for(handle.wait_ready(), timeout=5)
+        try:
+            await asyncio.wait_for(handle.wait_ready(), timeout=_READY_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise RuntimeError(
+                f"the command was not started: its supervisor was not ready within "
+                f"{_READY_TIMEOUT_S}s. Nothing ran, so it is safe to retry."
+            ) from None
         if (
             reservation is not None
             and permission_owner is not None
@@ -433,7 +443,13 @@ async def spawn_native_process(
         gate_open = True
         os.close(gate_write)
         gate_write = -1
-        await asyncio.wait_for(handle.wait_root_started(), timeout=10)
+        try:
+            await asyncio.wait_for(handle.wait_root_started(), timeout=_ROOT_START_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise RuntimeError(
+                f"the command did not confirm its start within {_ROOT_START_TIMEOUT_S}s and was "
+                "stopped. Check for partial effects before retrying."
+            ) from None
         transferred = True
         return handle
     except BaseException:

@@ -7,6 +7,7 @@ and nothing is signalled.
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import shlex
 import sys
@@ -86,3 +87,40 @@ async def test_giving_up_leaves_the_launch_unknown(
     assert not list(ledger.receipt_dir.glob("*.receipt"))
     record = ledger._read()["reservations"]
     assert [item["state"] for item in record] == ["unknown"]
+
+
+@pytest.mark.asyncio
+async def test_a_supervisor_that_is_never_ready_reports_that_nothing_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    launcher = tmp_path / "helper"
+    launcher.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    launcher.chmod(0o700)
+    monkeypatch.setattr(native_process, "native_supervisor_available", lambda: True)
+    monkeypatch.setattr(native_process, "_READY_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(
+        native_process, "sys",
+        types.SimpleNamespace(platform=sys.platform, executable=str(launcher)),
+    )
+    ledger = NativeAdmissionLedger(tmp_path / "native-admissions.json")
+    reservation = ledger.begin(managed=lambda: False)
+    assert reservation is not None
+    unhandled: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    try:
+        with pytest.raises(RuntimeError, match="was not started.*safe to retry"):
+            await native_process.spawn_native_process(
+                command=f"touch {shlex.quote(str(tmp_path / 'ran'))}", cwd=str(tmp_path),
+                env=dict(os.environ), shell_program="/bin/bash", login=False,
+                reservation=reservation,
+            )
+        for _ in range(5):
+            await asyncio.sleep(0.05)
+            gc.collect()
+    finally:
+        loop.set_exception_handler(None)
+
+    assert unhandled == []
+    assert not (tmp_path / "ran").exists()
+    assert ledger._read()["reservations"] == []

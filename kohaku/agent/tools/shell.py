@@ -159,6 +159,11 @@ class _ProcessTreeOwner(Protocol):
     def terminate(self) -> None: ...
 
 
+def _error_text(exc: BaseException) -> str:
+    """Name an exception that carries no message, such as TimeoutError."""
+    return str(exc) or type(exc).__name__
+
+
 def _reap_pid(pid: int) -> None:
     """Best-effort ``waitpid`` to reap a child and prevent zombies.
 
@@ -1115,7 +1120,7 @@ class ExecTool(Tool):
             # error prevented communicate() from completing.
             if process is not None:
                 await self.kill_process_tree(process)
-            return ToolResult.error(f"Error executing command: {str(e)}")
+            return ToolResult.error(f"Error executing command: {_error_text(e)}")
 
     async def _execute_session(
         self,
@@ -1167,7 +1172,7 @@ class ExecTool(Tool):
             result = format_session_poll(session_id, poll)
             return ToolResult.error(result) if poll.timed_out else result
         except Exception as exc:
-            return ToolResult.error(f"Error executing command: {exc}")
+            return ToolResult.error(f"Error executing command: {_error_text(exc)}")
 
     async def _execute_foreground_promotable(
         self,
@@ -1216,7 +1221,7 @@ class ExecTool(Tool):
         except asyncio.CancelledError as exc:
             raise ExecProcessStopped() from exc
         except Exception as exc:
-            return ToolResult.error(f"Error executing command: {exc}")
+            return ToolResult.error(f"Error executing command: {_error_text(exc)}")
 
         if not poll.done:
             parts: list[str] = []

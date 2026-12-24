@@ -647,6 +647,9 @@ class ExecSessionManager:
         self._sessions: dict[str, _ExecSession] = {}
         self._settled_history: OrderedDict[str, OrderedDict[str, _SettledProcessRecord]] = OrderedDict()
         self._lock = asyncio.Lock()
+        # Held for a whole launch. Taken before _lock by anything that must also see
+        # a process still starting; reads take only _lock, so they never wait for one.
+        self._launch_lock = asyncio.Lock()
         self._closed = False
         self._completion_sink: ExecCompletionSink | None = None
         self._monitors: dict[str, asyncio.Task[None]] = {}
@@ -689,16 +692,17 @@ class ExecSessionManager:
         effective_logical_cwd = logical_cwd or cwd
         shown_command = display_command or command
         try:
-            async with self._lock:
-                if self._closed:
-                    raise RuntimeError("exec session manager is closed")
-                await self._cleanup_locked()
-                for identity, task in tuple(self._monitors.items()):
-                    if task.done():
-                        task.result()
-                        self._monitors.pop(identity)
-                if len(self._sessions) >= self.max_sessions:
-                    raise RuntimeError(f"maximum exec sessions reached ({self.max_sessions})")
+            async with self._launch_lock:
+                async with self._lock:
+                    if self._closed:
+                        raise RuntimeError("exec session manager is closed")
+                    await self._cleanup_locked()
+                    for identity, task in tuple(self._monitors.items()):
+                        if task.done():
+                            task.result()
+                            self._monitors.pop(identity)
+                    if len(self._sessions) >= self.max_sessions:
+                        raise RuntimeError(f"maximum exec sessions reached ({self.max_sessions})")
                 session_id = uuid.uuid4().hex[:12]
                 started_at_ms = int(time.time() * 1000)
                 sink = self._completion_sink if notify_on_exit else None
@@ -752,6 +756,7 @@ class ExecSessionManager:
                     permission_reference=(native_admission.permission_reference if native_admission else None),
                 )
                 ownership_transferred = True
+                # No await since the spawn returned, so cancellation cannot orphan it.
                 self._sessions[session_id] = session
                 initial: asyncio.Future[_SessionPoll | None] = asyncio.get_running_loop().create_future()
                 monitor = asyncio.create_task(self._watch_completion(session, sink, initial))
@@ -909,7 +914,7 @@ class ExecSessionManager:
 
     async def active_writer_roots(self) -> tuple[tuple[str | None, str], ...]:
         """Gateway-only inventory across owners, without commands or output."""
-        async with self._lock:
+        async with self._launch_lock, self._lock:
             return tuple(
                 (session.owner_session_key, session.cwd)
                 for session in self._sessions.values()
@@ -1026,7 +1031,7 @@ class ExecSessionManager:
 
     async def close_all(self) -> int:
         """Terminate and remove all active sessions during shutdown."""
-        async with self._lock:
+        async with self._launch_lock, self._lock:
             self._closed = True
             sessions: list[_ExecSession] = list(self._sessions.values())
             for session in sessions:
@@ -1059,7 +1064,7 @@ class ExecSessionManager:
 
     async def terminate_by_owner(self, owner_session_key: str) -> int:
         """Terminate all sessions owned by owner_session_key. Returns count."""
-        async with self._lock:
+        async with self._launch_lock, self._lock:
             victims: list[_ExecSession] = []
             for sid, s in list(self._sessions.items()):
                 if s.owner_session_key == owner_session_key:

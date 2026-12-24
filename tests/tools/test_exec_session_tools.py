@@ -1342,3 +1342,84 @@ async def test_settled_non_notified_background_process_stays_inspectable_with_ou
         assert await session_processes.output("websocket:c1", sid, 16_000) is None
     finally:
         await manager.close_all()
+
+
+def _start_options(tmp_path, command: str, owner: str) -> dict[str, object]:
+    return {
+        "command": command, "cwd": str(tmp_path), "env": {}, "timeout": 30,
+        "shell_program": None, "login": False, "yield_time_ms": 0,
+        "max_output_chars": 1000, "owner_session_key": owner,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_slow_launch_does_not_hold_up_other_sessions(tmp_path, monkeypatch):
+    manager = ExecSessionManager()
+    launching = asyncio.Event()
+    release = asyncio.Event()
+    try:
+        session_id, _ = await manager.start(
+            **_start_options(tmp_path, _waiting_shell_command("ready"), "chat:a"))
+        spawn = manager._spawn
+
+        async def slow_spawn(*args, **kwargs):
+            launching.set()
+            await release.wait()
+            return await spawn(*args, **kwargs)
+
+        monkeypatch.setattr(manager, "_spawn", slow_spawn)
+        launch = asyncio.create_task(manager.start(
+            **_start_options(tmp_path, _waiting_shell_command("late"), "chat:b")))
+        await asyncio.wait_for(launching.wait(), timeout=5)
+
+        async with asyncio.timeout(5):
+            assert await manager.peek_output("chat:a", session_id) is not None
+            assert len(await manager.list(owner_session_key="chat:a")) == 1
+            assert len(await manager.list_snapshots("chat:a")) == 1
+            poll = await manager.write(
+                session_id=session_id, chars=None, close_stdin=False, terminate=True,
+                yield_time_ms=0, max_output_chars=1000, owner_session_key="chat:a",
+            )
+        assert poll.done and not launch.done()
+
+        release.set()
+        late_id, _ = await asyncio.wait_for(launch, timeout=10)
+        assert late_id in manager._sessions
+    finally:
+        release.set()
+        await manager.close_all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", ["owner", "shutdown"])
+async def test_stopping_waits_for_a_launch_and_ends_it(tmp_path, monkeypatch, stop):
+    manager = ExecSessionManager()
+    launching = asyncio.Event()
+    release = asyncio.Event()
+    spawned = []
+    spawn = manager._spawn
+
+    async def slow_spawn(*args, **kwargs):
+        launching.set()
+        await release.wait()
+        spawned.append(await spawn(*args, **kwargs))
+        return spawned[0]
+
+    monkeypatch.setattr(manager, "_spawn", slow_spawn)
+    try:
+        launch = asyncio.create_task(manager.start(
+            **_start_options(tmp_path, _waiting_shell_command("late"), "chat:a")))
+        await asyncio.wait_for(launching.wait(), timeout=5)
+        stopping = asyncio.create_task(
+            manager.terminate_by_owner("chat:a") if stop == "owner" else manager.close_all())
+        await asyncio.sleep(0.05)
+        assert not stopping.done()
+
+        release.set()
+        assert await asyncio.wait_for(stopping, timeout=15) == 1
+        await asyncio.wait_for(asyncio.gather(launch, return_exceptions=True), timeout=10)
+        assert spawned[0].returncode is not None
+        assert manager._sessions == {}
+    finally:
+        release.set()
+        await manager.close_all()

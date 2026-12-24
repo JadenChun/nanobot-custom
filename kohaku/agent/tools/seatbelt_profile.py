@@ -80,6 +80,14 @@ def managed_profile(
         '(extension "com.apple.sandbox.pty")))'
     )
 
+    # macOS bash and sh ignore TMPDIR for here documents. They check that /var/tmp is
+    # writable, then use a private file there. Folder rules below still win.
+    rules.append('(allow file-write-data (literal "/private/var/tmp"))')
+    rules.append(
+        "(allow file-write-create file-write-data file-write-unlink (require-all "
+        '(vnode-type REGULAR-FILE) (regex #"^/private/var/tmp/sh-thd-[0-9]+$")))'
+    )
+
     # Local sockets follow the file rules: usable where the command may write.
     sockets: list[str] = []
     # Least specific first, so a hidden folder inside a mount stays hidden and
@@ -169,6 +177,8 @@ def managed_cache_env(temp_root: str) -> dict[str, str]:
     cache = f"{temp_root}/nanobot-cache"
     return {
         "TMPDIR": temp_root,
+        # zsh ignores TMPDIR and puts here documents under this prefix.
+        "TMPPREFIX": f"{temp_root}/zsh",
         "XDG_CACHE_HOME": cache,
         "npm_config_cache": f"{cache}/npm",
         "XDG_DATA_HOME": f"{temp_root}/nanobot-data",
