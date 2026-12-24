@@ -76,6 +76,7 @@ from kohaku.session.store_identity import sessions_store_identity
 from kohaku.utils.helpers import sync_workspace_templates
 from kohaku.webui.build import BuildMode
 from kohaku.webui.dev import WebUIDevError, WebUIDevServer
+from kohaku.webui.mcp_home import McpServersTool
 from kohaku.webui.session_processes import SessionProcesses
 
 if TYPE_CHECKING:
@@ -481,6 +482,7 @@ def attach_home_assistant_tools(
     session_reader: SessionSnapshotReader | None = None,
     default_workspace: Path | str | None = None,
     mutations: ProjectsMutationService | None = None,
+    extra_tools: Sequence[Tool] = (),
 ) -> None:
     """Register the Kohaku Home project tools for the Home session only.
 
@@ -519,6 +521,8 @@ def attach_home_assistant_tools(
                 home_session_key=home_session_key_provider,
             ),
         ))
+    home_tools.extend((tool.name, tool) for tool in extra_tools)
+    home_only = HOME_ASSISTANT_TOOL_NAMES | {tool.name for tool in extra_tools}
     for tool_name, tool in home_tools:
         if tools.has(tool_name):
             tools.replace(tool)
@@ -551,17 +555,17 @@ def attach_home_assistant_tools(
         return [
             schema
             for schema in defs
-            if tools.schema_name(schema) not in HOME_ASSISTANT_TOOL_NAMES
+            if tools.schema_name(schema) not in home_only
         ]
 
     def gated_live_registrations() -> dict[str, Any]:
         regs = orig_live_registrations()
-        if not any(name in regs for name in HOME_ASSISTANT_TOOL_NAMES) or _is_home_now():
+        if not any(name in regs for name in home_only) or _is_home_now():
             return regs
-        return {k: v for k, v in regs.items() if k not in HOME_ASSISTANT_TOOL_NAMES}
+        return {k: v for k, v in regs.items() if k not in home_only}
 
     def gated_dispatch_error(name: str) -> str | None:
-        if name in HOME_ASSISTANT_TOOL_NAMES and not _is_home_now():
+        if name in home_only and not _is_home_now():
             return (
                 f"Tool '{name}' is only available to the Kohaku Home main assistant."
             )
@@ -802,7 +806,7 @@ def _run_gateway(
                 **(webui_runtime_capabilities or {}),
                 "superagent": config.superagent.enabled,
             },
-            webui_mcp_runtime_status=gateway_mcp.runtime_status,
+            webui_mcp_runtime_status=gateway_mcp.runtime_report,
             webui_mcp_reload=gateway_mcp.reload,
             webui_skill_state_action=update_skill_state,
             webui_recovery_action=recovery.handle_action,
@@ -1102,6 +1106,9 @@ def _run_gateway(
                             session_reader=agent.sessions,
                             default_workspace=config.workspace_path,
                             mutations=projects_mutations,
+                            extra_tools=(
+                                McpServersTool(handle.mcp, config.workspace_path),
+                            ),
                         )
                 except Exception as exc:
                     logger.warning("Projects work store initialization failed: {}", exc)

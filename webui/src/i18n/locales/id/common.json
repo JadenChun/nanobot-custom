@@ -683,6 +683,16 @@
       "finishingConnection": "Menyelesaikan koneksi…",
       "activatingTools": "Mengaktifkan alat…",
       "connected": "Terhubung.",
+      "failure": {
+        "key_missing": "Kunci tidak ada atau ditolak. Tambahkan kunci di Pengaturan.",
+        "sign_in_needed": "Perlu masuk. Masuk dari Pengaturan.",
+        "program_not_found": "Program tidak ditemukan. Pasang programnya, lalu sambungkan ulang.",
+        "address_blocked": "Alamat diblokir. Alamat lokal dan privat tidak diizinkan.",
+        "unreachable": "Server tidak dapat dijangkau. Pastikan berjalan, lalu sambungkan ulang.",
+        "timed_out": "Waktu habis. Sambungkan ulang; jika berulang, periksa server.",
+        "wrong_setup": "Penyiapan salah. Periksa penyiapan server di Pengaturan.",
+        "unknown": "Masalah tidak diketahui. Lihat log gateway."
+      },
       "connectionFailed": "Koneksi gagal.",
       "connectionCancelled": "Koneksi dibatalkan.",
       "reloadFailed": "Anda sudah masuk, tetapi Kohaku tidak dapat menghubungkan alat. Coba mulai ulang Kohaku.",

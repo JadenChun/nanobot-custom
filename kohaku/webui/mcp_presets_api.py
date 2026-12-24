@@ -21,6 +21,7 @@ from kohaku.agent.plugins import (
     discover_agent_plugins,
     set_agent_plugin_enabled,
 )
+from kohaku.agent.tools.mcp import MCP_FAILURE_TEXT, MCPFailureReason
 from kohaku.agent.tools.mcp_oauth import (
     delete_mcp_oauth_credentials,
     mcp_oauth_has_credentials,
@@ -741,6 +742,10 @@ def _config_available(cfg: MCPServerConfig | None) -> bool:
     return False
 
 
+def preset_missing_key(preset: McpPreset, cfg: MCPServerConfig) -> bool:
+    return any(field.required and not _field_configured(field, cfg) for field in preset.fields)
+
+
 def _status_for(
     preset: McpPreset,
     cfg: MCPServerConfig | None,
@@ -749,7 +754,7 @@ def _status_for(
 ) -> str:
     if cfg is None:
         return "not_installed" if preset.install_supported else "coming_soon"
-    if any(field.required and not _field_configured(field, cfg) for field in preset.fields):
+    if preset_missing_key(preset, cfg):
         return "missing_credentials"
     if cfg.auth == "oauth" and not mcp_oauth_has_credentials(
         preset.name, cfg.url, data_dir=data_dir
@@ -1036,7 +1041,18 @@ def attach_mcp_runtime_status(
             continue
         row = dict(cast(dict[str, Any], raw_row))
         name = row.get("name")
-        status = runtime_status.get(name) if isinstance(name, str) else None
+        reported = runtime_status.get(name) if isinstance(name, str) else None
+        status, _, reason = (reported or "").partition(":")
+        row.pop("failure_reason", None)
+        row.pop("failure_next_step", None)
+        if (
+            status == "failed"
+            and reason in MCP_FAILURE_TEXT
+            and row.get("installed") is True
+        ):
+            label, next_step = MCP_FAILURE_TEXT[reason]
+            row["failure_reason"] = reason
+            row["failure_next_step"] = f"{label}. {next_step}"
         if (
             status in _MCP_RUNTIME_STATUSES
             and row.get("installed") is True
@@ -1199,6 +1215,7 @@ async def mcp_presets_test_action(
 
     registry = ToolRegistry()
     stacks: dict[str, Any] = {}
+    failures: dict[str, MCPFailureReason] = {}
     inspection_cfg = cfg.model_copy(update={"enabled_tools": ["*"]})
     try:
         stacks = await asyncio.wait_for(
@@ -1206,6 +1223,7 @@ async def mcp_presets_test_action(
                 {name: inspection_cfg},
                 registry,
                 data_dir=config.runtime_data_dir,
+                failures=failures,
             ),
             timeout=_test_timeout(cfg),
         )
@@ -1229,10 +1247,11 @@ async def mcp_presets_test_action(
                 "checked_at": _checked_at(),
             }
         else:
+            label, next_step = MCP_FAILURE_TEXT[failures.get(name, "unknown")]
             last_action = {
                 "ok": False,
-                "message": f"{display_name} did not complete an MCP handshake.",
-                "error": "MCP handshake failed",
+                "message": f"{display_name}: {label}. {next_step}",
+                "error": label,
                 "tool_count": 0,
                 "tool_names": [],
                 "checked_at": _checked_at(),

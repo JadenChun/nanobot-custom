@@ -683,6 +683,16 @@
       "finishingConnection": "Đang hoàn tất kết nối…",
       "activatingTools": "Đang kích hoạt công cụ…",
       "connected": "Đã kết nối.",
+      "failure": {
+        "key_missing": "Thiếu khóa hoặc khóa bị từ chối. Thêm khóa trong Cài đặt.",
+        "sign_in_needed": "Cần đăng nhập. Đăng nhập từ Cài đặt.",
+        "program_not_found": "Không tìm thấy chương trình. Cài chương trình rồi kết nối lại.",
+        "address_blocked": "Địa chỉ bị chặn. Không cho phép địa chỉ cục bộ và riêng tư.",
+        "unreachable": "Không thể kết nối máy chủ. Kiểm tra máy chủ đang chạy rồi kết nối lại.",
+        "timed_out": "Hết thời gian chờ. Kết nối lại; nếu vẫn lặp lại, hãy kiểm tra máy chủ.",
+        "wrong_setup": "Thiết lập sai. Kiểm tra thiết lập máy chủ trong Cài đặt.",
+        "unknown": "Lỗi không xác định. Xem nhật ký gateway."
+      },
       "connectionFailed": "Kết nối thất bại.",
       "connectionCancelled": "Đã hủy kết nối.",
       "reloadFailed": "Đã đăng nhập nhưng Kohaku không thể kết nối các công cụ. Hãy thử khởi động lại Kohaku.",

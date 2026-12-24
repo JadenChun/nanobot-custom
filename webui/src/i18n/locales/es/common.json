@@ -683,6 +683,16 @@
       "finishingConnection": "Finalizando la conexión…",
       "activatingTools": "Activando herramientas…",
       "connected": "Conectado.",
+      "failure": {
+        "key_missing": "Falta la clave o fue rechazada. Añádela en Ajustes.",
+        "sign_in_needed": "Se requiere iniciar sesión. Inicia sesión desde Ajustes.",
+        "program_not_found": "No se encontró el programa. Instálalo y vuelve a conectar.",
+        "address_blocked": "Dirección bloqueada. No se permiten direcciones locales ni privadas.",
+        "unreachable": "No se puede contactar con el servidor. Comprueba que esté en marcha y vuelve a conectar.",
+        "timed_out": "Se agotó el tiempo. Vuelve a conectar; si se repite, revisa el servidor.",
+        "wrong_setup": "Configuración incorrecta. Revisa el servidor en Ajustes.",
+        "unknown": "Problema desconocido. Consulta el registro del gateway."
+      },
       "connectionFailed": "Error de conexión.",
       "connectionCancelled": "Conexión cancelada.",
       "reloadFailed": "Has iniciado sesión, pero Kohaku no pudo conectar las herramientas. Prueba a reiniciar Kohaku.",

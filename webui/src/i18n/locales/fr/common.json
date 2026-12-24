@@ -683,6 +683,16 @@
       "finishingConnection": "Finalisation de la connexion…",
       "activatingTools": "Activation des outils…",
       "connected": "Connecté.",
+      "failure": {
+        "key_missing": "Clé manquante ou refusée. Ajoutez-la dans les Réglages.",
+        "sign_in_needed": "Connexion requise. Connectez-vous depuis les Réglages.",
+        "program_not_found": "Programme introuvable. Installez-le, puis reconnectez.",
+        "address_blocked": "Adresse bloquée. Les adresses locales et privées ne sont pas autorisées.",
+        "unreachable": "Serveur injoignable. Vérifiez qu'il fonctionne, puis reconnectez.",
+        "timed_out": "Délai dépassé. Reconnectez ; si cela se répète, vérifiez le serveur.",
+        "wrong_setup": "Configuration incorrecte. Vérifiez le serveur dans les Réglages.",
+        "unknown": "Problème inconnu. Consultez le journal de la passerelle."
+      },
       "connectionFailed": "Échec de la connexion.",
       "connectionCancelled": "Connexion annulée.",
       "reloadFailed": "Connexion réussie, mais Kohaku n’a pas pu activer les outils. Essayez de redémarrer Kohaku.",

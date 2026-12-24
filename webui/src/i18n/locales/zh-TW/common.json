@@ -683,6 +683,16 @@
       "finishingConnection": "正在完成連線…",
       "activatingTools": "正在啟用工具…",
       "connected": "已連線。",
+      "failure": {
+        "key_missing": "缺少金鑰或金鑰遭拒。請在設定中新增金鑰。",
+        "sign_in_needed": "需要登入。請在設定中登入。",
+        "program_not_found": "找不到程式。請安裝該程式後重新連線。",
+        "address_blocked": "位址已被封鎖。不允許使用本機和私有位址。",
+        "unreachable": "無法連線到伺服器。請確認它正在執行，然後重新連線。",
+        "timed_out": "連線逾時。請重新連線；若再次發生，請檢查伺服器。",
+        "wrong_setup": "設定錯誤。請在設定中檢查此伺服器的設定。",
+        "unknown": "未知問題。詳情請查看閘道記錄。"
+      },
       "connectionFailed": "連線失敗。",
       "connectionCancelled": "已取消連線。",
       "reloadFailed": "已登入，但 Kohaku 無法連接這些工具。請嘗試重新啟動 Kohaku。",
