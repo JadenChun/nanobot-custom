@@ -10,8 +10,8 @@ This plan builds the decisions in [SuperAgent Home: Standard Permissions, MCP Ac
 
 | Stage | Result for the owner | Needs | Status |
 | --- | --- | --- | --- |
-| 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | not started |
-| 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | not started |
+| 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | done, not tried in the running app |
+| 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | done, not tried in the running app |
 | 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | not started |
 | 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | not started |
 | 5. One switch and one chat tool | Home can start, send to, stop, archive and delete chats, with or without a Project | 1, 4 | not started |

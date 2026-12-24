@@ -248,3 +248,49 @@ async def test_live_approval_uses_the_original_claude_turn(tmp_path, decision):
             assert ("printf" in excluded) == (decision == "approve_and_save")
     finally:
         _stop_gateway(process)
+
+
+@pytest.mark.parametrize("action", ["send_now", "stop"])
+async def test_running_claude_turn_takes_guidance_or_stops(tmp_path, action):
+    config, base, _workspace = _gateway_config(tmp_path)
+    log = tmp_path / "gateway.log"
+    guidance_path = tmp_path / "claude-guidance.jsonl"
+    process = _start_gateway(config, log, claude_fixture="fake-claude")
+    try:
+        bootstrap = _wait_for_bootstrap(base, process, log)
+        async with websockets.connect(_ws_url(bootstrap)) as ws:
+            await _recv_until(ws, "ready")
+            await ws.send(json.dumps({"type": "new_chat", "harness": "claude_sdk"}))
+            chat_id = (await _recv_until(ws, "attached"))["chat_id"]
+            await _message(ws, chat_id, "hold this turn", "test-held")
+            target = None
+            holding = False
+            async with asyncio.timeout(8):
+                while not (holding and target):
+                    frame = json.loads(await ws.recv())
+                    holding = holding or (frame["event"] == "reasoning_delta")
+                    if frame["event"] == "stop_target" and frame["stop_target"]:
+                        if frame["stop_target"]["active_turn_id"] == "test-held":
+                            target = frame["stop_target"]
+            if action == "send_now":
+                await ws.send(json.dumps({
+                    "type": "message", "chat_id": chat_id, "content": "also check Windows",
+                    "webui": True, "turn_id": "test-guidance", "request_settings_version": 1,
+                    "request_intent": "steer", "target_turn_id": "test-held",
+                }))
+                assert (await _recv_until(ws, "delta"))["text"] == "Guidance received."
+                await _recv_until(ws, "turn_end")
+                [sent] = [json.loads(line) for line in guidance_path.read_text().splitlines()]
+                assert sent.startswith("also check Windows")
+            else:
+                await ws.send(json.dumps({
+                    "type": "message", "chat_id": chat_id, "content": "/stop",
+                    "webui": True, "turn_id": "test-stop", "stop_expectation": target,
+                }))
+                await _recv_until(ws, "turn_end")
+                await _message(ws, chat_id, "fresh after stop", "test-after-stop")
+                assert (await _recv_until(ws, "delta"))["text"] == "Claude reply to fresh after stop"
+                await _recv_until(ws, "turn_end")
+                assert not guidance_path.exists()
+    finally:
+        _stop_gateway(process)

@@ -7663,6 +7663,12 @@ class AgentLoop:
                 )
                 harness = external_binding(source_metadata)
                 scope_value = request.metadata.get(WORKSPACE_SCOPE_METADATA_KEY)
+                if scope_value is None and routed_turn and isinstance(source_metadata, dict):
+                    # A dispatched turn runs with the chat's saved folder and access.
+                    # Guidance sent during it must match them, as on any other turn.
+                    scope_value = cast(dict[str, object], source_metadata).get(
+                        WORKSPACE_SCOPE_METADATA_KEY
+                    )
                 workspace_scope = (
                     deepcopy(cast(dict[str, object], scope_value))
                     if isinstance(scope_value, dict)
@@ -7674,8 +7680,12 @@ class AgentLoop:
                 # Otherwise it registers as before: non-steerable and unpublished.
                 if not (model_control and observe_projects):
                     task = cast(asyncio.Task[object] | None, root_task)
+                    # Only these roots get a queue that something drains.
+                    bus_queued = options.admission_scope is not None or (
+                        routed_turn and target.channel == "websocket"
+                    )
                     steerable = (
-                        options.admission_scope is not None and turn_id is not None
+                        bus_queued and turn_id is not None
                         and source_incarnation is not None and not model_control
                         and command.split(maxsplit=1)[:1] != ["/compact"]
                     )

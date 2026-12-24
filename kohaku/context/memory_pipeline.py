@@ -21,6 +21,7 @@ from kohaku.context.budget import TokenMeter
 from kohaku.context_repo.catalog import RepositoryCatalog
 from kohaku.runtime_context import public_history_message
 from kohaku.security.workspace_access import WORKSPACE_SCOPE_METADATA_KEY
+from kohaku.session.harness_binding import external_binding
 from kohaku.session.history_visibility import is_hidden_history_message
 from kohaku.utils.prompt_templates import render_template
 from kohaku.utils.secret_scan import PLAINTEXT_SECRET_PATTERNS
@@ -314,6 +315,9 @@ class MemoryPipeline:
 
     def capture_rollout(self, session: Session) -> Rollout | None:
         if not session.policy.persist or session.key.startswith(_PRIVATE_PREFIXES):
+            return None
+        # Claude Code chats stay out of shared memory, however they are compacted.
+        if external_binding(session.metadata) is not None:
             return None
         if not _check_session_eligibility(
             self.eligibility_checker,

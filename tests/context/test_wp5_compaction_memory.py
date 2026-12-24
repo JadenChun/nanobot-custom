@@ -70,8 +70,9 @@ async def _turn(loop, key, text):
     return result.content
 
 
-def _seed(loop, key):
+def _seed(loop, key, metadata=None):
     session = loop.sessions.get_or_create(key)
+    session.metadata.update(metadata or {})
     session.add_message("user", f"{_LESSON} Authorization: Bearer {_SECRET}")
     session.add_message("assistant", "Confirmed the cause in auth.py.")
     session.add_message("assistant", "", tool_calls=[{
@@ -281,3 +282,38 @@ async def test_second_canonical_compact_and_idle_source_compaction(engine_config
         assert await loop.compact_idle_source(key2, cutoff, min_messages=2) is True
     finally:
         await loop.aclose()
+
+
+@pytest.mark.parametrize("trigger", ["/compact", "idle"])
+async def test_compacting_a_claude_code_chat_leaves_nothing_in_memory(engine_config, trigger):
+    from datetime import datetime, timedelta, timezone
+
+    provider = OfflineMemoryProvider()
+    loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
+    key = "cli:claude-code-wp5"
+    memory = engine_config.workspace_path / "memory"
+
+    def files():
+        return {path: path.read_bytes() for path in memory.rglob("*") if path.is_file()}
+
+    try:
+        backend = _seed(loop, key, {"harness_binding": {
+            "backend": "external", "harness": "claude_sdk", "external_session_id": "sdk",
+            "locked_workspace": str(engine_config.workspace_path), "runtime_generation": 0,
+        }})
+        before = files()
+        if trigger == "idle":
+            cutoff = datetime.now(timezone.utc) + timedelta(minutes=5)
+            assert await loop.compact_idle_source(key, cutoff, min_messages=2) is True
+        else:
+            assert await _turn(loop, key, "/compact") == "Session compacted."
+            assert backend.source.load_source_snapshot(key).checkpoint is not None
+        assert loop.memory_pipeline.capture_rollout(
+            backend.source.load_source_snapshot(key).to_session()
+        ) is None
+        # Let any extraction the compaction scheduled finish before looking.
+        await asyncio.sleep(0.2)
+    finally:
+        await loop.aclose()
+    assert files() == before
+    assert not [call for call in provider.calls if call[0][0]["content"].startswith("Extract")]

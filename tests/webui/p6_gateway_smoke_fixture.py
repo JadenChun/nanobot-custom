@@ -27,6 +27,7 @@ from kohaku.config.loader import load_config, set_config_path
 from kohaku.harness.backend import (
     ExternalReasoning,
     ExternalSessionStarted,
+    ExternalSteerAvailable,
     ExternalText,
     ExternalToolBatchReady,
     ExternalToolCall,
@@ -169,6 +170,13 @@ def main() -> None:
                             call.id, action, is_error=action == "deny", dispatched=action != "deny",
                         )
                         yield ExternalText(f"Approval decision: {action}")
+                    elif request.prompt.startswith("hold this turn"):
+                        # Reasoning only: open reply text would hold guidance back.
+                        yield ExternalReasoning("Holding.")
+                        yield ExternalReasoning(None)
+                        while await self.signals.get() == "guidance":
+                            yield ExternalSteerAvailable()
+                        yield ExternalText(" Guidance received.")
                     elif request.prompt == "first request":
                         edited = request.workspace / "hello.txt"
                         call = ExternalToolCall("write-tool", "Write", {
@@ -188,6 +196,15 @@ def main() -> None:
                         yield ExternalText(f"Claude reply to {request.prompt}")
                     yield ExternalTurnFinished()
 
+                async def send_steer(self, prompt):
+                    with (path.parent / "claude-guidance.jsonl").open("a", encoding="utf-8") as output:
+                        output.write(json.dumps(prompt) + "\n")
+                    self.signals.put_nowait("finish")
+                    return True
+
+                def notify_steer(self):
+                    self.signals.put_nowait("guidance")
+
                 async def close(self):
                     pass
 
@@ -195,6 +212,7 @@ def main() -> None:
                 assert not fork_session
                 process = FakeClaudeProcess()
                 process.resume = resume
+                process.signals = asyncio.Queue()
                 return process
 
             patches.setattr(ClaudeSDKBackend, "start", start_fake_claude)
