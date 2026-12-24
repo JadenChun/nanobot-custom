@@ -1566,9 +1566,10 @@ function Shell({
       if (activeChatId) {
         const raw = workspaceOverrides[activeChatId]
           ?? activePaneSession?.workspaceScope
-          ?? workspaces?.default_scope
-          ?? null;
-        return raw ? normalizeWorkspaceScope(scopeWithAccessMode(raw, "restricted")) : null;
+          ?? (workspaces?.default_scope
+            ? scopeWithAccessMode(workspaces.default_scope, "restricted")
+            : null);
+        return raw ? normalizeWorkspaceScope(raw) : null;
       }
       const raw = homeDraftWorkspaceScope
         ?? (workspaces?.default_scope
@@ -1810,13 +1811,10 @@ function Shell({
             };
           });
         } else {
-          const effective = isHome
-            ? normalizeWorkspaceScope(scopeWithAccessMode(next, "restricted"))
-            : next;
           // The server owns the session scope. Reflect the selection and apply
           // it as an explicit control mutation before the next message.
-          setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: effective }));
-          client.setWorkspaceScope(activeChatId, effective);
+          setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: next }));
+          client.setWorkspaceScope(activeChatId, next);
         }
         return;
       }
@@ -1933,7 +1931,7 @@ function Shell({
         restrictedScope,
         initialMessage,
         modelPreset,
-        options?.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : undefined,
+        options,
       );
       if (chatId) {
         const key = `websocket:${chatId}`;

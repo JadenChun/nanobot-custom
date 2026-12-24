@@ -2840,6 +2840,7 @@ describe("ThreadShell", () => {
     client: ReturnType<typeof makeClient>,
     onCreateChat: NonNullable<Parameters<typeof ThreadShell>[0]["onCreateChat"]>,
     current: ReturnType<typeof session> | null = null,
+    homeMode = false,
   ) {
     const workspaces = legacyRecoveryWorkspaces();
     workspaces.controls.permission_v2 = true;
@@ -2854,10 +2855,41 @@ describe("ThreadShell", () => {
           workspaceScope={workspaces.default_scope}
           workspaceControls={workspaces.controls}
           workspaces={workspaces}
+          homeMode={homeMode}
         />
       )),
     };
   }
+
+  it("starts Home in Sandbox and lets the owner choose Full", async () => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockResolvedValue("new-home-chat");
+    const { workspaces, element } = fullDraftShell(client, onCreateChat, null, true);
+    render(element);
+
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
+    await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "hi Home" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => expect(onCreateChat).toHaveBeenCalledWith(
+      workspaces.default_scope, "hi Home", null, { fullAccess: true },
+    ));
+  });
+
+  it.each([false, true])("does not carry a Full draft across Home (from Home: %s)", async (fromHome) => {
+    const user = (await import("@testing-library/user-event")).default.setup();
+    const client = makeClient();
+    const onCreateChat = vi.fn().mockResolvedValue("new-chat");
+    const { rerender } = render(fullDraftShell(client, onCreateChat, null, fromHome).element);
+
+    await user.click(screen.getByRole("button", { name: "Workspace access mode: Sandbox" }));
+    await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+    rerender(fullDraftShell(client, onCreateChat, null, !fromHome).element);
+
+    expect(screen.getByRole("button", { name: "Workspace access mode: Sandbox" })).toBeInTheDocument();
+  });
 
   it("switches a new chat to Full without creating it until the first send", async () => {
     const user = (await import("@testing-library/user-event")).default.setup();
