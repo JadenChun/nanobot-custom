@@ -153,21 +153,20 @@ async def test_home_context_is_turn_only_escaped_bounded_and_hides_archived(tmp_
     assert "Delivered_Card:" in block.content
     assert "Model_Hints:" in block.content
     assert "lookup_project_work" in block.content
-    assert "propose_work_action" in block.content
+    assert "manage_chats" in block.content
     # The policy line reflects live dispatch settings, not an increment label.
-    assert "routed sends are turned off" in block.content
+    assert "ask before every start or send" in block.content
     assert "Inc 3" not in block.content
 
 
-async def test_home_policy_line_names_enabled_dispatch_modes(tmp_path: Path) -> None:
+async def test_home_policy_line_describes_automatic_sandbox_delivery(tmp_path: Path) -> None:
     store_id = hashlib.sha256(str(tmp_path.resolve()).encode()).hexdigest()
     store = WorkStore.for_runtime(tmp_path, owner_store_id=store_id)
     await store.initialize()
     await store.create_project(name="Acme Proposal", purpose="Deliver Q4")
 
     config = _config(tmp_path)
-    config.superagent.dispatch.start = True
-    config.superagent.dispatch.next_turn = True
+    config.superagent.dispatch.auto_approve_chats = True
 
     provider = build_projects_runtime_context_provider(
         work_store=store,
@@ -185,9 +184,8 @@ async def test_home_policy_line_names_enabled_dispatch_modes(tmp_path: Path) -> 
         )
     )
     assert block is not None
-    assert "propose_then_owner_confirms" in block.content
-    assert "routed send modes enabled: start, next_turn;" in block.content
-    assert "steer" not in block.content.split("routed send modes enabled:")[1].split(";")[0]
+    assert "auto_approve_chats" in block.content
+    assert "Full access" in block.content
     assert "suggest_only" not in block.content
 
 
@@ -284,7 +282,7 @@ async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leaka
     assert "BEACON_SECRET_BUDGET" not in block.content
     assert "CONFIDENTIAL_SIBLING_WORKER_RESULT" not in block.content
     assert "lookup_project_work" not in block.content
-    assert "propose_work_action" not in block.content
+    assert "manage_chats" not in block.content
 
 
 async def test_unassigned_manual_chats_reset_sessions_and_helpers_return_none(

@@ -2680,6 +2680,21 @@ describe("useKohakuStream", () => {
     expect(result.current.runStartedAt).toBe(1_700_000_000);
   });
 
+  it("deduplicates Home inputs against live and replayed prompt IDs", () => {
+    const fake = fakeClient();
+    const saved: UIMessage[] = [{ id: "saved", promptId: "p1", role: "user", content: "Review", createdAt: 1 }];
+    const { result } = renderHook(() => useKohakuStream("chat-target", saved), { wrapper: wrap(fake.client) });
+    act(() => {
+      for (const id of ["p1", "p2", "p2"]) {
+        fake.emit("chat-target", { event: "user_message", chat_id: "chat-target", text: "Review",
+          starts_turn: false, provenance: { home_prompt_id: id } });
+      }
+    });
+    expect(result.current.messages).toEqual([saved[0], expect.objectContaining({
+      source: { kind: "home" }, promptId: "p2", content: "Review",
+    })]);
+  });
+
   it("projects a cross-session input with its public handle exactly once", () => {
     const fake = fakeClient();
     const { result } = renderHook(

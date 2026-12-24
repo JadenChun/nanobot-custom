@@ -982,12 +982,32 @@ class WebuiTurnCoordinator:
             metadata=outbound_metadata,
         ))
 
+    async def _publish_home_input(self, event: InjectionCommitted | UserInputCommitted) -> None:
+        source = event.context.metadata.get(WEBUI_DISPLAY_SOURCE_KEY)
+        if (not event.input or not isinstance(source, SourceState)
+                or source.session_key != event.context.session_key):
+            return
+        saved = self.sessions.read_saved_source_metadata(source.session_key)
+        if not saved or not saved.webui or not source.same_origin(saved.state):
+            return
+        await self.bus.publish_outbound(outbound_message_for_event(
+            channel="websocket", chat_id=event.context.chat_id,
+            event=UserInputEvent(
+                content=event.input.content, created_at_ms=event.input.created_at_ms,
+                provenance={"home_prompt_id": event.input.event_id}, input=event.input,
+            ),
+            metadata=dict(event.context.metadata),
+        ))
+
     async def _handle_injection_committed(self, event: InjectionCommitted) -> None:
         """Publish the owner receipt for guidance committed into a running turn."""
         if event.context.channel == "system":
             await self._publish_committed_session_message(event)
             return
         if not self._is_websocket_event(event.context):
+            return
+        if event.context.metadata.get("_home_dispatch"):
+            await self._publish_home_input(event)
             return
         metadata = event.context.metadata
         turn_id = metadata.get(WEBUI_TURN_METADATA_KEY)
@@ -1023,6 +1043,9 @@ class WebuiTurnCoordinator:
             await self._publish_committed_session_message(event)
             return
         if not self._is_websocket_event(event.context):
+            return
+        if event.context.metadata.get("_home_dispatch"):
+            await self._publish_home_input(event)
             return
         raw_turn_id = event.context.metadata.get(WEBUI_TURN_METADATA_KEY)
         turn_id = raw_turn_id if isinstance(raw_turn_id, str) and raw_turn_id else None

@@ -3906,11 +3906,17 @@ class SessionManager:
         self._overflow_cache.pop(key, None)
         self._mode_bindings.pop(key, None)
 
-    def delete_session(self, key: str) -> bool:
+    def delete_session(self, key: str, *, expected_source: "SourceState | None" = None) -> bool:
         """Delete a persisted session and invalidate its cache entry."""
+        if expected_source is not None:
+            saved = self.read_saved_source_metadata(key)
+            if not saved or saved.state != expected_source or saved.has_execution_lease or not saved.webui:
+                return False
         self._retire_permissions_for_lifecycle(key, "session_deleted")
         if self._mode_resolver is not None:
-            deleted = self._mode_resolver.delete(key)
+            deleted = self._mode_resolver.delete(key, expected_source=expected_source)
+            if expected_source is not None and not deleted:
+                return False
             if deleted:
                 self.invalidate(key)
                 from kohaku.session.canonical_event_index import delete_event_index

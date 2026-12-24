@@ -4882,6 +4882,8 @@ class AgentLoop:
                         image_paths,
                     )
                     image_paths = image_paths or None
+                if for_external:
+                    content = external_prompt(content, pending_msg.metadata)
                 if for_external and image_paths:
                     content += "\n\nAttachments:\n" + "\n".join(image_paths)
                 user_content = self.context.build_user_content(
@@ -5095,6 +5097,14 @@ class AgentLoop:
                     handle.can_steer = False
                     return []
             return await _drain_pending(limit=limit, before_first=before_first, for_external=for_external)
+
+        def external_prompt(text: str, metadata: dict[str, Any]) -> str:
+            if not metadata.get("_home_dispatch"):
+                return text
+            return text + (
+                "\n\n[Kohaku] Use report_work_update for progress or blockers. "
+                "Report the final result once with covers_turn=true."
+            )
 
         async def _drain_external_steer(
             before_first: Callable[[], Awaitable[None]], terminal: bool,
@@ -5357,7 +5367,8 @@ class AgentLoop:
                     )
                 return await run_direct_turn(
                     self.external_harness, context=run_context, binding=binding,
-                    scope=effective_scope, prompt=transcript_input.current_message or "",
+                    scope=effective_scope,
+                    prompt=external_prompt(transcript_input.current_message or "", request_metadata),
                     runtime=runtime, hook=hook, events=events, permissions=permissions,
                     policy=ExternalToolPolicy(
                         mode="full_access" if full else "sandbox",

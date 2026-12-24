@@ -523,7 +523,7 @@ def superagent_model_routing_payload(config: Config) -> dict[str, Any]:
         "main_assistant_locality": main_locality,
         "role_defaults": role_defaults_payload,
         "available_presets": available_presets,
-        "auto_approve_session_launch": config.superagent.dispatch.auto_approve,
+        "auto_approve_chats": config.superagent.dispatch.auto_approve_chats,
     }
 
 
@@ -560,7 +560,9 @@ def update_model_routing_settings(
         "role_defaults",
         "roleDefaults",
         "auto_approve_session_launch",
-        "autoApproveSessionLaunch",
+        "autoApproveSessionLaunch",  # Older phones may still send this.
+        "auto_approve_chats",
+        "autoApproveChats",
     }
     unexpected = set(payload.keys()) - allowed_top_keys
     if unexpected:
@@ -668,16 +670,16 @@ def update_model_routing_settings(
 
     has_auto, raw_auto = _extract_single_alias(
         payload,
-        "auto_approve_session_launch",
-        "autoApproveSessionLaunch",
+        "auto_approve_chats",
+        "autoApproveChats",
     )
     if has_auto:
         if not isinstance(raw_auto, bool):
             raise ModelRoutingError(
                 "invalid_request",
-                "auto_approve_session_launch must be a boolean.",
+                "auto_approve_chats must be a boolean.",
             )
-        config.superagent.dispatch.auto_approve = raw_auto
+        config.superagent.dispatch.auto_approve_chats = raw_auto
 
     config.superagent.model_routing = SuperAgentModelRoutingConfig(
         main_assistant=main_assistant,

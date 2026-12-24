@@ -2253,7 +2253,7 @@ export type InboundEvent =
       cli_apps?: UICliAppAttachment[];
       mcp_presets?: UIMcpPresetAttachment[];
       session_mentions?: SessionMention[];
-      provenance?: { session_message?: UISessionMessage };
+      provenance?: { session_message?: UISessionMessage; home_prompt_id?: string };
     }
   | ({
       event: "message";

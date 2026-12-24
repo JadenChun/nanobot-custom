@@ -10,6 +10,8 @@ from typing import Literal, cast
 
 from loguru import logger
 
+from kohaku.agent.tools.context import current_request_context
+from kohaku.projects.context_provider import is_home_assistant_context
 from kohaku.projects.models import SourceOriginLike, utc_now
 from kohaku.projects.store import (
     MemoryExclusionMarkersError,
@@ -93,6 +95,36 @@ class ProjectMemoryGuard:
             isinstance(home_key, str) and bool(home_key.strip()) and home_key == session_key,
             False,
         )
+
+    def home_search_projects(self) -> dict[str, tuple[str, str, int, str]]:
+        """Return current source identities and labels for a Home search only."""
+        ctx = current_request_context()
+        if (not self._work_store or not ctx or not ctx.source_state or not ctx.session_key
+                or ctx.channel != "websocket" or not self._is_home_session(ctx.session_key)[0]
+                or not is_home_assistant_context(ctx, home_session_key=ctx.session_key)):
+            return {}
+        identity = ctx.source_state.store_identity
+        if self._store_identity and identity != self._store_identity:
+            return {}
+
+        def read(c: sqlite3.Connection) -> dict[str, tuple[str, str, int, str]]:
+            return {
+                key: (identity, incarnation, generation, name)
+                for key, incarnation, generation, name in c.execute(
+                    """SELECT a.session_key, a.incarnation, a.generation, p.name
+                       FROM assignments a JOIN projects p ON p.id=a.project_id
+                       WHERE a.store_identity=? AND a.active=1 AND NOT EXISTS (
+                         SELECT 1 FROM memory_exclusions x WHERE x.store_identity=a.store_identity
+                         AND x.session_key=a.session_key AND x.reason!='project_linked'
+                         AND (x.incarnation IS NULL OR x.incarnation=a.incarnation)
+                         AND (x.generation IS NULL OR x.generation=a.generation))""", (identity,),
+                ) if not self._orphan_exclusions or self._orphan_exclusions.is_session_memory_eligible(key)
+            }
+
+        try:
+            return self._work_store.run_read_sync(read)
+        except (WorkStoreError, OSError, sqlite3.Error):
+            return {}
 
     def is_session_memory_eligible(
         self,

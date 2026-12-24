@@ -530,6 +530,13 @@ export function HomeView({
                                   </button>
                                 </div>
 
+                                {row.active_dispatches?.some(item => item.status === "consumed"
+                                  && item.operation_id.startsWith("dispatch_prop_")) && (
+                                  <button type="button" onClick={() => onOpenChat(row.session_key)}
+                                    className="touch-target max-w-full truncate text-xs text-muted-foreground underline underline-offset-2">
+                                    {t("projects.monitor.sentTo", { defaultValue: "Sent to {{chat}}", chat: label })}
+                                  </button>
+                                )}
                                 {statusText ? (
                                   <div
                                     className={

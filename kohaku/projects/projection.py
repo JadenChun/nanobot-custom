@@ -635,9 +635,6 @@ class ProjectsReadProjection:
             if p.get("sending") or p.get("blocked_reason"):
                 continue
             mode = {"steer_active": "steer", "queue_next_turn": "next_turn"}.get(p["mode"], "start")
-            if config and not getattr(config.superagent.dispatch, mode):
-                p["blocked_reason"] = "The owner disabled this dispatch mode."
-                continue
             if config and p.get("model_choice"):
                 from kohaku.projects.model_routing import ResolvedModelChoice, recheck_model_choice
 
@@ -650,6 +647,10 @@ class ProjectsReadProjection:
             key = p["destination_session_key"]
             saved = metadata.saved.get(key)
             target = saved[1] if saved else None
+            if p.get("timing") or p.get("chat_action"):
+                if not target or not SourceOrigin.model_validate(p["expected_origin"]).same_origin(target.state):
+                    p["blocked_reason"] = "The chat changed. Look it up again."
+                continue
             if (not target or not SourceOrigin.model_validate(p["expected_origin"]).same_origin(target.state)
                     or (mode == "start" and (target.has_execution_lease
                                             or target.state.revision != p["start_revision"]))):
@@ -678,7 +679,7 @@ class ProjectsReadProjection:
         if cfg is None:
             return self._capabilities
         return self._capabilities.model_copy(
-            update={"auto_approve": cfg.superagent.dispatch.auto_approve}
+            update={"auto_approve": cfg.superagent.dispatch.auto_approve_chats}
         )
 
     def _current_config(self) -> Config | None:

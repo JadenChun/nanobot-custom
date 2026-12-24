@@ -479,3 +479,64 @@ async def test_work_store_failure_keeps_linked_sessions_excluded_and_ordinary_me
         assert direct.content == "Acknowledged."
     finally:
         await loop.aclose()
+
+
+async def test_home_private_search_and_immediate_notes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+    from dataclasses import replace
+
+    from kohaku.agent.tools.context import RequestContext, request_context
+    from kohaku.projects.assistant_tools import RememberTool
+
+    config = _make_config(tmp_path, monkeypatch)
+    loop = AgentLoop.from_config(config, tool_registry=ToolRegistry(), provider=_OfflineIsolationProvider())
+    try:
+        home, worker = 'websocket:home', 'websocket:worker'
+        for key in (home, worker):
+            loop.sessions.get_or_create(key).metadata['webui'] = True
+        origin = _seed_canonical_exchange(loop, worker, _ACME_PHRASE)
+        _seed_canonical_exchange(loop, home, 'Welcome')
+        from types import SimpleNamespace
+
+        def saved(key: str):
+            return SimpleNamespace(webui=True, state=loop.sessions.source_backend(key).source.load_source_snapshot(key).state)
+
+        monkeypatch.setattr(loop.sessions, 'read_saved_source_metadata', saved)
+        work = WorkStore.for_runtime(tmp_path / 'instance', owner_store_id=origin.store_identity)
+        project = await work.create_project(name='Acme')
+        await work.link_session(origin=origin, project_id=project.id, role='Drafting')
+        guard = ProjectMemoryGuard(work, store_identity=origin.store_identity,
+                                   home_session_key_provider=lambda: home)
+        loop.set_memory_eligibility_checker(guard)
+        search = MemorySearchTool(config.workspace_path, loop.sessions,
+            ResourceAccessPolicy(workspace=config.workspace_path, restrict_to_workspace=True),
+            eligibility_checker=guard)
+        tool = RememberTool(loop.memory_pipeline, loop.sessions, lambda: home)
+        quote = 'Remember my preference for marigolds'
+        ctx = RequestContext(channel='websocket', chat_id='home', session_key=home,
+            original_user_text=quote, source_state=loop.sessions.read_saved_source_metadata(home).state)
+        args = dict(note='Prefers marigolds', request_quote=quote)
+        for other in (replace(ctx, sender_id='subagent'), replace(ctx, session_key=worker)):
+            with request_context(other):
+                assert await search.execute(_ACME_PHRASE) == '[]'
+                assert (await tool.execute(**args)).is_error
+        with request_context(ctx):
+            hit, = json.loads(await search.execute(_ACME_PHRASE))
+            assert hit['project'] == 'Acme' and hit['source'] == worker
+            assert (await tool.execute(note='Wrong', request_quote='not in the message')).is_error
+            note = await tool.execute(**args)
+            assert note.endswith(': Prefers marigolds'), note
+            assert await tool.execute(**args) == note
+        assert await search.execute(_ACME_PHRASE) == '[]'
+        assert len(loop.memory_pipeline._state().pending_rollouts) == 1
+        for scope in ('all', 'memory'):
+            assert 'Prefers marigolds' in await search.execute('marigolds', scope=scope)
+        with sqlite3.connect(config.workspace_path / 'memory' / 'memory_index.sqlite') as db:
+            assert not db.execute('SELECT 1 FROM content WHERE source=?', (worker,)).fetchall()
+        assert _ACME_PHRASE not in loop.memory_pipeline.raw_path.read_text()
+        assert note in loop.memory_pipeline.raw_path.read_text()
+        await guard.mark_session_excluded(origin=origin, reason='manual_exclusion')
+        with request_context(ctx):
+            assert await search.execute(_ACME_PHRASE) == '[]'
+    finally:
+        await loop.aclose()

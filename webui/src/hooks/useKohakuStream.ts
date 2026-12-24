@@ -356,6 +356,15 @@ function appendProjectedSessionInput(
   messages: UIMessage[],
   event: Extract<InboundEvent, { event: "user_message" }>,
 ): UIMessage[] {
+  const promptId = event.provenance?.home_prompt_id;
+  if (promptId) {
+    if (messages.some((message) => message.promptId === promptId)) return messages;
+    return [...messages, {
+      id: `home:${promptId}`, promptId, role: "user", content: event.text,
+      createdAt: event.created_at_ms ?? Date.now(), source: { kind: "home" },
+      ...turnFieldsFromEvent(event, "user"),
+    }];
+  }
   const sessionMessage = event.provenance?.session_message;
   const messageId = sessionMessage?.message_id?.trim();
   if (!sessionMessage || !messageId) return messages;
@@ -1426,7 +1435,7 @@ export function useKohakuStream(
         return;
       }
       if (ev.event === "user_message") {
-        if (ev.provenance?.session_message) {
+        if (ev.provenance?.session_message || ev.provenance?.home_prompt_id) {
           flushPendingStreamEvents({ closeAnswerSegment: true });
           clearActivitySegment();
           setIsStreaming(true);

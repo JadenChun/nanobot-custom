@@ -158,7 +158,7 @@ async def test_home_archives_and_unarchives_project(tmp_path: Path) -> None:
     ]
 
 
-async def test_home_archives_and_restores_a_session(tmp_path: Path) -> None:
+async def test_manage_projects_cannot_archive_chats_without_a_card(tmp_path: Path) -> None:
     store, projection, mutations = await _env(tmp_path)
     tool = _tool(projection, mutations)
     project = await store.create_project(name="Sample")
@@ -167,19 +167,9 @@ async def test_home_archives_and_restores_a_session(tmp_path: Path) -> None:
         origin=SourceOrigin(store_identity=store.owner_store_id, session_key="websocket:draft",
                             incarnation="inc", generation=0),
     )
-    target = {"project_id": project.id, "assignment_id": link.id}
     with request_context(_home_ctx()):
-        archived = json.loads(str(await tool.execute(action="archive_session", **target)))
-        assert archived["archived"] is True and archived["changed"] is True
-        detail = await projection.detail(project.id)
-        assert detail is not None
-        assert [row.assignment_id for row in detail.archived_sessions] == [link.id]
-        restored = json.loads(str(await tool.execute(action="restore_session", **target)))
-        assert restored["archived"] is False and restored["changed"] is True
-        missing = await tool.execute(
-            action="archive_session", project_id=project.id, assignment_id="asg_missing")
-        incomplete = await tool.execute(action="archive_session", project_id=project.id)
-    assert "no linked session" in str(missing)
-    assert "needs a project_id and an assignment_id" in str(incomplete)
-    refused = await tool.execute(action="archive_session", **target)
-    assert "only available to the Kohaku Home" in str(refused)
+        for action in ("archive_session", "restore_session"):
+            assert action not in tool.parameters["properties"]["action"]["enum"]
+            result = await tool.execute(action=action, project_id=project.id, assignment_id=link.id)
+            assert result.is_error
+    assert await store.get_assignment(link.id) == link

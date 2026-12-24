@@ -44,10 +44,11 @@ from kohaku.gateway.runtime import GatewayInstance
 from kohaku.projects.assistant_tools import (
     HOME_ASSISTANT_TOOL_NAMES,
     LOOKUP_TOOL_NAME,
+    MANAGE_CHATS_TOOL_NAME,
     MANAGE_PROJECTS_TOOL_NAME,
-    PROPOSE_TOOL_NAME,
     LookupProjectWorkTool,
-    ProposeWorkActionTool,
+    ManageChatsTool,
+    RememberTool,
 )
 from kohaku.projects.context_provider import (
     build_projects_runtime_context_provider,
@@ -484,7 +485,7 @@ def attach_home_assistant_tools(
 ) -> None:
     """Register the Kohaku Home project tools for the Home session only.
 
-    ``lookup_project_work`` and ``propose_work_action`` are always attached;
+    ``lookup_project_work`` and ``manage_chats`` are always attached;
     ``manage_projects`` is attached when an owner mutation service is available.
     """
     lookup_tool = LookupProjectWorkTool(
@@ -492,24 +493,19 @@ def attach_home_assistant_tools(
         projection=projection,
         home_session_key=home_session_key_provider,
     )
-    propose_tool = ProposeWorkActionTool(
-        work_store=work_store,
-        projection=projection,
+    chat_tool = ManageChatsTool(
         home_session_key=home_session_key_provider,
-        config_provider=config_provider,
-        presentations=presentations,
-        source_reader=source_reader,
-        run_state_reader=run_state_reader,
-        approvals_reader=approvals_reader,
-        session_reader=session_reader,
-        default_workspace=default_workspace,
+        creation=mutations.creation if mutations else None,
     )
-    if mutations is not None:
-        propose_tool.creation = mutations.creation
     home_tools: list[tuple[str, Tool]] = [
         (LOOKUP_TOOL_NAME, lookup_tool),
-        (PROPOSE_TOOL_NAME, propose_tool),
+        (MANAGE_CHATS_TOOL_NAME, chat_tool),
     ]
+    if mutations and mutations.creation:
+        agent = mutations.creation.runtime.agent
+        home_tools.append(("remember", RememberTool(
+            agent.memory_pipeline, agent.sessions, home_session_key_provider,
+        )))
     if mutations is not None:
         home_tools.append((
             MANAGE_PROJECTS_TOOL_NAME,
@@ -603,7 +599,7 @@ def _run_gateway(
     from kohaku.agent.loop import AgentLoop
     from kohaku.agent.model_presets import load_model_preset_catalog
     from kohaku.channels.manager import ChannelManager
-    from kohaku.config.loader import get_config_path
+    from kohaku.config.loader import get_config_path, load_config
     from kohaku.config.watcher import watch_config_file
     from kohaku.gateway.runtime import (
         GatewayClientLease,
@@ -655,6 +651,9 @@ def _run_gateway(
     projects_invalidator: ProjectsInvalidationCoordinator | None = None
     projects_identity_notice: str | None = None
     question_tool: AskUserTool | None = None
+
+    def live_home_config() -> Config:
+        return load_config(Path(config_path), apply_network_policy=False)
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
@@ -730,8 +729,10 @@ def _run_gateway(
                 orphan_exclusions=orphan_exclusions,
             )
             assert exec_sessions is not None
+
             dispatch_runtime = GatewayDispatch(
-                work_store, agent, config, exec_sessions, projects_invalidator
+                work_store, agent, config, exec_sessions, projects_invalidator,
+                config_provider=live_home_config,
             )
             projects_projection = ProjectsReadProjection(
                 work_store,
@@ -743,7 +744,7 @@ def _run_gateway(
                 # ask_user is registered after channels exist, so read it at request time.
                 questions_reader=lambda: question_tool.pending() if question_tool else [],
                 session_metadata_reader=session_manager,
-                config_provider=lambda: config,
+                config_provider=live_home_config,
                 mutations_enabled=True,
             )
             projects_mutations = ProjectsMutationService(
@@ -1073,6 +1074,8 @@ def _run_gateway(
                         projects_retention.start()
                     if http_handler is not None:
                         http_handler.projects_mutations = projects_mutations
+                        if projects_mutations and projects_mutations.creation:
+                            projects_mutations.creation.delete_chat = http_handler.delete_home_chat
                     attach_reporting_tool(
                         agent.tools,
                         work_store,
@@ -1085,7 +1088,7 @@ def _run_gateway(
                                 work_store=work_store,
                                 projection=projects_projection,
                                 home_session_key_provider=_home_key,
-                                config_provider=lambda: config,
+                                config_provider=live_home_config,
                                 presentations=presentations,
                             )
                         )
@@ -1094,7 +1097,7 @@ def _run_gateway(
                             work_store=work_store,
                             projection=projects_projection,
                             home_session_key_provider=_home_key,
-                            config_provider=lambda: config,
+                            config_provider=live_home_config,
                             presentations=presentations,
                             source_reader=agent.sessions,
                             run_state_reader=agent.run_control,

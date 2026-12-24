@@ -223,20 +223,36 @@ def normalize_webui_sidebar_state(raw: Any) -> dict[str, Any]:
     return state
 
 
-def read_webui_sidebar_state() -> dict[str, Any]:
+def read_webui_sidebar_state(*, strict: bool = False) -> dict[str, Any]:
     path = webui_sidebar_state_path()
     if not path.is_file():
         return default_webui_sidebar_state()
     try:
         if path.stat().st_size > _MAX_STATE_FILE_BYTES:
+            if strict:
+                raise ValueError("Sidebar state too large")
             logger.warning("webui sidebar state too large, ignoring: {}", path)
             return default_webui_sidebar_state()
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, json.JSONDecodeError) as e:
+        if strict:
+            raise
         logger.warning("read webui sidebar state failed {}: {}", path, e)
         return default_webui_sidebar_state()
+    if strict and (not isinstance(raw, dict) or not isinstance(cast(dict[str, Any], raw).get("archived_keys", []), list)):
+        raise ValueError("Invalid sidebar state")
     return normalize_webui_sidebar_state(raw)
+
+
+def set_chat_archived(key: str, archived: bool) -> None:
+    """Preserve all other sidebar choices while applying an approved chat action."""
+    with _SIDEBAR_STATE_WRITE_LOCK:
+        state = read_webui_sidebar_state(strict=True)
+        keys = [item for item in state["archived_keys"] if item != key]
+        if archived:
+            keys.append(key)
+        _write_webui_sidebar_state({**state, "archived_keys": keys})
 
 
 def write_webui_sidebar_state(raw: dict[str, Any]) -> dict[str, Any]:

@@ -1,11 +1,11 @@
-"""Tests for main-assistant-only lookup_project_work and suggest-only propose_work_action."""
+"""Tests for main-assistant-only lookup_project_work and manage_chats."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,13 +18,13 @@ from kohaku.cli.gateway_runtime import attach_home_assistant_tools, attach_repor
 from kohaku.config.schema import Config, ModelPresetConfig, ProviderConfig, ProvidersConfig
 from kohaku.projects.assistant_tools import (
     LOOKUP_TOOL_NAME,
-    PROPOSE_TOOL_NAME,
+    MANAGE_CHATS_TOOL_NAME,
     LookupProjectWorkTool,
-    ProposeWorkActionTool,
+    ManageChatsTool,
     WorkProposalPayload,
 )
 from kohaku.projects.models import SourceOrigin, WorkEntryPayload
-from kohaku.projects.presentations import PresentationItem, PresentationStore
+from kohaku.projects.presentations import PresentationStore
 from kohaku.projects.projection import ProjectsReadProjection
 from kohaku.projects.reporting_tool import REPORTING_TOOL_NAME
 from kohaku.projects.store import WorkStore
@@ -296,21 +296,21 @@ async def test_tool_visibility_gating_home_only_never_workers_or_helpers(tmp_pat
 
     with request_context(home_ctx):
         names = {registry.schema_name(s) for s in registry.get_definitions()}
-        assert {LOOKUP_TOOL_NAME, PROPOSE_TOOL_NAME} <= names
+        assert {LOOKUP_TOOL_NAME, MANAGE_CHATS_TOOL_NAME} <= names
         assert REPORTING_TOOL_NAME not in names
         assert registry.dispatch_error(LOOKUP_TOOL_NAME) is None
-        assert registry.dispatch_error(PROPOSE_TOOL_NAME) is None
+        assert registry.dispatch_error(MANAGE_CHATS_TOOL_NAME) is None
 
     for non_home_ctx in (worker_ctx, helper_ctx, manual_ctx):
         with request_context(non_home_ctx):
             names = {registry.schema_name(s) for s in registry.get_definitions()}
             assert LOOKUP_TOOL_NAME not in names
-            assert PROPOSE_TOOL_NAME not in names
+            assert MANAGE_CHATS_TOOL_NAME not in names
             assert registry.dispatch_error(LOOKUP_TOOL_NAME) is not None
-            assert registry.dispatch_error(PROPOSE_TOOL_NAME) is not None
+            assert registry.dispatch_error(MANAGE_CHATS_TOOL_NAME) is not None
             err_res = await registry.execute(
-                PROPOSE_TOOL_NAME,
-                {"user_intent": "test", "mode": "read_only"},
+                MANAGE_CHATS_TOOL_NAME,
+                {"action": "cancel", "proposal_id": "prop_old"},
             )
             assert "only available to the Kohaku Home main assistant" in str(err_res)
 
@@ -345,592 +345,110 @@ async def test_lookup_project_work_finds_visible_and_withholds_archived(tmp_path
         assert archived_payload["matches"] == []
 
 
-async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["read_only", "clarify", "start_fresh", "reuse_idle"])
+def test_old_cards_still_parse(mode: str) -> None:
+    card = WorkProposalPayload.model_validate({
+        "proposal_id": "prop_old", "mode": mode, "fit_rationale": "old card",
+        "workspace_scope": {"shared_context_summary": "old"},
+    })
+    assert card.chat_action is None and not card.full_access and not card.managed
+
+
+@pytest.mark.parametrize("mode", ["idle", "steer", "queue", "fallback", "reset"])
+async def test_manage_chats_targets_the_listed_origin(tmp_path: Path, monkeypatch, mode: str) -> None:
+    from kohaku.projects.creation import ProjectCreation
+    from kohaku.session.session_handles import SessionHandleResolver
+
     env = await _seed_environment(tmp_path)
-    tool = ProposeWorkActionTool(
-        work_store=env["store"],
-        projection=env["projection"],
-        home_session_key="websocket:home",
-        config_provider=lambda: env["cfg"],
-        presentations=env["presentations"],
-        source_reader=env["source_reader"],
-        run_state_reader=env["run_state_reader"],
-        approvals_reader=env["approvals_reader"],
-        default_workspace=tmp_path / "workspace",
+    origin = env["draft_origin"]
+    reader = env["source_reader"]
+    key = origin.session_key
+    state = reader.items[key].state
+    home = env["home_origin"]
+    ctx = RequestContext(channel="websocket", chat_id="home", session_key=home.session_key,
+                         source_state=home, listed_chats={"kumo": state})
+    monkeypatch.setattr(SessionHandleResolver, "resolve", lambda *_: SimpleNamespace(session_key=key))
+    reader.read_session_metadata = lambda _: {"metadata": {"title": "Draft"}}
+    if mode == "reset":
+        reader.items[key] = replace(reader.items[key], state=replace(state, generation=1))
+    elif mode != "idle":
+        env["run_state_reader"].states[key] = dict(
+            state="running", source_incarnation=origin.incarnation, run_id="run", turn_id="turn",
+            can_steer=mode != "fallback",
+        )
+    runtime = SimpleNamespace(
+        agent=SimpleNamespace(sessions=reader, run_control=env["run_state_reader"]),
+        dispatcher=SimpleNamespace(store=env["store"]),
+        approval=SimpleNamespace(sandbox=lambda _: True, enabled=lambda: False),
+        invalidator=SimpleNamespace(notify_work_changed=lambda **_: None),
     )
-    home_ctx = RequestContext(
-        channel="websocket",
-        chat_id="home",
-        session_key="websocket:home",
-        message_id="msg-home-turn-1",
-        source_state=env["home_origin"],
+    creation = ProjectCreation(runtime)
+    tool = ManageChatsTool(home_session_key=home.session_key, creation=creation)
+    message = "Don't include the tests. Keep the data intact."
+    args = dict(action="send", chat="@kumo", message=message, summary="Draft review",
+                timing="after" if mode == "queue" else "now")
+    with request_context(ctx):
+        assert (await tool.execute(**args, automatic=True)).is_error
+        result = await tool.execute(**args)
+        if mode == "reset":
+            assert result.is_error and "changed" in result
+            return
+        card = WorkProposalPayload.model_validate_json(result)
+        assert card.expected_origin == origin and card.instruction == message and card.managed
+        assert card.mode == {"idle": "reuse_idle", "steer": "steer_active"}.get(mode, "queue_next_turn")
+        if mode == "fallback":
+            assert any("Cannot steer" in warning for warning in card.warnings)
+        if mode == "steer":
+            assert (card.target_turn_id, card.target_run_id) == ("turn", "run")
+        if mode in ("queue", "fallback"):
+            assert card.predecessor_turn_id == "turn"
+        assert (await tool.execute(action="cancel")).is_error
+        result = await tool.execute(action="cancel", proposal_id=card.proposal_id)
+        assert json.loads(result)["state"] == "dismissed"
+
+
+@pytest.mark.parametrize('changed', [False, True])
+async def test_stop_card_targets_only_the_listed_run(tmp_path: Path, monkeypatch, changed: bool) -> None:
+    from kohaku.projects.creation import ProjectCreation
+    from kohaku.session.session_handles import SessionHandleResolver
+
+    env = await _seed_environment(tmp_path)
+    home, origin = env['home_origin'], env['draft_origin']
+    reader, runs = env['source_reader'], env['run_state_reader']
+    reader.items[home.session_key] = _FakeSavedMetadata(state=home)
+    key = origin.session_key
+    ctx = RequestContext(channel='websocket', chat_id='home', session_key=home.session_key,
+                         source_state=home, listed_chats={'kumo': reader.items[key].state})
+    monkeypatch.setattr(SessionHandleResolver, 'resolve', lambda *_: SimpleNamespace(session_key=key))
+    reader.read_session_metadata = lambda _: {'metadata': {'title': 'Draft'}}
+    runs.states[key] = dict(can_stop=True, source_incarnation=origin.incarnation,
+                            turn_id='turn', run_id='first')
+    tasks, stops = [], []
+
+    async def stop(target):
+        assert target.chat_id == 'acme-drafting' and target.source_incarnation == origin.incarnation
+        assert target.turn_id == 'turn' and target.run_id == 'first'
+        if target.run_id != runs.states[key]['run_id']:
+            return False
+        stops.append(target)
+        return True
+
+    runtime = SimpleNamespace(
+        agent=SimpleNamespace(sessions=reader, run_control=runs, stop_run_target=stop),
+        dispatcher=SimpleNamespace(store=env['store']), spawn=tasks.append,
+        invalidator=SimpleNamespace(notify_work_changed=lambda **_: None),
     )
-
-    with request_context(home_ctx):
-        # 1. read_only status query
-        ro = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="How is Acme Proposal going?",
-                mode="read_only",
-                project_id=env["acme"].id,
-            )
-        )
-        assert ro.mode == "read_only"
-        assert ro.executable_in_inc3 is False
-        assert ro.workspace_scope.grants_new_access is False
-        assert ro.presentation_id is not None
-
-        # 2. reuse_idle (suggest-only: executable_in_inc3 is ALWAYS False, grants_new_access is False)
-        reuse = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Continue drafting the cost breakdown using the RM 22,000 ceiling.",
-                mode="reuse_idle",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_draft"].id,
-                instruction="Continue drafting the cost breakdown using the RM 22,000 ceiling.",
-                evidence_ids=[env["budget_note"].id],
-            )
-        )
-        assert reuse.mode == "reuse_idle"
-        assert reuse.executable_in_inc3 is False
-        assert reuse.workspace_scope.grants_new_access is False
-        assert reuse.destination_assignment_id == env["asgn_draft"].id
-        assert reuse.destination_session_key == "websocket:acme-drafting"
-        assert reuse.model_choice is not None
-        assert reuse.model_choice.preset == "strata"
-        assert reuse.model_choice.locality == "local"
-        assert "Local (lm_studio / qwen2.5-32b)" in reuse.model_choice.locality_disclosure
-        assert reuse.source_evidence[0].verified is True
-
-        # 3. steer_active on running Research worker (with same model works, changing model clarifies)
-        steer_ok = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Also check annual pricing",
-                mode="steer_active",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_research"].id,
-                instruction="Also check annual pricing.",
-            )
-        )
-        assert steer_ok.mode == "steer_active"
-        assert steer_ok.executable_in_inc3 is False
-
-        steer_model_swap = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Steer research using strata",
-                mode="steer_active",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_research"].id,
-                instruction="Also check annual pricing.",
-                model_preset="strata",
-            )
-        )
-        assert steer_model_swap.mode == "clarify"
-        assert "steering_model_change_disallowed" in steer_model_swap.warnings
-
-        # 4. Negative instruction -> clarify, never proposes a send
-        neg = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Don't use RM 25,000",
-                mode="reuse_idle",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_draft"].id,
-                instruction="Use RM 25,000",
-            )
-        )
-        assert neg.mode == "clarify"
-        assert neg.executable_in_inc3 is False
-        assert neg.instruction is None
-        assert neg.clarification_prompt is not None
-        assert "negative_instruction_requires_clarification" in neg.warnings
-
-        # 5. A mode the tool does not offer is never acted on
-        unknown = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Use Net 30 for payment terms",
-                mode="confirm_decision",
-                project_id=env["acme"].id,
-            )
-        )
-        assert unknown.mode == "clarify"
-        assert unknown.executable_in_inc3 is False
-
-        # 6. Conflicting locality constraint -> clarify with disclosure
-        locality_conflict = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Continue research locally only",
-                mode="queue_next_turn",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_research"].id,
-                instruction="Summarize quotes",
-                model_preset="default",
-                requested_locality="local",
-            )
-        )
-        assert locality_conflict.mode == "clarify"
-        assert locality_conflict.executable_in_inc3 is False
-        assert "locality_mismatch" in locality_conflict.warnings
-        assert locality_conflict.model_choice is not None
-        assert locality_conflict.model_choice.matches_requested_locality is False
-
-        # 7. Cross-project evidence rejected -> clarify, zero leakage
-        cross_ev = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Continue drafting with beacon note",
-                mode="reuse_idle",
-                project_id=env["acme"].id,
-                destination_assignment_id=env["asgn_draft"].id,
-                instruction="Use budget",
-                evidence_ids=[env["beacon_entry"].id],
-            )
-        )
-        assert cross_ev.mode == "clarify"
-        assert "unverified_source_evidence" in cross_ev.warnings
-        assert "BEACON_ONLY_NOTE" not in json.dumps(cross_ev.model_dump(mode="json"))
-
-        # 8. Lookalike / ambiguous project target without project_id -> clarify
-        await env["store"].create_project(name="Acme Billing")
-        ambig = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Continue Acme",
-                mode="reuse_idle",
-                instruction="Keep going",
-            )
-        )
-        assert ambig.mode == "clarify"
-        assert "ambiguous_project_target" in ambig.warnings
-
-        # 9. Card ordinal binding + expiry -> clarify when expired
-        card = await env["presentations"].record_presentation(
-            origin=env["home_origin"],
-            message_id="msg-list-1",
-            audience="owner_home",
-            card_kind="projects_summary",
-            ttl_seconds=30.0,
-            items=[
-                PresentationItem(
-                    ordinal=1,
-                    item_type="project",
-                    item_id=env["acme"].id,
-                    project_id=env["acme"].id,
-                    revision=env["acme"].revision,
-                    label="Acme Proposal",
-                ),
-                PresentationItem(
-                    ordinal=2,
-                    item_type="project",
-                    item_id=env["beacon"].id,
-                    project_id=env["beacon"].id,
-                    revision=env["beacon"].revision,
-                    label="Beacon Audit",
-                ),
-            ],
-        )
-        ordinal_ok = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Check the second one",
-                mode="read_only",
-                card_reference="the second one",
-                presentation_id=card.id,
-            )
-        )
-        assert ordinal_ok.mode == "read_only"
-        assert ordinal_ok.project_id == env["beacon"].id
-        assert ordinal_ok.project_name == "Beacon Audit"
-
-        # Expire the card and retry -> clarify
-        env["clock"][0] = env["clock"][0] + timedelta(seconds=45)
-        ordinal_expired = WorkProposalPayload.model_validate_json(
-            await tool.execute(
-                user_intent="Check the second one",
-                mode="read_only",
-                card_reference="the second one",
-                presentation_id=card.id,
-            )
-        )
-        assert ordinal_expired.mode == "clarify"
-        assert "presentation_expired" in ordinal_expired.warnings
-
-
-_DISPATCH_FIELDS = {
-    "step_id", "step_revision", "assignment_revision", "expected_origin",
-    "target_run_id", "target_turn_id", "predecessor_turn_id",
-}
-
-
-async def _dispatch_proposal(env: Any, mode: str, **overrides: Any) -> WorkProposalPayload:
-    tool = ProposeWorkActionTool(
-        work_store=env["store"], projection=env["projection"], home_session_key="websocket:home",
-        config_provider=env["cfg"], source_reader=env["source_reader"],
-        run_state_reader=env["run_state_reader"], approvals_reader=env["approvals_reader"],
-        session_reader=env.get("session_reader"),
-    )
-    args: dict[str, Any] = dict(
-        user_intent="Continue the draft", mode=mode, project_id=env["acme"].id,
-        destination_assignment_id=env["asgn_draft"].id,
-        instruction="Continue the draft", record_presentation=False,
-    )
-    args.update(overrides)
-    with request_context(RequestContext(
-        channel="websocket", chat_id="home", session_key="websocket:home",
-        source_state=env["home_origin"],
-    )):
-        return WorkProposalPayload.model_validate_json(await tool.execute(**args))
-
-
-@pytest.mark.parametrize("mode", ["reuse_idle", "steer_active", "queue_next_turn"])
-async def test_dispatch_context_reads_store_and_session_and_round_trips(
-    tmp_path: Path, mode: str,
-) -> None:
-    from kohaku.projects.checkout_overlap import WriterInventory
-    from kohaku.projects.dispatcher import DispatchCapabilities, ProjectsDispatcher
-    from kohaku.projects.model_routing import ResolvedModelChoice
-    from tests.projects.test_dispatcher import Queue
-
-    env: Any = await _seed_environment(tmp_path)
-    key = env["draft_origin"].session_key
-    if mode != "reuse_idle":
-        env["run_state_reader"].states[key] = {
-            "state": "running", "source_incarnation": "inc-draft",
-            "run_id": "run-current", "turn_id": "turn-current", "can_steer": True,
-        }
-    # Fake dispatch fields supplied by the model are ignored.
-    proposal = await _dispatch_proposal(
-        env, mode, step_id="forged-step", step_revision=999, assignment_revision=999,
-        expected_origin={"session_key": "websocket:fake"},
-        target_run_id="forged-run", target_turn_id="forged-turn", predecessor_turn_id="forged-prev",
-        evidence_ids=[env["budget_note"].id],
-    )
-    assert proposal.mode == mode
-    # The proposed action is its own step; a later proposal for the same
-    # Project gets a distinct claim key and is never blocked by this one.
-    assert proposal.step_id == proposal.proposal_id
-    assert proposal.step_revision == 1
-    later = await _dispatch_proposal(env, mode, evidence_ids=[env["budget_note"].id])
-    assert later.step_id == later.proposal_id != proposal.step_id
-    assert proposal.assignment_revision == env["asgn_draft"].revision
-    assert proposal.expected_origin == env["draft_origin"]
-    assert proposal.target_run_id == ("run-current" if mode == "steer_active" else None)
-    assert proposal.target_turn_id == ("turn-current" if mode == "steer_active" else None)
-    assert proposal.predecessor_turn_id == ("turn-current" if mode == "queue_next_turn" else None)
-    assert proposal.model_choice is not None
-
-    draft_path, research_path = tmp_path / "draft", tmp_path / "research"
-    draft_path.mkdir()
-    research_path.mkdir()
-    binding = ResolvedModelChoice.model_validate(proposal.model_choice.model_dump())
-    dispatcher = ProjectsDispatcher(
-        env["store"], Queue(tmp_path / "queue"),
-        capabilities=DispatchCapabilities(True, True, True),
-        source_reader=env["source_reader"], config=env["cfg"], active_model=lambda *_: binding,
-        writers=lambda: WriterInventory({
-            env["asgn_draft"].id: draft_path, env["asgn_research"].id: research_path,
-        }),
-    )
-    response = await dispatcher.confirm_dispatch(
-        operation_id="op-proposal", project_id=proposal.project_id,
-        assignment_id=proposal.destination_assignment_id, instruction=proposal.instruction,
-        mode={"reuse_idle": "start", "steer_active": "steer", "queue_next_turn": "next_turn"}[mode],
-        model_binding=binding, **proposal.model_dump(include=_DISPATCH_FIELDS),
-    )
-    assert response["status"] == {
-        "reuse_idle": "authorized", "steer_active": "consumed", "queue_next_turn": "queued",
-    }[mode]
-
-
-async def test_next_turn_dispatch_context_uses_verified_settled_turn(tmp_path: Path) -> None:
-    env: Any = await _seed_environment(tmp_path)
-    key = env["draft_origin"].session_key
-    meta = env["source_reader"].items[key]
-    settled = _FakeSettledTurn(
-        store_identity=meta.state.store_identity, session_key=key, incarnation="inc-draft",
-        generation=0, turn_id="turn-settled", run_id="run-settled", source_revision=1,
-        event_count=2, settled_at="2026-12-13T12:00:00Z",
-    )
-    env["source_reader"].items[key] = replace(meta, last_settled_turn=settled)
-    proposal = await _dispatch_proposal(env, "queue_next_turn")
-    assert proposal.predecessor_turn_id == "turn-settled"
-    assert proposal.target_turn_id is None
-    assert proposal.expected_origin == env["draft_origin"]
-
-
-@pytest.mark.parametrize("problem", [
-    "no_predecessor", "wrong_settled_origin", "future_settled_revision",
-    "stopped_predecessor", "execution_lease", "run_origin_mismatch", "missing_turn",
-    "missing_run", "stopping", "steer_disabled", "recovery", "missing_source", "reader_error",
-])
-async def test_unresolved_dispatch_context_is_all_none_with_warning(
-    tmp_path: Path, problem: str,
-) -> None:
-    env: Any = await _seed_environment(tmp_path)
-    key = env["draft_origin"].session_key
-    mode = "queue_next_turn"
-    args: dict[str, Any] = {}
-    meta = env["source_reader"].items[key]
-    if problem in {"wrong_settled_origin", "future_settled_revision", "stopped_predecessor"}:
-        settled = _FakeSettledTurn(
-            store_identity=meta.state.store_identity, session_key=key,
-            incarnation="wrong" if problem == "wrong_settled_origin" else "inc-draft",
-            generation=0, turn_id="turn-settled", run_id="run-settled",
-            source_revision=99 if problem == "future_settled_revision" else 1,
-            event_count=2, settled_at="2026-12-13T12:00:00Z",
-            disposition="stopped" if problem == "stopped_predecessor" else "completed",
-        )
-        env["source_reader"].items[key] = replace(meta, last_settled_turn=settled)
-    elif problem == "execution_lease":
-        env["source_reader"].items[key] = replace(meta, has_execution_lease=True)
-    elif problem == "recovery":
-        env["source_reader"].items[key] = replace(meta, recovery_required=True)
-    elif problem == "missing_source":
-        del env["source_reader"].items[key]
-    elif problem == "reader_error":
-        def fail(_key: str) -> None:
-            raise OSError("reader unavailable")
-        env["run_state_reader"].snapshot = fail
-    elif problem != "no_predecessor":
-        mode = "steer_active" if problem == "steer_disabled" else mode
-        env["run_state_reader"].states[key] = {
-            "state": "stopping" if problem == "stopping" else "running",
-            "source_incarnation": "wrong" if problem == "run_origin_mismatch" else "inc-draft",
-            "turn_id": None if problem == "missing_turn" else "turn-current",
-            "run_id": None if problem == "missing_run" else "run-current", "can_steer": False,
-        }
-    proposal = await _dispatch_proposal(env, mode, **args)
-    assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
-    if proposal.mode != "clarify":
-        assert any("Dispatch context could not be verified" in warning for warning in proposal.warnings)
-
-
-@pytest.mark.parametrize("mode", ["read_only", "clarify", "start_fresh"])
-async def test_non_dispatch_proposals_and_legacy_payloads_have_no_dispatch_fields(
-    tmp_path: Path, mode: str,
-) -> None:
-    env: Any = await _seed_environment(tmp_path)
-    proposal = await _dispatch_proposal(env, mode)
-    assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
-    legacy = WorkProposalPayload.model_validate_json(proposal.model_dump_json(exclude=_DISPATCH_FIELDS))
-    assert legacy == proposal
-
-
-async def test_recovery_required_session_allows_owner_confirmed_reuse_idle_when_resolvable(
-    tmp_path: Path,
-) -> None:
-    env: Any = await _seed_environment(tmp_path)
-    key = env["draft_origin"].session_key
-    meta = env["source_reader"].items[key]
-    env["source_reader"].items[key] = replace(meta, recovery_required=True)
-    # Seed a resolvable interrupted tool call snapshot (no unresolved filesystem effects).
-    env["session_reader"] = SimpleNamespace(
-        read_session_snapshot=lambda _k: SimpleNamespace(
-            messages=[
-                {"role": "user", "content": "render keyframe", "_event_id": "ev-u1"},
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "call-comfy-1",
-                            "type": "function",
-                            "function": {"name": "mcp_comfy_generate_image", "arguments": "{}"},
-                        }
-                    ],
-                    "_event_id": "ev-a1",
-                    "_execution_ids": ["exec-comfy-1"],
-                },
-            ],
-            metadata={"execution_recovery_required": True, "workspace_scope": meta.workspace_scope},
-            last_consolidated=0,
-        )
-    )
-
-    tool = LookupProjectWorkTool(
-        work_store=env["store"],
-        projection=env["projection"],
-        home_session_key="websocket:home",
-    )
-    home_ctx = RequestContext(
-        channel="websocket",
-        chat_id="home",
-        session_key="websocket:home",
-        source_state=env["home_origin"],
-    )
-    with request_context(home_ctx):
-        lookup_raw = await tool.execute(project_id=env["acme"].id)
-    lookup_data = json.loads(lookup_raw)
-    draft_row = next(
-        row
-        for row in lookup_data["matches"][0]["assignments"]
-        if row["session_key"] == key
-    )
-    assert draft_row["live_state"] == "unknown"
-    assert draft_row["is_running"] is False
-    assert draft_row["recovery_required"] is True
-    assert "STOPPED" in draft_row["status_note"]
-    assert "reuse_idle" in draft_row["status_note"]
-
-    # Owner-confirmed reuse_idle succeeds with full dispatch_context and an explicit warning.
-    proposal = await _dispatch_proposal(env, "reuse_idle")
-    assert proposal.mode == "reuse_idle"
-    assert proposal.step_id is not None
-    assert proposal.expected_origin == env["draft_origin"]
-    assert any("interrupted during a tool call" in w for w in proposal.warnings)
-
-    # Unresolvable filesystem effects still fail closed to clarify.
-    env["session_reader"] = SimpleNamespace(
-        read_session_snapshot=lambda _k: SimpleNamespace(
-            messages=[
-                {"role": "user", "content": "write file", "_event_id": "ev-u1"},
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "call-w1",
-                            "type": "function",
-                            "function": {"name": "write_file", "arguments": "{}"},
-                        }
-                    ],
-                    "_event_id": "ev-a1",
-                    "_execution_ids": ["exec-w1"],
-                },
-                {
-                    "role": "tool",
-                    "tool_call_id": "call-w1",
-                    "name": "write_file",
-                    "content": "interrupted",
-                    "_event_id": "ev-t1",
-                    "_execution_id": "exec-w1",
-                    "_dispatched": True,
-                    "_outcome_status": "error",
-                },
-            ],
-            metadata={"execution_recovery_required": True, "workspace_scope": meta.workspace_scope},
-            last_consolidated=0,
-        )
-    )
-    blocked = await _dispatch_proposal(env, "reuse_idle")
-    assert blocked.mode == "clarify"
-    assert "session_recovery_required" in blocked.warnings
-
-
-async def test_reuse_idle_allows_settled_turn_ending_in_tool_result(
-    tmp_path: Path,
-) -> None:
-    env: Any = await _seed_environment(tmp_path)
-    key = env["draft_origin"].session_key
-    meta = env["source_reader"].items[key]
-    env["session_reader"] = SimpleNamespace(
-        read_session_snapshot=lambda _k: SimpleNamespace(
-            messages=[
-                {"role": "user", "content": "render keyframe", "_event_id": "ev-u1"},
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {
-                            "id": "call-comfy-1",
-                            "type": "function",
-                            "function": {"name": "mcp_comfy_generate_image", "arguments": "{}"},
-                        }
-                    ],
-                    "_event_id": "ev-a1",
-                    "_execution_ids": ["exec-comfy-1"],
-                },
-                {
-                    "role": "tool",
-                    "tool_call_id": "call-comfy-1",
-                    "name": "mcp_comfy_generate_image",
-                    "content": "[Interrupted before the tool returned.]",
-                    "_event_id": "ev-t1",
-                    "_execution_id": "exec-comfy-1",
-                    "_outcome_status": "interrupted",
-                    "_dispatched": False,
-                },
-            ],
-            metadata={"workspace_scope": meta.workspace_scope},
-            last_consolidated=0,
-        )
-    )
-    proposal = await _dispatch_proposal(env, "reuse_idle")
-    assert proposal.mode == "reuse_idle"
-    assert proposal.step_id is not None
-    assert proposal.expected_origin == env["draft_origin"]
-
-
-async def test_propose_work_action_dismisses_pending_proposal(tmp_path: Path) -> None:
-    from kohaku.agent.tools.base import ToolResult
-    from kohaku.projects.lifecycle import LaunchHeldError
-
-    env: Any = await _seed_environment(tmp_path)
-    calls: list[tuple[str, str, str]] = []
-
-    async def fake_decide(pid: str, key: str, decision: str) -> dict[str, Any]:
-        calls.append((pid, key, decision))
-        if key == "prop_locked":
-            raise LaunchHeldError("The proposal changed")
-        return {"project_id": pid, "proposal_id": key, "state": "dismissed"}
-
-    tool = ProposeWorkActionTool(
-        work_store=env["store"],
-        projection=env["projection"],
-        home_session_key="websocket:home",
-        config_provider=env["cfg"],
-    )
-    tool.creation = SimpleNamespace(decide=fake_decide)  # type: ignore[assignment]
-    home_ctx = RequestContext(
-        channel="websocket",
-        chat_id="home",
-        session_key="websocket:home",
-        source_state=env["home_origin"],
-    )
-
-    with request_context(home_ctx):
-        missing = await tool.execute(user_intent="cancel old proposal", mode="dismiss")
-        assert isinstance(missing, ToolResult)
-        assert missing.is_error
-
-        dismissed_raw = await tool.execute(
-            user_intent="cancel old proposal",
-            mode="dismiss",
-            project_id=env["acme"].id,
-            proposal_id="prop_old",
-        )
-        assert json.loads(dismissed_raw) == {
-            "project_id": env["acme"].id,
-            "proposal_id": "prop_old",
-            "state": "dismissed",
-        }
-
-        await env["store"].run_write(
-            lambda c: c.execute(
-                """INSERT INTO work_proposals(id,project_id,source,payload,state,expires_at,reason)
-                   VALUES(?,?,?,?,'pending',unixepoch()+900,NULL)""",
-                ("prop_lookup", env["acme"].id, env["home_origin"].model_dump_json(), "{}"),
-            ).rowcount
-        )
-        inferred_raw = await tool.execute(
-            user_intent="cancel superseded proposal",
-            mode="dismiss",
-            proposal_id="prop_lookup",
-        )
-        assert json.loads(inferred_raw) == {
-            "project_id": env["acme"].id,
-            "proposal_id": "prop_lookup",
-            "state": "dismissed",
-        }
-
-        locked = await tool.execute(
-            user_intent="cancel already-sent proposal",
-            mode="dismiss",
-            project_id=env["acme"].id,
-            proposal_id="prop_locked",
-        )
-        assert isinstance(locked, ToolResult)
-        assert locked.is_error
-        assert "The proposal changed" in locked
-
-    assert calls == [
-        (env["acme"].id, "prop_old", "dismiss"),
-        (env["acme"].id, "prop_lookup", "dismiss"),
-        (env["acme"].id, "prop_locked", "dismiss"),
-    ]
+    service = ProjectCreation(runtime, home_key=lambda: home.session_key)
+    service.mutations = SimpleNamespace()
+    tool = ManageChatsTool(home_session_key=home.session_key, creation=service)
+    with request_context(ctx):
+        card = WorkProposalPayload.model_validate_json(await tool.execute(action='stop', chat='@kumo'))
+    assert not stops and not tasks and card.chat_action == 'stop'
+    if changed:
+        runs.states[key]['run_id'] = 'second'
+    await service.decide(None, card.proposal_id, 'accept')
+    task, = tasks
+    await task
+    assert len(stops) == int(not changed)
+    state = await env['store'].run_read(lambda c: c.execute('SELECT state FROM work_proposals').fetchone()[0])
+    assert state == ('pending' if changed else 'accepted')

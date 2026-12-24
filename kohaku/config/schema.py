@@ -1072,25 +1072,15 @@ class SuperAgentModelRoutingConfig(Base):
 
 
 class DispatchConfig(Base):
-    """Independently opt into owner-confirmed delivery to existing sessions."""
+    """Legacy mode flags and autoApprove are ignored like other retired keys."""
 
-    start: StrictBool = False
-    steer: StrictBool = False
-    next_turn: StrictBool = False
-    auto_approve: StrictBool = Field(
-        default=False,
-        validation_alias=AliasChoices("autoApprove", "auto_approve"),
-        serialization_alias="autoApprove",
-    )
+    auto_approve_chats: StrictBool = False
 
     @model_validator(mode="before")
     @classmethod
-    def _reject_alias_duplicates(cls, value: Any) -> Any:
-        if isinstance(value, Mapping):
-            data = dict(cast(Mapping[object, object], value))
-            if "autoApprove" in data and "auto_approve" in data:
-                raise ValueError("Specify only one of 'autoApprove' or 'auto_approve'")
-            return data
+    def _one_switch(cls, value: Any) -> Any:
+        if isinstance(cast(object, value), Mapping) and "autoApproveChats" in value and "auto_approve_chats" in value:
+            raise ValueError("Specify only one spelling of autoApproveChats")
         return value
 
 

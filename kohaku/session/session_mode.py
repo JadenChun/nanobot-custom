@@ -71,6 +71,7 @@ from kohaku.session.source_store import (
     SavedSourceMetadata,
     SavedSourceProof,
     SourceSessionStore,
+    SourceState,
     SourceValidationError,
     select_legacy_source_event_upgrader,
     validate_source_session_bytes,
@@ -4077,7 +4078,9 @@ class SessionModeResolver:
             ):
                 raise _fail()
 
-    def delete(self, key: str, *, fault_after: str | None = None) -> bool:
+    def delete(
+        self, key: str, *, fault_after: str | None = None, expected_source: SourceState | None = None,
+    ) -> bool:
         self._reject_files_held()
         current = self.resolve(key)
         if current.state != "active":
@@ -4087,6 +4090,10 @@ class SessionModeResolver:
         with execution_transaction(
             self.backend, key, owner=None, allow_legacy=True, destructive=True
         ):
+            if expected_source is not None:
+                saved = self.read_saved_source(key)
+                if not saved or saved.state != expected_source or not saved.webui:
+                    return False
             return self._delete_unlocked(key, fault_after=fault_after)
 
     def _delete_unlocked(self, key: str, *, fault_after: str | None) -> bool:

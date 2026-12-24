@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from kohaku.config.schema import Config
+from kohaku.projects.approval_policy import HomeApprovalPolicy
 from kohaku.projects.checkout_overlap import (
     CheckoutOverlapAssessment,
     WriterInventory,
@@ -60,6 +61,33 @@ class DispatchCapabilities:
     steer: bool = False
     next_turn: bool = False
     auto_approve: bool = False
+
+
+@dataclass(frozen=True)
+class HomeConsent:
+    automatic: bool
+    full_access: bool
+
+
+def _renew_consent(c: sqlite3.Connection, req: DispatchRequest, action: str, full: bool) -> None:
+    """A new id ensures a delayed second click cannot approve changed access."""
+    prior = c.execute("SELECT * FROM work_proposals WHERE id=?", (req.step_id,)).fetchone()
+    if not prior:
+        return
+    key = "prop_" + uuid4().hex
+    payload = json.loads(prior["payload"])
+    payload.update(
+        proposal_id=key, step_id=key, held_action=action, full_access=full,
+        mode="reuse_idle", timing="after", expected_origin=req.expected_origin.model_dump(),
+        destination_assignment_id=req.assignment_id, destination_session_key=req.expected_origin.session_key,
+        assignment_revision=req.assignment_revision, step_revision=1, workspace_conflict=None,
+        target_turn_id=None, target_run_id=None, predecessor_turn_id=None, start_revision=None,
+        warnings=["Full access or unknown access. Review before sending." if full else
+                  "Automatic approval was turned off. Review before sending."],
+    )
+    c.execute("""INSERT INTO work_proposals(id,project_id,source,payload,state,expires_at)
+                 VALUES(?,?,?,?,'pending',unixepoch()+86400)""",
+              (key, req.project_id, prior["source"], json.dumps(payload)))
 
 
 class RoutedInputRecord(Protocol):
@@ -461,7 +489,8 @@ class ProjectsDispatcher:
         store: WorkStore,
         queue: DestinationQueueProtocol | DestinationRoutedQueue,
         *,
-        capabilities: DispatchCapabilities = DispatchCapabilities(),
+        capabilities: DispatchCapabilities = DispatchCapabilities(True, True, True),
+        approval: HomeApprovalPolicy | None = None,
         writers: Callable[[], WriterInventory | Awaitable[WriterInventory]],
         source_reader: SavedSourceReader | None = None,
         on_queued: Callable[[str], None] | None = None,
@@ -473,6 +502,7 @@ class ProjectsDispatcher:
         self.store = store
         self.queue = queue
         self.capabilities = capabilities
+        self.approval = approval
         self.writers = writers
         self.source_reader = source_reader
         self.on_queued = on_queued
@@ -553,7 +583,7 @@ class ProjectsDispatcher:
     @_translate_store_errors
     async def confirm_dispatch(
         self, *, expected_start_revision: int | None = None,
-        confirmed_scope: str | None = None, **kwargs: Any
+        confirmed_scope: str | None = None, home_consent: HomeConsent | None = None, **kwargs: Any
     ) -> DispatchStatusPayload:
         binding = kwargs.get("model_binding")
         if isinstance(binding, dict):
@@ -672,6 +702,9 @@ class ProjectsDispatcher:
                     overlap_scope=overlap.signature,
                     manual=req.allow_manual_overlap_override,
                     locality=req.requested_locality,
+                    automatic=home_consent.automatic if home_consent else False,
+                    full_approved=(home_consent.full_access and not home_consent.automatic
+                                   if home_consent else True),
                 ),
             )
             return None
@@ -830,6 +863,12 @@ class ProjectsDispatcher:
         except DispatchError as exc:
             blocked = str(exc)
 
+        # Session files must be read before acquiring the work database write lock.
+        full = self.approval is not None and not await asyncio.to_thread(
+            self.approval.sandbox, req.expected_origin,
+        )
+        enabled = self.approval is not None and self.approval.enabled()
+
         def authorize(c: sqlite3.Connection) -> PreReleaseDecision:
             row = _attempt(c, action)
             if _matches(row, record) and row["status"] in ("withdrawn", "rejected"):
@@ -851,6 +890,14 @@ class ProjectsDispatcher:
                 fresh, active, _ = snapshot(c)
                 _check(c, fresh)
                 self._validate(fresh)
+                facts = json.loads(c.execute(
+                    DISPATCH_SELECT + " WHERE d.action_id=?", (action,),
+                ).fetchone()["result_json"])
+                if (full and not facts.get("full_approved")) or (facts.get("automatic") and not enabled):
+                    reason = "Held · owner approval needed"
+                    _source_hold(c, action, reason)
+                    _renew_consent(c, fresh, action, full)
+                    return PreReleaseDecision(False, "held", reason)
                 if blocked:
                     raise DispatchError("stale_required_input", blocked)
                 if siblings != active:

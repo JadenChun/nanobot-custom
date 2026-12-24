@@ -58,7 +58,7 @@ class LaunchInput(_Frozen):
 
 class LaunchRequest(_Frozen):
     request_id: Text
-    project_id: Text
+    project_id: Text | None
     role: Text
     # Empty when the owner did not name the session. Its first turn names it.
     title: Annotated[str, StringConstraints(max_length=512, pattern=r"^(\S(.*\S)?)?$")]
@@ -94,6 +94,10 @@ def _receipt(row: sqlite3.Row) -> LaunchReceipt:
 
 def _check_work(c: sqlite3.Connection, req: LaunchRequest, default_workspace: Path) -> None:
     project, old = req.project_id, req.predecessor
+    if project is None:
+        if old or req.inputs or req.worktree_branch:
+            raise LaunchHeldError("Standalone chats cannot replace a worker or use Project inputs")
+        return
     row = c.execute(
         "SELECT workspace_refs_json FROM projects WHERE id=? AND NOT archived", (project,),
     ).fetchone()

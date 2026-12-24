@@ -351,6 +351,8 @@ class ProjectsMutationService:
         self._default_workspace = default_workspace
         self.dispatcher = dispatcher
         self.creation = creation
+        if creation is not None:
+            creation.mutations = self
         self._reuse_policy = reuse_policy or ReusePolicy(store)
 
     def _notify_work_changed(

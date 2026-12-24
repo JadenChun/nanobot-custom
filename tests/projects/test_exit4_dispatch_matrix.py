@@ -234,6 +234,7 @@ async def test_unclean(tmp_path: Path, reason: str) -> None:
 
 @pytest.mark.parametrize("mode, shared", [
     *((mode, None) for mode in MODES),
+    *(("home", case) for case in ("start", "send", "manage", "link", "delete", "auto")),
     *(("fresh", case) for case in (None, "idle", "archived", "override", "retry", "unknown")),
 ])
 async def test_live_gateway(
@@ -280,7 +281,8 @@ async def test_live_gateway(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     config.agents.defaults.workspace = str(workspace)
-    setattr(config.superagent.dispatch, "start" if mode == "fresh" else mode, True)
+    if mode == "home":
+        config.tools.restrict_to_workspace = True
     config.model_presets = {
         name: ModelPresetConfig(provider="openai", model=model, context_window_tokens=128000)
         for name, model in [("once", "openai/gpt-4.1"), ("direct", "openai/o3")]
@@ -328,7 +330,7 @@ async def test_live_gateway(
                     operation_id="archive", project_id="p", assignment_id=sibling.id,
                     archived=True, expected_revision=sibling.revision,
                 )
-    else:
+    elif mode != "home":
         await link(store, origin)
     runtime = GatewayDispatch(
         store,
@@ -339,6 +341,108 @@ async def test_live_gateway(
     )
     await runtime.start()
     try:
+        if mode == "home":
+            from dataclasses import replace
+
+            from kohaku.agent.tools.context import RequestContext, request_context
+            from kohaku.agent.tools.session_messages import ListSessionsTool
+            from kohaku.projects.assistant_tools import ManageChatsTool, WorkProposalPayload
+            from kohaku.projects.creation import ProjectCreation
+            from kohaku.webui import sidebar_state
+
+            monkeypatch.setattr(sidebar_state, "webui_sidebar_state_path", lambda: tmp_path / "sidebar")
+            resume.set()
+            service = ProjectCreation(runtime, home_key=lambda: KEY)
+            mutations = ProjectsMutationService(store, source_reader=loop.sessions, creation=service)
+            config.superagent.dispatch.auto_approve_chats = shared in ("auto", "delete", "manage", "link")
+            tool = ManageChatsTool(home_session_key=KEY, creation=service)
+            message = "Don't include the tests. Keep the data intact."
+            params: dict[str, Any] = {"message": message, "summary": "Review costs"}
+            ctx = RequestContext(channel="websocket", chat_id="draft", session_key=KEY,
+                                 source_state=dest.source.load_source_snapshot(KEY).state)
+            if shared == "start":
+                params.update(action="start", model="once", title="Review costs")
+            else:
+                target = "websocket:other"
+                loop.set_session_model_preset(target, "once")
+                await loop.execute_turn(replace(turn("other"), session_key=target))
+                assert loop.sessions.update_session_metadata(target, {"webui": True}, fsync=True)
+                with request_context(ctx):
+                    await ListSessionsTool(loop.sessions).execute()
+                name, = [k for k, v in ctx.listed_chats.items() if v.session_key == target]
+                params.update(action="send", chat="@" + name)
+                if shared == "manage":
+                    params = dict(action="archive", chat=params["chat"])
+                if shared == "auto":
+                    assert runtime.approval.sandbox(SourceOrigin.from_origin(ctx.listed_chats[name]))
+                if shared == "link":
+                    from kohaku.projects.home_management_tool import ManageProjectsTool
+
+                    await store.create_project(project_id="p", name="Research")
+                    tool = ManageProjectsTool(mutations=mutations, home_session_key=KEY,
+                                              projection=ProjectsReadProjection(store, source_reader=loop.sessions))
+                    params = dict(action="link_session", project_id="p", chat=params["chat"])
+                if shared == "delete":
+                    from types import SimpleNamespace
+
+                    from kohaku.webui import ws_http
+
+                    handler = SimpleNamespace(session_manager=loop.sessions, cron_service=None,
+                        local_trigger_store=None, workspaces=SimpleNamespace(discard_draft_scope=lambda _: False))
+                    monkeypatch.setattr(ws_http, "delete_webui_transcript_result", lambda _: SimpleNamespace(
+                        deleted=False, complete=True, remaining=[],
+                    ))
+                    service.delete_chat = lambda origin, rev: ws_http.GatewayHTTPHandler.delete_home_chat(
+                        handler, origin, rev,
+                    )
+                    params = dict(action="delete", chat=params["chat"])
+
+            async def approve() -> None:
+                with request_context(replace(ctx)):
+                    result = await tool.execute(**params)
+                assert isinstance(result, str) and not getattr(result, "is_error", False), result
+                card = WorkProposalPayload.model_validate_json(result)
+                assert not card.blocked_reason and card.sending == (shared == "auto"), card
+                if shared == "delete":
+                    state = loop.sessions.read_saved_source_metadata(target).state
+                    assert not loop.sessions.delete_session(target, expected_source=replace(state, revision=0))
+                    assert not service.delete_chat(card.expected_origin, state.revision + 1)
+                    with monkeypatch.context() as jobs:
+                        jobs.setattr(ws_http, "session_automation_jobs", lambda *a, **kw: [object()])
+                        assert not service.delete_chat(card.expected_origin, state.revision)
+                    assert loop.sessions.read_saved_source_metadata(target).state == state
+                if not card.sending:
+                    overview = await ProjectsReadProjection(store, source_reader=loop.sessions).overview()
+                    assert not overview.work_proposals[0].get("blocked_reason")
+                    await asyncio.gather(*(service.decide(None, card.proposal_id, "accept") for _ in range(2)))
+                async with asyncio.timeout(8):
+                    while runtime.tasks:
+                        await asyncio.gather(*runtime.tasks)
+                        await asyncio.sleep(0)
+                status = await store.run_read(lambda c: tuple(c.execute(
+                    "SELECT state,reason FROM work_proposals WHERE id=?", (card.proposal_id,),
+                ).fetchone()))
+                assert status == ("accepted", None), status
+
+            await approve()
+            if shared == "delete":
+                assert not loop.sessions.read_saved_source_metadata(target)
+                return
+            worker, = await store.list_assignments(active_only=True)
+            if shared == "link":
+                assert worker.project_id == "p"
+                return
+            assert worker.project_id is None
+            if shared == "manage":
+                assert worker.archived_at and target in sidebar_state.read_webui_sidebar_state()["archived_keys"]
+                params["action"] = "restore"
+                await approve()
+                assert not (await store.get_assignment(worker.id)).archived_at
+                assert target not in sidebar_state.read_webui_sidebar_state()["archived_keys"]
+            else:
+                snapshot = dest.source.load_source_snapshot(worker.origin.session_key)
+                assert str(snapshot.events).count(message) == 1
+            return
         args = request(origin, mode)
         choice = resolve_routing_choice(config, preset_name="once")
         if mode == "fresh":

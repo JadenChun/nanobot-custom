@@ -348,7 +348,7 @@ export interface SuperAgentModelRoutingPayload {
   main_assistant_locality: ModelLocality;
   role_defaults: Record<string, RoleModelDefaultPayload>;
   available_presets: AvailableModelPresetPayload[];
-  auto_approve_session_launch?: boolean;
+  auto_approve_chats?: boolean;
 }
 
 export interface RoleModelDefaultUpdatePayload {
@@ -360,7 +360,7 @@ export interface RoleModelDefaultUpdatePayload {
 export interface UpdateSuperAgentModelRoutingRequest {
   main_assistant: string;
   role_defaults: Record<string, RoleModelDefaultUpdatePayload>;
-  auto_approve_session_launch?: boolean;
+  auto_approve_chats?: boolean;
 }
 
 export type WorkProposalMode =
@@ -403,6 +403,9 @@ export interface WorkProposalPayload extends Partial<{
 }> {
   proposal_id: string;
   managed?: boolean;
+  chat_action?: "stop" | "archive" | "restore" | "delete" | "link" | null;
+  full_access?: boolean;
+  timing?: "now" | "after" | null;
   work_summary?: string | null;
   sending?: boolean;
   delivery_unconfirmed?: boolean;

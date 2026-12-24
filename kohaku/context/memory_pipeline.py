@@ -12,11 +12,13 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 
 from kohaku.agent.tools.base import Tool, ToolExposure, ToolResult
+from kohaku.agent.tools.context import current_request_context
 from kohaku.context.budget import TokenMeter
 from kohaku.context_repo.catalog import RepositoryCatalog
 from kohaku.runtime_context import public_history_message
@@ -54,6 +56,11 @@ class MemoryEligibilityChecker(Protocol):
         incarnation: str | None = None,
         generation: int | None = None,
     ) -> bool: ...
+
+
+@runtime_checkable
+class HomeSearchPolicy(Protocol):
+    def home_search_projects(self) -> dict[str, tuple[str, str, int, str]]: ...
 
 
 def _check_session_eligibility(
@@ -378,6 +385,21 @@ class MemoryPipeline:
             summary = redact_memory_text(response.content).strip()[:4000]
             return await asyncio.to_thread(self._record, rollout, summary)
 
+    def remember(self, note: str, *, session_key: str, incarnation: str, generation: int) -> str:
+        """Use the normal Dream queue without advancing the chat extraction watermark."""
+        now = datetime.now(timezone.utc)
+        summary = f"{now:%Y-%m-%d}: {redact_memory_text(' '.join(note.split()))}"
+        key = sha256(f"{session_key}/{incarnation}/{generation}/{summary}".encode()).hexdigest()[:24]
+        rollout = Rollout(key, "note-" + key, 1, f"{now:%Y%m%d}-note-{key}.md", summary,
+                          session_key, incarnation, generation)
+        if not self._is_rollout_eligible(rollout):
+            raise ValueError("Session is excluded from shared memory")
+        self._record(rollout, summary)
+        with open_workspace_memory_lock(self.workspace):
+            if self._state().rollout_provenance.get(rollout.path, {}).get("session_key") != session_key:
+                raise ValueError("Note could not be recorded")
+        return summary
+
     def _record(self, rollout: Rollout, summary: str) -> int:
         with open_workspace_memory_lock(self.workspace):
             if not self._is_rollout_eligible(rollout):
@@ -617,7 +639,7 @@ class MemorySearchTool(Tool):
         if not self._session_eligible(key):
             return ""
         session = self.sessions.read_session_snapshot(key)
-        if session is None:
+        if session is None or external_binding(session.metadata) is not None:
             return ""
         if not _check_session_eligibility(
             self.eligibility_checker,
@@ -640,10 +662,15 @@ class MemorySearchTool(Tool):
             "memory", memory / "MEMORY.md", self.workspace,
         )):
             yield source
-        if scope in ("all", "rollouts"):
+        if scope in ("all", "rollouts", "memory"):
             rollout_prov = self._rollout_provenance_map()
             for path in (memory / "rollout_summaries").glob("*.md"):
+                note = re.fullmatch(r"[0-9]{8}-note-[a-f0-9]{24}\.md", path.name)
+                if scope == "memory" and not note:
+                    continue
                 prov = rollout_prov.get(path.name)
+                if note and self.eligibility_checker is not None and not prov:
+                    continue
                 if prov is not None:
                     session_key = prov.get("session_key")
                     incarnation = prov.get("incarnation")
@@ -655,7 +682,7 @@ class MemorySearchTool(Tool):
                         generation=generation if type(generation) is int else None,
                     ):
                         continue
-                if source := self._file("rollouts", path, self.workspace):
+                if source := self._file("memory" if scope == "memory" else "rollouts", path, self.workspace):
                     yield source
         if scope in ("all", "knowledge"):
             for entry in self.catalog.entries():
@@ -678,6 +705,8 @@ class MemorySearchTool(Tool):
                 if meta is None:
                     continue
                 metadata: object = meta.get("metadata")
+                if external_binding(metadata) is not None:
+                    continue
                 project = (
                     cast(dict[object, object], metadata).get(WORKSPACE_SCOPE_METADATA_KEY)
                     if isinstance(metadata, dict) else None
@@ -691,12 +720,54 @@ class MemorySearchTool(Tool):
                     lambda key=key: self._session_text(key),
                 )
 
+    def _project_hits(self, query: str, limit: int) -> list[dict[str, str]]:
+        policy = self.eligibility_checker
+        ctx = current_request_context()
+        if not isinstance(policy, HomeSearchPolicy) or not ctx or not ctx.source_state:
+            return []
+        projects = policy.home_search_projects()
+        if not projects:
+            return []
+        home = self.sessions.read_saved_source_metadata(ctx.source_state.session_key)
+        if not home or not home.webui or not home.state.same_origin(ctx.source_state):
+            return []
+        # Project text never enters the workspace index, even temporarily.
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE VIRTUAL TABLE chats USING fts5(source UNINDEXED, body)")
+            for key, (store, incarnation, generation, _) in projects.items():
+                if not key.startswith("websocket:") or key.startswith(_PRIVATE_PREFIXES):
+                    continue
+                saved = self.sessions.read_saved_source_metadata(key)
+                if (not saved or not saved.webui or saved.state.store_identity != store
+                        or (saved.state.incarnation, saved.state.generation) != (incarnation, generation)):
+                    continue
+                session = self.sessions.read_session_snapshot(key)
+                if (not session or session.key != key or external_binding(session.metadata) is not None
+                        or (session.incarnation, session.generation) != (incarnation, generation)):
+                    continue
+                scope = session.metadata.get(WORKSPACE_SCOPE_METADATA_KEY)
+                if isinstance(scope, dict):
+                    folder = cast(dict[str, object], scope).get("project_path")
+                    if isinstance(folder, str) and not self._allowed(Path(folder)):
+                        continue
+                text = "\n\n".join(_visible_text(session))[-256_000:]
+                db.execute("INSERT INTO chats VALUES(?,?)", (key, text))
+            current = policy.home_search_projects()
+            return [
+                {"scope": "sessions", "project": projects[key][3], "source": key, "snippet": text[:400]}
+                for key, text in db.execute(
+                    "SELECT source, snippet(chats,1,'','',' … ',45) FROM chats WHERE chats MATCH ? "
+                    "ORDER BY bm25(chats), source LIMIT ?", (query, limit),
+                ) if current.get(key) == projects[key]
+            ]
+
     def _search(self, query: str | None, scope: _SCOPE, limit: int) -> str:
         root = self.workspace / "memory"
         index = root / "memory_index.sqlite"
         if root.is_symlink() or index.is_symlink():
             return ToolResult.error("Memory index path is unavailable.")
         root.mkdir(exist_ok=True)
+        private = self._project_hits(query, limit) if query and scope in ("sessions", "all") else []
         sources = {(source.scope, source.key): source for source in self._sources(scope)}
         with closing(sqlite3.connect(index, timeout=10)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -747,10 +818,11 @@ class MemorySearchTool(Tool):
                 (query, scope, scope),
             )
             hits: list[dict[str, str]] = []
-            for kind, key, fragment in rows:
-                if (kind, key) not in sources:
-                    continue
-                hit = {"scope": kind, "source": key, "snippet": fragment[:400]}
+            public = (
+                {"scope": kind, "source": key, "snippet": fragment[:400]}
+                for kind, key, fragment in rows if (kind, key) in sources
+            )
+            for hit in chain(private, public):
                 candidate = json.dumps([*hits, hit], ensure_ascii=False)
                 if TokenMeter.count_text(candidate) > 2000:
                     break

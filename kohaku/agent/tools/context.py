@@ -74,6 +74,8 @@ class RequestContext:
     source_state: SourceState | None = None
     media_root: Path | None = None
     tool_execution: ToolExecutionIdentity | None = None
+    # Shared across tool calls in this turn, never serialized or supplied by the model.
+    listed_chats: dict[str, SourceState] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def tool_execution_id(self) -> str | None:

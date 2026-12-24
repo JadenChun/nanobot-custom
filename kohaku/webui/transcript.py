@@ -2300,6 +2300,8 @@ class WebUITranscriptRecorder:
             return False
         payload["created_at_ms"] = user_input.created_at_ms
         payload[_PROMPT_SOURCE_EVENT] = user_input.event_id
+        if metadata.get("_home_dispatch"):
+            payload["from_home"] = True
         session_message = metadata.get("session_message")
         if isinstance(session_message, Mapping):
             payload["session_message"] = dict(cast(Mapping[str, Any], session_message))
@@ -3316,7 +3318,7 @@ _MAX_TOOL_EVENT_FIELD_BYTES = 16 * 1024
 _TOOL_EVENT_BOUNDED_FIELDS = ("result", "arguments", "error")
 # Structured JSON tool results that the WebUI parses on thread hydration (e.g.
 # WorkProposalCard payloads) must not be sliced mid-JSON at 4000 chars.
-_STRUCTURED_JSON_RESULT_TOOLS = frozenset({"propose_work_action"})
+_STRUCTURED_JSON_RESULT_TOOLS = frozenset({"propose_work_action", "manage_chats", "manage_projects"})
 
 
 def _bounded_tool_value(value: object, *, max_chars: int = _MAX_TOOL_EVENT_TEXT_CHARS) -> object:
@@ -4090,6 +4092,8 @@ def replay_transcript_to_ui_messages(
             )
             if session_mentions:
                 row["sessionMentions"] = session_mentions
+            if rec.get("from_home") is True:
+                row["source"] = {"kind": "home"}
             if session_message := normalize_session_message_ui_metadata(
                 rec.get("session_message")
             ):

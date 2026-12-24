@@ -690,6 +690,26 @@ def _filter_mobile_commands(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "commands": filtered}
 
 
+def _delete_chat_data(
+    handler: GatewayHTTPHandler, decoded_key: str, *, expected_source: SourceState | None = None,
+) -> dict[str, Any]:
+    assert handler.session_manager is not None
+    if expected_source is None:
+        draft_deleted = handler.workspaces.discard_draft_scope(decoded_key)
+        session_deleted = handler.session_manager.delete_session(decoded_key)
+    else:
+        session_deleted = handler.session_manager.delete_session(decoded_key, expected_source=expected_source)
+        if not session_deleted:
+            return {"deleted": False, "complete": False, "remaining": []}
+        draft_deleted = handler.workspaces.discard_draft_scope(decoded_key)
+    transcript = delete_webui_transcript_result(decoded_key)
+    return {
+        "deleted": bool(draft_deleted or session_deleted or transcript.deleted),
+        "complete": transcript.complete,
+        "remaining": list(transcript.remaining),
+    }
+
+
 class GatewayHTTPHandler:
     """Handles all HTTP routes served alongside the WebSocket endpoint.
 
@@ -3387,16 +3407,23 @@ class GatewayHTTPHandler:
             for job in automation_jobs:
                 if isinstance(job, LocalTrigger) and self.local_trigger_store is not None:
                     self.local_trigger_store.delete(job.id)
-        draft_deleted = self.workspaces.discard_draft_scope(decoded_key)
-        session_deleted = self.session_manager.delete_session(decoded_key)
-        transcript = delete_webui_transcript_result(decoded_key)
-        return _http_json_response(
-            {
-                "deleted": bool(draft_deleted or session_deleted or transcript.deleted),
-                "complete": transcript.complete,
-                "remaining": list(transcript.remaining),
-            }
-        )
+        return _http_json_response(_delete_chat_data(self, decoded_key))
+
+    def delete_home_chat(self, origin: Any, revision: int) -> bool:
+        """Home never approves cascading deletion of associated automations."""
+        key = origin.session_key
+        if not self.session_manager or not _is_websocket_channel_session_key(key):
+            return False
+        if session_automation_jobs(self.cron_service, key, local_trigger_store=self.local_trigger_store):
+            return False
+        saved = self.session_manager.read_saved_source_metadata(key)
+        if (not saved or not origin.same_origin(saved.state) or saved.state.revision != revision
+                or saved.has_execution_lease or not saved.webui):
+            return False
+        result = _delete_chat_data(self, key, expected_source=saved.state)
+        if result["deleted"] and not result["complete"]:
+            raise RuntimeError("Chat deleted, transcript cleanup incomplete")
+        return bool(result["deleted"] and result["complete"])
 
     # -- Automation routes --------------------------------------------------
 
@@ -3976,7 +4003,7 @@ class GatewayHTTPHandler:
                         return 200, {**decision, "operation_id": operation_id}
                     if str(payload.get("step_id", "")).startswith("prop_"):
                         raise ValueError("Use the proposal decision")
-                    if {"actor_id", "expected_start_revision", "confirmed_scope"} & payload.keys():
+                    if {"actor_id", "expected_start_revision", "confirmed_scope", "home_consent"} & payload.keys():
                         raise ValueError("Dispatch identity is server assigned")
                     request_fields: dict[str, Any] = {**payload, "operation_id": operation_id}
                     result = await dispatcher.confirm_dispatch(**request_fields)

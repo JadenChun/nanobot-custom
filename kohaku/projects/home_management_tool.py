@@ -13,7 +13,6 @@ from kohaku.agent.tools.base import Tool, ToolResult
 from kohaku.agent.tools.context import current_request_context
 from kohaku.projects.assistant_tools import MANAGE_PROJECTS_TOOL_NAME
 from kohaku.projects.context_provider import is_home_assistant_context
-from kohaku.projects.models import utc_now
 from kohaku.projects.projection import MAX_OVERVIEW_LIMIT
 from kohaku.projects.store import WorkStoreError
 
@@ -68,7 +67,7 @@ class ManageProjectsTool(Tool):
     """Create and archive Projects for the owner from the Kohaku Home conversation.
 
     Only record-keeping changes live here. Starting, steering or queueing work in
-    another session still goes through ``propose_work_action`` and the owner's
+    another session still goes through ``manage_chats`` and the owner's
     confirmation card, because those actions touch workspaces and other sessions.
     """
 
@@ -96,11 +95,8 @@ class ManageProjectsTool(Tool):
             "Notes (notes tool). Check lookup_project_work "
             "first so you do not create a duplicate. Archiving hides a finished or unwanted "
             "Project from the active board without deleting its history, and unarchive_project "
-            "restores it. Archiving a session hides it from its Project card but keeps its link and "
-            "history; use archive_session when the owner asks to tidy up sessions, and "
-            "restore_session to bring one back. Finished sessions are also archived automatically "
-            "after a quiet period, and return when they have new activity. To start or steer work in a session, use propose_work_action so the "
-            "owner can confirm it."
+            "restores it. To link a standalone chat, use link_session with project_id and the "
+            "@handle from list_sessions. Linking needs a card. Use manage_chats for other chat actions."
         )
 
     @property
@@ -114,14 +110,12 @@ class ManageProjectsTool(Tool):
                         "create_project",
                         "archive_project",
                         "unarchive_project",
-                        "archive_session",
-                        "restore_session",
+                        "link_session",
                     ],
                     "description": "create_project makes a new Project; archive_project hides "
                     "a Project from the active board without deleting its data; "
                     "unarchive_project restores an archived "
-                    "Project; archive_session hides one quiet session; restore_session shows it "
-                    "again.",
+                    "Project. link_session proposes moving a chat into a Project.",
                 },
                 "name": {
                     "type": "string",
@@ -140,13 +134,9 @@ class ManageProjectsTool(Tool):
                 "project_id": {
                     "type": "string",
                     "description": "Target Project ID (archive_project, "
-                    "unarchive_project, archive_session, restore_session).",
+                    "unarchive_project, link_session).",
                 },
-                "assignment_id": {
-                    "type": "string",
-                    "description": "Session link ID from lookup_project_work (archive_session, "
-                    "restore_session).",
-                },
+                "chat": {"type": "string", "description": "Exact @handle for link_session."},
             },
             "required": ["action"],
             "additionalProperties": False,
@@ -168,17 +158,18 @@ class ManageProjectsTool(Tool):
                 return await self._set_archived(kwargs, archived=True)
             if action == "unarchive_project":
                 return await self._set_archived(kwargs, archived=False)
-            if action == "archive_session":
-                return await self._set_session_archived(kwargs, archived=True)
-            if action == "restore_session":
-                return await self._set_session_archived(kwargs, archived=False)
+            if action == "link_session" and req_ctx and self._mutations.creation:
+                return await self._mutations.creation.offer_management(
+                    req_ctx, "link", _text(kwargs.get("chat"), limit=128),
+                    project_id=_text(kwargs.get("project_id"), limit=128),
+                )
         except ValueError as exc:
             return ToolResult.error(f"Error: {exc}")
         except (WorkStoreError, sqlite3.Error, OSError) as exc:
             return ToolResult.error(f"Projects update failed: {exc}")
         return ToolResult.error(
             "Error: action must be 'create_project', 'archive_project', "
-            "'unarchive_project', 'archive_session', or 'restore_session'"
+            "'unarchive_project', or 'link_session'"
         )
 
     async def _existing_project_named(self, name: str) -> dict[str, str] | None:
@@ -259,40 +250,5 @@ class ManageProjectsTool(Tool):
         if not changed:
             result["already_archived" if archived else "already_active"] = True
         return json.dumps(result, ensure_ascii=False)
-
-    async def _set_session_archived(self, kwargs: dict[str, Any], *, archived: bool) -> str:
-        action_name = "archive_session" if archived else "restore_session"
-        project_id = _text(kwargs.get("project_id"), limit=128)
-        assignment_id = _text(kwargs.get("assignment_id"), limit=128)
-        if not project_id or not assignment_id:
-            raise ValueError(f"{action_name} needs a project_id and an assignment_id")
-        seen_at = utc_now()
-        detail = await self._projection.detail(project_id, include_history=False)
-        if detail is None:
-            raise ValueError(f"no Project with id {project_id!r}")
-        rows = [
-            *detail.project.project_sessions,
-            *detail.archived_sessions,
-        ]
-        row = next((item for item in rows if item.assignment_id == assignment_id), None)
-        if row is None:
-            raise ValueError(f"no linked session {assignment_id!r} in that Project")
-        response = await self._mutations.archive_assignment(
-            operation_id=f"home-{uuid.uuid4().hex}",
-            project_id=project_id,
-            assignment_id=assignment_id,
-            archived=archived,
-            expected_revision=row.assignment_revision,
-            seen_at=seen_at,
-        )
-        return json.dumps(
-            {
-                "archived": archived,
-                "changed": bool(response.get("changed")),
-                "session": {"assignment_id": assignment_id, "title": row.title},
-            },
-            ensure_ascii=False,
-        )
-
 
 __all__ = ["ManageProjectsTool"]

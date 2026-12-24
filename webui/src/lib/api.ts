@@ -2209,8 +2209,8 @@ export async function updateSuperAgentModelRouting(
     main_assistant: payload.main_assistant,
     role_defaults: payload.role_defaults,
   };
-  if (typeof payload.auto_approve_session_launch === "boolean") {
-    body.auto_approve_session_launch = payload.auto_approve_session_launch;
+  if (typeof payload.auto_approve_chats === "boolean") {
+    body.auto_approve_chats = payload.auto_approve_chats;
   }
   return mutation<SuperAgentModelRoutingPayload>(
     transport,

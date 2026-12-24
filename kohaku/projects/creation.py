@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -48,14 +49,16 @@ from kohaku.session.allocation import SessionAllocator
 from kohaku.session.webui_turns import websocket_turn_reserved
 
 if TYPE_CHECKING:
+    from kohaku.agent.tools.context import RequestContext
     from kohaku.projects.assistant_tools import WorkProposalPayload
     from kohaku.projects.gateway_dispatch import GatewayDispatch
+    from kohaku.projects.mutations import ProjectsMutationService
 
 
 class _Draft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation_id: str = Field(min_length=1, max_length=128)
-    project_id: str = Field(max_length=128)
+    project_id: str | None = Field(max_length=128)
     kind: Literal["session", "worktree"]
     workspace: str = Field(max_length=4096)
     branch: str | None = Field(None, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -82,7 +85,7 @@ class _Draft(BaseModel):
 class _Confirmation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     operation_id: str = Field(max_length=128)
-    project_id: str = Field(max_length=128)
+    project_id: str | None = Field(max_length=128)
     preview_id: str = Field(max_length=128)
     digest: str = Field(max_length=128)
 
@@ -111,36 +114,168 @@ class ProjectCreation:
         self, runtime: GatewayDispatch, *, home_key: Callable[[], str | None] | None = None
     ):
         self.home_key = home_key
+        self.mutations: ProjectsMutationService | None = None
+        self.delete_chat: Callable[[SourceOrigin, int], bool] | None = None
         self.runtime = runtime
         self.store = runtime.dispatcher.store
         self.sessions = runtime.agent.sessions
         self.owner = LaunchOwner(principal="owner", installation=self.store.owner_store_id)
 
+    async def destination(self, ctx: RequestContext, handle: str, key: str) -> WorkProposalPayload:
+        from kohaku.projects.assistant_tools import ProposalWorkspaceScope, WorkProposalPayload
+        from kohaku.session.session_handles import SessionHandleResolver, normalize_session_handle
+        from kohaku.webui.session_identity import webui_chat_id
+
+        name = normalize_session_handle(handle)
+        seen = ctx.listed_chats.get(name)
+        if not seen or seen.session_key == ctx.session_key or not webui_chat_id(seen.session_key):
+            raise ValueError("Use list_sessions in this turn and select another app chat by @handle.")
+        current = await asyncio.to_thread(SessionHandleResolver(self.sessions).resolve, name)
+        saved = self.sessions.read_saved_source_metadata(seen.session_key)
+        origin = SourceOrigin.from_origin(seen)
+        if (not current or current.session_key != seen.session_key or not saved or not saved.webui
+                or not origin.same_origin(saved.state)):
+            raise ValueError("The chat changed. Look it up again before sending.")
+        assignment = await self.store.get_active_assignment_for_session(seen.store_identity, seen.session_key)
+        if assignment is None:
+            assignment = await self.store.link_session(
+                origin=origin, project_id=None, role="@" + name, started_source_revision=saved.state.revision,
+            )
+        if not origin.same_origin(assignment.origin):
+            raise ValueError("The linked chat changed. Refresh before sending.")
+        project = await self.store.get_project(assignment.project_id) if assignment.project_id else None
+        header = self.sessions.read_session_metadata(seen.session_key) or {}
+        metadata: dict[str, Any] = header.get("metadata") or {}
+        title = str(metadata.get("title") or "@" + name)
+        return WorkProposalPayload(
+            proposal_id=key, step_id=key, step_revision=1, mode="reuse_idle",
+            project_id=assignment.project_id, project_name=project.name if project else None,
+            destination_assignment_id=assignment.id, assignment_revision=assignment.revision,
+            destination_session_key=seen.session_key, destination_label=title, role=assignment.role,
+            expected_origin=origin, workspace_scope=ProposalWorkspaceScope(shared_context_summary=""),
+            fit_rationale="Selected by @" + name,
+        )
+
+    def route(self, proposal: WorkProposalPayload) -> WorkProposalPayload:
+        """Bind delivery to a specific live turn, or to the current idle revision."""
+        origin = proposal.expected_origin
+        if not origin:
+            raise LaunchHeldError("Missing destination")
+        saved = self.sessions.read_saved_source_metadata(origin.session_key)
+        if not saved or not origin.same_origin(saved.state):
+            raise LaunchHeldError("The chat changed. Look it up again.")
+        run = self.runtime.agent.run_control.snapshot(origin.session_key)
+        fields: dict[str, Any] = dict(start_revision=None, target_turn_id=None,
+                                      target_run_id=None, predecessor_turn_id=None)
+        if not run:
+            if saved.has_execution_lease:
+                raise LaunchHeldError("The chat is changing turns. Look it up again.")
+            fields.update(mode="reuse_idle", start_revision=saved.state.revision)
+        elif (run.get("source_incarnation") != origin.incarnation or not run.get("turn_id")
+              or run.get("state") not in {"running", "waiting_approval"}):
+            raise LaunchHeldError("Cannot verify the active turn.")
+        elif proposal.timing == "now" and run.get("can_steer") and run.get("run_id"):
+            fields.update(mode="steer_active", target_turn_id=run.get("turn_id"),
+                          target_run_id=run.get("run_id"))
+        else:
+            fields.update(mode="queue_next_turn", predecessor_turn_id=run.get("turn_id"))
+            if proposal.timing == "now":
+                notice = "Cannot steer this turn. Queued delivery will follow the current work."
+                fields.update(warnings=list(dict.fromkeys([*proposal.warnings, notice])))
+        return proposal.model_copy(update=fields)
+
+    async def offer_management(
+        self, ctx: RequestContext, action: str, handle: str, *, project_id: str | None = None,
+    ) -> str:
+        if not ctx.source_state or action not in {"stop", "archive", "restore", "delete", "link"}:
+            raise ValueError("Invalid chat action")
+        key = "prop_" + uuid4().hex
+        proposal = await self.destination(ctx, handle, key)
+        origin = proposal.expected_origin
+        assert origin
+        saved = self.sessions.read_saved_source_metadata(origin.session_key)
+        if not saved or not origin.same_origin(saved.state):
+            raise ValueError("Chat changed. Look it up again.")
+        fields: dict[str, Any] = dict(chat_action=action, start_revision=saved.state.revision)
+        summary = f"{action.capitalize()} {proposal.destination_label}"
+        if action == "link":
+            project = await self.store.get_project(project_id) if project_id else None
+            if not project or project.archived or proposal.project_id:
+                raise ValueError("Choose an unlinked chat and an active Project.")
+            fields.update(link_project_id=project.id)
+            summary = f"Link {proposal.destination_label} to {project.name}"
+        if action == "stop":
+            run = self.runtime.agent.run_control.snapshot(origin.session_key)
+            if not run or not run.get("can_stop") or run.get("source_incarnation") != origin.incarnation:
+                raise ValueError("No matching run to stop.")
+            fields.update(target_run_id=run.get("run_id"), target_turn_id=run.get("turn_id"))
+        if action == "delete":
+            fields.update(warnings=["This permanently deletes the chat and its history."])
+        fields.update(work_summary=summary[:160], fit_rationale=summary)
+        card = await self.offer(proposal.model_copy(update=fields), SourceOrigin.from_origin(ctx.source_state))
+        return card.model_dump_json()
+
+    async def _manage(self, p: WorkProposalPayload) -> None:
+        from kohaku.agent.run_control import RunStopTarget
+        from kohaku.webui.sidebar_state import set_chat_archived
+
+        origin = p.expected_origin
+        if not origin or not p.destination_assignment_id or not self.mutations:
+            raise LaunchHeldError("Action unavailable")
+        key = origin.session_key
+        assignment = await self.store.get_assignment(p.destination_assignment_id)
+        saved = self.sessions.read_saved_source_metadata(key)
+        if (not assignment or not assignment.active or assignment.revision != p.assignment_revision
+                or assignment.origin != origin or not saved or not origin.same_origin(saved.state)
+                or not saved.webui or (self.home_key and key == self.home_key())):
+            raise LaunchHeldError("Chat changed")
+        if p.chat_action == "stop" and p.target_turn_id and p.target_run_id:
+            target = RunStopTarget(key.removeprefix("websocket:"), origin.incarnation,
+                                   p.target_turn_id, p.target_run_id)
+            if not await self.runtime.agent.stop_run_target(target):
+                raise LaunchHeldError("Run changed")
+        elif p.chat_action in {"archive", "restore"}:
+            archived = p.chat_action == "archive"
+            await self.mutations.archive_assignment(
+                operation_id=p.proposal_id, project_id=assignment.project_id,
+                assignment_id=assignment.id, archived=archived, expected_revision=assignment.revision,
+            )
+            set_chat_archived(key, archived)
+        elif p.chat_action == "link" and p.link_project_id:
+            await self.mutations.attach_assignment(
+                operation_id=p.proposal_id, project_id=p.link_project_id, role=assignment.role,
+                session_key=key, expected_origin=origin,
+            )
+        elif p.chat_action == "delete" and self.delete_chat and p.start_revision is not None:
+            if (self.runtime.agent.run_control.active_run(key) or saved.has_execution_lease
+                    or not self.delete_chat(origin, p.start_revision)):
+                raise LaunchHeldError("Review this chat in the app before deleting it")
+        else:
+            raise LaunchHeldError("Action unavailable")
+
     async def offer(self, proposal: WorkProposalPayload, source: SourceOrigin) -> WorkProposalPayload:
         """Freeze the exact action before the owner sees it."""
         pid = proposal.project_id
-        assert pid
-        project = await self.store.get_project(pid)
-        mode = {"reuse_idle": "start", "start_fresh": "start",
-                "queue_next_turn": "next_turn", "steer_active": "steer"}[proposal.mode]
+        project = await self.store.get_project(pid) if pid else None
         reason = None
         fresh = proposal.mode == "start_fresh"
         auto = False
         choice = proposal.model_choice
-        if not project or project.archived:
+        if pid and (not project or project.archived):
             reason = "The project is unavailable."
-        elif not getattr(self.runtime.dispatcher.capabilities, mode):
-            reason = "The owner disabled this dispatch mode."
+        elif proposal.chat_action:
+            auto = False
         elif not fresh and not proposal.step_id:
             reason = proposal.warnings[-1] if proposal.warnings else "Check the destination session."
-        elif not choice or not proposal.instruction:
+        elif (fresh and not choice) or not proposal.instruction:
             reason = "The proposal needs a model and an instruction."
-        elif choice.scope != "this_action" or not choice.matches_requested_locality:
+        elif choice and (choice.scope != "this_action" or not choice.matches_requested_locality):
             reason = "Ask for a model that is available for this action."
         elif not fresh and proposal.expected_origin:
             from kohaku.projects.reuse_policy import extract_workspace_scope_fields
 
-            target = self.sessions.read_saved_source_metadata(proposal.expected_origin.session_key)
+            origin = proposal.expected_origin
+            target = self.sessions.read_saved_source_metadata(origin.session_key)
             if not target or not proposal.expected_origin.same_origin(target.state):
                 reason = "The session changed. Ask for a new proposal."
             else:
@@ -151,10 +286,18 @@ class ProjectCreation:
                         update={"folder_path": str(root) if root else None}
                     )
                 })
+                sandbox = await asyncio.to_thread(self.runtime.approval.sandbox, origin)
+                if not sandbox:
+                    proposal = proposal.model_copy(update={
+                        "full_access": True,
+                        "warnings": [*proposal.warnings, "Full access or unknown access. Review before sending."],
+                    })
+                auto = sandbox and self.runtime.approval.enabled()
         elif fresh:
+            assert choice
             folder = proposal.workspace_scope.folder_path or str(self.sessions.workspace)
-            role = proposal.role or "worker"
-            slots = await self.store.list_assignments(project_id=pid, active_only=True)
+            role = proposal.role or await self._next_role(pid)
+            slots = await self.store.list_assignments(project_id=pid, active_only=True) if pid else []
             old = next((a for a in slots if a.role == role), None)
             proposal = proposal.model_copy(update={
                 "workspace_scope": proposal.workspace_scope.model_copy(update={"folder_path": folder}),
@@ -176,8 +319,7 @@ class ProjectCreation:
                     reason = "The model changed. Ask for a new proposal."
             except (LaunchHeldError, OSError, ValueError):
                 reason = "Check the project folder and model before starting a session."
-            auto = bool(not reason and not old and self.runtime.config.superagent.dispatch.auto_approve
-                        and folder == str(self.sessions.workspace))
+            auto = not reason and await self._auto_start(proposal)
         proposal = proposal.model_copy(update={
             "managed": True, "blocked_reason": reason, "workspace_conflict": None,
         })
@@ -191,6 +333,16 @@ class ProjectCreation:
             return proposal.model_copy(update={"sending": True})
         self.runtime.invalidator.notify_work_changed(project_id=pid)
         return proposal
+
+    async def _auto_start(self, proposal: WorkProposalPayload) -> bool:
+        archived = frozenset(
+            a.origin.session_key for a in await self.store.list_assignments(active_only=True)
+            if a.archived_at is not None
+        )
+        return await asyncio.to_thread(
+            self.runtime.approval.can_automate, "start", folder=proposal.workspace_scope.folder_path,
+            replacement=bool(proposal.replacement), archived=archived,
+        )
 
     async def decide(
         self, pid: str | None, key: str, decision: str, *, automatic: bool = False
@@ -228,6 +380,10 @@ class ProjectCreation:
 
         row = await self.store.run_write(claim)
         pid = row["project_id"]
+        if state == "dismissed" and (held := json.loads(row["payload"]).get("held_action")):
+            await self.runtime.dispatcher.withdraw_dispatch(
+                operation_id="withdraw_" + key, project_id=pid, action_id=held,
+            )
         if state == "sending" and row["state"] == "pending":
             self.runtime.spawn(self._deliver_proposal(row, automatic, scope))
         self.runtime.invalidator.notify_work_changed(project_id=pid)
@@ -237,9 +393,9 @@ class ProjectCreation:
         self, row: sqlite3.Row, automatic: bool, scope: str | None = None,
     ) -> None:
         from kohaku.projects.assistant_tools import WorkProposalPayload, WorkspaceConflictNotice
-        from kohaku.projects.dispatcher import DispatchError, WorkspaceConflictError
+        from kohaku.projects.dispatcher import DispatchError, HomeConsent, WorkspaceConflictError
 
-        key, pid = str(row["id"]), str(row["project_id"])
+        key, pid = str(row["id"]), row["project_id"]
         reason = None
         uncertain = False
         notice = None
@@ -247,26 +403,33 @@ class ProjectCreation:
             p = WorkProposalPayload.model_validate_json(row["payload"])
             source = SourceOrigin.model_validate_json(row["source"])
             # Home itself can hold a writer lease while it presents the proposal.
-            if p.mode == "start_fresh":
+            if p.mode == "start_fresh" or (automatic and p.timing):
                 async with asyncio.timeout(60):
                     while self.runtime.agent.run_control.active_run(source.session_key):
                         await asyncio.sleep(0.25)
             if self.home_key and self.home_key() != source.session_key:
                 raise LaunchHeldError("Home changed")
-            if automatic and not self.runtime.config.superagent.dispatch.auto_approve:
-                raise LaunchHeldError("Automatic dispatch disabled")
             meta = self.sessions.read_saved_source_metadata(source.session_key)
             if not meta or not source.same_origin(meta.state) or row["expires_at"] <= time.time():
                 raise LaunchHeldError("Proposal expired")
+            if p.chat_action:
+                if automatic:
+                    raise LaunchHeldError("Owner approval needed")
+                await self._manage(p)
+                await self.store.run_write(lambda c: c.execute(
+                    "UPDATE work_proposals SET state='accepted' WHERE id=? AND state='sending'", (key,),
+                ).rowcount)
+                self.runtime.invalidator.notify_work_changed(project_id=pid)
+                return
+            if p.timing:
+                p = self.route(p)
             assignment, revision = p.destination_assignment_id, p.assignment_revision
             origin = p.expected_origin
             mode = {"steer_active": "steer", "queue_next_turn": "next_turn"}.get(p.mode, "start")
-            if not getattr(self.runtime.config.superagent.dispatch, mode):
-                raise DispatchError("mode_disabled")
             if p.mode == "start_fresh":
                 preview = await self._row(pid, key)
-                project = await self.store.get_project(pid)
-                if not preview or not project or project.archived:
+                project = await self.store.get_project(pid) if pid else None
+                if not preview or (pid and (not project or project.archived)):
                     raise LaunchHeldError("Project changed")
                 if preview["state"] != "ready":
                     draft = _Preview.model_validate_json(preview["preview"]).draft
@@ -279,18 +442,31 @@ class ProjectCreation:
                     )
                     if assessment.status != "safe" and (not scope or scope != assessment.signature):
                         raise WorkspaceConflictError(assessment)
+                if automatic and not await self._auto_start(p):
+                    await self.store.run_write(lambda c: c.execute(
+                        "UPDATE work_proposals SET state='pending' WHERE id=? AND state='sending'", (key,),
+                    ).rowcount)
+                    self.runtime.invalidator.notify_work_changed(project_id=pid)
+                    return
                 await self._confirm(project, _Confirmation(
                     operation_id=key, project_id=pid, preview_id=key, digest=preview["digest"],
                 ), False)
                 linked = await self.store.run_read(lambda c: c.execute(
-                    "SELECT successor_id FROM launch_reservations WHERE request_id=? AND project_id=? AND state='linked'",
+                    "SELECT successor_id FROM launch_reservations WHERE request_id=? AND project_id IS ? AND state='linked'",
                     (key, pid),
                 ).fetchone())
                 successor = await self.store.get_assignment(linked[0]) if linked else None
                 if not successor or not successor.active:
                     raise LaunchHeldError("Session unavailable")
                 assignment, revision, origin = successor.id, successor.revision, successor.origin
+            if p.held_action:
+                withdrawn = await self.runtime.dispatcher.withdraw_dispatch(
+                    operation_id="withdraw_" + key, project_id=pid, action_id=p.held_action,
+                )
+                if withdrawn["status"] != "withdrawn":
+                    raise LaunchHeldError("Held message changed")
             receipt = await self.runtime.dispatcher.confirm_dispatch(
+                home_consent=HomeConsent(automatic, p.full_access),
                 project_id=pid, operation_id="dispatch_" + key, step_id=key,
                 expected_start_revision=p.start_revision,
                 allow_manual_overlap_override=bool(scope), confirmed_scope=scope,
@@ -320,7 +496,7 @@ class ProjectCreation:
                 "stale_required_input": "The project changed. Ask for a new proposal.",
             }.get(exc.code, "Dispatch stopped. Check the session in Projects.")
         except LaunchHeldError:
-            reason = "The launch conditions changed. Check Projects before you request new work."
+            reason = "The chat or its conditions changed. Review the chat and its automations in the app."
         except Exception:
             uncertain = True
             logger.exception("Project dispatch needs review for {}", key)
@@ -336,10 +512,10 @@ class ProjectCreation:
     def _roots(self, project: ProjectRecord) -> list[str]:
         return project.workspace_refs or [str(self.sessions.workspace)]
 
-    async def _row(self, project: str, key: str) -> sqlite3.Row | None:
+    async def _row(self, project: str | None, key: str) -> sqlite3.Row | None:
         return await self.store.run_read(
             lambda c: c.execute(
-                "SELECT * FROM creation_previews WHERE project_id=? AND id=?", (project, key)
+                "SELECT * FROM creation_previews WHERE project_id IS ? AND id=?", (project, key)
             ).fetchone()
         )
 
@@ -355,11 +531,11 @@ class ProjectCreation:
         )
         return tree
 
-    async def _next_role(self, project_id: str) -> str:
+    async def _next_role(self, project_id: str | None) -> str:
         """Name a session the owner started without a role. Past names stay unique."""
         rows = await self.store.run_read(lambda c: c.execute(
-            """SELECT role FROM assignments WHERE project_id=?
-               UNION SELECT role FROM launch_reservations WHERE project_id=?""",
+            """SELECT role FROM assignments WHERE project_id IS ?
+               UNION SELECT role FROM launch_reservations WHERE project_id IS ?""",
             (project_id, project_id),
         ).fetchall())
         taken = {str(row["role"]) for row in rows}
@@ -368,17 +544,21 @@ class ProjectCreation:
             number += 1
         return f"Session {number}"
 
-    async def _prepare(self, project: ProjectRecord, draft: _Draft) -> _Preview:
+    async def _prepare(self, project: ProjectRecord | None, draft: _Draft) -> _Preview:
         # Without a folder, start in the project's first one.
-        root = Path(draft.workspace or self._roots(project)[0])
+        if not project and (draft.kind != "session" or draft.checkout_id or draft.predecessor):
+            raise LaunchHeldError("This action needs a Project")
+        root = Path(draft.workspace or (self._roots(project)[0] if project else self.sessions.workspace))
         checkout = None
-        if draft.checkout_id and draft.kind == "session":
+        if project and draft.checkout_id and draft.kind == "session":
             checkout = await self._checkout(project, draft.checkout_id)
             if root != checkout.destination:
                 raise LaunchHeldError("Checkout mismatch")
-        elif str(root) not in self._roots(project):
+        elif project and str(root) not in self._roots(project) and not (
+            draft.proposal_id and any(root.is_relative_to(ref) for ref in project.workspace_refs)
+        ):
             raise LaunchHeldError("Select an existing project folder")
-        preview = _Preview(draft=draft, revision=project.revision, directory=_directory(root))
+        preview = _Preview(draft=draft, revision=project.revision if project else 1, directory=_directory(root))
         if draft.kind == "worktree":
             if not draft.branch or draft.checkout_id:
                 raise ValueError("Branch required")
@@ -398,8 +578,8 @@ class ProjectCreation:
             )
             preview.request = LaunchRequest(
                 request_id=draft.operation_id,
-                project_id=project.id,
-                role=draft.role or await self._next_role(project.id),
+                project_id=draft.project_id,
+                role=draft.role or await self._next_role(draft.project_id),
                 title=draft.title,
                 choice=choice,
                 workspace=str(root),
@@ -408,8 +588,8 @@ class ProjectCreation:
             )
         return preview
 
-    async def _save(self, project: ProjectRecord, draft: _Draft) -> sqlite3.Row:
-        row = await self._row(project.id, draft.operation_id)
+    async def _save(self, project: ProjectRecord | None, draft: _Draft) -> sqlite3.Row:
+        row = await self._row(draft.project_id, draft.operation_id)
         if not row:
             preview = await self._prepare(project, draft)
 
@@ -425,8 +605,8 @@ class ProjectCreation:
                     VALUES(?,?,?,?,?,?,'preview',?)""",
                     (
                         draft.operation_id,
-                        project.id,
-                        project.revision,
+                        draft.project_id,
+                        preview.revision,
                         draft.kind,
                         preview.digest,
                         preview.model_dump_json(),
@@ -435,7 +615,7 @@ class ProjectCreation:
                 )
 
             await self.store.run_write(save)
-            row = await self._row(project.id, draft.operation_id)
+            row = await self._row(draft.project_id, draft.operation_id)
         if not row or _Preview.model_validate_json(row["preview"]).draft != draft:
             raise OperationPayloadConflictError("Preview changed")
         return row
@@ -452,7 +632,7 @@ class ProjectCreation:
         changed = c.execute(
             """UPDATE creation_previews SET state='pending'
                WHERE id=? AND digest=? AND state='preview' AND created_at>=?
-               AND EXISTS (SELECT 1 FROM projects WHERE id=? AND revision=? AND NOT archived)""",
+               AND (project_id IS NULL OR EXISTS (SELECT 1 FROM projects WHERE id=? AND revision=? AND NOT archived))""",
             (
                 preview.draft.operation_id,
                 preview.digest,
@@ -547,13 +727,13 @@ class ProjectCreation:
         )
 
     async def _confirm(
-        self, project: ProjectRecord, body: _Confirmation, recover: bool
+        self, project: ProjectRecord | None, body: _Confirmation, recover: bool
     ) -> sqlite3.Row:
-        row = await self._row(project.id, body.preview_id)
+        row = await self._row(body.project_id, body.preview_id)
         if not row or body.digest != row["digest"]:
             raise OperationPayloadConflictError("Confirmation mismatch")
         preview = _Preview.model_validate_json(row["preview"])
-        if preview.digest != body.digest or preview.revision != project.revision:
+        if preview.digest != body.digest or preview.revision != (project.revision if project else 1):
             raise LaunchHeldError("Review the updated project")
         if row["state"] == "ready":
             return row
@@ -572,14 +752,14 @@ class ProjectCreation:
                 else:
                     await self._create_tree(preview)
             else:
-                if preview.draft.checkout_id:
+                if project and preview.draft.checkout_id:
                     await self._checkout(project, preview.draft.checkout_id)
                 await self._launch(preview, recover)
             await self.store.run_write(lambda c: c.execute(
                 """UPDATE creation_previews SET state='ready' WHERE id=? AND digest=?
                    AND state='pending'""", (body.preview_id, body.digest),
             ).rowcount)
-            result = await self._row(project.id, body.preview_id)
+            result = await self._row(body.project_id, body.preview_id)
             assert result
             return result
         except BaseException:
@@ -591,7 +771,7 @@ class ProjectCreation:
     async def _fail_preview(self, row: sqlite3.Row, reason: str) -> None:
         await self.store.run_write(lambda c: c.execute(
             """UPDATE creation_previews SET state='failed',failure_reason=?
-               WHERE id=? AND project_id=? AND digest=? AND state='pending'""",
+               WHERE id=? AND project_id IS ? AND digest=? AND state='pending'""",
             (reason, row["id"], row["project_id"], row["digest"]),
         ).rowcount)
 
@@ -605,15 +785,15 @@ class ProjectCreation:
                json_extract(l.confirmed_json,'$.workspace') AS workspace,
                json_extract(l.confirmed_json,'$.worktree_branch') AS branch
                FROM launch_reservations l
-               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id=l.project_id
+               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id IS l.project_id
                WHERE json_extract(p.preview,'$.draft.checkout_id')=?
                   OR json_extract(l.confirmed_json,'$.workspace')=?
-                  OR (l.request_id=? AND l.project_id=?)""",
+                  OR (l.request_id=? AND l.project_id IS ?)""",
             (row["id"], str(tree.destination), row["id"], row["project_id"]),
         ).fetchall()
         missing = c.execute(
             """SELECT 1 FROM creation_previews p
-               LEFT JOIN launch_reservations l ON l.request_id=p.id AND l.project_id=p.project_id
+               LEFT JOIN launch_reservations l ON l.request_id=p.id AND l.project_id IS p.project_id
                WHERE json_extract(p.preview,'$.draft.checkout_id')=?
                AND p.state IN ('pending','ready') AND l.identity IS NULL LIMIT 1""",
             (row["id"],),
@@ -628,7 +808,7 @@ class ProjectCreation:
                     or not launch["successor_id"] or not launch["session_key"]):
                 return True
             successor = c.execute(
-                "SELECT 1 FROM assignments WHERE id=? AND project_id=? AND session_key=?",
+                "SELECT 1 FROM assignments WHERE id=? AND project_id IS ? AND session_key=?",
                 (launch["successor_id"], launch["project_id"], launch["session_key"]),
             ).fetchone()
             if not successor or c.execute(
@@ -724,7 +904,7 @@ class ProjectCreation:
         """Observe interrupted effects, never allocate a chat or create a worktree."""
         launches = await self.store.run_read(lambda c: c.execute(
             """SELECT l.*,p.preview FROM launch_reservations l
-               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id=l.project_id
+               LEFT JOIN creation_previews p ON p.id=l.request_id AND p.project_id IS l.project_id
                WHERE l.state='unknown'"""
         ).fetchall())
         for row in launches:
@@ -744,7 +924,7 @@ class ProjectCreation:
                 await lifecycle.sweep_unknown(str(row["request_id"]))
                 await self.store.run_write(lambda c: c.execute(
                     """UPDATE creation_previews SET state='ready'
-                       WHERE id=? AND project_id=? AND kind='session' AND state='pending'
+                       WHERE id=? AND project_id IS ? AND kind='session' AND state='pending'
                        AND EXISTS (SELECT 1 FROM launch_reservations WHERE identity=? AND state='linked')""",
                     (row["request_id"], row["project_id"], row["identity"]),
                 ).rowcount)
@@ -819,7 +999,7 @@ class ProjectCreation:
             lambda c: c.execute(
                 """SELECT p.*,l.state AS allocation,l.session_key FROM creation_previews p
                LEFT JOIN launch_reservations l ON p.id=l.request_id AND l.installation=?
-               AND l.principal='owner' WHERE p.project_id=? AND
+               AND l.principal='owner' WHERE p.project_id IS ? AND
                (p.state IN ('pending','failed') OR (p.state='ready' AND p.kind='worktree'))
                ORDER BY p.created_at DESC""",
                 (self.owner.installation, project_id),
@@ -872,6 +1052,8 @@ class ProjectCreation:
                 return await self._exit(action, body)
             finally:
                 self.runtime.invalidator.notify_work_changed(project_id=body.project_id)
+        if not body.project_id:
+            raise LaunchHeldError("Standalone launches require a Home card")
         project = await self.store.get_project(body.project_id)
         if not project or project.archived:
             raise LaunchHeldError("Project unavailable")

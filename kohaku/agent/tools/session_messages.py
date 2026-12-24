@@ -29,6 +29,7 @@ from kohaku.runtime_context import RuntimeContextBlock
 from kohaku.security.workspace_access import WORKSPACE_SCOPE_METADATA_KEY
 from kohaku.session.manager import SessionManager
 from kohaku.session.session_handles import (
+    SessionHandle,
     SessionHandleResolver,
     normalize_session_handle,
     session_handle_for_name,
@@ -38,6 +39,7 @@ from kohaku.session.session_messages import (
     SessionMessageEnvelope,
     session_message_envelope,
 )
+from kohaku.session.source_store import SourceState
 from kohaku.session.webui_turns import websocket_turn_wall_started_at
 from kohaku.utils.helpers import strip_think
 from kohaku.webui.session_identity import webui_chat_id
@@ -118,9 +120,9 @@ class ListSessionsTool(Tool):
         if request is None or not request.session_key:
             return ToolResult.error("Error: session context is unavailable")
         if include_metadata:
-            entries = await asyncio.to_thread(self._list_metadata, request.session_key)
+            entries = await asyncio.to_thread(self._list_metadata, request.session_key, request)
             return json.dumps(entries, ensure_ascii=True)
-        handles = await asyncio.to_thread(self._handles.list_all)
+        handles = await asyncio.to_thread(self._listed_handles, request)
         return json.dumps(
             [
                 f"@{handle.name}"
@@ -130,10 +132,23 @@ class ListSessionsTool(Tool):
             ensure_ascii=True,
         )
 
-    def _list_metadata(self, current_key: str) -> list[_SessionListEntry]:
+    def _listed_handles(self, request: RequestContext) -> list[SessionHandle]:
+        with self._sessions.locked_session_files():
+            handles = self._handles.list_all()
+            origins: dict[str, SourceState] = {}
+            for handle in handles:
+                if handle.session_key != request.session_key and webui_chat_id(handle.session_key):
+                    saved = self._sessions.read_saved_source_metadata(handle.session_key)
+                    if saved and saved.webui:
+                        origins[handle.name] = saved.state
+            request.listed_chats.clear()
+            request.listed_chats.update(origins)
+            return handles
+
+    def _list_metadata(self, current_key: str, request: RequestContext) -> list[_SessionListEntry]:
         entries: list[_SessionListEntry] = []
         with self._sessions.locked_session_files():
-            for handle in self._handles.list_all():
+            for handle in self._listed_handles(request):
                 key = handle.session_key
                 if key == current_key:
                     continue

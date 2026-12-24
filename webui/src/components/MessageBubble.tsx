@@ -627,6 +627,9 @@ export function MessageBubble({
     );
     return (
       <div className="group ml-auto flex max-w-[min(85%,36rem)] flex-col items-end gap-1.5">
+        {message.source?.kind === "home" && (
+          <span className="text-xs text-muted-foreground">{t("message.sentByHome", "Sent by Home")}</span>
+        )}
         {hasImages ? <UserImages images={images} align="right" /> : null}
         {!hasImages && hasMedia ? (
           <MessageMedia media={media} align="right" />

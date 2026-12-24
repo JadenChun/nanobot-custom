@@ -114,8 +114,6 @@ async def test_failed_steer_never_strands_queued_next_turn(tmp_path: Path) -> No
     )
     agent.pending_approvals_for_key.return_value = []
     config = Config()
-    config.superagent.dispatch.steer = True
-    config.superagent.dispatch.next_turn = True
     runtime = GatewayDispatch(
         store, agent, config, ExecSessionManager(), Mock(spec=ProjectsInvalidationCoordinator)
     )

@@ -523,7 +523,9 @@ export function ProposalDecision({
   const folder = path?.split(/[/\\]/).filter(Boolean).pop() || path;
   const model = p.model_choice;
   const effort = model?.reasoning_effort;
-  const mode = formatModeLabel(p.mode, t);
+  const mode = p.chat_action
+    ? { stop: "Stop current run", archive: "Archive chat", restore: "Restore chat", delete: "Delete chat", link: "Link to Project" }[p.chat_action]
+    : formatModeLabel(p.mode, t);
   const fresh = p.mode === "start_fresh";
   async function decide(action: Parameters<typeof decideWorkProposal>[3]) {
     if (!transport || sending || decision === "dismiss" || (isStale && action !== "dismiss")) return;
@@ -552,8 +554,10 @@ export function ProposalDecision({
         {summary && destination && destination !== summary && destination !== mode && <> · {destination}</>}
       </p>
       <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13px]">
-        <dt className="text-muted-foreground">{t("settings.overview.workspace")}</dt>
-        <dd title={path || undefined}>{(fresh ? path : folder) || t("projects.proposal.noFolderAttached")}</dd>
+        {!p.chat_action && <>
+          <dt className="text-muted-foreground">{t("settings.overview.workspace")}</dt>
+          <dd title={path || undefined}>{(fresh ? path : folder) || t("projects.proposal.noFolderAttached")}</dd>
+        </>}
         {model && <>
           <dt className="text-muted-foreground">{t("settings.rows.model")}</dt>
           <dd>{model.model} · {formatLocalityLabel(model.locality, t)}</dd>
@@ -574,7 +578,7 @@ export function ProposalDecision({
           : t("projects.dispatch.checkout_overlap_refused")}</p>
       )}
       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
-        <Dialog>
+        {p.instruction && <Dialog>
           <DialogTrigger className="touch-target mr-auto inline-flex min-h-11 items-center gap-1.5 rounded-md text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <FileText aria-hidden className="size-4" />
             {t("projects.proposal.fullPrompt")}
@@ -603,7 +607,7 @@ export function ProposalDecision({
               </div>
             </div>
           </DialogContent>
-        </Dialog>
+        </Dialog>}
         {transport && !sending && decision !== "dismiss" && <>
           {allowDismiss && <button type="button" className={dispatchButton}
             onClick={() => void decide("dismiss")}>{t("projects.proposal.dismiss")}</button>}
@@ -611,9 +615,9 @@ export function ProposalDecision({
             <button type="button" className={dispatchButton} onClick={() => void decide("retry")}>
               {t("board.retry")}
             </button>}
-          {!reason && !error && (!conflict || conflict.scope) && <button type="button" className="touch-target rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground [@media(pointer:coarse)]:min-h-11"
+          {!reason && !error && (!conflict || conflict.scope) && <button type="button" className={`touch-target rounded-lg px-4 py-2 text-[13px] font-medium [@media(pointer:coarse)]:min-h-11 ${p.chat_action === "delete" ? "bg-destructive text-white" : "bg-primary text-primary-foreground"}`}
             onClick={() => void decide(conflict?.scope ? `override:${conflict.scope}` : "accept")}>
-            {conflict ? t("projects.dispatch.startAnyway") : t("projects.monitor.accept", "Accept")}
+            {conflict ? t("projects.dispatch.startAnyway") : p.chat_action ? mode : t("projects.monitor.accept", "Accept")}
           </button>}
         </>}
       </div>

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -12,6 +12,7 @@ from kohaku.agent.run_control import RunStopTarget
 from kohaku.agent.turn import TurnRequest, TurnSource
 from kohaku.bus.events import InboundMessage
 from kohaku.config.schema import Config
+from kohaku.projects.approval_policy import HomeApprovalPolicy
 from kohaku.projects.checkout_overlap import Root, Writer, WriterInventory
 from kohaku.projects.dispatcher import DispatchCapabilities, ProjectsDispatcher
 from kohaku.projects.model_routing import (
@@ -47,9 +48,11 @@ class GatewayDispatch:
         config: Config,
         processes: ExecSessionManager,
         invalidator: ProjectsInvalidationCoordinator,
+        *, config_provider: Callable[[], Config] | None = None,
     ) -> None:
         self.agent = agent
         self.config = config
+        self.approval = HomeApprovalPolicy(agent, config_provider or (lambda: config))
         self.processes = processes
         self.invalidator = invalidator
         self.followups: dict[str, RoutedInputRecord] = {}
@@ -67,7 +70,8 @@ class GatewayDispatch:
             config=config,
             source_reader=agent.sessions,
             on_queued=self.check_idle_destination,
-            capabilities=DispatchCapabilities(**config.superagent.dispatch.model_dump()),
+            capabilities=DispatchCapabilities(True, True, True),
+            approval=self.approval,
             writers=self.writers,
             active_model=self.active_model,
             settle_interrupted=self.settle_interrupted,
@@ -271,7 +275,7 @@ class GatewayDispatch:
                 WEBUI_SOURCE_TOKEN_METADATA_KEY: row.source_origin.token,
                 WEBUI_REQUEST_INTENT_METADATA_KEY: "steer",
                 WEBUI_TARGET_TURN_METADATA_KEY: row.target_turn_id,
-                WEBUI_DISPLAY_ON_COMMIT_KEY: True,
+                WEBUI_DISPLAY_ON_COMMIT_KEY: True, "_home_dispatch": row.action_id,
             },
         )
         restore_pending_followup_id(msg, row.followup_id)
@@ -346,7 +350,7 @@ class GatewayDispatch:
                     metadata={
                         "webui": True,
                         WEBUI_TURN_METADATA_KEY: row.admitted_turn_id,
-                        WEBUI_DISPLAY_ON_COMMIT_KEY: True,
+                        WEBUI_DISPLAY_ON_COMMIT_KEY: True, "_home_dispatch": row.action_id,
                     },
                 ),
                 one_action_model_binding=row.one_action_model_binding,

@@ -2,7 +2,7 @@
 
 from kohaku.projects.assistant_tools import (
     LookupProjectWorkTool,
-    ProposeWorkActionTool,
+    ManageChatsTool,
     WorkProposalPayload,
 )
 from kohaku.projects.checkout_overlap import (
@@ -173,7 +173,7 @@ __all__ = [
     "ProjectsMutationService",
     "ProjectsOverviewResponse",
     "ProjectsReadProjection",
-    "ProposeWorkActionTool",
+    "ManageChatsTool",
     "RecordNotFoundError",
     "ReportWorkUpdateTool",
     "ResolvedModelChoice",

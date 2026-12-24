@@ -93,7 +93,7 @@ export function extractWorkProposals(
     if (!record(message) || message.role !== "tool" || message.kind !== "trace"
       || !Array.isArray(message.toolEvents)) continue;
     for (const event of message.toolEvents) {
-      if (!record(event) || event.name !== "propose_work_action" || event.phase !== "end" || event.error != null) continue;
+      if (!record(event) || (event.name !== "propose_work_action" && event.name !== "manage_chats" && event.name !== "manage_projects") || event.phase !== "end" || event.error != null) continue;
       let value: unknown = event.result;
       if (typeof value === "string") {
         try { value = JSON.parse(value); } catch { continue; }
@@ -124,6 +124,8 @@ export function isWorkProposalStale(
   project: ProjectOverviewPayload | undefined,
   others: ProjectsOverviewResponse["other_chats"] = [],
 ): boolean {
+  // Hidden and archived chats may be absent from the summary. The gateway checks their identity.
+  if (proposal.managed && proposal.chat_action) return false;
   if (proposal.step_id == null && proposal.assignment_revision == null) return false;
   if (proposal.project_id && (!project || project.archived)) return true;
   const assignment = (project?.project_sessions ?? others)
