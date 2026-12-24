@@ -462,7 +462,7 @@ async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: p
         await svc.store.run_write(lambda c: c.execute(
             """INSERT INTO creation_previews VALUES ('tree','p',2,'worktree','digest','{}','pending',1)"""
         ).rowcount)
-        before = await svc.store.run_read(lambda c: tuple(c.execute(
+        before = await svc.store.run_read(lambda c: dict(c.execute(
             "SELECT * FROM launch_reservations"
         ).fetchone()))
     with monkeypatch.context() as patch:
@@ -472,7 +472,8 @@ async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: p
         await v7.store.run_write(schema._migrate_v7)
     reopened = service(tmp_path)
     assert await reopened.store.initialize() == schema.CURRENT_SCHEMA_VERSION
-    assert await reopened.store.run_read(lambda c: tuple(c.execute(
+    del before["outcome_id"]  # dropped by version 12
+    assert await reopened.store.run_read(lambda c: dict(c.execute(
         "SELECT * FROM launch_reservations"
     ).fetchone())) == before
     preview = await reopened.store.run_read(lambda c: c.execute(

@@ -83,9 +83,7 @@ async def test_export_content_all_tables_json_and_no_blobs(tmp_path: Path) -> No
     populated_tables = {'projects', 'assignments', 'work_entries', 'shared_artifacts',
                            'delivered_presentations', 'dispatch_attempts', 'launch_reservations',
                            'creation_previews', 'memory_exclusions', 'operation_receipts'}
-    # The unused outcomes table stays in the schema, so it is still exported, empty.
-    assert set(tables) == populated_tables | {'work_proposals', 'outcomes'}
-    assert not tables['outcomes']
+    assert set(tables) == populated_tables | {'work_proposals'}
     assert all(tables[name] for name in populated_tables)
     assert not tables['work_proposals']
     assert tables['projects'][0]['workspace_refs'] == [str(tmp_path)]
@@ -162,7 +160,7 @@ async def test_purge_all_rows_files_tombstones_replay_and_invalidation(tmp_path:
         assert not snapshot.exists()
         assert await store.get_project('p') is None
         assert await store.get_project('other') is not None
-        for table in ('outcomes', 'assignments', 'work_entries', 'shared_artifacts', 'dispatch_attempts', 'launch_reservations', 'creation_previews'):
+        for table in ('assignments', 'work_entries', 'shared_artifacts', 'dispatch_attempts', 'launch_reservations', 'creation_previews'):
             assert await store.run_read(lambda c: c.execute(f'SELECT count(*) FROM {table} WHERE project_id=\'p\'').fetchone()[0]) == 0
         assert await store.run_read(lambda c: c.execute("SELECT count(*) FROM memory_exclusions WHERE project_id='p'").fetchone()[0]) == 2
         assert await store.run_read(lambda c: c.execute("SELECT count(*) FROM operation_receipts WHERE project_id='p'").fetchone()[0]) == 2

@@ -668,7 +668,7 @@ async def test_v8_partial_claim_index_preserves_historical_attempts(
         values = dict(c.execute("SELECT * FROM dispatch_attempts WHERE action_id='act3'").fetchone())
         values.update(action_id="new", operation_id="new", status="claimed")
         sql = (f"INSERT INTO dispatch_attempts ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)}) "
-               "ON CONFLICT(project_id,step_id,step_revision) WHERE claim_state = 'active' DO NOTHING")
+               "ON CONFLICT(ifnull(project_id,''),step_id,step_revision) WHERE claim_state = 'active' DO NOTHING")
         assert c.execute(sql, [values[k] for k in columns]).rowcount == 0
         c.execute("UPDATE dispatch_attempts SET claim_state='released' WHERE action_id='act3'")
         assert c.execute(sql, [values[k] for k in columns]).rowcount == 1

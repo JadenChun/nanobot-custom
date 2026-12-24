@@ -621,7 +621,7 @@ class ProjectsDispatcher:
                 target_run_id,target_turn_id,predecessor_turn_id,payload_digest,instruction,
                 model_binding_json,status,created_at,updated_at,claim_state,receipt_id,receipt_check)
                 VALUES(?,?,?,?,?,?,?,?,'owner',?,?,?,?,?,?,?,?,?,?,?,'pending_claim',?,?,'active',?,'verified')
-                ON CONFLICT(project_id,step_id,step_revision) WHERE claim_state = 'active' DO NOTHING""",
+                ON CONFLICT(ifnull(project_id,''),step_id,step_revision) WHERE claim_state = 'active' DO NOTHING""",
                 (
                     action,
                     req.operation_id,

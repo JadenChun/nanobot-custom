@@ -731,7 +731,7 @@ class ProjectsMutationService:
                 conn.execute(f"DELETE FROM {table} WHERE project_id=?", (cleaned_proj,))
             # RESTRICT applies immediately even within one DELETE for self references.
             conn.execute("UPDATE work_entries SET prior_entry_id=NULL WHERE project_id=?", (cleaned_proj,))
-            for table in ("work_entries", "assignments", "outcomes"):
+            for table in ("work_entries", "assignments"):
                 conn.execute(f"DELETE FROM {table} WHERE project_id=?", (cleaned_proj,))
             # V9 removes only the projects FKs on the two retained tombstone tables.
             record_receipt_in_tx(

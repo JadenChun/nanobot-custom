@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import threading
 import uuid
 from collections.abc import Callable, Generator, Sequence
@@ -29,7 +30,9 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 11
+CURRENT_SCHEMA_VERSION = 12
+# Version 12 deletes saved rows, so a database older than that is copied before its upgrade.
+_BACKUP_BEFORE_VERSION = 12
 
 _T = TypeVar("_T")
 
@@ -165,6 +168,51 @@ def _write_memory_exclusion_markers(path: Path, keys: frozenset[str]) -> None:
 
 def _new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
+
+
+def _backup_database(db_path: Path, version: int) -> None:
+    """Copy the committed database to work.v<version>.db beside it.
+
+    The caller holds the write lock, so nothing changes between the copy and the upgrade.
+    The copy takes its final name only when complete, and replaces one from an earlier try.
+    """
+    target = db_path.with_name(f"{db_path.stem}.v{version}{db_path.suffix}")
+    partial = target.with_name(f".{target.name}.tmp")
+    try:
+        partial.unlink(missing_ok=True)
+        os.close(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        with contextlib.closing(sqlite3.connect(db_path, timeout=5.0)) as source:
+            with contextlib.closing(sqlite3.connect(partial)) as copy:
+                source.backup(copy)
+        os.chmod(partial, stat.S_IMODE(db_path.stat().st_mode))
+        os.replace(partial, target)
+        if os.name != "nt":
+            dir_fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    except (OSError, sqlite3.Error) as exc:
+        raise SchemaMigrationError(f"Cannot back up work store before upgrade: {exc}") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+
+
+@contextlib.contextmanager
+def _foreign_keys_off(conn: sqlite3.Connection) -> Generator[None, None, None]:
+    """Turn foreign keys off for table rebuilds. Enter before BEGIN: inside it, this is ignored."""
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        yield
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _check_foreign_keys(conn: sqlite3.Connection) -> None:
+    row = conn.execute("PRAGMA foreign_key_check").fetchone()
+    if row is not None:
+        raise SchemaMigrationError(f"Upgrade left a broken reference in table {row[0]!r}")
 
 
 _V1_STATEMENTS: tuple[str, ...] = (
@@ -774,6 +822,334 @@ def _migrate_v11(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE assignments ADD COLUMN archived_at TEXT NULL")
 
 
+# Version 12 makes project_id optional and removes goals and decisions. Each rebuilt table is
+# written out in full: (table, new definition, columns carried over).
+_V12_TABLES: tuple[tuple[str, str, str], ...] = (
+    (
+        "assignments",
+        """
+        CREATE TABLE assignments_v12 (
+            id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+            project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            role TEXT NOT NULL CHECK (length(trim(role)) > 0),
+            store_identity TEXT NOT NULL CHECK (length(trim(store_identity)) > 0),
+            session_key TEXT NOT NULL CHECK (length(trim(session_key)) > 0),
+            incarnation TEXT NOT NULL CHECK (length(trim(incarnation)) > 0),
+            generation INTEGER NOT NULL CHECK (generation >= 0),
+            started_source_revision INTEGER NOT NULL CHECK (started_source_revision >= 0),
+            ended_source_revision INTEGER NULL
+                CHECK (ended_source_revision IS NULL OR ended_source_revision >= 0),
+            active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+            started_at TEXT NOT NULL,
+            ended_at TEXT NULL,
+            archived_at TEXT NULL,
+            CHECK (
+                (active = 1 AND ended_at IS NULL AND ended_source_revision IS NULL)
+                OR (active = 0 AND ended_at IS NOT NULL)
+            ),
+            CHECK (
+                ended_source_revision IS NULL
+                OR ended_source_revision >= started_source_revision
+            ),
+            UNIQUE (project_id, id)
+        )
+        """,
+        "id, project_id, role, store_identity, session_key, incarnation, generation, "
+        "started_source_revision, ended_source_revision, active, revision, started_at, "
+        "ended_at, archived_at",
+    ),
+    (
+        "work_entries",
+        """
+        CREATE TABLE work_entries_v12 (
+            id TEXT PRIMARY KEY CHECK (length(trim(id)) > 0),
+            project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            assignment_id TEXT NULL REFERENCES assignments(id) ON DELETE RESTRICT,
+            kind TEXT NOT NULL CHECK (kind IN ('result', 'note')),
+            actor_kind TEXT NOT NULL CHECK (length(trim(actor_kind)) > 0),
+            actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+            operation_id TEXT NULL,
+            subject TEXT NULL,
+            prior_entry_id TEXT NULL,
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+            payload_json TEXT NOT NULL,
+            is_fixture INTEGER NOT NULL DEFAULT 0 CHECK (is_fixture IN (0, 1)),
+            created_at TEXT NOT NULL,
+            UNIQUE (project_id, id),
+            FOREIGN KEY (project_id, assignment_id)
+                REFERENCES assignments(project_id, id) ON DELETE RESTRICT,
+            FOREIGN KEY (project_id, prior_entry_id)
+                REFERENCES work_entries(project_id, id) ON DELETE RESTRICT
+        )
+        """,
+        "id, project_id, assignment_id, kind, actor_kind, actor_id, operation_id, subject, "
+        "prior_entry_id, revision, payload_json, is_fixture, created_at",
+    ),
+    (
+        "dispatch_attempts",
+        """
+        CREATE TABLE dispatch_attempts_v12 (
+            action_id TEXT PRIMARY KEY CHECK (length(trim(action_id)) > 0),
+            operation_id TEXT NOT NULL CHECK (length(trim(operation_id)) > 0),
+            project_id TEXT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            step_id TEXT NOT NULL CHECK (length(trim(step_id)) > 0),
+            step_revision INTEGER NOT NULL CHECK (step_revision >= 1),
+            assignment_id TEXT NOT NULL CHECK (length(trim(assignment_id)) > 0)
+                REFERENCES assignments(id) ON DELETE RESTRICT,
+            assignment_revision INTEGER NOT NULL CHECK (assignment_revision >= 1),
+            mode TEXT NOT NULL CHECK (mode IN ('start', 'steer', 'next_turn')),
+            actor_kind TEXT NOT NULL CHECK (length(trim(actor_kind)) > 0),
+            actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+            source_store_identity TEXT NOT NULL CHECK (length(trim(source_store_identity)) > 0),
+            source_session_key TEXT NOT NULL CHECK (length(trim(source_session_key)) > 0),
+            source_incarnation TEXT NOT NULL CHECK (length(trim(source_incarnation)) > 0),
+            source_generation INTEGER NOT NULL CHECK (source_generation >= 0),
+            target_run_id TEXT NULL,
+            target_turn_id TEXT NULL,
+            predecessor_turn_id TEXT NULL,
+            payload_digest TEXT NOT NULL CHECK (length(trim(payload_digest)) > 0),
+            instruction TEXT NOT NULL CHECK (length(trim(instruction)) > 0),
+            model_binding_json TEXT NULL,
+            status TEXT NOT NULL CHECK (
+                status IN (
+                    'pending_claim',
+                    'claimed',
+                    'queued',
+                    'authorized',
+                    'consumed',
+                    'held',
+                    'rejected',
+                    'unconfirmed',
+                    'withdrawn'
+                )
+            ),
+            hold_reason TEXT NULL,
+            review_flagged INTEGER NOT NULL DEFAULT 0 CHECK (review_flagged IN (0, 1)),
+            destination_receipt_json TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            claim_state TEXT NOT NULL DEFAULT 'active'
+                CHECK (claim_state IN ('active','released')),
+            receipt_id TEXT NULL
+                CHECK (receipt_id IS NULL OR length(trim(receipt_id)) > 0),
+            authorization_possible INTEGER NOT NULL DEFAULT 0
+                CHECK (authorization_possible IN (0,1)),
+            receipt_check TEXT NOT NULL DEFAULT 'pending'
+                CHECK (receipt_check IN ('pending','verified','quarantined')),
+            FOREIGN KEY (project_id, assignment_id)
+                REFERENCES assignments(project_id, id) ON DELETE RESTRICT
+        )
+        """,
+        "action_id, operation_id, project_id, step_id, step_revision, assignment_id, "
+        "assignment_revision, mode, actor_kind, actor_id, source_store_identity, "
+        "source_session_key, source_incarnation, source_generation, target_run_id, "
+        "target_turn_id, predecessor_turn_id, payload_digest, instruction, model_binding_json, "
+        "status, hold_reason, review_flagged, destination_receipt_json, created_at, updated_at, "
+        "claim_state, receipt_id, authorization_possible, receipt_check",
+    ),
+    (
+        "launch_reservations",
+        """
+        CREATE TABLE launch_reservations_v12 (
+            identity TEXT PRIMARY KEY NOT NULL,
+            principal TEXT NOT NULL, installation TEXT NOT NULL, request_id TEXT NOT NULL,
+            payload_digest TEXT NOT NULL, confirmed_json TEXT NOT NULL,
+            project_id TEXT NULL REFERENCES projects(id),
+            role TEXT NOT NULL,
+            predecessor_id TEXT REFERENCES assignments(id),
+            predecessor_revision INTEGER,
+            state TEXT NOT NULL CHECK(state IN ('reserved','unknown','allocated','linked','abandoned')),
+            session_key TEXT UNIQUE, origin_json TEXT,
+            successor_id TEXT UNIQUE REFERENCES assignments(id),
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            UNIQUE(principal, installation, request_id),
+            CHECK((predecessor_id IS NULL) = (predecessor_revision IS NULL)),
+            CHECK(predecessor_revision IS NULL OR predecessor_revision > 0),
+            CHECK((state = 'linked') = (successor_id IS NOT NULL)),
+            CHECK((state IN ('allocated','linked')) = (session_key IS NOT NULL)),
+            CHECK((session_key IS NULL) = (origin_json IS NULL)),
+            FOREIGN KEY(project_id, predecessor_id) REFERENCES assignments(project_id, id),
+            FOREIGN KEY(project_id, successor_id) REFERENCES assignments(project_id, id)
+        )
+        """,
+        "identity, principal, installation, request_id, payload_digest, confirmed_json, "
+        "project_id, role, predecessor_id, predecessor_revision, state, session_key, "
+        "origin_json, successor_id, created_at, updated_at",
+    ),
+    (
+        "creation_previews",
+        """
+        CREATE TABLE creation_previews_v12 (
+            id TEXT PRIMARY KEY NOT NULL,
+            project_id TEXT NULL REFERENCES projects(id),
+            project_revision INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('session','worktree')),
+            digest TEXT NOT NULL,
+            preview TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('preview','pending','ready','failed','discarded')),
+            created_at INTEGER NOT NULL,
+            failure_reason TEXT
+        )
+        """,
+        "id, project_id, project_revision, kind, digest, preview, state, created_at, "
+        "failure_reason",
+    ),
+    (
+        "work_proposals",
+        """
+        CREATE TABLE work_proposals_v12 (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            source TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
+            expires_at INTEGER NOT NULL, reason TEXT
+        )
+        """,
+        "id, project_id, source, payload, state, expires_at, reason",
+    ),
+)
+
+_V12_CLEANUP: tuple[str, ...] = (
+    """
+    UPDATE work_entries SET prior_entry_id = NULL WHERE prior_entry_id IN
+        (SELECT id FROM work_entries WHERE kind IN ('decision', 'question'))
+    """,
+    "DELETE FROM work_entries WHERE kind IN ('decision', 'question')",
+    # Saved cards and previews are read by strict models that refuse the retired keys.
+    """
+    DELETE FROM work_proposals WHERE CASE WHEN json_valid(payload)
+        THEN json_extract(payload, '$.mode') = 'confirm_decision' END
+    """,
+    """
+    UPDATE work_proposals SET payload = json_remove(
+        payload, '$.outcome_id', '$.outcome_objective', '$.owner_action_hint', '$.required_inputs'
+    )
+    WHERE CASE WHEN json_valid(payload) THEN coalesce(
+        json_type(payload, '$.outcome_id'), json_type(payload, '$.outcome_objective'),
+        json_type(payload, '$.owner_action_hint'), json_type(payload, '$.required_inputs')
+    ) IS NOT NULL END
+    """,
+    """
+    UPDATE creation_previews
+    SET preview = json_remove(preview, '$.draft.outcome_id', '$.request.outcome_id')
+    WHERE CASE WHEN json_valid(preview) THEN coalesce(
+        json_type(preview, '$.draft.outcome_id'), json_type(preview, '$.request.outcome_id')
+    ) IS NOT NULL END
+    """,
+)
+
+# Indexes, then triggers. SQLite treats NULLs as distinct and skips a composite key when one part
+# is NULL, so rows without a Project need ifnull() and the project match triggers.
+_V12_INDEXES_AND_TRIGGERS: tuple[str, ...] = (
+    """
+    CREATE UNIQUE INDEX idx_assignments_active_session
+        ON assignments(store_identity, session_key) WHERE active = 1
+    """,
+    "CREATE INDEX idx_assignments_project ON assignments(project_id, active, started_at, id)",
+    "CREATE INDEX idx_work_entries_project_created ON work_entries(project_id, created_at, id)",
+    """
+    CREATE INDEX idx_work_entries_assignment_created
+        ON work_entries(assignment_id, created_at, id)
+    """,
+    """
+    CREATE INDEX idx_work_entries_subject
+        ON work_entries(project_id, subject, revision) WHERE subject IS NOT NULL
+    """,
+    """
+    CREATE INDEX idx_work_entries_operation
+        ON work_entries(project_id, operation_id) WHERE operation_id IS NOT NULL
+    """,
+    """
+    CREATE UNIQUE INDEX idx_dispatch_attempts_step_claim
+        ON dispatch_attempts(ifnull(project_id,''), step_id, step_revision)
+        WHERE claim_state = 'active'
+    """,
+    "CREATE UNIQUE INDEX idx_dispatch_attempts_operation_id ON dispatch_attempts(operation_id)",
+    """
+    CREATE INDEX idx_dispatch_attempts_assignment_claim
+        ON dispatch_attempts(project_id, assignment_id, claim_state, created_at)
+    """,
+    "CREATE INDEX idx_dispatch_attempts_receipt_check ON dispatch_attempts(receipt_check)",
+    """
+    CREATE UNIQUE INDEX launch_pending_role
+        ON launch_reservations(ifnull(project_id,''), role)
+        WHERE state NOT IN ('linked','abandoned')
+    """,
+    """
+    CREATE UNIQUE INDEX launch_predecessor
+        ON launch_reservations(predecessor_id, predecessor_revision)
+        WHERE state != 'abandoned'
+    """,
+    "CREATE INDEX creation_project ON creation_previews(project_id, state, kind)",
+    """
+    CREATE TRIGGER launch_hold_new_delivery AFTER INSERT ON dispatch_attempts
+    WHEN NEW.status='pending_claim' AND NEW.claim_state='active' AND EXISTS (
+        SELECT 1 FROM launch_reservations WHERE predecessor_id=NEW.assignment_id
+            AND state NOT IN ('linked','abandoned')
+    )
+    BEGIN
+        UPDATE dispatch_attempts SET status='held',hold_reason='replacement_pending'
+        WHERE action_id=NEW.action_id;
+    END
+    """,
+    """
+    CREATE TRIGGER dispatch_source_status_insert BEFORE INSERT ON dispatch_attempts
+    WHEN NEW.status NOT IN ('pending_claim','claimed','held','withdrawn','rejected')
+    BEGIN SELECT RAISE(ABORT,'dispatch source status must be a claim phase'); END
+    """,
+    """
+    CREATE TRIGGER dispatch_source_status_update BEFORE UPDATE OF status ON dispatch_attempts
+    WHEN NEW.status NOT IN ('pending_claim','claimed','held','withdrawn','rejected')
+    BEGIN SELECT RAISE(ABORT,'dispatch source status must be a claim phase'); END
+    """,
+    *(
+        f"""
+        CREATE TRIGGER {table}_project_{name} BEFORE {event} ON {table}
+        WHEN EXISTS (
+            SELECT 1 FROM assignments
+            WHERE id IN ({new_ids}) AND project_id IS NOT NEW.project_id
+        )
+        BEGIN SELECT RAISE(ABORT,'project differs from the chat'); END
+        """
+        for table, new_ids, columns in (
+            ("work_entries", "NEW.assignment_id", "assignment_id"),
+            ("dispatch_attempts", "NEW.assignment_id", "assignment_id"),
+            (
+                "launch_reservations",
+                "NEW.predecessor_id, NEW.successor_id",
+                "predecessor_id, successor_id",
+            ),
+        )
+        for name, event in (
+            ("insert", "INSERT"),
+            ("update", f"UPDATE OF project_id, {columns}"),
+        )
+    ),
+)
+
+
+def _migrate_v12(conn: sqlite3.Connection) -> None:
+    # Runs with foreign keys off. Triggers go first and come back last: renaming a table
+    # fails while a trigger names a table that is missing.
+    for trigger in (
+        "dispatch_review_on_decision",
+        "launch_hold_new_delivery",
+        "dispatch_source_status_insert",
+        "dispatch_source_status_update",
+    ):
+        conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+    for statement in _V12_CLEANUP:
+        conn.execute(statement)
+    for table, definition, columns in _V12_TABLES:
+        conn.execute(definition)
+        conn.execute(f"INSERT INTO {table}_v12 ({columns}) SELECT {columns} FROM {table}")
+        conn.execute(f"DROP TABLE {table}")
+        conn.execute(f"ALTER TABLE {table}_v12 RENAME TO {table}")
+    conn.execute("DROP TABLE outcomes")
+    for statement in _V12_INDEXES_AND_TRIGGERS:
+        conn.execute(statement)
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -786,6 +1162,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     9: _migrate_v9,
     10: _migrate_v10,
     11: _migrate_v11,
+    12: _migrate_v12,
 }
 
 
@@ -981,7 +1358,7 @@ class WorkStore:
     def _migrate_sync(self) -> int:
         with self._init_lock:
             with contextlib.closing(self._connect(create_parent=True)) as conn:
-                with self._transaction(conn, write=True):
+                with _foreign_keys_off(conn), self._transaction(conn, write=True):
                     table_rows = conn.execute(
                         "SELECT name FROM sqlite_master "
                         "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -1007,6 +1384,7 @@ class WorkStore:
                         )
                         for target in range(1, CURRENT_SCHEMA_VERSION + 1):
                             _MIGRATIONS[target](conn)
+                        _check_foreign_keys(conn)
                         conn.execute(
                             "INSERT INTO schema_meta "
                             "(singleton_id, version, owner_store_id, updated_at) "
@@ -1040,8 +1418,11 @@ class WorkStore:
                             f"Invalid work store schema version: {stored_version}"
                         )
                     if stored_version < CURRENT_SCHEMA_VERSION:
+                        if stored_version < _BACKUP_BEFORE_VERSION:
+                            _backup_database(self.db_path, stored_version)
                         for target in range(stored_version + 1, CURRENT_SCHEMA_VERSION + 1):
                             _MIGRATIONS[target](conn)
+                        _check_foreign_keys(conn)
                         conn.execute(
                             "UPDATE schema_meta SET version = ?, updated_at = ? "
                             "WHERE singleton_id = 1",
@@ -1903,8 +2284,7 @@ class WorkStore:
         include_fixtures: bool,
     ) -> list[WorkEntryRecord]:
         self._ensure_initialized_sync()
-        # Retired entry kinds stay in the table until the next schema rebuild.
-        clauses: list[str] = ["kind IN ('result', 'note')"]
+        clauses: list[str] = []
         params: list[object] = []
         if project_id is not None:
             clauses.append("project_id = ?")
@@ -1917,7 +2297,8 @@ class WorkStore:
             params.append(kind)
         if not include_fixtures:
             clauses.append("is_fixture = 0")
-        sql = f"SELECT * FROM work_entries WHERE {' AND '.join(clauses)} ORDER BY created_at ASC, id ASC"
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM work_entries {where} ORDER BY created_at ASC, id ASC"
         with contextlib.closing(self._connect()) as conn:
             with self._transaction(conn, write=False):
                 rows = conn.execute(sql, tuple(params)).fetchall()
