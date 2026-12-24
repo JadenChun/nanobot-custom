@@ -487,6 +487,16 @@
       "finishingConnection": "Finishing connection…",
       "activatingTools": "Activating tools…",
       "connected": "Connected.",
+      "failure": {
+        "key_missing": "Key missing or rejected. Add the key in Settings.",
+        "sign_in_needed": "Sign-in needed. Sign in from Settings.",
+        "program_not_found": "Program not found. Install the program, then reconnect.",
+        "address_blocked": "Address blocked. Local and private addresses are not allowed.",
+        "unreachable": "Cannot reach the server. Check that it is running, then reconnect.",
+        "timed_out": "Timed out. Reconnect; if it repeats, check the server.",
+        "wrong_setup": "Wrong setup. Check the server's setup in Settings.",
+        "unknown": "Unknown problem. See the gateway log for details."
+      },
       "connectionFailed": "Connection failed.",
       "connectionCancelled": "Connection cancelled.",
       "reloadFailed": "Signed in, but Kohaku could not connect the tools. Try restarting Kohaku.",

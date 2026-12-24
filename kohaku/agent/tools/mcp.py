@@ -69,6 +69,28 @@ _SANITIZE_RE = re.compile(r"_+")
 _ReconnectCallback = Callable[[str, str, Tool], Awaitable[Tool | None]]
 MCPServerLoader = Callable[[], Mapping[str, "MCPServerConfig"]]
 MCPRuntimeStatus = Literal["connecting", "connected", "failed"]
+MCPFailureReason = Literal[
+    "key_missing",
+    "sign_in_needed",
+    "program_not_found",
+    "address_blocked",
+    "unreachable",
+    "timed_out",
+    "wrong_setup",
+    "unknown",
+]
+# The only failure text shown to the owner or the model. Raw errors come from the
+# server and may hold keys or instructions, so they stay in the gateway log.
+MCP_FAILURE_TEXT: dict[str, tuple[str, str]] = {
+    "key_missing": ("Key missing or rejected", "Add the key in Settings."),
+    "sign_in_needed": ("Sign-in needed", "Sign in from Settings."),
+    "program_not_found": ("Program not found", "Install the program, then reconnect."),
+    "address_blocked": ("Address blocked", "Local and private addresses are not allowed."),
+    "unreachable": ("Cannot reach the server", "Check that it is running, then reconnect."),
+    "timed_out": ("Timed out", "Reconnect; if it repeats, check the server."),
+    "wrong_setup": ("Wrong setup", "Check the server's setup in Settings."),
+    "unknown": ("Unknown problem", "See the gateway log for details."),
+}
 _KOHAKU_MEDIA_CONTROL_TOOL = "cancel_kohaku_media_call"
 _KOHAKU_MEDIA_CALL_META_KEY = "ai.nanobot.media.call_id"
 _KOHAKU_MEDIA_SETTLE_STOP_REASON = "kohaku_media_settled"
@@ -247,6 +269,36 @@ def _log_mcp_connection_failure(name: str, exc: BaseException, hint: str = "") -
     logger.opt(exception=exc).error("MCP server '{}': failed to connect: {}", name, hint)
 
 
+def _url_failure_reason(error: str) -> MCPFailureReason:
+    if error.startswith("Blocked"):
+        return "address_blocked"
+    if error.startswith("Cannot resolve"):
+        return "unreachable"
+    return "wrong_setup"
+
+
+def classify_mcp_failure(exc: BaseException) -> MCPFailureReason:
+    """Map a connection error to the fixed reason list without keeping its text."""
+    if isinstance(exc, BaseExceptionGroup):
+        group = cast(BaseExceptionGroup[BaseException], exc)
+        for nested in group.exceptions:
+            reason = classify_mcp_failure(nested)
+            if reason != "unknown":
+                return reason
+        return "unknown"
+    if isinstance(exc, _BlockedMCPRequestError):
+        return "address_blocked"
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in {401, 403}:
+        return "key_missing"
+    if isinstance(exc, FileNotFoundError):
+        return "program_not_found"
+    if isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException)):
+        return "timed_out"
+    if isinstance(exc, httpx.ConnectError) or _is_transient(exc):
+        return "unreachable"
+    return "unknown"
+
+
 def _is_session_terminated(exc: BaseException) -> bool:
     """Return True when the MCP SDK reports a dead client session."""
     if _is_transient(exc):
@@ -322,11 +374,15 @@ def _pinned_transport_kwargs() -> dict[str, Any]:
     return kwargs
 
 
+class _BlockedMCPRequestError(httpx.RequestError):
+    pass
+
+
 async def _validate_mcp_request_url(request: httpx.Request) -> None:
     """Validate each outgoing MCP HTTP request, including redirect targets."""
     ok, error = validate_url_target(str(request.url))
     if not ok:
-        raise httpx.RequestError(
+        raise _BlockedMCPRequestError(
             f"Blocked unsafe MCP URL {_redact_url(str(request.url))} ({error})",
             request=request,
         )
@@ -1946,6 +2002,7 @@ async def connect_mcp_servers(
     media_output_roots: Sequence[Path] = (),
     readiness_timeout: float = 10.0,
     data_dir: Path | None = None,
+    failures: dict[str, MCPFailureReason] | None = None,
 ) -> dict[str, MCPConnection]:
     """Connect to configured MCP servers and register their tools, resources, prompts.
 
@@ -1958,6 +2015,7 @@ async def connect_mcp_servers(
     from mcp.client.stdio import stdio_client
     from mcp.client.streamable_http import streamable_http_client
 
+    failures = {} if failures is None else failures
     published_servers: set[str] = set()
     pending_publications: dict[str, list[Tool]] = {}
 
@@ -1975,6 +2033,7 @@ async def connect_mcp_servers(
                     )
                 else:
                     logger.warning("MCP server '{}': no command or url configured, skipping", name)
+                    failures[name] = "wrong_setup"
                     return False
 
             if transport_type in {"sse", "streamableHttp"}:
@@ -1986,6 +2045,7 @@ async def connect_mcp_servers(
                         _redact_url(cfg.url),
                         error,
                     )
+                    failures[name] = _url_failure_reason(error)
                     return False
 
             oauth_auth: httpx.Auth | None = None
@@ -1995,6 +2055,7 @@ async def connect_mcp_servers(
                         "MCP server '{}': OAuth requires an SSE or Streamable HTTP transport",
                         name,
                     )
+                    failures[name] = "wrong_setup"
                     return False
                 from kohaku.agent.tools.mcp_oauth import (
                     MCPAuthorizationRequiredError,
@@ -2010,6 +2071,7 @@ async def connect_mcp_servers(
                     )
                 except MCPAuthorizationRequiredError:
                     logger.info("MCP server '{}': waiting for browser authorization", name)
+                    failures[name] = "sign_in_needed"
                     return False
 
             if transport_type == "stdio":
@@ -2028,6 +2090,7 @@ async def connect_mcp_servers(
             elif transport_type == "sse":
                 if not await _probe_http_url(cfg.url):
                     logger.warning("MCP server '{}': {} unreachable, skipping", name, _redact_url(cfg.url))
+                    failures[name] = "unreachable"
                     return False
 
                 def httpx_client_factory(
@@ -2060,6 +2123,7 @@ async def connect_mcp_servers(
             elif transport_type == "streamableHttp":
                 if not await _probe_http_url(cfg.url):
                     logger.warning("MCP server '{}': {} unreachable, skipping", name, _redact_url(cfg.url))
+                    failures[name] = "unreachable"
                     return False
 
                 http_client_kwargs: dict[str, Any] = {
@@ -2079,6 +2143,7 @@ async def connect_mcp_servers(
                 )
             else:
                 logger.warning("MCP server '{}': unknown transport type '{}'", name, transport_type)
+                failures[name] = "wrong_setup"
                 return False
 
             read = _filter_malformed_mcp_progress_notifications(read, name)
@@ -2247,6 +2312,10 @@ async def connect_mcp_servers(
                     "only JSON-RPC to stdout and sends logs/debug output to stderr instead."
                 )
             _log_mcp_connection_failure(name, e, hint)
+            reason = classify_mcp_failure(e)
+            if reason == "key_missing" and cfg.auth == "oauth":
+                reason = "sign_in_needed"
+            failures[name] = "wrong_setup" if hint and reason == "unknown" else reason
             return False
 
     async def connect_single_server(
@@ -2282,6 +2351,7 @@ async def connect_mcp_servers(
                 name,
                 readiness_timeout,
             )
+            failures[name] = "timed_out"
             close_requested.set()
             owner.cancel()
             with suppress(BaseException):
@@ -2318,6 +2388,7 @@ async def connect_mcp_servers(
         for name, result in zip(mcp_servers, results):
             if isinstance(result, Exception):
                 _log_mcp_connection_failure(name, result)
+                failures[name] = classify_mcp_failure(result)
             elif isinstance(result, BaseException):
                 raise result
         # Use configuration-independent order for cross-server name collisions.
@@ -2326,6 +2397,7 @@ async def connect_mcp_servers(
                 _publish_mcp_tools(registry, pending_publications[name])
             except Exception as exc:
                 _log_mcp_connection_failure(name, exc)
+                failures[name] = "unknown"
                 await _close_mcp_connection(name, server_stacks[name])
                 server_stacks.pop(name)
             else:
@@ -2397,6 +2469,7 @@ class MCPProvider:
         self._generation_leases: dict[str, MCPGenerationLease] = {}
         self._retired_generations: set[MCPGenerationLease] = set()
         self._runtime_statuses: dict[str, MCPRuntimeStatus] = {}
+        self._failure_reasons: dict[str, MCPFailureReason] = {}
         self._lock = asyncio.Lock()
         self._closing = False
         self._connect_inflight: asyncio.Future[None] | None = None
@@ -2434,6 +2507,97 @@ class MCPProvider:
             if name in self._servers
         }
 
+    def failure_reasons(self) -> dict[str, MCPFailureReason]:
+        """Why each configured server that is not working failed."""
+        return {
+            name: reason
+            for name, reason in self._failure_reasons.items()
+            if name in self._servers
+        }
+
+    def runtime_report(self) -> dict[str, str]:
+        """Runtime status for Settings; a failure carries its reason as ``failed:reason``."""
+        reasons = self.failure_reasons()
+        return {
+            name: f"{status}:{reasons[name]}" if status == "failed" and name in reasons else status
+            for name, status in self.runtime_status().items()
+        }
+
+    def server_configs(self) -> dict[str, MCPServerConfig]:
+        """The setups this process is running, not whatever the config file says now."""
+        return dict(self._servers)
+
+    def server_tool_names(self, server_name: str) -> list[str]:
+        return sorted(tool.name for tool in _server_tools(self._registry, server_name))
+
+    async def test_server(self, server_name: str) -> tuple[MCPFailureReason | None, list[str]]:
+        """Try one approved setup on the side, leaving the live connection alone."""
+        cfg = self._servers[server_name]
+        registry = ToolRegistry()
+        failures: dict[str, MCPFailureReason] = {}
+        connected = await connect_mcp_servers(
+            {server_name: cfg},
+            registry,
+            media_output_roots=self._media_output_roots,
+            data_dir=self._data_dir,
+            failures=failures,
+        )
+        try:
+            if server_name not in connected:
+                return failures.get(server_name, "unknown"), []
+            return None, sorted(registry.tool_names)
+        finally:
+            await close_mcp_connections(connected)
+
+    async def reconnect_server(self, server_name: str) -> MCPFailureReason | None:
+        """Retry one server without reading the config, so nothing unapproved loads.
+
+        A healthy connection is replaced only once its successor is ready.
+        """
+        async with self._lock:
+            if self._closing:
+                return "unknown"
+            cfg = self._servers[server_name]
+            self._set_runtime_status({server_name}, "connecting")
+            candidates = ToolRegistry()
+            failures: dict[str, MCPFailureReason] = {}
+            try:
+                connected = await connect_mcp_servers(
+                    {server_name: cfg},
+                    candidates,
+                    media_output_roots=self._media_output_roots,
+                    data_dir=self._data_dir,
+                    failures=failures,
+                )
+            except BaseException:
+                self._set_runtime_status(
+                    {server_name},
+                    "connected" if server_name in self._connections else "failed",
+                )
+                raise
+            if self._closing:
+                await close_mcp_connections(connected)
+                return "unknown"
+            if server_name not in connected:
+                if server_name in self._connections:
+                    self._set_runtime_status({server_name}, "connected")
+                else:
+                    self._record_connection_result({server_name}, (), failures)
+                return failures.get(server_name, "unknown")
+            previous = [
+                tool for tool in _server_tools(self._registry, server_name)
+                if isinstance(tool, MCPToolWrapper)
+            ]
+            _unregister_server_tools(self._registry, server_name)
+            await self._retire_server(server_name)
+            await self._publish_connections(connected, candidates)
+            self._record_connection_result({server_name}, connected)
+            self._attach_generation_leases(connected)
+            self._attach_reconnect_handlers(connected)
+            for old_tool in previous:
+                old_tool.admit_reconnected_tool(self._registry.get(old_tool.name))
+            return None
+
     def _set_runtime_status(
         self,
         server_names: Iterable[str],
@@ -2446,11 +2610,16 @@ class MCPProvider:
         self,
         attempted: Iterable[str],
         connected: Iterable[str],
+        failures: Mapping[str, MCPFailureReason] | None = None,
     ) -> None:
         attempted_names = set(attempted)
         connected_names = set(connected)
         self._set_runtime_status(connected_names, "connected")
         self._set_runtime_status(attempted_names - connected_names, "failed")
+        for name in connected_names:
+            self._failure_reasons.pop(name, None)
+        for name in attempted_names - connected_names:
+            self._failure_reasons[name] = (failures or {}).get(name, "unknown")
 
     async def connect(self) -> None:
         """Connect configured servers, sharing one initial readiness attempt.
@@ -2528,6 +2697,7 @@ class MCPProvider:
                 }
             for name in authorization_pending:
                 self._runtime_statuses.pop(name, None)
+                self._failure_reasons[name] = "sign_in_needed"
             missing_servers = {
                 name: cfg
                 for name, cfg in configured_missing.items()
@@ -2538,17 +2708,19 @@ class MCPProvider:
             self._set_runtime_status(missing_servers, "connecting")
             try:
                 candidate_registry = ToolRegistry()
+                failures: dict[str, MCPFailureReason] = {}
                 connected = await connect_mcp_servers(
                     missing_servers,
                     candidate_registry,
                     media_output_roots=self._media_output_roots,
                     data_dir=self._data_dir,
+                    failures=failures,
                 )
                 if self._closing:
                     await close_mcp_connections(connected)
                     return
                 await self._publish_connections(connected, candidate_registry)
-                self._record_connection_result(missing_servers, connected)
+                self._record_connection_result(missing_servers, connected, failures)
                 self._attach_generation_leases(connected)
                 self._attach_reconnect_handlers(connected)
                 if connected:
@@ -2615,12 +2787,17 @@ class MCPProvider:
 
             for name in [*removed, *authorization_pending]:
                 self._runtime_statuses.pop(name, None)
+            for name in [*removed, *changed, *added]:
+                self._failure_reasons.pop(name, None)
+            for name in authorization_pending:
+                self._failure_reasons[name] = "sign_in_needed"
 
             self._servers = next_servers
 
             # Prepare replacement generations privately. Only a ready candidate
             # may retire the old healthy generation for that server.
             changed_failed: set[str] = set()
+            failures: dict[str, MCPFailureReason] = {}
             changed_ready = set(changed) - authorization_pending
             if changed_ready:
                 candidate_registry = ToolRegistry()
@@ -2631,6 +2808,7 @@ class MCPProvider:
                         candidate_registry,
                         media_output_roots=self._media_output_roots,
                         data_dir=self._data_dir,
+                        failures=failures,
                     )
                 except BaseException:
                     self._set_runtime_status(changed_ready, "failed")
@@ -2643,6 +2821,7 @@ class MCPProvider:
                     if candidate is None:
                         changed_failed.add(name)
                         self._set_runtime_status({name}, "failed")
+                        self._failure_reasons[name] = failures.get(name, "unknown")
                         continue
                     tools_removed += _unregister_server_tools(self._registry, name)
                     await self._retire_server(name)
@@ -2675,6 +2854,7 @@ class MCPProvider:
                         candidate_registry,
                         media_output_roots=self._media_output_roots,
                         data_dir=self._data_dir,
+                        failures=failures,
                     )
                 except BaseException:
                     self._set_runtime_status(to_connect, "failed")
@@ -2683,7 +2863,7 @@ class MCPProvider:
                     await close_mcp_connections(connected)
                     return self._closing_result()
                 await self._publish_connections(connected, candidate_registry)
-                self._record_connection_result(to_connect, connected)
+                self._record_connection_result(to_connect, connected, failures)
                 self._attach_generation_leases(connected)
                 self._attach_reconnect_handlers(connected)
 
@@ -2797,17 +2977,19 @@ class MCPProvider:
 
             self._set_runtime_status({server_name}, "connecting")
             candidate_registry = ToolRegistry()
+            failures: dict[str, MCPFailureReason] = {}
             connected = await connect_mcp_servers(
                 {server_name: cfg},
                 candidate_registry,
                 media_output_roots=self._media_output_roots,
                 data_dir=self._data_dir,
+                failures=failures,
             )
             if self._closing:
                 await close_mcp_connections(connected)
                 return None
             await self._publish_connections(connected, candidate_registry)
-            self._record_connection_result({server_name}, connected)
+            self._record_connection_result({server_name}, connected, failures)
             self._attach_generation_leases(connected)
             self._attach_reconnect_handlers(connected)
             if server_name not in connected:
@@ -2904,6 +3086,7 @@ class MCPProvider:
             lease.revoke()
         async with self._lock:
             self._runtime_statuses.clear()
+            self._failure_reasons.clear()
             for name in self._servers:
                 _unregister_server_tools(self._registry, name)
             cancellation: asyncio.CancelledError | None = None

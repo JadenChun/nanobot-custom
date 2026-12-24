@@ -487,6 +487,16 @@
       "finishingConnection": "正在完成连接…",
       "activatingTools": "正在启用工具…",
       "connected": "已连接。",
+      "failure": {
+        "key_missing": "缺少密钥或密钥被拒绝。请在设置中添加密钥。",
+        "sign_in_needed": "需要登录。请在设置中登录。",
+        "program_not_found": "未找到程序。请安装该程序后重新连接。",
+        "address_blocked": "地址已被阻止。不允许使用本地和私有地址。",
+        "unreachable": "无法连接服务器。请确认它正在运行，然后重新连接。",
+        "timed_out": "连接超时。请重新连接；如果仍然超时，请检查服务器。",
+        "wrong_setup": "配置错误。请在设置中检查该服务器的配置。",
+        "unknown": "未知问题。详情请查看网关日志。"
+      },
       "connectionFailed": "连接失败。",
       "connectionCancelled": "已取消连接。",
       "reloadFailed": "已登录，但 Kohaku 无法连接这些工具。请尝试重启 Kohaku。",

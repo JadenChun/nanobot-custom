@@ -573,6 +573,9 @@ function McpAppsCatalogRow({
       ? tx("connection.open", "Connected")
       : mcpPresetStatusLabel(preset.status, tx);
   const failureLabel = tx("settings.mcp.connectionFailed", "Connection failed.");
+  const failureDetail = preset.failure_reason
+    ? tx(`settings.mcp.failure.${preset.failure_reason}`, preset.failure_next_step ?? failureLabel)
+    : failureLabel;
   const failureStatusLabel = failureLabel.replace(/[.!。！]+$/u, "");
   const description = tx(
     `settings.mcp.presetDescriptions.${preset.name}`,
@@ -630,8 +633,10 @@ function McpAppsCatalogRow({
             {runtimeFailed && configuredInstalled ? (
               <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
             ) : null}
-            <span className="truncate">
-              {runtimeFailed && configuredInstalled ? failureLabel : detail}
+            <span
+              className={runtimeFailed && configuredInstalled ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"}
+            >
+              {runtimeFailed && configuredInstalled ? failureDetail : detail}
             </span>
           </p>
         </div>
