@@ -9173,7 +9173,22 @@ class AgentLoop:
                     owner=raw_owner if isinstance(raw_owner, str) and raw_owner else None,
                     turn_id=run.turn_id,
                 )
-            return json.dumps({"status": "allowed", "project_path": str(granted_path)})
+            # Ask what the file tools will ask, now that the selected folder applies.
+            try:
+                focus_owner.policy.validate_path(granted_path, "write")
+                can_write = True
+            except PermissionError:
+                can_write = False
+            answer = {
+                "status": "allowed",
+                "project_path": str(granted_path),
+                "access": "read_write" if can_write else "read_only",
+            }
+            if need["operation"] == "write" and not can_write:
+                answer.update(status="denied", reason="write_not_granted")
+            elif need["reason"] != "folder_selection_required":
+                answer["next_step"] = "The blocked call did not run. Retry it."
+            return json.dumps(answer)
         finally:
             if self.sessions.live_folder_access.get(key) is waiter:
                 self.sessions.live_folder_access.pop(key)

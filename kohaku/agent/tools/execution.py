@@ -598,6 +598,21 @@ async def _execute_tool_call(
             tool_call, validation_tool, params,
         )
         if isinstance(target_error, ToolOutcome):
+            if (
+                target_error.stop_reason == "folder_access_required"
+                and turn_context is not None
+                and turn_context.request_live_folder_access is not None
+            ):
+                # The write never ran, so the model retries it once access is settled.
+                answer = await turn_context.request_live_folder_access(target_error)
+                paused = {
+                    "name": tool_call.name,
+                    "status": "denied",
+                    "detail": "not run: folder access was requested",
+                }
+                await _record_result(tool_result_callback, ordinal, tool_call, answer,
+                                     answer, paused, dispatched=False)
+                return answer, paused
             if target_error.stop_reason == "tool_error":
                 trusted_kind = _trusted_write_denial_kind(validation_tool, target_error)
                 classified_target = (

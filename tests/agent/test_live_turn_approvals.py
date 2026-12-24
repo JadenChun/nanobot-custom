@@ -92,13 +92,17 @@ async def test_live_approval_decision_or_stop_stays_in_the_original_turn(
         assert not any("I'm about to take a risky action" in str(event.get("content")) for event in events)
 
 
-async def test_live_folder_access_continues_the_original_turn(tmp_path, monkeypatch):
+@pytest.mark.parametrize("folder", ["workspace", "project"])
+async def test_live_folder_access_continues_the_original_turn(tmp_path, monkeypatch, folder):
     from kohaku.bus.outbound_events import SessionUpdatedEvent
     from kohaku.channels.websocket.runtime import WebSocketConfig
     from kohaku.providers.base import ToolCallRequest
     from kohaku.webui.gateway_services import build_gateway_services
 
     config = _config(tmp_path)
+    # Selecting a project makes it writable even without a saved grant.
+    selected = (tmp_path / folder).resolve()
+    selected.mkdir(exist_ok=True)
     provider = _ScriptedProvider([
         LLMResponse(content=None, tool_calls=[
             ToolCallRequest(id="folder", name="request_folder_access", arguments={"purpose": "Read the chosen folder"}),
@@ -142,7 +146,7 @@ async def test_live_folder_access_continues_the_original_turn(tmp_path, monkeypa
             "access_request_id": request["access_request_id"],
             "expected_revision": request["revision"],
             "expected_grants_revision": gateway.workspaces.grant_snapshot().revision,
-            "path": str(config.workspace_path),
+            "path": str(selected),
         })["workspace_access_request"]
         result = await recovery.continue_request({
             "chat_id": chat_id,
@@ -168,7 +172,8 @@ async def test_live_folder_access_continues_the_original_turn(tmp_path, monkeypa
 
         assert json.loads(tool_events[0]["content"]) == {
             "status": "allowed",
-            "project_path": str(config.workspace_path),
+            "project_path": str(selected),
+            "access": "read_write",
         }
 
 
@@ -349,3 +354,133 @@ async def test_live_folder_access_continue_tolerates_concurrent_stop_cancellatio
             while not completions:
                 await asyncio.sleep(0)
         assert completions[0].outcome == "cancelled"
+
+
+@pytest.mark.parametrize("ask_first", [False, True])
+async def test_a_refused_write_pauses_the_turn_until_write_access_is_granted(
+    tmp_path, monkeypatch, ask_first,
+):
+    import json
+
+    from kohaku.bus.outbound_events import SessionUpdatedEvent
+    from kohaku.channels.websocket.runtime import WebSocketConfig
+    from kohaku.providers.base import ToolCallRequest
+    from kohaku.webui.gateway_services import build_gateway_services
+
+    config = _config(tmp_path)
+    # Entry points set this, which is how the agent and gateway share saved grants.
+    monkeypatch.setattr(
+        "kohaku.config.loader._current_config_path", tmp_path / "runtime" / "config.json",
+    )
+    project = (tmp_path / "project").resolve()
+    project.mkdir()
+    target = project / "note.txt"
+
+    def write(call_id):
+        return LLMResponse(content=None, tool_calls=[ToolCallRequest(
+            id=call_id, name="write_file", arguments={"path": str(target), "content": "written"},
+        )])
+
+    first = {"purpose": "Change the project", "path": str(project)}
+    if ask_first:
+        first["access"] = "read_write"
+    provider = _ScriptedProvider([
+        LLMResponse(content=None, tool_calls=[
+            ToolCallRequest(id="folder", name="request_folder_access", arguments=first),
+        ]),
+        write("refused"),
+        write("retried"),
+        LLMResponse(content="Written."),
+    ])
+    async with _running_composition(config, provider, monkeypatch) as (handle, _):
+        chat_id = "live-folder-write"
+        key = f"websocket:{chat_id}"
+        gateway = build_gateway_services(
+            config=WebSocketConfig(enabled=True),
+            bus=handle.bus,
+            session_manager=handle.sessions,
+            workspace_path=config.workspace_path,
+            default_restrict_to_workspace=True,
+            config_path=tmp_path / "runtime" / "config.json",
+            runtime_surface="browser",
+            runtime_model_name=None,
+            runtime_capabilities_overrides=None,
+        )
+        recovery = gateway.http.workspace_access_recovery
+        assert recovery is not None
+        completions: list[TurnCompleted] = []
+        handle.bus.subscribe(completions.append, TurnCompleted)
+        answered: set[str] = set()
+
+        async def next_request():
+            async with asyncio.timeout(10):
+                while True:
+                    outbound = await handle.bus.consume_outbound()
+                    event = outbound.event
+                    if not isinstance(event, SessionUpdatedEvent):
+                        continue
+                    request = event.workspace_access_request
+                    if (
+                        request and request["status"] == "pending"
+                        and request["access_request_id"] not in answered
+                    ):
+                        answered.add(request["access_request_id"])
+                        return request
+
+        async def grant(request, file_access):
+            snapshot = gateway.workspaces.upsert_grant({
+                "path": str(project), "file_access": file_access, "commands": False,
+                "expected_revision": gateway.workspaces.grant_snapshot().revision,
+            })
+            ready = recovery.resolve({
+                "chat_id": chat_id,
+                "access_request_id": request["access_request_id"],
+                "expected_revision": request["revision"],
+                "expected_grants_revision": snapshot.revision,
+                "path": str(project),
+            })["workspace_access_request"]
+            await recovery.continue_request({
+                "chat_id": chat_id,
+                "access_request_id": ready["access_request_id"],
+                "expected_revision": ready["revision"],
+            })
+
+        await handle.bus.publish_inbound(InboundMessage(
+            channel="websocket", sender_id="webui", chat_id=chat_id,
+            content="Change the project.",
+            metadata={"webui": True, "webui_turn_id": "write-turn", "live_turn_controls": True},
+        ))
+        request = await next_request()
+        assert request["operation"] == ("write" if ask_first else "locate")
+        await grant(request, "read_only")
+
+        request = await next_request()
+        assert not completions and not target.exists()
+        assert request["blocked_turn_id"] == "write-turn"
+        assert request["operation"] == "write"
+        # The first grant moved the chat here, so Continue must expect this folder.
+        backend = handle.sessions.source_backend(key)
+        assert backend is not None
+        saved = backend.source.load_source_snapshot(key).header["metadata"]
+        assert saved["workspace_access_request"]["expected_scope"]["project_path"] == str(project)
+        await grant(request, "read_write")
+
+        async with asyncio.timeout(10):
+            while not completions:
+                await asyncio.sleep(0.01)
+        assert [item.outcome for item in completions] == ["completed"]
+        assert target.read_text(encoding="utf-8") == "written"
+        results = [
+            event["content"] for event in backend.source.load_source_snapshot(key).events
+            if event.get("role") == "tool"
+        ]
+        assert len(results) == 3
+        read_only = {"project_path": str(project), "access": "read_only"}
+        assert json.loads(results[0]) == (
+            {"status": "denied", "reason": "write_not_granted", **read_only} if ask_first
+            else {"status": "allowed", **read_only}
+        )
+        assert json.loads(results[1]) == {
+            "status": "allowed", "project_path": str(project), "access": "read_write",
+            "next_step": "The blocked call did not run. Retry it.",
+        }

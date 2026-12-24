@@ -146,6 +146,11 @@ def test_request_folder_access_tool_is_exclusive_and_schema_is_narrow() -> None:
         "properties": {
             "purpose": {"type": "string", "minLength": 1, "maxLength": 240},
             "path": {"type": "string", "minLength": 1, "maxLength": 2048},
+            "access": {
+                "type": "string",
+                "enum": ["read_only", "read_write"],
+                "description": "Use read_write when the task must change files there.",
+            },
         },
     }
 

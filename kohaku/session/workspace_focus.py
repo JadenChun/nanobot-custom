@@ -415,6 +415,7 @@ class WorkspaceFocusOwner:
         *,
         purpose: str,
         path: str | None,
+        write: bool = False,
     ) -> str | ToolOutcome:
         """Create a non-mutating need only for this live foreground source owner."""
         from kohaku.agent.tools.base import ToolResult
@@ -491,7 +492,7 @@ class WorkspaceFocusOwner:
         need = parse_folder_access_need({
             "version": 1,
             "reason": "folder_selection_required",
-            "operation": "locate",
+            "operation": "write" if write else "locate",
             "target": target,
             "purpose": " ".join(purpose.split())[:240],
             "allowed_roots": roots,

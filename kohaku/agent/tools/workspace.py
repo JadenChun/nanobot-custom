@@ -133,6 +133,11 @@ class RequestFolderAccessTool(Tool):
         "properties": {
             "purpose": {"type": "string", "minLength": 1, "maxLength": 240},
             "path": {"type": "string", "minLength": 1, "maxLength": 2048},
+            "access": {
+                "type": "string",
+                "enum": ["read_only", "read_write"],
+                "description": "Use read_write when the task must change files there.",
+            },
         },
     }
 
@@ -147,7 +152,8 @@ class RequestFolderAccessTool(Tool):
     def description(self) -> str:
         return (
             "Request local folder selection when the requested project cannot be located "
-            "within readable catalog roots. This requests no permission by itself."
+            "within readable catalog roots, or when it needs more access. The user decides; "
+            "the result reports the access they granted."
         )
 
     @property
@@ -181,8 +187,12 @@ class RequestFolderAccessTool(Tool):
             return ToolResult.error("Folder selection purpose is invalid")
         if path is not None and (not isinstance(path, str) or not 1 <= len(path) <= 2048):
             return ToolResult.error("Folder selection path is invalid")
+        access = kwargs.get("access", "read_only")
+        if access not in ("read_only", "read_write"):
+            return ToolResult.error("Folder selection access is invalid")
         return await self._owner.request_access_from_tool(
             context,
             purpose=purpose,
             path=path,
+            write=access == "read_write",
         )

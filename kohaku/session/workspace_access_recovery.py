@@ -268,6 +268,17 @@ def admit_workspace_access_continuation(
         raise RuntimeError("Workspace access continuation admission failed") from None
 
 
+def _current_project_path(metadata: dict[str, Any], turn_scope: WorkspaceScope) -> str:
+    """The chat's saved folder, which a grant or selection may move during a turn."""
+    saved = metadata.get("workspace_scope")
+    if isinstance(saved, dict):
+        fields = cast(dict[str, object], saved)
+        path = fields.get("project_path")
+        if isinstance(path, str) and fields.get("access_mode") in {"restricted", "full"}:
+            return str(Path(path).expanduser().resolve(strict=False))
+    return str(turn_scope.project_path)
+
+
 def persist_folder_access_request(
     sessions: SessionManager,
     context: TurnContext,
@@ -405,7 +416,7 @@ def persist_folder_access_request(
             "latest_input_event_id": task_input_id,
             "blocked_run_id": writer.run_id,
             "expected_scope": {
-                "project_path": str(scope.project_path),
+                "project_path": _current_project_path(snapshot.header["metadata"], scope),
                 "access_mode": scope.access_mode,
             },
             "resolved_grants_revision": None,
