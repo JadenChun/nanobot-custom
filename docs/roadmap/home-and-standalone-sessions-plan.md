@@ -10,8 +10,8 @@ This plan builds the decisions in [SuperAgent Home: Standard Permissions, MCP Ac
 
 | Stage | Result for the owner | Needs | Status |
 | --- | --- | --- | --- |
-| 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | done, not tried in the running app |
-| 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | done, not tried in the running app |
+| 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | done and reviewed, not tried in the running app |
+| 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | done and reviewed, not tried in the running app |
 | 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | not started |
 | 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | not started |
 | 5. One switch and one chat tool | Home can start, send to, stop, archive and delete chats, with or without a Project | 1, 4 | not started |
@@ -85,7 +85,8 @@ In [`store.py`](../../kohaku/projects/store.py):
 1. **Back up first.** Before any upgrade, copy `work.db` with SQLite's backup function to a file named after the old version. If the copy fails, stop and leave the database as it is.
 2. **Rebuild with foreign keys off**, as tested. The setting cannot change inside a transaction, so `_migrate_sync` has to turn it off before it begins, run `PRAGMA foreign_key_check` before the commit, and turn it back on in every case.
 3. **Make `project_id` optional** in `assignments`, `work_entries`, `dispatch_attempts`, `launch_reservations`, `creation_previews` and `work_proposals`. `shared_artifacts` stays Project-only.
-4. **Drop goals and decisions in the same rebuild:** the `outcomes` table, every `outcome_id` column and the keys and indexes that use it, the `decision` and `question` report kinds, and the `dispatch_review_on_decision` trigger. If a database does hold such rows, they are deleted, and its chats, results and notes stay under their Project. The backup keeps the old rows.
+4. **Drop goals and decisions in the same rebuild:** the `outcomes` table, every `outcome_id` column and the keys and indexes that use it, the `decision` and `question` report kinds, and the `dispatch_review_on_decision` trigger. If a database does hold such rows, they are deleted, and its chats, results and notes stay under their Project. The backup keeps the old rows. The unused decision inputs column of `dispatch_attempts` goes too.
+   - *Saved cards and previews.* The models that read `work_proposals.payload` and `creation_previews.preview` refuse unknown fields, and stage 2 removed some. Take the retired fields out during the upgrade, or a card saved before stage 2 cannot be read.
 5. **Put back the protection that empty Projects lose:**
    - *A report must match its chat.* The composite key is ignored when the Project is empty. Add a single-column key to `assignments(id)`, plus a trigger that refuses a row whose Project differs from its chat's. The test showed that the key alone lets a Project-less report attach to a Project chat.
    - *No duplicate sends or launches.* `idx_dispatch_attempts_step_claim` and `launch_pending_role` treat empty Projects as all different. Rebuild both for standalone rows, and update the matching `ON CONFLICT` clause in [`dispatcher.py`](../../kohaku/projects/dispatcher.py).

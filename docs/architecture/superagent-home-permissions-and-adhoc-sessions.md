@@ -281,15 +281,14 @@ What changes:
 
 ## Claude Code Chats
 
-Decided on 2026-12-24, from reading the code. Nothing here was run or tried in the app.
+Decided on 2026-12-24, from reading the code. Updated the same day after stage 1. Nothing here was tried in the app.
 
 What the code does today:
 
-- **An idle Claude Code chat can take a message from Home.** Delivery uses a turn source these chats accept, and no rule against them was found. No test covers it.
-- **A running one can take a message mid-turn**, if the owner started that turn.
-- **Turns Home started cannot be messaged mid-turn, in any kind of chat.** Only turns that arrive through the normal message path are open to it ([`loop.py`](../../kohaku/agent/loop.py), `steerable`). So "now" would fail on the chats Home uses most.
-- **Claude Code chats never see the reporting instructions.** They receive only the message text, not the extra context Kohaku adds for its own chats. The report tool is passed to them, but nothing tells them when to use it.
-- **The memory rule is not enforced.** The [harness design](coding-harness-session-design.md) keeps direct Claude Code chats out of Dream, but no such check was found where chats are captured for memory. `/compact` or idle compaction could let one in.
+- **An idle Claude Code chat can take a message from Home.** Delivery uses a turn source these chats accept. Tests with a fake SDK cover it since stage 1; it was not tried with the real Claude Code.
+- **A running one can take a message mid-turn**, whether the owner or Home started that turn. Turns Home started are open to it since stage 1 ([`loop.py`](../../kohaku/agent/loop.py), `steerable`).
+- **Claude Code chats never see the reporting instructions.** A new turn receives only the message text, not the extra context Kohaku adds for its own chats. A message sent while a turn runs does carry Kohaku's runtime context and format hints, but not these instructions. The report tool is passed to them, but nothing tells them when to use it.
+- **The memory rule is enforced since stage 1.** The [harness design](coding-harness-session-design.md) keeps direct Claude Code chats out of Dream. `capture_rollout` now skips them, so `/compact` and idle compaction no longer let one in.
 - **Home can start only Kohaku's own chats.** No way to choose Claude Code was found in the Project code.
 
 What changes:
@@ -297,8 +296,8 @@ What changes:
 1. Home can send to and stop Claude Code chats under the same [Approval Rules](#approval-rules).
 2. Home starts only Kohaku chats at first. Starting Claude Code chats can come later.
 3. Give tracked Claude Code chats the short reporting instructions. If one still does not report, show its status and last reply.
-4. Keep Claude Code chats out of shared memory, as the harness design says, and add the missing check. Home can still open and read them.
-5. Open Home-started turns to mid-turn messages. When a chat cannot take a message "now", queue it and say so instead of failing.
+4. Keep Claude Code chats out of shared memory, as the harness design says. Home can still open and read them.
+5. Home-started turns take mid-turn messages (done in stage 1). When a chat cannot take a message "now", queue it and say so instead of failing.
 6. Test sending to an idle and a running Claude Code chat before relying on any of this.
 
 ## Removing Project Goals and Decisions
