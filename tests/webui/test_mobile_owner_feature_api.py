@@ -130,3 +130,28 @@ def test_owner_mobile_thread_projection_can_enable_full(gateway) -> None:
     legacy_permissions = legacy_payload["workspace_permissions"]
     assert legacy_permissions["can_enable_full"] is False
     assert legacy_permissions["full_access_unavailable_reason"] == "controls_unavailable"
+
+
+async def test_mcp_cards_use_owner_read_and_write_scopes(gateway) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    owner = AccessIdentity("install-owner", ("owner", "chat.write", "chat.read"), 1e12, 1)
+    handler = gateway.http
+    handler.mobile_revalidator = AsyncMock(return_value=True)
+    handler.mcp_cards = Mock()
+    handler.mcp_cards.pending.return_value = [{"request_id": "request-1"}]
+    handler.mcp_cards.reply.side_effect = [True, False]
+    assert (await handler.mobile_feature_payload("/api/mcp-changes"))[0] == 403
+    status, body = await handler.mobile_feature_payload("/api/mcp-changes", owner)
+    assert status == 200 and body == {"items": [{"request_id": "request-1"}]}
+    payload = {"request_id": "request-1", "session_key": "websocket:home", "approve": False}
+    for scopes in (("chat.read", "chat.write"), ("owner", "chat.read")):
+        limited = AccessIdentity("limited", scopes, 1e12, 1)
+        status, _ = await mobile_mutation_payload(handler, limited, "mcp.change.reply", payload)
+        assert status == 403
+    handler.mcp_cards.reply.assert_not_called()
+    status, body = await mobile_mutation_payload(handler, owner, "mcp.change.reply", payload)
+    assert status == 200 and body == {"answered": True}
+    handler.mcp_cards.reply.assert_called_once_with(payload)
+    status, _ = await mobile_mutation_payload(handler, owner, "mcp.change.reply", payload)
+    assert status == 409

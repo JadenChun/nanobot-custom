@@ -2457,5 +2457,27 @@
       "showEarlier": "再显示 {{count}} 个",
       "showFewer": "收起"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "添加 MCP 服务器 {{name}}？",
+      "change": "更改 MCP 服务器 {{name}}？",
+      "remove": "移除 MCP 服务器 {{name}}？"
+    },
+    "catalog": "来自内置目录",
+    "custom": "不在内置目录中",
+    "runs": "运行命令（每行一个参数）",
+    "connects": "连接到",
+    "replaces": "这将替换同名的现有服务器。",
+    "oauth": "保存后，请在设置中登录。",
+    "kept": "保留已保存的密钥：{{keys}}",
+    "optional": "{{name}}（可选）",
+    "failed": "无法发送你的答复，请重试。",
+    "decline": "拒绝",
+    "approve": {
+      "add": "添加服务器",
+      "change": "保存更改",
+      "remove": "移除服务器"
+    }
   }
 }

@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 60,
+      "row_count": 62,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -3425,6 +3425,126 @@
             ],
             "negative": [
               "Chat-only clients cannot access Session questions."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.mcp_changes.read",
+          "category": "chat",
+          "feature": "MCP server cards",
+          "action": "Read pending MCP server cards",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/tools/test_mcp_cards.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/mcp-changes"
+          },
+          "ui": {
+            "entry": "MCP server card"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "mcp_changes.read",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access MCP server cards."
+            ],
+            "negative": [
+              "Chat-only clients cannot access MCP server cards."
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "Shared WebUI"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.mcp_changes.reply",
+          "category": "chat",
+          "feature": "MCP server cards",
+          "action": "Approve or decline an MCP server card",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py"
+            ],
+            "tests": [
+              "tests/tools/test_mcp_cards.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "method": "POST",
+            "path": "/api/mcp-changes/reply",
+            "mutation_action": "mcp.change.reply",
+            "ws_type": "webui_request"
+          },
+          "ui": {
+            "entry": "MCP server card"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "mcp.change.reply",
+            "scope": "owner",
+            "bounds": {
+              "max_request_bytes": 100000,
+              "max_response_bytes": 2097152,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "The owner can access MCP server cards."
+            ],
+            "negative": [
+              "Chat-only clients cannot access MCP server cards."
             ]
           },
           "status": {

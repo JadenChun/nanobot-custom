@@ -80,7 +80,7 @@ MCPFailureReason = Literal[
     "unknown",
 ]
 # The only failure text shown to the owner or the model. Raw errors come from the
-# server and may hold keys or instructions, so they stay in the gateway log.
+# server and may hold keys or instructions, so never include them in the response.
 MCP_FAILURE_TEXT: dict[str, tuple[str, str]] = {
     "key_missing": ("Key missing or rejected", "Add the key in Settings."),
     "sign_in_needed": ("Sign-in needed", "Sign in from Settings."),
@@ -262,11 +262,10 @@ def _is_transient_connection_failure(exc: BaseException) -> bool:
 def _log_mcp_connection_failure(name: str, exc: BaseException, hint: str = "") -> None:
     if _is_transient_connection_failure(exc):
         logger.warning("MCP server '{}': transient connection failure", name)
-        logger.opt(exception=exc).debug(
-            "MCP server '{}' transient connection failure details", name
-        )
+        logger.debug("MCP server '{}': {}", name, type(exc).__name__)
         return
-    logger.opt(exception=exc).error("MCP server '{}': failed to connect: {}", name, hint)
+    # Transport exceptions can contain full URLs, headers and subprocess arguments.
+    logger.error("MCP server '{}': failed to connect: {}{}", name, type(exc).__name__, hint)
 
 
 def _url_failure_reason(error: str) -> MCPFailureReason:
@@ -2557,46 +2556,71 @@ class MCPProvider:
         async with self._lock:
             if self._closing:
                 return "unknown"
-            cfg = self._servers[server_name]
-            self._set_runtime_status({server_name}, "connecting")
-            candidates = ToolRegistry()
-            failures: dict[str, MCPFailureReason] = {}
-            try:
-                connected = await connect_mcp_servers(
-                    {server_name: cfg},
-                    candidates,
-                    media_output_roots=self._media_output_roots,
-                    data_dir=self._data_dir,
-                    failures=failures,
-                )
-            except BaseException:
-                self._set_runtime_status(
-                    {server_name},
-                    "connected" if server_name in self._connections else "failed",
-                )
-                raise
-            if self._closing:
-                await close_mcp_connections(connected)
+            return await self._reconnect_locked(server_name)
+
+    async def _reconnect_locked(self, server_name: str) -> MCPFailureReason | None:
+        cfg = self._servers[server_name]
+        self._set_runtime_status({server_name}, "connecting")
+        candidates = ToolRegistry()
+        failures: dict[str, MCPFailureReason] = {}
+        try:
+            connected = await connect_mcp_servers(
+                {server_name: cfg},
+                candidates,
+                media_output_roots=self._media_output_roots,
+                data_dir=self._data_dir,
+                failures=failures,
+            )
+        except BaseException:
+            self._set_runtime_status(
+                {server_name},
+                "connected" if server_name in self._connections else "failed",
+            )
+            raise
+        if self._closing:
+            await close_mcp_connections(connected)
+            return "unknown"
+        if server_name not in connected:
+            if server_name in self._connections:
+                self._set_runtime_status({server_name}, "connected")
+            else:
+                self._record_connection_result({server_name}, (), failures)
+            return failures.get(server_name, "unknown")
+        previous = [
+            tool for tool in _server_tools(self._registry, server_name)
+            if isinstance(tool, MCPToolWrapper)
+        ]
+        _unregister_server_tools(self._registry, server_name)
+        await self._retire_server(server_name)
+        await self._publish_connections(connected, candidates)
+        self._record_connection_result({server_name}, connected)
+        self._attach_generation_leases(connected)
+        self._attach_reconnect_handlers(connected)
+        for old_tool in previous:
+            old_tool.admit_reconnected_tool(self._registry.get(old_tool.name))
+        return None
+
+    async def apply_server(
+        self, server_name: str, approved: MCPServerConfig | None,
+    ) -> MCPFailureReason | None:
+        """Bring one just-approved server live, or drop it, leaving all others as they are."""
+        async with self._lock:
+            loaded = await asyncio.to_thread(self._server_loader)
+            cfg = loaded.get(server_name)
+            if self._closing or _server_signature(cfg) != _server_signature(approved):
                 return "unknown"
-            if server_name not in connected:
-                if server_name in self._connections:
-                    self._set_runtime_status({server_name}, "connected")
-                else:
-                    self._record_connection_result({server_name}, (), failures)
-                return failures.get(server_name, "unknown")
-            previous = [
-                tool for tool in _server_tools(self._registry, server_name)
-                if isinstance(tool, MCPToolWrapper)
-            ]
-            _unregister_server_tools(self._registry, server_name)
-            await self._retire_server(server_name)
-            await self._publish_connections(connected, candidates)
-            self._record_connection_result({server_name}, connected)
-            self._attach_generation_leases(connected)
-            self._attach_reconnect_handlers(connected)
-            for old_tool in previous:
-                old_tool.admit_reconnected_tool(self._registry.get(old_tool.name))
-            return None
+            current = self._servers.get(server_name)
+            if cfg is None or current is None or _server_signature(current) != _server_signature(cfg):
+                # The old setup is no longer approved, even if the new one fails to connect.
+                _unregister_server_tools(self._registry, server_name)
+                await self._close_server(server_name)
+                self._runtime_statuses.pop(server_name, None)
+                self._failure_reasons.pop(server_name, None)
+            if cfg is None:
+                self._servers.pop(server_name, None)
+                return None
+            self._servers[server_name] = cfg
+            return await self._reconnect_locked(server_name)
 
     def _set_runtime_status(
         self,

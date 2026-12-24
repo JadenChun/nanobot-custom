@@ -1,11 +1,12 @@
 # SuperAgent Home: Standard Permissions, MCP Access & Ad-hoc Session Dispatch
 
-Status: **design decided, not implemented** · Updated 2026-12-24  
+Status: **implemented** · Updated 2026-12-24
+
 Related: [Implementation plan](../roadmap/home-and-standalone-sessions-plan.md) · [SuperAgent architecture](superagent.md) · [Permission model review](permission-model-review.md) · [Orca Bots and T3 Code comparison](../superagent-orca-t3code.md) · [Security boundaries](../../.agent/security.md)
 
 ## Purpose
 
-Capture the context, concerns, and locked product direction for making **Kohaku Home** work as a true single-window assistant (closer to Orca's bot model), along with the exact code gaps found during review. The [implementation plan](../roadmap/home-and-standalone-sessions-plan.md) covers how it will be built.
+Capture the context, concerns, and locked product direction for making **Kohaku Home** work as a true single-window assistant (closer to Orca's bot model), along with the exact code gaps found during review. The [implementation plan](../roadmap/home-and-standalone-sessions-plan.md) records the implementation and verification limits. References to prior behavior describe the starting point for this design.
 
 ## Context, Concerns & Discussion Summary
 
@@ -316,7 +317,7 @@ This comes before the standalone session work, so that nothing new is built on t
 2. Remove the old Project question records too, since answering one only created a decision. `ask_user` stays, and "Needs your answer" in Work status is fed from it instead.
 3. Drop the empty tables and columns in the same database upgrade that makes Projects optional. A database that does hold such rows is backed up first; its chats, results and notes stay.
 
-## Current Codebase Gaps
+## Codebase Gaps Identified Before Implementation
 
 ### 1. Home Is Hardcoded to Sandbox
 - [`webui/src/App.tsx`](../../webui/src/App.tsx#L1926-L1944): `onCreateHomeChat` forces `scopeWithAccessMode(..., "restricted")` when allocating Home.

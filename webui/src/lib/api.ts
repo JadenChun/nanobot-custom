@@ -2862,3 +2862,21 @@ export interface SessionQuestion {
 export function fetchSessionQuestions(token: string) {
   return request<{ items: SessionQuestion[] }>("/api/questions", token, undefined, API_READ_TIMEOUT_MS);
 }
+
+export interface McpChangeCard {
+  request_id: string;
+  session_key: string;
+  action: "add" | "change" | "remove";
+  name: string;
+  catalog: boolean;
+  replaces: boolean;
+  command: string[];
+  url: string;
+  oauth: boolean;
+  fields: Array<{ id: string; label: string; secret: boolean; required: boolean }>;
+  kept_keys: string[];
+}
+
+export function fetchMcpChangeCards(token: string) {
+  return request<{ items: McpChangeCard[] }>("/api/mcp-changes", token, undefined, API_READ_TIMEOUT_MS);
+}

@@ -2457,5 +2457,27 @@
       "showEarlier": "Show {{count}} more",
       "showFewer": "Show fewer"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "Add MCP server {{name}}?",
+      "change": "Change MCP server {{name}}?",
+      "remove": "Remove MCP server {{name}}?"
+    },
+    "catalog": "From the built-in catalog",
+    "custom": "Not from the built-in catalog",
+    "runs": "Runs (one argument per line)",
+    "connects": "Connects to",
+    "replaces": "This replaces the server that already has this name.",
+    "oauth": "After saving, sign in from Settings.",
+    "kept": "Saved keys kept: {{keys}}",
+    "optional": "{{name}} (optional)",
+    "failed": "Could not send your answer. Try again.",
+    "decline": "Decline",
+    "approve": {
+      "add": "Add server",
+      "change": "Save change",
+      "remove": "Remove server"
+    }
   }
 }

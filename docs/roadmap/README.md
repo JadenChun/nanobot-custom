@@ -6,7 +6,6 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 
 | Topic | Status | Area | Summary | Document |
 | --- | --- | --- | --- | --- |
-| Home permissions, MCP access & ad-hoc sessions | `planned` (not started) | `superagent`, `permissions`, `mcp` | Give Home selectable Sandbox/Full access modes (Orca-style), read-only MCP introspection + gated self-trust, optional Projects with standalone sessions, and Home control of every chat under one auto-approve switch. Also covers what Home remembers, phone support, and Claude Code chats. | [Plan](home-and-standalone-sessions-plan.md) · [Design](../architecture/superagent-home-permissions-and-adhoc-sessions.md) |
 | SuperAgent improvements from herdr comparison | `planned` (not started) | `superagent` | Triage and plan for six ideas from the herdr comparison against SuperAgent (`codex/superagent` `d471d730a`). | [superagent-herdr-improvements-plan.md](../architecture/superagent-herdr-improvements-plan.md) |
 | WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | `desktop/electron/` is already the single desktop shell; remaining work is scoping any obsolete WebUI-only code vs. the shared Desktop/Mobile UI in `webui/` (and keeping Desktop build docs clear). | *(needs doc)* |
 | Reusable WebUI / Desktop visual test harness (Playwright) | `planned` (needs scoping doc) | `webui`, `desktop`, `testing` | Add a standard real-browser harness (`webui/e2e/` + `bun run test:e2e`) with mocked WS/REST fixtures for desktop (`1280×800`) and mobile (`390×844`) viewports, console-error checks, and screenshots — so agents verify UI work consistently instead of building throwaway harnesses. Keep `desktop/electron` `bun run smoke` for full Electron + gateway lifecycle checks. | *(needs doc)* |
@@ -28,6 +27,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | --- | --- |
 | Source ownership & runtime flow | [architecture.md](../architecture.md) |
 | SuperAgent architecture (v3) | [superagent.md](../architecture/superagent.md) |
+| Home permissions, MCP access & standalone chats | [Implementation and checks](home-and-standalone-sessions-plan.md) · [Design](../architecture/superagent-home-permissions-and-adhoc-sessions.md) |
 | SuperAgent implementation plan & Inc 1–5 contracts | [superagent-implementation-plan.md](../architecture/superagent-implementation-plan.md) · `docs/architecture/superagent-inc*-contract.md` |
 | Desktop browser panel (merged in PR #46, `6a286f4d3`) | [desktop-browser-panel-plan.md](../desktop-browser-panel-plan.md) |
 | Permission model review (Phases 1–3 implemented) | [permission-model-review.md](../architecture/permission-model-review.md) |

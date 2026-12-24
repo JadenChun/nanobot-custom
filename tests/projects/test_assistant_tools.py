@@ -244,6 +244,9 @@ async def _seed_environment(tmp_path: Path):
 
 
 async def test_tool_visibility_gating_home_only_never_workers_or_helpers(tmp_path: Path) -> None:
+    from kohaku.agent.tools.mcp import MCPProvider
+    from kohaku.webui.mcp_home import McpServersTool
+
     env = await _seed_environment(tmp_path)
     registry = ToolRegistry()
     attach_reporting_tool(
@@ -261,6 +264,7 @@ async def test_tool_visibility_gating_home_only_never_workers_or_helpers(tmp_pat
         source_reader=env["source_reader"],
         run_state_reader=env["run_state_reader"],
         approvals_reader=env["approvals_reader"],
+        extra_tools=(McpServersTool(MCPProvider({}, registry), tmp_path),),
     )
 
     home_ctx = RequestContext(
@@ -296,7 +300,7 @@ async def test_tool_visibility_gating_home_only_never_workers_or_helpers(tmp_pat
 
     with request_context(home_ctx):
         names = {registry.schema_name(s) for s in registry.get_definitions()}
-        assert {LOOKUP_TOOL_NAME, MANAGE_CHATS_TOOL_NAME} <= names
+        assert {LOOKUP_TOOL_NAME, MANAGE_CHATS_TOOL_NAME, "mcp_servers"} <= names
         assert REPORTING_TOOL_NAME not in names
         assert registry.dispatch_error(LOOKUP_TOOL_NAME) is None
         assert registry.dispatch_error(MANAGE_CHATS_TOOL_NAME) is None
@@ -304,6 +308,8 @@ async def test_tool_visibility_gating_home_only_never_workers_or_helpers(tmp_pat
     for non_home_ctx in (worker_ctx, helper_ctx, manual_ctx):
         with request_context(non_home_ctx):
             names = {registry.schema_name(s) for s in registry.get_definitions()}
+            assert "mcp_servers" not in names
+            assert registry.dispatch_error("mcp_servers") is not None
             assert LOOKUP_TOOL_NAME not in names
             assert MANAGE_CHATS_TOOL_NAME not in names
             assert registry.dispatch_error(LOOKUP_TOOL_NAME) is not None

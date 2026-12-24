@@ -1,6 +1,6 @@
 # Home and Standalone Sessions: Implementation Plan
 
-Status: in progress
+Status: implemented · See the local verification record for coverage and limits.
 Area: superagent | permissions | mcp | webui | mobile
 Updated: 2026-12-24
 
@@ -15,7 +15,7 @@ This plan builds the decisions in [SuperAgent Home: Standard Permissions, MCP Ac
 | 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | done and reviewed, not tried on a copy of the owner's `work.db` |
 | 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | done and reviewed, checked with made-up data at Desktop and phone width, not tried in the running app or on a phone |
 | 5. One switch and one chat tool | Home can start, send to, stop, archive and delete chats, with or without a Project | 1, 4 | implemented locally, tested with temporary stores and browser previews |
-| 6. Home as a normal session | Access choice, MCP status, adding MCP servers, Project search, instant "remember this" | see stage | 6d implemented here. Access and MCP changes remain separate. |
+| 6. Home as a normal session | Access choice, MCP status, adding MCP servers, Project search, instant "remember this" | see stage | implemented and checked with temporary configuration, owner routing tests and browser previews |
 
 - **"Other chats" comes before the chat tool**, so Home can never start a chat that Work status does not show.
 - **6a (access choice) and 6b (MCP status) need none of the other stages.** They address the original complaint about Home, so they are good candidates to ship first.
@@ -183,12 +183,20 @@ In [`store.py`](../../kohaku/projects/store.py):
 
 ### Local verification on 2026-12-24
 
+#### Stages 1–5 and 6d
+
 - The switch is in Settings under Model routing. Old launch-only settings do not opt anyone in. The gateway reads the saved setting again at delivery. A changed consent requirement holds the message and issues a new card. Dismissing that card withdraws the held message.
 - Temporary gateway tests exercised standalone launches, first contact via `list_sessions`, automatic and confirmed sends, Project linking, archive, restore and deletion. A Home delete card does not cover attached automations. The owner must manage those in the app. Queue tests covered two devices approving the same card, delayed approvals and access changes.
 - Home searches current Project chat sources in a separate in-memory index. Shared memory and Dream keep their normal eligibility checks. The `remember` tool writes a dated note through the existing Dream queue and checks that the request quote occurs in the current owner message. The assistant still has to recognize the owner's intent.
 - Browser checks used the actual settings and card components with example data on desktop and at 375 px. The installed app, a physical phone, real Claude Code delivery and a copy of the owner's database were not exercised.
 - All 496 Projects tests and 2,684 WebUI tests passed. Ruff, TypeScript, an isolated Vite production build and the 173-row mobile parity check passed. The broader Python run had 12,122 passing tests, 55 skips, 154 failures and 57 errors. No failing IDs were new against the review and stage-start lists. The frozen strict comparison found 1,009 diagnostics before and after with zero new signatures.
-- The access choice and MCP status changes are on `feat/home-access-choice` and `feat/home-mcp`. MCP card changes remain uncommitted in the latter worktree. Combined verification is pending integration.
+
+#### Integrated stages 6a–6d
+
+- Home starts in Sandbox and can use Full access for its own work. Tests covered switching modes, preserving the saved choice and keeping Home and worker settings separate.
+- Home can list, test and reconnect an approved MCP server. Changes use the Settings save path after the owner answers a card. Tests covered catalog and custom servers, stale Home and server identities, cancellation, repeat answers, and credential handling. A change to the saved target before activation prevents the replacement from connecting through that approval.
+- Mobile gateway tests covered owner reads, write scopes and stale replies. The browser preview at desktop and 375 px used a dummy key and a simulated reply. No installed desktop build, physical phone, live third-party sign-in or real credentials were used.
+- All 2,692 WebUI tests and 67 additional transcript tests passed. Ruff, TypeScript, an isolated Vite production build and all 175 mobile parity rows passed. The broad Python run had 12,143 passes, 55 skips, 154 failures and 57 errors. All failing IDs were in the frozen baselines. Strict checking still reported 1,009 diagnostics, with zero new signatures.
 
 ## Checks for Every Pull Request
 

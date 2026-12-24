@@ -2457,5 +2457,27 @@
       "showEarlier": "Hiện thêm {{count}}",
       "showFewer": "Thu gọn"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "Thêm máy chủ MCP {{name}}?",
+      "change": "Thay đổi máy chủ MCP {{name}}?",
+      "remove": "Xóa máy chủ MCP {{name}}?"
+    },
+    "catalog": "Từ danh mục có sẵn",
+    "custom": "Không thuộc danh mục có sẵn",
+    "runs": "Chạy (mỗi dòng một đối số)",
+    "connects": "Kết nối tới",
+    "replaces": "Thao tác này thay thế máy chủ đang dùng tên này.",
+    "oauth": "Sau khi lưu, hãy đăng nhập từ Cài đặt.",
+    "kept": "Giữ các khóa đã lưu: {{keys}}",
+    "optional": "{{name}} (không bắt buộc)",
+    "failed": "Không gửi được câu trả lời. Hãy thử lại.",
+    "decline": "Từ chối",
+    "approve": {
+      "add": "Thêm máy chủ",
+      "change": "Lưu thay đổi",
+      "remove": "Xóa máy chủ"
+    }
   }
 }

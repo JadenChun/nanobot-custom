@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { McpChangeCards } from "@/components/thread/McpChangeCards";
 import { SessionQuestions } from "@/components/thread/SessionQuestions";
 import { createPortal } from "react-dom";
 import { clearComposerDraftsForSession } from "@/lib/composer-drafts";
@@ -3196,15 +3197,24 @@ function Shell({
                   />
                 ) : null}
                 sessionQuestions={projectsOwnerAllowed && view === "chat" ? (
-                  <SessionQuestions
-                    variant="dock"
-                    transport={client}
-                    getToken={getToken}
-                    connected={connectionStatus === "open"}
-                    sessionKey={isHome ? null : activeKey ?? ""}
-                    titleFor={key => sidebarState.title_overrides[key]
-                      || sessions.find(row => row.key === key)?.title || key}
-                  />
+                  <>
+                    {isHome && (
+                      <McpChangeCards
+                        transport={client}
+                        getToken={getToken}
+                        connected={connectionStatus === "open"}
+                      />
+                    )}
+                    <SessionQuestions
+                      variant="dock"
+                      transport={client}
+                      getToken={getToken}
+                      connected={connectionStatus === "open"}
+                      sessionKey={isHome ? null : activeKey ?? ""}
+                      titleFor={key => sidebarState.title_overrides[key]
+                        || sessions.find(row => row.key === key)?.title || key}
+                    />
+                  </>
                 ) : null}
                 linkedAssignmentReconnect={linkedAssignmentReconnect}
                 onProjectsMutated={() => onProjectsMutated()}

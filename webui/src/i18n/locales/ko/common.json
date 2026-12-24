@@ -2457,5 +2457,27 @@
       "showEarlier": "{{count}}개 더 보기",
       "showFewer": "간략히 보기"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "MCP 서버 {{name}}을(를) 추가할까요?",
+      "change": "MCP 서버 {{name}}을(를) 변경할까요?",
+      "remove": "MCP 서버 {{name}}을(를) 제거할까요?"
+    },
+    "catalog": "기본 제공 카탈로그의 서버",
+    "custom": "기본 제공 카탈로그에 없는 서버",
+    "runs": "실행 내용 (한 줄에 인수 하나)",
+    "connects": "연결 대상",
+    "replaces": "같은 이름의 기존 서버를 대체합니다.",
+    "oauth": "저장한 뒤 설정에서 로그인하세요.",
+    "kept": "저장된 키 유지: {{keys}}",
+    "optional": "{{name}} (선택)",
+    "failed": "답변을 보내지 못했습니다. 다시 시도하세요.",
+    "decline": "거절",
+    "approve": {
+      "add": "서버 추가",
+      "change": "변경 저장",
+      "remove": "서버 제거"
+    }
   }
 }

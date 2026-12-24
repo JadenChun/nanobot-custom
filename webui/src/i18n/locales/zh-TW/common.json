@@ -2457,5 +2457,27 @@
       "showEarlier": "再顯示 {{count}} 個",
       "showFewer": "收合"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "新增 MCP 伺服器 {{name}}？",
+      "change": "變更 MCP 伺服器 {{name}}？",
+      "remove": "移除 MCP 伺服器 {{name}}？"
+    },
+    "catalog": "來自內建目錄",
+    "custom": "不在內建目錄中",
+    "runs": "執行指令（每行一個參數）",
+    "connects": "連線到",
+    "replaces": "這會取代同名的現有伺服器。",
+    "oauth": "儲存後，請在設定中登入。",
+    "kept": "保留已儲存的金鑰：{{keys}}",
+    "optional": "{{name}}（選填）",
+    "failed": "無法送出你的回覆，請再試一次。",
+    "decline": "拒絕",
+    "approve": {
+      "add": "新增伺服器",
+      "change": "儲存變更",
+      "remove": "移除伺服器"
+    }
   }
 }

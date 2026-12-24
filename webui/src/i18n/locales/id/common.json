@@ -2457,5 +2457,27 @@
       "showEarlier": "Tampilkan {{count}} lagi",
       "showFewer": "Tampilkan lebih sedikit"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "Tambahkan server MCP {{name}}?",
+      "change": "Ubah server MCP {{name}}?",
+      "remove": "Hapus server MCP {{name}}?"
+    },
+    "catalog": "Dari katalog bawaan",
+    "custom": "Bukan dari katalog bawaan",
+    "runs": "Menjalankan (satu argumen per baris)",
+    "connects": "Terhubung ke",
+    "replaces": "Ini menggantikan server yang sudah memakai nama ini.",
+    "oauth": "Setelah disimpan, masuk dari Pengaturan.",
+    "kept": "Kunci tersimpan dipertahankan: {{keys}}",
+    "optional": "{{name}} (opsional)",
+    "failed": "Jawaban tidak dapat dikirim. Coba lagi.",
+    "decline": "Tolak",
+    "approve": {
+      "add": "Tambah server",
+      "change": "Simpan perubahan",
+      "remove": "Hapus server"
+    }
   }
 }

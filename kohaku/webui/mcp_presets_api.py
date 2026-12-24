@@ -742,6 +742,26 @@ def _config_available(cfg: MCPServerConfig | None) -> bool:
     return False
 
 
+def preset_matches_target(preset: McpPreset, cfg: MCPServerConfig) -> bool:
+    """A name match alone cannot authorize moving saved keys to another endpoint."""
+    server = preset.server
+    if server is None or server.command != cfg.command:
+        return False
+    args, url = list(server.args), server.url
+    for field in preset.fields:
+        kind, key = field.target
+        value = _field_value_from_config(field, cfg)
+        if value and kind == "arg":
+            args = _with_arg_value(args, key, value)
+        elif value and kind == "url_param":
+            url = _url_with_param(url, key, value)
+    return cfg.args == args and cfg.url == url
+
+
+def preset_field_configured(field: McpPresetField, cfg: MCPServerConfig | None) -> bool:
+    return _field_configured(field, cfg)
+
+
 def preset_missing_key(preset: McpPreset, cfg: MCPServerConfig) -> bool:
     return any(field.required and not _field_configured(field, cfg) for field in preset.fields)
 
@@ -1353,6 +1373,17 @@ def _normalize_transport(value: str | None, *, command: str = "", url: str = "")
     return normalized  # type: ignore[return-value]
 
 
+def implied_oauth_url(url: str) -> bool:
+    """Whether a custom address without headers is saved with browser sign-in."""
+    normalized = url.rstrip("/")
+    return bool(normalized) and any(
+        preset.server is not None
+        and preset.server.auth == "oauth"
+        and preset.server.url.rstrip("/") == normalized
+        for preset in MCP_PRESETS
+    )
+
+
 def _normalize_auth(
     value: object,
     *,
@@ -1361,15 +1392,8 @@ def _normalize_auth(
     headers: Mapping[str, str],
 ) -> Literal["oauth"] | None:
     raw = str(value or "").strip().lower()
-    if not raw and url and not headers:
-        normalized_url = url.rstrip("/")
-        if any(
-            preset.server is not None
-            and preset.server.auth == "oauth"
-            and preset.server.url.rstrip("/") == normalized_url
-            for preset in MCP_PRESETS
-        ):
-            raw = "oauth"
+    if not raw and not headers and implied_oauth_url(url):
+        raw = "oauth"
     if not raw:
         return None
     if raw != "oauth":
@@ -1602,6 +1626,7 @@ def mcp_presets_action(
     query: QueryParams,
     *,
     config_path: Path | None = None,
+    reuse_existing_fields: bool = True,
 ) -> dict[str, Any]:
     name = (_query_first(query, "name") or "").strip()
     if not name:
@@ -1615,7 +1640,7 @@ def mcp_presets_action(
         if preset is None:
             raise McpPresetError("unknown MCP preset", status=404)
         config.tools.mcp_servers[preset.name] = _materialize_server(
-            preset, query, existing, data_dir=config.runtime_data_dir
+            preset, query, existing if reuse_existing_fields else None, data_dir=config.runtime_data_dir
         )
         save_config(config, config_path)
         payload = mcp_presets_payload(

@@ -11,19 +11,27 @@ import json
 import re
 import urllib.parse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from loguru import logger
 
 from kohaku.agent.plugins import discover_agent_plugins
 from kohaku.agent.tools.base import Tool, ToolResult
+from kohaku.agent.tools.context import current_request_context
 from kohaku.agent.tools.mcp import MCP_FAILURE_TEXT
-from kohaku.agent.tools.schema import StringSchema, tool_parameters_schema
+from kohaku.agent.tools.schema import (
+    ArraySchema,
+    BooleanSchema,
+    StringSchema,
+    tool_parameters_schema,
+)
+from kohaku.webui.mcp_cards import CardError
 from kohaku.webui.mcp_presets_api import MCP_PRESETS, preset_missing_key
 
 if TYPE_CHECKING:
     from kohaku.agent.tools.mcp import MCPFailureReason, MCPProvider
     from kohaku.config.schema import MCPServerConfig
+    from kohaku.webui.mcp_cards import ChangeAction, McpChangeCards
 
 MCP_TOOL_NAME = "mcp_servers"
 _PROGRAM_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
@@ -53,9 +61,12 @@ class McpServersTool(Tool):
 
     _plugin_discoverable = False
 
-    def __init__(self, provider: MCPProvider, workspace: Path) -> None:
+    def __init__(
+        self, provider: MCPProvider, workspace: Path, cards: McpChangeCards | None = None
+    ) -> None:
         self._provider = provider
         self._workspace = workspace
+        self._cards = cards
 
     @property
     def name(self) -> str:
@@ -66,15 +77,32 @@ class McpServersTool(Tool):
         return (
             "See configured MCP servers and why one is not working. action='list' shows every "
             "server, or one with its tool names when name is given; 'test' tries a server "
-            "without touching its live connection; 'reconnect' retries it. Use this instead "
-            "of reading config files. Never ask the user to type a key into the chat."
+            "without touching its live connection; 'reconnect' retries it. 'add', 'change' and "
+            "'remove' show the user a card and wait for their answer; 'change' takes the full "
+            "new setup. For a built-in catalog server give only its name. For a custom one "
+            "give command and args, or url. Name the keys it needs in env_keys or "
+            "header_names: the user types the values into the card. Never ask for a key in "
+            "chat or put one in any argument. Use this instead of reading or editing config files."
         )
 
     @property
     def parameters(self) -> dict[str, Any]:
         return tool_parameters_schema(
-            action=StringSchema("What to do.", enum=["list", "test", "reconnect"]),
-            name=StringSchema("Server name from list.", max_length=200),
+            action=StringSchema(
+                "What to do.", enum=["list", "test", "reconnect", "add", "change", "remove"]
+            ),
+            name=StringSchema("Server name.", max_length=200),
+            command=StringSchema("Program for a custom local server.", max_length=500),
+            args=ArraySchema(StringSchema("Argument", max_length=2000), max_items=50),
+            url=StringSchema("Address for a custom remote server.", max_length=2000),
+            oauth=BooleanSchema(description="The remote service uses browser sign-in."),
+            env_keys=ArraySchema(
+                StringSchema("Environment variable name holding a key.", max_length=128),
+                max_items=20,
+            ),
+            header_names=ArraySchema(
+                StringSchema("HTTP header name holding a key.", max_length=128), max_items=20
+            ),
             required=["action"],
         )
 
@@ -118,12 +146,34 @@ class McpServersTool(Tool):
             return await self._run(str(kwargs.get("action") or ""), kwargs)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception("MCP servers tool failed")
+        except Exception as exc:
+            logger.error("MCP servers tool failed: {}", type(exc).__name__)
             return ToolResult.error("The MCP request failed. See the gateway log.")
+
+    async def _propose(self, action: ChangeAction, kwargs: dict[str, Any]) -> str:
+        ctx = current_request_context()
+        if (
+            self._cards is None
+            or not ctx
+            or not ctx.persistent_session
+            or not ctx.session_key
+            or ctx.channel != "websocket"
+        ):
+            return ToolResult.error("Changing MCP servers needs the user in the Kohaku app.")
+        try:
+            result = await self._cards.propose(action, ctx.session_key, kwargs)
+        except CardError as exc:
+            return ToolResult.error(str(exc))
+        reason = result.pop("reason", None)
+        if reason is not None:
+            result["state"] = "failed"
+            result["reason"], result["next_step"] = MCP_FAILURE_TEXT[reason]
+        return json.dumps(result, ensure_ascii=False)
 
     async def _run(self, action: str, kwargs: dict[str, Any]) -> str:
         name = str(kwargs.get("name") or "").strip()
+        if action in {"add", "change", "remove"}:
+            return await self._propose(cast("ChangeAction", action), kwargs)
         rows, configured = self._inventory()
         if action == "list":
             if not name:

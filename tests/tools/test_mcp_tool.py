@@ -1274,7 +1274,7 @@ async def test_connect_mcp_servers_logs_stdio_pollution_hint(
     assert "stderr" in messages[-1]
 
 
-def test_transient_connection_group_logs_brief_warning_and_debug_trace() -> None:
+def test_transient_connection_group_logs_brief_warning_and_debug_type() -> None:
     records: list[dict] = []
     sink = mcp_mod.logger.add(lambda message: records.append(message.record), level="DEBUG")
     error = ExceptionGroup("transport failed", [httpx.ConnectError("")])
@@ -1287,20 +1287,23 @@ def test_transient_connection_group_logs_brief_warning_and_debug_trace() -> None
     debug = next(record for record in records if record["level"].name == "DEBUG")
     assert warning["exception"] is None
     assert "transient connection failure" in warning["message"]
-    assert debug["exception"] is not None
+    assert debug["exception"] is None
+    assert "ExceptionGroup" in debug["message"]
     assert not any(record["level"].name == "ERROR" for record in records)
 
 
-def test_unexpected_connection_failure_keeps_error_trace() -> None:
+def test_unexpected_connection_failure_omits_sensitive_transport_details() -> None:
     records: list[dict] = []
     sink = mcp_mod.logger.add(lambda message: records.append(message.record), level="DEBUG")
     try:
-        mcp_mod._log_mcp_connection_failure("notion", RuntimeError("boom"))
+        mcp_mod._log_mcp_connection_failure("notion", RuntimeError("private-data"))
     finally:
         mcp_mod.logger.remove(sink)
 
     error = next(record for record in records if record["level"].name == "ERROR")
-    assert error["exception"] is not None
+    assert error["exception"] is None
+    assert "RuntimeError" in error["message"]
+    assert "private-data" not in error["message"]
     assert not any(record["level"].name == "WARNING" for record in records)
 
 

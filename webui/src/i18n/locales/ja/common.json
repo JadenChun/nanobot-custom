@@ -2457,5 +2457,27 @@
       "showEarlier": "さらに {{count}} 件表示",
       "showFewer": "表示を減らす"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "MCP サーバー {{name}} を追加しますか？",
+      "change": "MCP サーバー {{name}} を変更しますか？",
+      "remove": "MCP サーバー {{name}} を削除しますか？"
+    },
+    "catalog": "内蔵カタログのサーバー",
+    "custom": "内蔵カタログ外のサーバー",
+    "runs": "実行内容（1行に1引数）",
+    "connects": "接続先",
+    "replaces": "同じ名前の既存サーバーを置き換えます。",
+    "oauth": "保存後、設定からサインインしてください。",
+    "kept": "保存済みのキーを維持：{{keys}}",
+    "optional": "{{name}}（任意）",
+    "failed": "回答を送信できませんでした。もう一度お試しください。",
+    "decline": "拒否",
+    "approve": {
+      "add": "サーバーを追加",
+      "change": "変更を保存",
+      "remove": "サーバーを削除"
+    }
   }
 }

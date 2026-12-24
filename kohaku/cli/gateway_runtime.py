@@ -77,6 +77,7 @@ from kohaku.session.store_identity import sessions_store_identity
 from kohaku.utils.helpers import sync_workspace_templates
 from kohaku.webui.build import BuildMode
 from kohaku.webui.dev import WebUIDevError, WebUIDevServer
+from kohaku.webui.mcp_cards import McpChangeCards
 from kohaku.webui.mcp_home import McpServersTool
 from kohaku.webui.session_processes import SessionProcesses
 
@@ -1080,6 +1081,12 @@ def _run_gateway(
                         http_handler.projects_mutations = projects_mutations
                         if projects_mutations and projects_mutations.creation:
                             projects_mutations.creation.delete_chat = http_handler.delete_home_chat
+                    mcp_cards: McpChangeCards | None = None
+                    if http_handler is not None and invalidate_questions is not None:
+                        # Cards share the questions refresh event; the app re-reads both.
+                        mcp_cards = http_handler.mcp_cards = McpChangeCards(
+                            handle.mcp, http_handler.settings.config, invalidate_questions, _home_key,
+                        )
                     attach_reporting_tool(
                         agent.tools,
                         work_store,
@@ -1110,7 +1117,7 @@ def _run_gateway(
                             default_workspace=config.workspace_path,
                             mutations=projects_mutations,
                             extra_tools=(
-                                McpServersTool(handle.mcp, config.workspace_path),
+                                McpServersTool(handle.mcp, config.workspace_path, mcp_cards),
                             ),
                         )
                 except Exception as exc:

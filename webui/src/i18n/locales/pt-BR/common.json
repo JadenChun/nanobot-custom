@@ -2457,5 +2457,27 @@
       "showEarlier": "Mostrar mais {{count}}",
       "showFewer": "Mostrar menos"
     }
+  },
+  "mcpCard": {
+    "title": {
+      "add": "Adicionar o servidor MCP {{name}}?",
+      "change": "Alterar o servidor MCP {{name}}?",
+      "remove": "Remover o servidor MCP {{name}}?"
+    },
+    "catalog": "Do catálogo integrado",
+    "custom": "Fora do catálogo integrado",
+    "runs": "Executa (um argumento por linha)",
+    "connects": "Conecta a",
+    "replaces": "Substitui o servidor que já tem este nome.",
+    "oauth": "Depois de salvar, entre pelas Configurações.",
+    "kept": "Chaves salvas mantidas: {{keys}}",
+    "optional": "{{name}} (opcional)",
+    "failed": "Não foi possível enviar sua resposta. Tente novamente.",
+    "decline": "Recusar",
+    "approve": {
+      "add": "Adicionar servidor",
+      "change": "Salvar alteração",
+      "remove": "Remover servidor"
+    }
   }
 }
