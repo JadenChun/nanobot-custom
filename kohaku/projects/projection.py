@@ -124,7 +124,7 @@ class AttentionItemPayload(BaseModel):
 
     id: str
     kind: AttentionKind
-    project_id: str
+    project_id: str | None
     project_name: str
     assignment_id: str | None = None
     session_key: str | None = None
@@ -184,7 +184,7 @@ class DispatchStatusPayload(BaseModel):
     operation_id: str
     replayed: bool
     action_id: str
-    project_id: str
+    project_id: str | None
     assignment_id: str
     session_key: str
     mode: Literal["start", "steer", "next_turn"]
@@ -207,7 +207,7 @@ class SessionAssignmentRowPayload(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     assignment_id: str
-    project_id: str
+    project_id: str | None
     role: str
     session_key: str
     chat_id: str | None = None
@@ -604,7 +604,7 @@ class ProjectsReadProjection:
             pending: list[dict[str, Any]] = []
             for row in conn.execute("""SELECT w.*, w.expires_at <= unixepoch() AS expired,
                     EXISTS(SELECT 1 FROM dispatch_attempts d WHERE d.step_id=w.id
-                    AND d.project_id=w.project_id AND d.status!='rejected') AS submitted
+                    AND d.project_id IS w.project_id AND d.status!='rejected') AS submitted
                     FROM work_proposals w WHERE w.expires_at > unixepoch() - 900
                     OR w.state IN ('sending','uncertain') ORDER BY w.rowid DESC"""):
                 if row["project_id"] not in projects:
@@ -921,7 +921,10 @@ class ProjectsReadProjection:
                         "active_dispatches": by_assignment.get(assignment.id, []),
                     }
                 )
-            if assignment.active and assignment.archived_at and not by_assignment.get(assignment.id):
+            waiting = any(
+                item.status != "consumed" for item in by_assignment.get(assignment.id, ())
+            )
+            if assignment.active and assignment.archived_at and not waiting:
                 _origin, saved_meta, _header = await self._assignment_metadata(assignment, metadata)
                 if self._stays_archived(assignment, row.live_activity, saved_meta, row_attention):
                     archived_sessions.append(row)
@@ -965,6 +968,31 @@ class ProjectsReadProjection:
             dispatches,
             archived_sessions,
         )
+
+    async def standalone_sessions(self) -> list[SessionAssignmentRowPayload]:
+        """Tracked chats without a Project that are not archived. No screen lists these yet."""
+        metadata = _RequestMetadata()
+        assignments = [
+            item for item in await self._store.list_assignments(active_only=True)
+            if item.project_id is None
+        ]
+        if not assignments:
+            return []
+        entries = await self._store.list_work_entries()
+        rows: list[SessionAssignmentRowPayload] = []
+        for assignment in assignments:
+            row, attention = await self._build_assignment_row(
+                project=None,
+                assignment=assignment,
+                entries=[entry for entry in entries if entry.assignment_id == assignment.id],
+                metadata=metadata,
+            )
+            if assignment.archived_at:
+                _origin, saved_meta, _header = await self._assignment_metadata(assignment, metadata)
+                if self._stays_archived(assignment, row.live_activity, saved_meta, attention):
+                    continue
+            rows.append(row)
+        return rows
 
     async def _assignment_metadata(
         self,
@@ -1053,7 +1081,7 @@ class ProjectsReadProjection:
     async def _build_assignment_row(
         self,
         *,
-        project: ProjectRecord,
+        project: ProjectRecord | None,
         assignment: AssignmentRecord,
         entries: Sequence[WorkEntryRecord],
         metadata: _RequestMetadata,
@@ -1131,7 +1159,7 @@ class ProjectsReadProjection:
 
         row = SessionAssignmentRowPayload(
             assignment_id=assignment.id,
-            project_id=project.id,
+            project_id=assignment.project_id,
             role=assignment.role,
             session_key=session_key,
             chat_id=chat_id,
@@ -1257,7 +1285,7 @@ class ProjectsReadProjection:
     def _derive_progress(
         self,
         *,
-        project: ProjectRecord,
+        project: ProjectRecord | None,
         assignment: AssignmentRecord,
         origin_status: OriginStatus,
         saved_meta: SavedSourceMetadataLike | None,
@@ -1280,7 +1308,9 @@ class ProjectsReadProjection:
             if latest_result is not None and latest_result.payload.next_action is not None
             else None
         )
-        evidence_status = _evidence_status(latest_result, project.workspace_refs)
+        evidence_status = _evidence_status(
+            latest_result, project.workspace_refs if project else ()
+        )
 
         if origin_status != "verified" or saved_meta is None:
             return SessionProgressPayload(
@@ -1374,7 +1404,7 @@ class ProjectsReadProjection:
     def _derive_attention(
         self,
         *,
-        project: ProjectRecord,
+        project: ProjectRecord | None,
         assignment: AssignmentRecord,
         row_title: str,
         chat_id: str | None,
@@ -1427,8 +1457,8 @@ class ProjectsReadProjection:
                 AttentionItemPayload(
                     id=f"question:{pending['request_id']}",
                     kind="question",
-                    project_id=project.id,
-                    project_name=project.name,
+                    project_id=assignment.project_id,
+                    project_name=project.name if project else "",
                     assignment_id=assignment.id,
                     session_key=session_key,
                     chat_id=chat_id,
@@ -1478,8 +1508,8 @@ class ProjectsReadProjection:
                     AttentionItemPayload(
                         id=f"approval:{approval.approval_id}",
                         kind="approval",
-                        project_id=project.id,
-                        project_name=project.name,
+                        project_id=assignment.project_id,
+                        project_name=project.name if project else "",
                         assignment_id=assignment.id,
                         session_key=session_key,
                         chat_id=chat_id,

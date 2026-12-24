@@ -160,7 +160,8 @@ class AssignmentRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
-    project_id: str
+    # None for a chat that does not belong to a Project.
+    project_id: str | None
     role: str
     origin: SourceOrigin
     started_source_revision: int = 0
@@ -172,7 +173,7 @@ class AssignmentRecord(BaseModel):
     # Hidden from the Board's session list; the link itself stays active.
     archived_at: datetime | None = None
 
-    @field_validator("id", "project_id", "role")
+    @field_validator("id", "role")
     @classmethod
     def _validate_required_strings(cls, value: str, info: object) -> str:
         field_name = getattr(info, "field_name", None) or "field"
@@ -182,6 +183,11 @@ class AssignmentRecord(BaseModel):
     @classmethod
     def _validate_started_rev(cls, value: int) -> int:
         return _require_non_negative_int(value, field_name="started_source_revision")
+
+    @field_validator("project_id")
+    @classmethod
+    def _validate_project_id(cls, value: str | None) -> str | None:
+        return None if value is None else _require_non_empty_str(value, field_name="project_id")
 
     @field_validator("ended_source_revision")
     @classmethod
@@ -273,7 +279,7 @@ class WorkEntryRecord(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
-    project_id: str
+    project_id: str | None
     assignment_id: str | None = None
     kind: WorkEntryKind
     actor_kind: str
@@ -285,13 +291,13 @@ class WorkEntryRecord(BaseModel):
     payload: WorkEntryPayload
     created_at: datetime = Field(default_factory=utc_now)
 
-    @field_validator("id", "project_id", "actor_kind", "actor_id")
+    @field_validator("id", "actor_kind", "actor_id")
     @classmethod
     def _validate_required_strings(cls, value: str, info: object) -> str:
         field_name = getattr(info, "field_name", None) or "field"
         return _require_non_empty_str(value, field_name=str(field_name))
 
-    @field_validator("assignment_id", "operation_id", "subject", "prior_entry_id")
+    @field_validator("project_id", "assignment_id", "operation_id", "subject", "prior_entry_id")
     @classmethod
     def _validate_optional_strings(cls, value: str | None, info: object) -> str | None:
         if value is None:

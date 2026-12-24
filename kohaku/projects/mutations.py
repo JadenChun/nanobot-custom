@@ -203,7 +203,7 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
+        project_id=_col_opt_str(row, "project_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -635,6 +635,10 @@ class ProjectsMutationService:
             "project_id": cleaned_proj, "confirm_name": confirm_name,
             "expected_revision": expected_revision,
         })
+        finished_sends = (
+            await self.dispatcher.finished_send_actions(project_id=cleaned_proj)
+            if self.dispatcher is not None else set[str]()
+        )
 
         def tx(conn: sqlite3.Connection) -> dict[str, Any]:
             receipt = find_replay_receipt_in_tx(
@@ -663,10 +667,14 @@ class ProjectsMutationService:
                     ).fetchall()
                     if row["archived_at"] is None or self._session_is_live(str(row["session_key"]))
                 ),
-                "active_dispatch_claims": conn.execute(
-                    "SELECT count(*) FROM dispatch_attempts WHERE project_id=? AND claim_state='active'",
-                    (cleaned_proj,),
-                ).fetchone()[0],
+                # A delivered send keeps its claim for good, so it must not hold the project open.
+                "active_dispatch_claims": sum(
+                    str(row[0]) not in finished_sends for row in conn.execute(
+                        "SELECT action_id FROM dispatch_attempts "
+                        "WHERE project_id=? AND claim_state='active'",
+                        (cleaned_proj,),
+                    )
+                ),
                 # Retain held source rows even if their claim has already released.
                 "queued_or_held_rows": conn.execute(
                     """SELECT count(*) FROM dispatch_attempts WHERE project_id=? AND
@@ -844,6 +852,11 @@ class ProjectsMutationService:
             )
         live_origin = SourceOrigin.from_origin(saved_meta.state)
         started_rev = saved_meta.state.revision
+        tracked = await self._store.list_assignments(session_key=cleaned_key, active_only=True)
+        finished_sends: set[str] = set()
+        for link in tracked:
+            if link.project_id is None:
+                finished_sends |= await self._finished_sends(link.id)
 
         def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
             existing = find_replay_receipt_in_tx(
@@ -877,48 +890,57 @@ class ProjectsMutationService:
                 """,
                 (live_origin.store_identity, live_origin.session_key),
             ).fetchone()
+            now = utc_now()
             if active_row is not None:
                 active_asg = _row_to_assignment(active_row)
-                raise ActiveAssignmentConflictError(
-                    f"Session ({live_origin.store_identity}, {live_origin.session_key}) "
-                    f"already has active assignment {active_asg.id!r}"
+                if active_asg.project_id is not None:
+                    raise ActiveAssignmentConflictError(
+                        f"Session ({live_origin.store_identity}, {live_origin.session_key}) "
+                        f"already has active assignment {active_asg.id!r}"
+                    )
+                record = self._join_project_in_tx(
+                    conn,
+                    current=active_asg,
+                    live_origin=live_origin,
+                    project_id=cleaned_proj,
+                    role=cleaned_role,
+                    finished_sends=finished_sends,
                 )
-
-            now = utc_now()
-            record = AssignmentRecord(
-                id=_new_id("asg"),
-                project_id=cleaned_proj,
-                role=cleaned_role,
-                origin=live_origin,
-                started_source_revision=started_rev,
-                ended_source_revision=None,
-                active=True,
-                revision=1,
-                started_at=now,
-                ended_at=None,
-            )
-            conn.execute(
-                """
-                INSERT INTO assignments (
-                    id, project_id, role,
-                    store_identity, session_key, incarnation, generation,
-                    started_source_revision, ended_source_revision,
-                    active, revision, started_at, ended_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
-                """,
-                (
-                    record.id,
-                    record.project_id,
-                    record.role,
-                    record.origin.store_identity,
-                    record.origin.session_key,
-                    record.origin.incarnation,
-                    record.origin.generation,
-                    record.started_source_revision,
-                    record.revision,
-                    record.started_at.isoformat(),
-                ),
-            )
+            else:
+                record = AssignmentRecord(
+                    id=_new_id("asg"),
+                    project_id=cleaned_proj,
+                    role=cleaned_role,
+                    origin=live_origin,
+                    started_source_revision=started_rev,
+                    ended_source_revision=None,
+                    active=True,
+                    revision=1,
+                    started_at=now,
+                    ended_at=None,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO assignments (
+                        id, project_id, role,
+                        store_identity, session_key, incarnation, generation,
+                        started_source_revision, ended_source_revision,
+                        active, revision, started_at, ended_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
+                    """,
+                    (
+                        record.id,
+                        record.project_id,
+                        record.role,
+                        record.origin.store_identity,
+                        record.origin.session_key,
+                        record.origin.incarnation,
+                        record.origin.generation,
+                        record.started_source_revision,
+                        record.revision,
+                        record.started_at.isoformat(),
+                    ),
+                )
             _ensure_memory_exclusion_in_tx(
                 conn,
                 origin=record.origin,
@@ -960,11 +982,87 @@ class ProjectsMutationService:
     # 3. projects.assignment.end
     # ------------------------------------------------------------------
 
+    async def _finished_sends(self, assignment_id: str) -> set[str]:
+        """Delivered sends of a chat. Read before the write transaction."""
+        if self.dispatcher is None:
+            return set()
+        return await self.dispatcher.finished_send_actions(assignment_id=assignment_id)
+
+    @staticmethod
+    def _send_in_progress(
+        conn: sqlite3.Connection, assignment_id: str, finished_sends: set[str]
+    ) -> bool:
+        return any(
+            str(row[0]) not in finished_sends
+            for row in conn.execute(
+                "SELECT action_id FROM dispatch_attempts "
+                "WHERE assignment_id=? AND claim_state='active'",
+                (assignment_id,),
+            )
+        )
+
+    def _join_project_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        current: AssignmentRecord,
+        live_origin: SourceOrigin,
+        project_id: str,
+        role: str,
+        finished_sends: set[str],
+    ) -> AssignmentRecord:
+        """Move a tracked chat without a Project, with its reports and sends, into one."""
+        if not current.origin.same_origin(live_origin):
+            raise ReuseDeniedError(
+                detail="Session changed since it was tracked.",
+                reason_code="origin_mismatch",
+                requires_fresh_session=False,
+            )
+        if (
+            self._session_is_live(current.origin.session_key)
+            or self._send_in_progress(conn, current.id, finished_sends)
+            or conn.execute(
+                """SELECT 1 FROM launch_reservations
+                   WHERE (predecessor_id=? OR successor_id=? OR session_key=?)
+                   AND state NOT IN ('linked','abandoned')""",
+                (current.id, current.id, current.origin.session_key),
+            ).fetchone() is not None
+        ):
+            raise ProjectsMutationError(
+                "This session is running or has work on the way. Try again when it is done.",
+                error_code="worker_busy", status_code=409,
+            )
+        moved = current.model_copy(update={
+            "project_id": project_id,
+            "role": role,
+            "archived_at": None,
+            "revision": current.revision + 1,
+        })
+        # The chat record moves first: the other tables must match it.
+        cursor = conn.execute(
+            """UPDATE assignments SET project_id=?, role=?, archived_at=NULL, revision=?
+               WHERE id=? AND revision=? AND active=1""",
+            (project_id, role, moved.revision, current.id, current.revision),
+        )
+        if cursor.rowcount != 1:
+            raise RevisionConflictError(f"Assignment {current.id!r} was modified concurrently")
+        for table in ("work_entries", "dispatch_attempts"):
+            conn.execute(
+                f"UPDATE {table} SET project_id=? WHERE assignment_id=? AND project_id IS NULL",
+                (project_id, current.id),
+            )
+        conn.execute(
+            """UPDATE launch_reservations SET project_id=?
+               WHERE project_id IS NULL AND (predecessor_id=? OR successor_id=?)""",
+            (project_id, current.id, current.id),
+        )
+        return moved
+
     async def end_assignment(
         self,
         *,
         operation_id: str,
-        project_id: str,
+        project_id: str | None,
         assignment_id: str,
         expected_revision: int,
         actor_kind: str = "owner",
@@ -974,7 +1072,7 @@ class ProjectsMutationService:
     ) -> dict[str, Any]:
         cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
         cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
+        cleaned_proj = _optional_non_empty(project_id, field_name="project_id")
         cleaned_asg = _require_non_empty(assignment_id, field_name="assignment_id")
         exp_rev = _require_positive_int(expected_revision, field_name="expected_revision")
 
@@ -1080,13 +1178,15 @@ class ProjectsMutationService:
             if cursor.rowcount != 1:
                 raise RevisionConflictError(f"Assignment {cleaned_asg!r} was modified concurrently")
 
-            _ensure_memory_exclusion_in_tx(
-                conn,
-                origin=retired.origin,
-                project_id=cleaned_proj,
-                reason="project_linked",
-                now_iso=now.isoformat(),
-            )
+            # A chat that never had a Project stays in shared memory.
+            if cleaned_proj is not None:
+                _ensure_memory_exclusion_in_tx(
+                    conn,
+                    origin=retired.origin,
+                    project_id=cleaned_proj,
+                    reason="project_linked",
+                    now_iso=now.isoformat(),
+                )
             revoked_ids = _revoke_assignment_artifacts_in_tx(
                 conn,
                 assignment_id=cleaned_asg,
@@ -1120,11 +1220,12 @@ class ProjectsMutationService:
             await self._shared_artifacts.revoke_for_assignment(
                 cleaned_asg, reason=reason
             )
-            await self._memory_guard.mark_session_excluded(
-                origin=retired.origin,
-                reason="project_linked",
-                project_id=cleaned_proj,
-            )
+            if cleaned_proj is not None:
+                await self._memory_guard.mark_session_excluded(
+                    origin=retired.origin,
+                    reason="project_linked",
+                    project_id=cleaned_proj,
+                )
             self._notify_work_changed(
                 project_id=cleaned_proj,
                 session_key=retired.origin.session_key,
@@ -1145,7 +1246,7 @@ class ProjectsMutationService:
         self,
         *,
         operation_id: str,
-        project_id: str,
+        project_id: str | None,
         assignment_id: str,
         archived: bool,
         expected_revision: int,
@@ -1161,7 +1262,7 @@ class ProjectsMutationService:
         """
         cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
         cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
+        cleaned_proj = _optional_non_empty(project_id, field_name="project_id")
         cleaned_asg = _require_non_empty(assignment_id, field_name="assignment_id")
         if not isinstance(cast(object, archived), bool):
             raise InvalidMutationRequestError("archived must be a boolean")
@@ -1172,6 +1273,8 @@ class ProjectsMutationService:
             "archived": archived,
             "expected_revision": exp_rev,
         })
+
+        finished_sends = await self._finished_sends(cleaned_asg)
 
         def _tx(conn: sqlite3.Connection) -> tuple[dict[str, Any], str | None]:
             existing = find_replay_receipt_in_tx(
@@ -1209,10 +1312,8 @@ class ProjectsMutationService:
             updated = current
             if changed:
                 # Queued work is bound to the current revision, so changing it would hold that work.
-                if self._session_is_live(current.origin.session_key) or conn.execute(
-                    "SELECT 1 FROM dispatch_attempts WHERE assignment_id=? AND claim_state='active'",
-                    (cleaned_asg,),
-                ).fetchone() is not None:
+                if (self._session_is_live(current.origin.session_key)
+                        or self._send_in_progress(conn, cleaned_asg, finished_sends)):
                     raise ProjectsMutationError(
                         "This session is running or has work on the way. Try again when it is done.",
                         error_code="worker_busy", status_code=409,

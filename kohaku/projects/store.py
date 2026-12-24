@@ -99,7 +99,8 @@ def work_db_path(runtime_data_root: Path | str, owner_store_id: str) -> Path:
 MEMORY_EXCLUSION_MARKERS_NAME = "memory-excluded-sessions.json"
 _MEMORY_MARKERS_VERSION = 1
 _MEMORY_MARKERS_SQL = (
-    "SELECT session_key FROM assignments UNION SELECT session_key FROM memory_exclusions"
+    "SELECT session_key FROM assignments WHERE project_id IS NOT NULL "
+    "UNION SELECT session_key FROM memory_exclusions"
 )
 
 
@@ -113,7 +114,7 @@ def memory_exclusion_markers_path(db_path: Path | str) -> Path:
 
 
 def read_memory_exclusion_markers(path: Path | str) -> frozenset[str] | None:
-    """Return session keys ever linked to Projects, or ``None`` when no file exists.
+    """Return session keys ever linked to a Project, or ``None`` when no file exists.
 
     The file lets memory isolation work without opening ``work.db``. It only
     grows: every write transaction adds its linked keys before it commits.
@@ -1225,7 +1226,7 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
+        project_id=_col_opt_str(row, "project_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -1257,7 +1258,7 @@ def _row_to_work_entry(row: sqlite3.Row) -> WorkEntryRecord:
     payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
     return WorkEntryRecord(
         id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
+        project_id=_col_opt_str(row, "project_id"),
         assignment_id=_col_opt_str(row, "assignment_id"),
         kind=_parse_entry_kind(_col_str(row, "kind")),
         actor_kind=_col_str(row, "actor_kind"),
@@ -1670,7 +1671,7 @@ class WorkStore:
         self,
         *,
         origin: SourceOriginLike,
-        project_id: str,
+        project_id: str | None,
         role: str,
         started_source_revision: int = 0,
         retire_existing: bool = False,
@@ -1702,7 +1703,7 @@ class WorkStore:
         *,
         source_reader: SavedSourceReader,
         session_key: str,
-        project_id: str,
+        project_id: str | None,
         role: str,
         retire_existing: bool = False,
         ended_source_revision: int | None = None,
@@ -1735,7 +1736,7 @@ class WorkStore:
         self,
         *,
         origin: SourceOrigin,
-        project_id: str,
+        project_id: str | None,
         role: str,
         started_source_revision: int,
         retire_existing: bool,
@@ -1761,7 +1762,7 @@ class WorkStore:
             with self._transaction(conn, write=True):
                 if conn.execute(
                     "SELECT 1 FROM projects WHERE id = ?", (record.project_id,)
-                ).fetchone() is None:
+                ).fetchone() is None and record.project_id is not None:
                     raise RecordNotFoundError(f"Project {record.project_id!r} not found")
                 if conn.execute(
                     "SELECT 1 FROM assignments WHERE id = ?", (record.id,)
@@ -2074,7 +2075,7 @@ class WorkStore:
     async def append_work_entry(
         self,
         *,
-        project_id: str,
+        project_id: str | None,
         kind: WorkEntryKind,
         actor_kind: str,
         actor_id: str,
@@ -2108,7 +2109,7 @@ class WorkStore:
     async def seed_fixture_entry(
         self,
         *,
-        project_id: str,
+        project_id: str | None,
         kind: WorkEntryKind,
         payload: WorkEntryPayload,
         actor_kind: str = "fixture",
@@ -2156,7 +2157,7 @@ class WorkStore:
     def _insert_work_entry_sync(
         self,
         *,
-        project_id: str,
+        project_id: str | None,
         kind: WorkEntryKind,
         actor_kind: str,
         actor_id: str,
@@ -2197,7 +2198,10 @@ class WorkStore:
         *,
         is_fixture: bool,
     ) -> None:
-        if conn.execute(
+        if record.project_id is None:
+            if record.assignment_id is None:
+                raise WorkStoreInvariantError("A WorkEntry needs a Project or a chat")
+        elif conn.execute(
             "SELECT 1 FROM projects WHERE id = ?", (record.project_id,)
         ).fetchone() is None:
             raise RecordNotFoundError(f"Project {record.project_id!r} not found")
@@ -2217,9 +2221,14 @@ class WorkStore:
                     f"WorkEntry source_origin does not match assignment {assignment.id!r} origin"
                 )
         if record.prior_entry_id is not None:
-            self._verify_entry_project_sync(
+            prior = self._verify_entry_project_sync(
                 conn, entry_id=record.prior_entry_id, project_id=record.project_id
             )
+            # No Project scopes these, so the chat must.
+            if record.project_id is None and prior.assignment_id != record.assignment_id:
+                raise CrossProjectReferenceError(
+                    f"WorkEntry {prior.id!r} belongs to another chat"
+                )
         conn.execute(
             """
             INSERT INTO work_entries (
@@ -2310,7 +2319,7 @@ class WorkStore:
 
     @staticmethod
     def _verify_assignment_project_sync(
-        conn: sqlite3.Connection, *, assignment_id: str, project_id: str
+        conn: sqlite3.Connection, *, assignment_id: str, project_id: str | None
     ) -> AssignmentRecord:
         row = conn.execute(
             "SELECT * FROM assignments WHERE id = ?", (assignment_id,)
@@ -2327,7 +2336,7 @@ class WorkStore:
 
     @staticmethod
     def _verify_entry_project_sync(
-        conn: sqlite3.Connection, *, entry_id: str, project_id: str
+        conn: sqlite3.Connection, *, entry_id: str, project_id: str | None
     ) -> WorkEntryRecord:
         row = conn.execute(
             "SELECT * FROM work_entries WHERE id = ?", (entry_id,)

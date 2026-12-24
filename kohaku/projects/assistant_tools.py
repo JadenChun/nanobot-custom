@@ -486,7 +486,7 @@ def _load_records_for_proposal_in_tx(
             payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
             entry = WorkEntryRecord(
                 id=_col_str(row, "id"),
-                project_id=_col_str(row, "project_id"),
+                project_id=_col_opt_str(row, "project_id"),
                 assignment_id=_col_opt_str(row, "assignment_id"),
                 kind=cast(WorkEntryKind, kind_raw),
                 actor_kind=_col_str(row, "actor_kind"),

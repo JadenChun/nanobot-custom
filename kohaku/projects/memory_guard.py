@@ -105,7 +105,7 @@ class ProjectMemoryGuard:
         """Return whether ``session_key`` may enter rollout extraction, Dream, or search.
 
         Excludes any session with an active or historical (``active = 0``) assignment
-        or a matching row in ``memory_exclusions``. When the store is missing or
+        to a Project, or a matching row in ``memory_exclusions``. When the store is missing or
         raises, decides from the marker file instead.
 
         The Kohaku Home conversation is not excluded just for being Home: like an
@@ -127,14 +127,14 @@ class ProjectMemoryGuard:
                 asg_row = conn.execute(
                     """
                     SELECT 1 FROM assignments
-                    WHERE store_identity = ? AND session_key = ?
+                    WHERE store_identity = ? AND session_key = ? AND project_id IS NOT NULL
                     LIMIT 1
                     """,
                     (store_identity, session_key),
                 ).fetchone()
             else:
                 asg_row = conn.execute(
-                    "SELECT 1 FROM assignments WHERE session_key = ? LIMIT 1",
+                    "SELECT 1 FROM assignments WHERE session_key = ? AND project_id IS NOT NULL LIMIT 1",
                     (session_key,),
                 ).fetchone()
             if asg_row is not None:
@@ -243,8 +243,12 @@ class ProjectMemoryGuard:
                 ).fetchall()
 
             for row in asg_rows:
-                row_project = str(row["project_id"])
-                if project_id is None or row_project != project_id:
+                if row["project_id"] is None:
+                    # A chat without a Project carries no Project's context.
+                    if project_id is not None:
+                        return False
+                    continue
+                if project_id is None or str(row["project_id"]) != project_id:
                     return False
                 if int(row["active"]) == 1:
                     if incarnation is not None and str(row["incarnation"]) != incarnation:

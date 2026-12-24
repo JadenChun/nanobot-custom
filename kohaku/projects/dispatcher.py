@@ -185,7 +185,7 @@ def _translate_store_errors(fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaita
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_min_length=1)
     operation_id: str = Field(max_length=128)
-    project_id: str = Field(max_length=128)
+    project_id: str | None = Field(max_length=128)
     step_id: str = Field(max_length=128)
     step_revision: PositiveInt
     assignment_id: str = Field(max_length=128)
@@ -287,7 +287,10 @@ def _payload(
     )
 
 
-DISPATCH_SELECT = "SELECT d.*,r.result_json FROM dispatch_attempts d JOIN operation_receipts r USING(operation_id)"
+DISPATCH_SELECT = (
+    "SELECT d.*,r.result_json,r.project_id AS sent_project_id "
+    "FROM dispatch_attempts d JOIN operation_receipts r USING(operation_id)"
+)
 
 
 def _source_hold(c: sqlite3.Connection, action: str, reason: str) -> None:
@@ -301,8 +304,11 @@ def _source_hold(c: sqlite3.Connection, action: str, reason: str) -> None:
 def _request(row: sqlite3.Row) -> DispatchRequest:
     meta = json.loads(row["result_json"])
     return DispatchRequest.model_validate({
+        # The destination ledger digests the request as sent. A chat that joined a Project
+        # afterwards moves its sends, but they were sent without one.
+        "project_id": row["project_id"] if row["sent_project_id"] is not None else None,
         **{k: row[k] for k in (
-            "operation_id", "project_id", "step_id", "step_revision",
+            "operation_id", "step_id", "step_revision",
             "assignment_id", "assignment_revision", "mode", "instruction", "target_run_id",
             "target_turn_id", "predecessor_turn_id", "actor_id",
         )},
@@ -379,8 +385,9 @@ def release_verified_claim(
 def _check(c: sqlite3.Connection, req: DispatchRequest) -> str:
     origin = req.expected_origin
     row = c.execute(
-        """SELECT a.role FROM assignments a JOIN projects p ON p.id=a.project_id
-        WHERE a.active AND NOT p.archived AND a.project_id=? AND a.id=? AND a.revision=?
+        """SELECT a.role FROM assignments a LEFT JOIN projects p ON p.id=a.project_id
+        WHERE a.active AND (a.project_id IS NULL OR (p.id IS NOT NULL AND NOT p.archived))
+        AND a.project_id IS ? AND a.id=? AND a.revision=?
         AND a.store_identity=? AND a.session_key=?
         AND a.incarnation=? AND a.generation=?""",
         (
@@ -599,7 +606,7 @@ class ProjectsDispatcher:
 
         # Reconcile only this requested step before attempting the partial-index insert.
         step_rows = await self.store.run_read(lambda c: c.execute(
-            DISPATCH_SELECT + " WHERE d.project_id=? AND d.step_id=? AND d.step_revision=? AND d.claim_state='active'",
+            DISPATCH_SELECT + " WHERE d.project_id IS ? AND d.step_id=? AND d.step_revision=? AND d.claim_state='active'",
             (req.project_id, req.step_id, req.step_revision),
         ).fetchall())
         if step_rows:
@@ -993,7 +1000,7 @@ class ProjectsDispatcher:
 
     @_translate_store_errors
     async def withdraw_dispatch(
-        self, *, operation_id: str, project_id: str, action_id: str,
+        self, *, operation_id: str, project_id: str | None, action_id: str,
         actor_id: str = "owner", acknowledge_uncertain: bool = False,
     ) -> DispatchStatusPayload:
         parts = [project_id, action_id, actor_id]
@@ -1077,9 +1084,33 @@ class ProjectsDispatcher:
                     reconciliation_requested=not before, delivery_label=result["delivery_label"])
 
     @_translate_store_errors
-    async def list_active_dispatches(self, project_id: str) -> list[DispatchStatusPayload]:
+    async def finished_send_actions(
+        self, *, assignment_id: str | None = None, project_id: str | None = None,
+    ) -> set[str]:
+        """Sends to one chat, or in one Project, that the destination ledger records as consumed.
+
+        Such a send keeps its claim so the step is never sent twice. Anything unreadable,
+        unverified or mismatched is left out, so callers treat it as still on the way.
+        """
         rows = await self.store.run_read(lambda c: c.execute(
-            DISPATCH_SELECT + " WHERE d.project_id=? AND d.claim_state='active' ORDER BY d.created_at",
+            DISPATCH_SELECT + " WHERE (d.assignment_id=? OR d.project_id=?) AND d.claim_state='active'",
+            (assignment_id, project_id),
+        ).fetchall())
+        if not rows:
+            return set()
+        records, readable = await asyncio.to_thread(self._ledger_snapshot)
+        finished: set[str] = set()
+        for row in rows:
+            record, mismatch = verified_record(row, records)
+            if (readable and not mismatch and record is not None and record.status == "consumed"
+                    and row["receipt_check"] == "verified"):
+                finished.add(str(row["action_id"]))
+        return finished
+
+    @_translate_store_errors
+    async def list_active_dispatches(self, project_id: str | None) -> list[DispatchStatusPayload]:
+        rows = await self.store.run_read(lambda c: c.execute(
+            DISPATCH_SELECT + " WHERE d.project_id IS ? AND d.claim_state='active' ORDER BY d.created_at",
             (project_id,),
         ).fetchall())
         if not rows:

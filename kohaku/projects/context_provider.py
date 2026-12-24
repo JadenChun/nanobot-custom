@@ -255,7 +255,7 @@ def _load_worker_scope_in_tx(
     origin: SourceOrigin,
 ) -> tuple[
     AssignmentRecord,
-    ProjectRecord,
+    ProjectRecord | None,
     list[WorkEntryRecord],
     list[SharedArtifactRecord],
 ] | None:
@@ -273,7 +273,7 @@ def _load_worker_scope_in_tx(
     archived_raw = _col_opt_str(asg_row, "archived_at")
     assignment = AssignmentRecord(
         id=_col_str(asg_row, "id"),
-        project_id=_col_str(asg_row, "project_id"),
+        project_id=_col_opt_str(asg_row, "project_id"),
         role=_col_str(asg_row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(asg_row, "store_identity"),
@@ -298,38 +298,40 @@ def _load_worker_scope_in_tx(
     if not assignment.active or not assignment.origin.same_origin(origin):
         return None
 
-    proj_row = conn.execute(
-        "SELECT * FROM projects WHERE id = ? AND archived = 0",
-        (assignment.project_id,),
-    ).fetchone()
-    if proj_row is None:
-        return None
-    import json
+    project: ProjectRecord | None = None
+    if assignment.project_id is not None:
+        proj_row = conn.execute(
+            "SELECT * FROM projects WHERE id = ? AND archived = 0",
+            (assignment.project_id,),
+        ).fetchone()
+        if proj_row is None:
+            return None
+        import json
 
-    raw_refs = json.loads(_col_str(proj_row, "workspace_refs_json"))
-    workspace_refs = [
-        str(ref) for ref in cast(list[object], raw_refs) if isinstance(ref, str)
-    ] if isinstance(raw_refs, list) else []
-    project = ProjectRecord(
-        id=_col_str(proj_row, "id"),
-        name=_col_str(proj_row, "name"),
-        purpose=_col_str(proj_row, "purpose"),
-        workspace_refs=workspace_refs,
-        archived=bool(_col_int(proj_row, "archived")),
-        revision=_col_int(proj_row, "revision"),
-        created_at=datetime.fromisoformat(_col_str(proj_row, "created_at")),
-        updated_at=datetime.fromisoformat(_col_str(proj_row, "updated_at")),
-    )
+        raw_refs = json.loads(_col_str(proj_row, "workspace_refs_json"))
+        workspace_refs = [
+            str(ref) for ref in cast(list[object], raw_refs) if isinstance(ref, str)
+        ] if isinstance(raw_refs, list) else []
+        project = ProjectRecord(
+            id=_col_str(proj_row, "id"),
+            name=_col_str(proj_row, "name"),
+            purpose=_col_str(proj_row, "purpose"),
+            workspace_refs=workspace_refs,
+            archived=bool(_col_int(proj_row, "archived")),
+            revision=_col_int(proj_row, "revision"),
+            created_at=datetime.fromisoformat(_col_str(proj_row, "created_at")),
+            updated_at=datetime.fromisoformat(_col_str(proj_row, "updated_at")),
+        )
 
     # Only this worker's own results and notes. Never load sibling workers' entries.
     entry_rows = conn.execute(
         """
         SELECT * FROM work_entries
-        WHERE project_id = ? AND assignment_id = ? AND kind IN ('result', 'note')
+        WHERE project_id IS ? AND assignment_id = ? AND kind IN ('result', 'note')
         ORDER BY created_at DESC, id DESC
         LIMIT 12
         """,
-        (project.id, assignment.id),
+        (assignment.project_id, assignment.id),
     ).fetchall()
 
     scoped_entries: list[WorkEntryRecord] = []
@@ -339,7 +341,7 @@ def _load_worker_scope_in_tx(
         scoped_entries.append(
             WorkEntryRecord(
                 id=_col_str(row, "id"),
-                project_id=_col_str(row, "project_id"),
+                project_id=_col_opt_str(row, "project_id"),
                 assignment_id=_col_opt_str(row, "assignment_id"),
                 kind=cast(WorkEntryKind, kind_raw),
                 actor_kind=_col_str(row, "actor_kind"),
@@ -367,7 +369,7 @@ def _load_worker_scope_in_tx(
         LIMIT 8
         """,
         (
-            project.id,
+            assignment.project_id,
             assignment.id,
             origin.store_identity,
             origin.session_key,
@@ -633,11 +635,15 @@ def build_projects_runtime_context_provider(
             "for turns that change nothing.",
             "Worker_Assignment: "
             f"assignment_id={runtime_metadata_value(assignment.id)} "
-            f'role="{runtime_metadata_value(assignment.role)}" '
-            f"project_id={runtime_metadata_value(project.id)} "
-            f'project_name="{runtime_metadata_value(project.name)}"',
+            f'role="{runtime_metadata_value(assignment.role)}"'
+            + (
+                f" project_id={runtime_metadata_value(project.id)} "
+                f'project_name="{runtime_metadata_value(project.name)}"'
+                if project
+                else ""
+            ),
         ]
-        if project.workspace_refs:
+        if project and project.workspace_refs:
             refs = ", ".join(
                 f'"{runtime_metadata_value(ref)}"' for ref in project.workspace_refs[:4]
             )

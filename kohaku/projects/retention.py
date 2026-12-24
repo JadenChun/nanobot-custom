@@ -55,14 +55,14 @@ def _unresolved_item(conn: sqlite3.Connection, item: PresentationItem) -> bool:
         ).fetchall()
         if not rows or any(row["claim_state"] != "released" for row in rows):
             return True
-        project_id = str(rows[0]["project_id"])
+        project_id = rows[0]["project_id"]
     elif item.item_type == "assignment":
         row = conn.execute(
             "SELECT project_id, active FROM assignments WHERE id=?", (item.item_id,),
         ).fetchone()
         if row is None or row["active"]:
             return True
-        project_id = str(row["project_id"])
+        project_id = row["project_id"]
     elif item.item_type == "project":
         project_id = item.item_id
 
@@ -174,30 +174,30 @@ async def archive_finished_sessions(
     seen_at = now or utc_now()
     cutoff = seen_at - timedelta(days=quiet_days)
     archived = 0
-    for project in await store.list_projects():
-        detail = await projection.detail(project.id, include_history=False)
-        if detail is None:
-            continue
 
-        def touches(conn: sqlite3.Connection, project_id: str = project.id) -> dict[str, datetime]:
-            rows = conn.execute(
+    async def archive_quiet(
+        project_id: str | None, rows: Sequence[SessionAssignmentRowPayload], waiting: set[str],
+    ) -> None:
+        nonlocal archived
+
+        def touches(conn: sqlite3.Connection) -> dict[str, datetime]:
+            found = conn.execute(
                 """SELECT assignment_id AS id, created_at FROM work_entries
-                    WHERE project_id=? AND assignment_id IS NOT NULL
-                UNION ALL SELECT id, started_at FROM assignments WHERE project_id=?
+                    WHERE project_id IS ? AND assignment_id IS NOT NULL
+                UNION ALL SELECT id, started_at FROM assignments WHERE project_id IS ?
                 UNION ALL SELECT json_extract(result_json, '$.assignment.id'), created_at
                     FROM operation_receipts
-                    WHERE project_id=? AND operation_kind='projects.assignment.archive'""",
+                    WHERE project_id IS ? AND operation_kind='projects.assignment.archive'""",
                 (project_id, project_id, project_id),
             ).fetchall()
             latest: dict[str, datetime] = {}
-            for row in rows:
+            for row in found:
                 at = datetime.fromisoformat(row["created_at"])
                 latest[row["id"]] = max(at, latest.get(row["id"], at))
             return latest
 
         touched = await store.run_read(touches)
-        waiting = {item.assignment_id for item in detail.active_dispatches}
-        for row in detail.project.project_sessions:
+        for row in rows:
             if not _is_finished(row) or row.assignment_id in waiting:
                 continue
             last = touched[row.assignment_id]
@@ -208,7 +208,7 @@ async def archive_finished_sessions(
             try:
                 await _join_worker(asyncio.create_task(mutations.archive_assignment(
                     operation_id=f"auto-archive:{row.assignment_id}:{row.assignment_revision}",
-                    project_id=project.id,
+                    project_id=project_id,
                     assignment_id=row.assignment_id,
                     archived=True,
                     expected_revision=row.assignment_revision,
@@ -219,6 +219,17 @@ async def archive_finished_sessions(
             except (ProjectsMutationError, RevisionConflictError) as exc:
                 # Work started, or the owner changed the link, since it was read.
                 logger.debug("Projects auto-archive skipped {}: {}", row.assignment_id, exc)
+
+    for project in await store.list_projects():
+        detail = await projection.detail(project.id, include_history=False)
+        if detail is None:
+            continue
+        await archive_quiet(
+            project.id, detail.project.project_sessions,
+            {item.assignment_id for item in detail.active_dispatches if item.status != "consumed"},
+        )
+    # A delivered send keeps its claim, so the archive mutation decides what is still waiting.
+    await archive_quiet(None, await projection.standalone_sessions(), set())
     if archived:
         logger.info("Projects auto-archive {}: sessions={}", store.owner_store_id, archived)
     return archived
@@ -338,10 +349,11 @@ class ProjectsRetentionRuntime:
                                 reason="session_deleted",
                             )
                         # Also repair pre-existing ended links missing a tombstone.
-                        await guard.mark_session_excluded(
-                            origin=assignment.origin, project_id=assignment.project_id,
-                            reason="project_linked",
-                        )
+                        if assignment.project_id is not None:
+                            await guard.mark_session_excluded(
+                                origin=assignment.origin, project_id=assignment.project_id,
+                                reason="project_linked",
+                            )
                     except Exception:
                         logger.exception("Projects deleted-session assignment cleanup failed: {}", assignment.id)
                 if mutations.dispatcher is not None:
@@ -358,7 +370,7 @@ class ProjectsRetentionRuntime:
                         try:
                             await mutations.dispatcher.withdraw_dispatch(
                                 operation_id=f"session-deleted:withdraw:{attempt['action_id']}",
-                                project_id=str(attempt["project_id"]),
+                                project_id=attempt["project_id"],
                                 action_id=str(attempt["action_id"]),
                                 actor_id=str(attempt["actor_id"]),
                             )

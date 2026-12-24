@@ -47,7 +47,7 @@ def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
     archived_raw = row["archived_at"]
     return AssignmentRecord(
         id=str(row["id"]),
-        project_id=str(row["project_id"]),
+        project_id=str(row["project_id"]) if row["project_id"] is not None else None,
         role=str(row["role"]),
         origin=SourceOrigin(
             store_identity=str(row["store_identity"]),
@@ -468,6 +468,12 @@ class ReusePolicy:
                     requires_fresh_session=True,
                 )
 
+        # An ended link without a Project says nothing about the history. An active one
+        # is the tracked chat being moved into this Project.
+        prior_assignments = [
+            prior for prior in prior_assignments if prior.project_id is not None or prior.active
+        ]
+
         # Workspace scope compatibility
         raw_scope = (
             resolved_meta.workspace_scope
@@ -501,7 +507,7 @@ class ReusePolicy:
 
         # Prior assignment history (both active and historical active = 0)
         for prior in prior_assignments:
-            if prior.project_id != project_id:
+            if prior.project_id is not None and prior.project_id != project_id:
                 return _deny(
                     "cross_project_relabeling_rejected",
                     "Session was previously or is currently linked to a different project "
@@ -553,7 +559,8 @@ class ReusePolicy:
                 )
 
         # Role compatibility
-        if latest.role != role and not allow_role_change:
+        # A chat without a Project holds no Project role yet, so joining may name one.
+        if latest.project_id is not None and latest.role != role and not allow_role_change:
             return _deny(
                 "incompatible_role",
                 f"Session role {latest.role!r} is incompatible with requested role {role!r}.",

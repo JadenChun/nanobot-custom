@@ -12,7 +12,7 @@ This plan builds the decisions in [SuperAgent Home: Standard Permissions, MCP Ac
 | --- | --- | --- | --- |
 | 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | done and reviewed, not tried in the running app |
 | 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | done and reviewed, not tried in the running app |
-| 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | not started |
+| 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | done and reviewed, not tried on a copy of the owner's `work.db` |
 | 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | not started |
 | 5. One switch and one chat tool | Home can start, send to, stop, archive and delete chats, with or without a Project | 1, 4 | not started |
 | 6. Home as a normal session | Access choice, MCP status, adding MCP servers, Project search, instant "remember this" | see stage | not started |
@@ -107,6 +107,12 @@ In [`store.py`](../../kohaku/projects/store.py):
 - Deleting, archiving, reporting and joining a Project work for a standalone chat in tests.
 - A standalone chat stays in shared memory, and leaves it when it joins a Project.
 - The upgrade was tried on a **copy** of the owner's `work.db`, with their agreement. Never the live file.
+
+**Settled in the review:**
+
+- A delivered send no longer blocks archiving a chat or deleting its Project. Before, a chat that Home had messaged once could never be archived, because the send keeps its claim for good. A queued or unverified send still blocks both.
+- Starting a chat without a Project, and cards without one, were left for stages 4 and 5.
+- A preview saved before the upgrade with a goal in it is refused when confirmed. It has to be created again. The owner had none.
 
 ## Stage 4: "Other Chats"
 

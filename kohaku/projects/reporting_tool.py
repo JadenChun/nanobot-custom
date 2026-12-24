@@ -96,7 +96,7 @@ class WorkerReportResult(BaseModel):
     replayed: bool
     entry: WorkEntryRecord | None = None
     assignment_id: str
-    project_id: str
+    project_id: str | None
     kind: Literal["result", "note"]
     covers_turn: bool
 
@@ -160,7 +160,7 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
+        project_id=_col_opt_str(row, "project_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -187,7 +187,7 @@ def _row_to_work_entry(row: sqlite3.Row) -> WorkEntryRecord:
     payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
     return WorkEntryRecord(
         id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
+        project_id=_col_opt_str(row, "project_id"),
         assignment_id=_col_opt_str(row, "assignment_id"),
         kind=cast(WorkEntryKind, kind),
         actor_kind=_col_str(row, "actor_kind"),
@@ -288,6 +288,8 @@ def is_reporting_tool_eligible_in_tx(
     )
     if assignment is None or not assignment.active or not assignment.origin.same_origin(origin):
         return False
+    if assignment.project_id is None:
+        return True
     project_row = conn.execute(
         "SELECT 1 FROM projects WHERE id = ?",
         (assignment.project_id,),
@@ -393,7 +395,7 @@ def _normalize_string_list(
 
 def _permitted_workspace_roots(
     request_ctx: RequestContext,
-    project: ProjectRecord,
+    project: ProjectRecord | None,
 ) -> list[Path]:
     roots: list[Path] = []
     if request_ctx.workspace is not None:
@@ -402,7 +404,7 @@ def _permitted_workspace_roots(
         project_path = getattr(request_ctx.workspace_scope, "project_path", None)
         if isinstance(project_path, Path):
             roots.append(project_path.expanduser().resolve(strict=False))
-    for ref in project.workspace_refs:
+    for ref in project.workspace_refs if project else ():
         roots.append(Path(ref).expanduser().resolve(strict=False))
     deduped: list[Path] = []
     seen: set[Path] = set()
@@ -657,9 +659,10 @@ async def commit_worker_report(
         if by_op is not None or by_exec is not None:
             existing_hint = by_op if by_op is not None else by_exec
             assert existing_hint is not None
+            # A report sent before the chat joined a Project stays without one.
             expected_project_id = (
                 active_assignment.project_id
-                if active_assignment is not None
+                if active_assignment is not None and existing_hint.project_id is not None
                 else existing_hint.project_id
             )
             replayed_receipt = find_replay_receipt_in_tx(
@@ -695,10 +698,7 @@ async def commit_worker_report(
                 if isinstance(raw_assignment_id, str) and raw_assignment_id
                 else (active_assignment.id if active_assignment is not None else "unknown")
             )
-            project_id = (
-                replayed_receipt.project_id
-                or (active_assignment.project_id if active_assignment is not None else "")
-            )
+            project_id = replayed_receipt.project_id
             raw_covers_turn = result_meta.get("covers_turn")
             replayed_covers_turn = (
                 raw_covers_turn if isinstance(raw_covers_turn, bool) else validated_covers_turn
@@ -722,15 +722,23 @@ async def commit_worker_report(
                 "Session does not have a matching active project assignment"
             )
 
-        project_row = conn.execute(
-            "SELECT * FROM projects WHERE id = ?",
-            (active_assignment.project_id,),
-        ).fetchone()
-        if project_row is None:
-            raise RecordNotFoundError(
-                f"Project {active_assignment.project_id!r} not found"
+        project: ProjectRecord | None = None
+        if active_assignment.project_id is not None:
+            project_row = conn.execute(
+                "SELECT * FROM projects WHERE id = ?",
+                (active_assignment.project_id,),
+            ).fetchone()
+            if project_row is None:
+                raise RecordNotFoundError(
+                    f"Project {active_assignment.project_id!r} not found"
+                )
+            project = _row_to_project(project_row)
+
+        if project is None and permitted_evidence_checker is not None and evidence_list:
+            # The checker judges evidence against a Project, so it cannot pass without one.
+            raise WorkerReportValidationError(
+                "Evidence reference rejected by permitted_evidence_checker"
             )
-        project = _row_to_project(project_row)
 
         roots = _permitted_workspace_roots(request_ctx, project)
         for ref in evidence_list:
@@ -887,7 +895,7 @@ class ReportWorkUpdateTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Report a bounded finding or blocker for your active project "
+            "Report a bounded finding or blocker for your active tracked "
             "assignment. Intermediate notes set covers_turn=false; final turn results set "
             "covers_turn=true. Workers cannot authorize sends."
         )

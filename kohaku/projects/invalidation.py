@@ -342,7 +342,7 @@ class ProjectsInvalidationCoordinator:
                 # Degrade gracefully when WorkStore is unavailable without blocking Stop/chat.
                 assignments = []
             for assignment in assignments:
-                if assignment.origin.session_key in session_set:
+                if assignment.project_id is not None and assignment.origin.session_key in session_set:
                     resolved.add(assignment.project_id)
         if not resolved:
             return []
