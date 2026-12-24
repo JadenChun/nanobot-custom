@@ -2427,6 +2427,7 @@
       "exportTooLarge": "このプロジェクトはエクスポート上限の32 MiBを超えています。"
     },
     "monitor": {
+      "otherChats": "その他のチャット",
       "sending": "送信中",
       "blocked": "送信できません",
       "approval": "承認が必要",

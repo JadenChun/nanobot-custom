@@ -3370,6 +3370,35 @@ describe("mobile run keepalive and centralized task notifications", () => {
     expect(stop).toHaveBeenCalledWith("chat-1");
   });
 
+  it("notifies once per Home turn and ignores other unowned turns", () => {
+    const { client, socket } = createClient();
+    const notification = vi.fn();
+    client.onTaskNotification(notification);
+    const end = { event: "turn_end", chat_id: "worker", outcome: "completed" };
+    for (const turn_id of ["unrelated", "home_" + "a".repeat(32), "home_" + "a".repeat(32)]) {
+      socket.fakeMessage({ ...end, turn_id });
+    }
+    expect(notification).toHaveBeenCalledTimes(1);
+    expect(notification).toHaveBeenCalledWith(expect.objectContaining({ chatId: "worker" }));
+  });
+
+  it("notifies once when a running Home turn is interrupted", () => {
+    const { client, socket } = createClient();
+    const notification = vi.fn();
+    client.onTaskNotification(notification);
+    const interrupted = { event: "recovery_state", chat_id: "worker", status: "awaiting_user", recovery_id: "r" };
+    socket.fakeMessage(interrupted);
+    expect(notification).not.toHaveBeenCalled();
+    socket.fakeMessage({ event: "run_state", chat_id: "worker", run_state: {
+      state: "running", turn_id: "home_" + "b".repeat(32), run_id: "run", source_incarnation: "one",
+      started_at: 1, can_stop: true, can_steer: true,
+    } });
+    socket.fakeMessage(interrupted);
+    socket.fakeMessage(interrupted);
+    expect(notification).toHaveBeenCalledTimes(1);
+    expect(notification).toHaveBeenCalledWith({ kind: "recovery", chatId: "worker", status: "awaiting_user" });
+  });
+
   it("still notifies when no chat view is mounted", () => {
     const { client, socket } = createClient();
     const notification = vi.fn();

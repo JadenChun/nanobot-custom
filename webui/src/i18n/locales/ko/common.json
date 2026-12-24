@@ -2427,6 +2427,7 @@
       "exportTooLarge": "프로젝트가 내보내기 제한인 32 MiB를 초과합니다."
     },
     "monitor": {
+      "otherChats": "다른 채팅",
       "sending": "보내는 중",
       "blocked": "전달할 수 없음",
       "approval": "승인 필요",

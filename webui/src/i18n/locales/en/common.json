@@ -2427,6 +2427,7 @@
       "exportTooLarge": "This project exceeds the 32 MiB export limit."
     },
     "monitor": {
+      "otherChats": "Other chats",
       "sending": "Sending",
       "blocked": "Cannot dispatch",
       "approval": "Needs approval",

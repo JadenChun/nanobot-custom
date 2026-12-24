@@ -2427,6 +2427,7 @@
       "exportTooLarge": "Dự án này vượt quá giới hạn xuất 32 MiB."
     },
     "monitor": {
+      "otherChats": "Cuộc trò chuyện khác",
       "sending": "Đang gửi",
       "blocked": "Không thể gửi",
       "approval": "Cần phê duyệt",

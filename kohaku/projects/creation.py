@@ -193,7 +193,7 @@ class ProjectCreation:
         return proposal
 
     async def decide(
-        self, pid: str, key: str, decision: str, *, automatic: bool = False
+        self, pid: str | None, key: str, decision: str, *, automatic: bool = False
     ) -> dict[str, Any]:
         """One durable claim across owner devices. A disconnect cannot cancel delivery."""
         scope = decision.removeprefix("override:") if decision.startswith("override:") else None
@@ -203,11 +203,14 @@ class ProjectCreation:
 
         home = self.home_key() if self.home_key else None
 
+        current = self.sessions.read_saved_source_metadata(home) if home else None
+
         def claim(c: sqlite3.Connection) -> sqlite3.Row:
-            row = c.execute("SELECT * FROM work_proposals WHERE id=? AND project_id=?",
-                            (key, pid)).fetchone()
-            if not row or (self.home_key and
-                           SourceOrigin.model_validate_json(row["source"]).session_key != home):
+            row = c.execute("SELECT * FROM work_proposals WHERE id=?", (key,)).fetchone()
+            if not row or (pid is not None and row["project_id"] != pid) or (
+                self.home_key and (not current or self.home_key() != home or
+                                   not SourceOrigin.model_validate_json(row["source"]).same_origin(current.state))
+            ):
                 raise LaunchHeldError("Proposal unavailable")
             if row["state"] == "pending" or (row["state"] == "uncertain" and state == "dismissed"):
                 if state == "sending":
@@ -224,6 +227,7 @@ class ProjectCreation:
             return row
 
         row = await self.store.run_write(claim)
+        pid = row["project_id"]
         if state == "sending" and row["state"] == "pending":
             self.runtime.spawn(self._deliver_proposal(row, automatic, scope))
         self.runtime.invalidator.notify_work_changed(project_id=pid)

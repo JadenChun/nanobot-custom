@@ -3966,10 +3966,10 @@ class GatewayHTTPHandler:
                     if "proposal_id" in payload:
                         if service.creation is None:
                             raise DispatchError("projects_unavailable")
-                        if set(payload) != {"proposal_id", "project_id", "decision", "operation_id"}:
+                        if set(payload) - {"project_id"} != {"proposal_id", "decision", "operation_id"}:
                             raise ValueError("Invalid proposal decision fields")
                         decision = await service.creation.decide(
-                            self._req_str(payload, "project_id"),
+                            self._opt_str(payload, "project_id"),
                             self._req_str(payload, "proposal_id"),
                             self._req_str(payload, "decision"),
                         )
@@ -3986,7 +3986,7 @@ class GatewayHTTPHandler:
                         raise ValueError("acknowledge_uncertain must be a boolean")
                     result = await dispatcher.withdraw_dispatch(
                         operation_id=operation_id,
-                        project_id=self._req_str(payload, "project_id"),
+                        project_id=self._opt_str(payload, "project_id"),
                         action_id=self._req_str(payload, "action_id"),
                         acknowledge_uncertain=acknowledge,
                     )
@@ -4044,7 +4044,7 @@ class GatewayHTTPHandler:
                     raise ValueError("archived must be a boolean")
                 result = await service.archive_assignment(
                     operation_id=operation_id,
-                    project_id=self._req_str(payload, "project_id"),
+                    project_id=self._opt_str(payload, "project_id"),
                     assignment_id=self._req_str(payload, "assignment_id"),
                     archived=raw_archived,
                     expected_revision=self._req_int(payload, "expected_revision"),

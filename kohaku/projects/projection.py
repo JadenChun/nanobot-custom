@@ -276,6 +276,9 @@ class ProjectsOverviewResponse(BaseModel):
     needs_attention_count: int
     top_attention: AttentionItemPayload | None = None
     projects: list[ProjectOverviewPayload] = Field(default_factory=list)
+    other_chats: list[SessionAssignmentRowPayload] = Field(default_factory=list)
+    archived_other_chats: list[SessionAssignmentRowPayload] = Field(default_factory=list)
+    other_attention: list[AttentionItemPayload] = Field(default_factory=list)
     next_cursor: str | None = None
     total_projects: int
     dispatch_capabilities: DispatchCapabilitiesPayload | None = None
@@ -607,7 +610,7 @@ class ProjectsReadProjection:
                     AND d.project_id IS w.project_id AND d.status!='rejected') AS submitted
                     FROM work_proposals w WHERE w.expires_at > unixepoch() - 900
                     OR w.state IN ('sending','uncertain') ORDER BY w.rowid DESC"""):
-                if row["project_id"] not in projects:
+                if row["project_id"] is not None and row["project_id"] not in projects:
                     continue
                 if current and not SourceOrigin.model_validate_json(row["source"]).same_origin(current.state):
                     continue
@@ -792,6 +795,15 @@ class ProjectsReadProjection:
                 if top_attention is None or _attention_sort_key(item) < _attention_sort_key(top_attention):
                     top_attention = item
 
+        other, archived, needs = await self._other_chats(metadata)
+        active_run_count += sum(
+            r.live_activity.state in {"running", "waiting_approval", "stopping"} for r in other
+        )
+        running_run_count += _count_running_rows(other)
+        needs_attention_count += len(needs)
+        if needs and (not top_attention or _attention_sort_key(needs[0]) < _attention_sort_key(top_attention)):
+            top_attention = needs[0]
+
         has_more = start_index + len(page) < len(all_projects)
         next_cursor = (
             _encode_cursor(page[-1].id, include_archived=include_archived)
@@ -809,6 +821,9 @@ class ProjectsReadProjection:
             needs_attention_count=needs_attention_count,
             top_attention=top_attention,
             projects=page,
+            other_chats=other if not cursor else [],
+            archived_other_chats=archived if not cursor else [],
+            other_attention=needs if not cursor else [],
             next_cursor=next_cursor,
             total_projects=len(all_projects),
             dispatch_capabilities=self._current_capabilities(),
@@ -970,29 +985,45 @@ class ProjectsReadProjection:
         )
 
     async def standalone_sessions(self) -> list[SessionAssignmentRowPayload]:
-        """Tracked chats without a Project that are not archived. No screen lists these yet."""
-        metadata = _RequestMetadata()
-        assignments = [
-            item for item in await self._store.list_assignments(active_only=True)
-            if item.project_id is None
-        ]
+        rows, _, _ = await self._other_chats(_RequestMetadata())
+        return rows
+
+    async def _other_chats(self, metadata: _RequestMetadata) -> tuple[
+        list[SessionAssignmentRowPayload], list[SessionAssignmentRowPayload], list[AttentionItemPayload]
+    ]:
+        assignments, entries = await self._store.standalone_work()
         if not assignments:
-            return []
-        entries = await self._store.list_work_entries()
+            return [], [], []
+        sends: dict[str, list[DispatchStatusPayload]] = {}
+        if self._dispatcher:
+            for item in await self._dispatcher.list_active_dispatches(None):
+                dispatch = DispatchStatusPayload.model_validate(item)
+                sends.setdefault(dispatch.assignment_id, []).append(dispatch)
+        by_chat: dict[str, list[WorkEntryRecord]] = {}
+        for entry in entries:
+            if entry.assignment_id:
+                by_chat.setdefault(entry.assignment_id, []).append(entry)
         rows: list[SessionAssignmentRowPayload] = []
+        archived: list[SessionAssignmentRowPayload] = []
+        needs: list[AttentionItemPayload] = []
         for assignment in assignments:
             row, attention = await self._build_assignment_row(
-                project=None,
-                assignment=assignment,
-                entries=[entry for entry in entries if entry.assignment_id == assignment.id],
-                metadata=metadata,
+                project=None, assignment=assignment,
+                entries=by_chat.get(assignment.id, ()), metadata=metadata,
             )
-            if assignment.archived_at:
-                _origin, saved_meta, _header = await self._assignment_metadata(assignment, metadata)
-                if self._stays_archived(assignment, row.live_activity, saved_meta, attention):
+            deliveries = sends.get(assignment.id, [])
+            row = row.model_copy(update={
+                "active_dispatches": deliveries, "dispatch_capabilities": self._current_capabilities(),
+                "can_reconnect": False,
+            })
+            if assignment.archived_at and all(d.status == "consumed" for d in deliveries):
+                _, saved, _ = await self._assignment_metadata(assignment, metadata)
+                if self._stays_archived(assignment, row.live_activity, saved, attention):
+                    archived.append(row)
                     continue
             rows.append(row)
-        return rows
+            needs.extend(attention)
+        return rows, archived, sorted(needs, key=_attention_sort_key)
 
     async def _assignment_metadata(
         self,

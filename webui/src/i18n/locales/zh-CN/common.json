@@ -2427,6 +2427,7 @@
       "exportTooLarge": "此项目超过 32 MiB 的导出限制。"
     },
     "monitor": {
+      "otherChats": "其他聊天",
       "sending": "正在发送",
       "blocked": "无法派发",
       "approval": "需要批准",

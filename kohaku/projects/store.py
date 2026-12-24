@@ -1882,6 +1882,20 @@ class WorkStore:
                 ).fetchone()
                 return _row_to_assignment(row) if row is not None else None
 
+    async def standalone_work(self) -> tuple[list[AssignmentRecord], list[WorkEntryRecord]]:
+        """Read only active standalone chats and their reports in one snapshot."""
+        def read(conn: sqlite3.Connection) -> tuple[list[AssignmentRecord], list[WorkEntryRecord]]:
+            chats = [_row_to_assignment(row) for row in conn.execute(
+                "SELECT * FROM assignments WHERE active=1 AND project_id IS NULL ORDER BY started_at DESC"
+            )]
+            entries = [_row_to_work_entry(row) for row in conn.execute(
+                """SELECT w.* FROM work_entries w JOIN assignments a ON a.id=w.assignment_id
+                   WHERE w.project_id IS NULL AND a.active=1 AND a.project_id IS NULL
+                   ORDER BY w.created_at, w.id"""
+            )] if chats else []
+            return chats, entries
+        return await self.run_read(read)
+
     async def list_assignments(
         self,
         *,

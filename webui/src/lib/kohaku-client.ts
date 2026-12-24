@@ -1045,26 +1045,37 @@ export class KohakuClient {
     }
   }
 
+  /** False when this notification was already shown. */
+  private claimNotification(key: string): boolean {
+    if (this.notifiedTurnKeys.has(key)) return false;
+    this.notifiedTurnKeys.add(key);
+    if (this.notifiedTurnKeys.size > KohakuClient.COMPLETED_TURN_FENCE_MAX) {
+      const oldest = this.notifiedTurnKeys.values().next().value;
+      if (oldest !== undefined) this.notifiedTurnKeys.delete(oldest);
+    }
+    return true;
+  }
+
   /**
    * Emit before dispatching the event to chat subscribers. The recovery
    * handler calls finishRunLocally(), which clears ownership; notifying first
    * preserves the interruption/completion alert.
    */
   private emitTaskNotificationForEvent(chatId: string, ev: InboundEvent): void {
-    if (!this.hasOwnedRun(chatId)) return;
+    // Routed starts and queued turns use gateway-assigned IDs. Steers keep the original ID.
+    // An interruption names no turn, so it is matched to the one that was running.
+    const homeTurnId = ev.event === "turn_end"
+      ? ev.turn_id
+      : ev.event === "recovery_state" ? ev.turn_id ?? this.getRunTurnId(chatId) : undefined;
+    const fromHome = /^home_[a-f0-9]{32}$/.test(homeTurnId ?? "");
+    if (!fromHome && !this.hasOwnedRun(chatId)) return;
     if (ev.event === "turn_end") {
       const turnId = typeof ev.turn_id === "string" ? ev.turn_id : undefined;
-      if (turnId && (!this.isOwnedRun(chatId, turnId) || this.hasSideChannelTurn(chatId, turnId))) {
+      if (turnId && ((!fromHome && !this.isOwnedRun(chatId, turnId)) || this.hasSideChannelTurn(chatId, turnId))) {
         return;
       }
       if (turnId) {
-        const key = this.runSendKey(chatId, turnId);
-        if (this.notifiedTurnKeys.has(key)) return;
-        this.notifiedTurnKeys.add(key);
-        if (this.notifiedTurnKeys.size > KohakuClient.COMPLETED_TURN_FENCE_MAX) {
-          const oldest = this.notifiedTurnKeys.values().next().value;
-          if (oldest !== undefined) this.notifiedTurnKeys.delete(oldest);
-        }
+        if (!this.claimNotification(this.runSendKey(chatId, turnId))) return;
       }
       const attempts = typeof ev.failure_attempts === "number"
         && Number.isInteger(ev.failure_attempts)
@@ -1087,7 +1098,10 @@ export class KohakuClient {
     }
     if (ev.event === "recovery_state") {
       if (ev.status !== "awaiting_user" && ev.status !== "failed") return;
-      if (ev.turn_id && !this.isOwnedRun(chatId, ev.turn_id)) return;
+      if (!fromHome && ev.turn_id && !this.isOwnedRun(chatId, ev.turn_id)) return;
+      if (fromHome && !this.claimNotification(`${this.runSendKey(chatId, homeTurnId!)}\u0000${ev.status}`)) {
+        return;
+      }
       this.emitTaskNotification({ kind: "recovery", chatId, status: ev.status });
     }
   }

@@ -114,8 +114,8 @@ export function HomeView({
   );
 
   const sessions = useMemo(
-    () => (accessRevoked ? [] : overview?.projects.flatMap(collectProjectSessions) ?? []),
-    [accessRevoked, overview?.projects],
+    () => (accessRevoked ? [] : overview ? [...overview.projects.flatMap(collectProjectSessions), ...overview.other_chats ?? []] : []),
+    [accessRevoked, overview],
   );
   const resolvedProposalIds = useMemo(
     () => new Set(overview?.resolved_proposal_ids ?? []),
@@ -205,7 +205,7 @@ export function HomeView({
   }, [accessRevoked, overview]);
 
   // Work status shows questions on their own rows; approvals keep the notice below.
-  if (overview?.work_proposals && !accessRevoked && !showApprovalNotice) {
+  if (overview?.work_proposals && !accessRevoked && (!showApprovalNotice || overview.other_chats?.length || overview.work_proposals.some(p => !p.project_id))) {
     return <WorkMonitor overview={overview} layout={layout} stale={isStale || unavailable}
       transport={mutationsEnabled ? transport : null} onOpenChat={onOpenChat} onRefresh={onRefresh} />;
   }
@@ -221,7 +221,7 @@ export function HomeView({
             <CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium text-muted-foreground">
-                {`${t("projects.monitor.question", "Needs your answer")} · ${topAttention.project_name}`}
+                {`${t("projects.monitor.question", "Needs your answer")} · ${topAttention.project_name || t("projects.monitor.otherChats")}`}
               </p>
               <p className="break-words text-[12.5px] font-medium text-foreground [overflow-wrap:anywhere]">
                 {topAttention.prompt || topAttention.title}
@@ -251,7 +251,7 @@ export function HomeView({
               <p className="text-[11px] font-medium text-muted-foreground">
                 {t("projects.approval.separateLabel", {
                   defaultValue: "Runtime approval · {{project}}",
-                  project: topAttention.project_name,
+                  project: topAttention.project_name || t("projects.monitor.otherChats"),
                 })}
               </p>
               <p className="break-words text-[12.5px] font-medium text-foreground [overflow-wrap:anywhere]">
@@ -309,7 +309,7 @@ export function HomeView({
                 transport={transport}
                 mutationsEnabled={mutationsEnabled}
                 isStale={isStale || unavailable || isWorkProposalStale(proposal,
-                  overview?.projects.find((project) => project.id === proposal.project_id))}
+                  overview?.projects.find((project) => project.id === proposal.project_id), overview?.other_chats)}
                 onOpenChat={onOpenChat}
                 onDispatchConfirmed={() => {
                   // Hide the approved request immediately; live status shows the run.

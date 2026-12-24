@@ -193,3 +193,32 @@ describe("HomeView", () => {
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting");
   });
 });
+
+describe("Other chats", () => {
+  afterEach(cleanup);
+  it("keeps yesterday and waiting chats on Home and older work on the Board", () => {
+    const data = makeAskingOverview();
+    const row = { ...data.projects[0].project_sessions[0], project_id: null };
+    const finished = (days: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - days);
+      return { ...row, title: `Draft ${days}`, assignment_id: `chat${days}`,
+        attention: { ...row.attention, open_questions: [] },
+        live_activity: { ...row.live_activity, state: "idle" as const },
+        progress: { ...row.progress, settlement_status: "covered" as const, last_settled_at: date.toISOString() } };
+    };
+    data.projects = [];
+    data.other_chats = [finished(2), finished(1), row];
+    const open = vi.fn();
+    const view = render(views["Work status"](data, open));
+    expect(screen.getByText("Other chats")).toBeInTheDocument();
+    expect(screen.getByText("Draft 1")).toBeInTheDocument();
+    expect(screen.queryByText("Draft 2")).toBeNull();
+    fireEvent.click(screen.getByText("Drafting"));
+    expect(open).toHaveBeenCalledWith(row.session_key);
+    view.rerender(views.Projects(data, open));
+    expect(screen.getByText("Draft 2")).toBeInTheDocument();
+    view.rerender(views.Projects({ ...data, other_chats: [] }, open));
+    expect(screen.queryByText("Other chats")).toBeNull();
+  });
+});

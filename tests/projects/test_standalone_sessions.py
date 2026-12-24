@@ -6,6 +6,8 @@ import asyncio
 import sqlite3
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -309,3 +311,58 @@ async def test_worker_instructions_without_a_project(tmp_path: Path) -> None:
     assert block is not None
     assert "report_work_update" in block.content and "Cost drafted" in block.content
     assert "project_id" not in block.content
+
+
+async def test_other_chats_counts_refresh_and_join(tmp_path: Path) -> None:
+    from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
+
+    chat = await _chat(tmp_path)
+    await chat.report("first", "Draft complete")
+    questions = [{"session_key": KEY, "request_id": "q", "questions": [{"prompt": "Which?"}]}]
+    chat.runs[KEY] = {"state": "running", "source_incarnation": chat.origin.incarnation}
+    projection = ProjectsReadProjection(
+        chat.store, source_reader=chat.reader, run_state_reader=_FakeRunStateReader(chat.runs),
+        questions_reader=lambda: questions, dispatcher=chat.dispatch,
+    )
+    data = await projection.overview()
+    assert data.active_run_count == data.needs_attention_count == 1
+    assert data.running_run_count == 0 and data.top_attention == data.other_attention[0]
+    assert data.other_chats[0].progress.last_result_summary == "Draft complete"
+    events: list[object] = []
+    invalidator = ProjectsInvalidationCoordinator(
+        work_store=chat.store, emitter=lambda reason, ids: events.append((reason, ids)),
+    )
+    invalidator.notify_work_changed(session_key=KEY)
+    await invalidator.flush_now()
+    assert events == [("work", None)]
+    questions.clear()
+    assert (await projection.overview()).running_run_count == 1
+    chat.runs.clear()
+    await chat.join()
+    data = await projection.overview()
+    assert not data.other_chats and data.projects[0].project_sessions[0].assignment_id == "a"
+
+
+async def test_card_without_a_project_belongs_to_the_current_home(tmp_path: Path) -> None:
+    from kohaku.projects.creation import ProjectCreation
+    from kohaku.projects.lifecycle import LaunchHeldError
+
+    chat = await _chat(tmp_path)
+    other_home = chat.origin.model_copy(update={"incarnation": "another-home"})
+    for key, source in (("mine", chat.origin), ("theirs", other_home)):
+        await chat.store.run_write(lambda c, key=key, source=source: c.execute(
+            "INSERT INTO work_proposals VALUES(?,NULL,?,'{}','pending',unixepoch()+900,NULL)",
+            (key, source.model_dump_json()),
+        ).rowcount)
+    runtime = SimpleNamespace(
+        dispatcher=chat.dispatch, agent=SimpleNamespace(sessions=chat.reader),
+        invalidator=SimpleNamespace(notify_work_changed=lambda **_: None),
+    )
+    cards = ProjectCreation(cast(Any, runtime), home_key=lambda: KEY)
+    with pytest.raises(LaunchHeldError):
+        await cards.decide(None, "theirs", "accept")
+    with pytest.raises(LaunchHeldError):
+        await cards.decide("p", "mine", "dismiss")
+    assert (await cards.decide(None, "mine", "dismiss"))["state"] == "dismissed"
+    states = {row["id"]: row["state"] for row in await chat.rows("work_proposals")}
+    assert states == {"mine": "dismissed", "theirs": "pending"}

@@ -526,7 +526,7 @@ export function ProposalDecision({
   const mode = formatModeLabel(p.mode, t);
   const fresh = p.mode === "start_fresh";
   async function decide(action: Parameters<typeof decideWorkProposal>[3]) {
-    if (!transport || !p.project_id || sending || decision === "dismiss" || (isStale && action !== "dismiss")) return;
+    if (!transport || sending || decision === "dismiss" || (isStale && action !== "dismiss")) return;
     setPending(true);
     setDecision(action === "dismiss" ? "dismiss" : "accept");
     try {

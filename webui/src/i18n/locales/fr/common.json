@@ -2427,6 +2427,7 @@
       "exportTooLarge": "Ce projet dépasse la limite d’exportation de 32 Mio."
     },
     "monitor": {
+      "otherChats": "Autres discussions",
       "sending": "Envoi en cours",
       "blocked": "Envoi impossible",
       "approval": "Approbation requise",

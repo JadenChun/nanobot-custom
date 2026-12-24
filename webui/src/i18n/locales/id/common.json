@@ -2427,6 +2427,7 @@
       "exportTooLarge": "Proyek ini melebihi batas ekspor 32 MiB."
     },
     "monitor": {
+      "otherChats": "Obrolan lain",
       "sending": "Mengirim",
       "blocked": "Tidak dapat dikirim",
       "approval": "Perlu persetujuan",

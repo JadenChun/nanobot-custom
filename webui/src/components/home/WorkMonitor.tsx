@@ -34,17 +34,28 @@ function groupRank({ project, rows, proposals }: WorkGroup): number {
   return rows.length ? rowRank(rows[0]) : 6;
 }
 
-function collectGroups(overview: ProjectsOverviewResponse): WorkGroup[] {
+function collectGroups(overview: ProjectsOverviewResponse, otherLabel: string): WorkGroup[] {
   const requests = overview.work_proposals ?? [];
   const groups: WorkGroup[] = overview.projects.filter(p => !p.archived).map(project => ({
     id: project.id, name: project.name, project,
     rows: sortRows(collectProjectSessions(project)),
     proposals: requests.filter(p => p.project_id === project.id),
   }));
+  const yesterday = new Date();
+  yesterday.setHours(0, 0, 0, 0);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const other = (overview.other_chats ?? []).filter(row =>
+    hasOpenRun(row) || row.attention.open_questions.length || row.attention.external_wait
+    || pendingDeliveries(row).length || sessionState(row) === "interrupted"
+    || Date.parse(settledAt(row) ?? "") >= yesterday.getTime());
+  const standalone = requests.filter(p => !p.project_id);
+  if (other.length || standalone.length) {
+    groups.push({ id: "other:", name: otherLabel, rows: sortRows(other), proposals: standalone });
+  }
   // A request can belong to a project outside the loaded page. Never count it without showing it.
   const known = new Set(groups.map(g => g.id));
   for (const proposal of requests) {
-    if (proposal.project_id && known.has(proposal.project_id)) continue;
+    if (!proposal.project_id || known.has(proposal.project_id)) continue;
     const id = `other:${proposal.project_id ?? ""}`;
     const group = groups.find(g => g.id === id);
     if (group) group.proposals.push(proposal);
@@ -119,8 +130,9 @@ function SessionRow({ row, onOpenChat }: {
   );
 }
 
-function ProjectGroup({ group, stale, transport, onOpenChat, onRefresh }: {
+function ProjectGroup({ group, others, stale, transport, onOpenChat, onRefresh }: {
   group: WorkGroup;
+  others: ProjectsOverviewResponse["other_chats"];
   stale: boolean;
 } & Pick<HomeViewProps, "transport" | "onOpenChat" | "onRefresh">) {
   const { t } = useTranslation();
@@ -140,7 +152,7 @@ function ProjectGroup({ group, stale, transport, onOpenChat, onRefresh }: {
         <span className="min-w-0">{group.name || t("projects.title")}</span>
       </h3>
       {proposals.map(p => <ProposalDecision key={p.proposal_id} proposal={p} transport={transport}
-        isStale={stale || isWorkProposalStale(p, project)} onRefresh={onRefresh} allowDismiss />)}
+        isStale={stale || isWorkProposalStale(p, project, others)} onRefresh={onRefresh} allowDismiss />)}
       {requests.map(item =>
         <p key={item.id} className="py-1 text-[12px] leading-snug text-amber-800 dark:text-amber-300">{item.prompt || item.title}</p>)}
       {!rows.length && !proposals.length && !requests.length
@@ -164,13 +176,13 @@ type Props = Pick<HomeViewProps, "layout" | "onOpenChat" | "transport" | "onRefr
 export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, onRefresh }: Props) {
   const { t, i18n } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const groups = collectGroups(overview);
+  const groups = collectGroups(overview, t("projects.monitor.otherChats", "Other chats"));
   const rows = groups.flatMap(g => g.rows);
   const requests = groups.flatMap(g => g.proposals.map(p => ({
     sending: p.sending,
     unconfirmed: p.delivery_unconfirmed,
     // Matches the card, which withholds Accept for an outdated request.
-    blocked: Boolean(p.blocked_reason) || isWorkProposalStale(p, g.project),
+    blocked: Boolean(p.blocked_reason) || isWorkProposalStale(p, g.project, overview.other_chats),
   })));
   const running = rows.filter(r => sessionState(r) === "running").length;
   const needs = requests.filter(p => !p.sending && !p.unconfirmed && !p.blocked).length + overview.needs_attention_count;
@@ -197,7 +209,7 @@ export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, on
   const content = <>
     {stale && <p className="border-t border-border/60 py-2 text-xs text-muted-foreground">{t("projects.monitor.last", "Last known status")} · {formatObservedTimestamp(overview.observed_at, i18n.language)}</p>}
     {!groups.length && <p className="border-t border-border/60 py-3 text-[12px] leading-relaxed text-muted-foreground">{t("projects.live.noActiveProjects", "No active projects.")}</p>}
-    {groups.map(group => <ProjectGroup key={group.id} group={group} stale={stale} transport={transport}
+    {groups.map(group => <ProjectGroup key={group.id} group={group} others={overview.other_chats} stale={stale} transport={transport}
       onOpenChat={onOpenChat} onRefresh={onRefresh} />)}
   </>;
 

@@ -13,7 +13,7 @@ This plan builds the decisions in [SuperAgent Home: Standard Permissions, MCP Ac
 | 1. Message delivery | "Send now" works on chats Home started; Claude Code chats stay out of shared memory | — | done and reviewed, not tried in the running app |
 | 2. Remove goals and decisions | They are gone from Home, the Board, the phone and the code | — | done and reviewed, not tried in the running app |
 | 3. Optional Projects in saved data | Nothing visible; the empty goal tables go too | 2 | done and reviewed, not tried on a copy of the owner's `work.db` |
-| 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | not started |
+| 4. "Other chats" | Standalone chats appear in Work status and on the Board, on Desktop and phone | 3 | done and reviewed, checked with made-up data at Desktop and phone width, not tried in the running app or on a phone |
 | 5. One switch and one chat tool | Home can start, send to, stop, archive and delete chats, with or without a Project | 1, 4 | not started |
 | 6. Home as a normal session | Access choice, MCP status, adding MCP servers, Project search, instant "remember this" | see stage | not started |
 
@@ -124,6 +124,12 @@ In [`store.py`](../../kohaku/projects/store.py):
 6. **Phone.** No new phone action is planned. Regenerate the contract with `mobile/scripts/build-operations-contract.py` only if a row changes, and run `check-desktop-parity.py`. Build the phone app with this stage, and check what an older one does with a card that has no Project.
 
 **Done when:** a standalone chat created in a test appears in Work status, on the Board and on a phone-sized screen, and moves out when it joins a Project.
+
+**Settled in the review:**
+
+- The gateway never sends an old finish event again when a chat is reopened, so a Home turn notifies once. The app already subscribes to running chats, so one it has not opened still notifies.
+- An interruption names no turn. The app matches it to the turn that was running, and notifies once for a Home turn.
+- A phone app from before this stage shows a card without a Project, but its Accept button does nothing. The phone app has to be built again before stage 5 is used from the phone.
 
 ## Stage 5: One Switch and One Chat Tool
 

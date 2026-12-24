@@ -1003,6 +1003,8 @@ class ProjectsDispatcher:
         self, *, operation_id: str, project_id: str | None, action_id: str,
         actor_id: str = "owner", acknowledge_uncertain: bool = False,
     ) -> DispatchStatusPayload:
+        if project_id is None:
+            project_id = await self.store.run_read(lambda c: _attempt(c, action_id)["project_id"])
         parts = [project_id, action_id, actor_id]
         if acknowledge_uncertain:
             parts.append("acknowledge_uncertain")

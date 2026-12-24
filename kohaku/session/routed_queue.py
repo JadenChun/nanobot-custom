@@ -571,7 +571,7 @@ class DestinationRoutedQueue:
                     snapshot = self._snapshot(row)
                     if not snapshot:
                         return self._transition(row, refusal, "origin_changed", expected_gate=row)
-                    delivery_id = row.target_turn_id if row.mode == "steer" else uuid4().hex
+                    delivery_id = row.target_turn_id if row.mode == "steer" else "home_" + uuid4().hex
                     result = self._transition(
                         row,
                         "authorized",

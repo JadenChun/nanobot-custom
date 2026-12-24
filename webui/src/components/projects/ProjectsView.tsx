@@ -296,6 +296,7 @@ export function ProjectsView(props: ProjectsViewProps) {
           {showProjects && (
             <div className="min-w-0">
               <ProjectsSection {...props} controls={board ? controls : null} />
+              {!props.accessRevoked && props.overview && <OtherChats {...props} />}
             </div>
           )}
           {board && <BoardSections active={active} />}
@@ -303,6 +304,45 @@ export function ProjectsView(props: ProjectsViewProps) {
       </div>
     </section>
   );
+}
+
+function OtherChats({ overview, transport, isStale, mutationsEnabled, onOpenChat, onRefresh }: ProjectsViewProps) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const getOpId = useStableOperationId();
+  const rows = sortRows(overview?.other_chats ?? []);
+  const archived = overview?.archived_other_chats ?? [];
+  if (!rows.length && !archived.length) return null;
+  async function archive(row: SessionAssignmentRowPayload, value: boolean) {
+    if (!transport || busy || isStale) return;
+    setBusy(true);
+    setError("");
+    const payload = { project_id: null, assignment_id: row.assignment_id, archived: value,
+      expected_revision: row.assignment_revision ?? 1 };
+    try {
+      await archiveProjectAssignment(transport, {
+        ...payload, operation_id: getOpId("projects.assignment.archive", payload),
+      });
+    } catch (e) {
+      setError(formatMutationErrorText(e, t(value ? "projects.assignments.archiveFailed" : "projects.assignments.restoreFailed"), t));
+    } finally { setBusy(false); onRefresh(); }
+  }
+  const entry = (row: SessionAssignmentRowPayload, hidden: boolean) => (
+    <SessionAssignmentRow key={row.assignment_id} row={row} detailed isStale={isStale}
+      transport={transport} mutationsEnabled={mutationsEnabled} onOpenChat={onOpenChat}
+      archiving={busy} onMutated={onRefresh}
+      onArchive={hidden ? undefined : () => void archive(row, true)}
+      onRestore={hidden ? () => void archive(row, false) : undefined} />
+  );
+  return <section className="mt-5 min-w-0 rounded-xl border border-border/70 p-4 [overflow-wrap:anywhere]">
+    <h2 className="mb-2 text-base font-semibold">{t("projects.monitor.otherChats", "Other chats")}</h2>
+    {error && <p role="alert">{error}</p>}
+    {rows.map(row => entry(row, false))}
+    {archived.length > 0 && <details><summary className="cursor-pointer py-3 text-sm text-muted-foreground">
+      {t("projects.counts.archivedSessions", { count: archived.length })}</summary>
+      {archived.map(row => entry(row, true))}</details>}
+  </section>;
 }
 
 function ProjectsSection({
@@ -422,7 +462,7 @@ function ProjectsSection({
   const projects = overview?.projects ?? [];
   const totalCount = overview?.total_projects ?? projects.length;
   const activeRunCount = overview
-    ? (overview.running_run_count ?? runningCount(overview.active_run_count, overview.projects.flatMap(collectProjectSessions))) : 0;
+    ? (overview.running_run_count ?? runningCount(overview.active_run_count, [...overview.projects.flatMap(collectProjectSessions), ...(overview.other_chats ?? [])])) : 0;
   const needsAttentionCount = overview?.needs_attention_count ?? 0;
 
   return (
@@ -1604,7 +1644,7 @@ function SessionAssignmentRow({
   const expectedRevision = row.assignment_revision ?? 1;
 
   const handleReconnect = async () => {
-    if (!transport || !canReconnect || !row.current_live_origin || isStale) return;
+    if (!transport || !canReconnect || !row.project_id || !row.current_live_origin || isStale) return;
     const payload = {
       project_id: row.project_id,
       assignment_id: row.assignment_id,

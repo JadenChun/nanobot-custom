@@ -298,7 +298,7 @@ class ProjectsInvalidationCoordinator:
                     explicit_ids=explicit_ids,
                     is_global=is_global,
                 )
-                if not is_global and not target_ids:
+                if target_ids == []:
                     continue
                 if self._emitter is None:
                     continue
@@ -342,7 +342,9 @@ class ProjectsInvalidationCoordinator:
                 # Degrade gracefully when WorkStore is unavailable without blocking Stop/chat.
                 assignments = []
             for assignment in assignments:
-                if assignment.project_id is not None and assignment.origin.session_key in session_set:
+                if assignment.origin.session_key in session_set:
+                    if assignment.project_id is None:
+                        return None  # Other chats refresh through the global overview.
                     resolved.add(assignment.project_id)
         if not resolved:
             return []

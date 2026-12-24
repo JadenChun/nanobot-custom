@@ -21,8 +21,10 @@ from kohaku.projects.models import (
 from kohaku.projects.presentations import PresentationStore
 from kohaku.projects.projection import (
     MAX_OVERVIEW_LIMIT,
+    AttentionItemPayload,
     ProjectOverviewPayload,
     ProjectsReadProjection,
+    SessionAssignmentRowPayload,
 )
 from kohaku.projects.shared_artifacts import SharedArtifactRecord
 from kohaku.projects.store import SchemaMigrationError, WorkStore, WorkStoreError
@@ -182,7 +184,14 @@ def _format_home_project_lines(project: ProjectOverviewPayload) -> list[str]:
         )
         lines.append(f"  Workspaces: [{refs}]")
 
-    for row in project.project_sessions[:6]:
+    return lines + _format_chat_lines(project.project_sessions, project.attention_items)
+
+
+def _format_chat_lines(
+    rows: list[SessionAssignmentRowPayload], needs: list[AttentionItemPayload],
+) -> list[str]:
+    lines: list[str] = []
+    for row in rows[:6]:
         direction = (
             f' direction="{runtime_metadata_value(_clip(row.live_activity.direction, 90))}"'
             if row.live_activity.direction
@@ -214,7 +223,7 @@ def _format_home_project_lines(project: ProjectOverviewPayload) -> list[str]:
             f"locality={row.model_locality}"
         )
 
-    for item in project.attention_items[:4]:
+    for item in needs[:4]:
         lines.append(
             "  OpenNeed: "
             f"id={runtime_metadata_value(item.id)} "
@@ -547,6 +556,21 @@ def build_projects_runtime_context_provider(
                         "Sending" if proposal.get("sending") else "Needs approval"
                     )
                     lines.append(f"Proposal {proposal['proposal_id']} ({proposal['mode']}): {status}")
+
+        if overview.other_chats:
+            lines.append("Other chats:")
+            rows = sorted(overview.other_chats, key=lambda r: (
+                bool(r.attention.open_questions or r.attention.pending_approvals),
+                r.live_activity.state != "idle", r.progress.last_settled_at or "",
+            ), reverse=True)
+            lines.extend(_format_chat_lines(rows, overview.other_attention))
+            if len(rows) > 6:
+                lines.append(f"  {len(rows) - 6} more other chats are not shown here.")
+        for card_data in [p for p in overview.work_proposals if not p.get("project_id")][:5]:
+            status = card_data.get("blocked_reason") or (
+                "Sending" if card_data.get("sending") else "Needs approval"
+            )
+            lines.append(f"Proposal {card_data['proposal_id']} ({card_data['mode']}): {status}")
 
         if presentations is not None and request_ctx.source_state is not None:
             try:

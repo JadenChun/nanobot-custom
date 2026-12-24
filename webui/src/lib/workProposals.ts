@@ -1,4 +1,4 @@
-import type { ProjectOverviewPayload, WorkProposalPayload } from "./projects-types";
+import type { ProjectsOverviewResponse, ProjectOverviewPayload, WorkProposalPayload } from "./projects-types";
 import type { UIMessage } from "./types";
 
 const MAX_PROPOSALS = 5;
@@ -122,10 +122,11 @@ export function extractWorkProposals(
 export function isWorkProposalStale(
   proposal: WorkProposalPayload,
   project: ProjectOverviewPayload | undefined,
+  others: ProjectsOverviewResponse["other_chats"] = [],
 ): boolean {
   if (proposal.step_id == null && proposal.assignment_revision == null) return false;
-  if (!project || project.archived) return true;
-  const assignment = project.project_sessions
+  if (proposal.project_id && (!project || project.archived)) return true;
+  const assignment = (project?.project_sessions ?? others)
     .find(row => row.assignment_id === proposal.destination_assignment_id);
   const expected = proposal.expected_origin;
   return !assignment || assignment.assignment_revision !== proposal.assignment_revision

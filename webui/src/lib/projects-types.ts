@@ -50,7 +50,7 @@ export interface ApprovalTargetPayload {
 export interface AttentionItemPayload {
   id: string;
   kind: "question" | "approval";
-  project_id: string;
+  project_id: string | null;
   project_name: string;
   assignment_id: string | null;
   session_key: string | null;
@@ -91,7 +91,7 @@ export interface SessionAssignmentRowPayload {
   dispatch_capabilities?: DispatchCapabilitiesPayload;
   active_dispatches?: DispatchStatusPayload[];
   assignment_id: string;
-  project_id: string;
+  project_id: string | null;
   role: string;
   session_key: string;
   chat_id: string | null;
@@ -137,6 +137,9 @@ export interface ProjectsOverviewResponse {
   needs_attention_count: number;
   top_attention: AttentionItemPayload | null;
   projects: ProjectOverviewPayload[];
+  other_chats?: SessionAssignmentRowPayload[];
+  archived_other_chats?: SessionAssignmentRowPayload[];
+  other_attention?: AttentionItemPayload[];
   next_cursor: string | null;
   total_projects: number;
   dispatch_capabilities?: DispatchCapabilitiesPayload;
@@ -249,7 +252,7 @@ export interface AttachAssignmentResponse {
 
 export interface ArchiveAssignmentRequest {
   operation_id?: string;
-  project_id: string;
+  project_id: string | null;
   assignment_id: string;
   archived: boolean;
   expected_revision: number;
@@ -463,7 +466,7 @@ export interface DispatchStatusPayload {
   operation_id: string;
   replayed: boolean;
   action_id: string;
-  project_id: string;
+  project_id: string | null;
   assignment_id: string;
   session_key: string;
   mode: DispatchMode;
@@ -480,7 +483,7 @@ export type ConfirmDispatchResponse = DispatchStatusPayload;
 
 export interface WithdrawDispatchRequest {
   operation_id: string;
-  project_id: string;
+  project_id: string | null;
   action_id: string;
 }
 
