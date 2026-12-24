@@ -3951,7 +3951,6 @@ describe("App layout", () => {
       expect(within(sidebar).queryByRole("button", { name: "Projects" })).not.toBeInTheDocument();
       expect(within(sidebar).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
       expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
 
       // Opening an ordinary chat does not look up linked project context either.
       fireEvent.click(within(sidebar).getByText("Existing chat"));
@@ -4039,7 +4038,6 @@ describe("App layout", () => {
       expect(within(rail).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
       expect(within(rail).getByRole("button", { name: "New chat" })).toHaveAttribute("aria-current", "page");
       expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
     });
 
     it("shows the Kohaku conversation only on the Kohaku button and can start a fresh one", async () => {
@@ -4086,6 +4084,78 @@ describe("App layout", () => {
       expect(within(sidebar).queryByTestId("sidebar-new-kohaku-conversation")).not.toBeInTheDocument();
     });
 
+    const homeAccessScope = (accessMode: "restricted" | "full") => ({
+      project_path: "/agent/home",
+      project_name: "Agent home",
+      access_mode: accessMode,
+      restrict_to_workspace: accessMode === "restricted",
+    });
+    const homeAccessWorkspaces = {
+      default_scope: homeAccessScope("restricted"),
+      controls: {
+        can_change_project: false,
+        can_use_full_access: true,
+        workspace_scope: "restricted",
+        permission_v2: true,
+      },
+    };
+
+    it("tries to turn on Full for a new Home conversation that asked for it", async () => {
+      const user = (await import("@testing-library/user-event")).default.setup();
+      enableSuperAgent();
+      mockFetchRoutes({ "/api/workspaces": homeAccessWorkspaces });
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      act(() => {
+        statusHandlers.forEach((handler) => handler("open"));
+      });
+      await user.click(await screen.findByRole("button", { name: "Workspace access mode: Sandbox" }));
+      await user.click(screen.getByRole("menuitem", { name: /Full access/ }));
+      fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "hi Home" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+      // The mock client cannot grant Full, so the new chat is removed again.
+      // Creation itself is always asked for in Sandbox.
+      expect(await screen.findByRole("alert")).toHaveTextContent("Full access could not be turned on");
+      expect(createChatSpy).toHaveBeenCalledWith(expect.objectContaining({ access_mode: "restricted" }));
+      expect(deleteChatSpy).toHaveBeenCalled();
+    });
+
+    it("keeps a Full Home conversation in Full when its folder changes", async () => {
+      enableSuperAgent();
+      const homeChat = {
+        ...existingChat,
+        key: "websocket:home-1",
+        chatId: "home-1",
+        workspaceScope: {
+          ...homeAccessScope("full"),
+          project_path: "/projects/alpha",
+          project_name: "alpha",
+        },
+      };
+      mockSessions = [homeChat];
+      mockFetchRoutes({
+        "/api/workspaces": {
+          ...homeAccessWorkspaces,
+          controls: { ...homeAccessWorkspaces.controls, can_change_project: true },
+        },
+        "/api/webui/sidebar-state": { home_session_key: homeChat.key },
+      });
+
+      render(<App />);
+      await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+      act(() => {
+        statusHandlers.forEach((handler) => handler("open"));
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Clear project folder" }));
+
+      await waitFor(() => expect(setWorkspaceScopeSpy).toHaveBeenCalledWith(
+        "home-1",
+        expect.objectContaining({ project_path: "/agent/home", access_mode: "full" }),
+      ));
+    });
+
     it("keeps Cmd/Ctrl+Shift+O as new chat when SuperAgent is enabled", async () => {
       enableSuperAgent();
 
@@ -4093,15 +4163,11 @@ describe("App layout", () => {
       await waitFor(() => expect(connectSpy).toHaveBeenCalled());
       const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
       expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
-      expect(await screen.findByTestId("home-sandbox-indicator")).toBeInTheDocument();
 
       fireEvent.keyDown(window, { key: "O", shiftKey: true, metaKey: true });
 
       await waitFor(() => expect(window.location.hash).toBe("#/new"));
       expect(within(sidebar).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
-      await waitFor(() =>
-        expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument(),
-      );
       expect(projectsRequests().length).toBeGreaterThan(0);
     });
   });

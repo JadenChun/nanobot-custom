@@ -1302,8 +1302,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByTestId("live-work-strip")).toHaveTextContent("1 running · 1 needs you");
 
-    // Home uses Sandbox default indicator (never Full access).
-    expect(await screen.findByTestId("home-sandbox-indicator")).toHaveTextContent("Sandbox");
+    // A new Home starts without Full access.
     expect(screen.queryByRole("button", { name: /Workspace access mode: Full access/i })).not.toBeInTheDocument();
 
     // Viewing Projects creates zero sessions.
@@ -1343,7 +1342,6 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     // Clicking Chats + opens a separate manual new chat (not Home) with full access controls.
     fireEvent.click(within(sidebar).getByTestId("sidebar-new-manual-chat"));
     await waitFor(() => expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument());
-    expect(screen.queryByTestId("home-sandbox-indicator")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Workspace access mode:/i })).toBeInTheDocument();
 
     // Sending in manual chat creates manual-1 without overwriting home_session_key.
@@ -1427,7 +1425,9 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
 
     fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
     await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
-    expect(screen.getByTestId("home-sandbox-indicator")).toHaveTextContent("Sandbox");
+    expect(screen.queryByRole("button", { name: /Workspace access mode: Full access/i }))
+      .not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Working in: Acme" })).not.toBeInTheDocument();
 
     // Clicking Back from Projects returns cleanly and restores focus to the trigger control.
     const projectsButton = within(sidebar).getByRole("button", { name: "Projects" });

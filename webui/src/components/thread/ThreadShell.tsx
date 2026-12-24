@@ -1681,6 +1681,15 @@ export function ThreadShell({
   // the chat is created, and Full applied to it, when the first message is sent.
   const [draftAccessMode, setDraftAccessMode] = useState<WorkspaceAccessMode>("restricted");
   const [fullSetupError, setFullSetupError] = useState<string | null>(null);
+  // Home starts in Sandbox: a choice made on another new-chat screen, or for an
+  // earlier Home conversation, never carries into it (or out of it).
+  const draftAccessOwner = homeMode ? `home:${historyKey ?? ""}` : "chat";
+  const [draftAccessModeOwner, setDraftAccessModeOwner] = useState(draftAccessOwner);
+  if (draftAccessModeOwner !== draftAccessOwner) {
+    setDraftAccessModeOwner(draftAccessOwner);
+    setDraftAccessMode("restricted");
+    setFullSetupError(null);
+  }
   const viewportRef = useRef<ThreadViewportHandle | null>(null);
 
   useLayoutEffect(() => {
@@ -3526,8 +3535,7 @@ export function ThreadShell({
       pendingFirstRef.current = { content, images, options };
       setPendingFirstTargetChatId(null);
       setFullSetupError(null);
-      const startFull = !homeMode
-        && draftAccessMode === "full"
+      const startFull = draftAccessMode === "full"
         && !temporaryChatEnabled
         && !temporary
         && (!isMobileRuntimeActive() || mobileOwnerCapability());
@@ -4234,9 +4242,9 @@ export function ThreadShell({
             : false
         }
         stopPending={session || historyKey ? stopPending : false}
-        draftAccessMode={homeMode ? "restricted" : draftAccessMode}
+        draftAccessMode={draftAccessMode}
         onDraftAccessModeChange={
-          homeMode || session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
+          session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
             ? undefined
             : (mode) => {
                 setFullSetupError(null);
