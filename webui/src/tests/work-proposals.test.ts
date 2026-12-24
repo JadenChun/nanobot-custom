@@ -29,7 +29,7 @@ describe("extractWorkProposals", () => {
   it.each([
     { workspace_scope: [] }, { model_choice: { preset: "x" } }, { source_evidence: [{}] },
     { warnings: "warning" }, { step_revision: 0 }, { assignment_revision: true },
-    { required_inputs: { budget: -1 } }, { expected_origin: { session_key: "websocket:draft" } },
+    { expected_origin: { session_key: "websocket:draft" } },
     { workspace_scope: { folder_path: null, shared_context_summary: "", grants_new_access: true } },
   ])("rejects malformed nested fields %j", fields => {
     expect(extract([message(JSON.stringify({ ...proposal(), ...fields }))])).toEqual([]);
@@ -37,7 +37,7 @@ describe("extractWorkProposals", () => {
   it("accepts old payloads and optional null dispatch fields", () => {
     const old = proposal();
     expect(extract([message(JSON.stringify(old))])).toEqual([old]);
-    const nullable = { ...old, step_id: null, step_revision: null, required_inputs: null, expected_origin: null };
+    const nullable = { ...old, step_id: null, step_revision: null, expected_origin: null };
     expect(extract([message(nullable)])).toEqual([nullable]);
   });
   it("skips an old confirm_decision card in saved history and keeps the others", () => {

@@ -321,7 +321,6 @@ describe("confirmed dispatch", () => {
   const capabilities = { start: true, steer: false, next_turn: false };
   const proposal = makeProposal({
     step_id: "cost", step_revision: 1, assignment_revision: 2,
-    required_inputs: { budget_ceiling: 2 },
     expected_origin: {
       session_key: "websocket:acme-drafting", generation: 1, store_identity: "store", incarnation: "inc",
     },
@@ -347,13 +346,21 @@ describe("confirmed dispatch", () => {
     fireEvent.click(screen.getByRole("button", { name }));
     expect(screen.getByText("Send pending")).toBeVisible();
     expect(requestMutation).toHaveBeenCalledWith("projects.dispatch.confirm", expect.objectContaining({
-      mode: wire, expected_origin: proposal.expected_origin, required_inputs: proposal.required_inputs,
+      mode: wire, expected_origin: proposal.expected_origin,
       model_binding: {
         preset: "strata", provider: "lmstudio", model: "qwen2.5-32b", locality: "local",
         reasoning_effort: null, config_fingerprint: "sha256:abc",
       },
       allow_manual_overlap_override: false,
     }), expect.any(Number));
+  });
+
+  it("does not send the retired decision inputs of an older card", () => {
+    const requestMutation = vi.fn((_action: string, _payload: unknown) => new Promise<never>(() => {}));
+    const older = { ...proposal, required_inputs: { budget_ceiling: 2 } };
+    render(<WorkProposalCard proposal={older} dispatchCapabilities={capabilities} transport={{ requestMutation }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send to Drafting" }));
+    expect(requestMutation.mock.calls[0][1]).not.toHaveProperty("required_inputs");
   });
 
   it("keeps incomplete proposals in preview", () => {

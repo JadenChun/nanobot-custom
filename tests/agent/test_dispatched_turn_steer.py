@@ -10,7 +10,10 @@ from kohaku.agent.turn import TurnRequest, TurnSource
 from kohaku.bus.events import InboundMessage
 from kohaku.bus.runtime_events import TurnCompleted
 from kohaku.providers.base import LLMResponse
-from kohaku.security.workspace_access import WORKSPACE_SCOPE_METADATA_KEY
+from kohaku.security.workspace_access import (
+    WORKSPACE_SCOPE_METADATA_KEY,
+    current_workspace_focus,
+)
 from tests.migration.test_local_runtime_activation import (
     _config,
     _running_composition,
@@ -200,3 +203,38 @@ async def test_message_accepted_by_a_failing_turn_is_answered_afterwards(tmp_pat
 
         assert accepted == [True]
         assert user_messages().count("Do not lose this.") == 1
+
+
+async def test_full_access_message_without_a_grant_leaves_an_unsaved_chat_in_sandbox(
+    tmp_path, monkeypatch,
+):
+    async with _dispatched_chat(tmp_path, monkeypatch, ["Working.", "Done."]) as chat:
+        handle, provider, dispatch, _send_now, user_messages = chat
+        access: list[str] = []
+
+        def record_access() -> None:
+            focus = current_workspace_focus()
+            assert focus is not None
+            access.append(focus.scope.access_mode)
+
+        async def while_running() -> None:
+            run = handle.agent.run_control.active_run(KEY)
+            # Nothing is saved for this chat, so there is no access to compare with.
+            assert run is not None and run.workspace_scope is None
+            record_access()
+            await handle.agent.run_control.enqueue_steer(KEY, InboundMessage(
+                channel="websocket", sender_id="webui", chat_id=CHAT, content="Use full access.",
+                metadata={"webui": True, WORKSPACE_SCOPE_METADATA_KEY: {
+                    "project_path": str(handle.agent.workspace), "access_mode": "full",
+                }},
+            ), turn_id=TURN)
+
+        async def after_message() -> None:
+            record_access()
+
+        provider.hooks[2] = while_running
+        provider.hooks[3] = after_message
+        await dispatch()
+
+        assert "Use full access." in user_messages()
+        assert access == ["restricted", "restricted"]

@@ -1018,7 +1018,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
       workspace_scope: { folder_path: null, shared_context_summary: "Project context", grants_new_access: false },
       fit_rationale: "Idle worker", warnings: [], clarification_prompt: null,
       step_id: "prop_from_home", step_revision: 1, assignment_revision: 2,
-      required_inputs: { budget_ceiling: 2 }, expected_origin: assignment.origin,
+      expected_origin: assignment.origin,
       target_run_id: null, target_turn_id: null, predecessor_turn_id: null,
     };
     appProposalOverview = overview;

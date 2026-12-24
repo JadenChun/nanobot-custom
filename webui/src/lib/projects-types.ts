@@ -442,7 +442,6 @@ interface DispatchContext {
   step_id: string;
   step_revision: number;
   assignment_revision: number;
-  required_inputs: Record<string, number>;
   expected_origin: SourceOriginPayload;
   target_run_id: string | null;
   target_turn_id: string | null;

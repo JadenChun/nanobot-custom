@@ -75,8 +75,6 @@ function isProposal(value: unknown): value is WorkProposalPayload {
   return (value.step_id == null || text(value.step_id))
     && (value.step_revision == null || positiveInt(value.step_revision))
     && (value.assignment_revision == null || positiveInt(value.assignment_revision))
-    && (value.required_inputs == null || (record(value.required_inputs)
-      && Object.entries(value.required_inputs).every(([key, revision]) => text(key) && positiveInt(revision))))
     && (value.expected_origin == null || origin(value.expected_origin))
     && ["target_run_id", "target_turn_id", "predecessor_turn_id"].every(key => (
       value[key] == null || text(value[key])

@@ -484,7 +484,7 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
   const model = p.model_choice;
   if (!mode || !model || !p.project_id || !p.destination_assignment_id
     || !p.instruction?.trim() || !p.step_id || p.step_revision == null
-    || p.assignment_revision == null || !p.required_inputs || !p.expected_origin
+    || p.assignment_revision == null || !p.expected_origin
     || p.expected_origin.session_key !== p.destination_session_key
     || p.workspace_scope.grants_new_access
     || (mode === "steer" && (!p.target_run_id || !p.target_turn_id))
@@ -498,7 +498,6 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
     assignment_revision: p.assignment_revision,
     mode,
     instruction: p.instruction,
-    required_inputs: p.required_inputs,
     expected_origin: p.expected_origin,
     target_run_id: p.target_run_id ?? null,
     target_turn_id: p.target_turn_id ?? null,
