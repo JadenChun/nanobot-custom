@@ -5,8 +5,7 @@
     "failed": "Impossible d’envoyer la réponse. Réessayez.",
     "submit": "Envoyer",
     "retry": "Impossible de charger les questions. Réessayer",
-    "waiting": "En attente de votre réponse",
-    "legacy": "La réponse est enregistrée dans le tableau. La session ne reprendra pas."
+    "waiting": "En attente de votre réponse"
   },
   "board": {
     "title": "Tableau",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "Réessayer",
       "back": "Retour",
       "toggleSidebar": "Afficher ou masquer la barre latérale",
-      "refreshProjects": "Actualiser les projets"
+      "refreshProjects": "Actualiser les projets",
+      "cancel": "Annuler"
     },
     "approval": {
       "separateLabel": "Approbation d'exécution · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "Ajouter un dossier",
       "folderLabel": "Chemin du dossier"
     },
-    "question": {
-      "cardAria": "Question de travail : {{title}}",
-      "forRecipient": "Pour {{recipient}}",
-      "savedFallback": "Décision enregistrée : {{value}}",
-      "savedDispatched": "Enregistré et envoyé.",
-      "saveOnlyNotice": "Enregistré uniquement · rien n'a été envoyé automatiquement.",
-      "saveFailed": "Impossible d'enregistrer la décision. Réessayez.",
-      "alreadyResolvedValue": "Déjà résolue : {{value}} (rév. {{revision}})",
-      "alreadyResolved": "Cette question a déjà été résolue.",
-      "alreadyResolvedHint": "Utilisez Corriger la décision pour modifier la valeur enregistrée.",
-      "directInputConflictTitle": "Une nouvelle saisie directe est apparue dans la discussion liée après cette question",
-      "directInputConflictHint": "Vérifiez le message ci-dessous avant d'enregistrer. Les saisies directes ne sont jamais transférées automatiquement.",
-      "confirmMeaningAndSave": "Confirmer le sens et enregistrer",
-      "markUnrelatedAndSave": "Marquer sans rapport et enregistrer",
-      "directInputObserved": "Saisie directe récente dans la discussion :",
-      "customAnswer": "Réponse personnalisée",
-      "addReason": "Ajouter une raison",
-      "reasonPlaceholder": "Raison (facultatif)",
-      "customAnswerLabel": "Réponse de décision",
-      "customAnswerPlaceholder": "Saisir la valeur de décision…",
-      "saveDecision": "Enregistrer la décision"
-    },
-    "decisions": {
-      "heading": "Décisions",
-      "correctAction": "Corriger la décision",
-      "correctFailed": "Impossible de mettre à jour la décision.",
-      "newValueLabel": "Nouvelle valeur",
-      "newValuePlaceholder": "Nouvelle valeur de décision",
-      "saveCorrection": "Enregistrer la correction"
-    },
-    "flaggedResults": {
-      "heading": "Résultats à vérifier",
-      "badge": "À vérifier"
-    },
-    "outcomes": {
-      "new": "Nouvel objectif",
-      "objectiveLabel": "Intitulé de l'objectif",
-      "objectivePlaceholder": "ex. Préparer la section des coûts",
-      "criteriaLabel": "Critères d'acceptation (facultatif)",
-      "criteriaPlaceholder": "Comparatif des frais de support confirmé et plafond budgétaire",
-      "createSubmit": "Créer l'objectif",
-      "created": "Objectif créé.",
-      "createFailed": "Impossible de créer l'objectif.",
-      "updated": "Objectif mis à jour.",
-      "updateFailed": "Impossible de mettre à jour l'objectif.",
-      "accept": "Accepter",
-      "hold": "Mettre en pause",
-      "resume": "Reprendre",
-      "cancel": "Annuler",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "Rouvrir",
-      "disposition": {
-        "open": "Ouvert",
-        "accepted": "Accepté",
-        "cancelled": "Annulé"
-      }
-    },
     "assignments": {
       "linkChat": "Lier une discussion",
-      "projectLevel": "Tout le projet",
       "pickExistingChat": "Choisir une discussion existante",
       "attached": "Discussion liée en tant que {{role}}.",
       "attachFailed": "Impossible de lier la discussion.",
@@ -2335,7 +2271,7 @@
       "cardAria": "Proposition de travail : {{mode}}",
       "dismiss": "Ignorer la proposition",
       "clarificationTitle": "Clarification requise avant d'agir",
-      "clarificationFallback": "Veuillez préciser le projet, la cible ou la décision concernée.",
+      "clarificationFallback": "Veuillez préciser le projet ou la cible concernée.",
       "fullPrompt": "Instruction complète",
       "instructionLabel": "Instruction proposée",
       "localityDisclosureFallback": "Le contexte sera envoyé vers {{locality}} ({{provider}} / {{model}}).",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "Aucun nouvel accès dossier accordé",
       "accessGrantBlocked": "Modification d'accès dossier non autorisée en aperçu",
       "noFolderAttached": "Aucun dossier joint",
-      "confirmedSaved": "Confirmé et enregistré.",
-      "confirmFailed": "Impossible de confirmer la décision. Réessayez.",
       "previewOnlyNotice": "Aperçu de suggestion (envoi désactivé dans l'Incrément 3)",
       "explicitOwnerConfirmHint": "Nécessite une confirmation explicite du propriétaire",
       "readOnlyNotice": "Résumé en lecture seule",
@@ -2358,7 +2292,6 @@
         "steer_active": "Guider active",
         "queue_next_turn": "Tour suivant",
         "start_fresh": "Nouvelle session",
-        "confirm_decision": "Confirmer la décision",
         "clarify": "Clarification requise"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "Cette action",
         "session_default": "Défaut de session",
         "role_default": "Défaut de rôle"
-      },
-      "confirmActions": {
-        "resolveQuestion": "Confirmer et enregistrer la décision",
-        "correctDecision": "Confirmer et corriger la décision",
-        "updateOutcome": "Confirmer et mettre à jour le résultat",
-        "attachAssignment": "Confirmer et lier le chat"
       }
     },
     "title": "Projets",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "Approbation",
-      "review": "Vérification",
       "question": "Question",
       "needsYou": "Votre aide est requise",
       "needsKind": "Votre aide est requise · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "La conversation d’accueil ne peut pas être réutilisée",
       "workspaceMismatch": "L’accès à l’espace de travail ne correspond pas",
       "projectArchived": "Le projet est archivé",
-      "outcomeClosed": "Le résultat est indisponible ou clos",
       "reconnectRequired": "Reconnectez d’abord cette conversation",
       "authorizationInterrupted": "L’autorisation a été interrompue",
       "authorizationTimedOut": "Le délai d’autorisation a expiré",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} requièrent votre aide",
       "projects_one": "{{count}} projet",
       "projects_other": "{{count}} projets",
-      "openOutcomes_one": "{{count}} résultat ouvert",
-      "openOutcomes_other": "{{count}} résultats ouverts",
       "archivedSessions_one": "Sessions archivées ({{count}})",
       "archivedSessions_other": "Sessions archivées ({{count}})",
       "pastSessions_one": "Sessions passées ({{count}})",
-      "pastSessions_other": "Sessions passées ({{count}})",
-      "needsReview_one": "{{count}} requiert une vérification",
-      "needsReview_other": "{{count}} requièrent une vérification"
+      "pastSessions_other": "Sessions passées ({{count}})"
     },
     "card": {
       "sessions": "Sessions",
       "folders": "Dossiers",
       "more": "Plus d’actions pour {{name}}",
-      "change": "Modifier",
       "fullReport": "Afficher le rapport complet",
       "lessReport": "Afficher moins",
       "linkHint": "Suivre une discussion existante dans ce projet. La discussion ne change pas.",
@@ -2497,7 +2417,7 @@
       "export": "Exporter les données",
       "delete": "Supprimer le projet…",
       "deleteTitle": "Supprimer ce projet ?",
-      "deleteDescription": "Le projet, les objectifs, les traces de travail et les instantanés partagés seront supprimés. Les conversations et les exclusions de mémoire sont conservées pour garder les conversations du projet hors de la mémoire globale. Cette action est irréversible.",
+      "deleteDescription": "Le projet, les traces de travail et les instantanés partagés seront supprimés. Les conversations et les exclusions de mémoire sont conservées pour garder les conversations du projet hors de la mémoire globale. Cette action est irréversible.",
       "deleteConfirm": "Supprimer le projet",
       "keep": "Conserver le projet",
       "typeName": "Saisissez le nom exact du projet : {{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "Approbation d’un outil requise",
       "external": "En attente d’un travail externe",
       "question": "Votre réponse est requise",
-      "review": "Votre vérification est requise",
       "last": "Dernier état connu",
       "interrupted": "Vérifiez les résultats avant de continuer.",
       "lastReport": "Dernier rapport : {{summary}}",

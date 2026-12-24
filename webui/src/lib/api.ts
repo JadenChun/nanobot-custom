@@ -74,16 +74,10 @@ import type {
   UIFileDiff,
 } from "./types";
 import type {
-  AlreadyResolvedDetails,
   AttachAssignmentRequest,
   AttachAssignmentResponse,
-  CorrectDecisionRequest,
-  CorrectDecisionResponse,
-  CreateOutcomeRequest,
-  CreateOutcomeResponse,
   CreateProjectRequest,
   CreateProjectResponse,
-  DirectInputConflictDetails,
   ArchiveAssignmentRequest,
   ArchiveAssignmentResponse,
   ProjectDetailResponse,
@@ -97,16 +91,12 @@ import type {
   ProjectsOverviewResponse,
   ReconnectAssignmentRequest,
   ReconnectAssignmentResponse,
-  ResolveQuestionRequest,
-  ResolveQuestionResponse,
   ReuseDeniedDetails,
   RevokeArtifactRequest,
   RevokeArtifactResponse,
   ShareArtifactRequest,
   ShareArtifactResponse,
   SuperAgentModelRoutingPayload,
-  UpdateOutcomeRequest,
-  UpdateOutcomeResponse,
   UpdateSuperAgentModelRoutingRequest,
 } from "./projects-types";
 import { fetchWithTimeout } from "./http";
@@ -2514,7 +2504,6 @@ const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
   "project_busy",
   "confirmation_mismatch",
   "model_binding_changed",
-  "direct_input_conflict",
   "revision_conflict",
   "launch_held",
   "worktree_dirty",
@@ -2522,7 +2511,6 @@ const PROJECT_MUTATION_ERROR_CODES = new Set<ProjectMutationErrorCode>([
   "worktree_unverified",
   "payload_conflict",
   "reuse_denied",
-  "already_resolved",
   "invalid_request",
   "not_found",
   "forbidden",
@@ -2546,42 +2534,6 @@ export class ProjectMutationError extends ApiError {
     this.detail = detail || code;
     this.details = details;
     this.name = "ProjectMutationError";
-  }
-
-  get directInputConflict(): DirectInputConflictDetails | null {
-    if (this.code !== "direct_input_conflict") return null;
-    const d = this.details;
-    if (
-      typeof d.assignment_id !== "string"
-      || typeof d.session_key !== "string"
-      || typeof d.question_source_revision !== "number"
-      || typeof d.current_source_revision !== "number"
-    ) {
-      return null;
-    }
-    return {
-      assignment_id: d.assignment_id,
-      session_key: d.session_key,
-      question_source_revision: d.question_source_revision,
-      current_source_revision: d.current_source_revision,
-      intervening_event_ids: Array.isArray(d.intervening_event_ids)
-        ? d.intervening_event_ids.filter((item): item is string => typeof item === "string")
-        : [],
-      intervening_previews: Array.isArray(d.intervening_previews)
-        ? d.intervening_previews.filter((item): item is string => typeof item === "string")
-        : [],
-    };
-  }
-
-  get alreadyResolved(): AlreadyResolvedDetails | null {
-    if (this.code !== "already_resolved") return null;
-    const d = this.details;
-    if (typeof d.decision_entry_id !== "string") return null;
-    return {
-      decision_entry_id: d.decision_entry_id,
-      decision_revision: typeof d.decision_revision === "number" ? d.decision_revision : 1,
-      current_value: typeof d.current_value === "string" ? d.current_value : "",
-    };
   }
 
   get reuseDenied(): ReuseDeniedDetails | null {
@@ -2621,8 +2573,8 @@ function envelopeFromRecord(
 }
 
 /**
- * Parse a structured Increment 2 error envelope (`direct_input_conflict`,
- * `revision_conflict`, `payload_conflict`, `reuse_denied`, `already_resolved`, etc.)
+ * Parse a structured Increment 2 error envelope (`revision_conflict`,
+ * `payload_conflict`, `reuse_denied`, etc.)
  * from `ApiError`, `WebUIMutationError`, or raw error objects.
  */
 export function parseProjectMutationError(error: unknown): ProjectMutationError | null {
@@ -2738,41 +2690,6 @@ export async function createProject(
   );
 }
 
-export async function createProjectOutcome(
-  transport: WebUIMutationTransport,
-  input: CreateOutcomeRequest,
-): Promise<CreateOutcomeResponse> {
-  return projectMutation<CreateOutcomeResponse>(
-    transport,
-    "projects.outcome.create",
-    {
-      project_id: input.project_id,
-      objective: input.objective,
-      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-      ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
-    },
-  );
-}
-
-export async function updateProjectOutcome(
-  transport: WebUIMutationTransport,
-  input: UpdateOutcomeRequest,
-): Promise<UpdateOutcomeResponse> {
-  return projectMutation<UpdateOutcomeResponse>(
-    transport,
-    "projects.outcome.update",
-    {
-      project_id: input.project_id,
-      outcome_id: input.outcome_id,
-      expected_revision: input.expected_revision,
-      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-      ...(input.disposition !== undefined ? { disposition: input.disposition } : {}),
-      ...(input.held !== undefined ? { held: input.held } : {}),
-      ...(input.next_action !== undefined ? { next_action: input.next_action } : {}),
-    },
-  );
-}
-
 export async function attachProjectAssignment(
   transport: WebUIMutationTransport,
   input: AttachAssignmentRequest,
@@ -2785,7 +2702,6 @@ export async function attachProjectAssignment(
       role: input.role,
       session_key: input.session_key,
       ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-      ...(input.outcome_id !== undefined ? { outcome_id: input.outcome_id } : {}),
       ...(input.expected_origin !== undefined ? { expected_origin: input.expected_origin } : {}),
     },
   );
@@ -2821,46 +2737,6 @@ export async function reconnectProjectAssignment(
       expected_revision: input.expected_revision,
       new_origin: input.new_origin,
       ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-    },
-  );
-}
-
-export async function resolveProjectQuestion(
-  transport: WebUIMutationTransport,
-  input: ResolveQuestionRequest,
-): Promise<ResolveQuestionResponse> {
-  return projectMutation<ResolveQuestionResponse>(
-    transport,
-    "projects.question.resolve",
-    {
-      project_id: input.project_id,
-      question_entry_id: input.question_entry_id,
-      expected_revision: input.expected_revision,
-      answer_value: input.answer_value,
-      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-      ...(input.selected_option_id !== undefined
-        ? { selected_option_id: input.selected_option_id }
-        : {}),
-      ...(input.reason !== undefined ? { reason: input.reason } : {}),
-      direct_input_resolution: input.direct_input_resolution ?? null,
-    },
-  );
-}
-
-export async function correctProjectDecision(
-  transport: WebUIMutationTransport,
-  input: CorrectDecisionRequest,
-): Promise<CorrectDecisionResponse> {
-  return projectMutation<CorrectDecisionResponse>(
-    transport,
-    "projects.decision.correct",
-    {
-      project_id: input.project_id,
-      decision_entry_id: input.decision_entry_id,
-      expected_revision: input.expected_revision,
-      new_value: input.new_value,
-      ...(input.operation_id ? { operation_id: input.operation_id } : {}),
-      ...(input.reason !== undefined ? { reason: input.reason } : {}),
     },
   );
 }

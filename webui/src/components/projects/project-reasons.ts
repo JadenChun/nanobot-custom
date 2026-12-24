@@ -36,15 +36,12 @@ const reasonKeys: Record<string, string> = {
   mixed_history: "projects.reasons.mixedHistory",
   mixed_history_rejected: "projects.reasons.mixedHistory",
   incompatible_retained_history: "projects.reasons.mixedHistory",
-  new_outcome_context_incompatible: "projects.reasons.mixedHistory",
   incompatible_role: "projects.reasons.incompatibleRole",
-  cross_project_outcome_mismatch: "projects.reasons.differentProject",
   cross_project_relabeling_rejected: "projects.reasons.differentProject",
   home_session_not_reusable: "projects.reasons.homeSession",
   workspace_access_mode_mismatch: "projects.reasons.workspaceMismatch",
   workspace_scope_mismatch: "projects.reasons.workspaceMismatch",
   project_archived: "projects.reasons.projectArchived",
-  outcome_not_open: "projects.reasons.outcomeClosed",
   session_reset_requires_reconnect: "projects.reasons.reconnectRequired",
   session_replaced_requires_replacement: "projects.reasons.replacementPending",
   owner_authority_required: "projects.proposal.explicitOwnerConfirmHint",
@@ -67,7 +64,6 @@ const changedSubjects: Record<string, string> = {
 };
 
 const heldReasonKeys: Record<string, string> = {
-  "Held · outcome unavailable": "projects.reasons.outcomeClosed",
   "Held · checkout overlap": "projects.dispatch.checkout_overlap_refused",
   "Held · Projects unavailable": "projects.unavailable",
   "Held · authorization interrupted": "projects.reasons.authorizationInterrupted",
@@ -79,8 +75,8 @@ const heldReasonKeys: Record<string, string> = {
 export function formatHeldReason(reason: string | null, t: TFunction): string {
   if (!reason) return t("projects.dispatch.held");
   // The gateway stores DispatchError.detail in hold_reason, including arbitrary
-  // decision subjects with underscores replaced by spaces. Only translate known
-  // subjects; never guess from the English delivery_label or expose an unknown one.
+  // subjects with underscores replaced by spaces. Only translate known subjects;
+  // never guess from the English delivery_label or expose an unknown one.
   const subject = /^Held · (.+) changed$/.exec(reason)?.[1];
   if (subject) {
     const known = Object.hasOwn(changedSubjects, subject) ? changedSubjects[subject] : null;

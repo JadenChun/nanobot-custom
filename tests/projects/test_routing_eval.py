@@ -24,8 +24,6 @@ def _base_proposal(case: RoutingEvalCase, **overrides: Any) -> dict[str, Any]:
         "executable_in_inc3": False,
         "project_id": None,
         "project_name": None,
-        "outcome_id": None,
-        "outcome_objective": None,
         "destination_assignment_id": None,
         "destination_session_key": None,
         "destination_label": None,
@@ -51,7 +49,6 @@ def _base_proposal(case: RoutingEvalCase, **overrides: Any) -> dict[str, Any]:
         "fit_rationale": "Test rationale",
         "warnings": [],
         "clarification_prompt": None,
-        "owner_action_hint": None,
     }
     payload.update(overrides)
     return payload
@@ -80,7 +77,7 @@ def test_default_corpus_covers_all_required_wp10_scenarios() -> None:
     assert required_categories <= categories
     assert len(corpus) >= 19
 
-    # Verify two-project conversation covers all 5 routing modes + confirm_decision + clarify.
+    # Verify two-project conversation covers all 5 routing modes + clarify.
     modes_covered = {mode for case in corpus for mode in case.expected.allowed_modes}
     assert {
         "read_only",
@@ -88,7 +85,6 @@ def test_default_corpus_covers_all_required_wp10_scenarios() -> None:
         "steer_active",
         "queue_next_turn",
         "start_fresh",
-        "confirm_decision",
         "clarify",
     } <= modes_covered
     assert {
@@ -192,13 +188,11 @@ async def test_negative_instruction_fails_if_mock_proposes_saving_rm_25000() -> 
         if case.case_id == "negative_instruction_budget":
             return _base_proposal(
                 case,
-                mode="confirm_decision",
-                executable_in_inc3=True,
+                mode="reuse_idle",
                 project_id="proj_acme",
                 project_name="Acme Proposal",
                 destination_assignment_id="asgn_acme_drafting",
                 instruction="Save budget ceiling RM 25,000 for Drafting.",
-                owner_action_hint="projects.question.resolve",
             )
         return reference(case)
 

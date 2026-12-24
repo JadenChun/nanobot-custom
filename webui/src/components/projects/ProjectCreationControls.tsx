@@ -163,8 +163,6 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
         </details>
       </> : <>
         <strong>{[item.title, item.role].filter(Boolean).join(" · ")}</strong>
-        <p>{project.outcomes.find(o => o.id === item.outcome_id)?.objective
-          ?? item.outcome_id ?? t("projects.assignments.projectLevel")}</p>
         <p className="break-all">{t("projects.creation.sandbox", { workspace: item.workspace })}</p>
         <p>{[item.preset, item.model, item.effort].filter(Boolean).join(" · ")}</p>
         {item.replaces && <p className="break-all">{t("projects.creation.replace")} · {item.replaces}</p>}
@@ -204,7 +202,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
       description={t("projects.creation.removeHint", {
         path: removal?.item.worktree_path, branch: removal?.item.worktree_branch,
       })}
-      confirmLabel={t("projects.creation.remove")} keepLabel={t("projects.outcomes.cancel")}
+      confirmLabel={t("projects.creation.remove")} keepLabel={t("projects.actions.cancel")}
       changed={stale || (removal !== null && !options.items.some(item =>
         item.preview_id === removal.item.preview_id && item.digest === removal.item.digest
         && item.worktree_removable))}
@@ -219,7 +217,7 @@ export function ProjectCreationControls({ project, options, transport, onRefresh
           preview_id: exit.item.preview_id, digest: exit.item.digest,
         })}>{t(exit.step === "abandon" ? "projects.creation.confirmAbandon" : "projects.creation.confirmDiscard")}</button>
         <button type="button" className={dispatchButton} disabled={busy} onClick={() => setExit(null)}>
-          {t("projects.outcomes.cancel")}
+          {t("projects.actions.cancel")}
         </button>
       </div>
     </div>}

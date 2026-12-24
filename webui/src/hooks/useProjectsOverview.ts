@@ -583,7 +583,7 @@ export function useProjectsOverview(
     }
   }, [pollingMode, staleReason]);
 
-  // Listen for Desktop focus, pageshow, and Mobile wake / gateway-ready events.
+  // Listen for Desktop focus, pageshow, Mobile wake / gateway-ready, and question changes.
   useEffect(() => {
     if (!enabled) return;
     const triggerIfVisible = () => {
@@ -597,12 +597,14 @@ export function useProjectsOverview(
     window.addEventListener("online", triggerIfVisible);
     window.addEventListener("nanobot-native-resume", triggerIfVisible);
     window.addEventListener("nanobot:desktop-gateway-ready", triggerIfVisible);
+    window.addEventListener("questions-invalidated", triggerIfVisible);
     return () => {
       window.removeEventListener("focus", triggerIfVisible);
       window.removeEventListener("pageshow", triggerIfVisible);
       window.removeEventListener("online", triggerIfVisible);
       window.removeEventListener("nanobot-native-resume", triggerIfVisible);
       window.removeEventListener("nanobot:desktop-gateway-ready", triggerIfVisible);
+      window.removeEventListener("questions-invalidated", triggerIfVisible);
     };
   }, [enabled]);
 

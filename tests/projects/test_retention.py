@@ -12,7 +12,7 @@ import pytest
 
 from kohaku.config.schema import SuperAgentConfig, SuperAgentRetentionConfig
 from kohaku.projects.memory_guard import ProjectMemoryGuard
-from kohaku.projects.models import SourceOrigin, WorkEntryPayload
+from kohaku.projects.models import SourceOrigin
 from kohaku.projects.mutations import ProjectsMutationService
 from kohaku.projects.presentations import PresentationItem, PresentationStore
 from kohaku.projects.retention import ProjectsRetentionRuntime, sweep_presentations
@@ -47,42 +47,31 @@ async def card_ids(store: WorkStore) -> set[str]:
 async def test_retention_old_delivered_recent_and_unresolved_presentations(tmp_path: Path) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner")
     project = await store.create_project(name="Project")
-    question = await store.append_work_entry(
-        project_id=project.id, kind="question", actor_kind="worker", actor_id="worker",
-        payload=WorkEntryPayload(summary="Approve?", question_status="open"),
-    )
     await card(store, "old-delivered", OLD, [])
     await card(store, "boundary", NOW - timedelta(days=7), [])
     await card(store, "recent", NOW - timedelta(days=1), [])
-    await card(store, "unresolved", OLD, [PresentationItem(
-        ordinal=1, item_type="question", item_id=question.id, project_id=project.id, label="Approve?",
-    )])
     await card(store, "aggregate", OLD, [PresentationItem(
         ordinal=1, item_type="project", item_id=project.id, label="Project",
     )])
     await card(store, "proposal", OLD, [PresentationItem(
         ordinal=1, item_type="proposal", item_id="proposal-pending", label="Review suggestion",
     )])
-    await card(store, "unknown-question", OLD, [PresentationItem(
-        ordinal=1, item_type="question", item_id="missing-question", label="Unknown question",
+    await card(store, "unknown-assignment", OLD, [PresentationItem(
+        ordinal=1, item_type="assignment", item_id="missing-assignment", label="Unknown session",
     )])
     counts = await sweep_presentations(store, SuperAgentRetentionConfig(), now=NOW)
-    assert counts.presentations_deleted == 1
-    assert counts.presentations_kept_unresolved == 4
-    assert await card_ids(store) == {"boundary", "recent", "unresolved", "aggregate", "proposal", "unknown-question"}
+    assert counts.presentations_deleted == 2
+    assert counts.presentations_kept_unresolved == 2
+    assert await card_ids(store) == {"boundary", "recent", "proposal", "unknown-assignment"}
     assert await store.schema_version() == CURRENT_SCHEMA_VERSION
     assert (await sweep_presentations(store, SuperAgentRetentionConfig(), now=NOW)).presentations_deleted == 0
 
 
-async def test_retention_resolved_question_deleted_corrupt_card_retained(tmp_path: Path) -> None:
+async def test_retention_finished_card_deleted_corrupt_card_retained(tmp_path: Path) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner")
     project = await store.create_project(name="Project")
-    question = await store.append_work_entry(
-        project_id=project.id, kind="question", actor_kind="worker", actor_id="worker",
-        payload=WorkEntryPayload(summary="Answered", question_status="resolved"),
-    )
-    await card(store, "resolved", OLD, [PresentationItem(
-        ordinal=1, item_type="question", item_id=question.id, project_id=project.id, label="Answered",
+    await card(store, "finished", OLD, [PresentationItem(
+        ordinal=1, item_type="project", item_id=project.id, label="Project",
     )])
     await card(store, "corrupt", OLD, [])
     await store.run_write(lambda conn: conn.execute(
@@ -93,15 +82,13 @@ async def test_retention_resolved_question_deleted_corrupt_card_retained(tmp_pat
     assert await card_ids(store) == {"corrupt"}
 
 
-@pytest.mark.parametrize("protected", ["held", "dispatch", "launch"])
+@pytest.mark.parametrize("protected", ["dispatch", "launch"])
 async def test_retention_keeps_cards_referenced_by_unresolved_work(tmp_path: Path, protected: str) -> None:
     destination = backend(tmp_path)
     source = await seed(destination)
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner")
     await link(store, source)
-    if protected == "held":
-        await store.update_outcome("o", expected_revision=1, held=True)
-    elif protected == "dispatch":
+    if protected == "dispatch":
         queue = DestinationRoutedQueue(destination)
         await dispatcher(store, queue, "next_turn").confirm_dispatch(
             **request(source), operation_id="dispatch", actor_id="owner",

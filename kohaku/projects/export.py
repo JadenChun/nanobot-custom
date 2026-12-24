@@ -22,13 +22,10 @@ PROJECT_PRESENTATION_ITEM_SQL = """
 json_extract(item.value, '$.project_id') = :project
        OR (json_extract(item.value, '$.item_type') = 'project'
            AND json_extract(item.value, '$.item_id') = :project)
-       OR (json_extract(item.value, '$.item_type') = 'outcome'
-           AND json_extract(item.value, '$.item_id') IN
-               (SELECT id FROM outcomes WHERE project_id = :project))
        OR (json_extract(item.value, '$.item_type') = 'assignment'
            AND json_extract(item.value, '$.item_id') IN
                (SELECT id FROM assignments WHERE project_id = :project))
-       OR (json_extract(item.value, '$.item_type') IN ('question','decision','proposal')
+       OR (json_extract(item.value, '$.item_type') = 'proposal'
            AND json_extract(item.value, '$.item_id') IN
                (SELECT id FROM work_entries WHERE project_id = :project))
 """

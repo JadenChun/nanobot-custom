@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,7 +19,6 @@ from kohaku.projects import (
     ProjectsInvalidationCoordinator,
     ProjectsReadProjection,
     SourceOrigin,
-    WorkEntryPayload,
     WorkStore,
 )
 from kohaku.projects.creation import ProjectCreation
@@ -48,17 +46,21 @@ ORIGIN = "https://mobile.tail1234.ts.net"
 
 PROJECT_MUTATION_ACTIONS = (
     "projects.project.create",
-    "projects.outcome.create",
-    "projects.outcome.update",
     "projects.assignment.attach",
     "projects.assignment.end",
     "projects.assignment.archive",
     "projects.assignment.reconnect",
-    "projects.question.resolve",
-    "projects.decision.correct",
     "projects.artifact.share",
     "projects.artifact.revoke",
     "projects.project.purge",
+)
+
+
+REMOVED_ACTIONS = (
+    "projects.outcome.create",
+    "projects.outcome.update",
+    "projects.question.resolve",
+    "projects.decision.correct",
 )
 
 
@@ -119,7 +121,6 @@ def _setup_mobile_edge(
         work_store,
         source_reader=sessions,
         session_metadata_reader=sessions,
-        invalidation_coordinator=invalidator,
         mutations_enabled=mutations is not None,
     )
     ws_cfg = WebSocketConfig(host="127.0.0.1", token="desktop-secret")
@@ -154,7 +155,7 @@ def _setup_mobile_edge(
     return access_store, tokens, services, edge, http
 
 
-def test_mobile_registry_registers_all_10_projects_mutations_as_owner_submit() -> None:
+def test_mobile_registry_registers_projects_mutations_as_owner_submit() -> None:
     registry = load_registry()
     for action in PROJECT_MUTATION_ACTIONS:
         spec = registry.mutations.get(action)
@@ -292,7 +293,7 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
         assert replay_frame["result"]["decision"] == "replayed"
         assert len(await work_store.list_projects()) == 1
 
-        # Question resolution direct_input_conflict surfaces 409 via Mobile edge cleanly
+        # A stale revision surfaces 409 via the Mobile edge cleanly
         worker_key = "websocket:mob-worker"
         sessions.upsert_session_metadata(
             worker_key, {"webui": True, "title": "Mob Worker"}, create_if_absent=True
@@ -302,7 +303,7 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
             writer = SourceTurnWriter(backend.source, owner_exec, run_id="r1")
             writer.begin_root_turn(turn_id="t1")
             writer.append_message({"role": "user", "content": "Start"})
-            writer.append_message({"role": "assistant", "content": "Asking question"})
+            writer.append_message({"role": "assistant", "content": "Working"})
             writer.settle_root_turn("completed", turn_id="t1")
         s1 = sessions.read_saved_source_metadata(worker_key)
         assert s1 is not None
@@ -313,51 +314,51 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
             generation=s1.state.generation,
         )
         asg = await work_store.link_session(origin=origin, project_id=project_id, role="Research")
-        q_entry = await work_store.append_work_entry(
-            project_id=project_id,
-            assignment_id=asg.id,
-            kind="question",
-            actor_kind="worker",
-            actor_id=worker_key,
-            subject="scope",
-            payload=WorkEntryPayload(
-                summary="Approve scope?",
-                source_origin=origin,
-                source_revision=int(s1.state.revision),
-                question_status="open",
-            ),
-        )
-        # Intervening direct user input in canonical transcript
-        tid2 = f"t2-{uuid.uuid4().hex[:6]}"
-        async with acquire_execution(backend, worker_key, run_id="r2") as owner_exec2:
-            writer2 = SourceTurnWriter(backend.source, owner_exec2, run_id="r2")
-            writer2.begin_root_turn(turn_id=tid2)
-            writer2.append_message({"role": "user", "content": "Wait — include support costs too"})
-            writer2.append_message({"role": "assistant", "content": "Added"})
-            writer2.settle_root_turn("completed", turn_id=tid2)
-
         conflict_frame = await edge.handle_ws_frame(
             owner_id,
             1,
             {
                 "type": "mutation",
                 "envelope": _envelope_dict(
-                    request_id="req_q_conflict",
+                    request_id="req_stale_end",
                     installation_id="install-owner-m",
                     principal=owner_id.installation_id,
-                    action="projects.question.resolve",
+                    action="projects.assignment.end",
                     payload={
                         "project_id": project_id,
-                        "question_entry_id": q_entry.id,
-                        "expected_revision": q_entry.revision,
-                        "answer_value": "Yes",
+                        "assignment_id": asg.id,
+                        "expected_revision": asg.revision + 1,
                     },
                 ),
             },
         )
         assert conflict_frame["ok"] is False
-        assert conflict_frame["error"] == "direct_input_conflict"
+        assert conflict_frame["error"] == "revision_conflict"
         assert conflict_frame["status_code"] == 409
+
+        # Removed actions are refused before they reach the gateway
+        for index, action in enumerate(REMOVED_ACTIONS):
+            assert load_registry().mutations.get(action) is None, action
+            assert not mobile_mutation_allowed(("owner", "chat.write"), action)
+            assert not mobile_frame_allowed(
+                ("owner", "chat.write"), {"type": "webui_request", "action": action}
+            )
+            refused = await edge.handle_ws_frame(
+                owner_id,
+                1,
+                {
+                    "type": "mutation",
+                    "envelope": _envelope_dict(
+                        request_id=f"req_removed_{index}",
+                        installation_id="install-owner-m",
+                        principal=owner_id.installation_id,
+                        action=action,
+                        payload={"project_id": project_id},
+                    ),
+                },
+            )
+            assert refused["ok"] is False, action
+            assert refused["error"] == "operation_not_allowed", action
 
         # dispatch_webui_mutation checks mobile_revalidator and rejects after revocation
         http.mobile_revalidator = lambda _conn: _async_bool(True)
@@ -367,15 +368,11 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
         )
         ws_out = await http.dispatch_webui_mutation(
             mobile_ws_conn,
-            "projects.outcome.create",
-            {
-                "operation_id": "req_ws_out_1",
-                "project_id": project_id,
-                "objective": "Mobile WS Outcome",
-            },
+            "projects.project.create",
+            {"operation_id": "req_ws_out_1", "name": "Mobile WS Project"},
         )
         assert ws_out.status_code == 200
-        assert json.loads(bytes(ws_out.body))["outcome"]["objective"] == "Mobile WS Outcome"
+        assert json.loads(bytes(ws_out.body))["project"]["name"] == "Mobile WS Project"
 
         # Revoke owner device and invalidate validator
         access_store.revoke_device("install-owner-m")
@@ -383,12 +380,8 @@ async def test_mobile_mutation_envelope_propagation_replay_non_owner_revocation_
         http.mobile_revalidator = lambda _conn: _async_bool(False)
         revoked_ws = await http.dispatch_webui_mutation(
             mobile_ws_conn,
-            "projects.outcome.create",
-            {
-                "operation_id": "req_ws_out_2",
-                "project_id": project_id,
-                "objective": "Should Fail",
-            },
+            "projects.project.create",
+            {"operation_id": "req_ws_out_2", "name": "Should Fail"},
         )
         assert revoked_ws.status_code == 403
 

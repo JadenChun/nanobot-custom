@@ -18,7 +18,7 @@ from kohaku.config.schema import Config
 from kohaku.context.memory_pipeline import MemoryPipeline, MemorySearchTool, Rollout
 from kohaku.context_repo.policy import ResourceAccessPolicy
 from kohaku.projects.memory_guard import ProjectMemoryGuard
-from kohaku.projects.models import SourceOrigin, WorkEntryPayload
+from kohaku.projects.models import SourceOrigin
 from kohaku.projects.store import WorkStore
 from kohaku.providers.base import LLMProvider, LLMResponse, ToolCallRequest
 from kohaku.session.manager import Session
@@ -386,7 +386,7 @@ async def test_pending_rollout_extraction_dream_and_fts5_purge_after_exclusion(
         await loop.aclose()
 
 
-async def test_prompt_context_eligibility_blocks_cross_project_cached_decisions(
+async def test_prompt_context_eligibility_blocks_project_sections_and_other_sessions(
     tmp_path: Path,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-1")
@@ -402,30 +402,14 @@ async def test_prompt_context_eligibility_blocks_cross_project_cached_decisions(
     )
     await store.link_session(origin=acme_origin, project_id=acme.id, role="drafting")
     await store.link_session(origin=beacon_origin, project_id=beacon.id, role="drafting")
-    await store.append_work_entry(
-        project_id=acme.id,
-        kind="decision",
-        actor_kind="owner",
-        actor_id="owner-1",
-        subject="budget_ceiling",
-        payload=WorkEntryPayload(summary="Use RM 25,000 for Acme"),
-    )
-
     guard = ProjectMemoryGuard(store)
     assert guard.is_prompt_context_eligible(
         "webui:beacon",
         project_id=beacon.id,
         incarnation="inc-2",
         generation=0,
-        prompt_text="General workspace memory: prefer concise proposals.",
         section_ids=("identity", "memory"),
     ) is True
-    # Leaked Acme decision text in cached prompt -> rejected
-    assert guard.is_prompt_context_eligible(
-        "webui:beacon",
-        project_id=beacon.id,
-        prompt_text="Cached context: Use RM 25,000 for Acme",
-    ) is False
     # Forbidden turn-only project section inside cached template -> rejected
     assert guard.is_prompt_context_eligible(
         "webui:beacon",

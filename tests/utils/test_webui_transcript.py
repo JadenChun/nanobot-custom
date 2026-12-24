@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -2098,3 +2099,43 @@ def test_build_response_schema(monkeypatch, tmp_path) -> None:
     assert out["schemaVersion"] == WEBUI_TRANSCRIPT_SCHEMA_VERSION
     assert out["sessionKey"] == key
     assert len(out["messages"]) == 1
+
+
+def test_old_confirm_decision_card_in_saved_history_still_reads(tmp_path, monkeypatch) -> None:
+    # Goals and decisions were removed; chats saved before that keep their cards.
+    monkeypatch.setattr("kohaku.config.paths.get_data_dir", lambda: tmp_path)
+    key = "websocket:t-old-card"
+    card = json.dumps({
+        "proposal_id": "prop_old",
+        "mode": "confirm_decision",
+        "executable_in_inc3": True,
+        "project_id": "p",
+        "outcome_id": "out_old",
+        "outcome_objective": "Ship",
+        "owner_action_hint": "projects.question.resolve",
+    })
+    append_transcript_object(key, {"event": "user", "chat_id": "t-old-card", "text": "Use it"})
+    append_transcript_object(key, {
+        "event": "message",
+        "chat_id": "t-old-card",
+        "text": "propose_work_action({})",
+        "kind": "tool_hint",
+        "tool_events": [{
+            "phase": "end",
+            "call_id": "call-old",
+            "name": "propose_work_action",
+            "arguments": {},
+            "result": card,
+        }],
+    })
+    append_transcript_object(key, {"event": "turn_end", "chat_id": "t-old-card"})
+
+    thread = build_webui_thread_response(key)
+
+    assert thread is not None
+    results = [
+        event["result"]
+        for message in thread["messages"]
+        for event in message.get("toolEvents", [])
+    ]
+    assert results == [card]

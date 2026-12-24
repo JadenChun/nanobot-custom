@@ -5,8 +5,7 @@
     "failed": "無法傳送回答。請再試一次。",
     "submit": "送出",
     "retry": "無法載入問題。重試",
-    "waiting": "等待你回答",
-    "legacy": "回答只會儲存到看板，工作階段不會繼續。"
+    "waiting": "等待你回答"
   },
   "board": {
     "title": "看板",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "重試",
       "back": "返回",
       "toggleSidebar": "切換側邊欄",
-      "refreshProjects": "重新整理專案"
+      "refreshProjects": "重新整理專案",
+      "cancel": "取消"
     },
     "approval": {
       "separateLabel": "執行時期核准 · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "新增資料夾",
       "folderLabel": "資料夾路徑"
     },
-    "question": {
-      "cardAria": "工作問題：{{title}}",
-      "forRecipient": "用於 {{recipient}}",
-      "savedFallback": "已儲存決定：{{value}}",
-      "savedDispatched": "已儲存並派送。",
-      "saveOnlyNotice": "僅儲存 · 未自動傳送任何訊息。",
-      "saveFailed": "無法儲存決定，請再試一次。",
-      "alreadyResolvedValue": "已解決：{{value}}（版本 {{revision}}）",
-      "alreadyResolved": "此問題已解決。",
-      "alreadyResolvedHint": "請使用「修正決定」更新已儲存的值。",
-      "directInputConflictTitle": "此問題提出後，關聯對話中出現了新的直接輸入",
-      "directInputConflictHint": "儲存前請先檢視以下訊息。直接輸入的內容絕不會自動轉發。",
-      "confirmMeaningAndSave": "確認含義並儲存",
-      "markUnrelatedAndSave": "標記為無關並儲存",
-      "directInputObserved": "最近的直接對話輸入：",
-      "customAnswer": "自訂回答",
-      "addReason": "新增原因",
-      "reasonPlaceholder": "原因（選填）",
-      "customAnswerLabel": "決定內容",
-      "customAnswerPlaceholder": "輸入決定值…",
-      "saveDecision": "儲存決定"
-    },
-    "decisions": {
-      "heading": "已做決定",
-      "correctAction": "修正決定",
-      "correctFailed": "無法更新決定。",
-      "newValueLabel": "新值",
-      "newValuePlaceholder": "新的決定值",
-      "saveCorrection": "儲存修正"
-    },
-    "flaggedResults": {
-      "heading": "需要覆核的結果",
-      "badge": "需要覆核"
-    },
-    "outcomes": {
-      "new": "新增目標",
-      "objectiveLabel": "目標說明",
-      "objectivePlaceholder": "例如：準備成本章節",
-      "criteriaLabel": "驗收條件（選填）",
-      "criteriaPlaceholder": "已確認支援費用比較與預算上限",
-      "createSubmit": "建立目標",
-      "created": "目標已建立。",
-      "createFailed": "無法建立目標。",
-      "updated": "目標已更新。",
-      "updateFailed": "無法更新目標。",
-      "accept": "接受",
-      "hold": "暫停",
-      "resume": "繼續",
-      "cancel": "取消",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "重新開啟",
-      "disposition": {
-        "open": "未完成",
-        "accepted": "已接受",
-        "cancelled": "已取消"
-      }
-    },
     "assignments": {
       "linkChat": "連結對話",
-      "projectLevel": "整個專案",
       "pickExistingChat": "選擇現有對話",
       "attached": "已將對話連結為 {{role}}。",
       "attachFailed": "無法連結對話。",
@@ -2335,7 +2271,7 @@
       "cardAria": "工作建議：{{mode}}",
       "dismiss": "關閉建議",
       "clarificationTitle": "執行前需要進一步釐清",
-      "clarificationFallback": "請明確說明您指的是哪個專案、目標或決策。",
+      "clarificationFallback": "請明確說明您指的是哪個專案或目標。",
       "fullPrompt": "完整提示詞",
       "instructionLabel": "建議指令",
       "localityDisclosureFallback": "內容將傳送至 {{locality}}（{{provider}} / {{model}}）。",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "未授與新的資料夾存取權",
       "accessGrantBlocked": "預覽模式不允許變更資料夾存取權",
       "noFolderAttached": "未附加資料夾",
-      "confirmedSaved": "已確認並儲存。",
-      "confirmFailed": "無法確認決策，請再試一次。",
       "previewOnlyNotice": "建議預覽（Increment 3 中已停用傳送）",
       "explicitOwnerConfirmHint": "需要擁有者明確確認",
       "readOnlyNotice": "唯讀摘要",
@@ -2358,7 +2292,6 @@
         "steer_active": "引導進行中工作階段",
         "queue_next_turn": "下一輪執行",
         "start_fresh": "新增工作階段",
-        "confirm_decision": "確認決策",
         "clarify": "需要釐清"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "僅此操作",
         "session_default": "工作階段預設",
         "role_default": "角色預設"
-      },
-      "confirmActions": {
-        "resolveQuestion": "確認並儲存決策",
-        "correctDecision": "確認並更正決策",
-        "updateOutcome": "確認並更新結果",
-        "attachAssignment": "確認並連結對話"
       }
     },
     "title": "專案",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "核准",
-      "review": "審查",
       "question": "問題",
       "needsYou": "需要你處理",
       "needsKind": "需要你處理 · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "無法重複使用首頁聊天",
       "workspaceMismatch": "工作區存取權限不符",
       "projectArchived": "專案已封存",
-      "outcomeClosed": "成果無法使用或已關閉",
       "reconnectRequired": "請先重新連線此聊天",
       "authorizationInterrupted": "授權已中斷",
       "authorizationTimedOut": "授權逾時",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} 個需要你處理",
       "projects_one": "{{count}} 個專案",
       "projects_other": "{{count}} 個專案",
-      "openOutcomes_one": "{{count}} 個未完成成果",
-      "openOutcomes_other": "{{count}} 個未完成成果",
       "archivedSessions_one": "已封存的工作階段（{{count}}）",
       "archivedSessions_other": "已封存的工作階段（{{count}}）",
       "pastSessions_one": "過往工作階段（{{count}}）",
-      "pastSessions_other": "過往工作階段（{{count}}）",
-      "needsReview_one": "{{count}} 個需要審查",
-      "needsReview_other": "{{count}} 個需要審查"
+      "pastSessions_other": "過往工作階段（{{count}}）"
     },
     "card": {
       "sessions": "工作階段",
       "folders": "資料夾",
       "more": "{{name}} 的更多操作",
-      "change": "變更",
       "fullReport": "顯示完整報告",
       "lessReport": "收合",
       "linkHint": "在此專案中追蹤現有對話。對話本身不會改變。",
@@ -2497,7 +2417,7 @@
       "export": "匯出資料",
       "delete": "刪除專案…",
       "deleteTitle": "刪除此專案？",
-      "deleteDescription": "將刪除專案、目標、工作紀錄和共享快照。聊天和記憶排除紀錄會保留，專案聊天仍不會進入全域記憶。此操作無法復原。",
+      "deleteDescription": "將刪除專案、工作紀錄和共享快照。聊天和記憶排除紀錄會保留，專案聊天仍不會進入全域記憶。此操作無法復原。",
       "deleteConfirm": "刪除專案",
       "keep": "保留專案",
       "typeName": "請準確輸入專案名稱：{{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "需要核准工具",
       "external": "等待外部工作",
       "question": "需要你回答",
-      "review": "需要你審核",
       "last": "上次已知狀態",
       "interrupted": "繼續之前請檢查輸出。",
       "lastReport": "上次報告：{{summary}}",

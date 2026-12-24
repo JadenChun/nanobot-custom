@@ -5,7 +5,7 @@ import { isWorkProposalStale } from "@/lib/workProposals";
 import { NewSessionButton, ProjectCreationControls } from "./ProjectCreationControls";
 import { WorkProposalCard } from "./WorkProposalCard";
 import type { WorkProposalPayload } from "@/lib/projects-types";
-import { collectDispatches, dispatchButton, dispatchStatusLabel, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
+import { collectDispatches, dispatchStatusLabel, DispatchStatusBadge } from "@/components/projects/DispatchStatusBadge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -16,7 +16,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
-  Eye,
   Folder,
   Loader2,
   Menu,
@@ -34,7 +33,6 @@ import { isProjectDetailStale, type ProjectsStaleReason } from "@/hooks/useProje
 import {
   archiveProjectAssignment,
   attachProjectAssignment,
-  correctProjectDecision,
   createProject,
   createProjectOperationId,
   downloadProjectExport,
@@ -48,8 +46,6 @@ import {
 import type {
   ApprovalTargetPayload,
   AttentionItemPayload,
-  FlaggedResultPayload,
-  ProjectDecisionPayload,
   ProjectDetailResponse,
   ProjectOverviewPayload,
   ProjectsOverviewResponse,
@@ -61,7 +57,6 @@ import type { ApprovalDecisionPayload, ChatSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { getMobileRuntime } from "@/lib/mobile-runtime";
 import { useOptionalClient } from "@/providers/ClientProvider";
-import { WorkQuestionCard } from "./WorkQuestionCard";
 import { ProjectActionConfirm } from "./ProjectActionConfirm";
 import {
   collectProjectSessions,
@@ -71,7 +66,7 @@ import {
   formatSettlementResult,
 } from "./project-format";
 import {
-  pendingDeliveries, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
+  hasOpenRun, pendingDeliveries, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
 } from "./session-status";
 
 export interface ProjectsViewProps {
@@ -118,8 +113,6 @@ export interface ProjectsViewProps {
     target: ApprovalTargetPayload,
     decision: ApprovalDecisionPayload["decision"],
   ) => Promise<void> | void;
-  focusDecisionJump?: { projectId: string; decisionEntryId: string } | null;
-  onClearFocusDecisionJump?: () => void;
 }
 
 function staleReasonLabel(reason: ProjectsStaleReason | null | undefined, t: TFunction): string {
@@ -341,8 +334,6 @@ function ProjectsSection({
   onMutated,
   onStartNewChat,
   onApproveRuntimeApproval,
-  focusDecisionJump = null,
-  onClearFocusDecisionJump,
 }: ProjectsViewProps & { controls: React.ReactNode }) {
   const { t } = useTranslation();
   const clientCtx = useOptionalClient();
@@ -366,36 +357,6 @@ function ProjectsSection({
       ?? Object.values(detailsByProjectId).some((detail) => detail.mutations_enabled === true)
     ),
   );
-
-  const ensureProjectExpanded = (projectId: string) => {
-    if (expandedIds.has(projectId)) return;
-    if (onToggleProject) {
-      onToggleProject(projectId);
-    } else {
-      setLocalExpandedIds((current) => {
-        const next = new Set(current);
-        next.add(projectId);
-        return next;
-      });
-    }
-    onExpandProject?.(projectId);
-  };
-
-  useEffect(() => {
-    if (!focusDecisionJump) return;
-    if (!expandedIds.has(focusDecisionJump.projectId)) {
-      if (onToggleProject) {
-        onToggleProject(focusDecisionJump.projectId);
-      } else {
-        setLocalExpandedIds((current) => {
-          const next = new Set(current);
-          next.add(focusDecisionJump.projectId);
-          return next;
-        });
-      }
-      onExpandProject?.(focusDecisionJump.projectId);
-    }
-  }, [expandedIds, focusDecisionJump, onExpandProject, onToggleProject]);
 
   const handleToggleProject = (projectId: string) => {
     const willExpand = !expandedIds.has(projectId);
@@ -660,15 +621,7 @@ function ProjectsSection({
                 transport={transport}
                 mutationsEnabled={projectMutationsEnabled}
                 availableSessions={availableSessions}
-                focusDecisionId={
-                  focusDecisionJump?.projectId === project.id
-                    ? focusDecisionJump.decisionEntryId
-                    : null
-                }
-                onClearFocusDecision={onClearFocusDecisionJump}
-                onEnsureExpanded={() => ensureProjectExpanded(project.id)}
                 onToggle={() => handleToggleProject(project.id)}
-                onRefresh={onRefresh}
                 onRefreshDetail={() => onRefreshProjectDetail ? onRefreshProjectDetail(project.id) : onRefresh()}
                 onMutated={() => onMutated ? onMutated(project.id) : onRefresh()}
                 onOpenChat={onOpenChat}
@@ -725,11 +678,7 @@ function ProjectRow({
   transport,
   mutationsEnabled,
   availableSessions,
-  focusDecisionId,
-  onClearFocusDecision,
-  onEnsureExpanded,
   onToggle,
-  onRefresh,
   onRefreshDetail,
   onMutated,
   onOpenChat,
@@ -750,11 +699,7 @@ function ProjectRow({
   transport: WebUIMutationTransport | null;
   mutationsEnabled: boolean;
   availableSessions: ChatSummary[];
-  focusDecisionId: string | null;
-  onClearFocusDecision?: () => void;
-  onEnsureExpanded: () => void;
   onToggle: () => void;
-  onRefresh: () => void;
   onRefreshDetail: () => void;
   onMutated: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
@@ -773,7 +718,7 @@ function ProjectRow({
   // Attention items come from the overview; everything in the expanded body uses details.
   const isStale = overviewIsStale || detailStale || !!detailError;
 
-  const [statusNotice, setStatusNotice] = useState<{ text: string; saveOnly?: boolean; undo?: () => void } | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ text: string; undo?: () => void } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [linkOpen, setLinkOpen] = useState(false);
@@ -803,20 +748,9 @@ function ProjectRow({
     };
   }, [confirming]);
 
-  const [correctingDecisionId, setCorrectingDecisionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (focusDecisionId) {
-      setCorrectingDecisionId(focusDecisionId);
-      onClearFocusDecision?.();
-    }
-  }, [focusDecisionId, onClearFocusDecision]);
-
   const activeSessions = useMemo(() => collectProjectSessions(project), [project]);
   const running = runningCount(project.counts.active_runs, activeSessions);
   const active = collectDispatches(activeSessions, detail?.active_dispatches);
-  const decisions = detail?.decisions ?? [];
-  const flaggedResults = detail?.flagged_results ?? [];
   const sharedArtifacts = detail?.shared_artifacts ?? [];
   const archivedSessions = detail?.archived_sessions ?? [];
   const confirmationMatches = (() => {
@@ -832,17 +766,6 @@ function ProjectRow({
     }
   })();
   const confirmationChanged = isStale || !expanded || !confirmationMatches;
-  const flaggedByAssignmentId = useMemo(() => {
-    const map = new Map<string, FlaggedResultPayload[]>();
-    for (const item of flaggedResults) {
-      if (!item.assignment_id) continue;
-      const list = map.get(item.assignment_id) ?? [];
-      list.push(item);
-      map.set(item.assignment_id, list);
-    }
-    return map;
-  }, [flaggedResults]);
-
   const sortedSessions = sortRows(activeSessions);
   // Folding a single row would cost as much space as showing it.
   const visibleSessions = expanded || sortedSessions.length <= COLLAPSED_SESSIONS + 1
@@ -1095,38 +1018,6 @@ function ProjectRow({
       {project.attention_items.length > 0 ? (
         <div className="space-y-2 px-4 pb-3.5">
           {project.attention_items.map((item) => {
-            const canResolveQuestion = Boolean(
-              item.kind === "question"
-              && item.question_entry_id
-              && typeof item.question_revision === "number"
-              && transport
-              && (detail?.mutations_enabled ?? true),
-            );
-            if (canResolveQuestion) {
-              return (
-                <WorkQuestionCard
-                  key={item.id}
-                  item={item}
-                  transport={transport}
-                  isStale={overviewIsStale}
-                  mutationsEnabled={detail?.mutations_enabled ?? true}
-                  testId={`attention-item-${item.id}`}
-                  onResolved={(receipt) => {
-                    setStatusNotice({
-                      text: receipt.readiness_label,
-                      saveOnly: !receipt.dispatched,
-                    });
-                    onMutated();
-                  }}
-                  onJumpToDecision={(decisionEntryId) => {
-                    onEnsureExpanded();
-                    setCorrectingDecisionId(decisionEntryId);
-                  }}
-                  onOpenChat={(sessionKey) => onOpenChat(sessionKey, `attention:${item.id}`)}
-                  onRefresh={onRefresh}
-                />
-              );
-            }
             if (item.kind === "approval" && item.approval_target?.approval_id && onApproveRuntimeApproval) {
               return (
                 <RuntimeApprovalAttentionCard
@@ -1162,13 +1053,6 @@ function ProjectRow({
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-foreground">{statusNotice.text}</p>
-                {statusNotice.saveOnly ? (
-                  <p className="text-[11px] text-muted-foreground">
-                    {t("projects.question.saveOnlyNotice", {
-                      defaultValue: "Saved only · nothing was auto-sent.",
-                    })}
-                  </p>
-                ) : null}
               </div>
               {statusNotice.undo ? (
                 <button type="button" onClick={statusNotice.undo} disabled={archivingId !== null}
@@ -1320,7 +1204,6 @@ function ProjectRow({
                 isStale={isStale}
                 transport={transport}
                 mutationsEnabled={mutationsEnabled}
-                flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
                 onStatusNotice={(notice) => setStatusNotice(notice)}
                 onError={(message) => setActionError(message)}
                 onMutated={onMutated}
@@ -1343,64 +1226,6 @@ function ProjectRow({
 
       {expanded ? (
         <div className="space-y-3 px-4 pb-4 empty:hidden">
-          {flaggedResults.length > 0 ? (
-            <div data-testid={`flagged-results-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
-              <h3 className="text-[13px] font-medium text-foreground">
-                {t("projects.flaggedResults.heading", { defaultValue: "Results needing review" })}
-              </h3>
-              <div className="space-y-2">
-                {flaggedResults.map((result) => (
-                  <div
-                    key={result.entry_id}
-                    data-testid={`flagged-result-${result.entry_id}`}
-                    className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[12px]"
-                  >
-                    <Eye className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="font-medium text-foreground">
-                        {result.summary}
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {result.stale_reason}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {decisions.length > 0 ? (
-            <div data-testid={`project-decisions-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
-              <h3 className="text-[13px] font-medium text-foreground">
-                {t("projects.decisions.heading", { defaultValue: "Decisions" })}
-              </h3>
-              <div className="divide-y divide-border/50 rounded-md border border-border/70">
-                {decisions.map((decision) => (
-                  <DecisionRow
-                    key={decision.entry_id}
-                    projectId={project.id}
-                    decision={decision}
-                    transport={transport}
-                    mutationsEnabled={mutationsEnabled}
-                    isStale={isStale}
-                    editing={correctingDecisionId === decision.entry_id}
-                    onStartEdit={() => setCorrectingDecisionId(decision.entry_id)}
-                    onCancelEdit={() => setCorrectingDecisionId(null)}
-                    onCorrected={(response) => {
-                      setCorrectingDecisionId(null);
-                      setStatusNotice({
-                        text: response.readiness_label,
-                        saveOnly: !response.dispatched,
-                      });
-                      onMutated();
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           {sharedArtifacts.length > 0 ? (
             <div data-testid={`shared-artifacts-${project.id}`} className="space-y-2 border-t border-border/50 pt-3">
               <h3 className="text-[13px] font-medium text-foreground">
@@ -1466,7 +1291,6 @@ function ProjectRow({
                     row={row}
                     isStale={isStale}
                     detailed
-                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
                     onOpenChat={onOpenChat}
                     archiving={archivingId === row.assignment_id}
                     onRestore={mutationsEnabled && transport ? () => void setArchived(row, false) : undefined}
@@ -1489,7 +1313,6 @@ function ProjectRow({
                     detailed
                     transport={null}
                     mutationsEnabled={false}
-                    flaggedResults={flaggedByAssignmentId.get(row.assignment_id) ?? []}
                     onOpenChat={onOpenChat}
                   />
                 ))}
@@ -1527,149 +1350,6 @@ function ProjectRow({
         />
       ) : null}
     </article>
-  );
-}
-
-function DecisionRow({
-  projectId,
-  decision,
-  transport,
-  mutationsEnabled,
-  isStale,
-  editing,
-  onStartEdit,
-  onCancelEdit,
-  onCorrected,
-}: {
-  projectId: string;
-  decision: ProjectDecisionPayload;
-  transport: WebUIMutationTransport | null;
-  mutationsEnabled: boolean;
-  isStale: boolean;
-  editing: boolean;
-  onStartEdit: () => void;
-  onCancelEdit: () => void;
-  onCorrected: (response: { readiness_label: string; dispatched: boolean }) => void;
-}) {
-  const { t } = useTranslation();
-  const getOpId = useStableOperationId();
-  const [newValue, setNewValue] = useState(decision.value);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (editing) {
-      setNewValue(decision.value);
-      setError(null);
-    }
-  }, [decision.value, editing]);
-
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!transport || !mutationsEnabled || isStale) return;
-    const trimmedValue = newValue.trim();
-    if (!trimmedValue) return;
-    const payload = {
-      project_id: projectId,
-      decision_entry_id: decision.entry_id,
-      expected_revision: decision.revision,
-      new_value: trimmedValue,
-    };
-    const operationId = getOpId("projects.decision.correct", payload);
-    setSubmitting(true);
-    setError(null);
-    try {
-      const response = await correctProjectDecision(transport, {
-        operation_id: operationId,
-        ...payload,
-      });
-      onCorrected(response);
-    } catch (err) {
-      setError(
-        formatMutationErrorText(
-          err,
-          t("projects.decisions.correctFailed", { defaultValue: "Could not update decision." }),
-          t,
-        ),
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div data-testid={`decision-row-${decision.entry_id}`} className="px-3 py-2.5 text-[12px]">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground">{decision.subject.replace(/_/g, " ")}</span>
-            <span className="font-medium text-foreground">{decision.value}</span>
-          </div>
-          {decision.reason ? (
-            <p className="text-[11px] text-muted-foreground">{decision.reason}</p>
-          ) : null}
-        </div>
-        {mutationsEnabled && !editing ? (
-          <button
-            type="button"
-            disabled={isStale}
-            data-testid={`correct-decision-btn-${decision.entry_id}`}
-            onClick={onStartEdit}
-            aria-label={`${t("projects.decisions.correctAction")}: ${decision.subject.replace(/_/g, " ")}`}
-            className={dispatchButton}
-          >
-            {t("projects.card.change")}
-          </button>
-        ) : null}
-      </div>
-
-      {editing && mutationsEnabled ? (
-        <form
-          onSubmit={handleSubmit}
-          data-testid={`correct-decision-form-${decision.entry_id}`}
-          className="mt-2.5 space-y-2 border-t border-border/50 pt-2.5"
-        >
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <label className="sr-only" htmlFor={`decision-value-${decision.entry_id}`}>
-              {t("projects.decisions.newValueLabel", { defaultValue: "New value" })}
-            </label>
-            <input
-              id={`decision-value-${decision.entry_id}`}
-              type="text"
-              required
-              value={newValue}
-              disabled={submitting}
-              onChange={(event) => setNewValue(event.target.value)}
-              placeholder={t("projects.decisions.newValuePlaceholder", { defaultValue: "New decision value" })}
-              className="min-h-11 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-[13px] text-foreground"
-            />
-          </div>
-          {error ? (
-            <p role="alert" className="text-[12px] text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap justify-end gap-2">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onCancelEdit}
-              className="touch-target inline-flex min-h-11 items-center rounded-md px-3 text-[12px] text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-            >
-              {t("common.cancel", { defaultValue: "Cancel" })}
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || !newValue.trim() || isStale}
-              className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-              <span>{t("projects.decisions.saveCorrection", { defaultValue: "Save correction" })}</span>
-            </button>
-          </div>
-        </form>
-      ) : null}
-    </div>
   );
 }
 
@@ -1772,12 +1452,7 @@ function AttentionRow({
   const { t } = useTranslation();
   const kindLabel = formatAttentionKindLabel(item.kind, t);
   const focusId = `attention:${item.id}`;
-  const Icon =
-    item.kind === "approval"
-      ? ShieldAlert
-      : item.kind === "review"
-        ? Eye
-        : CircleHelp;
+  const Icon = item.kind === "approval" ? ShieldAlert : CircleHelp;
 
   return (
     <div
@@ -1869,7 +1544,6 @@ function SessionAssignmentRow({
   isStale,
   transport = null,
   mutationsEnabled = false,
-  flaggedResults = [],
   onStatusNotice,
   onError,
   onMutated,
@@ -1887,8 +1561,7 @@ function SessionAssignmentRow({
   isStale: boolean;
   transport?: WebUIMutationTransport | null;
   mutationsEnabled?: boolean;
-  flaggedResults?: FlaggedResultPayload[];
-  onStatusNotice?: (notice: { text: string; saveOnly?: boolean }) => void;
+  onStatusNotice?: (notice: { text: string }) => void;
   onError?: (message: string | null) => void;
   onMutated?: () => void;
   onOpenChat: (sessionKey: string, focusId?: string) => void;
@@ -1902,7 +1575,7 @@ function SessionAssignmentRow({
   const { Icon, color } = stateStyle(state);
   const { progress, attention, live_activity: live } = row;
   const deliveries = pendingDeliveries(row);
-  const active = state === "running" || state === "approval" || state === "stopping";
+  const active = hasOpenRun(row, state);
   const working = active || deliveries.length > 0;
   const stamp = active ? null : settledAt(row);
   const time = stamp && shortStamp(stamp, i18n.language);
@@ -1988,17 +1661,9 @@ function SessionAssignmentRow({
                 : t(`projects.assignments.originStatus.${row.origin_status}`)}
             </span>
           ) : null}
-          {flaggedResults.length > 0 && state !== "review" ? (
-            <span
-              data-testid={`session-needs-review-badge-${row.assignment_id}`}
-              className="text-xs font-medium text-amber-700 dark:text-amber-400"
-            >
-              {t("projects.flaggedResults.badge", { defaultValue: "Needs review" })}
-            </span>
-          ) : null}
         </div>
 
-        {/* Questions, approvals and reviews have their own card above, so rows only name the status. */}
+        {/* Questions and approvals have their own card above, so rows only name the status. */}
         {now ? (
           <p className={cn("mt-0.5 text-foreground/90 [overflow-wrap:anywhere]", !detailed && "line-clamp-1")}>{now}</p>
         ) : null}

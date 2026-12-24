@@ -84,12 +84,13 @@ export function formatObservedTimestamp(iso: string | null, locale: string, now 
   }
 }
 
-// The gateway includes approval waits and stopping turns in its refresh count.
+// The gateway includes approval waits, open questions and stopping turns in its refresh count.
 // Retain totals for sessions outside the loaded page.
 export function runningCount(active: number, rows: SessionAssignmentRowPayload[]): number {
   const waiting = rows.filter(row => row.live_activity.state === "waiting_approval"
     || row.live_activity.state === "stopping"
-    || (row.live_activity.state === "running" && (row.recovery_required || row.attention.pending_approvals.length)));
+    || (row.live_activity.state === "running" && (row.recovery_required
+      || row.attention.pending_approvals.length || row.attention.open_questions.length)));
   return Math.max(0, active - waiting.length);
 }
 
@@ -128,7 +129,6 @@ export function rowHasOwnerAttention(row: SessionAssignmentRowPayload): boolean 
   return (
     row.attention.open_questions.length > 0
     || row.attention.pending_approvals.length > 0
-    || Boolean(row.attention.needs_review_reason?.trim())
   );
 }
 
@@ -146,21 +146,7 @@ export function rowIsLiveOrAttention(row: SessionAssignmentRowPayload): boolean 
 export function collectProjectSessions(
   project: ProjectOverviewPayload,
 ): SessionAssignmentRowPayload[] {
-  const seen = new Set<string>();
-  const rows: SessionAssignmentRowPayload[] = [];
-  for (const outcome of project.outcomes) {
-    for (const row of outcome.sessions) {
-      if (seen.has(row.assignment_id)) continue;
-      seen.add(row.assignment_id);
-      rows.push(row);
-    }
-  }
-  for (const row of project.project_sessions) {
-    if (seen.has(row.assignment_id)) continue;
-    seen.add(row.assignment_id);
-    rows.push(row);
-  }
-  return rows;
+  return project.project_sessions;
 }
 
 export function collectLiveStripRows(

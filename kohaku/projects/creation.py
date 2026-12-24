@@ -64,7 +64,6 @@ class _Draft(BaseModel):
     title: str = Field(default="", max_length=512)
     preset: str = Field(default="default", max_length=128)
     effort: str | None = Field(default=None, max_length=128)
-    outcome_id: str | None = Field(default=None, max_length=128)
     proposal_id: str | None = Field(default=None, max_length=128)
     predecessor: Predecessor | None = None
 
@@ -156,22 +155,17 @@ class ProjectCreation:
             folder = proposal.workspace_scope.folder_path or str(self.sessions.workspace)
             role = proposal.role or "worker"
             slots = await self.store.list_assignments(project_id=pid, active_only=True)
-            old = next((a for a in slots if a.role == role and a.outcome_id == proposal.outcome_id), None)
-            inputs = await self.store.run_read(lambda c: dict(c.execute(
-                """SELECT subject,MAX(revision) FROM work_entries WHERE project_id=?
-                   AND kind='decision' AND subject IS NOT NULL GROUP BY subject""", (pid,)
-            ).fetchall()))
+            old = next((a for a in slots if a.role == role), None)
             proposal = proposal.model_copy(update={
                 "workspace_scope": proposal.workspace_scope.model_copy(update={"folder_path": folder}),
                 "replacement": old.role if old else None,
-                "required_inputs": inputs,
             })
             try:
                 draft = _Draft(
                     operation_id=proposal.proposal_id, project_id=pid, kind="session",
                     workspace=folder, branch=None, role=role, title=proposal.destination_label or role,
                     preset=choice.preset, effort=choice.reasoning_effort,
-                    outcome_id=proposal.outcome_id, proposal_id=proposal.proposal_id,
+                    proposal_id=proposal.proposal_id,
                     predecessor=Predecessor(
                         assignment_id=old.id, revision=old.revision, origin=old.origin,
                     ) if old else None,
@@ -297,9 +291,9 @@ class ProjectCreation:
                 expected_start_revision=p.start_revision,
                 allow_manual_overlap_override=bool(scope), confirmed_scope=scope,
                 step_revision=p.step_revision or 1, assignment_id=assignment,
-                assignment_revision=revision, expected_origin=origin, outcome_id=p.outcome_id,
+                assignment_revision=revision, expected_origin=origin,
                 mode=mode,
-                instruction=p.instruction, required_inputs=p.required_inputs or {},
+                instruction=p.instruction,
                 model_binding=p.model_choice.model_dump() if p.model_choice else None,
                 target_turn_id=p.target_turn_id, target_run_id=p.target_run_id,
                 predecessor_turn_id=p.predecessor_turn_id,
@@ -401,7 +395,6 @@ class ProjectCreation:
             preview.request = LaunchRequest(
                 request_id=draft.operation_id,
                 project_id=project.id,
-                outcome_id=draft.outcome_id,
                 role=draft.role or await self._next_role(project.id),
                 title=draft.title,
                 choice=choice,
@@ -446,23 +439,11 @@ class ProjectCreation:
     @staticmethod
     def _claim(c: sqlite3.Connection, preview: _Preview) -> None:
         if preview.draft.proposal_id:
-            frozen = c.execute(
-                "SELECT payload FROM work_proposals WHERE id=? AND state='sending'",
+            if not c.execute(
+                "SELECT 1 FROM work_proposals WHERE id=? AND state='sending'",
                 (preview.draft.proposal_id,),
-            ).fetchone()
-            if not frozen:
+            ).fetchone():
                 raise LaunchHeldError("Confirmation unavailable")
-            from kohaku.projects.assistant_tools import WorkProposalPayload
-
-            request = WorkProposalPayload.model_validate_json(frozen["payload"])
-            for subject, revision in (request.required_inputs or {}).items():
-                latest = c.execute(
-                    """SELECT MAX(revision) FROM work_entries
-                       WHERE project_id=? AND kind='decision' AND subject=?""",
-                    (preview.draft.project_id, subject),
-                ).fetchone()[0]
-                if latest != revision:
-                    raise LaunchHeldError("Project decisions changed")
         # Rejections before reservation must not leave phantom recovery cards.
         changed = c.execute(
             """UPDATE creation_previews SET state='pending'
@@ -818,7 +799,6 @@ class ProjectCreation:
             r = p.request
             item.update(
                 title=r.title,
-                outcome_id=r.outcome_id,
                 role=r.role,
                 preset=r.choice.preset,
                 model=r.choice.locality_disclosure,

@@ -24,14 +24,10 @@ from tests.webui.test_projects_mutations_http import _post_req, _setup_http, _ws
 # Explicit expectations prevent a newly added route from silently escaping coverage.
 ROUTES = {
     "projects.project.create": "/api/projects/create",
-    "projects.outcome.create": "/api/projects/outcomes/create",
-    "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
     "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
-    "projects.question.resolve": "/api/projects/questions/resolve",
-    "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
     "projects.artifact.revoke": "/api/projects/artifacts/revoke",
     "projects.project.purge": "/api/projects/purge",
@@ -171,19 +167,17 @@ async def test_creation_dispatch_and_legacy_field_limits_return_invalid_request(
     confirmation = dict(operation_id="confirm", project_id="p", preview_id="draft", digest="digest")
     cases: list[tuple[str, dict[str, Any], str, Any]] = []
     for field in (
-        "operation_id", "project_id", "outcome_id", "step_id", "assignment_id",
+        "operation_id", "project_id", "step_id", "assignment_id",
         "target_run_id", "target_turn_id", "predecessor_turn_id",
     ):
         cases.append(("projects.dispatch.confirm", dispatch_payload, field, "x" * 129))
     cases.extend([
         ("projects.dispatch.confirm", dispatch_payload, "instruction", "x" * 16_385),
-        ("projects.dispatch.confirm", dispatch_payload, "required_inputs", {str(i): 1 for i in range(65)}),
-        ("projects.dispatch.confirm", dispatch_payload, "required_inputs", {"x" * 129: 1}),
     ])
     for field, maximum in {
         "operation_id": 128, "project_id": 128, "workspace": 4096,
         "branch": 64, "checkout_id": 128, "role": 512, "title": 512,
-        "preset": 128, "effort": 128, "outcome_id": 128,
+        "preset": 128, "effort": 128,
     }.items():
         cases.append(("projects.creation.preview", draft, field, "x" * (maximum + 1)))
     for field, maximum in request_limits.ORIGIN_FIELD_LIMITS:
@@ -214,13 +208,8 @@ async def test_creation_dispatch_and_legacy_field_limits_return_invalid_request(
         ("projects.project.create", {"name": "Project"}, "purpose", "x" * 16_385),
         ("projects.project.create", {"name": "Project"}, "workspace_refs", ["x"] * 65),
         ("projects.project.create", {"name": "Project"}, "workspace_refs", ["x" * 4097]),
-        ("projects.outcome.create", {"project_id": "p"}, "objective", "x" * 4097),
-        ("projects.outcome.create", {"project_id": "p", "objective": "Goal"}, "criteria", "x" * 16_385),
-        ("projects.outcome.update", {"project_id": "p", "outcome_id": "o", "expected_revision": 1}, "next_action", "x" * 4097),
         ("projects.assignment.attach", {"project_id": "p", "role": "Worker"}, "session_key", "x" * (request_limits.MAX_SESSION_KEY_CHARS + 1)),
         ("projects.assignment.attach", {"project_id": "p", "session_key": "websocket:worker"}, "role", "x" * 513),
-        ("projects.question.resolve", {"project_id": "p", "question_entry_id": "q", "expected_revision": 1}, "answer_value", "x" * 16_385),
-        ("projects.decision.correct", {"project_id": "p", "decision_entry_id": "d", "expected_revision": 1}, "new_value", "x" * 16_385),
         ("projects.artifact.revoke", {"project_id": "p", "artifact_id": "a"}, "reason", "x" * 16_385),
         ("projects.artifact.share", {"project_id": "p", "target_assignment_id": "a", "source_session_key": "websocket:worker"}, "source_path", "x" * 4097),
         ("projects.artifact.share", {"project_id": "p", "target_assignment_id": "a", "source_session_key": "websocket:worker", "source_path": "file"}, "label", "x" * 513),
@@ -271,16 +260,3 @@ def test_origin_limits_allow_long_channel_session_keys() -> None:
     assert request_limits.origin_field_error(
         {**origin, "incarnation": "i" * 129}, label="predecessor.origin"
     ) == "predecessor.origin.incarnation allows at most 128 characters"
-
-
-def test_direct_input_resolution_bounds_observed_event_ids() -> None:
-    from pydantic import ValidationError
-
-    from kohaku.projects.mutations import DirectInputResolution
-
-    base = {"disposition": "confirm_meaning", "observed_source_revision": 1}
-    DirectInputResolution.model_validate({**base, "observed_event_ids": ["e" * 128] * 64})
-    with pytest.raises(ValidationError):
-        DirectInputResolution.model_validate({**base, "observed_event_ids": ["e"] * 65})
-    with pytest.raises(ValidationError):
-        DirectInputResolution.model_validate({**base, "observed_event_ids": ["e" * 129]})

@@ -79,6 +79,7 @@ from kohaku.webui.dev import WebUIDevError, WebUIDevServer
 from kohaku.webui.session_processes import SessionProcesses
 
 if TYPE_CHECKING:
+    from kohaku.agent.questions import AskUserTool
     from kohaku.agent.tools.registry import ToolRegistry
     from kohaku.agent.turn_delivery import TurnDeliveryFactory
     from kohaku.bus.queue import MessageBus
@@ -653,6 +654,7 @@ def _run_gateway(
     projects_unavailable_detail: str | None = None
     projects_invalidator: ProjectsInvalidationCoordinator | None = None
     projects_identity_notice: str | None = None
+    question_tool: AskUserTool | None = None
 
     def build_channels(config: Config, bus: MessageBus, *,
                        session_manager: SessionManager, cron_service: CronService) -> ChannelManager:
@@ -738,9 +740,10 @@ def _run_gateway(
                 source_reader=session_manager,
                 run_state_reader=agent.run_control,
                 approvals_reader=agent,
+                # ask_user is registered after channels exist, so read it at request time.
+                questions_reader=lambda: question_tool.pending() if question_tool else [],
                 session_metadata_reader=session_manager,
                 config_provider=lambda: config,
-                invalidation_coordinator=projects_invalidator,
                 mutations_enabled=True,
             )
             projects_mutations = ProjectsMutationService(
@@ -902,7 +905,7 @@ def _run_gateway(
     )
 
     async def run() -> bool:
-        nonlocal dispatch_runtime, projects_identity_notice
+        nonlocal dispatch_runtime, projects_identity_notice, question_tool
         # Authority acquisition builds canonical SavedSourceProofs through backend.source.
         # Adopt from validated preflight witnesses before that first identity reader.
         projects_identity_notice = prepare_gateway_store_identity(
@@ -1022,8 +1025,8 @@ def _run_gateway(
             if handler is not None and invalidate_questions is not None:
                 from kohaku.agent.questions import AskUserTool
 
-                handler.questions = AskUserTool(invalidate_questions)
-                agent.tools.register(handler.questions)
+                question_tool = handler.questions = AskUserTool(invalidate_questions)
+                agent.tools.register(question_tool)
             if handler is not None and projects_identity_notice is None and config.gateway.board:
                 try:
                     root = composition.preflight.runtime_data_root or sessions_root.parent

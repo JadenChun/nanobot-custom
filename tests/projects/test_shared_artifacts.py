@@ -57,14 +57,13 @@ async def test_explicit_share_folderless_handoff_and_readonly_permissions(
 
     # Folderless Acme project: Research hands off comparison v2 snapshot to Drafting
     acme = await store.create_project(name="Acme", workspace_refs=[])
-    out = await store.create_outcome(project_id=acme.id, objective="Deliver proposal")
     research_origin = _origin("webui:acme-research")
     drafting_origin = _origin("webui:acme-drafting")
     await store.link_session(
-        origin=research_origin, project_id=acme.id, outcome_id=out.id, role="research"
+        origin=research_origin, project_id=acme.id, role="research"
     )
     drafting_asg = await store.link_session(
-        origin=drafting_origin, project_id=acme.id, outcome_id=out.id, role="drafting"
+        origin=drafting_origin, project_id=acme.id, role="drafting"
     )
 
     evidence_dir = tmp_path / "evidence"
@@ -75,7 +74,6 @@ async def test_explicit_share_folderless_handoff_and_readonly_permissions(
 
     pub_entry = await store.append_work_entry(
         project_id=acme.id,
-        outcome_id=out.id,
         kind="result",
         actor_kind="worker",
         actor_id="webui:acme-research",

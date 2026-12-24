@@ -5,8 +5,7 @@
     "failed": "无法发送回答。请重试。",
     "submit": "提交",
     "retry": "无法加载问题。重试",
-    "waiting": "等待你回答",
-    "legacy": "回答仅保存到看板，会话不会继续。"
+    "waiting": "等待你回答"
   },
   "board": {
     "title": "看板",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "重试",
       "back": "返回",
       "toggleSidebar": "切换侧边栏",
-      "refreshProjects": "刷新项目"
+      "refreshProjects": "刷新项目",
+      "cancel": "取消"
     },
     "approval": {
       "separateLabel": "运行时审批 · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "添加文件夹",
       "folderLabel": "文件夹路径"
     },
-    "question": {
-      "cardAria": "工作问题：{{title}}",
-      "forRecipient": "用于 {{recipient}}",
-      "savedFallback": "已保存决定：{{value}}",
-      "savedDispatched": "已保存并派发。",
-      "saveOnlyNotice": "仅保存 · 未自动发送任何消息。",
-      "saveFailed": "无法保存决定，请重试。",
-      "alreadyResolvedValue": "已解决：{{value}}（版本 {{revision}}）",
-      "alreadyResolved": "该问题已解决。",
-      "alreadyResolvedHint": "请使用“修正决定”更新已保存的值。",
-      "directInputConflictTitle": "此问题提出后，关联对话中出现了新的直接输入",
-      "directInputConflictHint": "保存前请先查看以下消息。直接输入的内容绝不会自动转发。",
-      "confirmMeaningAndSave": "确认含义并保存",
-      "markUnrelatedAndSave": "标记为无关并保存",
-      "directInputObserved": "最近的直接对话输入：",
-      "customAnswer": "自定义回答",
-      "addReason": "添加原因",
-      "reasonPlaceholder": "原因（可选）",
-      "customAnswerLabel": "决定内容",
-      "customAnswerPlaceholder": "输入决定值…",
-      "saveDecision": "保存决定"
-    },
-    "decisions": {
-      "heading": "已做决定",
-      "correctAction": "修正决定",
-      "correctFailed": "无法更新决定。",
-      "newValueLabel": "新值",
-      "newValuePlaceholder": "新的决定值",
-      "saveCorrection": "保存修正"
-    },
-    "flaggedResults": {
-      "heading": "需要复核的结果",
-      "badge": "需要复核"
-    },
-    "outcomes": {
-      "new": "新建目标",
-      "objectiveLabel": "目标描述",
-      "objectivePlaceholder": "例如：准备成本部分",
-      "criteriaLabel": "验收标准（可选）",
-      "criteriaPlaceholder": "已确认支持费用对比和预算上限",
-      "createSubmit": "创建目标",
-      "created": "目标已创建。",
-      "createFailed": "无法创建目标。",
-      "updated": "目标已更新。",
-      "updateFailed": "无法更新目标。",
-      "accept": "接受",
-      "hold": "暂停",
-      "resume": "恢复",
-      "cancel": "取消",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "重新打开",
-      "disposition": {
-        "open": "未完成",
-        "accepted": "已接受",
-        "cancelled": "已取消"
-      }
-    },
     "assignments": {
       "linkChat": "关联对话",
-      "projectLevel": "项目级",
       "pickExistingChat": "选择已有对话",
       "attached": "已将对话关联为 {{role}}。",
       "attachFailed": "无法关联对话。",
@@ -2335,7 +2271,7 @@
       "cardAria": "工作建议：{{mode}}",
       "dismiss": "关闭建议",
       "clarificationTitle": "执行前需要进一步澄清",
-      "clarificationFallback": "请明确说明您指的是哪个项目、目标会话或决策。",
+      "clarificationFallback": "请明确说明您指的是哪个项目或目标会话。",
       "fullPrompt": "完整提示词",
       "instructionLabel": "建议指令",
       "localityDisclosureFallback": "上下文将发送至 {{locality}}（{{provider}} / {{model}}）。",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "未授予新的文件夹访问权限",
       "accessGrantBlocked": "预览模式下不允许更改文件夹访问权限",
       "noFolderAttached": "未附加文件夹",
-      "confirmedSaved": "已确认并保存。",
-      "confirmFailed": "无法确认决策，请重试。",
       "previewOnlyNotice": "建议预览（Increment 3 中已禁用发送）",
       "explicitOwnerConfirmHint": "需要所有者显式确认",
       "readOnlyNotice": "只读摘要",
@@ -2358,7 +2292,6 @@
         "steer_active": "引导进行中会话",
         "queue_next_turn": "下一轮执行",
         "start_fresh": "新建会话",
-        "confirm_decision": "确认决策",
         "clarify": "需要澄清"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "仅本次操作",
         "session_default": "会话默认",
         "role_default": "角色默认"
-      },
-      "confirmActions": {
-        "resolveQuestion": "确认并保存决策",
-        "correctDecision": "确认并更正决策",
-        "updateOutcome": "确认并更新结果",
-        "attachAssignment": "确认并关联会话"
       }
     },
     "title": "项目",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "批准",
-      "review": "审核",
       "question": "问题",
       "needsYou": "需要你处理",
       "needsKind": "需要你处理 · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "无法复用主页聊天",
       "workspaceMismatch": "工作区访问权限不匹配",
       "projectArchived": "项目已归档",
-      "outcomeClosed": "成果不可用或已关闭",
       "reconnectRequired": "请先重新连接此聊天",
       "authorizationInterrupted": "授权已中断",
       "authorizationTimedOut": "授权超时",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} 个需要你处理",
       "projects_one": "{{count}} 个项目",
       "projects_other": "{{count}} 个项目",
-      "openOutcomes_one": "{{count}} 个未完成成果",
-      "openOutcomes_other": "{{count}} 个未完成成果",
       "archivedSessions_one": "已归档的会话（{{count}}）",
       "archivedSessions_other": "已归档的会话（{{count}}）",
       "pastSessions_one": "历史会话（{{count}}）",
-      "pastSessions_other": "历史会话（{{count}}）",
-      "needsReview_one": "{{count}} 个需要审核",
-      "needsReview_other": "{{count}} 个需要审核"
+      "pastSessions_other": "历史会话（{{count}}）"
     },
     "card": {
       "sessions": "会话",
       "folders": "文件夹",
       "more": "{{name}} 的更多操作",
-      "change": "更改",
       "fullReport": "显示完整报告",
       "lessReport": "收起",
       "linkHint": "在此项目中跟踪已有对话。对话本身不会改变。",
@@ -2497,7 +2417,7 @@
       "export": "导出数据",
       "delete": "删除项目…",
       "deleteTitle": "删除此项目？",
-      "deleteDescription": "将删除项目、目标、工作记录和共享快照。聊天和记忆排除记录会保留，项目聊天仍不会进入全局记忆。此操作无法撤销。",
+      "deleteDescription": "将删除项目、工作记录和共享快照。聊天和记忆排除记录会保留，项目聊天仍不会进入全局记忆。此操作无法撤销。",
       "deleteConfirm": "删除项目",
       "keep": "保留项目",
       "typeName": "请准确输入项目名称：{{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "需要批准工具",
       "external": "等待外部工作",
       "question": "需要你回答",
-      "review": "需要你审核",
       "last": "上次已知状态",
       "interrupted": "继续之前请检查输出。",
       "lastReport": "上次报告：{{summary}}",

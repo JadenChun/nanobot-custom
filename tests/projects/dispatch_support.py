@@ -7,7 +7,6 @@ from kohaku.projects import (
     DispatchCapabilities,
     ProjectsDispatcher,
     SourceOrigin,
-    WorkEntryPayload,
     WorkStore,
     WriterInventory,
 )
@@ -42,25 +41,14 @@ async def seed(destination: JsonlSessionStore) -> SourceOrigin:
 
 async def link(store: WorkStore, origin: SourceOrigin) -> None:
     await store.create_project(name="Project", project_id="p")
-    await store.create_outcome(project_id="p", objective="Draft", outcome_id="o")
     await store.link_session(
-        origin=origin, project_id="p", role="Drafting", outcome_id="o", assignment_id="a"
-    )
-    await store.append_work_entry(
-        project_id="p",
-        kind="decision",
-        subject="budget_ceiling",
-        entry_id="budget",
-        actor_kind="owner",
-        actor_id="owner",
-        payload=WorkEntryPayload(summary="RM 25,000"),
+        origin=origin, project_id="p", role="Drafting", assignment_id="a"
     )
 
 
 def request(origin: SourceOrigin, mode: str = "next_turn") -> dict[str, Any]:
     return dict(
         project_id="p",
-        outcome_id="o",
         step_id="draft",
         step_revision=1,
         assignment_id="a",
@@ -68,7 +56,6 @@ def request(origin: SourceOrigin, mode: str = "next_turn") -> dict[str, Any]:
         mode=mode,
         instruction="Draft cost",
         expected_origin=origin.model_dump(),
-        required_inputs={"budget_ceiling": 1},
         predecessor_turn_id="turn_4",
         target_run_id="run",
         target_turn_id="turn",

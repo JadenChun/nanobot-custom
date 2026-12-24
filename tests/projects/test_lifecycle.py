@@ -58,8 +58,12 @@ async def setup_launch(root: Path, svc: SessionLifecycle) -> LaunchRequest:
     origin = await seed(svc.queue.backend)
     await link(svc.store, origin)
     await svc.store.update_project("p", expected_revision=1, workspace_refs=[str(root)])
+    await svc.store.append_work_entry(
+        project_id="p", kind="note", entry_id="budget", actor_kind="owner", actor_id="owner",
+        payload=WorkEntryPayload(summary="RM 25,000"),
+    )
     return LaunchRequest(
-        project_id="p", outcome_id="o", request_id="replace", role="Drafting",
+        project_id="p", request_id="replace", role="Drafting",
         title="Draft the proposal", workspace=str(root.resolve()),
         choice=resolve_routing_choice(
             svc.config(), preset_name="deep", reasoning_effort="high", scope="session_default",
@@ -293,10 +297,8 @@ async def test_lost_reply_then_changed_evidence(
         await svc.launch(OWNER, req)
     reopened = service(tmp_path)
     if change == "input":
-        await reopened.store.append_work_entry(
-            project_id="p", kind="decision", subject="budget_ceiling", revision=2,
-            prior_entry_id="budget", actor_kind="owner", actor_id="owner",
-            payload=WorkEntryPayload(summary="Changed amount"),
+        await reopened.store.run_write(
+            lambda c: c.execute("UPDATE work_entries SET revision=2 WHERE id='budget'").rowcount
         )
     elif change == "history":
         async with acquire_execution(reopened.queue.backend, allocated[0], run_id="manual") as owner:
@@ -451,11 +453,11 @@ async def test_v6_populated_upgrade_is_idempotent(tmp_path: Path, monkeypatch: p
         await svc.store.run_write(lambda c: c.execute(
             """INSERT INTO launch_reservations (
                 identity,principal,installation,request_id,payload_digest,confirmed_json,
-                project_id,outcome_id,role,predecessor_id,predecessor_revision,state,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved','before','before')""",
+                project_id,role,predecessor_id,predecessor_revision,state,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,'reserved','before','before')""",
             (svc._identity(OWNER, req.request_id), OWNER.principal, OWNER.installation, req.request_id,
              canonical_payload_digest(req.model_dump(mode="json")), req.model_dump_json(), req.project_id,
-             req.outcome_id, req.role, req.predecessor.assignment_id, req.predecessor.revision),
+             req.role, req.predecessor.assignment_id, req.predecessor.revision),
         ).rowcount)
         await svc.store.run_write(lambda c: c.execute(
             """INSERT INTO creation_previews VALUES ('tree','p',2,'worktree','digest','{}','pending',1)"""

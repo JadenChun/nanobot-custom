@@ -13,8 +13,6 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, field_validator
 
 from kohaku.projects.models import (
     AssignmentRecord,
-    OutcomeDisposition,
-    OutcomeRecord,
     ProjectRecord,
     SourceOrigin,
     SourceOriginLike,
@@ -44,37 +42,12 @@ def _decode_project_row(row: sqlite3.Row) -> ProjectRecord:
     )
 
 
-def _decode_outcome_row(row: sqlite3.Row) -> OutcomeRecord:
-    raw_disp = str(row["disposition"])
-    disp: OutcomeDisposition = (
-        "accepted"
-        if raw_disp == "accepted"
-        else "cancelled"
-        if raw_disp == "cancelled"
-        else "open"
-    )
-    return OutcomeRecord(
-        id=str(row["id"]),
-        project_id=str(row["project_id"]),
-        objective=str(row["objective"]),
-        criteria=str(row["criteria"]),
-        disposition=disp,
-        held=bool(int(row["held"])),
-        next_entry_id=str(row["next_entry_id"]) if row["next_entry_id"] is not None else None,
-        next_action=str(row["next_action"]) if row["next_action"] is not None else None,
-        revision=int(row["revision"]),
-        created_at=datetime.fromisoformat(str(row["created_at"])),
-        updated_at=datetime.fromisoformat(str(row["updated_at"])),
-    )
-
-
 def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
     ended_raw = row["ended_at"]
     archived_raw = row["archived_at"]
     return AssignmentRecord(
         id=str(row["id"]),
         project_id=str(row["project_id"]),
-        outcome_id=str(row["outcome_id"]) if row["outcome_id"] is not None else None,
         role=str(row["role"]),
         origin=SourceOrigin(
             store_identity=str(row["store_identity"]),
@@ -254,7 +227,6 @@ class ReusePolicy:
         project_id: str,
         session_key: str,
         role: str,
-        outcome_id: str | None = None,
         expected_origin: SourceOriginLike | None = None,
         owner_authorized: bool = True,
         actor_kind: str = "owner",
@@ -462,16 +434,14 @@ class ReusePolicy:
                 "Session has pending uncommitted effects or checkpoints.",
             )
 
-        # Query WorkStore for project, outcome, prior assignments (active & historical), and exclusions
+        # Query WorkStore for project, prior assignments (active & historical), and exclusions
         try:
             (
                 project,
-                outcome,
                 prior_assignments,
                 exclusion_reasons,
             ) = await self._load_work_state(
                 project_id=project_id,
-                outcome_id=outcome_id,
                 origin=current_origin,
             )
         except (WorkStoreError, sqlite3.Error, OSError) as exc:
@@ -484,20 +454,6 @@ class ReusePolicy:
             return _deny("project_not_found", f"Project {project_id!r} was not found.")
         if project.archived:
             return _deny("project_archived", f"Project {project_id!r} is archived.")
-        if outcome_id is not None:
-            if outcome is None:
-                return _deny("outcome_not_found", f"Outcome {outcome_id!r} was not found.")
-            if outcome.project_id != project_id:
-                return _deny(
-                    "cross_project_outcome_mismatch",
-                    "Target outcome belongs to a different project.",
-                )
-            if outcome.disposition != "open":
-                return _deny(
-                    "outcome_not_open",
-                    f"Outcome {outcome_id!r} is {outcome.disposition} and cannot accept work.",
-                )
-
         for excl_reason, excl_project_id in exclusion_reasons:
             if excl_reason == "home_session":
                 return _deny(
@@ -556,7 +512,7 @@ class ReusePolicy:
         if has_mixed_history:
             return _deny(
                 "mixed_history_rejected",
-                "Session has mixed project or outcome history and cannot be reused.",
+                "Session has mixed project history and cannot be reused.",
                 requires_fresh_session=True,
             )
 
@@ -604,52 +560,29 @@ class ReusePolicy:
                 requires_fresh_session=True,
             )
 
-        # Same project + same outcome vs same project + new outcome
-        if latest.outcome_id == outcome_id:
-            if retained_history_compatible is False:
-                return _deny(
-                    "incompatible_retained_history",
-                    "Retained history or compacted summary is incompatible with the outcome.",
-                    requires_fresh_session=True,
-                )
-            if explicit_reconnect and latest.origin.generation != current_origin.generation:
-                return _allow(
-                    "explicit_reconnect_eligible",
-                    "Reset session verified for explicit reconnect to the same project and outcome.",
-                )
-            return _allow(
-                "same_outcome_compatible",
-                "Existing session is compatible with the same project and outcome.",
-            )
-
-        # Same project + new outcome
         if retained_history_compatible is False:
             return _deny(
-                "new_outcome_context_incompatible",
-                "Retained history or compacted summaries do not fit the new outcome.",
+                "incompatible_retained_history",
+                "Retained history or compacted summary is incompatible with the project.",
                 requires_fresh_session=True,
             )
-        if (effective_has_history or effective_has_summary) and retained_history_compatible is not True:
-            return _deny(
-                "new_outcome_context_incompatible",
-                "Retained history or compacted summaries are not verified to fit the new outcome; "
-                "use a fresh session.",
-                requires_fresh_session=True,
+        if explicit_reconnect and latest.origin.generation != current_origin.generation:
+            return _allow(
+                "explicit_reconnect_eligible",
+                "Reset session verified for explicit reconnect to the same project.",
             )
         return _allow(
-            "same_project_new_outcome_compatible",
-            "Session is at a clean turn boundary and compatible with the new outcome in the same project.",
+            "same_project_compatible",
+            "Existing session is compatible with the same project.",
         )
 
     async def _load_work_state(
         self,
         *,
         project_id: str,
-        outcome_id: str | None,
         origin: SourceOrigin,
     ) -> tuple[
         ProjectRecord | None,
-        OutcomeRecord | None,
         list[AssignmentRecord],
         list[tuple[str, str | None]],
     ]:
@@ -657,7 +590,6 @@ class ReusePolicy:
             conn: sqlite3.Connection,
         ) -> tuple[
             ProjectRecord | None,
-            OutcomeRecord | None,
             list[AssignmentRecord],
             list[tuple[str, str | None]],
         ]:
@@ -665,13 +597,6 @@ class ReusePolicy:
                 "SELECT * FROM projects WHERE id = ?", (project_id,)
             ).fetchone()
             project = _decode_project_row(proj_row) if proj_row is not None else None
-
-            outcome: OutcomeRecord | None = None
-            if outcome_id is not None:
-                out_row = conn.execute(
-                    "SELECT * FROM outcomes WHERE id = ?", (outcome_id,)
-                ).fetchone()
-                outcome = _decode_outcome_row(out_row) if out_row is not None else None
 
             asg_rows = conn.execute(
                 """
@@ -701,7 +626,7 @@ class ReusePolicy:
                 (str(row["reason"]), str(row["project_id"]) if row["project_id"] is not None else None)
                 for row in excl_rows
             ]
-            return project, outcome, assignments, exclusions
+            return project, assignments, exclusions
 
         return await self._store.run_read(_read)
 
@@ -753,7 +678,6 @@ async def evaluate_assignment_reuse(
     project_id: str,
     session_key: str,
     role: str,
-    outcome_id: str | None = None,
     expected_origin: SourceOriginLike | None = None,
     owner_authorized: bool = True,
     actor_kind: str = "owner",
@@ -781,7 +705,6 @@ async def evaluate_assignment_reuse(
         project_id=project_id,
         session_key=session_key,
         role=role,
-        outcome_id=outcome_id,
         expected_origin=expected_origin,
         owner_authorized=owner_authorized,
         actor_kind=actor_kind,

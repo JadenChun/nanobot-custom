@@ -19,7 +19,6 @@ from kohaku.agent.tools.base import Tool, ToolResult
 from kohaku.agent.tools.context import RequestContext, current_request_context
 from kohaku.projects.models import (
     AssignmentRecord,
-    OutcomeRecord,
     ProjectRecord,
     SourceOrigin,
     SourceOriginLike,
@@ -40,23 +39,18 @@ from kohaku.projects.receipts import (
 )
 from kohaku.projects.store import (
     RecordNotFoundError,
-    RevisionConflictError,
     SchemaMigrationError,
     WorkStore,
     WorkStoreError,
-    WorkStoreInvariantError,
 )
 
 REPORTING_TOOL_NAME = "report_work_update"
 
 MAX_FINDING_CHARS = 1000
 MAX_BLOCKER_CHARS = 500
-MAX_QUESTION_CHARS = 500
 MAX_NEXT_STEP_CHARS = 500
 MAX_EVIDENCE_ITEMS = 20
 MAX_EVIDENCE_REF_CHARS = 500
-MAX_INPUT_VERSION_ITEMS = 20
-MAX_INPUT_VERSION_CHARS = 200
 
 _INELIGIBLE_KEY_PREFIXES = (
     "dream:",
@@ -103,9 +97,7 @@ class WorkerReportResult(BaseModel):
     entry: WorkEntryRecord | None = None
     assignment_id: str
     project_id: str
-    outcome_id: str | None = None
-    outcome_revision: int | None = None
-    kind: Literal["result", "note", "question"]
+    kind: Literal["result", "note"]
     covers_turn: bool
 
 
@@ -163,32 +155,12 @@ def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
     )
 
 
-def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
-    disposition = _col_str(row, "disposition")
-    if disposition not in {"open", "accepted", "cancelled"}:
-        raise SchemaMigrationError(f"Invalid outcome disposition {disposition!r}")
-    return OutcomeRecord(
-        id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
-        objective=_col_str(row, "objective"),
-        criteria=_col_str(row, "criteria"),
-        disposition=cast(Literal["open", "accepted", "cancelled"], disposition),
-        held=_col_bool(row, "held"),
-        next_entry_id=_col_opt_str(row, "next_entry_id"),
-        next_action=_col_opt_str(row, "next_action"),
-        revision=_col_int(row, "revision"),
-        created_at=datetime.fromisoformat(_col_str(row, "created_at")),
-        updated_at=datetime.fromisoformat(_col_str(row, "updated_at")),
-    )
-
-
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_at_raw = _col_opt_str(row, "ended_at")
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -210,13 +182,12 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
 
 def _row_to_work_entry(row: sqlite3.Row) -> WorkEntryRecord:
     kind = _col_str(row, "kind")
-    if kind not in {"result", "note", "decision", "question"}:
+    if kind not in {"result", "note"}:
         raise SchemaMigrationError(f"Invalid work entry kind {kind!r}")
     payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
     return WorkEntryRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
         assignment_id=_col_opt_str(row, "assignment_id"),
         kind=cast(WorkEntryKind, kind),
         actor_kind=_col_str(row, "actor_kind"),
@@ -505,17 +476,14 @@ def _parse_report_inputs(
     *,
     finding: object,
     blocker: object,
-    question: object,
     permitted_evidence: object,
-    input_versions_used: object,
     next_step: object,
     covers_turn: object,
     unexpected: Mapping[str, object],
 ) -> tuple[
-    Literal["result", "note", "question"],
+    Literal["result", "note"],
     str,
     str | None,
-    list[str],
     list[str],
     str | None,
     bool,
@@ -539,11 +507,6 @@ def _parse_report_inputs(
         field_name="blocker",
         max_chars=MAX_BLOCKER_CHARS,
     )
-    cleaned_question = _normalize_optional_text(
-        question,
-        field_name="question",
-        max_chars=MAX_QUESTION_CHARS,
-    )
     cleaned_next_step = _normalize_optional_text(
         next_step,
         field_name="next_step",
@@ -555,41 +518,15 @@ def _parse_report_inputs(
         max_items=MAX_EVIDENCE_ITEMS,
         max_item_chars=MAX_EVIDENCE_REF_CHARS,
     )
-    versions_list = _normalize_string_list(
-        input_versions_used,
-        field_name="input_versions_used",
-        max_items=MAX_INPUT_VERSION_ITEMS,
-        max_item_chars=MAX_INPUT_VERSION_CHARS,
-    )
-
-    if cleaned_finding is None and cleaned_blocker is None and cleaned_question is None:
-        raise WorkerReportValidationError(
-            "Report requires at least one of finding, blocker, or question"
-        )
-    if cleaned_question is not None:
-        if cleaned_finding is not None or cleaned_blocker is not None:
-            raise WorkerReportValidationError(
-                "Report an owner question separately from a finding or blocker"
-            )
-        if covers_turn:
-            raise WorkerReportValidationError(
-                "A question report cannot set covers_turn=True"
-            )
-        kind: Literal["result", "note", "question"] = "question"
-        summary = cleaned_question
-    elif covers_turn:
-        kind = "result"
-        summary = cleaned_finding if cleaned_finding is not None else cast(str, cleaned_blocker)
-    else:
-        kind = "note"
-        summary = cleaned_finding if cleaned_finding is not None else cast(str, cleaned_blocker)
+    if cleaned_finding is None and cleaned_blocker is None:
+        raise WorkerReportValidationError("Report requires a finding or a blocker")
+    kind: Literal["result", "note"] = "result" if covers_turn else "note"
+    summary = cleaned_finding if cleaned_finding is not None else cast(str, cleaned_blocker)
 
     canonical_input: dict[str, object] = {
         "finding": cleaned_finding,
         "blocker": cleaned_blocker,
-        "question": cleaned_question,
         "permitted_evidence": evidence_list,
-        "input_versions_used": versions_list,
         "next_step": cleaned_next_step,
         "covers_turn": covers_turn,
     }
@@ -598,7 +535,6 @@ def _parse_report_inputs(
         summary,
         cleaned_blocker,
         evidence_list,
-        versions_list,
         cleaned_next_step,
         covers_turn,
         canonical_input,
@@ -636,9 +572,7 @@ async def commit_worker_report(
     *,
     finding: str | None = None,
     blocker: str | None = None,
-    question: str | None = None,
     permitted_evidence: list[str] | None = None,
-    input_versions_used: list[str] | None = None,
     next_step: str | None = None,
     covers_turn: bool = False,
     home_session_key: str | None = None,
@@ -668,16 +602,13 @@ async def commit_worker_report(
         summary,
         cleaned_blocker,
         evidence_list,
-        versions_list,
         cleaned_next_step,
         validated_covers_turn,
         canonical_input,
     ) = _parse_report_inputs(
         finding=finding,
         blocker=blocker,
-        question=question,
         permitted_evidence=permitted_evidence,
-        input_versions_used=input_versions_used,
         next_step=next_step,
         covers_turn=covers_turn,
         unexpected=unexpected_fields or {},
@@ -752,16 +683,10 @@ async def commit_worker_report(
                 if entry_row is not None:
                     replayed_entry = _row_to_work_entry(entry_row)
             result_meta = replayed_receipt.result
-            raw_outcome_rev = result_meta.get("outcome_revision")
-            outcome_rev = (
-                raw_outcome_rev
-                if isinstance(raw_outcome_rev, int) and not isinstance(raw_outcome_rev, bool)
-                else None
-            )
             raw_kind = result_meta.get("kind")
-            replayed_kind: Literal["result", "note", "question"] = (
-                cast(Literal["result", "note", "question"], raw_kind)
-                if raw_kind in {"result", "note", "question"}
+            replayed_kind: Literal["result", "note"] = (
+                cast(Literal["result", "note"], raw_kind)
+                if raw_kind in {"result", "note"}
                 else kind
             )
             raw_assignment_id = result_meta.get("assignment_id")
@@ -770,8 +695,6 @@ async def commit_worker_report(
                 if isinstance(raw_assignment_id, str) and raw_assignment_id
                 else (active_assignment.id if active_assignment is not None else "unknown")
             )
-            raw_outcome_id = result_meta.get("outcome_id")
-            outcome_id = raw_outcome_id if isinstance(raw_outcome_id, str) else None
             project_id = (
                 replayed_receipt.project_id
                 or (active_assignment.project_id if active_assignment is not None else "")
@@ -786,8 +709,6 @@ async def commit_worker_report(
                 entry=replayed_entry,
                 assignment_id=assignment_id,
                 project_id=project_id,
-                outcome_id=outcome_id,
-                outcome_revision=outcome_rev,
                 kind=replayed_kind,
                 covers_turn=replayed_covers_turn,
             )
@@ -815,52 +736,28 @@ async def commit_worker_report(
         for ref in evidence_list:
             _validate_evidence_ref_scope(ref, roots=roots)
 
-        outcome: OutcomeRecord | None = None
-        if active_assignment.outcome_id is not None:
-            outcome_row = conn.execute(
-                "SELECT * FROM outcomes WHERE id = ?",
-                (active_assignment.outcome_id,),
-            ).fetchone()
-            if outcome_row is None:
-                raise RecordNotFoundError(
-                    f"Outcome {active_assignment.outcome_id!r} not found"
-                )
-            outcome = _row_to_outcome(outcome_row)
-            if outcome.project_id != active_assignment.project_id:
-                raise WorkStoreInvariantError(
-                    f"Outcome {outcome.id!r} does not belong to project "
-                    f"{active_assignment.project_id!r}"
-                )
-
         now = utc_now()
         entry_id = f"ent_{uuid.uuid4().hex}"
         payload = WorkEntryPayload(
             summary=summary,
             next_action=cleaned_next_step,
             evidence_refs=evidence_list,
-            decision_refs=versions_list,
             source_origin=origin,
             source_turn_id=turn_id,
             source_run_id=tool_exec.run_id,
             source_revision=source_revision,
             covers_turn=validated_covers_turn,
             external_wait=cleaned_blocker,
-            needs_review=False,
-            rationale=None,
-            question_status="open" if kind == "question" else None,
-            resolved_by_entry_id=None,
         )
-        subject = active_assignment.role if kind == "question" else None
         entry = WorkEntryRecord(
             id=entry_id,
             project_id=active_assignment.project_id,
-            outcome_id=active_assignment.outcome_id,
             assignment_id=active_assignment.id,
             kind=kind,
             actor_kind="worker",
             actor_id=origin.session_key,
             operation_id=operation_id,
-            subject=subject,
+            subject=None,
             prior_entry_id=None,
             revision=1,
             payload=payload,
@@ -870,15 +767,14 @@ async def commit_worker_report(
         conn.execute(
             """
             INSERT INTO work_entries (
-                id, project_id, outcome_id, assignment_id, kind,
+                id, project_id, assignment_id, kind,
                 actor_kind, actor_id, operation_id, subject, prior_entry_id,
                 revision, payload_json, is_fixture, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 entry.id,
                 entry.project_id,
-                entry.outcome_id,
                 entry.assignment_id,
                 entry.kind,
                 entry.actor_kind,
@@ -892,44 +788,11 @@ async def commit_worker_report(
             ),
         )
 
-        updated_outcome_revision: int | None = outcome.revision if outcome is not None else None
-        if (
-            outcome is not None
-            and outcome.disposition == "open"
-            and (kind == "result" or cleaned_next_step is not None)
-        ):
-            next_action_value = (
-                cleaned_next_step if cleaned_next_step is not None else outcome.next_action
-            )
-            new_outcome_revision = outcome.revision + 1
-            cursor = conn.execute(
-                """
-                UPDATE outcomes
-                SET next_entry_id = ?, next_action = ?, revision = ?, updated_at = ?
-                WHERE id = ? AND revision = ?
-                """,
-                (
-                    entry.id,
-                    next_action_value,
-                    new_outcome_revision,
-                    now.isoformat(),
-                    outcome.id,
-                    outcome.revision,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise RevisionConflictError(
-                    f"Outcome {outcome.id!r} was modified concurrently"
-                )
-            updated_outcome_revision = new_outcome_revision
-
         result_payload: dict[str, Any] = {
             "entry_id": entry.id,
             "project_id": active_assignment.project_id,
-            "outcome_id": active_assignment.outcome_id,
             "assignment_id": active_assignment.id,
             "assignment_revision": active_assignment.revision,
-            "outcome_revision": updated_outcome_revision,
             "kind": kind,
             "covers_turn": validated_covers_turn,
             "tool_execution_id": tool_exec.execution_id,
@@ -961,8 +824,6 @@ async def commit_worker_report(
             entry=entry,
             assignment_id=active_assignment.id,
             project_id=active_assignment.project_id,
-            outcome_id=active_assignment.outcome_id,
-            outcome_revision=updated_outcome_revision,
             kind=kind,
             covers_turn=validated_covers_turn,
         )
@@ -992,7 +853,7 @@ def _read_active_scope_in_tx(
 
 
 class ReportWorkUpdateTool(Tool):
-    """Worker-only reporting tool for bounded findings, blockers, and owner questions."""
+    """Worker-only reporting tool for bounded findings and blockers."""
 
     def __init__(
         self,
@@ -1028,7 +889,7 @@ class ReportWorkUpdateTool(Tool):
         return (
             "Report a bounded finding or blocker for your active project "
             "assignment. Intermediate notes set covers_turn=false; final turn results set "
-            "covers_turn=true. Workers cannot create outcomes, authorize sends, or resolve decisions."
+            "covers_turn=true. Workers cannot authorize sends."
         )
 
     @property
@@ -1059,16 +920,6 @@ class ReportWorkUpdateTool(Tool):
                     },
                     "description": "Permitted evidence references (artifacts or workspace-scoped files).",
                 },
-                "input_versions_used": {
-                    "type": ["array", "null"],
-                    "maxItems": MAX_INPUT_VERSION_ITEMS,
-                    "items": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": MAX_INPUT_VERSION_CHARS,
-                    },
-                    "description": "Decision or input version identifiers actually used.",
-                },
                 "next_step": {
                     "type": ["string", "null"],
                     "minLength": 1,
@@ -1092,9 +943,7 @@ class ReportWorkUpdateTool(Tool):
         *,
         finding: str | None = None,
         blocker: str | None = None,
-        question: str | None = None,
         permitted_evidence: list[str] | None = None,
-        input_versions_used: list[str] | None = None,
         next_step: str | None = None,
         covers_turn: bool = False,
         **unexpected: Any,
@@ -1106,9 +955,7 @@ class ReportWorkUpdateTool(Tool):
                 request_ctx,
                 finding=finding,
                 blocker=blocker,
-                question=question,
                 permitted_evidence=permitted_evidence,
-                input_versions_used=input_versions_used,
                 next_step=next_step,
                 covers_turn=covers_turn,
                 home_session_key=self._resolve_home_session_key(),
@@ -1130,8 +977,6 @@ class ReportWorkUpdateTool(Tool):
             "entry_id": outcome.receipt.entry_id,
             "assignment_id": outcome.assignment_id,
             "project_id": outcome.project_id,
-            "outcome_id": outcome.outcome_id,
-            "outcome_revision": outcome.outcome_revision,
             "kind": outcome.kind,
             "covers_turn": outcome.covers_turn,
             "tool_execution_id": outcome.receipt.tool_execution_id,
@@ -1145,10 +990,7 @@ __all__ = [
     "MAX_EVIDENCE_ITEMS",
     "MAX_EVIDENCE_REF_CHARS",
     "MAX_FINDING_CHARS",
-    "MAX_INPUT_VERSION_CHARS",
-    "MAX_INPUT_VERSION_ITEMS",
     "MAX_NEXT_STEP_CHARS",
-    "MAX_QUESTION_CHARS",
     "PermittedEvidenceChecker",
     "REPORTING_TOOL_NAME",
     "ReportWorkUpdateTool",

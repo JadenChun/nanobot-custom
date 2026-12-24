@@ -47,24 +47,11 @@ export interface ApprovalTargetPayload {
   child_id: string | null;
 }
 
-export interface QuestionChoicePayload {
-  id: string;
-  label: string;
-  value: string;
-}
-
-export interface InterveningDirectInputPayload {
-  current_source_revision: number;
-  event_ids: string[];
-  previews: string[];
-}
-
 export interface AttentionItemPayload {
   id: string;
-  kind: "question" | "review" | "approval";
+  kind: "question" | "approval";
   project_id: string;
   project_name: string;
-  outcome_id: string | null;
   assignment_id: string | null;
   session_key: string | null;
   chat_id: string | null;
@@ -72,14 +59,6 @@ export interface AttentionItemPayload {
   prompt: string;
   created_at: string | null;
   approval_target: ApprovalTargetPayload | null;
-  question_entry_id?: string | null;
-  question_revision?: number | null;
-  question_subject?: string | null;
-  recipient_label?: string | null;
-  amount_or_value?: string | null;
-  choices?: QuestionChoicePayload[];
-  allow_custom_answer?: boolean;
-  intervening_direct_input?: InterveningDirectInputPayload | null;
 }
 
 export interface SessionLiveActivityPayload {
@@ -106,7 +85,6 @@ export interface SessionAttentionPayload {
   external_wait: string | null;
   open_questions: AttentionItemPayload[];
   pending_approvals: ApprovalTargetPayload[];
-  needs_review_reason: string | null;
 }
 
 export interface SessionAssignmentRowPayload {
@@ -114,7 +92,6 @@ export interface SessionAssignmentRowPayload {
   active_dispatches?: DispatchStatusPayload[];
   assignment_id: string;
   project_id: string;
-  outcome_id: string | null;
   role: string;
   session_key: string;
   chat_id: string | null;
@@ -130,28 +107,9 @@ export interface SessionAssignmentRowPayload {
   can_reconnect?: boolean;
   recovery_required?: boolean;
   current_live_origin?: SourceOriginPayload | null;
-  open_question?: AttentionItemPayload | null;
-}
-
-export interface OutcomeOverviewPayload {
-  id: string;
-  project_id: string;
-  objective: string;
-  criteria: string;
-  disposition: "open" | "accepted" | "cancelled";
-  held: boolean;
-  next_action: string | null;
-  revision: number;
-  sessions: SessionAssignmentRowPayload[];
-  outcome_revision?: number;
-  readiness_label?: string | null;
-  flagged_review_count?: number;
 }
 
 export interface ProjectCountsPayload {
-  open_outcomes: number;
-  accepted_outcomes: number;
-  cancelled_outcomes: number;
   active_runs: number;
   needs_attention: number;
 }
@@ -166,7 +124,6 @@ export interface ProjectOverviewPayload {
   summary: string;
   counts: ProjectCountsPayload;
   attention_items: AttentionItemPayload[];
-  outcomes: OutcomeOverviewPayload[];
   project_sessions: SessionAssignmentRowPayload[];
 }
 
@@ -185,26 +142,6 @@ export interface ProjectsOverviewResponse {
   dispatch_capabilities?: DispatchCapabilitiesPayload;
   work_proposals?: WorkProposalPayload[];
   resolved_proposal_ids?: string[];
-}
-
-export interface ProjectDecisionPayload {
-  entry_id: string;
-  subject: string;
-  value: string;
-  revision: number;
-  reason: string | null;
-  prior_entry_id: string | null;
-  updated_at: string;
-}
-
-export interface FlaggedResultPayload {
-  entry_id: string;
-  assignment_id: string | null;
-  summary: string;
-  stale_reason: string;
-  superseded_subject: string;
-  used_revision: number;
-  current_revision: number;
 }
 
 export interface SharedArtifactPayload {
@@ -227,8 +164,6 @@ export interface ProjectDetailResponse {
   historical_assignments: SessionAssignmentRowPayload[];
   /** Linked sessions the owner put away. Absent on older gateways. */
   archived_sessions?: SessionAssignmentRowPayload[];
-  decisions?: ProjectDecisionPayload[];
-  flagged_results?: FlaggedResultPayload[];
   shared_artifacts?: SharedArtifactPayload[];
   mutations_enabled?: boolean;
 }
@@ -243,13 +178,9 @@ export type ProjectMutationAction =
   | "projects.dispatch.confirm"
   | "projects.dispatch.withdraw"
   | "projects.project.create"
-  | "projects.outcome.create"
-  | "projects.outcome.update"
   | "projects.assignment.attach"
   | "projects.assignment.archive"
   | "projects.assignment.reconnect"
-  | "projects.question.resolve"
-  | "projects.decision.correct"
   | "projects.artifact.share"
   | "projects.artifact.revoke"
   | "projects.project.purge";
@@ -266,7 +197,6 @@ export type ProjectMutationErrorCode =
   | "worker_busy"
   | "steer_unavailable"
   | "model_binding_changed"
-  | "direct_input_conflict"
   | "revision_conflict"
   | "launch_held"
   | "worktree_dirty"
@@ -274,26 +204,10 @@ export type ProjectMutationErrorCode =
   | "worktree_unverified"
   | "payload_conflict"
   | "reuse_denied"
-  | "already_resolved"
   | "invalid_request"
   | "not_found"
   | "forbidden"
   | "projects_unavailable";
-
-export interface DirectInputConflictDetails {
-  assignment_id: string;
-  session_key: string;
-  question_source_revision: number;
-  current_source_revision: number;
-  intervening_event_ids: string[];
-  intervening_previews: string[];
-}
-
-export interface AlreadyResolvedDetails {
-  decision_entry_id: string;
-  decision_revision: number;
-  current_value: string;
-}
 
 export interface ReuseDeniedDetails {
   reason_code: string;
@@ -304,59 +218,6 @@ export interface ProjectMutationErrorEnvelope {
   error: ProjectMutationErrorCode | string;
   detail: string;
   details?: Record<string, unknown>;
-}
-
-export interface DirectInputResolutionPayload {
-  disposition: "confirm_meaning" | "mark_unrelated";
-  observed_source_revision: number;
-  observed_event_ids: string[];
-}
-
-export interface ResolveQuestionRequest {
-  operation_id?: string;
-  project_id: string;
-  question_entry_id: string;
-  expected_revision: number;
-  answer_value: string;
-  selected_option_id?: string | null;
-  reason?: string | null;
-  direct_input_resolution?: DirectInputResolutionPayload | null;
-}
-
-export interface ResolveQuestionResponse {
-  operation_id: string;
-  replayed: boolean;
-  question_entry_id: string;
-  decision_entry_id: string;
-  decision_subject: string;
-  decision_revision: number;
-  decision_value: string;
-  readiness_label: string;
-  dispatched: boolean;
-}
-
-export interface CorrectDecisionRequest {
-  operation_id?: string;
-  project_id: string;
-  decision_entry_id: string;
-  expected_revision: number;
-  new_value: string;
-  reason?: string | null;
-}
-
-export interface CorrectDecisionResponse {
-  operation_id: string;
-  replayed: boolean;
-  prior_decision_entry_id: string;
-  decision_entry_id: string;
-  decision_subject: string;
-  decision_revision: number;
-  previous_value: string;
-  decision_value: string;
-  reason: string | null;
-  flagged_entry_ids: string[];
-  readiness_label: string;
-  dispatched: boolean;
 }
 
 export interface CreateProjectRequest {
@@ -372,39 +233,9 @@ export interface CreateProjectResponse {
   project: ProjectOverviewPayload;
 }
 
-export interface CreateOutcomeRequest {
-  operation_id?: string;
-  project_id: string;
-  objective: string;
-  criteria?: string;
-}
-
-export interface CreateOutcomeResponse {
-  operation_id: string;
-  replayed: boolean;
-  outcome: OutcomeOverviewPayload;
-}
-
-export interface UpdateOutcomeRequest {
-  operation_id?: string;
-  project_id: string;
-  outcome_id: string;
-  expected_revision: number;
-  disposition?: "open" | "accepted" | "cancelled";
-  held?: boolean;
-  next_action?: string | null;
-}
-
-export interface UpdateOutcomeResponse {
-  operation_id: string;
-  replayed: boolean;
-  outcome: OutcomeOverviewPayload;
-}
-
 export interface AttachAssignmentRequest {
   operation_id?: string;
   project_id: string;
-  outcome_id?: string | null;
   role: string;
   session_key: string;
   expected_origin?: SourceOriginPayload | null;
@@ -535,7 +366,6 @@ export type WorkProposalMode =
   | "steer_active"
   | "queue_next_turn"
   | "start_fresh"
-  | "confirm_decision"
   | "clarify";
 
 export type WorkProposalModelScope = "this_action" | "session_default" | "role_default";
@@ -565,21 +395,6 @@ export interface WorkProposalWorkspaceScopePayload {
   grants_new_access: boolean;
 }
 
-export type WorkProposalInc2OwnerAction =
-  | "projects.question.resolve"
-  | "projects.decision.correct"
-  | "projects.outcome.update"
-  | "projects.assignment.attach";
-
-export interface WorkProposalOwnerActionHint {
-  action: WorkProposalInc2OwnerAction | string;
-  label?: string | null;
-  payload?: Record<string, unknown> | null;
-  params?: Record<string, unknown> | null;
-  attention_item?: AttentionItemPayload | null;
-  [key: string]: unknown;
-}
-
 export interface WorkProposalPayload extends Partial<{
   [K in keyof DispatchContext]: DispatchContext[K] | null;
 }> {
@@ -596,8 +411,6 @@ export interface WorkProposalPayload extends Partial<{
   executable_in_inc3: boolean;
   project_id: string | null;
   project_name: string | null;
-  outcome_id: string | null;
-  outcome_objective: string | null;
   destination_assignment_id: string | null;
   destination_session_key: string | null;
   destination_label: string | null;
@@ -609,7 +422,6 @@ export interface WorkProposalPayload extends Partial<{
   fit_rationale: string;
   warnings: string[];
   clarification_prompt: string | null;
-  owner_action_hint: WorkProposalOwnerActionHint | null;
 }
 
 export type DispatchMode = "start" | "steer" | "next_turn";
@@ -640,7 +452,6 @@ interface DispatchContext {
 export interface ConfirmDispatchRequest extends DispatchContext {
   operation_id: string;
   project_id: string;
-  outcome_id: string | null;
   assignment_id: string;
   mode: DispatchMode;
   instruction: string;
@@ -660,7 +471,6 @@ export interface DispatchStatusPayload {
   status: DispatchStatus;
   delivery_label: string;
   hold_reason: string | null;
-  review_flagged: boolean;
   destination_label: string;
   model_label: string;
   overlap_warning: string | null;
@@ -707,7 +517,6 @@ export interface CreationItem {
   model?: string;
   effort?: string;
   replaces?: string | null;
-  outcome_id?: string | null;
   allocation?: "reserved" | "allocated" | "unknown" | "linked" | "abandoned" | null;
   session_key?: string | null;
 }

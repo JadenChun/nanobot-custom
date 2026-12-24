@@ -1,4 +1,4 @@
-"""SQLite-backed work store for Increment-1 projects, outcomes, assignments, and entries."""
+"""SQLite-backed work store for Increment-1 projects, assignments, and entries."""
 
 from __future__ import annotations
 
@@ -19,10 +19,7 @@ from pydantic import TypeAdapter
 
 from kohaku.projects.models import (
     AssignmentRecord,
-    OutcomeDisposition,
-    OutcomeRecord,
     ProjectRecord,
-    QuestionStatus,
     SourceOrigin,
     SourceOriginLike,
     WorkEntryKind,
@@ -38,13 +35,6 @@ _T = TypeVar("_T")
 
 _OWNER_STORE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _STRING_LIST_ADAPTER = TypeAdapter(list[str])
-
-
-class _UnsetType:
-    """Sentinel distinguishing omitted optional update arguments from explicit ``None``."""
-
-
-_UNSET = _UnsetType()
 
 
 class WorkStoreError(RuntimeError):
@@ -64,7 +54,7 @@ class SchemaMigrationError(WorkStoreError):
 
 
 class RecordNotFoundError(WorkStoreError):
-    """Referenced project, outcome, assignment, or work entry does not exist."""
+    """Referenced project, assignment, or work entry does not exist."""
 
 
 class RevisionConflictError(WorkStoreError):
@@ -80,7 +70,7 @@ class ActiveAssignmentConflictError(WorkStoreInvariantError):
 
 
 class CrossProjectReferenceError(WorkStoreInvariantError):
-    """Referenced entity belongs to a different project or incompatible outcome."""
+    """Referenced entity belongs to a different project."""
 
 
 def validate_owner_store_id(owner_store_id: str) -> str:
@@ -853,39 +843,12 @@ def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
     )
 
 
-def _parse_disposition(value: str) -> OutcomeDisposition:
-    if value == "open":
-        return "open"
-    if value == "accepted":
-        return "accepted"
-    if value == "cancelled":
-        return "cancelled"
-    raise SchemaMigrationError(f"Invalid outcome disposition {value!r}")
-
-
-def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
-    return OutcomeRecord(
-        id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
-        objective=_col_str(row, "objective"),
-        criteria=_col_str(row, "criteria"),
-        disposition=_parse_disposition(_col_str(row, "disposition")),
-        held=_col_bool(row, "held"),
-        next_entry_id=_col_opt_str(row, "next_entry_id"),
-        next_action=_col_opt_str(row, "next_action"),
-        revision=_col_int(row, "revision"),
-        created_at=datetime.fromisoformat(_col_str(row, "created_at")),
-        updated_at=datetime.fromisoformat(_col_str(row, "updated_at")),
-    )
-
-
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_at_raw = _col_opt_str(row, "ended_at")
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -910,10 +873,6 @@ def _parse_entry_kind(value: str) -> WorkEntryKind:
         return "result"
     if value == "note":
         return "note"
-    if value == "decision":
-        return "decision"
-    if value == "question":
-        return "question"
     raise SchemaMigrationError(f"Invalid work entry kind {value!r}")
 
 
@@ -922,7 +881,6 @@ def _row_to_work_entry(row: sqlite3.Row) -> WorkEntryRecord:
     return WorkEntryRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
         assignment_id=_col_opt_str(row, "assignment_id"),
         kind=_parse_entry_kind(_col_str(row, "kind")),
         actor_kind=_col_str(row, "actor_kind"),
@@ -1324,250 +1282,6 @@ class WorkStore:
                 return updated
 
     # ------------------------------------------------------------------
-    # Outcomes
-    # ------------------------------------------------------------------
-
-    async def create_outcome(
-        self,
-        *,
-        project_id: str,
-        objective: str,
-        criteria: str = "",
-        disposition: OutcomeDisposition = "open",
-        held: bool = False,
-        next_entry_id: str | None = None,
-        next_action: str | None = None,
-        outcome_id: str | None = None,
-    ) -> OutcomeRecord:
-        """Create and persist a tracked outcome owned by strictly one project."""
-        return await asyncio.to_thread(
-            self._create_outcome_sync,
-            project_id=project_id,
-            objective=objective,
-            criteria=criteria,
-            disposition=disposition,
-            held=held,
-            next_entry_id=next_entry_id,
-            next_action=next_action,
-            outcome_id=outcome_id,
-        )
-
-    def _create_outcome_sync(
-        self,
-        *,
-        project_id: str,
-        objective: str,
-        criteria: str,
-        disposition: OutcomeDisposition,
-        held: bool,
-        next_entry_id: str | None,
-        next_action: str | None,
-        outcome_id: str | None,
-    ) -> OutcomeRecord:
-        now = utc_now()
-        record = OutcomeRecord(
-            id=outcome_id or _new_id("out"),
-            project_id=project_id,
-            objective=objective,
-            criteria=criteria,
-            disposition=disposition,
-            held=held,
-            next_entry_id=next_entry_id,
-            next_action=next_action,
-            revision=1,
-            created_at=now,
-            updated_at=now,
-        )
-        self._ensure_initialized_sync()
-        with contextlib.closing(self._connect()) as conn:
-            with self._transaction(conn, write=True):
-                if conn.execute(
-                    "SELECT 1 FROM projects WHERE id = ?", (record.project_id,)
-                ).fetchone() is None:
-                    raise RecordNotFoundError(f"Project {record.project_id!r} not found")
-                if conn.execute(
-                    "SELECT 1 FROM outcomes WHERE id = ?", (record.id,)
-                ).fetchone() is not None:
-                    raise WorkStoreInvariantError(f"Outcome {record.id!r} already exists")
-                if record.next_entry_id is not None:
-                    self._verify_entry_project_sync(
-                        conn, entry_id=record.next_entry_id, project_id=record.project_id
-                    )
-                conn.execute(
-                    """
-                    INSERT INTO outcomes (
-                        id, project_id, objective, criteria, disposition,
-                        held, next_entry_id, next_action, revision, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        record.id,
-                        record.project_id,
-                        record.objective,
-                        record.criteria,
-                        record.disposition,
-                        1 if record.held else 0,
-                        record.next_entry_id,
-                        record.next_action,
-                        record.revision,
-                        record.created_at.isoformat(),
-                        record.updated_at.isoformat(),
-                    ),
-                )
-        return record
-
-    async def get_outcome(self, outcome_id: str) -> OutcomeRecord | None:
-        """Fetch one outcome by ID, or ``None`` if absent."""
-        return await asyncio.to_thread(self._get_outcome_sync, outcome_id)
-
-    def _get_outcome_sync(self, outcome_id: str) -> OutcomeRecord | None:
-        self._ensure_initialized_sync()
-        with contextlib.closing(self._connect()) as conn:
-            with self._transaction(conn, write=False):
-                row = conn.execute(
-                    "SELECT * FROM outcomes WHERE id = ?", (outcome_id,)
-                ).fetchone()
-                return _row_to_outcome(row) if row is not None else None
-
-    async def list_outcomes(
-        self,
-        *,
-        project_id: str | None = None,
-        disposition: OutcomeDisposition | None = None,
-    ) -> list[OutcomeRecord]:
-        """List outcomes optionally filtered by project and disposition (counted once each)."""
-        return await asyncio.to_thread(
-            self._list_outcomes_sync, project_id=project_id, disposition=disposition
-        )
-
-    def _list_outcomes_sync(
-        self,
-        *,
-        project_id: str | None,
-        disposition: OutcomeDisposition | None,
-    ) -> list[OutcomeRecord]:
-        self._ensure_initialized_sync()
-        clauses: list[str] = []
-        params: list[object] = []
-        if project_id is not None:
-            clauses.append("project_id = ?")
-            params.append(project_id)
-        if disposition is not None:
-            clauses.append("disposition = ?")
-            params.append(disposition)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT * FROM outcomes {where} ORDER BY created_at ASC, id ASC"
-        with contextlib.closing(self._connect()) as conn:
-            with self._transaction(conn, write=False):
-                rows = conn.execute(sql, tuple(params)).fetchall()
-                return [_row_to_outcome(row) for row in rows]
-
-    async def update_outcome(
-        self,
-        outcome_id: str,
-        *,
-        expected_revision: int,
-        objective: str | None = None,
-        criteria: str | None = None,
-        disposition: OutcomeDisposition | None = None,
-        held: bool | None = None,
-        next_entry_id: str | None | _UnsetType = _UNSET,
-        next_action: str | None | _UnsetType = _UNSET,
-    ) -> OutcomeRecord:
-        """Update an outcome using optimistic concurrency on ``expected_revision``."""
-        return await asyncio.to_thread(
-            self._update_outcome_sync,
-            outcome_id,
-            expected_revision=expected_revision,
-            objective=objective,
-            criteria=criteria,
-            disposition=disposition,
-            held=held,
-            next_entry_id=next_entry_id,
-            next_action=next_action,
-        )
-
-    def _update_outcome_sync(
-        self,
-        outcome_id: str,
-        *,
-        expected_revision: int,
-        objective: str | None,
-        criteria: str | None,
-        disposition: OutcomeDisposition | None,
-        held: bool | None,
-        next_entry_id: str | None | _UnsetType,
-        next_action: str | None | _UnsetType,
-    ) -> OutcomeRecord:
-        self._ensure_initialized_sync()
-        with contextlib.closing(self._connect()) as conn:
-            with self._transaction(conn, write=True):
-                row = conn.execute(
-                    "SELECT * FROM outcomes WHERE id = ?", (outcome_id,)
-                ).fetchone()
-                if row is None:
-                    raise RecordNotFoundError(f"Outcome {outcome_id!r} not found")
-                current = _row_to_outcome(row)
-                if current.revision != expected_revision:
-                    raise RevisionConflictError(
-                        f"Outcome {outcome_id!r} revision is {current.revision}, "
-                        f"expected {expected_revision}"
-                    )
-                resolved_next_entry_id = (
-                    current.next_entry_id
-                    if isinstance(next_entry_id, _UnsetType)
-                    else next_entry_id
-                )
-                resolved_next_action = (
-                    current.next_action
-                    if isinstance(next_action, _UnsetType)
-                    else next_action
-                )
-                if resolved_next_entry_id is not None:
-                    self._verify_entry_project_sync(
-                        conn, entry_id=resolved_next_entry_id, project_id=current.project_id
-                    )
-                now = utc_now()
-                updated = OutcomeRecord(
-                    id=current.id,
-                    project_id=current.project_id,
-                    objective=current.objective if objective is None else objective,
-                    criteria=current.criteria if criteria is None else criteria,
-                    disposition=current.disposition if disposition is None else disposition,
-                    held=current.held if held is None else held,
-                    next_entry_id=resolved_next_entry_id,
-                    next_action=resolved_next_action,
-                    revision=current.revision + 1,
-                    created_at=current.created_at,
-                    updated_at=now,
-                )
-                cursor = conn.execute(
-                    """
-                    UPDATE outcomes
-                    SET objective = ?, criteria = ?, disposition = ?, held = ?,
-                        next_entry_id = ?, next_action = ?, revision = ?, updated_at = ?
-                    WHERE id = ? AND revision = ?
-                    """,
-                    (
-                        updated.objective,
-                        updated.criteria,
-                        updated.disposition,
-                        1 if updated.held else 0,
-                        updated.next_entry_id,
-                        updated.next_action,
-                        updated.revision,
-                        updated.updated_at.isoformat(),
-                        outcome_id,
-                        expected_revision,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise RevisionConflictError(
-                        f"Outcome {outcome_id!r} was modified concurrently"
-                    )
-                return updated
-
-    # ------------------------------------------------------------------
     # Assignments & non-creating session linking
     # ------------------------------------------------------------------
 
@@ -1578,13 +1292,12 @@ class WorkStore:
         project_id: str,
         role: str,
         started_source_revision: int = 0,
-        outcome_id: str | None = None,
         retire_existing: bool = False,
         ended_source_revision: int | None = None,
         expected_assignment_revision: int | None = None,
         assignment_id: str | None = None,
     ) -> AssignmentRecord:
-        """Link a validated canonical ``SourceOrigin`` to a project/outcome without creating sessions.
+        """Link a validated canonical ``SourceOrigin`` to a project without creating sessions.
 
         If ``retire_existing`` is ``True``, any currently active assignment for
         ``(origin.store_identity, origin.session_key)`` is atomically retired in the
@@ -1597,7 +1310,6 @@ class WorkStore:
             project_id=project_id,
             role=role,
             started_source_revision=started_source_revision,
-            outcome_id=outcome_id,
             retire_existing=retire_existing,
             ended_source_revision=ended_source_revision,
             expected_assignment_revision=expected_assignment_revision,
@@ -1611,7 +1323,6 @@ class WorkStore:
         session_key: str,
         project_id: str,
         role: str,
-        outcome_id: str | None = None,
         retire_existing: bool = False,
         ended_source_revision: int | None = None,
         expected_assignment_revision: int | None = None,
@@ -1633,7 +1344,6 @@ class WorkStore:
             project_id=project_id,
             role=role,
             started_source_revision=metadata.state.revision,
-            outcome_id=outcome_id,
             retire_existing=retire_existing,
             ended_source_revision=ended_source_revision,
             expected_assignment_revision=expected_assignment_revision,
@@ -1647,7 +1357,6 @@ class WorkStore:
         project_id: str,
         role: str,
         started_source_revision: int,
-        outcome_id: str | None,
         retire_existing: bool,
         ended_source_revision: int | None,
         expected_assignment_revision: int | None,
@@ -1657,7 +1366,6 @@ class WorkStore:
         record = AssignmentRecord(
             id=assignment_id or _new_id("asg"),
             project_id=project_id,
-            outcome_id=outcome_id,
             role=role,
             origin=origin,
             started_source_revision=started_source_revision,
@@ -1674,10 +1382,6 @@ class WorkStore:
                     "SELECT 1 FROM projects WHERE id = ?", (record.project_id,)
                 ).fetchone() is None:
                     raise RecordNotFoundError(f"Project {record.project_id!r} not found")
-                if record.outcome_id is not None:
-                    self._verify_outcome_project_sync(
-                        conn, outcome_id=record.outcome_id, project_id=record.project_id
-                    )
                 if conn.execute(
                     "SELECT 1 FROM assignments WHERE id = ?", (record.id,)
                 ).fetchone() is not None:
@@ -1739,16 +1443,15 @@ class WorkStore:
                 conn.execute(
                     """
                     INSERT INTO assignments (
-                        id, project_id, outcome_id, role,
+                        id, project_id, role,
                         store_identity, session_key, incarnation, generation,
                         started_source_revision, ended_source_revision,
                         active, revision, started_at, ended_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
                     """,
                     (
                         record.id,
                         record.project_id,
-                        record.outcome_id,
                         record.role,
                         record.origin.store_identity,
                         record.origin.session_key,
@@ -1801,7 +1504,6 @@ class WorkStore:
         self,
         *,
         project_id: str | None = None,
-        outcome_id: str | None = None,
         session_key: str | None = None,
         active_only: bool = False,
     ) -> list[AssignmentRecord]:
@@ -1809,7 +1511,6 @@ class WorkStore:
         return await asyncio.to_thread(
             self._list_assignments_sync,
             project_id=project_id,
-            outcome_id=outcome_id,
             session_key=session_key,
             active_only=active_only,
         )
@@ -1818,7 +1519,6 @@ class WorkStore:
         self,
         *,
         project_id: str | None,
-        outcome_id: str | None,
         session_key: str | None,
         active_only: bool,
     ) -> list[AssignmentRecord]:
@@ -1828,9 +1528,6 @@ class WorkStore:
         if project_id is not None:
             clauses.append("project_id = ?")
             params.append(project_id)
-        if outcome_id is not None:
-            clauses.append("outcome_id = ?")
-            params.append(outcome_id)
         if session_key is not None:
             clauses.append("session_key = ?")
             params.append(session_key)
@@ -1887,7 +1584,6 @@ class WorkStore:
                 retired = AssignmentRecord(
                     id=current.id,
                     project_id=current.project_id,
-                    outcome_id=current.outcome_id,
                     role=current.role,
                     origin=current.origin,
                     started_source_revision=current.started_source_revision,
@@ -1923,15 +1619,13 @@ class WorkStore:
         assignment_id: str,
         *,
         expected_revision: int,
-        outcome_id: str | None | _UnsetType = _UNSET,
         role: str | None = None,
     ) -> AssignmentRecord:
-        """Update an active assignment's role or same-project outcome link."""
+        """Update an active assignment's role."""
         return await asyncio.to_thread(
             self._update_assignment_sync,
             assignment_id,
             expected_revision=expected_revision,
-            outcome_id=outcome_id,
             role=role,
         )
 
@@ -1940,7 +1634,6 @@ class WorkStore:
         assignment_id: str,
         *,
         expected_revision: int,
-        outcome_id: str | None | _UnsetType,
         role: str | None,
     ) -> AssignmentRecord:
         self._ensure_initialized_sync()
@@ -1961,19 +1654,9 @@ class WorkStore:
                     raise WorkStoreInvariantError(
                         f"Cannot update retired assignment {assignment_id!r}"
                     )
-                resolved_outcome_id = (
-                    current.outcome_id
-                    if isinstance(outcome_id, _UnsetType)
-                    else outcome_id
-                )
-                if resolved_outcome_id is not None:
-                    self._verify_outcome_project_sync(
-                        conn, outcome_id=resolved_outcome_id, project_id=current.project_id
-                    )
                 updated = AssignmentRecord(
                     id=current.id,
                     project_id=current.project_id,
-                    outcome_id=resolved_outcome_id,
                     role=current.role if role is None else role,
                     origin=current.origin,
                     started_source_revision=current.started_source_revision,
@@ -1987,11 +1670,10 @@ class WorkStore:
                 cursor = conn.execute(
                     """
                     UPDATE assignments
-                    SET outcome_id = ?, role = ?, revision = ?
+                    SET role = ?, revision = ?
                     WHERE id = ? AND revision = ? AND active = 1
                     """,
                     (
-                        updated.outcome_id,
                         updated.role,
                         updated.revision,
                         assignment_id,
@@ -2016,7 +1698,6 @@ class WorkStore:
         actor_kind: str,
         actor_id: str,
         payload: WorkEntryPayload,
-        outcome_id: str | None = None,
         assignment_id: str | None = None,
         operation_id: str | None = None,
         subject: str | None = None,
@@ -2025,7 +1706,7 @@ class WorkStore:
         entry_id: str | None = None,
         created_at: datetime | None = None,
     ) -> WorkEntryRecord:
-        """Append a work entry after validating project, outcome, assignment, and origin."""
+        """Append a work entry after validating project, assignment, and origin."""
         return await asyncio.to_thread(
             self._insert_work_entry_sync,
             project_id=project_id,
@@ -2033,7 +1714,6 @@ class WorkStore:
             actor_kind=actor_kind,
             actor_id=actor_id,
             payload=payload,
-            outcome_id=outcome_id,
             assignment_id=assignment_id,
             operation_id=operation_id,
             subject=subject,
@@ -2052,7 +1732,6 @@ class WorkStore:
         payload: WorkEntryPayload,
         actor_kind: str = "fixture",
         actor_id: str = "increment1-fixture",
-        outcome_id: str | None = None,
         assignment_id: str | None = None,
         operation_id: str | None = None,
         subject: str | None = None,
@@ -2069,7 +1748,6 @@ class WorkStore:
             actor_kind=actor_kind,
             actor_id=actor_id,
             payload=payload,
-            outcome_id=outcome_id,
             assignment_id=assignment_id,
             operation_id=operation_id,
             subject=subject,
@@ -2089,15 +1767,6 @@ class WorkStore:
         with contextlib.closing(self._connect()) as conn:
             with self._transaction(conn, write=True):
                 conn.execute(
-                    """
-                    UPDATE outcomes
-                    SET next_entry_id = NULL
-                    WHERE next_entry_id IN (
-                        SELECT id FROM work_entries WHERE is_fixture = 1
-                    )
-                    """
-                )
-                conn.execute(
                     "UPDATE work_entries SET prior_entry_id = NULL WHERE is_fixture = 1"
                 )
                 cursor = conn.execute("DELETE FROM work_entries WHERE is_fixture = 1")
@@ -2111,7 +1780,6 @@ class WorkStore:
         actor_kind: str,
         actor_id: str,
         payload: WorkEntryPayload,
-        outcome_id: str | None,
         assignment_id: str | None,
         operation_id: str | None,
         subject: str | None,
@@ -2124,7 +1792,6 @@ class WorkStore:
         record = WorkEntryRecord(
             id=entry_id or _new_id("ent"),
             project_id=project_id,
-            outcome_id=outcome_id,
             assignment_id=assignment_id,
             kind=kind,
             actor_kind=actor_kind,
@@ -2158,21 +1825,11 @@ class WorkStore:
         ).fetchone() is not None:
             raise WorkStoreInvariantError(f"WorkEntry {record.id!r} already exists")
 
-        if record.outcome_id is not None:
-            self._verify_outcome_project_sync(
-                conn, outcome_id=record.outcome_id, project_id=record.project_id
-            )
         assignment: AssignmentRecord | None = None
         if record.assignment_id is not None:
             assignment = self._verify_assignment_project_sync(
                 conn, assignment_id=record.assignment_id, project_id=record.project_id
             )
-        if record.outcome_id is not None and assignment is not None:
-            if assignment.outcome_id != record.outcome_id:
-                raise CrossProjectReferenceError(
-                    f"WorkEntry outcome_id {record.outcome_id!r} does not match "
-                    f"assignment {assignment.id!r} outcome_id {assignment.outcome_id!r}"
-                )
         if assignment is not None and record.payload.source_origin is not None:
             if not record.payload.source_origin.same_origin(assignment.origin):
                 raise WorkStoreInvariantError(
@@ -2182,25 +1839,17 @@ class WorkStore:
             self._verify_entry_project_sync(
                 conn, entry_id=record.prior_entry_id, project_id=record.project_id
             )
-        if record.payload.resolved_by_entry_id is not None:
-            self._verify_entry_project_sync(
-                conn,
-                entry_id=record.payload.resolved_by_entry_id,
-                project_id=record.project_id,
-            )
-
         conn.execute(
             """
             INSERT INTO work_entries (
-                id, project_id, outcome_id, assignment_id, kind,
+                id, project_id, assignment_id, kind,
                 actor_kind, actor_id, operation_id, subject, prior_entry_id,
                 revision, payload_json, is_fixture, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
                 record.project_id,
-                record.outcome_id,
                 record.assignment_id,
                 record.kind,
                 record.actor_kind,
@@ -2232,7 +1881,6 @@ class WorkStore:
         self,
         *,
         project_id: str | None = None,
-        outcome_id: str | None = None,
         assignment_id: str | None = None,
         kind: WorkEntryKind | None = None,
         include_fixtures: bool = True,
@@ -2241,7 +1889,6 @@ class WorkStore:
         return await asyncio.to_thread(
             self._list_work_entries_sync,
             project_id=project_id,
-            outcome_id=outcome_id,
             assignment_id=assignment_id,
             kind=kind,
             include_fixtures=include_fixtures,
@@ -2251,20 +1898,17 @@ class WorkStore:
         self,
         *,
         project_id: str | None,
-        outcome_id: str | None,
         assignment_id: str | None,
         kind: WorkEntryKind | None,
         include_fixtures: bool,
     ) -> list[WorkEntryRecord]:
         self._ensure_initialized_sync()
-        clauses: list[str] = []
+        # Retired entry kinds stay in the table until the next schema rebuild.
+        clauses: list[str] = ["kind IN ('result', 'note')"]
         params: list[object] = []
         if project_id is not None:
             clauses.append("project_id = ?")
             params.append(project_id)
-        if outcome_id is not None:
-            clauses.append("outcome_id = ?")
-            params.append(outcome_id)
         if assignment_id is not None:
             clauses.append("assignment_id = ?")
             params.append(assignment_id)
@@ -2273,110 +1917,15 @@ class WorkStore:
             params.append(kind)
         if not include_fixtures:
             clauses.append("is_fixture = 0")
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        sql = f"SELECT * FROM work_entries {where} ORDER BY created_at ASC, id ASC"
+        sql = f"SELECT * FROM work_entries WHERE {' AND '.join(clauses)} ORDER BY created_at ASC, id ASC"
         with contextlib.closing(self._connect()) as conn:
             with self._transaction(conn, write=False):
                 rows = conn.execute(sql, tuple(params)).fetchall()
                 return [_row_to_work_entry(row) for row in rows]
 
-    async def resolve_question(
-        self,
-        question_entry_id: str,
-        *,
-        expected_revision: int,
-        question_status: QuestionStatus = "resolved",
-        resolved_by_entry_id: str | None = None,
-    ) -> WorkEntryRecord:
-        """Update a question entry's resolution status using optimistic concurrency."""
-        return await asyncio.to_thread(
-            self._resolve_question_sync,
-            question_entry_id,
-            expected_revision=expected_revision,
-            question_status=question_status,
-            resolved_by_entry_id=resolved_by_entry_id,
-        )
-
-    def _resolve_question_sync(
-        self,
-        question_entry_id: str,
-        *,
-        expected_revision: int,
-        question_status: QuestionStatus,
-        resolved_by_entry_id: str | None,
-    ) -> WorkEntryRecord:
-        self._ensure_initialized_sync()
-        with contextlib.closing(self._connect()) as conn:
-            with self._transaction(conn, write=True):
-                row = conn.execute(
-                    "SELECT * FROM work_entries WHERE id = ?", (question_entry_id,)
-                ).fetchone()
-                if row is None:
-                    raise RecordNotFoundError(f"WorkEntry {question_entry_id!r} not found")
-                current = _row_to_work_entry(row)
-                if current.kind != "question":
-                    raise WorkStoreInvariantError(
-                        f"WorkEntry {question_entry_id!r} has kind {current.kind!r}; "
-                        "only question entries can transition status"
-                    )
-                if current.revision != expected_revision:
-                    raise RevisionConflictError(
-                        f"Question {question_entry_id!r} revision is {current.revision}, "
-                        f"expected {expected_revision}"
-                    )
-                if resolved_by_entry_id is not None:
-                    self._verify_entry_project_sync(
-                        conn, entry_id=resolved_by_entry_id, project_id=current.project_id
-                    )
-                new_payload = current.payload.model_copy(
-                    update={
-                        "question_status": question_status,
-                        "resolved_by_entry_id": resolved_by_entry_id,
-                    }
-                )
-                updated = current.model_copy(
-                    update={
-                        "revision": current.revision + 1,
-                        "payload": new_payload,
-                    }
-                )
-                cursor = conn.execute(
-                    """
-                    UPDATE work_entries
-                    SET revision = ?, payload_json = ?
-                    WHERE id = ? AND revision = ? AND kind = 'question'
-                    """,
-                    (
-                        updated.revision,
-                        updated.payload.model_dump_json(),
-                        question_entry_id,
-                        expected_revision,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise RevisionConflictError(
-                        f"Question {question_entry_id!r} was modified concurrently"
-                    )
-                return updated
-
     # ------------------------------------------------------------------
     # Internal invariant checks
     # ------------------------------------------------------------------
-
-    @staticmethod
-    def _verify_outcome_project_sync(
-        conn: sqlite3.Connection, *, outcome_id: str, project_id: str
-    ) -> OutcomeRecord:
-        row = conn.execute("SELECT * FROM outcomes WHERE id = ?", (outcome_id,)).fetchone()
-        if row is None:
-            raise RecordNotFoundError(f"Outcome {outcome_id!r} not found")
-        outcome = _row_to_outcome(row)
-        if outcome.project_id != project_id:
-            raise CrossProjectReferenceError(
-                f"Outcome {outcome_id!r} belongs to project {outcome.project_id!r}, "
-                f"not {project_id!r}"
-            )
-        return outcome
 
     @staticmethod
     def _verify_assignment_project_sync(

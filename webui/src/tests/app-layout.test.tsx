@@ -3850,14 +3850,14 @@ describe("App layout", () => {
 
     function pollingOverview(linked = false, matchChatId = false): ProjectsOverviewResponse {
       const row: SessionAssignmentRowPayload = {
-        assignment_id: "assignment-1", project_id: "project-1", outcome_id: null,
+        assignment_id: "assignment-1", project_id: "project-1",
         role: "Worker", session_key: matchChatId ? "websocket:other-key" : existingChat.key,
         chat_id: existingChat.chatId, title: "Worker",
         origin: { store_identity: "store-1", session_key: existingChat.key, incarnation: "inc-1", generation: 0 },
         origin_status: "verified", model_preset: null, model_locality: "unknown",
         live_activity: { state: "idle", direction: null, direction_sequence: null, run_id: null, turn_id: null, started_at: null, can_stop: false },
         progress: { last_result_summary: null, last_result_at: null, next_action: null, settlement_status: "none", last_settled_at: null, last_settled_disposition: null, evidence_status: "none" },
-        attention: { external_wait: null, open_questions: [], pending_approvals: [], needs_review_reason: null },
+        attention: { external_wait: null, open_questions: [], pending_approvals: [] },
       };
       return {
         observed_at: "2026-12-13T10:00:00Z",
@@ -3866,13 +3866,8 @@ describe("App layout", () => {
         next_cursor: null, total_projects: 1,
         projects: [{
           id: "project-1", name: "Project", purpose: "", workspace_refs: [], archived: false,
-          revision: 1, summary: "Working", counts: { open_outcomes: 0, accepted_outcomes: 0, cancelled_outcomes: 0, active_runs: 1, needs_attention: 0 },
-          attention_items: [], project_sessions: linked && !matchChatId ? [row] : [],
-          outcomes: linked && matchChatId ? [{
-            id: "outcome-1", project_id: "project-1", objective: "Work", criteria: "Done",
-            disposition: "open", held: false, next_action: null, revision: 1,
-            sessions: [{ ...row, outcome_id: "outcome-1" }],
-          }] : [],
+          revision: 1, summary: "Working", counts: { active_runs: 1, needs_attention: 0 },
+          attention_items: [], project_sessions: linked ? [row] : [],
         }],
       };
     }

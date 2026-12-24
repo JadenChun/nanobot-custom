@@ -436,30 +436,6 @@ async def test_historical_released_attempt_never_reactivates_or_fences_successor
     wake.assert_not_called()
 
 
-async def test_correction_flags_authorization_even_after_owner_releases_claim(tmp_path: Path) -> None:
-    from kohaku.projects import ProjectsMutationService
-
-    queue = DestinationRoutedQueue(backend(tmp_path))
-    origin = await seed(queue.backend)
-    store = WorkStore(tmp_path / "work.db", owner_store_id=origin.store_identity)
-    await link(store, origin)
-    service = dispatcher(store, queue, "start")
-    sent = await service.confirm_dispatch(operation_id="first", **request(origin, "start"))
-    row = queue.lookup_receipt(KEY, sent["action_id"])
-    assert row
-    queue.mark_uncertain(row)
-    await service.withdraw_dispatch(
-        operation_id="ack", project_id="p", action_id=row.action_id, acknowledge_uncertain=True,
-    )
-    await ProjectsMutationService(store).correct_decision(
-        operation_id="correction", project_id="p", decision_entry_id="budget",
-        expected_revision=1, new_value="RM 22,000",
-    )
-    assert await store.run_read(lambda c: tuple(c.execute(
-        "SELECT authorization_possible,review_flagged,claim_state,status FROM dispatch_attempts"
-    ).fetchone())) == (1, 1, "released", "claimed")
-
-
 async def test_missing_held_receipt_requires_quarantine_acknowledgment(tmp_path: Path) -> None:
     queue = DestinationRoutedQueue(backend(tmp_path))
     origin = await seed(queue.backend)

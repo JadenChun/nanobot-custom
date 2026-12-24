@@ -15,25 +15,20 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, cast
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import TypeAdapter
 
 from kohaku.projects.creation import ProjectCreation
 from kohaku.projects.dispatcher import ProjectsDispatcher
 from kohaku.projects.export import PROJECT_PRESENTATIONS_SQL
-from kohaku.projects.invalidation import ObservedDirectInput, ProjectsInvalidationCoordinator
+from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
 from kohaku.projects.memory_guard import ProjectMemoryGuard
 from kohaku.projects.models import (
     AssignmentRecord,
-    OutcomeDisposition,
-    OutcomeRecord,
     ProjectRecord,
     SourceOrigin,
     SourceOriginLike,
-    WorkEntryKind,
-    WorkEntryPayload,
-    WorkEntryRecord,
     utc_now,
 )
 from kohaku.projects.protocols import ApprovalsReader, RunStateReader, SavedSourceReader
@@ -61,14 +56,6 @@ from kohaku.projects.store import (
 )
 
 _STRING_LIST_ADAPTER = TypeAdapter(list[str])
-DirectInputDisposition = Literal["confirm_meaning", "mark_unrelated"]
-
-
-class _UnsetType:
-    """Sentinel distinguishing omitted optional fields from explicit ``None``."""
-
-
-_UNSET = _UnsetType()
 
 
 class ProjectsMutationError(WorkStoreError):
@@ -113,56 +100,6 @@ class ForbiddenMutationError(ProjectsMutationError):
         )
 
 
-class DirectInputConflictError(ProjectsMutationError):
-    """Intervening direct user input exists after the question's source boundary."""
-
-    def __init__(
-        self,
-        *,
-        assignment_id: str,
-        session_key: str,
-        question_source_revision: int | None,
-        current_source_revision: int,
-        intervening_event_ids: list[str],
-        intervening_previews: list[str],
-    ) -> None:
-        super().__init__(
-            "New direct input was sent in the linked chat after this question was asked.",
-            error_code="direct_input_conflict",
-            status_code=409,
-            details={
-                "assignment_id": assignment_id,
-                "session_key": session_key,
-                "question_source_revision": question_source_revision,
-                "current_source_revision": current_source_revision,
-                "intervening_event_ids": list(intervening_event_ids),
-                "intervening_previews": list(intervening_previews),
-            },
-        )
-
-
-class AlreadyResolvedError(ProjectsMutationError):
-    """Question was already resolved by another decision."""
-
-    def __init__(
-        self,
-        *,
-        decision_entry_id: str | None,
-        decision_revision: int | None,
-        current_value: str | None,
-    ) -> None:
-        super().__init__(
-            "This question has already been resolved; use decision correction to change it.",
-            error_code="already_resolved",
-            status_code=409,
-            details={
-                "decision_entry_id": decision_entry_id,
-                "decision_revision": decision_revision,
-                "current_value": current_value,
-            },
-        )
-
-
 class ReuseDeniedError(ProjectsMutationError):
     """WP-8 reuse policy denied attaching or reconnecting this session."""
 
@@ -182,37 +119,6 @@ class ReuseDeniedError(ProjectsMutationError):
                 "requires_fresh_session": requires_fresh_session,
             },
         )
-
-
-class DirectInputResolution(BaseModel):
-    """Owner acknowledgment covering intervening direct input observed during resolution."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    disposition: DirectInputDisposition
-    observed_source_revision: int
-    # Client-supplied acknowledgment: bound the list and each id like other request ids.
-    observed_event_ids: list[Annotated[str, Field(max_length=128)]] = Field(
-        default_factory=list, max_length=64
-    )
-
-    @field_validator("observed_source_revision")
-    @classmethod
-    def _validate_rev(cls, value: int) -> int:
-        if isinstance(value, bool) or value < 0:
-            raise ValueError("observed_source_revision must be a non-negative integer")
-        return value
-
-    @field_validator("observed_event_ids")
-    @classmethod
-    def _validate_event_ids(cls, value: list[str]) -> list[str]:
-        cleaned: list[str] = []
-        for item in value:
-            trimmed = item.strip()
-            if not trimmed:
-                raise ValueError("observed_event_ids cannot contain blank items")
-            cleaned.append(trimmed)
-        return cleaned
 
 
 def _new_id(prefix: str) -> str:
@@ -292,32 +198,12 @@ def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
     )
 
 
-def _row_to_outcome(row: sqlite3.Row) -> OutcomeRecord:
-    raw_disp = _col_str(row, "disposition")
-    if raw_disp not in {"open", "accepted", "cancelled"}:
-        raise SchemaMigrationError(f"Invalid outcome disposition {raw_disp!r}")
-    return OutcomeRecord(
-        id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
-        objective=_col_str(row, "objective"),
-        criteria=_col_str(row, "criteria"),
-        disposition=cast(OutcomeDisposition, raw_disp),
-        held=_col_bool(row, "held"),
-        next_entry_id=_col_opt_str(row, "next_entry_id"),
-        next_action=_col_opt_str(row, "next_action"),
-        revision=_col_int(row, "revision"),
-        created_at=datetime.fromisoformat(_col_str(row, "created_at")),
-        updated_at=datetime.fromisoformat(_col_str(row, "updated_at")),
-    )
-
-
 def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
     ended_raw = _col_opt_str(row, "ended_at")
     archived_raw = _col_opt_str(row, "archived_at")
     return AssignmentRecord(
         id=_col_str(row, "id"),
         project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
         role=_col_str(row, "role"),
         origin=SourceOrigin(
             store_identity=_col_str(row, "store_identity"),
@@ -334,28 +220,6 @@ def _row_to_assignment(row: sqlite3.Row) -> AssignmentRecord:
         archived_at=(
             datetime.fromisoformat(archived_raw) if archived_raw is not None else None
         ),
-    )
-
-
-def _row_to_work_entry(row: sqlite3.Row) -> WorkEntryRecord:
-    kind = _col_str(row, "kind")
-    if kind not in {"result", "note", "decision", "question"}:
-        raise SchemaMigrationError(f"Invalid work entry kind {kind!r}")
-    payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
-    return WorkEntryRecord(
-        id=_col_str(row, "id"),
-        project_id=_col_str(row, "project_id"),
-        outcome_id=_col_opt_str(row, "outcome_id"),
-        assignment_id=_col_opt_str(row, "assignment_id"),
-        kind=cast(WorkEntryKind, kind),
-        actor_kind=_col_str(row, "actor_kind"),
-        actor_id=_col_str(row, "actor_id"),
-        operation_id=_col_opt_str(row, "operation_id"),
-        subject=_col_opt_str(row, "subject"),
-        prior_entry_id=_col_opt_str(row, "prior_entry_id"),
-        revision=_col_int(row, "revision"),
-        payload=payload,
-        created_at=datetime.fromisoformat(_col_str(row, "created_at")),
     )
 
 
@@ -438,55 +302,6 @@ def _revoke_assignment_artifacts_in_tx(
     return ids
 
 
-def _decision_reference_tokens(decision: WorkEntryRecord) -> set[str]:
-    tokens = {
-        decision.id,
-        f"entry:{decision.id}",
-        f"decision:{decision.id}",
-        f"{decision.id}:{decision.revision}",
-        f"{decision.id}@{decision.revision}",
-        f"{decision.id}:rev{decision.revision}",
-        f"{decision.id}:v{decision.revision}",
-    }
-    if decision.subject:
-        subj = decision.subject.strip()
-        rev = decision.revision
-        for candidate in (
-            subj,
-            f"{subj}:{rev}",
-            f"{subj}@{rev}",
-            f"{subj}#{rev}",
-            f"{subj}#rev{rev}",
-            f"{subj}:rev{rev}",
-            f"{subj}:v{rev}",
-            f"{subj}_v{rev}",
-            f"{subj}-v{rev}",
-            f"{subj} v{rev}",
-            f"{subj} rev {rev}",
-        ):
-            tokens.add(candidate.lower())
-    return tokens
-
-
-def _entry_uses_superseded_decision(
-    entry: WorkEntryRecord,
-    prior_decision: WorkEntryRecord,
-) -> bool:
-    if entry.id == prior_decision.id or entry.kind not in {"result", "note"}:
-        return False
-    refs = entry.payload.decision_refs
-    if not refs:
-        return False
-    tokens = _decision_reference_tokens(prior_decision)
-    for raw_ref in refs:
-        trimmed = raw_ref.strip()
-        if not trimmed:
-            continue
-        if trimmed in tokens or trimmed.lower() in tokens:
-            return True
-    return False
-
-
 def _extract_workspace_path(raw_scope: object) -> str | None:
     if raw_scope is None:
         return None
@@ -498,90 +313,12 @@ def _extract_workspace_path(raw_scope: object) -> str | None:
     return str(val) if isinstance(val, (str, Path)) and str(val).strip() else None
 
 
-def _collapse_preview(text: object) -> str | None:
-    if not isinstance(text, str):
-        return None
-    collapsed = " ".join(text.split())
-    if not collapsed:
-        return None
-    if len(collapsed) <= 200:
-        return collapsed
-    return collapsed[:199].rstrip() + "…"
-
-
 def _serialize_artifact(record: SharedArtifactRecord) -> dict[str, Any]:
     return record.model_dump(mode="json")
 
 
-def _compute_readiness_label_in_tx(
-    conn: sqlite3.Connection,
-    *,
-    project_id: str,
-    outcome_id: str | None,
-    subject: str | None = None,
-) -> str:
-    if outcome_id is not None:
-        entry_rows = conn.execute(
-            "SELECT * FROM work_entries WHERE project_id = ? AND outcome_id = ? ORDER BY created_at ASC, id ASC",
-            (project_id, outcome_id),
-        ).fetchall()
-        asg_rows = conn.execute(
-            "SELECT * FROM assignments WHERE project_id = ? AND outcome_id = ? AND active = 1",
-            (project_id, outcome_id),
-        ).fetchall()
-    else:
-        entry_rows = conn.execute(
-            "SELECT * FROM work_entries WHERE project_id = ? ORDER BY created_at ASC, id ASC",
-            (project_id,),
-        ).fetchall()
-        asg_rows = conn.execute(
-            "SELECT * FROM assignments WHERE project_id = ? AND active = 1",
-            (project_id,),
-        ).fetchall()
-
-    entries = [_row_to_work_entry(r) for r in entry_rows]
-    assignments = [_row_to_assignment(r) for r in asg_rows]
-
-    flagged_count = sum(
-        1 for e in entries if e.kind in {"result", "note"} and e.payload.needs_review
-    )
-    if flagged_count > 0:
-        noun = "result needs" if flagged_count == 1 else "results need"
-        return f"Decision updated · {flagged_count} {noun} review"
-
-    open_questions = [
-        e for e in entries if e.kind == "question" and e.payload.question_status != "resolved"
-    ]
-    if open_questions:
-        return "Waiting for owner decision"
-
-    resolved_subject = (subject or "").lower()
-    if not resolved_subject:
-        decisions = [e for e in entries if e.kind == "decision"]
-        if decisions and decisions[-1].subject:
-            resolved_subject = decisions[-1].subject.lower()
-
-    if "budget" in resolved_subject:
-        has_comparison = any(
-            e.kind == "result"
-            and (
-                "compar" in e.payload.summary.lower()
-                or "quote" in e.payload.summary.lower()
-                or any(
-                    a.id == e.assignment_id
-                    and ("research" in a.role.lower() or "compar" in a.role.lower())
-                    for a in assignments
-                )
-            )
-            for e in entries
-        )
-        return "Ready to draft costs" if has_comparison else "Budget saved · waiting for comparison"
-
-    return "Ready for next step"
-
-
 class ProjectsMutationService:
-    """Single owner-authorized mutation handler for projects, outcomes, links, decisions, and shares."""
+    """Single owner-authorized mutation handler for projects, links, and shares."""
 
     def __init__(
         self,
@@ -876,10 +613,6 @@ class ProjectsMutationService:
             self._notify_work_changed(project_id=cleaned_proj)
         return response
 
-    # ------------------------------------------------------------------
-    # 2. projects.outcome.create
-    # ------------------------------------------------------------------
-
     async def purge_project(
         self,
         *,
@@ -1017,265 +750,8 @@ class ProjectsMutationService:
             self._notify_work_changed(project_id=cleaned_proj)
         return {key: value for key, value in result.items() if key != "snapshot_paths"}
 
-    async def create_outcome(
-        self,
-        *,
-        operation_id: str,
-        project_id: str,
-        objective: str,
-        criteria: str = "",
-        actor_kind: str = "owner",
-        actor_id: str = "owner",
-        owner_authorized: bool = True,
-    ) -> dict[str, Any]:
-        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
-        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
-        cleaned_obj = _require_non_empty(objective, field_name="objective")
-        if not isinstance(cast(object, criteria), str):
-            raise InvalidMutationRequestError("criteria must be a string")
-        cleaned_criteria = criteria.strip()
-
-        canonical_input = {
-            "project_id": cleaned_proj,
-            "objective": cleaned_obj,
-            "criteria": cleaned_criteria,
-        }
-        payload_digest = canonical_payload_digest(canonical_input)
-
-        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
-            existing = find_replay_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.outcome.create",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                project_id=cleaned_proj,
-            )
-            if existing is not None:
-                return {**existing.result, "operation_id": cleaned_op, "replayed": True}
-
-            proj_row = conn.execute(
-                "SELECT * FROM projects WHERE id = ?", (cleaned_proj,)
-            ).fetchone()
-            if proj_row is None:
-                raise RecordNotFoundError(f"Project {cleaned_proj!r} not found")
-            project = _row_to_project(proj_row)
-            if project.archived:
-                raise InvalidMutationRequestError(
-                    f"Cannot create outcome in archived project {cleaned_proj!r}"
-                )
-
-            now = utc_now()
-            record = OutcomeRecord(
-                id=_new_id("out"),
-                project_id=cleaned_proj,
-                objective=cleaned_obj,
-                criteria=cleaned_criteria,
-                disposition="open",
-                held=False,
-                next_entry_id=None,
-                next_action=None,
-                revision=1,
-                created_at=now,
-                updated_at=now,
-            )
-            conn.execute(
-                """
-                INSERT INTO outcomes (
-                    id, project_id, objective, criteria, disposition,
-                    held, next_entry_id, next_action, revision, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 0, NULL, NULL, ?, ?, ?)
-                """,
-                (
-                    record.id,
-                    record.project_id,
-                    record.objective,
-                    record.criteria,
-                    record.disposition,
-                    record.revision,
-                    record.created_at.isoformat(),
-                    record.updated_at.isoformat(),
-                ),
-            )
-            result_body: dict[str, Any] = {
-                "operation_id": cleaned_op,
-                "replayed": False,
-                "outcome": record.model_dump(mode="json"),
-            }
-            record_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.outcome.create",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                status="committed",
-                project_id=cleaned_proj,
-                result=result_body,
-                created_at=now,
-            )
-            return result_body
-
-        response = await self._store.run_write(_tx)
-        if not response["replayed"]:
-            self._notify_work_changed(project_id=cleaned_proj)
-        return response
-
     # ------------------------------------------------------------------
-    # 3. projects.outcome.update
-    # ------------------------------------------------------------------
-
-    async def update_outcome(
-        self,
-        *,
-        operation_id: str,
-        project_id: str,
-        outcome_id: str,
-        expected_revision: int,
-        disposition: OutcomeDisposition | None | _UnsetType = _UNSET,
-        held: bool | _UnsetType = _UNSET,
-        next_action: str | None | _UnsetType = _UNSET,
-        actor_kind: str = "owner",
-        actor_id: str = "owner",
-        owner_authorized: bool = True,
-    ) -> dict[str, Any]:
-        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
-        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
-        cleaned_out = _require_non_empty(outcome_id, field_name="outcome_id")
-        exp_rev = _require_positive_int(expected_revision, field_name="expected_revision")
-
-        canonical_input: dict[str, Any] = {
-            "project_id": cleaned_proj,
-            "outcome_id": cleaned_out,
-            "expected_revision": exp_rev,
-        }
-        has_change = False
-        resolved_disp: OutcomeDisposition | None = None
-        if not isinstance(disposition, _UnsetType):
-            if disposition not in {"open", "accepted", "cancelled"}:
-                raise InvalidMutationRequestError(
-                    "disposition must be 'open', 'accepted', or 'cancelled'"
-                )
-            resolved_disp = disposition
-            canonical_input["disposition"] = disposition
-            has_change = True
-
-        resolved_held: bool | None = None
-        if not isinstance(held, _UnsetType):
-            if type(held) is not bool:
-                raise InvalidMutationRequestError("held must be a boolean")
-            resolved_held = held
-            canonical_input["held"] = held
-            has_change = True
-
-        resolved_next_action: str | None | _UnsetType = _UNSET
-        if not isinstance(next_action, _UnsetType):
-            resolved_next_action = _optional_non_empty(next_action, field_name="next_action")
-            canonical_input["next_action"] = resolved_next_action
-            has_change = True
-
-        if not has_change:
-            raise InvalidMutationRequestError(
-                "update_outcome requires at least one of disposition, held, or next_action"
-            )
-
-        payload_digest = canonical_payload_digest(canonical_input)
-
-        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
-            existing = find_replay_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.outcome.update",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                project_id=cleaned_proj,
-            )
-            if existing is not None:
-                return {**existing.result, "operation_id": cleaned_op, "replayed": True}
-
-            row = conn.execute(
-                "SELECT * FROM outcomes WHERE id = ?", (cleaned_out,)
-            ).fetchone()
-            if row is None:
-                raise RecordNotFoundError(f"Outcome {cleaned_out!r} not found")
-            current = _row_to_outcome(row)
-            if current.project_id != cleaned_proj:
-                raise CrossProjectReferenceError(
-                    f"Outcome {cleaned_out!r} belongs to project {current.project_id!r}, "
-                    f"not {cleaned_proj!r}"
-                )
-            if current.revision != exp_rev:
-                raise RevisionConflictError(
-                    f"Outcome {cleaned_out!r} revision is {current.revision}, expected {exp_rev}"
-                )
-
-            now = utc_now()
-            updated = OutcomeRecord(
-                id=current.id,
-                project_id=current.project_id,
-                objective=current.objective,
-                criteria=current.criteria,
-                disposition=resolved_disp if resolved_disp is not None else current.disposition,
-                held=resolved_held if resolved_held is not None else current.held,
-                next_entry_id=current.next_entry_id,
-                next_action=(
-                    current.next_action
-                    if isinstance(resolved_next_action, _UnsetType)
-                    else resolved_next_action
-                ),
-                revision=current.revision + 1,
-                created_at=current.created_at,
-                updated_at=now,
-            )
-            cursor = conn.execute(
-                """
-                UPDATE outcomes
-                SET disposition = ?, held = ?, next_action = ?, revision = ?, updated_at = ?
-                WHERE id = ? AND revision = ?
-                """,
-                (
-                    updated.disposition,
-                    1 if updated.held else 0,
-                    updated.next_action,
-                    updated.revision,
-                    updated.updated_at.isoformat(),
-                    cleaned_out,
-                    exp_rev,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise RevisionConflictError(f"Outcome {cleaned_out!r} was modified concurrently")
-
-            result_body: dict[str, Any] = {
-                "operation_id": cleaned_op,
-                "replayed": False,
-                "outcome": updated.model_dump(mode="json"),
-            }
-            record_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.outcome.update",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                status="committed",
-                project_id=cleaned_proj,
-                result=result_body,
-                created_at=now,
-            )
-            return result_body
-
-        response = await self._store.run_write(_tx)
-        if not response["replayed"]:
-            self._notify_work_changed(project_id=cleaned_proj)
-        return response
-
-    # ------------------------------------------------------------------
-    # 4. projects.assignment.attach
+    # 2. projects.assignment.attach
     # ------------------------------------------------------------------
 
     async def attach_assignment(
@@ -1285,7 +761,6 @@ class ProjectsMutationService:
         project_id: str,
         role: str,
         session_key: str,
-        outcome_id: str | None = None,
         expected_origin: SourceOriginLike | Mapping[str, Any] | None = None,
         actor_kind: str = "owner",
         actor_id: str = "owner",
@@ -1296,7 +771,6 @@ class ProjectsMutationService:
         cleaned_proj = _require_non_empty(project_id, field_name="project_id")
         cleaned_role = _require_non_empty(role, field_name="role")
         cleaned_key = _require_non_empty(session_key, field_name="session_key")
-        cleaned_out = _optional_non_empty(outcome_id, field_name="outcome_id")
 
         parsed_expected_origin: SourceOrigin | None = None
         if expected_origin is not None:
@@ -1310,7 +784,6 @@ class ProjectsMutationService:
 
         canonical_input = {
             "project_id": cleaned_proj,
-            "outcome_id": cleaned_out,
             "role": cleaned_role,
             "session_key": cleaned_key,
             "expected_origin": (
@@ -1343,7 +816,6 @@ class ProjectsMutationService:
             project_id=cleaned_proj,
             session_key=cleaned_key,
             role=cleaned_role,
-            outcome_id=cleaned_out,
             expected_origin=parsed_expected_origin,
             owner_authorized=owner_authorized,
             actor_kind=actor_kind,
@@ -1398,24 +870,6 @@ class ProjectsMutationService:
                     requires_fresh_session=False,
                 )
 
-            if cleaned_out is not None:
-                out_row = conn.execute(
-                    "SELECT * FROM outcomes WHERE id = ?", (cleaned_out,)
-                ).fetchone()
-                if out_row is None:
-                    raise RecordNotFoundError(f"Outcome {cleaned_out!r} not found")
-                out_rec = _row_to_outcome(out_row)
-                if out_rec.project_id != cleaned_proj:
-                    raise CrossProjectReferenceError(
-                        f"Outcome {cleaned_out!r} belongs to project {out_rec.project_id!r}"
-                    )
-                if out_rec.disposition != "open":
-                    raise ReuseDeniedError(
-                        detail=f"Outcome {cleaned_out!r} is {out_rec.disposition}.",
-                        reason_code="outcome_not_open",
-                        requires_fresh_session=False,
-                    )
-
             active_row = conn.execute(
                 """
                 SELECT * FROM assignments
@@ -1434,7 +888,6 @@ class ProjectsMutationService:
             record = AssignmentRecord(
                 id=_new_id("asg"),
                 project_id=cleaned_proj,
-                outcome_id=cleaned_out,
                 role=cleaned_role,
                 origin=live_origin,
                 started_source_revision=started_rev,
@@ -1447,16 +900,15 @@ class ProjectsMutationService:
             conn.execute(
                 """
                 INSERT INTO assignments (
-                    id, project_id, outcome_id, role,
+                    id, project_id, role,
                     store_identity, session_key, incarnation, generation,
                     started_source_revision, ended_source_revision,
                     active, revision, started_at, ended_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
                 """,
                 (
                     record.id,
                     record.project_id,
-                    record.outcome_id,
                     record.role,
                     record.origin.store_identity,
                     record.origin.session_key,
@@ -1505,7 +957,7 @@ class ProjectsMutationService:
         return response
 
     # ------------------------------------------------------------------
-    # 5. projects.assignment.end
+    # 3. projects.assignment.end
     # ------------------------------------------------------------------
 
     async def end_assignment(
@@ -1602,7 +1054,6 @@ class ProjectsMutationService:
             retired = AssignmentRecord(
                 id=current.id,
                 project_id=current.project_id,
-                outcome_id=current.outcome_id,
                 role=current.role,
                 origin=current.origin,
                 started_source_revision=current.started_source_revision,
@@ -1706,7 +1157,7 @@ class ProjectsMutationService:
         """Hide a quiet session on the Board, or restore it. The link stays active.
 
         ``seen_at`` is when the caller looked at the session. Anything newer brings it back,
-        so a question that arrives during the decision is never hidden.
+        so a turn that finishes during the decision is never hidden.
         """
         cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
         cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
@@ -1813,7 +1264,7 @@ class ProjectsMutationService:
         return response
 
     # ------------------------------------------------------------------
-    # 6. projects.assignment.reconnect
+    # 4. projects.assignment.reconnect
     # ------------------------------------------------------------------
 
     async def reconnect_assignment(
@@ -1920,7 +1371,6 @@ class ProjectsMutationService:
             project_id=cleaned_proj,
             session_key=parsed_new_origin.session_key,
             role=old_asg.role,
-            outcome_id=old_asg.outcome_id,
             expected_origin=parsed_new_origin,
             owner_authorized=owner_authorized,
             actor_kind=actor_kind,
@@ -1993,7 +1443,6 @@ class ProjectsMutationService:
             fresh = AssignmentRecord(
                 id=_new_id("asg"),
                 project_id=current.project_id,
-                outcome_id=current.outcome_id,
                 role=current.role,
                 origin=parsed_new_origin,
                 started_source_revision=started_rev,
@@ -2006,16 +1455,15 @@ class ProjectsMutationService:
             conn.execute(
                 """
                 INSERT INTO assignments (
-                    id, project_id, outcome_id, role,
+                    id, project_id, role,
                     store_identity, session_key, incarnation, generation,
                     started_source_revision, ended_source_revision,
                     active, revision, started_at, ended_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, NULL)
                 """,
                 (
                     fresh.id,
                     fresh.project_id,
-                    fresh.outcome_id,
                     fresh.role,
                     fresh.origin.store_identity,
                     fresh.origin.session_key,
@@ -2072,705 +1520,7 @@ class ProjectsMutationService:
         return response
 
     # ------------------------------------------------------------------
-    # 7. projects.question.resolve
-    # ------------------------------------------------------------------
-
-    async def _detect_intervening_direct_input(
-        self,
-        *,
-        question: WorkEntryRecord,
-        assignment: AssignmentRecord,
-        question_receipt: OperationReceipt | None,
-    ) -> tuple[int, list[str], list[str]] | None:
-        """Inspect canonical SavedSourceReader + bus observer for intervening user input."""
-        session_key = assignment.origin.session_key
-        q_rev = question.payload.source_revision
-
-        bus_inputs: list[ObservedDirectInput] = []
-        if self._invalidation is not None:
-            bus_inputs = self._invalidation.direct_inputs_since(
-                session_key,
-                origin=assignment.origin,
-                since_source_revision=q_rev,
-                since_created_at=question.created_at,
-            )
-
-        saved_meta: Any = None
-        if self._source_reader is not None:
-            saved_meta = await asyncio.to_thread(
-                self._source_reader.read_saved_source_metadata, session_key
-            )
-
-        same_live_origin = (
-            saved_meta is not None and assignment.origin.same_origin(saved_meta.state)
-        )
-        live_revision: int | None = (
-            int(saved_meta.state.revision) if same_live_origin and saved_meta is not None else None
-        )
-
-        canonical_event_ids: list[str] = []
-        canonical_previews: list[str] = []
-        canonical_checked = False
-
-        if (
-            same_live_origin
-            and live_revision is not None
-            and (q_rev is None or live_revision > q_rev)
-            and self._source_reader is not None
-        ):
-            canonical_reader = getattr(self._source_reader, "read_existing_canonical_source", None)
-            if callable(canonical_reader):
-                canonical_checked = True
-                loaded = await asyncio.to_thread(canonical_reader, session_key)
-                if isinstance(loaded, tuple) and len(cast(tuple[object, ...], loaded)) >= 2:
-                    snapshot = cast(tuple[object, ...], loaded)[1]
-                    events = cast(Sequence[Mapping[str, Any]], getattr(snapshot, "events", ()))
-                    tool_event_id = (
-                        question_receipt.result.get("tool_event_id")
-                        if question_receipt is not None
-                        else None
-                    )
-                    tool_exec_id = (
-                        question_receipt.tool_execution_id
-                        if question_receipt is not None
-                        else None
-                    )
-                    anchor_idx = -1
-                    for idx, ev in enumerate(events):
-                        if tool_event_id and ev.get("_event_id") == tool_event_id:
-                            anchor_idx = idx
-                        elif tool_exec_id and (
-                            ev.get("_execution_id") == tool_exec_id
-                            or tool_exec_id in cast(Sequence[object], ev.get("_execution_ids") or ())
-                        ):
-                            anchor_idx = idx
-                    if anchor_idx < 0 and question.payload.source_run_id:
-                        for idx, ev in enumerate(events):
-                            if ev.get("_run_id") == question.payload.source_run_id:
-                                anchor_idx = idx
-                    search_events = events[anchor_idx + 1 :] if anchor_idx >= 0 else ()
-                    if anchor_idx < 0 and q_rev is not None and live_revision > q_rev:
-                        # Question was seeded without matching tool event; treat user events
-                        # outside question's run_id as intervening candidates.
-                        search_events = [
-                            ev
-                            for ev in events
-                            if ev.get("role") == "user"
-                            and (
-                                question.payload.source_run_id is None
-                                or ev.get("_run_id") != question.payload.source_run_id
-                            )
-                        ]
-                    for ev in search_events:
-                        if ev.get("role") != "user":
-                            continue
-                        ev_id = ev.get("_event_id")
-                        if isinstance(ev_id, str) and ev_id.strip():
-                            canonical_event_ids.append(ev_id.strip())
-                        preview = _collapse_preview(ev.get("content"))
-                        if preview is not None:
-                            canonical_previews.append(preview)
-
-        # Optional test double hook on saved_meta
-        meta_inputs = getattr(saved_meta, "intervening_inputs", None) if same_live_origin else None
-        if isinstance(meta_inputs, Sequence) and not isinstance(meta_inputs, (str, bytes)):
-            for item in cast(Sequence[object], meta_inputs):
-                if isinstance(item, Mapping):
-                    item_map = cast(Mapping[str, Any], item)
-                    eid = item_map.get("event_id")
-                    prev = _collapse_preview(item_map.get("preview"))
-                    if isinstance(eid, str) and eid.strip():
-                        canonical_event_ids.append(eid.strip())
-                    if prev:
-                        canonical_previews.append(prev)
-
-        merged_ids: list[str] = []
-        seen_ids: set[str] = set()
-        for eid in [*canonical_event_ids, *(inp.event_id for inp in bus_inputs if inp.event_id)]:
-            if eid not in seen_ids:
-                seen_ids.add(eid)
-                merged_ids.append(eid)
-
-        merged_previews: list[str] = []
-        seen_previews: set[str] = set()
-        for prev in [*canonical_previews, *(inp.preview for inp in bus_inputs if inp.preview)]:
-            if prev not in seen_previews:
-                seen_previews.add(prev)
-                merged_previews.append(prev)
-
-        has_canonical_advance = (
-            same_live_origin
-            and live_revision is not None
-            and q_rev is not None
-            and live_revision > q_rev
-            and (not canonical_checked or bool(canonical_event_ids))
-        )
-        has_bus_or_canonical_events = bool(bus_inputs or canonical_event_ids)
-
-        if not has_canonical_advance and not has_bus_or_canonical_events:
-            return None
-
-        observed_rev = live_revision
-        if observed_rev is None:
-            bus_revs = [inp.source_revision for inp in bus_inputs if inp.source_revision is not None]
-            observed_rev = max(bus_revs) if bus_revs else ((q_rev or 0) + max(1, len(merged_ids)))
-
-        return observed_rev, merged_ids, merged_previews
-
-    async def resolve_question(
-        self,
-        *,
-        operation_id: str,
-        project_id: str,
-        question_entry_id: str,
-        expected_revision: int,
-        answer_value: str,
-        selected_option_id: str | None = None,
-        reason: str | None = None,
-        direct_input_resolution: DirectInputResolution | Mapping[str, Any] | None = None,
-        actor_kind: str = "owner",
-        actor_id: str = "owner",
-        owner_authorized: bool = True,
-    ) -> dict[str, Any]:
-        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
-        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
-        cleaned_q_id = _require_non_empty(question_entry_id, field_name="question_entry_id")
-        exp_rev = _require_positive_int(expected_revision, field_name="expected_revision")
-        cleaned_answer = _require_non_empty(answer_value, field_name="answer_value")
-        cleaned_option = _optional_non_empty(selected_option_id, field_name="selected_option_id")
-        cleaned_reason = _optional_non_empty(reason, field_name="reason")
-
-        parsed_resolution: DirectInputResolution | None = None
-        if direct_input_resolution is not None:
-            try:
-                if isinstance(direct_input_resolution, DirectInputResolution):
-                    parsed_resolution = direct_input_resolution
-                else:
-                    parsed_resolution = DirectInputResolution.model_validate(
-                        dict(direct_input_resolution)
-                    )
-            except Exception as exc:
-                raise InvalidMutationRequestError(
-                    f"Invalid direct_input_resolution: {exc}"
-                ) from exc
-
-        canonical_input = {
-            "project_id": cleaned_proj,
-            "question_entry_id": cleaned_q_id,
-            "expected_revision": exp_rev,
-            "answer_value": cleaned_answer,
-            "selected_option_id": cleaned_option,
-            "reason": cleaned_reason,
-            "direct_input_resolution": (
-                parsed_resolution.model_dump(mode="json")
-                if parsed_resolution is not None
-                else None
-            ),
-        }
-        payload_digest = canonical_payload_digest(canonical_input)
-
-        replayed = await self._check_replay_read(
-            operation_id=cleaned_op,
-            operation_kind="projects.question.resolve",
-            actor_kind=actor_kind,
-            actor_id=cleaned_actor,
-            payload_digest=payload_digest,
-            project_id=cleaned_proj,
-        )
-        if replayed is not None:
-            return replayed
-
-        def _load_question_context(
-            conn: sqlite3.Connection,
-        ) -> tuple[WorkEntryRecord, AssignmentRecord | None, OperationReceipt | None, WorkEntryRecord | None]:
-            q_row = conn.execute(
-                "SELECT * FROM work_entries WHERE id = ?", (cleaned_q_id,)
-            ).fetchone()
-            if q_row is None:
-                raise RecordNotFoundError(f"Question {cleaned_q_id!r} not found")
-            q_rec = _row_to_work_entry(q_row)
-            if q_rec.project_id != cleaned_proj:
-                raise CrossProjectReferenceError(
-                    f"Question {cleaned_q_id!r} belongs to project {q_rec.project_id!r}, "
-                    f"not {cleaned_proj!r}"
-                )
-            if q_rec.kind != "question":
-                raise InvalidMutationRequestError(
-                    f"WorkEntry {cleaned_q_id!r} has kind {q_rec.kind!r}, expected 'question'"
-                )
-            asg_rec: AssignmentRecord | None = None
-            if q_rec.assignment_id is not None:
-                a_row = conn.execute(
-                    "SELECT * FROM assignments WHERE id = ?", (q_rec.assignment_id,)
-                ).fetchone()
-                if a_row is not None:
-                    asg_rec = _row_to_assignment(a_row)
-            q_receipt: OperationReceipt | None = None
-            if q_rec.operation_id is not None:
-                q_receipt = get_receipt_by_operation_id_in_tx(conn, q_rec.operation_id)
-            resolved_dec: WorkEntryRecord | None = None
-            if q_rec.payload.resolved_by_entry_id is not None:
-                d_row = conn.execute(
-                    "SELECT * FROM work_entries WHERE id = ?",
-                    (q_rec.payload.resolved_by_entry_id,),
-                ).fetchone()
-                if d_row is not None:
-                    resolved_dec = _row_to_work_entry(d_row)
-            return q_rec, asg_rec, q_receipt, resolved_dec
-
-        question, assignment, question_receipt, existing_decision = await self._store.run_read(
-            _load_question_context
-        )
-
-        if question.payload.question_status == "resolved":
-            raise AlreadyResolvedError(
-                decision_entry_id=(
-                    existing_decision.id
-                    if existing_decision is not None
-                    else question.payload.resolved_by_entry_id
-                ),
-                decision_revision=(
-                    existing_decision.revision if existing_decision is not None else None
-                ),
-                current_value=(
-                    existing_decision.payload.summary if existing_decision is not None else None
-                ),
-            )
-        if question.revision != exp_rev:
-            raise RevisionConflictError(
-                f"Question {cleaned_q_id!r} revision is {question.revision}, expected {exp_rev}"
-            )
-
-        if assignment is not None:
-            conflict = await self._detect_intervening_direct_input(
-                question=question,
-                assignment=assignment,
-                question_receipt=question_receipt,
-            )
-            if conflict is not None:
-                current_source_rev, intervening_ids, intervening_previews = conflict
-                covered = (
-                    parsed_resolution is not None
-                    and parsed_resolution.observed_source_revision == current_source_rev
-                    and (
-                        not intervening_ids
-                        or set(intervening_ids).issubset(set(parsed_resolution.observed_event_ids))
-                    )
-                )
-                if not covered:
-                    raise DirectInputConflictError(
-                        assignment_id=assignment.id,
-                        session_key=assignment.origin.session_key,
-                        question_source_revision=question.payload.source_revision,
-                        current_source_revision=current_source_rev,
-                        intervening_event_ids=intervening_ids,
-                        intervening_previews=intervening_previews,
-                    )
-
-        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
-            existing = find_replay_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.question.resolve",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                project_id=cleaned_proj,
-            )
-            if existing is not None:
-                return {**existing.result, "operation_id": cleaned_op, "replayed": True}
-
-            q_row = conn.execute(
-                "SELECT * FROM work_entries WHERE id = ?", (cleaned_q_id,)
-            ).fetchone()
-            if q_row is None:
-                raise RecordNotFoundError(f"Question {cleaned_q_id!r} not found")
-            current_q = _row_to_work_entry(q_row)
-            if current_q.project_id != cleaned_proj:
-                raise CrossProjectReferenceError(
-                    f"Question {cleaned_q_id!r} belongs to project {current_q.project_id!r}"
-                )
-            if current_q.kind != "question":
-                raise InvalidMutationRequestError("Entry is not a question")
-            if current_q.payload.question_status == "resolved":
-                dec_entry: WorkEntryRecord | None = None
-                if current_q.payload.resolved_by_entry_id is not None:
-                    d_row = conn.execute(
-                        "SELECT * FROM work_entries WHERE id = ?",
-                        (current_q.payload.resolved_by_entry_id,),
-                    ).fetchone()
-                    if d_row is not None:
-                        dec_entry = _row_to_work_entry(d_row)
-                raise AlreadyResolvedError(
-                    decision_entry_id=(
-                        dec_entry.id
-                        if dec_entry is not None
-                        else current_q.payload.resolved_by_entry_id
-                    ),
-                    decision_revision=dec_entry.revision if dec_entry is not None else None,
-                    current_value=dec_entry.payload.summary if dec_entry is not None else None,
-                )
-            if current_q.revision != exp_rev:
-                raise RevisionConflictError(
-                    f"Question {cleaned_q_id!r} revision is {current_q.revision}, expected {exp_rev}"
-                )
-
-            decision_subject = (
-                current_q.subject.strip()
-                if isinstance(current_q.subject, str) and current_q.subject.strip()
-                else f"question:{current_q.id}"
-            )
-            prior_row = conn.execute(
-                """
-                SELECT * FROM work_entries
-                WHERE project_id = ? AND kind = 'decision' AND subject = ?
-                ORDER BY revision DESC, created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (cleaned_proj, decision_subject),
-            ).fetchone()
-            prior_decision = _row_to_work_entry(prior_row) if prior_row is not None else None
-            decision_revision = (prior_decision.revision + 1) if prior_decision is not None else 1
-
-            now = utc_now()
-            decision_id = _new_id("ent")
-            decision_payload = WorkEntryPayload(
-                summary=cleaned_answer,
-                next_action=None,
-                evidence_refs=[],
-                decision_refs=[current_q.id],
-                source_origin=None,
-                source_turn_id=None,
-                source_run_id=None,
-                source_revision=None,
-                covers_turn=False,
-                external_wait=None,
-                needs_review=False,
-                rationale=cleaned_reason,
-                question_status=None,
-                resolved_by_entry_id=None,
-            )
-            decision_record = WorkEntryRecord(
-                id=decision_id,
-                project_id=cleaned_proj,
-                outcome_id=current_q.outcome_id,
-                assignment_id=None,
-                kind="decision",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                operation_id=cleaned_op,
-                subject=decision_subject,
-                prior_entry_id=prior_decision.id if prior_decision is not None else None,
-                revision=decision_revision,
-                payload=decision_payload,
-                created_at=now,
-            )
-            conn.execute(
-                """
-                INSERT INTO work_entries (
-                    id, project_id, outcome_id, assignment_id, kind,
-                    actor_kind, actor_id, operation_id, subject, prior_entry_id,
-                    revision, payload_json, is_fixture, created_at
-                ) VALUES (?, ?, ?, NULL, 'decision', ?, ?, ?, ?, ?, ?, ?, 0, ?)
-                """,
-                (
-                    decision_record.id,
-                    decision_record.project_id,
-                    decision_record.outcome_id,
-                    decision_record.actor_kind,
-                    decision_record.actor_id,
-                    decision_record.operation_id,
-                    decision_record.subject,
-                    decision_record.prior_entry_id,
-                    decision_record.revision,
-                    decision_record.payload.model_dump_json(),
-                    decision_record.created_at.isoformat(),
-                ),
-            )
-
-            updated_q_payload = current_q.payload.model_copy(
-                update={
-                    "question_status": "resolved",
-                    "resolved_by_entry_id": decision_record.id,
-                }
-            )
-            q_cursor = conn.execute(
-                """
-                UPDATE work_entries
-                SET revision = ?, payload_json = ?
-                WHERE id = ? AND revision = ? AND kind = 'question'
-                """,
-                (
-                    current_q.revision + 1,
-                    updated_q_payload.model_dump_json(),
-                    cleaned_q_id,
-                    exp_rev,
-                ),
-            )
-            if q_cursor.rowcount != 1:
-                raise RevisionConflictError(f"Question {cleaned_q_id!r} was modified concurrently")
-
-            readiness_label = _compute_readiness_label_in_tx(
-                conn,
-                project_id=cleaned_proj,
-                outcome_id=current_q.outcome_id,
-                subject=decision_subject,
-            )
-            result_body: dict[str, Any] = {
-                "operation_id": cleaned_op,
-                "replayed": False,
-                "question_entry_id": current_q.id,
-                "decision_entry_id": decision_record.id,
-                "decision_subject": decision_subject,
-                "decision_revision": decision_record.revision,
-                "decision_value": cleaned_answer,
-                "readiness_label": readiness_label,
-                "dispatched": False,
-            }
-            record_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.question.resolve",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                status="committed",
-                project_id=cleaned_proj,
-                entry_id=decision_record.id,
-                result=result_body,
-                created_at=now,
-            )
-            return result_body
-
-        response = await self._store.run_write(_tx)
-        if not response["replayed"]:
-            self._notify_work_changed(project_id=cleaned_proj)
-        return response
-
-    # ------------------------------------------------------------------
-    # 8. projects.decision.correct
-    # ------------------------------------------------------------------
-
-    async def correct_decision(
-        self,
-        *,
-        operation_id: str,
-        project_id: str,
-        decision_entry_id: str,
-        expected_revision: int,
-        new_value: str,
-        reason: str | None = None,
-        actor_kind: str = "owner",
-        actor_id: str = "owner",
-        owner_authorized: bool = True,
-    ) -> dict[str, Any]:
-        cleaned_actor = self._require_owner(actor_kind, actor_id, owner_authorized)
-        cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
-        cleaned_proj = _require_non_empty(project_id, field_name="project_id")
-        cleaned_dec_id = _require_non_empty(decision_entry_id, field_name="decision_entry_id")
-        exp_rev = _require_positive_int(expected_revision, field_name="expected_revision")
-        cleaned_value = _require_non_empty(new_value, field_name="new_value")
-        cleaned_reason = _optional_non_empty(reason, field_name="reason")
-
-        canonical_input = {
-            "project_id": cleaned_proj,
-            "decision_entry_id": cleaned_dec_id,
-            "expected_revision": exp_rev,
-            "new_value": cleaned_value,
-            "reason": cleaned_reason,
-        }
-        payload_digest = canonical_payload_digest(canonical_input)
-
-        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
-            existing = find_replay_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.decision.correct",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                project_id=cleaned_proj,
-            )
-            if existing is not None:
-                return {**existing.result, "operation_id": cleaned_op, "replayed": True}
-
-            dec_row = conn.execute(
-                "SELECT * FROM work_entries WHERE id = ?", (cleaned_dec_id,)
-            ).fetchone()
-            if dec_row is None:
-                raise RecordNotFoundError(f"Decision {cleaned_dec_id!r} not found")
-            prior = _row_to_work_entry(dec_row)
-            if prior.project_id != cleaned_proj:
-                raise CrossProjectReferenceError(
-                    f"Decision {cleaned_dec_id!r} belongs to project {prior.project_id!r}, "
-                    f"not {cleaned_proj!r}"
-                )
-            if prior.kind != "decision":
-                raise InvalidMutationRequestError(
-                    f"WorkEntry {cleaned_dec_id!r} has kind {prior.kind!r}, expected 'decision'"
-                )
-            if prior.revision != exp_rev:
-                raise RevisionConflictError(
-                    f"Decision {cleaned_dec_id!r} revision is {prior.revision}, expected {exp_rev}"
-                )
-
-            subject = (
-                prior.subject.strip()
-                if isinstance(prior.subject, str) and prior.subject.strip()
-                else prior.id
-            )
-            latest_row = conn.execute(
-                """
-                SELECT * FROM work_entries
-                WHERE project_id = ? AND kind = 'decision' AND subject = ?
-                ORDER BY revision DESC, created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (cleaned_proj, subject),
-            ).fetchone()
-            if latest_row is not None:
-                latest = _row_to_work_entry(latest_row)
-                if latest.id != prior.id or latest.revision != exp_rev:
-                    raise RevisionConflictError(
-                        f"Decision {cleaned_dec_id!r} was already superseded by "
-                        f"{latest.id!r} (revision {latest.revision})"
-                    )
-
-            now = utc_now()
-            new_decision_id = _new_id("ent")
-            new_revision = prior.revision + 1
-            new_payload = WorkEntryPayload(
-                summary=cleaned_value,
-                next_action=None,
-                evidence_refs=[],
-                decision_refs=list(prior.payload.decision_refs),
-                source_origin=None,
-                source_turn_id=None,
-                source_run_id=None,
-                source_revision=None,
-                covers_turn=False,
-                external_wait=None,
-                needs_review=False,
-                rationale=cleaned_reason,
-                question_status=None,
-                resolved_by_entry_id=None,
-            )
-            new_record = WorkEntryRecord(
-                id=new_decision_id,
-                project_id=cleaned_proj,
-                outcome_id=prior.outcome_id,
-                assignment_id=None,
-                kind="decision",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                operation_id=cleaned_op,
-                subject=subject,
-                prior_entry_id=prior.id,
-                revision=new_revision,
-                payload=new_payload,
-                created_at=now,
-            )
-            conn.execute(
-                """
-                INSERT INTO work_entries (
-                    id, project_id, outcome_id, assignment_id, kind,
-                    actor_kind, actor_id, operation_id, subject, prior_entry_id,
-                    revision, payload_json, is_fixture, created_at
-                ) VALUES (?, ?, ?, NULL, 'decision', ?, ?, ?, ?, ?, ?, ?, 0, ?)
-                """,
-                (
-                    new_record.id,
-                    new_record.project_id,
-                    new_record.outcome_id,
-                    new_record.actor_kind,
-                    new_record.actor_id,
-                    new_record.operation_id,
-                    new_record.subject,
-                    new_record.prior_entry_id,
-                    new_record.revision,
-                    new_record.payload.model_dump_json(),
-                    new_record.created_at.isoformat(),
-                ),
-            )
-
-            # Scan ONLY entries/results whose input_versions_used (decision_refs)
-            # reference the superseded decision subject/revision.
-            candidate_rows = conn.execute(
-                """
-                SELECT * FROM work_entries
-                WHERE project_id = ? AND kind IN ('result', 'note')
-                ORDER BY created_at ASC, id ASC
-                """,
-                (cleaned_proj,),
-            ).fetchall()
-            stale_reason = (
-                f"Uses {subject} rev {prior.revision} ({prior.payload.summary}); "
-                f"superseded by rev {new_revision} ({cleaned_value})."
-            )
-            flagged_ids: list[str] = []
-            for row in candidate_rows:
-                entry = _row_to_work_entry(row)
-                if not _entry_uses_superseded_decision(entry, prior):
-                    continue
-                updated_payload = entry.payload.model_copy(
-                    update={
-                        "needs_review": True,
-                        "rationale": stale_reason,
-                    }
-                )
-                conn.execute(
-                    "UPDATE work_entries SET payload_json = ? WHERE id = ?",
-                    (updated_payload.model_dump_json(), entry.id),
-                )
-                flagged_ids.append(entry.id)
-
-            if flagged_ids:
-                noun = "result needs" if len(flagged_ids) == 1 else "results need"
-                readiness_label = f"Decision updated · {len(flagged_ids)} {noun} review"
-            else:
-                readiness_label = "Decision updated"
-
-            result_body: dict[str, Any] = {
-                "operation_id": cleaned_op,
-                "replayed": False,
-                "prior_decision_entry_id": prior.id,
-                "decision_entry_id": new_record.id,
-                "decision_subject": subject,
-                "decision_revision": new_record.revision,
-                "previous_value": prior.payload.summary,
-                "decision_value": cleaned_value,
-                "reason": cleaned_reason,
-                "flagged_entry_ids": flagged_ids,
-                "readiness_label": readiness_label,
-                "dispatched": False,
-            }
-            record_receipt_in_tx(
-                conn,
-                operation_id=cleaned_op,
-                operation_kind="projects.decision.correct",
-                actor_kind=actor_kind,
-                actor_id=cleaned_actor,
-                payload_digest=payload_digest,
-                status="committed",
-                project_id=cleaned_proj,
-                entry_id=new_record.id,
-                result=result_body,
-                created_at=now,
-            )
-            return result_body
-
-        response = await self._store.run_write(_tx)
-        if not response["replayed"]:
-            if self.dispatcher is not None:
-                await self.dispatcher.flag_post_authorization_corrections(
-                    cleaned_proj, response["decision_subject"], response["decision_revision"]
-                )
-            self._notify_work_changed(project_id=cleaned_proj)
-        return response
-
-    # ------------------------------------------------------------------
-    # 9. projects.artifact.share
+    # 5. projects.artifact.share
     # ------------------------------------------------------------------
 
     async def share_artifact(
@@ -2958,7 +1708,7 @@ class ProjectsMutationService:
         return response
 
     # ------------------------------------------------------------------
-    # 10. projects.artifact.revoke
+    # 6. projects.artifact.revoke
     # ------------------------------------------------------------------
 
     async def revoke_artifact(
@@ -3050,10 +1800,6 @@ class ProjectsMutationService:
 
 
 __all__ = [
-    "AlreadyResolvedError",
-    "DirectInputConflictError",
-    "DirectInputDisposition",
-    "DirectInputResolution",
     "ForbiddenMutationError",
     "InvalidMutationRequestError",
     "ProjectsMutationError",

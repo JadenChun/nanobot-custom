@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from kohaku.projects.models import SourceOrigin, WorkEntryPayload, utc_now
+from kohaku.projects.models import SourceOrigin, utc_now
 from kohaku.projects.mutations import (
     ForbiddenMutationError,
     ProjectsMutationError,
@@ -23,6 +23,7 @@ from tests.projects.test_projects_projection import (
     _FakeSavedMetadata,
     _FakeSavedSourceReader,
     _FakeSourceState,
+    _pending_question,
 )
 
 KEY = "websocket:worker"
@@ -37,20 +38,19 @@ class _UnreadableRunState:
 async def _store(tmp_path: Path) -> WorkStore:
     store = WorkStore(tmp_path / "work.db", owner_store_id="store")
     await store.create_project(name="Exact Name", project_id="p")
-    await store.create_outcome(project_id="p", objective="Goal", outcome_id="o")
     await store.link_session(
-        project_id="p", outcome_id="o", assignment_id="a", role="Drafting", origin=ORIGIN
+        project_id="p", assignment_id="a", role="Drafting", origin=ORIGIN
     )
     return store
 
 
 def _claim(conn: sqlite3.Connection) -> None:
     conn.execute("""INSERT INTO dispatch_attempts
-        (action_id,operation_id,project_id,outcome_id,step_id,step_revision,assignment_id,
+        (action_id,operation_id,project_id,step_id,step_revision,assignment_id,
          assignment_revision,mode,actor_kind,actor_id,source_store_identity,source_session_key,
          source_incarnation,source_generation,payload_digest,instruction,status,claim_state,
          created_at,updated_at)
-        VALUES ('action','dispatch-op','p','o','step',1,'a',1,'start','owner','owner',
+        VALUES ('action','dispatch-op','p','step',1,'a',1,'start','owner','owner',
                 'store','websocket:worker','inc',0,'digest','Work','claimed','active','now','now')""")
 
 
@@ -64,7 +64,11 @@ async def _archive(
 
 
 def _projection(
-    store: WorkStore, *, run: str | None = None, settled_at: str | None = None
+    store: WorkStore,
+    *,
+    run: str | None = None,
+    settled_at: str | None = None,
+    question: bool = False,
 ) -> ProjectsReadProjection:
     settled = None if settled_at is None else SettledTurnSummary(
         store_identity="store", session_key=KEY, incarnation="inc", generation=0,
@@ -80,6 +84,9 @@ def _projection(
     return ProjectsReadProjection(
         store, source_reader=_FakeSavedSourceReader({KEY: saved}),
         run_state_reader=_FakeRunStateReader(snapshots),
+        questions_reader=lambda: (
+            [_pending_question("q", KEY, "Which budget?")] if question else []
+        ),
     )
 
 
@@ -90,7 +97,7 @@ async def _shown(projection: ProjectsReadProjection) -> tuple[list[str], list[st
     overview = await projection.overview()
     assert overview.needs_attention_count == len(detail.project.attention_items)
     assert overview.projects[0].counts == detail.project.counts
-    listed = [row.assignment_id for item in detail.project.outcomes for row in item.sessions]
+    listed = [row.assignment_id for row in detail.project.project_sessions]
     return (
         listed, [row.assignment_id for row in detail.archived_sessions],
         overview.needs_attention_count,
@@ -149,20 +156,15 @@ async def test_archive_refuses_a_session_with_work_in_progress(tmp_path: Path, b
     assert current is not None and current.archived_at is None and current.revision == 1
 
 
-async def test_archived_session_is_hidden_with_the_attention_it_had(tmp_path: Path) -> None:
+async def test_archived_session_with_an_open_question_stays_listed(tmp_path: Path) -> None:
     store = await _store(tmp_path)
-    await store.append_work_entry(
-        project_id="p", outcome_id="o", assignment_id="a", kind="question", subject="Budget",
-        actor_kind="owner", actor_id="owner",
-        payload=WorkEntryPayload(summary="Which budget?", question_status="open"),
-    )
-    assert await _shown(_projection(store)) == (["a"], [], 1)
+    assert await _shown(_projection(store, question=True)) == (["a"], [], 1)
     service = ProjectsMutationService(store)
     await _archive(service, "op-1", True, 1)
     before = (utc_now() - timedelta(hours=1)).isoformat()
+    assert await _shown(_projection(store, settled_at=before, question=True)) == (["a"], [], 1)
+    # Once answered, the archive takes effect.
     assert await _shown(_projection(store, settled_at=before)) == ([], ["a"], 0)
-    await _archive(service, "op-2", False, 2)
-    assert await _shown(_projection(store)) == (["a"], [], 1)
 
 
 @pytest.mark.parametrize("event", ["running", "waiting_approval", "question", "settled"])
@@ -174,23 +176,13 @@ async def test_archived_session_returns_when_something_new_happens(
     await _archive(service, "op-1", True, 1)
     later = (utc_now() + timedelta(seconds=1)).isoformat()
     if event == "question":
-        await store.append_work_entry(
-            project_id="p", outcome_id="o", assignment_id="a", kind="question", subject="Budget",
-            actor_kind="owner", actor_id="owner",
-            payload=WorkEntryPayload(summary="Which budget?", question_status="open"),
-        )
-        projection = _projection(store)
+        projection = _projection(store, question=True)
     elif event == "settled":
         projection = _projection(store, settled_at=later)
     else:
         projection = _projection(store, run=event)
     listed, archived, _attention = await _shown(projection)
     assert (listed, archived) == (["a"], [])
-
-    if event == "question":
-        # Archiving again accepts what is there now and hides it once more.
-        await _archive(service, "op-2", True, 2)
-        assert await _shown(_projection(store)) == ([], ["a"], 0)
 
 
 async def test_archived_session_only_blocks_project_deletion_while_running(tmp_path: Path) -> None:

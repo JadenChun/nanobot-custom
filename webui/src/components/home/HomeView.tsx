@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
+  CircleHelp,
   Loader2,
   ShieldAlert,
-  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -19,13 +18,12 @@ import {
   formatStripSummary,
 } from "@/components/projects/project-format";
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
-import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
+import { sessionState } from "@/components/projects/session-status";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import type { WebUIMutationTransport } from "@/lib/api";
 import type {
   ProjectOverviewPayload,
   ProjectsOverviewResponse,
-  ResolveQuestionResponse,
   SessionAssignmentRowPayload,
   WorkProposalPayload,
 } from "@/lib/projects-types";
@@ -43,10 +41,7 @@ export interface HomeViewProps {
   onOpenProjects: () => void;
   onOpenChat: (sessionKey: string) => void;
   onRefresh?: () => void;
-  onQuestionResolved?: (receipt: ResolveQuestionResponse) => void;
-  onJumpToDecision?: (decisionEntryId: string, projectId: string) => void;
   proposals?: WorkProposalPayload[];
-  onConfirmProposal?: (proposal: WorkProposalPayload) => Promise<unknown> | void;
   onDismissProposal?: (proposalId: string) => void;
   /** "rail" renders inside the right-gutter summary card; "pill" renders the floating strip. */
   layout?: "pill" | "rail";
@@ -58,11 +53,18 @@ interface RailProjectEntry {
   state: "running" | "interrupted" | "waiting" | "idle";
 }
 
+function isAskingRow(row: SessionAssignmentRowPayload): boolean {
+  return sessionState(row) === "question";
+}
+
 function isRunningRow(row: SessionAssignmentRowPayload): boolean {
   return (
-    row.live_activity.state === "running"
-    || row.live_activity.state === "stopping"
-    || row.live_activity.state === "waiting_approval"
+    !isAskingRow(row)
+    && (
+      row.live_activity.state === "running"
+      || row.live_activity.state === "stopping"
+      || row.live_activity.state === "waiting_approval"
+    )
   );
 }
 
@@ -78,7 +80,8 @@ function isInterruptedRow(row: SessionAssignmentRowPayload): boolean {
 }
 
 function isWaitingRow(row: SessionAssignmentRowPayload): boolean {
-  return !isRunningRow(row) && !isInterruptedRow(row) && Boolean(row.attention.external_wait?.trim());
+  return !isRunningRow(row) && !isInterruptedRow(row)
+    && (isAskingRow(row) || Boolean(row.attention.external_wait?.trim()));
 }
 
 function projectStateRank(state: RailProjectEntry["state"]): number {
@@ -101,18 +104,11 @@ export function HomeView({
   onOpenProjects,
   onOpenChat,
   onRefresh,
-  onQuestionResolved,
-  onJumpToDecision,
   proposals,
-  onConfirmProposal,
   onDismissProposal,
   layout = "pill",
 }: HomeViewProps) {
   const { t } = useTranslation();
-  const [recentReceipt, setRecentReceipt] = useState<{
-    questionId: string;
-    receipt: ResolveQuestionResponse;
-  } | null>(null);
   const [approvedProposalIds, setApprovedProposalIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -153,39 +149,18 @@ export function HomeView({
     [activeDispatches],
   );
   const topAttention = !accessRevoked ? (overview?.top_attention ?? null) : null;
-  const isResolvableQuestion = Boolean(
-    topAttention
-    && topAttention.kind === "question"
-    && topAttention.question_entry_id
-    && typeof topAttention.question_revision === "number",
-  );
-
-  useEffect(() => {
-    if (
-      recentReceipt
-      && topAttention
-      && topAttention.id !== recentReceipt.questionId
-    ) {
-      setRecentReceipt(null);
-    }
-  }, [recentReceipt, topAttention]);
-
-  const showReceiptBanner = Boolean(
-    recentReceipt
-    && (!topAttention || topAttention.id !== recentReceipt.questionId),
-  );
+  const showQuestionNotice = Boolean(topAttention && topAttention.kind === "question");
   const showApprovalNotice = Boolean(!accessRevoked && topAttention && topAttention.kind === "approval");
   const showProposals = visibleProposals.length > 0;
   const hasOverlayItems = Boolean(
-    (isResolvableQuestion && topAttention)
+    showQuestionNotice
     || showApprovalNotice
-    || showReceiptBanner
     || pendingDispatches.length > 0
     || showProposals,
   );
 
   const overlayItemCount =
-    (isResolvableQuestion && topAttention ? 1 : 0)
+    (showQuestionNotice ? 1 : 0)
     + (showApprovalNotice ? 1 : 0)
     + pendingDispatches.length
     + visibleProposals.length;
@@ -206,7 +181,9 @@ export function HomeView({
         const rankB = isRunningRow(b) ? 3 : isInterruptedRow(b) ? 2 : isWaitingRow(b) ? 1 : 0;
         return rankB - rankA;
       });
-      const hasRunning = project.counts.active_runs > 0 || projectSessions.some(isRunningRow);
+      // A run waiting for an answer is active, but it is not shown as running.
+      const asking = projectSessions.filter(isAskingRow).length;
+      const hasRunning = project.counts.active_runs > asking || projectSessions.some(isRunningRow);
       const hasInterrupted = !hasRunning && projectSessions.some(isInterruptedRow);
       const hasWaiting = !hasRunning && !hasInterrupted && (
         project.counts.needs_attention > 0 || projectSessions.some(isWaitingRow)
@@ -227,36 +204,40 @@ export function HomeView({
     return entries;
   }, [accessRevoked, overview]);
 
-  const hasOwnerDecisionSurface = Boolean(
-    topAttention
-    && (
-      topAttention.kind === "approval"
-      || (topAttention.kind === "question" && isResolvableQuestion)
-    ),
-  );
-  if (overview?.work_proposals && !accessRevoked && !hasOwnerDecisionSurface) {
+  // Work status shows questions on their own rows; approvals keep the notice below.
+  if (overview?.work_proposals && !accessRevoked && !showApprovalNotice) {
     return <WorkMonitor overview={overview} layout={layout} stale={isStale || unavailable}
       transport={mutationsEnabled ? transport : null} onOpenChat={onOpenChat} onRefresh={onRefresh} />;
   }
 
   const pendingItemsContent = hasOverlayItems ? (
     <>
-      {isResolvableQuestion && topAttention ? (
-        <WorkQuestionCard
-          item={topAttention}
-          transport={transport}
-          variant="compact"
-          mutationsEnabled={mutationsEnabled}
-          isStale={isStale}
-          testId="home-work-question-card"
-          onResolved={(receipt) => {
-            setRecentReceipt({ questionId: topAttention.id, receipt });
-            onQuestionResolved?.(receipt);
-          }}
-          onJumpToDecision={onJumpToDecision}
-          onOpenChat={onOpenChat}
-          onRefresh={onRefresh}
-        />
+      {showQuestionNotice && topAttention ? (
+        <div
+          data-testid="home-question-notice"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <CircleHelp className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {`${t("projects.monitor.question", "Needs your answer")} · ${topAttention.project_name}`}
+              </p>
+              <p className="break-words text-[12.5px] font-medium text-foreground [overflow-wrap:anywhere]">
+                {topAttention.prompt || topAttention.title}
+              </p>
+            </div>
+          </div>
+          {topAttention.session_key ? (
+            <button
+              type="button"
+              onClick={() => onOpenChat(topAttention.session_key!)}
+              className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 sm:min-h-8"
+            >
+              {t("projects.actions.openChat", { defaultValue: "Open chat" })}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {showApprovalNotice && topAttention ? (
@@ -290,36 +271,6 @@ export function HomeView({
         </div>
       ) : null}
 
-      {showReceiptBanner && recentReceipt ? (
-        <div
-          role="status"
-          data-testid="home-work-question-receipt"
-          className="flex items-start justify-between gap-2 rounded-lg border border-border/70 bg-muted/35 px-3 py-2 text-[12px]"
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-2">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="font-medium text-foreground">
-                {recentReceipt.receipt.readiness_label}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                {t("projects.question.saveOnlyNotice", {
-                  defaultValue: "Saved only · nothing was auto-sent.",
-                })}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label={t("common.close", { defaultValue: "Close" })}
-            onClick={() => setRecentReceipt(null)}
-            className="touch-target inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/50 hover:text-foreground sm:min-h-8 sm:min-w-8"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
-      ) : null}
-
       {pendingDispatches.map((item) => (
         <DispatchStatusBadge
           key={item.action_id}
@@ -348,19 +299,10 @@ export function HomeView({
             </div>
           ) : null}
           {visibleProposals.map((proposal) => {
-            const replaceAssignment = proposal.mode === "start_fresh" && proposal.project_id
-              ? sessions.find(
-                  (row) =>
-                    row.project_id === proposal.project_id
-                    && (row.outcome_id ?? null) === (proposal.outcome_id ?? null)
-                    && row.role === (proposal.role || "worker"),
-                ) ?? null
-              : null;
             return (
               <WorkProposalCard
                 key={proposal.proposal_id}
                 proposal={proposal}
-                replaceAssignment={replaceAssignment}
                 activeDispatches={activeDispatches}
                 dispatchCapabilities={sessions.find((row) => row.project_id === proposal.project_id
                   && row.assignment_id === proposal.destination_assignment_id)?.dispatch_capabilities}
@@ -369,15 +311,9 @@ export function HomeView({
                 isStale={isStale || unavailable || isWorkProposalStale(proposal,
                   overview?.projects.find((project) => project.id === proposal.project_id))}
                 onOpenChat={onOpenChat}
-                onConfirmDecision={onConfirmProposal}
                 onDispatchConfirmed={() => {
                   // Hide the approved request immediately; live status shows the run.
                   markProposalApproved(proposal.proposal_id);
-                  onRefresh?.();
-                }}
-                onConfirmed={() => {
-                  markProposalApproved(proposal.proposal_id);
-                  onDismissProposal?.(proposal.proposal_id);
                   onRefresh?.();
                 }}
                 onDismiss={(proposalId) => {
@@ -553,6 +489,7 @@ export function HomeView({
                             const running = isRunningRow(row);
                             const interrupted = isInterruptedRow(row);
                             const waiting = isWaitingRow(row);
+                            const asking = isAskingRow(row);
                             const activity = formatActivityDirection(row.live_activity, t);
                             const statusText = running
                               ? activity.text
@@ -560,9 +497,11 @@ export function HomeView({
                                 ? t("projects.activity.interruptedDetail", {
                                   defaultValue: "Stopped mid-tool — check outputs before continuing.",
                                 })
-                                : waiting
-                                  ? row.attention.external_wait!.trim()
-                                  : formatSettlementResult(row.progress, t);
+                                : asking
+                                  ? row.attention.open_questions.map((item) => item.prompt).join(" · ")
+                                  : waiting
+                                    ? row.attention.external_wait!.trim()
+                                    : formatSettlementResult(row.progress, t);
                             const label = row.title?.trim() || row.role;
                             const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
 
@@ -605,7 +544,9 @@ export function HomeView({
                                   >
                                     {waiting ? (
                                       <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                                        {t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
+                                        {asking
+                                          ? t("projects.monitor.question", "Needs your answer")
+                                          : t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
                                       </span>
                                     ) : null}
                                     <p className="whitespace-pre-wrap break-words text-pretty [overflow-wrap:anywhere]">

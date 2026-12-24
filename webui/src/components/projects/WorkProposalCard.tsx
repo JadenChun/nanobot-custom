@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
-  CheckCircle2,
   FileText,
   Cpu,
   FolderLock,
@@ -18,30 +17,19 @@ import { Close as DialogClose, Trigger as DialogTrigger } from "@radix-ui/react-
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 
 import {
-  attachProjectAssignment,
   confirmProjectDispatch,
-  correctProjectDecision,
   createProjectOperationId,
   parseProjectMutationError,
   decideWorkProposal,
-  resolveProjectQuestion,
-  updateProjectOutcome,
   type WebUIMutationTransport,
 } from "@/lib/api";
 import type {
-  AttachAssignmentRequest,
   ConfirmDispatchRequest,
   ConfirmDispatchResponse,
   DispatchCapabilitiesPayload,
   DispatchMode,
-  CorrectDecisionRequest,
   ModelLocality,
-  ResolveQuestionRequest,
-  SessionAssignmentRowPayload,
-  UpdateOutcomeRequest,
-  WorkProposalInc2OwnerAction,
   WorkProposalMode,
-  WorkProposalOwnerActionHint,
   WorkProposalPayload,
 } from "@/lib/projects-types";
 import { cn } from "@/lib/utils";
@@ -56,16 +44,8 @@ const ROUTED_SEND_MODES = new Set<WorkProposalMode>([
   "start_fresh",
 ]);
 
-const ALLOWED_INC2_OWNER_ACTIONS = new Set<WorkProposalInc2OwnerAction>([
-  "projects.question.resolve",
-  "projects.decision.correct",
-  "projects.outcome.update",
-  "projects.assignment.attach",
-]);
-
 export interface WorkProposalCardProps {
   proposal: WorkProposalPayload;
-  replaceAssignment?: SessionAssignmentRowPayload | null;
   dispatchCapabilities?: DispatchCapabilitiesPayload;
   onDispatchConfirmed?: (res: ConfirmDispatchResponse) => void;
   activeDispatches?: ConfirmDispatchResponse[];
@@ -73,39 +53,10 @@ export interface WorkProposalCardProps {
   mutationsEnabled?: boolean;
   isStale?: boolean;
   onOpenChat?: (sessionKey: string) => void;
-  onConfirmDecision?: (proposal: WorkProposalPayload) => Promise<unknown> | void;
-  onConfirmed?: (proposal: WorkProposalPayload, result?: unknown) => void;
   onDismiss?: (proposalId: string) => void;
   onRefresh?: () => void;
   className?: string;
   testId?: string;
-}
-
-function isAllowedInc2Action(action: string): action is WorkProposalInc2OwnerAction {
-  return ALLOWED_INC2_OWNER_ACTIONS.has(action as WorkProposalInc2OwnerAction);
-}
-
-function extractHintParams(hint: WorkProposalOwnerActionHint): Record<string, unknown> {
-  if (hint.payload && typeof hint.payload === "object") {
-    return hint.payload;
-  }
-  if (hint.params && typeof hint.params === "object") {
-    return hint.params;
-  }
-  const rest: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(hint)) {
-    if (
-      key === "action"
-      || key === "label"
-      || key === "payload"
-      || key === "params"
-      || key === "attention_item"
-    ) {
-      continue;
-    }
-    rest[key] = value;
-  }
-  return rest;
 }
 
 function formatModeLabel(
@@ -123,8 +74,6 @@ function formatModeLabel(
       return t("projects.proposal.modes.queue_next_turn", { defaultValue: "Next turn" });
     case "start_fresh":
       return t("projects.proposal.modes.start_fresh", { defaultValue: "New session" });
-    case "confirm_decision":
-      return t("projects.proposal.modes.confirm_decision", { defaultValue: "Confirm decision" });
     case "clarify":
     default:
       return t("projects.proposal.modes.clarify", { defaultValue: "Needs clarification" });
@@ -145,63 +94,6 @@ function formatLocalityLabel(
   }
 }
 
-function defaultConfirmButtonLabel(
-  action: WorkProposalInc2OwnerAction,
-  t: ReturnType<typeof useTranslation>["t"],
-): string {
-  switch (action) {
-    case "projects.question.resolve":
-      return t("projects.proposal.confirmActions.resolveQuestion", {
-        defaultValue: "Confirm & save decision",
-      });
-    case "projects.decision.correct":
-      return t("projects.proposal.confirmActions.correctDecision", {
-        defaultValue: "Confirm & correct decision",
-      });
-    case "projects.outcome.update":
-      return t("projects.proposal.confirmActions.updateOutcome", {
-        defaultValue: "Confirm & update outcome",
-      });
-    case "projects.assignment.attach":
-      return t("projects.proposal.confirmActions.attachAssignment", {
-        defaultValue: "Confirm & link chat",
-      });
-  }
-}
-
-async function executeInc2OwnerHint(
-  transport: WebUIMutationTransport,
-  hint: WorkProposalOwnerActionHint,
-  operationId: string,
-  t: ReturnType<typeof useTranslation>["t"],
-): Promise<unknown> {
-  const params = extractHintParams(hint);
-  switch (hint.action) {
-    case "projects.question.resolve":
-      return resolveProjectQuestion(transport, {
-        ...(params as unknown as ResolveQuestionRequest),
-        operation_id: operationId,
-      });
-    case "projects.decision.correct":
-      return correctProjectDecision(transport, {
-        ...(params as unknown as CorrectDecisionRequest),
-        operation_id: operationId,
-      });
-    case "projects.outcome.update":
-      return updateProjectOutcome(transport, {
-        ...(params as unknown as UpdateOutcomeRequest),
-        operation_id: operationId,
-      });
-    case "projects.assignment.attach":
-      return attachProjectAssignment(transport, {
-        ...(params as unknown as AttachAssignmentRequest),
-        operation_id: operationId,
-      });
-    default:
-      throw new Error(t("projects.reasons.unavailable"));
-  }
-}
-
 export function WorkProposalCard({
   proposal,
   dispatchCapabilities,
@@ -211,8 +103,6 @@ export function WorkProposalCard({
   mutationsEnabled = true,
   isStale = false,
   onOpenChat,
-  onConfirmDecision,
-  onConfirmed,
   onDismiss,
   onRefresh,
   className,
@@ -222,94 +112,11 @@ export function WorkProposalCard({
   const clientCtx = useOptionalClient();
   const transport = propTransport ?? clientCtx?.client ?? null;
 
-  const [submitting, setSubmitting] = useState(false);
   const [showFullPrompt, setShowFullPrompt] = useState(false);
-  const [confirmedReceipt, setConfirmedReceipt] = useState<{ label: string } | null>(null);
-  const [confirmError, setConfirmError] = useState<{ detail: string; canRetry: boolean } | null>(null);
-  const intentRef = useRef<{ signature: string; operationId: string } | null>(null);
-
-  useEffect(() => {
-    setSubmitting(false);
-    setConfirmedReceipt(null);
-    setConfirmError(null);
-    intentRef.current = null;
-  }, [proposal.proposal_id, proposal.mode]);
 
   const isClarify = proposal.mode === "clarify";
   const intent = dispatchIntent(proposal);
   const isRoutedPreview = ROUTED_SEND_MODES.has(proposal.mode);
-  const hint = proposal.owner_action_hint;
-  const canShowOwnerConfirm = Boolean(
-    !isClarify
-    && !isRoutedPreview
-    && proposal.mode === "confirm_decision"
-    && proposal.executable_in_inc3 === true
-    && hint
-    && isAllowedInc2Action(hint.action),
-  );
-  const canExecuteOwnerConfirm = Boolean(
-    canShowOwnerConfirm
-    && mutationsEnabled
-    && !isStale
-    && (onConfirmDecision || transport),
-  );
-
-  const stableOperationId = (): string => {
-    const signature = JSON.stringify({
-      proposal_id: proposal.proposal_id,
-      action: hint?.action ?? null,
-      params: hint ? extractHintParams(hint) : null,
-    });
-    if (intentRef.current && intentRef.current.signature === signature) {
-      return intentRef.current.operationId;
-    }
-    const operationId = createProjectOperationId("op_prop");
-    intentRef.current = { signature, operationId };
-    return operationId;
-  };
-
-  const handleConfirm = async () => {
-    if (!canShowOwnerConfirm || !canExecuteOwnerConfirm || !hint || submitting) return;
-    setSubmitting(true);
-    setConfirmError(null);
-    try {
-      const result = onConfirmDecision
-        ? await onConfirmDecision(proposal)
-        : await executeInc2OwnerHint(transport!, hint, stableOperationId(), t);
-      const resultRecord = result && typeof result === "object"
-        ? (result as Record<string, unknown>)
-        : null;
-      const readinessLabel =
-        resultRecord && typeof resultRecord.readiness_label === "string" && resultRecord.readiness_label.trim()
-          ? resultRecord.readiness_label.trim()
-          : t("projects.proposal.confirmedSaved", {
-              defaultValue: "Confirmed and saved.",
-            });
-      setConfirmedReceipt({ label: readinessLabel });
-      onConfirmed?.(proposal, result);
-    } catch (err) {
-      const parsed = parseProjectMutationError(err);
-      if (parsed) {
-        setConfirmError({
-          detail: parsed.detail,
-          canRetry: parsed.code === "projects_unavailable" || parsed.status >= 500,
-        });
-      } else {
-        setConfirmError({
-          detail:
-            err instanceof Error && err.message
-              ? err.message
-              : t("projects.proposal.confirmFailed", {
-                  defaultValue: "Could not confirm decision. Try again.",
-                }),
-          canRetry: true,
-        });
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const modeLabel = formatModeLabel(proposal.mode, t);
   const modelChoice = proposal.model_choice;
   const localityText = modelChoice ? formatLocalityLabel(modelChoice.locality, t) : null;
@@ -324,11 +131,6 @@ export function WorkProposalCard({
         })
       )
     : null;
-
-  const confirmButtonLabel =
-    hint && isAllowedInc2Action(hint.action)
-      ? (hint.label?.trim() || defaultConfirmButtonLabel(hint.action, t))
-      : "";
 
   if (proposal.managed) {
     return <ProposalDecision proposal={proposal} transport={mutationsEnabled ? transport : null}
@@ -392,11 +194,6 @@ export function WorkProposalCard({
               </>
             ) : null}
           </div>
-          {proposal.outcome_objective && !proposal.instruction?.trim() ? (
-            <p className="break-words text-[12px] leading-relaxed text-muted-foreground text-pretty [overflow-wrap:anywhere]">
-              {proposal.outcome_objective}
-            </p>
-          ) : null}
         </div>
         {onDismiss ? (
           <button
@@ -420,7 +217,7 @@ export function WorkProposalCard({
           <p className="min-w-0 flex-1 break-words leading-relaxed text-foreground text-pretty [overflow-wrap:anywhere]">
             {proposal.clarification_prompt?.trim()
               || t("projects.proposal.clarificationFallback", {
-                defaultValue: "Please clarify which project, target, or decision you mean.",
+                defaultValue: "Please clarify which project or target you mean.",
               })}
           </p>
         </div>
@@ -625,59 +422,6 @@ export function WorkProposalCard({
         </ul>
       ) : null}
 
-      {/* Confirmed receipt / Error banners for confirm_decision */}
-      {confirmedReceipt ? (
-        <div
-          role="status"
-          data-testid="work-proposal-confirm-receipt"
-          className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-[12px]"
-        >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="font-medium text-foreground">{confirmedReceipt.label}</p>
-            <p className="text-[11px] text-muted-foreground">
-              {t("projects.question.saveOnlyNotice", {
-                defaultValue: "Saved only · nothing was auto-sent.",
-              })}
-            </p>
-          </div>
-        </div>
-      ) : null}
-
-      {confirmError ? (
-        <div
-          role="alert"
-          data-testid="work-proposal-confirm-error"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/35 bg-destructive/5 px-3 py-2 text-[12px] text-destructive"
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-1.5">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="break-words [overflow-wrap:anywhere]">{confirmError.detail}</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {onRefresh ? (
-              <button
-                type="button"
-                onClick={onRefresh}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50"
-              >
-                {t("projects.actions.refresh", { defaultValue: "Refresh" })}
-              </button>
-            ) : null}
-            {confirmError.canRetry ? (
-              <button
-                type="button"
-                disabled={submitting || !canExecuteOwnerConfirm}
-                onClick={() => void handleConfirm()}
-                className="touch-target inline-flex min-h-11 items-center rounded-md border border-border bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50 disabled:opacity-50"
-              >
-                {t("projects.actions.retry", { defaultValue: "Retry" })}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
       {!isClarify ? (
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {intent ? (
@@ -701,12 +445,6 @@ export function WorkProposalCard({
                 defaultValue: "Suggestion preview (sending disabled in Increment 3)",
               })}
             </span>
-          ) : canShowOwnerConfirm ? (
-            <span className="text-[11.5px] text-muted-foreground">
-              {t("projects.proposal.explicitOwnerConfirmHint", {
-                defaultValue: "Requires explicit owner confirmation",
-              })}
-            </span>
           ) : (
             <span className="text-[11.5px] text-muted-foreground">
               {t("projects.proposal.readOnlyNotice", {
@@ -714,19 +452,6 @@ export function WorkProposalCard({
               })}
             </span>
           )}
-
-          {canShowOwnerConfirm && !confirmedReceipt ? (
-            <button
-              type="button"
-              data-testid="work-proposal-confirm-button"
-              disabled={submitting || !canExecuteOwnerConfirm}
-              onClick={() => void handleConfirm()}
-              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:opacity-50 [@media(pointer:coarse)]:min-h-11"
-            >
-              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-              <span>{confirmButtonLabel}</span>
-            </button>
-          ) : null}
 
           {proposal.destination_session_key && onOpenChat ? (
             <button
@@ -767,7 +492,6 @@ function dispatchIntent(p: WorkProposalPayload): Intent | null {
   const { preset, provider, model: name, locality, reasoning_effort, config_fingerprint } = model;
   return {
     project_id: p.project_id,
-    outcome_id: p.outcome_id ?? null,
     step_id: p.step_id,
     step_revision: p.step_revision,
     assignment_id: p.destination_assignment_id,
@@ -823,7 +547,7 @@ export function ProposalDecision({
           : error ? t("projects.dispatch.unconfirmed") : reason ? t("projects.monitor.blocked", "Cannot dispatch")
           : t("projects.monitor.approval", "Needs approval")}
       </div>
-      <p className="font-medium leading-snug">{summary || destination || p.outcome_objective}</p>
+      <p className="font-medium leading-snug">{summary || destination}</p>
       <p className="text-[13px] text-muted-foreground">
         {(summary || destination !== mode) && <span>{mode}</span>}
         {summary && destination && destination !== summary && destination !== mode && <> · {destination}</>}

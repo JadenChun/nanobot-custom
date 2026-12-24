@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-OutcomeDisposition = Literal["open", "accepted", "cancelled"]
-WorkEntryKind = Literal["result", "note", "decision", "question"]
-QuestionStatus = Literal["open", "awaiting_confirmation", "resolved"]
+WorkEntryKind = Literal["result", "note"]
+# Keys saved by earlier versions in every work entry payload. They are no longer read.
+_RETIRED_PAYLOAD_KEYS = frozenset(
+    {"decision_refs", "needs_review", "question_status", "rationale", "resolved_by_entry_id"}
+)
 
 
 def _require_non_empty_str(value: str, *, field_name: str) -> str:
@@ -152,55 +154,13 @@ class ProjectRecord(BaseModel):
         return _normalize_utc_datetime(value)
 
 
-class OutcomeRecord(BaseModel):
-    """A tracked deliverable owned by strictly one project."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    id: str
-    project_id: str
-    objective: str
-    criteria: str = ""
-    disposition: OutcomeDisposition = "open"
-    held: bool = False
-    next_entry_id: str | None = None
-    next_action: str | None = None
-    revision: int = 1
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
-
-    @field_validator("id", "project_id", "objective")
-    @classmethod
-    def _validate_required_strings(cls, value: str, info: object) -> str:
-        field_name = getattr(info, "field_name", None) or "field"
-        return _require_non_empty_str(value, field_name=str(field_name))
-
-    @field_validator("next_entry_id")
-    @classmethod
-    def _validate_next_entry_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return _require_non_empty_str(value, field_name="next_entry_id")
-
-    @field_validator("revision")
-    @classmethod
-    def _validate_revision(cls, value: int) -> int:
-        return _require_positive_int(value, field_name="revision")
-
-    @field_validator("created_at", "updated_at")
-    @classmethod
-    def _validate_timestamps(cls, value: datetime) -> datetime:
-        return _normalize_utc_datetime(value)
-
-
 class AssignmentRecord(BaseModel):
-    """A dated link from one canonical session origin to a project and optional outcome."""
+    """A dated link from one canonical session origin to a project."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
     project_id: str
-    outcome_id: str | None = None
     role: str
     origin: SourceOrigin
     started_source_revision: int = 0
@@ -217,13 +177,6 @@ class AssignmentRecord(BaseModel):
     def _validate_required_strings(cls, value: str, info: object) -> str:
         field_name = getattr(info, "field_name", None) or "field"
         return _require_non_empty_str(value, field_name=str(field_name))
-
-    @field_validator("outcome_id")
-    @classmethod
-    def _validate_outcome_id(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        return _require_non_empty_str(value, field_name="outcome_id")
 
     @field_validator("started_source_revision")
     @classmethod
@@ -270,32 +223,35 @@ class AssignmentRecord(BaseModel):
 
 
 class WorkEntryPayload(BaseModel):
-    """Typed payload for a result, note, decision, or question work entry."""
+    """Typed payload for a result or note work entry."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     summary: str = ""
     next_action: str | None = None
     evidence_refs: list[str] = Field(default_factory=list)
-    decision_refs: list[str] = Field(default_factory=list)
     source_origin: SourceOrigin | None = None
     source_turn_id: str | None = None
     source_run_id: str | None = None
     source_revision: int | None = None
     covers_turn: bool = False
     external_wait: str | None = None
-    needs_review: bool = False
-    rationale: str | None = None
-    question_status: QuestionStatus | None = None
-    resolved_by_entry_id: str | None = None
 
-    @field_validator("evidence_refs", "decision_refs")
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_keys(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        values = cast(dict[str, object], data)
+        return {key: value for key, value in values.items() if key not in _RETIRED_PAYLOAD_KEYS}
+
+    @field_validator("evidence_refs")
     @classmethod
     def _validate_refs(cls, value: list[str], info: object) -> list[str]:
         field_name = getattr(info, "field_name", None) or "refs"
         return [_require_non_empty_str(item, field_name=f"{field_name}[]") for item in value]
 
-    @field_validator("source_turn_id", "source_run_id", "resolved_by_entry_id")
+    @field_validator("source_turn_id", "source_run_id")
     @classmethod
     def _validate_optional_ids(cls, value: str | None, info: object) -> str | None:
         if value is None:
@@ -312,13 +268,12 @@ class WorkEntryPayload(BaseModel):
 
 
 class WorkEntryRecord(BaseModel):
-    """An attributed progress report, note, decision, or owner question."""
+    """An attributed progress report or note."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
     project_id: str
-    outcome_id: str | None = None
     assignment_id: str | None = None
     kind: WorkEntryKind
     actor_kind: str
@@ -336,7 +291,7 @@ class WorkEntryRecord(BaseModel):
         field_name = getattr(info, "field_name", None) or "field"
         return _require_non_empty_str(value, field_name=str(field_name))
 
-    @field_validator("outcome_id", "assignment_id", "operation_id", "subject", "prior_entry_id")
+    @field_validator("assignment_id", "operation_id", "subject", "prior_entry_id")
     @classmethod
     def _validate_optional_strings(cls, value: str | None, info: object) -> str | None:
         if value is None:
@@ -357,10 +312,7 @@ class WorkEntryRecord(BaseModel):
 
 __all__ = [
     "AssignmentRecord",
-    "OutcomeDisposition",
-    "OutcomeRecord",
     "ProjectRecord",
-    "QuestionStatus",
     "SourceOrigin",
     "SourceOriginLike",
     "WorkEntryKind",

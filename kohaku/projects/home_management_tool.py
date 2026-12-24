@@ -1,4 +1,4 @@
-"""Kohaku Home tool that creates Projects and outcomes when the owner asks."""
+"""Kohaku Home tool that creates Projects when the owner asks."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 _MAX_NAME_CHARS = 120
 _MAX_TEXT_CHARS = 2_000
 _MAX_WORKSPACES = 8
-_MAX_INITIAL_OUTCOMES = 6
 
 
 def _home_key(provider: str | Callable[[], str | None]) -> str | None:
@@ -65,29 +64,8 @@ def _workspace_refs(raw: object) -> list[str]:
     return refs
 
 
-def _outcome_specs(raw: object) -> list[tuple[str, str]]:
-    if raw is None:
-        return []
-    if not isinstance(raw, list):
-        raise ValueError("outcomes must be a list of {objective, criteria} objects")
-    specs: list[tuple[str, str]] = []
-    for item in cast(list[object], raw):
-        if not isinstance(item, dict):
-            raise ValueError("each outcome must be an object with an objective")
-        entry = cast(dict[str, object], item)
-        objective = _text(entry.get("objective"), limit=_MAX_TEXT_CHARS)
-        if not objective:
-            raise ValueError("each outcome needs a non-empty objective")
-        if objective.casefold() in {existing.casefold() for existing, _ in specs}:
-            continue
-        specs.append((objective, _text(entry.get("criteria"), limit=_MAX_TEXT_CHARS)))
-    if len(specs) > _MAX_INITIAL_OUTCOMES:
-        raise ValueError(f"at most {_MAX_INITIAL_OUTCOMES} outcomes can be created at once")
-    return specs
-
-
 class ManageProjectsTool(Tool):
-    """Create Projects and outcomes for the owner from the Kohaku Home conversation.
+    """Create and archive Projects for the owner from the Kohaku Home conversation.
 
     Only record-keeping changes live here. Starting, steering or queueing work in
     another session still goes through ``propose_work_action`` and the owner's
@@ -115,7 +93,7 @@ class ManageProjectsTool(Tool):
             "Create, archive, or unarchive a Project when the owner asks you to organize or "
             "clean up active work. A Project groups active/linked sessions and tracks their "
             "live progress. For future ideas, backlog items, or reminders, save them as Board "
-            "Notes (notes tool) rather than creating project outcomes. Check lookup_project_work "
+            "Notes (notes tool). Check lookup_project_work "
             "first so you do not create a duplicate. Archiving hides a finished or unwanted "
             "Project from the active board without deleting its history, and unarchive_project "
             "restores it. Archiving a session hides it from its Project card but keeps its link and "
@@ -127,15 +105,6 @@ class ManageProjectsTool(Tool):
 
     @property
     def parameters(self) -> dict[str, Any]:
-        outcome_schema = {
-            "type": "object",
-            "properties": {
-                "objective": {"type": "string", "description": "What this outcome achieves."},
-                "criteria": {"type": "string", "description": "Optional definition of done."},
-            },
-            "required": ["objective"],
-            "additionalProperties": False,
-        }
         return {
             "type": "object",
             "properties": {
@@ -143,15 +112,14 @@ class ManageProjectsTool(Tool):
                     "type": "string",
                     "enum": [
                         "create_project",
-                        "add_outcome",
                         "archive_project",
                         "unarchive_project",
                         "archive_session",
                         "restore_session",
                     ],
-                    "description": "create_project makes a new Project; add_outcome adds a goal "
-                    "to an existing Project; archive_project hides a Project from the active "
-                    "board without deleting its data; unarchive_project restores an archived "
+                    "description": "create_project makes a new Project; archive_project hides "
+                    "a Project from the active board without deleting its data; "
+                    "unarchive_project restores an archived "
                     "Project; archive_session hides one quiet session; restore_session shows it "
                     "again.",
                 },
@@ -169,29 +137,15 @@ class ManageProjectsTool(Tool):
                     "description": "Absolute paths of existing folders the Project works in "
                     "(create_project). Omit to use the default workspace.",
                 },
-                "outcomes": {
-                    "type": "array",
-                    "items": outcome_schema,
-                    "maxItems": _MAX_INITIAL_OUTCOMES,
-                    "description": "Optional first outcomes to create with the Project.",
-                },
                 "project_id": {
                     "type": "string",
-                    "description": "Target Project ID (add_outcome, archive_project, "
+                    "description": "Target Project ID (archive_project, "
                     "unarchive_project, archive_session, restore_session).",
                 },
                 "assignment_id": {
                     "type": "string",
                     "description": "Session link ID from lookup_project_work (archive_session, "
                     "restore_session).",
-                },
-                "objective": {
-                    "type": "string",
-                    "description": "Outcome objective (add_outcome).",
-                },
-                "criteria": {
-                    "type": "string",
-                    "description": "Optional definition of done (add_outcome).",
                 },
             },
             "required": ["action"],
@@ -210,8 +164,6 @@ class ManageProjectsTool(Tool):
         try:
             if action == "create_project":
                 return await self._create_project(kwargs)
-            if action == "add_outcome":
-                return await self._add_outcome(kwargs)
             if action == "archive_project":
                 return await self._set_archived(kwargs, archived=True)
             if action == "unarchive_project":
@@ -225,7 +177,7 @@ class ManageProjectsTool(Tool):
         except (WorkStoreError, sqlite3.Error, OSError) as exc:
             return ToolResult.error(f"Projects update failed: {exc}")
         return ToolResult.error(
-            "Error: action must be 'create_project', 'add_outcome', 'archive_project', "
+            "Error: action must be 'create_project', 'archive_project', "
             "'unarchive_project', 'archive_session', or 'restore_session'"
         )
 
@@ -250,13 +202,12 @@ class ManageProjectsTool(Tool):
             raise ValueError("create_project needs a name")
         purpose = _text(kwargs.get("purpose"), limit=_MAX_TEXT_CHARS)
         refs = _workspace_refs(kwargs.get("workspace_refs"))
-        outcomes = _outcome_specs(kwargs.get("outcomes"))
 
         existing = await self._existing_project_named(name)
         if existing is not None:
             return ToolResult.error(
                 f"Error: a Project named {existing['name']!r} already exists "
-                f"(project_id={existing['id']}). Use add_outcome on it, or pick another name."
+                f"(project_id={existing['id']}). Use that Project, or pick another name."
             )
 
         created = await self._mutations.create_project(
@@ -266,80 +217,15 @@ class ManageProjectsTool(Tool):
             workspace_refs=refs,
         )
         project = cast(dict[str, Any], created["project"])
-        project_id = cast(str, project["id"])
-        created_outcomes: list[dict[str, Any]] = []
-        failed: list[str] = []
-        failure: str | None = None
-        for objective, criteria in outcomes:
-            if failure is not None:
-                failed.append(objective)
-                continue
-            try:
-                outcome = await self._mutations.create_outcome(
-                    operation_id=f"home-{uuid.uuid4().hex}",
-                    project_id=project_id,
-                    objective=objective,
-                    criteria=criteria,
-                )
-            except (ValueError, WorkStoreError, sqlite3.Error, OSError) as exc:
-                # The Project exists now; report it so a retry adds the missing
-                # outcomes instead of creating the Project a second time.
-                failure = str(exc)
-                failed.append(objective)
-                continue
-            created_outcomes.append(_outcome_summary(cast(dict[str, Any], outcome["outcome"])))
-        result: dict[str, Any] = {
-            "created": True,
-            "project": {
-                "id": project_id,
-                "name": project.get("name"),
-                "purpose": project.get("purpose"),
-                "workspace_refs": project.get("workspace_refs"),
-            },
-            "outcomes": created_outcomes,
-        }
-        if failure is not None:
-            result["failed_outcomes"] = failed
-            result["error"] = failure
-            result["next_step"] = (
-                "The Project was created. Add the failed outcomes with add_outcome and this "
-                "project_id; do not create the Project again."
-            )
-        return json.dumps(result, ensure_ascii=False)
-
-    async def _add_outcome(self, kwargs: dict[str, Any]) -> str:
-        project_id = _text(kwargs.get("project_id"), limit=128)
-        if not project_id:
-            raise ValueError("add_outcome needs a project_id")
-        objective = _text(kwargs.get("objective"), limit=_MAX_TEXT_CHARS)
-        if not objective:
-            raise ValueError("add_outcome needs an objective")
-        detail = await self._projection.detail(project_id, include_history=False)
-        if detail is None or detail.project.archived:
-            raise ValueError(f"no active Project with id {project_id!r}")
-        wanted = objective.casefold()
-        for existing in detail.project.outcomes:
-            if existing.disposition == "open" and existing.objective.strip().casefold() == wanted:
-                return json.dumps(
-                    {
-                        "created": False,
-                        "already_existed": True,
-                        "project_id": project_id,
-                        "outcome": _outcome_summary(existing.model_dump(mode="json")),
-                    },
-                    ensure_ascii=False,
-                )
-        outcome = await self._mutations.create_outcome(
-            operation_id=f"home-{uuid.uuid4().hex}",
-            project_id=project_id,
-            objective=objective,
-            criteria=_text(kwargs.get("criteria"), limit=_MAX_TEXT_CHARS),
-        )
         return json.dumps(
             {
                 "created": True,
-                "project_id": project_id,
-                "outcome": _outcome_summary(cast(dict[str, Any], outcome["outcome"])),
+                "project": {
+                    "id": project["id"],
+                    "name": project.get("name"),
+                    "purpose": project.get("purpose"),
+                    "workspace_refs": project.get("workspace_refs"),
+                },
             },
             ensure_ascii=False,
         )
@@ -386,7 +272,6 @@ class ManageProjectsTool(Tool):
             raise ValueError(f"no Project with id {project_id!r}")
         rows = [
             *detail.project.project_sessions,
-            *(row for outcome in detail.project.outcomes for row in outcome.sessions),
             *detail.archived_sessions,
         ]
         row = next((item for item in rows if item.assignment_id == assignment_id), None)
@@ -408,14 +293,6 @@ class ManageProjectsTool(Tool):
             },
             ensure_ascii=False,
         )
-
-
-def _outcome_summary(outcome: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "id": outcome.get("id"),
-        "objective": outcome.get("objective"),
-        "criteria": outcome.get("criteria"),
-    }
 
 
 __all__ = ["ManageProjectsTool"]

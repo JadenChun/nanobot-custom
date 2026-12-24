@@ -13,7 +13,6 @@ from kohaku.bus.events import InboundMessage, OutboundMessage
 from kohaku.bus.queue import MessageBus
 from kohaku.bus.runtime_events import (
     CommittedUserInput,
-    InjectionCommitted,
     RuntimeEventContext,
     UserInputCommitted,
 )
@@ -21,16 +20,13 @@ from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
 from kohaku.projects.memory_guard import ProjectMemoryGuard
 from kohaku.projects.models import SourceOrigin, WorkEntryPayload
 from kohaku.projects.mutations import (
-    AlreadyResolvedError,
-    DirectInputConflictError,
     ForbiddenMutationError,
     ProjectsMutationService,
     ReuseDeniedError,
 )
 from kohaku.projects.projection import ProjectsReadProjection
-from kohaku.projects.receipts import OperationPayloadConflictError
 from kohaku.projects.shared_artifacts import SharedArtifactAccessError, SharedArtifactStore
-from kohaku.projects.store import RevisionConflictError, WorkStore
+from kohaku.projects.store import WorkStore
 from kohaku.session.execution_owner import acquire_execution
 from kohaku.session.manager import SessionManager
 from kohaku.session.runtime_authority import DurableSessionAuthority
@@ -128,426 +124,9 @@ async def _setup_stack(
         store,
         source_reader=sessions,
         session_metadata_reader=sessions,
-        invalidation_coordinator=coordinator,
         mutations_enabled=True,
     )
     return store, sessions, lease, bus, coordinator, service, projection, guard, shared
-
-
-async def test_exit2_resolve_question_direct_input_race_with_and_without_bus_event(
-    tmp_path: Path,
-) -> None:
-    store, sessions, lease, bus, coordinator, service, projection, _guard, _shared = (
-        await _setup_stack(tmp_path)
-    )
-    coordinator.start()
-    try:
-        proj_res = await service.create_project(
-            operation_id="op_p1",
-            name="Acme Q4 Launch",
-            purpose="Budget and drafting",
-            workspace_refs=[str(tmp_path / "workspace")],
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        project_id = proj_res["project"]["id"]
-        out_res = await service.create_outcome(
-            operation_id="op_o1",
-            project_id=project_id,
-            objective="Finalize Q4 vendor budget",
-            criteria="Approved cap and draft",
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        outcome_id = out_res["outcome"]["id"]
-
-        draft_key = "websocket:drafting"
-        _tid, draft_origin, q_rev = await _commit_turn(
-            sessions, draft_key, title="Drafting"
-        )
-        asg_res = await service.attach_assignment(
-            operation_id="op_a1",
-            project_id=project_id,
-            outcome_id=outcome_id,
-            role="Drafting",
-            session_key=draft_key,
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        assignment_id = asg_res["assignment"]["id"]
-
-        q_entry = await store.append_work_entry(
-            project_id=project_id,
-            outcome_id=outcome_id,
-            assignment_id=assignment_id,
-            kind="question",
-            actor_kind="worker",
-            actor_id=draft_key,
-            subject="budget_ceiling",
-            payload=WorkEntryPayload(
-                summary="Choose Q4 budget cap: RM 20k or RM 25k?",
-                source_origin=draft_origin,
-                source_run_id="run-question-1",
-                source_revision=q_rev,
-                question_status="open",
-            ),
-        )
-
-        # Scenario A: Direct injection committed into canonical session AND emitted on bus (joined retry)
-        _, _, after_rev = await _commit_turn(
-            sessions,
-            draft_key,
-            turn_id="turn-direct-inject",
-            run_id="run-direct-inject",
-            user_text="Actually hold off until Friday",
-            assistant_text="Understood, holding until Friday.",
-        )
-        await bus.publish(
-            InjectionCommitted(
-                context=RuntimeEventContext(
-                    channel="websocket",
-                    chat_id="drafting",
-                    session_key=draft_key,
-                    metadata={"joined": True},
-                ),
-                input=CommittedUserInput(
-                    event_id="evt_inject_10",
-                    content="Actually hold off until Friday",
-                    media_paths=(),
-                    attachments=(),
-                    created_at_ms=1000,
-                ),
-            )
-        )
-        await asyncio.sleep(0.05)
-
-        detail_with_race = await projection.detail(project_id)
-        assert detail_with_race is not None
-        row = detail_with_race.project.outcomes[0].sessions[0]
-        assert row.open_question is not None
-        assert row.open_question.intervening_direct_input is not None
-        assert "evt_inject_10" in row.open_question.intervening_direct_input.event_ids
-
-        # Attempt resolve without acknowledging intervening direct input -> 409 direct_input_conflict
-        with pytest.raises(DirectInputConflictError) as exc_info:
-            await service.resolve_question(
-                operation_id="op_resolve_fail_a",
-                project_id=project_id,
-                question_entry_id=q_entry.id,
-                expected_revision=q_entry.revision,
-                answer_value="RM 25,000",
-                reason="Keep Q4 target",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        err = exc_info.value
-        assert err.status_code == 409
-        assert err.error_code == "direct_input_conflict"
-        assert err.details["question_source_revision"] == q_rev
-        assert err.details["current_source_revision"] == after_rev
-        assert err.details["intervening_event_ids"]
-        assert err.details["intervening_previews"]
-        assert bus.inbound_calls == [] and bus.outbound_calls == []
-
-        # Scenario B: Fresh coordinator (missed bus event!), ONLY canonical SavedSourceReader sees new input
-        missed_coordinator = ProjectsInvalidationCoordinator(bus=bus, work_store=store)
-        service_missed = ProjectsMutationService(
-            store,
-            source_reader=sessions,
-            invalidation_coordinator=missed_coordinator,
-            default_workspace=tmp_path / "workspace",
-        )
-        with pytest.raises(DirectInputConflictError) as missed_exc:
-            await service_missed.resolve_question(
-                operation_id="op_resolve_fail_b",
-                project_id=project_id,
-                question_entry_id=q_entry.id,
-                expected_revision=q_entry.revision,
-                answer_value="RM 25,000",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        assert missed_exc.value.details["current_source_revision"] == after_rev
-        assert missed_exc.value.details["intervening_event_ids"]
-        assert bus.inbound_calls == [] and bus.outbound_calls == []
-
-        # Stale observed_source_revision in direct_input_resolution is still rejected
-        with pytest.raises(DirectInputConflictError):
-            await service_missed.resolve_question(
-                operation_id="op_resolve_stale_ack",
-                project_id=project_id,
-                question_entry_id=q_entry.id,
-                expected_revision=q_entry.revision,
-                answer_value="RM 25,000",
-                direct_input_resolution={
-                    "disposition": "mark_unrelated",
-                    "observed_source_revision": q_rev,
-                    "observed_event_ids": list(
-                        missed_exc.value.details["intervening_event_ids"]
-                    ),
-                },
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-
-        # Explicit acknowledgment (confirm_meaning or mark_unrelated) covering current_source_revision succeeds
-        resolved = await service.resolve_question(
-            operation_id="op_resolve_ok",
-            project_id=project_id,
-            question_entry_id=q_entry.id,
-            expected_revision=q_entry.revision,
-            answer_value="RM 25,000",
-            selected_option_id="opt_25k",
-            reason="Confirmed with direct instruction",
-            direct_input_resolution={
-                "disposition": "confirm_meaning",
-                "observed_source_revision": after_rev,
-                "observed_event_ids": list(err.details["intervening_event_ids"]),
-            },
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        assert resolved["dispatched"] is False
-        assert resolved["replayed"] is False
-        assert resolved["decision_subject"] == "budget_ceiling"
-        assert resolved["decision_revision"] == 1
-        assert resolved["decision_value"] == "RM 25,000"
-        assert bus.inbound_calls == [] and bus.outbound_calls == []
-
-        # Exact operation_id + identical payload replays saved receipt
-        replayed = await service.resolve_question(
-            operation_id="op_resolve_ok",
-            project_id=project_id,
-            question_entry_id=q_entry.id,
-            expected_revision=q_entry.revision,
-            answer_value="RM 25,000",
-            selected_option_id="opt_25k",
-            reason="Confirmed with direct instruction",
-            direct_input_resolution={
-                "disposition": "confirm_meaning",
-                "observed_source_revision": after_rev,
-                "observed_event_ids": list(err.details["intervening_event_ids"]),
-            },
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        assert replayed["replayed"] is True
-        assert replayed["decision_entry_id"] == resolved["decision_entry_id"]
-        assert replayed["dispatched"] is False
-
-        # Same operation_id + changed payload -> 409 OperationPayloadConflictError
-        with pytest.raises(OperationPayloadConflictError):
-            await service.resolve_question(
-                operation_id="op_resolve_ok",
-                project_id=project_id,
-                question_entry_id=q_entry.id,
-                expected_revision=q_entry.revision,
-                answer_value="RM 30,000",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-
-        # Different operation_id on already-resolved question -> 409 AlreadyResolvedError
-        with pytest.raises(AlreadyResolvedError) as already_exc:
-            await service.resolve_question(
-                operation_id="op_resolve_duplicate",
-                project_id=project_id,
-                question_entry_id=q_entry.id,
-                expected_revision=q_entry.revision,
-                answer_value="RM 20,000",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        assert already_exc.value.details["decision_entry_id"] == resolved["decision_entry_id"]
-        assert already_exc.value.details["decision_revision"] == 1
-        assert already_exc.value.details["current_value"] == "RM 25,000"
-    finally:
-        coordinator.close()
-        if getattr(lease, "close", None) is not None:
-            await getattr(lease, "close")()
-
-
-async def test_exit2_correct_decision_flags_only_dependent_draft_and_leaves_independent_untouched(
-    tmp_path: Path,
-) -> None:
-    store, sessions, lease, bus, _coordinator, service, projection, _guard, _shared = (
-        await _setup_stack(tmp_path)
-    )
-    try:
-        proj_res = await service.create_project(
-            operation_id="op_cp",
-            name="Vendor Quote Review",
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        project_id = proj_res["project"]["id"]
-        out_res = await service.create_outcome(
-            operation_id="op_co",
-            project_id=project_id,
-            objective="Compare quotes and draft rollout cost",
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        outcome_id = out_res["outcome"]["id"]
-
-        _t1, research_origin, r_rev = await _commit_turn(
-            sessions, "websocket:research", title="Research"
-        )
-        _t2, drafting_origin, d_rev = await _commit_turn(
-            sessions, "websocket:drafting", title="Drafting"
-        )
-
-        res_asg = (
-            await service.attach_assignment(
-                operation_id="op_ar",
-                project_id=project_id,
-                outcome_id=outcome_id,
-                role="Research",
-                session_key="websocket:research",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["assignment"]
-        drf_asg = (
-            await service.attach_assignment(
-                operation_id="op_ad",
-                project_id=project_id,
-                outcome_id=outcome_id,
-                role="Drafting",
-                session_key="websocket:drafting",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["assignment"]
-
-        q1 = await store.append_work_entry(
-            project_id=project_id,
-            outcome_id=outcome_id,
-            assignment_id=drf_asg["id"],
-            kind="question",
-            actor_kind="worker",
-            actor_id="websocket:drafting",
-            subject="budget_ceiling",
-            payload=WorkEntryPayload(
-                summary="What budget ceiling should Draft v3 use?",
-                source_origin=drafting_origin,
-                source_revision=d_rev,
-                question_status="open",
-            ),
-        )
-        d1_res = await service.resolve_question(
-            operation_id="op_rq1",
-            project_id=project_id,
-            question_entry_id=q1.id,
-            expected_revision=q1.revision,
-            answer_value="RM 25,000",
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        d1_id = d1_res["decision_entry_id"]
-
-        # Independent comparison result (references timeline:1, NOT budget_ceiling)
-        comparison = await store.append_work_entry(
-            project_id=project_id,
-            outcome_id=outcome_id,
-            assignment_id=res_asg["id"],
-            kind="result",
-            actor_kind="worker",
-            actor_id="websocket:research",
-            payload=WorkEntryPayload(
-                summary="Vendor comparison matrix completed",
-                decision_refs=["timeline:1"],
-                source_origin=research_origin,
-                source_revision=r_rev,
-                covers_turn=True,
-            ),
-        )
-        # Dependent Draft v3 result (references budget_ceiling:1)
-        draft_v3 = await store.append_work_entry(
-            project_id=project_id,
-            outcome_id=outcome_id,
-            assignment_id=drf_asg["id"],
-            kind="result",
-            actor_kind="worker",
-            actor_id="websocket:drafting",
-            payload=WorkEntryPayload(
-                summary="Draft v3 cost schedule built under RM 25,000",
-                decision_refs=["budget_ceiling:1"],
-                source_origin=drafting_origin,
-                source_revision=d_rev,
-                covers_turn=True,
-            ),
-        )
-
-        # Optimistic revision mismatch fails cleanly
-        with pytest.raises(RevisionConflictError):
-            await service.correct_decision(
-                operation_id="op_bad_rev",
-                project_id=project_id,
-                decision_entry_id=d1_id,
-                expected_revision=99,
-                new_value="RM 22,000",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-
-        corrected = await service.correct_decision(
-            operation_id="op_cd1",
-            project_id=project_id,
-            decision_entry_id=d1_id,
-            expected_revision=1,
-            new_value="RM 22,000",
-            reason="Reserve money for support",
-            actor_kind="owner",
-            actor_id="owner-1",
-            owner_authorized=True,
-        )
-        assert corrected["dispatched"] is False
-        assert corrected["prior_decision_entry_id"] == d1_id
-        assert corrected["decision_revision"] == 2
-        assert corrected["previous_value"] == "RM 25,000"
-        assert corrected["decision_value"] == "RM 22,000"
-        assert corrected["flagged_entry_ids"] == [draft_v3.id]
-        assert bus.inbound_calls == [] and bus.outbound_calls == []
-
-        # Verify DB state: ONLY draft_v3 flagged; comparison untouched
-        entries_after = {e.id: e for e in await store.list_work_entries(project_id=project_id)}
-        assert entries_after[draft_v3.id].payload.needs_review is True
-        assert entries_after[comparison.id].payload.needs_review is False
-
-        # Projection detail exposes decisions, flagged_results, readiness_label, flagged_review_count
-        detail = await projection.detail(project_id)
-        assert detail is not None
-        assert len(detail.decisions) == 1
-        assert detail.decisions[0].revision == 2
-        assert detail.decisions[0].value == "RM 22,000"
-        assert detail.decisions[0].prior_entry_id == d1_id
-        assert len(detail.flagged_results) == 1
-        assert detail.flagged_results[0].entry_id == draft_v3.id
-        assert detail.flagged_results[0].superseded_subject == "budget_ceiling"
-        assert detail.flagged_results[0].used_revision == 1
-        assert detail.flagged_results[0].current_revision == 2
-        assert detail.project.outcomes[0].flagged_review_count == 1
-        assert "1 result needs review" in (detail.project.outcomes[0].readiness_label or "")
-    finally:
-        if getattr(lease, "close", None) is not None:
-            await getattr(lease, "close")()
 
 
 async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfers_nothing(
@@ -567,17 +146,6 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
                 owner_authorized=True,
             )
         )["project"]
-        out = (
-            await service.create_outcome(
-                operation_id="op_o",
-                project_id=proj["id"],
-                objective="Test /new reset reconnection",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["outcome"]
-
         # Seed home and resettable worker sessions
         await _commit_turn(sessions, "websocket:home", title="Home")
         draft_key = "websocket:drafting-reset"
@@ -588,7 +156,6 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
             await service.attach_assignment(
                 operation_id="op_attach_old",
                 project_id=proj["id"],
-                outcome_id=out["id"],
                 role="Drafting",
                 session_key=draft_key,
                 actor_kind="owner",
@@ -600,7 +167,6 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
         # Record a historical result under the old assignment
         await store.append_work_entry(
             project_id=proj["id"],
-            outcome_id=out["id"],
             assignment_id=asg_old["id"],
             kind="result",
             actor_kind="worker",
@@ -643,7 +209,7 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
         # Read projection detects mismatch + can_reconnect=True + current_live_origin
         detail_before = await projection.detail(proj["id"])
         assert detail_before is not None
-        row_before = detail_before.project.outcomes[0].sessions[0]
+        row_before = detail_before.project.project_sessions[0]
         assert row_before.origin_status == "mismatch"
         assert row_before.can_reconnect is True
         assert row_before.current_live_origin is not None
@@ -704,8 +270,8 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
             detail_after.historical_assignments[0].progress.last_result_summary
             == "Pre-reset draft summary"
         )
-        assert detail_after.project.outcomes[0].sessions[0].assignment_id == new_asg["id"]
-        assert detail_after.project.outcomes[0].sessions[0].origin_status == "verified"
+        assert detail_after.project.project_sessions[0].assignment_id == new_asg["id"]
+        assert detail_after.project.project_sessions[0].origin_status == "verified"
 
         assert guard.is_session_memory_eligible(draft_key) is False
         assert new_asg["id"] not in reply_bindings
@@ -716,7 +282,7 @@ async def test_reconnect_after_new_reset_atomicity_revokes_artifacts_and_transfe
             await getattr(lease, "close")()
 
 
-async def test_reuse_policy_end_assignment_memory_guard_and_owner_only_outcomes(
+async def test_reuse_policy_end_assignment_memory_guard_and_owner_only_mutations(
     tmp_path: Path,
 ) -> None:
     store, sessions, lease, bus, _coordinator, service, _projection, guard, shared = (
@@ -753,62 +319,6 @@ async def test_reuse_policy_end_assignment_memory_guard_and_owner_only_outcomes(
                 owner_authorized=True,
             )
         )["project"]
-        o1 = (
-            await service.create_outcome(
-                operation_id="op_o1",
-                project_id=p1["id"],
-                objective="Deliver A",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["outcome"]
-
-        # Outcome transitions: hold -> unhold -> accept -> reopen -> cancel
-        held = (
-            await service.update_outcome(
-                operation_id="op_u1",
-                project_id=p1["id"],
-                outcome_id=o1["id"],
-                expected_revision=1,
-                held=True,
-                next_action="Paused by owner",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["outcome"]
-        assert held["held"] is True and held["revision"] == 2
-
-        accepted = (
-            await service.update_outcome(
-                operation_id="op_u2",
-                project_id=p1["id"],
-                outcome_id=o1["id"],
-                expected_revision=2,
-                disposition="accepted",
-                held=False,
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["outcome"]
-        assert accepted["disposition"] == "accepted" and accepted["held"] is False
-
-        reopened = (
-            await service.update_outcome(
-                operation_id="op_u3",
-                project_id=p1["id"],
-                outcome_id=o1["id"],
-                expected_revision=3,
-                disposition="open",
-                actor_kind="owner",
-                actor_id="owner-1",
-                owner_authorized=True,
-            )
-        )["outcome"]
-        assert reopened["disposition"] == "open" and reopened["revision"] == 4
-
         worker_key = "websocket:worker-x"
         _tid, worker_origin, _rev = await _commit_turn(
             sessions, worker_key, title="Worker X"
@@ -819,7 +329,6 @@ async def test_reuse_policy_end_assignment_memory_guard_and_owner_only_outcomes(
             await service.attach_assignment(
                 operation_id="op_att",
                 project_id=p1["id"],
-                outcome_id=o1["id"],
                 role="Research",
                 session_key=worker_key,
                 actor_kind="owner",
@@ -885,7 +394,7 @@ async def test_reuse_policy_end_assignment_memory_guard_and_owner_only_outcomes(
             await getattr(lease, "close")()
 
 
-async def test_bus_observer_skips_internal_system_but_records_direct_input_and_emits_work_invalidation(
+async def test_bus_observer_emits_work_invalidation_for_committed_input(
     tmp_path: Path,
 ) -> None:
     store, _sessions, lease, bus, coordinator, _service, _projection, _guard, _shared = (
@@ -943,8 +452,6 @@ async def test_bus_observer_skips_internal_system_but_records_direct_input_and_e
             )
         )
         await asyncio.sleep(0.15)
-        inputs = coordinator.direct_inputs_since("websocket:w1")
-        assert [i.event_id for i in inputs] == ["evt_user_2"]
         assert any(reason == "work" and ids == [proj.id] for reason, ids in seen_reasons)
     finally:
         coordinator.close()

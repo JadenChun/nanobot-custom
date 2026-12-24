@@ -122,18 +122,16 @@ def _settled_meta(
     )
 
 
-async def test_same_project_same_outcome_and_role_compatibility(tmp_path: Path) -> None:
+async def test_same_project_and_role_compatibility(tmp_path: Path) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-1")
     await store.initialize()
 
     folder = str(tmp_path / "repo")
     acme = await store.create_project(name="Acme", workspace_refs=[folder])
-    out1 = await store.create_outcome(project_id=acme.id, objective="Cost proposal")
     origin = _origin("webui:acme-drafting")
     await store.link_session(
         origin=origin,
         project_id=acme.id,
-        outcome_id=out1.id,
         role="drafting",
         started_source_revision=2,
     )
@@ -146,7 +144,6 @@ async def test_same_project_same_outcome_and_role_compatibility(tmp_path: Path) 
     allowed = await evaluate_assignment_reuse(
         store,
         project_id=acme.id,
-        outcome_id=out1.id,
         session_key=origin.session_key,
         role="drafting",
         source_reader=_FakeSavedSourceReader({origin.session_key: meta}),
@@ -154,12 +151,11 @@ async def test_same_project_same_outcome_and_role_compatibility(tmp_path: Path) 
     assert isinstance(allowed, ReuseDecision)
     assert allowed.allowed is True
     assert allowed.requires_fresh_session is False
-    assert allowed.reason_code == "same_outcome_compatible"
+    assert allowed.reason_code == "same_project_compatible"
 
     wrong_role = await evaluate_assignment_reuse(
         store,
         project_id=acme.id,
-        outcome_id=out1.id,
         session_key=origin.session_key,
         role="research",
         saved_metadata=meta,
@@ -169,59 +165,53 @@ async def test_same_project_same_outcome_and_role_compatibility(tmp_path: Path) 
     assert wrong_role.reason_code == "incompatible_role"
 
 
-async def test_same_project_new_outcome_requires_clean_boundary_and_compatible_history(
+async def test_same_project_history_compatibility_and_pending_effects(
     tmp_path: Path,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-1")
     await store.initialize()
 
     acme = await store.create_project(name="Acme")
-    out1 = await store.create_outcome(project_id=acme.id, objective="Draft intro")
-    out2 = await store.create_outcome(project_id=acme.id, objective="Draft costs")
     origin = _origin("webui:acme-worker")
     await store.link_session(
         origin=origin,
         project_id=acme.id,
-        outcome_id=out1.id,
         role="drafting",
         started_source_revision=1,
     )
     meta = _settled_meta(origin, revision=4)
 
-    # Retained history present without explicit compatibility verification -> recommend fresh session
-    unverified = await evaluate_assignment_reuse(
+    # History known not to fit the Project -> recommend a fresh session
+    incompatible = await evaluate_assignment_reuse(
         store,
         project_id=acme.id,
-        outcome_id=out2.id,
         session_key=origin.session_key,
         role="drafting",
         saved_metadata=meta,
         has_retained_history=True,
+        retained_history_compatible=False,
     )
-    assert unverified.allowed is False
-    assert unverified.requires_fresh_session is True
-    assert unverified.reason_code == "new_outcome_context_incompatible"
+    assert incompatible.allowed is False
+    assert incompatible.requires_fresh_session is True
+    assert incompatible.reason_code == "incompatible_retained_history"
 
-    # Verified compatible history at clean turn boundary -> allowed
+    # Retained history at a clean turn boundary in the same Project -> allowed
     compatible = await evaluate_assignment_reuse(
         store,
         project_id=acme.id,
-        outcome_id=out2.id,
         session_key=origin.session_key,
         role="drafting",
         saved_metadata=meta,
         has_retained_history=True,
-        retained_history_compatible=True,
     )
     assert compatible.allowed is True
     assert compatible.requires_fresh_session is False
-    assert compatible.reason_code == "same_project_new_outcome_compatible"
+    assert compatible.reason_code == "same_project_compatible"
 
     # Pending uncommitted effects -> rejected even when history fits
     pending = await evaluate_assignment_reuse(
         store,
         project_id=acme.id,
-        outcome_id=out2.id,
         session_key=origin.session_key,
         role="drafting",
         saved_metadata=meta,

@@ -5,8 +5,7 @@
     "failed": "Não foi possível enviar a resposta. Tente novamente.",
     "submit": "Enviar",
     "retry": "Não foi possível carregar as perguntas. Tentar novamente",
-    "waiting": "Aguardando sua resposta",
-    "legacy": "A resposta será salva no quadro. A sessão não será retomada."
+    "waiting": "Aguardando sua resposta"
   },
   "board": {
     "title": "Quadro",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "Tentar novamente",
       "back": "Voltar",
       "toggleSidebar": "Mostrar ou ocultar barra lateral",
-      "refreshProjects": "Atualizar projetos"
+      "refreshProjects": "Atualizar projetos",
+      "cancel": "Cancelar"
     },
     "approval": {
       "separateLabel": "Aprovação de execução · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "Adicionar uma pasta",
       "folderLabel": "Caminho da pasta"
     },
-    "question": {
-      "cardAria": "Pergunta de trabalho: {{title}}",
-      "forRecipient": "Para {{recipient}}",
-      "savedFallback": "Decisão salva: {{value}}",
-      "savedDispatched": "Salvo e enviado.",
-      "saveOnlyNotice": "Apenas salvo · nada foi enviado automaticamente.",
-      "saveFailed": "Não foi possível salvar a decisão. Tente novamente.",
-      "alreadyResolvedValue": "Já resolvida: {{value}} (rev {{revision}})",
-      "alreadyResolved": "Esta pergunta já foi resolvida.",
-      "alreadyResolvedHint": "Use Corrigir decisão para atualizar o valor salvo.",
-      "directInputConflictTitle": "Uma nova entrada direta apareceu na conversa vinculada após esta pergunta",
-      "directInputConflictHint": "Revise a mensagem abaixo antes de salvar. A entrada direta nunca é encaminhada automaticamente.",
-      "confirmMeaningAndSave": "Confirmar sentido e salvar",
-      "markUnrelatedAndSave": "Marcar sem relação e salvar",
-      "directInputObserved": "Entrada direta recente na conversa:",
-      "customAnswer": "Resposta personalizada",
-      "addReason": "Adicionar motivo",
-      "reasonPlaceholder": "Motivo (opcional)",
-      "customAnswerLabel": "Resposta da decisão",
-      "customAnswerPlaceholder": "Digite o valor da decisão…",
-      "saveDecision": "Salvar decisão"
-    },
-    "decisions": {
-      "heading": "Decisões",
-      "correctAction": "Corrigir decisão",
-      "correctFailed": "Não foi possível atualizar a decisão.",
-      "newValueLabel": "Novo valor",
-      "newValuePlaceholder": "Novo valor da decisão",
-      "saveCorrection": "Salvar correção"
-    },
-    "flaggedResults": {
-      "heading": "Resultados que precisam de revisão",
-      "badge": "Precisa de revisão"
-    },
-    "outcomes": {
-      "new": "Novo resultado",
-      "objectiveLabel": "Objetivo do resultado",
-      "objectivePlaceholder": "ex. Preparar seção de custos",
-      "criteriaLabel": "Critérios de aceitação (opcional)",
-      "criteriaPlaceholder": "Comparação de taxas confirmada e teto de orçamento",
-      "createSubmit": "Criar resultado",
-      "created": "Resultado criado.",
-      "createFailed": "Não foi possível criar o resultado.",
-      "updated": "Resultado atualizado.",
-      "updateFailed": "Não foi possível atualizar o resultado.",
-      "accept": "Aceitar",
-      "hold": "Pausar",
-      "resume": "Retomar",
-      "cancel": "Cancelar",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "Reabrir",
-      "disposition": {
-        "open": "Aberto",
-        "accepted": "Aceito",
-        "cancelled": "Cancelado"
-      }
-    },
     "assignments": {
       "linkChat": "Vincular conversa",
-      "projectLevel": "Todo o projeto",
       "pickExistingChat": "Escolher conversa existente",
       "attached": "Conversa vinculada como {{role}}.",
       "attachFailed": "Não foi possível vincular a conversa.",
@@ -2335,7 +2271,7 @@
       "cardAria": "Proposta de trabalho: {{mode}}",
       "dismiss": "Dispensar proposta",
       "clarificationTitle": "Esclarecimento necessário antes de agir",
-      "clarificationFallback": "Esclareça qual projeto, destino ou decisão você quer dizer.",
+      "clarificationFallback": "Esclareça qual projeto ou destino você quer dizer.",
       "fullPrompt": "Instrução completa",
       "instructionLabel": "Instrução proposta",
       "localityDisclosureFallback": "O contexto será enviado para {{locality}} ({{provider}} / {{model}}).",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "Nenhum novo acesso a pastas concedido",
       "accessGrantBlocked": "Alteração de acesso a pastas não permitida na pré-visualização",
       "noFolderAttached": "Nenhuma pasta anexada",
-      "confirmedSaved": "Confirmado e salvo.",
-      "confirmFailed": "Não foi possível confirmar a decisão. Tente novamente.",
       "previewOnlyNotice": "Pré-visualização de sugestão (envio desativado no Incremento 3)",
       "explicitOwnerConfirmHint": "Requer confirmação explícita do proprietário",
       "readOnlyNotice": "Resumo somente leitura",
@@ -2358,7 +2292,6 @@
         "steer_active": "Orientar ativa",
         "queue_next_turn": "Próximo turno",
         "start_fresh": "Nova sessão",
-        "confirm_decision": "Confirmar decisão",
         "clarify": "Precisa de esclarecimento"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "Esta ação",
         "session_default": "Padrão da sessão",
         "role_default": "Padrão da função"
-      },
-      "confirmActions": {
-        "resolveQuestion": "Confirmar e salvar decisão",
-        "correctDecision": "Confirmar e corrigir decisão",
-        "updateOutcome": "Confirmar e atualizar resultado",
-        "attachAssignment": "Confirmar e vincular chat"
       }
     },
     "title": "Projetos",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "Aprovação",
-      "review": "Revisão",
       "question": "Pergunta",
       "needsYou": "Precisa de você",
       "needsKind": "Precisa de você · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "A conversa inicial não pode ser reutilizada",
       "workspaceMismatch": "O acesso ao espaço de trabalho não corresponde",
       "projectArchived": "O projeto está arquivado",
-      "outcomeClosed": "O resultado está indisponível ou encerrado",
       "reconnectRequired": "Reconecte esta conversa primeiro",
       "authorizationInterrupted": "A autorização foi interrompida",
       "authorizationTimedOut": "A autorização expirou",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} precisam de você",
       "projects_one": "{{count}} projeto",
       "projects_other": "{{count}} projetos",
-      "openOutcomes_one": "{{count}} resultado aberto",
-      "openOutcomes_other": "{{count}} resultados abertos",
       "archivedSessions_one": "Sessões arquivadas ({{count}})",
       "archivedSessions_other": "Sessões arquivadas ({{count}})",
       "pastSessions_one": "Sessões anteriores ({{count}})",
-      "pastSessions_other": "Sessões anteriores ({{count}})",
-      "needsReview_one": "{{count}} precisa de revisão",
-      "needsReview_other": "{{count}} precisam de revisão"
+      "pastSessions_other": "Sessões anteriores ({{count}})"
     },
     "card": {
       "sessions": "Sessões",
       "folders": "Pastas",
       "more": "Mais ações para {{name}}",
-      "change": "Alterar",
       "fullReport": "Mostrar relatório completo",
       "lessReport": "Mostrar menos",
       "linkHint": "Acompanhe uma conversa existente neste projeto. A conversa não muda.",
@@ -2497,7 +2417,7 @@
       "export": "Exportar dados",
       "delete": "Excluir projeto…",
       "deleteTitle": "Excluir este projeto?",
-      "deleteDescription": "Isso remove o projeto, os objetivos, os registros de trabalho e os instantâneos compartilhados. As conversas e as exclusões de memória são mantidas para que as conversas do projeto fiquem fora da memória global. Esta ação não pode ser desfeita.",
+      "deleteDescription": "Isso remove o projeto, os registros de trabalho e os instantâneos compartilhados. As conversas e as exclusões de memória são mantidas para que as conversas do projeto fiquem fora da memória global. Esta ação não pode ser desfeita.",
       "deleteConfirm": "Excluir projeto",
       "keep": "Manter projeto",
       "typeName": "Digite o nome exato do projeto: {{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "Precisa aprovar uma ferramenta",
       "external": "Aguardando trabalho externo",
       "question": "Precisa da sua resposta",
-      "review": "Precisa da sua revisão",
       "last": "Último status conhecido",
       "interrupted": "Verifique os resultados antes de continuar.",
       "lastReport": "Último relatório: {{summary}}",

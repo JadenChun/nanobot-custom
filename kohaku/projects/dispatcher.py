@@ -8,7 +8,7 @@ import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import wraps
-from typing import Annotated, Any, Literal, ParamSpec, Protocol, TypeVar
+from typing import Any, Literal, ParamSpec, Protocol, TypeVar
 from uuid import uuid4
 
 from loguru import logger
@@ -186,14 +186,12 @@ class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_min_length=1)
     operation_id: str = Field(max_length=128)
     project_id: str = Field(max_length=128)
-    outcome_id: str | None = Field(default=None, max_length=128)
     step_id: str = Field(max_length=128)
     step_revision: PositiveInt
     assignment_id: str = Field(max_length=128)
     assignment_revision: PositiveInt
     mode: RoutedInputMode
     instruction: str = Field(max_length=16_384)
-    required_inputs: dict[Annotated[str, Field(max_length=128)], PositiveInt] = Field(max_length=64)
     expected_origin: SourceOrigin
     target_run_id: str | None = Field(default=None, max_length=128)
     target_turn_id: str | None = Field(default=None, max_length=128)
@@ -283,7 +281,7 @@ def _payload(
         project_id=row["project_id"], assignment_id=row["assignment_id"],
         session_key=row["source_session_key"], mode=row["mode"], status=status,
         delivery_label=_label(label_row), hold_reason=reason,
-        review_flagged=bool(row["review_flagged"]), destination_label=metadata["destination_label"],
+        destination_label=metadata["destination_label"],
         model_label=f"{binding['preset']} ({binding['locality'].title()})" if binding else "Session model",
         overlap_warning=metadata["overlap_warning"], receipt=receipt,
     )
@@ -304,7 +302,7 @@ def _request(row: sqlite3.Row) -> DispatchRequest:
     meta = json.loads(row["result_json"])
     return DispatchRequest.model_validate({
         **{k: row[k] for k in (
-            "operation_id", "project_id", "outcome_id", "step_id", "step_revision",
+            "operation_id", "project_id", "step_id", "step_revision",
             "assignment_id", "assignment_revision", "mode", "instruction", "target_run_id",
             "target_turn_id", "predecessor_turn_id", "actor_id",
         )},
@@ -312,7 +310,6 @@ def _request(row: sqlite3.Row) -> DispatchRequest:
             "session_key", "incarnation", "generation", "store_identity",
         )},
         "model_binding": json.loads(row["model_binding_json"] or "null"),
-        "required_inputs": json.loads(row["required_inputs_json"]),
         "allow_manual_overlap_override": meta["manual"], "requested_locality": meta["locality"],
     })
 
@@ -384,13 +381,12 @@ def _check(c: sqlite3.Connection, req: DispatchRequest) -> str:
     row = c.execute(
         """SELECT a.role FROM assignments a JOIN projects p ON p.id=a.project_id
         WHERE a.active AND NOT p.archived AND a.project_id=? AND a.id=? AND a.revision=?
-        AND (a.outcome_id IS NULL OR a.outcome_id=?) AND a.store_identity=? AND a.session_key=?
+        AND a.store_identity=? AND a.session_key=?
         AND a.incarnation=? AND a.generation=?""",
         (
             req.project_id,
             req.assignment_id,
             req.assignment_revision,
-            req.outcome_id,
             origin.store_identity,
             origin.session_key,
             origin.incarnation,
@@ -399,24 +395,6 @@ def _check(c: sqlite3.Connection, req: DispatchRequest) -> str:
     ).fetchone()
     if not row:
         raise DispatchError("origin_mismatch", "Held · assignment changed")
-    if (
-        req.outcome_id
-        and not c.execute(
-            """SELECT 1 FROM outcomes WHERE project_id=? AND id=?
-        AND disposition='open' AND NOT held""",
-            (req.project_id, req.outcome_id),
-        ).fetchone()
-    ):
-        raise DispatchError("stale_required_input", "Held · outcome unavailable")
-    for subject, revision in req.required_inputs.items():
-        latest = c.execute(
-            """SELECT max(revision) FROM work_entries WHERE project_id=?
-        AND kind='decision' AND subject=?""",
-            (req.project_id, subject),
-        ).fetchone()[0]
-        if latest != revision:
-            name = "budget" if subject == "budget_ceiling" else subject.replace("_", " ")
-            raise DispatchError("stale_required_input", f"Held · {name} changed")
     return str(row[0])
 
 
@@ -469,13 +447,6 @@ def _matches(row: sqlite3.Row, record: RoutedInputRecord) -> bool:
 
 # Local placeholder written when no destination record was returned at all.
 _RECEIPT_MISSING = "receipt_missing"
-
-# Same predicate for the explicit correction hook and automatic correction flagging.
-_FLAG = """UPDATE dispatch_attempts SET review_flagged=1,updated_at=?
-    WHERE project_id=? AND authorization_possible=1
-    AND NOT review_flagged AND EXISTS(SELECT 1 FROM json_each(required_inputs_json)
-    WHERE key=? AND value<?)"""
-
 
 class ProjectsDispatcher:
     def __init__(
@@ -645,17 +616,16 @@ class ProjectsDispatcher:
             now = utc_now().isoformat()
             cursor = c.execute(
                 """INSERT INTO dispatch_attempts(action_id,operation_id,project_id,
-                outcome_id,step_id,step_revision,assignment_id,assignment_revision,mode,actor_kind,
+                step_id,step_revision,assignment_id,assignment_revision,mode,actor_kind,
                 actor_id,source_store_identity,source_session_key,source_incarnation,source_generation,
                 target_run_id,target_turn_id,predecessor_turn_id,payload_digest,instruction,
-                required_inputs_json,model_binding_json,status,created_at,updated_at,claim_state,receipt_id,receipt_check)
-                VALUES(?,?,?,?,?,?,?,?,?,'owner',?,?,?,?,?,?,?,?,?,?,?,?,'pending_claim',?,?,'active',?,'verified')
+                model_binding_json,status,created_at,updated_at,claim_state,receipt_id,receipt_check)
+                VALUES(?,?,?,?,?,?,?,?,'owner',?,?,?,?,?,?,?,?,?,?,?,'pending_claim',?,?,'active',?,'verified')
                 ON CONFLICT(project_id,step_id,step_revision) WHERE claim_state = 'active' DO NOTHING""",
                 (
                     action,
                     req.operation_id,
                     req.project_id,
-                    req.outcome_id,
                     req.step_id,
                     req.step_revision,
                     req.assignment_id,
@@ -671,7 +641,6 @@ class ProjectsDispatcher:
                     req.predecessor_turn_id,
                     digest,
                     req.instruction,
-                    json.dumps(req.required_inputs),
                     req.model_binding.model_dump_json() if req.model_binding else None,
                     now,
                     now,
@@ -892,18 +861,6 @@ class ProjectsDispatcher:
 
         return await self.store.run_write(authorize)
 
-    @_translate_store_errors
-    async def flag_post_authorization_corrections(
-        self, project_id: str, subject: str, new_revision: int
-    ) -> int:
-        return await self.store.run_write(
-            lambda c: (
-                c.execute(
-                    _FLAG, (utc_now().isoformat(), project_id, subject, new_revision)
-                ).rowcount
-            )
-        )
-
     def _ledger_snapshot(self) -> tuple[list[RoutedInputRecord], bool]:
         try:
             return list(self.queue.snapshot_records()), True
@@ -1027,12 +984,6 @@ class ProjectsDispatcher:
                 current = c.execute(DISPATCH_SELECT + " WHERE d.action_id=?", (row["action_id"],)).fetchone()
                 if record and not mismatch:
                     release_verified_claim(c, current, record)
-            # Catch corrections the legacy status-based observer may have missed.
-            c.execute("""UPDATE dispatch_attempts SET review_flagged=1
-                WHERE authorization_possible=1 AND NOT review_flagged AND EXISTS (
-                    SELECT 1 FROM json_each(required_inputs_json) i JOIN work_entries e
-                    ON e.project_id=dispatch_attempts.project_id AND e.kind='decision'
-                    AND e.subject=i.key AND e.revision>i.value)""")
 
         await self.store.run_write(verify)
         # Use the same coherent ledger snapshot for the returned startup views.

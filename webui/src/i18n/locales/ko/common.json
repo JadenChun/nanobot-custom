@@ -5,8 +5,7 @@
     "failed": "답변을 보내지 못했습니다. 다시 시도하세요.",
     "submit": "제출",
     "retry": "질문을 불러오지 못했습니다. 다시 시도",
-    "waiting": "답변 대기 중",
-    "legacy": "답변은 보드에만 저장됩니다. 세션은 재개되지 않습니다."
+    "waiting": "답변 대기 중"
   },
   "board": {
     "title": "보드",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "다시 시도",
       "back": "뒤로",
       "toggleSidebar": "사이드바 전환",
-      "refreshProjects": "프로젝트 새로고침"
+      "refreshProjects": "프로젝트 새로고침",
+      "cancel": "취소"
     },
     "approval": {
       "separateLabel": "런타임 승인 · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "폴더 추가",
       "folderLabel": "폴더 경로"
     },
-    "question": {
-      "cardAria": "작업 질문: {{title}}",
-      "forRecipient": "대상: {{recipient}}",
-      "savedFallback": "결정 저장됨: {{value}}",
-      "savedDispatched": "저장 및 전송되었습니다.",
-      "saveOnlyNotice": "저장 전용 · 자동 전송되지 않았습니다.",
-      "saveFailed": "결정을 저장하지 못했습니다. 다시 시도하세요.",
-      "alreadyResolvedValue": "이미 해결됨: {{value}} (rev {{revision}})",
-      "alreadyResolved": "이 질문은 이미 해결되었습니다.",
-      "alreadyResolvedHint": "저장된 값을 바꾸려면 결정 정정을 사용하세요.",
-      "directInputConflictTitle": "이 질문 이후 연결된 채팅에 새 직접 입력이 있었습니다",
-      "directInputConflictHint": "저장하기 전에 아래 메시지를 검토하세요. 직접 입력은 자동으로 전달되지 않습니다.",
-      "confirmMeaningAndSave": "의미 확인 후 저장",
-      "markUnrelatedAndSave": "무관함으로 표시 후 저장",
-      "directInputObserved": "최근 직접 채팅 입력:",
-      "customAnswer": "직접 입력 답변",
-      "addReason": "사유 추가",
-      "reasonPlaceholder": "사유(선택)",
-      "customAnswerLabel": "결정 답변",
-      "customAnswerPlaceholder": "결정 값을 입력하세요…",
-      "saveDecision": "결정 저장"
-    },
-    "decisions": {
-      "heading": "결정 사항",
-      "correctAction": "결정 정정",
-      "correctFailed": "결정을 업데이트하지 못했습니다.",
-      "newValueLabel": "새 값",
-      "newValuePlaceholder": "새 결정 값",
-      "saveCorrection": "정정 저장"
-    },
-    "flaggedResults": {
-      "heading": "검토가 필요한 결과",
-      "badge": "검토 필요"
-    },
-    "outcomes": {
-      "new": "새 결과물",
-      "objectiveLabel": "결과 목표",
-      "objectivePlaceholder": "예: 비용 섹션 작성",
-      "criteriaLabel": "완료 기준(선택)",
-      "criteriaPlaceholder": "지원 비용 비교 확정 및 예산 상한 설정",
-      "createSubmit": "결과물 만들기",
-      "created": "결과물이 생성되었습니다.",
-      "createFailed": "결과물을 만들지 못했습니다.",
-      "updated": "결과물이 업데이트되었습니다.",
-      "updateFailed": "결과물을 업데이트하지 못했습니다.",
-      "accept": "수락",
-      "hold": "보류",
-      "resume": "재개",
-      "cancel": "취소",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "다시 열기",
-      "disposition": {
-        "open": "진행 중",
-        "accepted": "수락됨",
-        "cancelled": "취소됨"
-      }
-    },
     "assignments": {
       "linkChat": "채팅 연결",
-      "projectLevel": "프로젝트 전체",
       "pickExistingChat": "기존 채팅 선택",
       "attached": "채팅을 {{role}} 역할로 연결했습니다.",
       "attachFailed": "채팅을 연결하지 못했습니다.",
@@ -2335,7 +2271,7 @@
       "cardAria": "작업 제안: {{mode}}",
       "dismiss": "제안 닫기",
       "clarificationTitle": "실행 전에 명확한 확인이 필요합니다",
-      "clarificationFallback": "어느 프로젝트, 대상 또는 결정인지 명확히 알려주세요.",
+      "clarificationFallback": "어느 프로젝트 또는 대상인지 명확히 알려주세요.",
       "fullPrompt": "전체 프롬프트",
       "instructionLabel": "제안된 지시사항",
       "localityDisclosureFallback": "컨텍스트가 {{locality}}({{provider}} / {{model}})로 전송됩니다.",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "새 폴더 접근 권한이 부여되지 않음",
       "accessGrantBlocked": "미리보기에서는 폴더 접근 변경이 허용되지 않습니다",
       "noFolderAttached": "첨부된 폴더 없음",
-      "confirmedSaved": "확인 및 저장되었습니다.",
-      "confirmFailed": "결정을 확인할 수 없습니다. 다시 시도하세요.",
       "previewOnlyNotice": "제안 미리보기 (Increment 3에서는 전송 비활성화)",
       "explicitOwnerConfirmHint": "소유자의 명시적 확인이 필요합니다",
       "readOnlyNotice": "읽기 전용 요약",
@@ -2358,7 +2292,6 @@
         "steer_active": "실행 중 안내",
         "queue_next_turn": "다음 턴",
         "start_fresh": "새 세션",
-        "confirm_decision": "결정 확인",
         "clarify": "확인 필요"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "이번 작업",
         "session_default": "세션 기본값",
         "role_default": "역할 기본값"
-      },
-      "confirmActions": {
-        "resolveQuestion": "확인 및 결정 저장",
-        "correctDecision": "확인 및 결정 수정",
-        "updateOutcome": "확인 및 결과 업데이트",
-        "attachAssignment": "확인 및 채팅 연결"
       }
     },
     "title": "프로젝트",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "승인",
-      "review": "검토",
       "question": "질문",
       "needsYou": "확인 필요",
       "needsKind": "확인 필요 · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "홈 채팅은 재사용할 수 없습니다",
       "workspaceMismatch": "작업 공간 접근 권한이 일치하지 않습니다",
       "projectArchived": "보관된 프로젝트입니다",
-      "outcomeClosed": "결과를 이용할 수 없거나 종료되었습니다",
       "reconnectRequired": "먼저 이 채팅을 다시 연결하세요",
       "authorizationInterrupted": "승인이 중단되었습니다",
       "authorizationTimedOut": "승인 시간이 초과되었습니다",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}}개 확인 필요",
       "projects_one": "프로젝트 {{count}}개",
       "projects_other": "프로젝트 {{count}}개",
-      "openOutcomes_one": "미완료 결과 {{count}}개",
-      "openOutcomes_other": "미완료 결과 {{count}}개",
       "archivedSessions_one": "보관된 세션 ({{count}})",
       "archivedSessions_other": "보관된 세션 ({{count}})",
       "pastSessions_one": "이전 세션 ({{count}})",
-      "pastSessions_other": "이전 세션 ({{count}})",
-      "needsReview_one": "{{count}}개 검토 필요",
-      "needsReview_other": "{{count}}개 검토 필요"
+      "pastSessions_other": "이전 세션 ({{count}})"
     },
     "card": {
       "sessions": "세션",
       "folders": "폴더",
       "more": "{{name}} 추가 작업",
-      "change": "변경",
       "fullReport": "전체 보고서 보기",
       "lessReport": "간단히 보기",
       "linkHint": "기존 채팅을 이 프로젝트에서 추적합니다. 채팅 자체는 바뀌지 않습니다.",
@@ -2497,7 +2417,7 @@
       "export": "데이터 내보내기",
       "delete": "프로젝트 삭제…",
       "deleteTitle": "이 프로젝트를 삭제할까요?",
-      "deleteDescription": "프로젝트, 목표, 작업 기록 및 공유 스냅샷이 삭제됩니다. 채팅과 메모리 제외 항목은 유지되므로 프로젝트 채팅은 전역 메모리에서 계속 제외됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "deleteDescription": "프로젝트, 작업 기록 및 공유 스냅샷이 삭제됩니다. 채팅과 메모리 제외 항목은 유지되므로 프로젝트 채팅은 전역 메모리에서 계속 제외됩니다. 이 작업은 되돌릴 수 없습니다.",
       "deleteConfirm": "프로젝트 삭제",
       "keep": "프로젝트 유지",
       "typeName": "프로젝트 이름을 정확히 입력하세요: {{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "도구 승인 필요",
       "external": "외부 작업 대기 중",
       "question": "답변 필요",
-      "review": "검토 필요",
       "last": "마지막으로 확인된 상태",
       "interrupted": "계속하기 전에 출력을 확인하세요.",
       "lastReport": "마지막 보고: {{summary}}",

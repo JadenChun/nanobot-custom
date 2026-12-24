@@ -18,14 +18,12 @@ from websockets.http11 import Request as WsRequest
 from kohaku.agent.tools.context import RequestContext, request_context
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.bus.queue import MessageBus
-from kohaku.bus.runtime_events import CommittedUserInput, RuntimeEventContext, UserInputCommitted
 from kohaku.channels.websocket.runtime import WebSocketConfig
 from kohaku.cli.gateway_runtime import attach_reporting_tool
 from kohaku.projects import (
     ProjectsInvalidationCoordinator,
     ProjectsReadProjection,
     SourceOrigin,
-    WorkEntryPayload,
     WorkStore,
 )
 from kohaku.projects.memory_guard import ProjectMemoryGuard
@@ -141,7 +139,6 @@ async def _setup_http(tmp_path: Path):
         store,
         source_reader=sessions,
         session_metadata_reader=sessions,
-        invalidation_coordinator=invalidator,
         mutations_enabled=True,
     )
     mutations = ProjectsMutationService(
@@ -182,7 +179,7 @@ async def _setup_http(tmp_path: Path):
     )
 
 
-async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
+async def test_http_post_and_ws_webui_request_routes_and_error_envelopes(
     tmp_path: Path,
 ) -> None:
     store, sessions, lease, bus, invalidator, invalidated, http, token, workspace = (
@@ -247,58 +244,23 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert detail_resp is not None and detail_resp.status_code == 200
         assert json.loads(bytes(detail_resp.body))["mutations_enabled"] is True
 
-        # 2. outcomes.create via WS webui_request
-        r_out = await http.dispatch_webui_mutation(
+        # 2. payload_conflict envelope: the same operation_id with a different payload
+        r_changed = await http.dispatch_webui_mutation(
             conn,
-            "projects.outcome.create",
-            {
-                "operation_id": "op_out_1",
-                "project_id": project_id,
-                "objective": "Ship Q4 deck",
-                "criteria": "Final reviewed PDF",
-            },
+            "projects.project.create",
+            {"operation_id": "op_hdr_1", "name": "Another name"},
         )
-        assert r_out.status_code == 200
-        outcome_id = json.loads(bytes(r_out.body))["outcome"]["id"]
+        assert r_changed.status_code == 409
+        assert json.loads(bytes(r_changed.body))["error"] == "payload_conflict"
 
-        # 3. outcomes.update (hold/unhold) + 409 revision_conflict
-        r_upd_bad = await http.dispatch_webui_mutation(
-            conn,
-            "projects.outcome.update",
-            {
-                "operation_id": "op_out_badrev",
-                "project_id": project_id,
-                "outcome_id": outcome_id,
-                "expected_revision": 9,
-                "held": True,
-            },
-        )
-        assert r_upd_bad.status_code == 409
-        assert json.loads(bytes(r_upd_bad.body))["error"] == "revision_conflict"
-
-        r_upd = await http.dispatch_webui_mutation(
-            conn,
-            "projects.outcome.update",
-            {
-                "operation_id": "op_out_hold",
-                "project_id": project_id,
-                "outcome_id": outcome_id,
-                "expected_revision": 1,
-                "held": False,
-                "disposition": "open",
-            },
-        )
-        assert r_upd.status_code == 200
-
-        # 4. assignments.attach + reuse_denied on second project
-        origin1, q_rev = await _commit_turn(sessions, "websocket:drafting", title="Drafting")
+        # 3. assignments.attach + reuse_denied on second project
+        await _commit_turn(sessions, "websocket:drafting", title="Drafting")
         r_att = await http.dispatch_webui_mutation(
             conn,
             "projects.assignment.attach",
             {
                 "operation_id": "op_att_1",
                 "project_id": project_id,
-                "outcome_id": outcome_id,
                 "role": "Drafting",
                 "session_key": "websocket:drafting",
             },
@@ -325,142 +287,7 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert r_reuse.status_code == 409
         assert json.loads(bytes(r_reuse.body))["error"] == "reuse_denied"
 
-        # 5. questions.resolve: direct_input_conflict -> resolve -> payload_conflict -> already_resolved
-        q_entry = await store.append_work_entry(
-            project_id=project_id,
-            outcome_id=outcome_id,
-            assignment_id=asg_id,
-            kind="question",
-            actor_kind="worker",
-            actor_id="websocket:drafting",
-            subject="budget_ceiling",
-            payload=WorkEntryPayload(
-                summary="Approve RM 25,000 cap?",
-                source_origin=origin1,
-                source_revision=q_rev,
-                question_status="open",
-            ),
-        )
-        _, after_rev = await _commit_turn(
-            sessions,
-            "websocket:drafting",
-            turn_id="turn-race",
-            run_id="run-race",
-            user_text="Wait until Tuesday",
-            assistant_text="Paused",
-        )
-        await bus.publish(
-            UserInputCommitted(
-                context=RuntimeEventContext(
-                    channel="websocket",
-                    chat_id="drafting",
-                    session_key="websocket:drafting",
-                ),
-                input=CommittedUserInput(
-                    event_id="evt_race_1",
-                    content="Wait until Tuesday",
-                    media_paths=(),
-                    attachments=(),
-                    created_at_ms=500,
-                ),
-            )
-        )
-
-        r_conflict = await http.dispatch(
-            None,
-            _post_req(
-                "/api/projects/questions/resolve",
-                token,
-                {
-                    "operation_id": "op_q_try1",
-                    "project_id": project_id,
-                    "question_entry_id": q_entry.id,
-                    "expected_revision": q_entry.revision,
-                    "answer_value": "RM 25,000",
-                },
-            ),
-        )
-        assert r_conflict is not None and r_conflict.status_code == 409
-        conflict_json = json.loads(bytes(r_conflict.body))
-        assert conflict_json["error"] == "direct_input_conflict"
-
-        r_resolved = await http.dispatch(
-            None,
-            _post_req(
-                "/api/projects/questions/resolve",
-                token,
-                {
-                    "operation_id": "op_q_ok",
-                    "project_id": project_id,
-                    "question_entry_id": q_entry.id,
-                    "expected_revision": q_entry.revision,
-                    "answer_value": "RM 25,000",
-                    "direct_input_resolution": {
-                        "disposition": "mark_unrelated",
-                        "observed_source_revision": after_rev,
-                        "observed_event_ids": conflict_json["details"]["intervening_event_ids"],
-                    },
-                },
-            ),
-        )
-        assert r_resolved is not None and r_resolved.status_code == 200
-        resolved_json = json.loads(bytes(r_resolved.body))
-        assert resolved_json["dispatched"] is False
-        decision_id = resolved_json["decision_entry_id"]
-
-        # Same operation_id + different answer -> 409 payload_conflict
-        r_payload_conflict = await http.dispatch(
-            None,
-            _post_req(
-                "/api/projects/questions/resolve",
-                token,
-                {
-                    "operation_id": "op_q_ok",
-                    "project_id": project_id,
-                    "question_entry_id": q_entry.id,
-                    "expected_revision": q_entry.revision,
-                    "answer_value": "RM 19,000",
-                },
-            ),
-        )
-        assert r_payload_conflict is not None and r_payload_conflict.status_code == 409
-        assert json.loads(bytes(r_payload_conflict.body))["error"] == "payload_conflict"
-
-        # Different operation_id on resolved question -> 409 already_resolved
-        r_already = await http.dispatch(
-            None,
-            _post_req(
-                "/api/projects/questions/resolve",
-                token,
-                {
-                    "operation_id": "op_q_dup",
-                    "project_id": project_id,
-                    "question_entry_id": q_entry.id,
-                    "expected_revision": q_entry.revision,
-                    "answer_value": "RM 19,000",
-                },
-            ),
-        )
-        assert r_already is not None and r_already.status_code == 409
-        assert json.loads(bytes(r_already.body))["error"] == "already_resolved"
-
-        # 6. decisions.correct
-        r_corr = await http.dispatch_webui_mutation(
-            conn,
-            "projects.decision.correct",
-            {
-                "operation_id": "op_corr_1",
-                "project_id": project_id,
-                "decision_entry_id": decision_id,
-                "expected_revision": 1,
-                "new_value": "RM 22,000",
-                "reason": "Reserve money for support",
-            },
-        )
-        assert r_corr.status_code == 200
-        assert json.loads(bytes(r_corr.body))["dispatched"] is False
-
-        # 7 & 8. artifacts.share + artifacts.revoke
+        # 4 & 5. artifacts.share + artifacts.revoke
         await _commit_turn(sessions, "websocket:home", title="Home")
         handoff_file = workspace / "deck.txt"
         handoff_file.write_text("Q4 numbers", encoding="utf-8")
@@ -492,7 +319,7 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert r_revoke.status_code == 200
         assert json.loads(bytes(r_revoke.body))["artifact"]["status"] == "revoked"
 
-        # 9. assignments.reconnect after /new reset
+        # 6. assignments.reconnect after /new reset
         sessions.reset_session("websocket:drafting")
         live_meta = sessions.read_saved_source_metadata("websocket:drafting")
         assert live_meta is not None
@@ -515,7 +342,7 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert r_reconn.status_code == 200
         new_asg_id = json.loads(bytes(r_reconn.body))["assignment"]["id"]
 
-        # 9b. assignments.archive hides the session and keeps its link
+        # 7. assignments.archive hides the session and keeps its link
         archive_body: dict[str, Any] = {
             "operation_id": "op_archive_1", "project_id": project_id,
             "assignment_id": new_asg_id, "archived": "yes", "expected_revision": 1,
@@ -532,7 +359,21 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
             assert archived_link["active"] is True
             assert (archived_link["archived_at"] is not None) is archived
 
-        # 10. assignments.end
+        # revision_conflict envelope: a stale expected_revision changes nothing
+        r_stale = await http.dispatch_webui_mutation(
+            conn,
+            "projects.assignment.end",
+            {
+                "operation_id": "op_end_stale",
+                "project_id": project_id,
+                "assignment_id": new_asg_id,
+                "expected_revision": 9,
+            },
+        )
+        assert r_stale.status_code == 409
+        assert json.loads(bytes(r_stale.body))["error"] == "revision_conflict"
+
+        # 8. assignments.end
         r_end = await http.dispatch_webui_mutation(
             conn,
             "projects.assignment.end",
@@ -549,11 +390,12 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         # Not found error envelope
         r_404 = await http.dispatch_webui_mutation(
             conn,
-            "projects.outcome.create",
+            "projects.assignment.end",
             {
                 "operation_id": "op_404",
                 "project_id": "proj_missing",
-                "objective": "Nope",
+                "assignment_id": "asg_missing",
+                "expected_revision": 1,
             },
         )
         assert r_404.status_code == 404
@@ -564,6 +406,32 @@ async def test_all_10_http_post_and_ws_webui_request_routes_and_error_envelopes(
         assert "work" in invalidated
     finally:
         invalidator.close()
+        if getattr(lease, "close", None) is not None:
+            await getattr(lease, "close")()
+
+
+REMOVED_ACTION_PATHS = {
+    "projects.outcome.create": "/api/projects/outcomes/create",
+    "projects.outcome.update": "/api/projects/outcomes/update",
+    "projects.question.resolve": "/api/projects/questions/resolve",
+    "projects.decision.correct": "/api/projects/decisions/correct",
+}
+
+
+async def test_removed_goal_decision_and_question_actions_are_refused(tmp_path: Path) -> None:
+    store, _sessions, lease, _bus, _invalidator, _inv, http, token, _ws = (
+        await _setup_http(tmp_path)
+    )
+    try:
+        await store.create_project(name="Project", project_id="p")
+        for action, path in REMOVED_ACTION_PATHS.items():
+            payload = {"operation_id": f"removed-{action}", "project_id": "p"}
+            posted = await http.dispatch(None, _post_req(path, token, payload))
+            assert posted is not None and posted.status_code == 404, action
+            sent = await http.dispatch_webui_mutation(_ws_connection(), action, payload)
+            assert sent.status_code == 404, action
+            assert bytes(sent.body) == b"unknown WebUI mutation action", action
+    finally:
         if getattr(lease, "close", None) is not None:
             await getattr(lease, "close")()
 

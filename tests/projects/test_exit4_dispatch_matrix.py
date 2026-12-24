@@ -187,43 +187,23 @@ async def test_independent_switches(tmp_path: Path, mode: str) -> None:
     assert DispatchCapabilities() == DispatchCapabilities(False, False, False)
 
 
-@pytest.mark.parametrize("first", (True, False))
-async def test_correction(tmp_path: Path, first: bool) -> None:
+async def test_detail_lists_the_dispatch_on_its_session(tmp_path: Path) -> None:
     queue = DestinationRoutedQueue(backend(tmp_path))
     origin = await seed(queue.backend)
     store = WorkStore(tmp_path / "work.db", owner_store_id=origin.store_identity)
     await link(store, origin)
     service = dispatcher(store, queue, "next_turn")
-    mutations = ProjectsMutationService(store, dispatcher=service)
     await service.confirm_dispatch(operation_id="op", **request(origin))
-
-    async def correct() -> None:
-        await mutations.correct_decision(
-            operation_id="fix",
-            project_id="p",
-            decision_entry_id="budget",
-            expected_revision=1,
-            new_value="RM 22,000",
-        )
-
-    if first:
-        await correct()
-    row = await queue.release_next_eligible(
+    assert await queue.release_next_eligible(
         KEY, settled_predecessor="turn_4", pre_release_gate=service.pre_release_gate
     )
-    assert row
-    if not first:
-        await correct()
     detail = await ProjectsReadProjection(store, dispatcher=service).detail("p")
     assert detail and detail.dispatch_capabilities and detail.dispatch_capabilities.next_turn
     (item,) = detail.active_dispatches
-    (assignment,) = detail.project.outcomes[0].sessions
+    (assignment,) = detail.project.project_sessions
     assert assignment.active_dispatches == [item]
     assert assignment.dispatch_capabilities == detail.dispatch_capabilities
-    assert item.review_flagged is not first
-    assert item.status == ("held" if first else "authorized")
-    if first:
-        assert item.delivery_label == "Held · budget changed"
+    assert item.status == "authorized"
 
 
 @pytest.mark.parametrize("reason", ("stop", "reset", "replacement", "direct"))

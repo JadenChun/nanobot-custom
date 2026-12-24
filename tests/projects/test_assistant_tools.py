@@ -130,7 +130,6 @@ async def _seed_environment(tmp_path: Path):
         workspace_refs=[str(tmp_path / "work" / "acme")],
     )
     (tmp_path / "work" / "acme").mkdir(parents=True, exist_ok=True)
-    out_acme = await store.create_outcome(project_id=acme.id, objective="Deliver Q4 proposal")
 
     draft_origin = SourceOrigin(
         store_identity=store_id,
@@ -140,7 +139,6 @@ async def _seed_environment(tmp_path: Path):
     )
     asgn_draft = await store.link_session(
         project_id=acme.id,
-        outcome_id=out_acme.id,
         role="writing",
         origin=draft_origin,
     )
@@ -164,7 +162,6 @@ async def _seed_environment(tmp_path: Path):
     )
     asgn_research = await store.link_session(
         project_id=acme.id,
-        outcome_id=out_acme.id,
         role="research",
         origin=research_origin,
     )
@@ -187,37 +184,22 @@ async def _seed_environment(tmp_path: Path):
         "turn_id": "turn-res-1",
     }
 
-    dec_budget = await store.append_work_entry(
+    budget_note = await store.append_work_entry(
         project_id=acme.id,
-        outcome_id=out_acme.id,
-        kind="decision",
+        kind="note",
         actor_kind="owner",
         actor_id="owner",
-        subject="budget",
         payload=WorkEntryPayload(summary="RM 22,000 ceiling"),
-    )
-    question_entry = await store.append_work_entry(
-        project_id=acme.id,
-        outcome_id=out_acme.id,
-        assignment_id=asgn_draft.id,
-        kind="question",
-        actor_kind="worker",
-        actor_id=asgn_draft.id,
-        subject="payment_terms",
-        payload=WorkEntryPayload(summary="Net 30 or Net 60?", question_status="open"),
     )
 
     # Second project to verify cross-project isolation
     beacon = await store.create_project(name="Beacon Audit")
-    out_beacon = await store.create_outcome(project_id=beacon.id, objective="Security review")
     beacon_entry = await store.append_work_entry(
         project_id=beacon.id,
-        outcome_id=out_beacon.id,
-        kind="decision",
+        kind="note",
         actor_kind="owner",
         actor_id="owner",
-        subject="beacon_secret",
-        payload=WorkEntryPayload(summary="BEACON_ONLY_DECISION"),
+        payload=WorkEntryPayload(summary="BEACON_ONLY_NOTE"),
     )
 
     # Archived project (must never be exposed)
@@ -249,12 +231,10 @@ async def _seed_environment(tmp_path: Path):
         "clock": clock,
         "home_origin": home_origin,
         "acme": acme,
-        "out_acme": out_acme,
         "asgn_draft": asgn_draft,
         "asgn_research": asgn_research,
         "draft_origin": draft_origin,
-        "dec_budget": dec_budget,
-        "question_entry": question_entry,
+        "budget_note": budget_note,
         "beacon": beacon,
         "beacon_entry": beacon_entry,
         "source_reader": source_reader,
@@ -406,10 +386,9 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
                 user_intent="Continue drafting the cost breakdown using the RM 22,000 ceiling.",
                 mode="reuse_idle",
                 project_id=env["acme"].id,
-                outcome_id=env["out_acme"].id,
                 destination_assignment_id=env["asgn_draft"].id,
                 instruction="Continue drafting the cost breakdown using the RM 22,000 ceiling.",
-                evidence_ids=[env["dec_budget"].id],
+                evidence_ids=[env["budget_note"].id],
             )
         )
         assert reuse.mode == "reuse_idle"
@@ -449,42 +428,32 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
         assert steer_model_swap.mode == "clarify"
         assert "steering_model_change_disallowed" in steer_model_swap.warnings
 
-        # 4. Negative instruction -> clarify, NEVER saves or proposes confirm_decision
+        # 4. Negative instruction -> clarify, never proposes a send
         neg = WorkProposalPayload.model_validate_json(
             await tool.execute(
                 user_intent="Don't use RM 25,000",
-                mode="confirm_decision",
+                mode="reuse_idle",
                 project_id=env["acme"].id,
-                question_entry_id=env["question_entry"].id,
-                decision_value="RM 25,000",
+                destination_assignment_id=env["asgn_draft"].id,
+                instruction="Use RM 25,000",
             )
         )
         assert neg.mode == "clarify"
         assert neg.executable_in_inc3 is False
-        assert neg.owner_action_hint is None
+        assert neg.instruction is None
         assert neg.clarification_prompt is not None
         assert "negative_instruction_requires_clarification" in neg.warnings
-        # Confirm WorkStore still has original open question untouched
-        entries = await env["store"].list_work_entries(project_id=env["acme"].id)
-        q_current = next(e for e in entries if e.id == env["question_entry"].id)
-        assert q_current.payload.question_status == "open"
 
-        # 5. Valid confirm_decision mapped to Inc 2 owner action -> executable_in_inc3=True
-        confirm = WorkProposalPayload.model_validate_json(
+        # 5. A mode the tool does not offer is never acted on
+        unknown = WorkProposalPayload.model_validate_json(
             await tool.execute(
                 user_intent="Use Net 30 for payment terms",
                 mode="confirm_decision",
                 project_id=env["acme"].id,
-                question_entry_id=env["question_entry"].id,
-                decision_value="Net 30",
             )
         )
-        assert confirm.mode == "confirm_decision"
-        assert confirm.executable_in_inc3 is True
-        assert confirm.owner_action_hint is not None
-        assert confirm.owner_action_hint.action == "projects.question.resolve"
-        assert confirm.owner_action_hint.payload["answer_value"] == "Net 30"
-        assert confirm.owner_action_hint.payload["expected_revision"] == env["question_entry"].revision
+        assert unknown.mode == "clarify"
+        assert unknown.executable_in_inc3 is False
 
         # 6. Conflicting locality constraint -> clarify with disclosure
         locality_conflict = WorkProposalPayload.model_validate_json(
@@ -507,7 +476,7 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
         # 7. Cross-project evidence rejected -> clarify, zero leakage
         cross_ev = WorkProposalPayload.model_validate_json(
             await tool.execute(
-                user_intent="Continue drafting with beacon decision",
+                user_intent="Continue drafting with beacon note",
                 mode="reuse_idle",
                 project_id=env["acme"].id,
                 destination_assignment_id=env["asgn_draft"].id,
@@ -517,7 +486,7 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
         )
         assert cross_ev.mode == "clarify"
         assert "unverified_source_evidence" in cross_ev.warnings
-        assert "BEACON_ONLY_DECISION" not in json.dumps(cross_ev.model_dump(mode="json"))
+        assert "BEACON_ONLY_NOTE" not in json.dumps(cross_ev.model_dump(mode="json"))
 
         # 8. Lookalike / ambiguous project target without project_id -> clarify
         await env["store"].create_project(name="Acme Billing")
@@ -584,7 +553,7 @@ async def test_propose_work_action_modes_suggest_only_and_safety_checks(tmp_path
 
 
 _DISPATCH_FIELDS = {
-    "step_id", "step_revision", "assignment_revision", "required_inputs", "expected_origin",
+    "step_id", "step_revision", "assignment_revision", "expected_origin",
     "target_run_id", "target_turn_id", "predecessor_turn_id",
 }
 
@@ -598,7 +567,7 @@ async def _dispatch_proposal(env: Any, mode: str, **overrides: Any) -> WorkPropo
     )
     args: dict[str, Any] = dict(
         user_intent="Continue the draft", mode=mode, project_id=env["acme"].id,
-        outcome_id=env["out_acme"].id, destination_assignment_id=env["asgn_draft"].id,
+        destination_assignment_id=env["asgn_draft"].id,
         instruction="Continue the draft", record_presentation=False,
     )
     args.update(overrides)
@@ -625,30 +594,21 @@ async def test_dispatch_context_reads_store_and_session_and_round_trips(
             "state": "running", "source_incarnation": "inc-draft",
             "run_id": "run-current", "turn_id": "turn-current", "can_steer": True,
         }
-    # Corrections must use the latest project-wide subject revision, even when
-    # the model cites old evidence or supplies fake dispatch fields directly.
-    await env["store"].append_work_entry(
-        project_id=env["acme"].id, kind="decision", subject="budget", revision=2,
-        actor_kind="owner", actor_id="owner", payload=WorkEntryPayload(summary="New budget"),
-    )
-    await env["store"].update_outcome(
-        env["out_acme"].id, expected_revision=1, next_action="Continue draft",
-    )
+    # Fake dispatch fields supplied by the model are ignored.
     proposal = await _dispatch_proposal(
         env, mode, step_id="forged-step", step_revision=999, assignment_revision=999,
-        required_inputs={"fake": 999}, expected_origin={"session_key": "websocket:fake"},
+        expected_origin={"session_key": "websocket:fake"},
         target_run_id="forged-run", target_turn_id="forged-turn", predecessor_turn_id="forged-prev",
-        evidence_ids=[env["dec_budget"].id],
+        evidence_ids=[env["budget_note"].id],
     )
     assert proposal.mode == mode
     # The proposed action is its own step; a later proposal for the same
-    # outcome gets a distinct claim key and is never blocked by this one.
+    # Project gets a distinct claim key and is never blocked by this one.
     assert proposal.step_id == proposal.proposal_id
     assert proposal.step_revision == 1
-    later = await _dispatch_proposal(env, mode, evidence_ids=[env["dec_budget"].id])
+    later = await _dispatch_proposal(env, mode, evidence_ids=[env["budget_note"].id])
     assert later.step_id == later.proposal_id != proposal.step_id
     assert proposal.assignment_revision == env["asgn_draft"].revision
-    assert proposal.required_inputs == {"budget": 2}
     assert proposal.expected_origin == env["draft_origin"]
     assert proposal.target_run_id == ("run-current" if mode == "steer_active" else None)
     assert proposal.target_turn_id == ("turn-current" if mode == "steer_active" else None)
@@ -668,7 +628,7 @@ async def test_dispatch_context_reads_store_and_session_and_round_trips(
         }),
     )
     response = await dispatcher.confirm_dispatch(
-        operation_id="op-proposal", project_id=proposal.project_id, outcome_id=proposal.outcome_id,
+        operation_id="op-proposal", project_id=proposal.project_id,
         assignment_id=proposal.destination_assignment_id, instruction=proposal.instruction,
         mode={"reuse_idle": "start", "steer_active": "steer", "queue_next_turn": "next_turn"}[mode],
         model_binding=binding, **proposal.model_dump(include=_DISPATCH_FIELDS),
@@ -695,7 +655,7 @@ async def test_next_turn_dispatch_context_uses_verified_settled_turn(tmp_path: P
 
 
 @pytest.mark.parametrize("problem", [
-    "no_outcome", "no_predecessor", "wrong_settled_origin", "future_settled_revision",
+    "no_predecessor", "wrong_settled_origin", "future_settled_revision",
     "stopped_predecessor", "execution_lease", "run_origin_mismatch", "missing_turn",
     "missing_run", "stopping", "steer_disabled", "recovery", "missing_source", "reader_error",
 ])
@@ -707,9 +667,7 @@ async def test_unresolved_dispatch_context_is_all_none_with_warning(
     mode = "queue_next_turn"
     args: dict[str, Any] = {}
     meta = env["source_reader"].items[key]
-    if problem == "no_outcome":
-        args["outcome_id"] = None
-    elif problem in {"wrong_settled_origin", "future_settled_revision", "stopped_predecessor"}:
+    if problem in {"wrong_settled_origin", "future_settled_revision", "stopped_predecessor"}:
         settled = _FakeSettledTurn(
             store_identity=meta.state.store_identity, session_key=key,
             incarnation="wrong" if problem == "wrong_settled_origin" else "inc-draft",
@@ -743,15 +701,12 @@ async def test_unresolved_dispatch_context_is_all_none_with_warning(
         assert any("Dispatch context could not be verified" in warning for warning in proposal.warnings)
 
 
-@pytest.mark.parametrize("mode", ["read_only", "clarify", "start_fresh", "confirm_decision"])
+@pytest.mark.parametrize("mode", ["read_only", "clarify", "start_fresh"])
 async def test_non_dispatch_proposals_and_legacy_payloads_have_no_dispatch_fields(
     tmp_path: Path, mode: str,
 ) -> None:
     env: Any = await _seed_environment(tmp_path)
-    args: dict[str, Any] = {}
-    if mode == "confirm_decision":
-        args = {"question_entry_id": env["question_entry"].id, "decision_value": "Net 30"}
-    proposal = await _dispatch_proposal(env, mode, **args)
+    proposal = await _dispatch_proposal(env, mode)
     assert all(value is None for value in proposal.model_dump(include=_DISPATCH_FIELDS).values())
     legacy = WorkProposalPayload.model_validate_json(proposal.model_dump_json(exclude=_DISPATCH_FIELDS))
     assert legacy == proposal

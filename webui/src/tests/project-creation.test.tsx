@@ -5,8 +5,8 @@ import type { CreationItem, ProjectOverviewPayload } from "@/lib/projects-types"
 
 const project: ProjectOverviewPayload = {
   id: "p", name: "Acme", purpose: "", summary: "", archived: false, revision: 1,
-  workspace_refs: ["/repo"], project_sessions: [], outcomes: [], attention_items: [],
-  counts: { active_runs: 0, needs_attention: 0, open_outcomes: 0, accepted_outcomes: 0, cancelled_outcomes: 0 },
+  workspace_refs: ["/repo"], project_sessions: [], attention_items: [],
+  counts: { active_runs: 0, needs_attention: 0 },
 };
 const view: CreationItem = {
   kind: "worktree", workspace: "/repo", preview_id: "tree", state: "preview", digest: "abc",

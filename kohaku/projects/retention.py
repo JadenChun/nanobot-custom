@@ -46,20 +46,7 @@ class RetentionCounts:
 def _unresolved_item(conn: sqlite3.Connection, item: PresentationItem) -> bool:
     """Missing action evidence is unresolved, even when its display card expired."""
     project_id = item.project_id
-    if item.item_type == "question":
-        row = conn.execute(
-            "SELECT project_id, payload_json FROM work_entries WHERE id=? AND kind='question'",
-            (item.item_id,),
-        ).fetchone()
-        if row is None:
-            return True
-        if conn.execute(
-            "SELECT COALESCE(json_extract(?, '$.question_status'), 'open') != 'resolved'",
-            (row["payload_json"],),
-        ).fetchone()[0]:
-            return True
-        project_id = str(row["project_id"])
-    elif item.item_type == "proposal":
+    if item.item_type == "proposal":
         # Suggestions have no resolved flag. Only a closed dispatch claim proves
         # that the suggestion is no longer awaiting an owner decision.
         rows = conn.execute(
@@ -78,11 +65,6 @@ def _unresolved_item(conn: sqlite3.Connection, item: PresentationItem) -> bool:
         project_id = str(row["project_id"])
     elif item.item_type == "project":
         project_id = item.item_id
-    elif project_id is None and item.item_type in ("outcome", "decision"):
-        table = "outcomes" if item.item_type == "outcome" else "work_entries"
-        row = conn.execute(f"SELECT project_id FROM {table} WHERE id=?", (item.item_id,)).fetchone()
-        if row is not None:
-            project_id = str(row["project_id"])
 
     if project_id is None:
         return False
@@ -91,13 +73,10 @@ def _unresolved_item(conn: sqlite3.Connection, item: PresentationItem) -> bool:
     # claims without conclusive receipt reconciliation are intentionally retained.
     return conn.execute(
         """SELECT
-            EXISTS(SELECT 1 FROM outcomes WHERE project_id=? AND held=1)
-            OR EXISTS(SELECT 1 FROM work_entries WHERE project_id=? AND kind='question'
-                AND COALESCE(json_extract(payload_json, '$.question_status'), 'open') != 'resolved')
-            OR EXISTS(SELECT 1 FROM dispatch_attempts WHERE project_id=? AND claim_state='active')
+            EXISTS(SELECT 1 FROM dispatch_attempts WHERE project_id=? AND claim_state='active')
             OR EXISTS(SELECT 1 FROM launch_reservations WHERE project_id=?
                 AND state NOT IN ('linked','abandoned'))""",
-        (project_id, project_id, project_id, project_id),
+        (project_id, project_id),
     ).fetchone()[0] == 1
 
 
@@ -174,7 +153,6 @@ def _is_finished(row: SessionAssignmentRowPayload) -> bool:
         and row.progress.settlement_status in _FINISHED
         and not attention.open_questions
         and not attention.pending_approvals
-        and attention.needs_review_reason is None
         and attention.external_wait is None
     )
 
@@ -187,7 +165,7 @@ async def archive_finished_sessions(
     quiet_days: int,
     now: datetime | None = None,
 ) -> int:
-    """Archive sessions with nothing open once their goal is closed or they have been quiet.
+    """Archive sessions with nothing open once they have been quiet.
 
     An owner restore counts as activity, so this never undoes that choice the next day.
     """
@@ -208,14 +186,8 @@ async def archive_finished_sessions(
                 UNION ALL SELECT id, started_at FROM assignments WHERE project_id=?
                 UNION ALL SELECT json_extract(result_json, '$.assignment.id'), created_at
                     FROM operation_receipts
-                    WHERE project_id=? AND operation_kind='projects.assignment.archive'
-                UNION ALL SELECT question.assignment_id, answer.created_at
-                    FROM work_entries AS answer,
-                         json_each(answer.payload_json, '$.decision_refs') AS ref
-                    JOIN work_entries AS question ON question.id = ref.value
-                    WHERE answer.project_id=? AND answer.kind='decision'
-                      AND question.kind='question' AND question.assignment_id IS NOT NULL""",
-                (project_id, project_id, project_id, project_id),
+                    WHERE project_id=? AND operation_kind='projects.assignment.archive'""",
+                (project_id, project_id, project_id),
             ).fetchall()
             latest: dict[str, datetime] = {}
             for row in rows:
@@ -224,31 +196,14 @@ async def archive_finished_sessions(
             return latest
 
         touched = await store.run_read(touches)
-        outcomes = {item.id: item for item in await store.list_outcomes(project_id=project.id)}
-        flagged = {item.assignment_id for item in detail.flagged_results}
         waiting = {item.assignment_id for item in detail.active_dispatches}
-        rows = [
-            *detail.project.project_sessions,
-            *(row for outcome in detail.project.outcomes for row in outcome.sessions),
-        ]
-        for row in rows:
-            outcome = outcomes.get(row.outcome_id) if row.outcome_id else None
-            if (
-                not _is_finished(row)
-                or row.assignment_id in flagged
-                or row.assignment_id in waiting
-                or (outcome is not None and outcome.held)
-            ):
+        for row in detail.project.project_sessions:
+            if not _is_finished(row) or row.assignment_id in waiting:
                 continue
             last = touched[row.assignment_id]
             if row.progress.last_settled_at:
                 last = max(last, datetime.fromisoformat(row.progress.last_settled_at))
-            closed = (
-                outcome is not None
-                and outcome.disposition != "open"
-                and last <= outcome.updated_at
-            )
-            if not closed and last > cutoff:
+            if last > cutoff:
                 continue
             try:
                 await _join_worker(asyncio.create_task(mutations.archive_assignment(

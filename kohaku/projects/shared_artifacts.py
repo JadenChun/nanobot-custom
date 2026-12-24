@@ -36,7 +36,6 @@ def _decode_assignment_row(row: sqlite3.Row) -> AssignmentRecord:
     return AssignmentRecord(
         id=str(row["id"]),
         project_id=str(row["project_id"]),
-        outcome_id=str(row["outcome_id"]) if row["outcome_id"] is not None else None,
         role=str(row["role"]),
         origin=SourceOrigin(
             store_identity=str(row["store_identity"]),

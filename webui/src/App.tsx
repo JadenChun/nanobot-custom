@@ -80,7 +80,6 @@ import type {
 } from "@/lib/types";
 import type {
   ApprovalTargetPayload,
-  AttentionItemPayload,
   ProjectOverviewPayload,
   SourceOriginPayload,
   WorkProposalPayload,
@@ -1517,13 +1516,7 @@ function Shell({
     ),
   });
   const pendingProposals = projectsOverview.overview?.work_proposals;
-  const homeProposals = pendingProposals
-    ? [...pendingProposals, ...transcriptProposals.filter(p => p.mode === "confirm_decision")]
-    : transcriptProposals.filter(p => !p.managed);
-  const [focusDecisionJump, setFocusDecisionJump] = useState<{
-    projectId: string;
-    decisionEntryId: string;
-  } | null>(null);
+  const homeProposals = pendingProposals ?? transcriptProposals.filter(p => !p.managed);
 
   useEffect(() => {
     if (
@@ -2453,18 +2446,6 @@ function Shell({
     }
   }, [expandedProjectIds, projectsOverview, refresh]);
 
-  const onJumpToProjectDecision = useCallback((decisionEntryId: string, projectId: string) => {
-    setFocusDecisionJump({ projectId, decisionEntryId });
-    setExpandedProjectIds((current) => {
-      if (current.has(projectId)) return current;
-      const next = new Set(current);
-      next.add(projectId);
-      return next;
-    });
-    void projectsOverview.loadProjectDetail(projectId, { force: true });
-    onOpenProjects();
-  }, [onOpenProjects, projectsOverview]);
-
   const onStartNewChatFromProject = useCallback((project: ProjectOverviewPayload) => {
     const firstRef = project.workspace_refs[0]?.trim() ?? "";
     if (firstRef) {
@@ -2498,35 +2479,21 @@ function Shell({
     }
   }, [client, projectsOverview]);
 
-  const linkedChatContext = useMemo<{
-    workQuestion: AttentionItemPayload | null;
-    reconnect: {
-      projectId: string;
-      projectName: string;
-      assignmentId: string;
-      assignmentRevision: number;
-      role: string;
-      newOrigin: SourceOriginPayload;
-    } | null;
-  }>(() => {
+  const linkedAssignmentReconnect = useMemo<{
+    projectId: string;
+    projectName: string;
+    assignmentId: string;
+    assignmentRevision: number;
+    role: string;
+    newOrigin: SourceOriginPayload;
+  } | null>(() => {
     if (!superAgent || isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
-      return { workQuestion: null, reconnect: null };
+      return null;
     }
     const linked = findLinkedProjectChat(projectsOverview.overview.projects, activeKey, activeChatId);
-    if (!linked) return { workQuestion: null, reconnect: null };
+    if (!linked) return null;
     const { project, row } = linked;
-    const openQuestion = row.open_question
-      ?? row.attention.open_questions.find(
-        (q) => Boolean(q.question_entry_id && typeof q.question_revision === "number"),
-      )
-      ?? project.attention_items.find(
-        (item) =>
-          item.kind === "question"
-          && item.assignment_id === row.assignment_id
-          && Boolean(item.question_entry_id && typeof item.question_revision === "number"),
-      )
-      ?? null;
-    const reconnect = row.can_reconnect === true && row.current_live_origin
+    return row.can_reconnect === true && row.current_live_origin
       ? {
           projectId: project.id,
           projectName: project.name,
@@ -2536,7 +2503,6 @@ function Shell({
           newOrigin: row.current_live_origin,
         }
       : null;
-    return { workQuestion: openQuestion, reconnect };
   }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent, temporaryChatActive]);
 
   const onSettingsSectionChange = useCallback(
@@ -3212,8 +3178,6 @@ function Shell({
                     onOpenProjects={onOpenProjects}
                     onOpenChat={onSelectChat}
                     onRefresh={() => onProjectsMutated()}
-                    onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
-                    onJumpToDecision={onJumpToProjectDecision}
                   />
                 ) : null}
                 homeWorkRail={isHome ? (
@@ -3231,11 +3195,8 @@ function Shell({
                     onOpenProjects={onOpenProjects}
                     onOpenChat={onSelectChat}
                     onRefresh={() => onProjectsMutated()}
-                    onQuestionResolved={() => void projectsOverview.refresh({ force: true })}
-                    onJumpToDecision={onJumpToProjectDecision}
                   />
                 ) : null}
-                linkedWorkQuestion={linkedChatContext.workQuestion}
                 sessionQuestions={projectsOwnerAllowed && view === "chat" ? (
                   <SessionQuestions
                     variant="dock"
@@ -3247,9 +3208,8 @@ function Shell({
                       || sessions.find(row => row.key === key)?.title || key}
                   />
                 ) : null}
-                linkedAssignmentReconnect={linkedChatContext.reconnect}
+                linkedAssignmentReconnect={linkedAssignmentReconnect}
                 onProjectsMutated={() => onProjectsMutated()}
-                onJumpToProjectDecision={onJumpToProjectDecision}
                 projectsStale={projectsOverview.isStale}
                 projectsMutationsEnabled={projectsOwnerAllowed}
                 onForkChat={temporaryChatActive ? undefined : onForkChat}
@@ -3336,8 +3296,6 @@ function Shell({
                   onApproveRuntimeApproval={
                     projectsOwnerAllowed ? onApproveRuntimeApprovalFromProjects : undefined
                   }
-                  focusDecisionJump={focusDecisionJump}
-                  onClearFocusDecisionJump={() => setFocusDecisionJump(null)}
                 />
               </div>
             ) : null}

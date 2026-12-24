@@ -5,8 +5,7 @@
     "failed": "Could not send the answer. Try again.",
     "submit": "Submit",
     "retry": "Could not load questions. Retry",
-    "waiting": "Waiting for your input",
-    "legacy": "This saves the answer to the board. The session will not resume."
+    "waiting": "Waiting for your input"
   },
   "board": {
     "title": "Board",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "Retry",
       "back": "Back",
       "toggleSidebar": "Toggle sidebar",
-      "refreshProjects": "Refresh projects"
+      "refreshProjects": "Refresh projects",
+      "cancel": "Cancel"
     },
     "approval": {
       "separateLabel": "Runtime approval · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "Add a folder",
       "folderLabel": "Folder path"
     },
-    "question": {
-      "cardAria": "Work question: {{title}}",
-      "forRecipient": "For {{recipient}}",
-      "savedFallback": "Decision saved: {{value}}",
-      "savedDispatched": "Saved and dispatched.",
-      "saveOnlyNotice": "Saved only · nothing was auto-sent.",
-      "saveFailed": "Could not save decision. Try again.",
-      "alreadyResolvedValue": "Already resolved: {{value}} (rev {{revision}})",
-      "alreadyResolved": "This question was already resolved.",
-      "alreadyResolvedHint": "Use Correct decision to update the saved value.",
-      "directInputConflictTitle": "New direct input appeared in the linked chat after this question was asked",
-      "directInputConflictHint": "Review the message below before saving. Direct chat input is never auto-forwarded.",
-      "confirmMeaningAndSave": "Confirm meaning & save",
-      "markUnrelatedAndSave": "Mark unrelated & save",
-      "directInputObserved": "Recent direct chat input:",
-      "customAnswer": "Custom answer",
-      "addReason": "Add reason",
-      "reasonPlaceholder": "Reason (optional)",
-      "customAnswerLabel": "Decision answer",
-      "customAnswerPlaceholder": "Enter decision value…",
-      "saveDecision": "Save decision"
-    },
-    "decisions": {
-      "heading": "Decisions",
-      "correctAction": "Correct decision",
-      "correctFailed": "Could not update decision.",
-      "newValueLabel": "New value",
-      "newValuePlaceholder": "New decision value",
-      "saveCorrection": "Save correction"
-    },
-    "flaggedResults": {
-      "heading": "Results needing review",
-      "badge": "Needs review"
-    },
-    "outcomes": {
-      "new": "New outcome",
-      "objectiveLabel": "Outcome objective",
-      "objectivePlaceholder": "e.g. Prepare cost section",
-      "criteriaLabel": "Acceptance criteria (optional)",
-      "criteriaPlaceholder": "Confirmed support fee comparison and budget ceiling",
-      "createSubmit": "Create outcome",
-      "created": "Outcome created.",
-      "createFailed": "Could not create outcome.",
-      "updated": "Outcome updated.",
-      "updateFailed": "Could not update outcome.",
-      "accept": "Accept",
-      "hold": "Hold",
-      "resume": "Resume",
-      "cancel": "Cancel",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "Reopen",
-      "disposition": {
-        "open": "Open",
-        "accepted": "Accepted",
-        "cancelled": "Cancelled"
-      }
-    },
     "assignments": {
       "linkChat": "Link chat",
-      "projectLevel": "Project-wide",
       "pickExistingChat": "Choose existing chat",
       "attached": "Chat linked as {{role}}.",
       "attachFailed": "Could not link chat.",
@@ -2335,7 +2271,7 @@
       "cardAria": "Work proposal: {{mode}}",
       "dismiss": "Dismiss proposal",
       "clarificationTitle": "Clarification needed before taking action",
-      "clarificationFallback": "Please clarify which project, target, or decision you mean.",
+      "clarificationFallback": "Please clarify which project or target you mean.",
       "fullPrompt": "Full prompt",
       "instructionLabel": "Proposed instruction",
       "localityDisclosureFallback": "Context will be sent to {{locality}} ({{provider}} / {{model}}).",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "No new folder access granted",
       "accessGrantBlocked": "Folder access change not allowed in preview",
       "noFolderAttached": "No folder attached",
-      "confirmedSaved": "Confirmed and saved.",
-      "confirmFailed": "Could not confirm decision. Try again.",
       "previewOnlyNotice": "Suggestion preview (sending disabled in Increment 3)",
       "explicitOwnerConfirmHint": "Requires explicit owner confirmation",
       "readOnlyNotice": "Read-only summary",
@@ -2358,7 +2292,6 @@
         "steer_active": "Steer active",
         "queue_next_turn": "Next turn",
         "start_fresh": "New session",
-        "confirm_decision": "Confirm decision",
         "clarify": "Needs clarification"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "This action",
         "session_default": "Session default",
         "role_default": "Role default"
-      },
-      "confirmActions": {
-        "resolveQuestion": "Confirm & save decision",
-        "correctDecision": "Confirm & correct decision",
-        "updateOutcome": "Confirm & update outcome",
-        "attachAssignment": "Confirm & link chat"
       }
     },
     "title": "Projects",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "Approval",
-      "review": "Review",
       "question": "Question",
       "needsYou": "Needs you",
       "needsKind": "Needs you · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "Home chat cannot be reused",
       "workspaceMismatch": "Workspace access does not match",
       "projectArchived": "Project is archived",
-      "outcomeClosed": "Outcome is unavailable or closed",
       "reconnectRequired": "Reconnect this chat first",
       "authorizationInterrupted": "Authorization was interrupted",
       "authorizationTimedOut": "Authorization timed out",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} need you",
       "projects_one": "{{count}} project",
       "projects_other": "{{count}} projects",
-      "openOutcomes_one": "{{count}} open outcome",
-      "openOutcomes_other": "{{count}} open outcomes",
       "archivedSessions_one": "Archived sessions ({{count}})",
       "archivedSessions_other": "Archived sessions ({{count}})",
       "pastSessions_one": "Past sessions ({{count}})",
-      "pastSessions_other": "Past sessions ({{count}})",
-      "needsReview_one": "{{count}} needs review",
-      "needsReview_other": "{{count}} needs review"
+      "pastSessions_other": "Past sessions ({{count}})"
     },
     "card": {
       "sessions": "Sessions",
       "folders": "Folders",
       "more": "More actions for {{name}}",
-      "change": "Change",
       "fullReport": "Show full report",
       "lessReport": "Show less",
       "linkHint": "Track an existing chat in this project. The chat itself does not change.",
@@ -2497,7 +2417,7 @@
       "export": "Export data",
       "delete": "Delete project…",
       "deleteTitle": "Delete this project?",
-      "deleteDescription": "This removes the project, outcomes, work records and shared snapshots. Chats and memory exclusions are kept so project chats stay out of global memory. This cannot be undone.",
+      "deleteDescription": "This removes the project, work records and shared snapshots. Chats and memory exclusions are kept so project chats stay out of global memory. This cannot be undone.",
       "deleteConfirm": "Delete project",
       "keep": "Keep project",
       "typeName": "Type the project name exactly: {{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "Needs tool approval",
       "external": "Waiting on external work",
       "question": "Needs your answer",
-      "review": "Needs your review",
       "last": "Last known status",
       "interrupted": "Check the outputs before you continue.",
       "lastReport": "Last report: {{summary}}",

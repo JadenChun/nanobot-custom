@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
+from kohaku.agent.questions import AskUserTool
+from kohaku.agent.tools.context import RequestContext, request_context
 from kohaku.config.schema import Config, ModelPresetConfig, ProviderConfig
 from kohaku.projects import (
     ProjectsReadProjection,
@@ -116,6 +119,10 @@ class _FakeApprovalsReader:
         return list(self._by_key.get(session_key, ()))
 
 
+def _pending_question(request_id: str, session_key: str, prompt: str) -> dict[str, Any]:
+    return {"request_id": request_id, "session_key": session_key, "questions": [{"prompt": prompt}]}
+
+
 async def test_four_example_sessions_grouping_counts_and_external_wait(
     tmp_path: Path,
 ) -> None:
@@ -125,30 +132,23 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     evidence_file = tmp_path / "csv-benchmark.json"
     evidence_file.write_text('{"rows": 1000}', encoding="utf-8")
 
-    # Project 1: Acme proposal (folderless) with 1 outcome and 2 sessions (Research + Drafting)
+    # Project 1: Acme proposal (folderless) with 2 sessions (Research + Drafting)
     acme = await store.create_project(
         name="Acme",
         purpose="Client costed proposal",
         workspace_refs=[],
-    )
-    acme_outcome = await store.create_outcome(
-        project_id=acme.id,
-        objective="Deliver Acme costed proposal",
-        criteria="Vendor comparison + approved budget + draft",
     )
     res_origin = _origin("websocket:acme-research", incarnation="inc-res")
     drf_origin = _origin("websocket:acme-drafting", incarnation="inc-drf")
     res_asg = await store.link_session(
         origin=res_origin,
         project_id=acme.id,
-        outcome_id=acme_outcome.id,
         role="Research",
         started_source_revision=1,
     )
     drf_asg = await store.link_session(
         origin=drf_origin,
         project_id=acme.id,
-        outcome_id=acme_outcome.id,
         role="Drafting",
         started_source_revision=1,
     )
@@ -157,7 +157,6 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     t1 = datetime(2026, 12, 13, 11, 18, tzinfo=timezone.utc)
     await store.seed_fixture_entry(
         project_id=acme.id,
-        outcome_id=acme_outcome.id,
         assignment_id=res_asg.id,
         kind="result",
         created_at=t1,
@@ -173,7 +172,6 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     )
     await store.seed_fixture_entry(
         project_id=acme.id,
-        outcome_id=acme_outcome.id,
         assignment_id=drf_asg.id,
         kind="result",
         created_at=t0,
@@ -187,54 +185,29 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
             covers_turn=True,
         ),
     )
-    await store.seed_fixture_entry(
-        project_id=acme.id,
-        outcome_id=acme_outcome.id,
-        assignment_id=drf_asg.id,
-        kind="question",
-        subject="Acme budget",
-        created_at=t1,
-        payload=WorkEntryPayload(
-            summary="Owner to choose a budget for costs",
-            question_status="open",
-        ),
-    )
 
-    # Project 2: Kohaku development with 2 separate outcomes (CSV export + Reconnect)
+    # Project 2: Kohaku development with 2 sessions (CSV export + Reconnect)
     kohaku = await store.create_project(
         name="Kohaku",
         purpose="Desktop & Mobile reliability",
         workspace_refs=[str(tmp_path)],
-    )
-    csv_outcome = await store.create_outcome(
-        project_id=kohaku.id,
-        objective="CSV export",
-        criteria="100,000 rows within memory budget",
-    )
-    rec_outcome = await store.create_outcome(
-        project_id=kohaku.id,
-        objective="Reconnect",
-        criteria="Verified on physical phone",
     )
     csv_origin = _origin("websocket:kohaku-csv", incarnation="inc-csv")
     rec_origin = _origin("websocket:kohaku-reconnect", incarnation="inc-rec")
     csv_asg = await store.link_session(
         origin=csv_origin,
         project_id=kohaku.id,
-        outcome_id=csv_outcome.id,
         role="CSV export",
         started_source_revision=1,
     )
     rec_asg = await store.link_session(
         origin=rec_origin,
         project_id=kohaku.id,
-        outcome_id=rec_outcome.id,
         role="Reconnect",
         started_source_revision=1,
     )
     await store.seed_fixture_entry(
         project_id=kohaku.id,
-        outcome_id=csv_outcome.id,
         assignment_id=csv_asg.id,
         kind="result",
         created_at=t1,
@@ -252,7 +225,6 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     yesterday = t0 - timedelta(days=1)
     await store.seed_fixture_entry(
         project_id=kohaku.id,
-        outcome_id=rec_outcome.id,
         assignment_id=rec_asg.id,
         kind="result",
         created_at=yesterday,
@@ -397,6 +369,9 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
         run_state_reader=_FakeRunStateReader(run_snapshots),
         approvals_reader=_FakeApprovalsReader({}),
         config_provider=cfg,
+        questions_reader=lambda: [_pending_question(
+            "q-budget", "websocket:acme-drafting", "Owner to choose a budget for costs",
+        )],
     )
 
     overview = await projection.overview()
@@ -406,16 +381,14 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     assert overview.needs_attention_count == 1
     assert overview.top_attention is not None
     assert overview.top_attention.kind == "question"
+    assert overview.top_attention.id == "question:q-budget"
+    assert overview.running_run_count == 2
     assert overview.top_attention.prompt == "Owner to choose a budget for costs"
 
     acme_view, kohaku_view = overview.projects
-    # Acme has 1 outcome (counted once) with 2 sessions
-    assert acme_view.counts.open_outcomes == 1
     assert acme_view.counts.active_runs == 2
     assert acme_view.counts.needs_attention == 1
-    assert len(acme_view.outcomes) == 1
-    assert len(acme_view.outcomes[0].sessions) == 2
-    res_row, drf_row = acme_view.outcomes[0].sessions
+    res_row, drf_row = acme_view.project_sessions
     assert res_row.live_activity.state == "running"
     assert res_row.live_activity.direction == "Checking support fees"
     assert res_row.live_activity.direction_sequence == 3
@@ -427,13 +400,11 @@ async def test_four_example_sessions_grouping_counts_and_external_wait(
     assert len(drf_row.attention.open_questions) == 1
     assert "\n" not in acme_view.summary
 
-    # Kohaku has 2 outcomes; Reconnect has external_wait WITHOUT inflating needs_attention!
-    assert kohaku_view.counts.open_outcomes == 2
+    # Reconnect has external_wait WITHOUT inflating needs_attention!
     assert kohaku_view.counts.active_runs == 1
     assert kohaku_view.counts.needs_attention == 0
     assert kohaku_view.attention_items == []
-    csv_row = kohaku_view.outcomes[0].sessions[0]
-    rec_row = kohaku_view.outcomes[1].sessions[0]
+    csv_row, rec_row = kohaku_view.project_sessions
     assert csv_row.live_activity.direction == "Testing 100,000 rows"
     assert csv_row.progress.evidence_status == "available"
     assert csv_row.progress.settlement_status == "covered"
@@ -590,8 +561,6 @@ async def test_late_report_fills_turn_b_while_turn_c_runs_and_missing_evidence(
             source_run_id="run-A",
             source_revision=2,
             covers_turn=True,
-            needs_review=True,
-            rationale="Missing evidence file should be flagged without hiding counts",
         ),
     )
 
@@ -640,10 +609,7 @@ async def test_late_report_fills_turn_b_while_turn_c_runs_and_missing_evidence(
     assert row_before.progress.last_result_summary == "Turn A passed"
     assert row_before.progress.evidence_status == "unavailable"
     assert before.project.counts.active_runs == 1
-    assert before.project.counts.needs_attention == 1
-    assert row_before.attention.needs_review_reason == (
-        "Missing evidence file should be flagged without hiding counts"
-    )
+    assert before.project.counts.needs_attention == 0
 
     # Now a late report arrives covering turn B while turn C continues running
     await store.seed_fixture_entry(
@@ -745,7 +711,7 @@ async def test_zero_llm_calls_and_zero_transcript_scans_with_real_session_manage
             await lease.close()
 
 
-async def test_pagination_unfinished_outcomes_approvals_and_history(
+async def test_pagination_questions_approvals_and_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
@@ -753,26 +719,20 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
 
     p1 = await store.create_project(name="Project 1")
     p2 = await store.create_project(name="Project 2")
-    p3 = await store.create_project(name="Project 3", archived=True)
+    await store.create_project(name="Project 3", archived=True)
 
-    # Unfinished outcome with 0 live sessions + retired historical assignment
-    o1 = await store.create_outcome(project_id=p1.id, objective="Unfinished with no sessions")
-    await store.create_outcome(
-        project_id=p1.id, objective="Done", disposition="accepted"
-    )
+    # A retired historical assignment beside its replacement
     old_origin = _origin("websocket:p1-worker", incarnation="inc-old", generation=0)
     new_origin = _origin("websocket:p1-worker", incarnation="inc-new", generation=1)
     await store.link_session(
         origin=old_origin,
         project_id=p1.id,
-        outcome_id=o1.id,
         role="Old Worker",
         started_source_revision=1,
     )
     await store.link_session(
         origin=new_origin,
         project_id=p1.id,
-        outcome_id=None,
         role="Direct Worker",
         retire_existing=True,
         ended_source_revision=3,
@@ -781,7 +741,6 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
 
     p2_origin = _origin("websocket:p2-worker", incarnation="inc-p2")
     await store.link_session(origin=p2_origin, project_id=p2.id, role="P2 Worker")
-    await store.create_outcome(project_id=p3.id, objective="Archived outcome")
 
     saved = {
         "websocket:p1-worker": _FakeSavedMetadata(
@@ -823,25 +782,11 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
         }),
         run_state_reader=_FakeRunStateReader(runs),
         approvals_reader=_FakeApprovalsReader(approvals),
+        questions_reader=lambda: [
+            _pending_question("q-p1", "websocket:p1-worker", "Choose a direction"),
+            _pending_question("q-p2", "websocket:p2-worker", "Assignment question"),
+        ],
     )
-    await store.seed_fixture_entry(
-        project_id=p1.id, kind="question", subject="Project question",
-        payload=WorkEntryPayload(summary="Choose a direction", question_status="open"),
-    )
-    await store.seed_fixture_entry(
-        project_id=p2.id, kind="note",
-        payload=WorkEntryPayload(summary="Unassigned review", needs_review=True),
-    )
-    p2_assignment = (await store.list_assignments(project_id=p2.id))[0]
-    await store.seed_fixture_entry(
-        project_id=p2.id, assignment_id=p2_assignment.id, kind="question",
-        payload=WorkEntryPayload(summary="Assignment question", question_status="open"),
-    )
-    await store.seed_fixture_entry(
-        project_id=p2.id, assignment_id=p2_assignment.id, kind="result",
-        payload=WorkEntryPayload(summary="Review this result", needs_review=True),
-    )
-
     # The previous algorithm built every full payload before slicing and aggregating.
     from kohaku.projects.projection import (
         ProjectsOverviewResponse,
@@ -861,16 +806,11 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
         running_count = sum(
             1
             for payload in payloads
-            for outcome in payload.outcomes
-            for row in outcome.sessions
-            if row.live_activity.state == "running"
-            and not (row.recovery_required or row.attention.pending_approvals)
-        ) + sum(
-            1
-            for payload in payloads
             for row in payload.project_sessions
             if row.live_activity.state == "running"
-            and not (row.recovery_required or row.attention.pending_approvals)
+            and not (
+                row.recovery_required or row.attention.pending_approvals or row.attention.open_questions
+            )
         )
         attention = sorted(
             (item for payload in payloads for item in payload.attention_items),
@@ -903,11 +843,7 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
                 )
             assert actual.model_dump(mode="json") == expected.model_dump(mode="json")
             assert [call.args[0].id for call in full.call_args_list] == [expected.projects[0].id]
-            page_rows = [
-                *actual.projects[0].project_sessions,
-                *(row for outcome in actual.projects[0].outcomes for row in outcome.sessions),
-            ]
-            assert progress.call_count == len(page_rows)
+            assert progress.call_count == len(actual.projects[0].project_sessions)
             cursor = actual.next_cursor
         empty = await projection.overview(
             limit=1,
@@ -926,7 +862,7 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
     assert page1.next_cursor is not None
     # Totals cover ALL non-archived projects even when paginated
     assert page1.active_run_count == 1
-    assert page1.needs_attention_count == 5
+    assert page1.needs_attention_count == 3
     assert page1.top_attention is not None
     assert page1.top_attention.kind == "approval"
     assert page1.top_attention.title == "Approval session title"
@@ -959,9 +895,6 @@ async def test_pagination_unfinished_outcomes_approvals_and_history(
     # Detail with include_history
     detail_no_hist = await projection.detail(p1.id, include_history=False)
     assert detail_no_hist is not None
-    assert detail_no_hist.project.counts.open_outcomes == 1
-    assert detail_no_hist.project.counts.accepted_outcomes == 1
-    assert detail_no_hist.project.outcomes[0].sessions == []
     assert len(detail_no_hist.project.project_sessions) == 1
     assert detail_no_hist.historical_assignments == []
 
@@ -979,7 +912,6 @@ async def test_projection_metadata_memo_is_bounded_to_one_request(
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await store.initialize()
     project = await store.create_project(name="Repeated session")
-    outcome = await store.create_outcome(project_id=project.id, objective="Outcome")
     origin = _origin("websocket:repeated")
     first = await store.link_session(
         origin=origin, project_id=project.id, role="Project session",
@@ -992,8 +924,8 @@ async def test_projection_metadata_memo_is_bounded_to_one_request(
         raising_keys={origin.session_key: OSError("unreadable")} if read_failure else None,
     )
     projection = ProjectsReadProjection(store, source_reader=reader)
-    # Simulate the same source referenced by project and outcome rows in one overview.
-    duplicate = first.model_copy(update={"id": "duplicate", "outcome_id": outcome.id})
+    # Simulate the same source referenced by two rows in one overview.
+    duplicate = first.model_copy(update={"id": "duplicate"})
     with (
         patch.object(store, "list_assignments", return_value=[first, duplicate]),
         patch.object(reader, "read_saved_source_metadata", wraps=reader.read_saved_source_metadata) as saved,
@@ -1002,12 +934,11 @@ async def test_projection_metadata_memo_is_bounded_to_one_request(
         overview = await projection.overview()
         saved.assert_called_once_with(origin.session_key)
         assert header.call_count == (0 if read_failure else 1)
-        assert len(overview.projects[0].outcomes[0].sessions) == 1
-        assert len(overview.projects[0].project_sessions) == 1
+        assert len(overview.projects[0].project_sessions) == 2
 
     # A real historical relink also repeats the source in a detail request.
     await store.link_session(
-        origin=origin, project_id=project.id, outcome_id=outcome.id, role="Outcome session",
+        origin=origin, project_id=project.id, role="Relinked session",
         retire_existing=True, ended_source_revision=2, started_source_revision=3,
     )
     reader._headers[origin.session_key] = {"metadata": {"title": "New title"}}
@@ -1022,7 +953,7 @@ async def test_projection_metadata_memo_is_bounded_to_one_request(
         assert len(detail.historical_assignments) == 1
         if not read_failure:
             assert detail.historical_assignments[0].title == "New title"
-            assert detail.project.outcomes[0].sessions[0].title == "New title"
+            assert detail.project.project_sessions[0].title == "New title"
 
 
 @pytest.mark.parametrize("source_state", [
@@ -1038,14 +969,10 @@ async def test_overview_aggregate_origin_checks_match_full_projection(
     project = await store.create_project(name="Later page")
     origin = _origin("websocket:later")
     assignment = await store.link_session(origin=origin, project_id=project.id, role="Later worker")
-    for kind in ("question", "result"):
-        await store.seed_fixture_entry(
-            project_id=project.id, assignment_id=assignment.id, kind=kind,
-            payload=WorkEntryPayload(
-                summary=f"Later {kind}", question_status="open" if kind == "question" else None,
-                needs_review=kind == "result", source_origin=origin, source_revision=1,
-            ),
-        )
+    await store.seed_fixture_entry(
+        project_id=project.id, assignment_id=assignment.id, kind="result",
+        payload=WorkEntryPayload(summary="Later result", source_origin=origin, source_revision=1),
+    )
     reader = _FakeSavedSourceReader(
         {} if source_state == "missing" else {origin.session_key: _FakeSavedMetadata(
             state=_FakeSourceState(
@@ -1069,6 +996,7 @@ async def test_overview_aggregate_origin_checks_match_full_projection(
             session_key=origin.session_key, session_incarnation="inc-1", run_id="run-1",
             effect_id="effect-1", generation=0, summary="Later approval",
         )]}),
+        questions_reader=lambda: [_pending_question("q-later", origin.session_key, "Later question")],
     )
     full = await projection.overview(limit=100)
     page = await projection.overview(limit=1)
@@ -1080,8 +1008,89 @@ async def test_overview_aggregate_origin_checks_match_full_projection(
     })
     assert page.model_dump(exclude={"observed_at"}) == expected.model_dump(exclude={"observed_at"})
     assert page.active_run_count == int(source_state in {"running", "waiting_approval", "stopping"})
-    assert page.top_attention is not None
-    assert page.top_attention.project_id == project.id
-    assert page.top_attention.title == (
-        "Later worker" if source_state in {"mismatch", "missing", "read_failed"} else "Verified title"
+    unverified = source_state in {"mismatch", "missing", "read_failed"}
+    assert page.needs_attention_count == (0 if unverified else 2)
+    if unverified:
+        assert page.top_attention is None
+    else:
+        assert page.top_attention is not None
+        assert page.top_attention.project_id == project.id
+        assert page.top_attention.title == "Verified title"
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_ask_user_question_needs_an_answer_until_it_is_resolved(
+    tmp_path: Path, answered: bool,
+) -> None:
+    store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
+    await store.initialize()
+    project = await store.create_project(name="Questions")
+    origin = _origin("websocket:asking")
+    await store.link_session(origin=origin, project_id=project.id, role="Research")
+    refreshed = asyncio.Event()
+
+    async def invalidate() -> None:
+        refreshed.set()
+
+    tool = AskUserTool(invalidate)
+    projection = ProjectsReadProjection(
+        store,
+        source_reader=_FakeSavedSourceReader(
+            {origin.session_key: _FakeSavedMetadata(
+                state=_FakeSourceState("store-alpha", origin.session_key, "inc-1", 0, 2),
+            )},
+            {origin.session_key: {"metadata": {"title": "Vendor research"}}},
+        ),
+        run_state_reader=_FakeRunStateReader({origin.session_key: {
+            "state": "running", "source_incarnation": "inc-1",
+        }}),
+        questions_reader=tool.pending,
     )
+    before = await projection.overview()
+    assert (before.needs_attention_count, before.running_run_count) == (0, 1)
+
+    with request_context(RequestContext(
+        channel="websocket", chat_id="asking", session_key=origin.session_key,
+    )):
+        asking = asyncio.create_task(tool.execute(
+            questions=[{"prompt": "Which vendor?"}, {"prompt": "What budget?"}],
+        ))
+    async with asyncio.timeout(10):
+        await refreshed.wait()
+    request_id = tool.pending()[0]["request_id"]
+
+    waiting = await projection.overview()
+    row = waiting.projects[0].project_sessions[0]
+    [item] = row.attention.open_questions
+    assert item.model_dump() == {
+        "id": f"question:{request_id}",
+        "kind": "question",
+        "project_id": project.id,
+        "project_name": "Questions",
+        "assignment_id": row.assignment_id,
+        "session_key": origin.session_key,
+        "chat_id": "asking",
+        "title": "Vendor research",
+        "prompt": "Which vendor? \u00b7 What budget?",
+        "created_at": None,
+        "approval_target": None,
+    }
+    assert waiting.top_attention == item
+    assert waiting.projects[0].attention_items == [item]
+    assert waiting.needs_attention_count == waiting.projects[0].counts.needs_attention == 1
+    assert (waiting.active_run_count, waiting.running_run_count) == (1, 0)
+
+    refreshed.clear()
+    assert tool.reply({
+        "request_id": request_id,
+        "session_key": origin.session_key,
+        "answers": [["Acme"], ["25000"]] if answered else None,
+    })
+    async with asyncio.timeout(10):
+        await asking
+    assert refreshed.is_set()
+
+    after = await projection.overview()
+    assert after.projects[0].project_sessions[0].attention.open_questions == []
+    assert after.top_attention is None
+    assert (after.needs_attention_count, after.running_run_count) == (0, 1)

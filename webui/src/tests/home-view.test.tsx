@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HomeView } from "@/components/home/HomeView";
-import { ThreadComposer } from "@/components/thread/ThreadComposer";
-import { ApiError, type WebUIMutationTransport } from "@/lib/api";
-import type { ProjectsOverviewResponse, ResolveQuestionResponse } from "@/lib/projects-types";
+import { ProjectsView } from "@/components/projects/ProjectsView";
+import type { ProjectsOverviewResponse, SessionAssignmentRowPayload } from "@/lib/projects-types";
 
 function makeHomeOverview(
   topAttentionOverrides: Partial<NonNullable<ProjectsOverviewResponse["top_attention"]>> = {},
@@ -25,7 +24,6 @@ function makeHomeOverview(
       kind: "question",
       project_id: "proj_acme",
       project_name: "Acme",
-      outcome_id: "out_cost",
       assignment_id: "asg_drafting",
       session_key: "websocket:acme-drafting",
       chat_id: "acme-drafting",
@@ -33,17 +31,6 @@ function makeHomeOverview(
       prompt: "Choose a budget for the cost section",
       created_at: "2026-12-13T11:00:00Z",
       approval_target: null,
-      question_entry_id: "ent_q1",
-      question_revision: 1,
-      question_subject: "budget_ceiling",
-      recipient_label: "Drafting",
-      amount_or_value: "RM 25,000",
-      choices: [
-        { id: "opt_25k", label: "RM 25,000", value: "RM 25,000" },
-        { id: "opt_20k", label: "RM 20,000", value: "RM 20,000" },
-      ],
-      allow_custom_answer: true,
-      intervening_direct_input: null,
       ...topAttentionOverrides,
     },
     projects: [
@@ -56,14 +43,10 @@ function makeHomeOverview(
         revision: 4,
         summary: "Drafting waiting on budget choice.",
         counts: {
-          open_outcomes: 1,
-          accepted_outcomes: 0,
-          cancelled_outcomes: 0,
           active_runs: 1,
           needs_attention: 1,
         },
         attention_items: [],
-        outcomes: [],
         project_sessions: [],
       },
     ],
@@ -72,98 +55,104 @@ function makeHomeOverview(
   };
 }
 
+/** A running chat that is waiting for an `ask_user` answer. */
+function makeAskingOverview(): ProjectsOverviewResponse {
+  const overview = makeHomeOverview();
+  const question = { ...overview.top_attention!, id: "question:req_1", created_at: null };
+  const row: SessionAssignmentRowPayload = {
+    assignment_id: "asg_drafting",
+    project_id: "proj_acme",
+    role: "Drafting",
+    session_key: "websocket:acme-drafting",
+    chat_id: "acme-drafting",
+    title: "Drafting",
+    origin: {
+      store_identity: "store-1",
+      session_key: "websocket:acme-drafting",
+      incarnation: "inc-1",
+      generation: 1,
+    },
+    origin_status: "verified",
+    model_preset: null,
+    model_locality: "unknown",
+    live_activity: {
+      state: "running",
+      direction: "Drafting costs",
+      direction_sequence: 1,
+      run_id: "run-1",
+      turn_id: "turn-1",
+      started_at: null,
+      can_stop: true,
+    },
+    progress: {
+      last_result_summary: null,
+      last_result_at: null,
+      next_action: null,
+      settlement_status: "none",
+      last_settled_at: null,
+      last_settled_disposition: null,
+      evidence_status: "none",
+    },
+    attention: { external_wait: null, open_questions: [question], pending_approvals: [] },
+  };
+  overview.top_attention = question;
+  overview.projects[0]!.attention_items = [question];
+  overview.projects[0]!.project_sessions = [row];
+  return overview;
+}
+
+const views = {
+  "Home rail": (overview: ProjectsOverviewResponse, onOpenChat: () => void) => (
+    <HomeView overview={overview} isStale={false} layout="rail" onOpenProjects={vi.fn()} onOpenChat={onOpenChat} />
+  ),
+  "Work status": (overview: ProjectsOverviewResponse, onOpenChat: () => void) => (
+    <HomeView overview={{ ...overview, work_proposals: [] }} isStale={false} layout="rail"
+      onOpenProjects={vi.fn()} onOpenChat={onOpenChat} />
+  ),
+  Projects: (overview: ProjectsOverviewResponse, onOpenChat: () => void) => (
+    <ProjectsView overview={overview} loading={false} isStale={false} onRefresh={vi.fn()} onOpenChat={onOpenChat} />
+  ),
+};
+
 describe("HomeView", () => {
   afterEach(cleanup);
 
-  it("resolves the highest-priority open work question inline via structured controls with stable operation_id on retry", async () => {
-    let callCount = 0;
-    const onQuestionResolved = vi.fn();
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi.fn(async (_action, payload) => {
-        callCount += 1;
-        if (callCount === 1) {
-          throw new ApiError(503, JSON.stringify({ error: "projects_unavailable", detail: "Busy" }));
-        }
-        return {
-          operation_id: String(payload?.operation_id ?? ""),
-          replayed: false,
-          question_entry_id: "ent_q1",
-          decision_entry_id: "ent_d1",
-          decision_subject: "budget_ceiling",
-          decision_revision: 1,
-          decision_value: "RM 25,000",
-          readiness_label: "Budget saved · waiting for comparison",
-          dispatched: false,
-        } satisfies ResolveQuestionResponse;
-      }),
-    };
-
-    render(
-      <HomeView
-        overview={makeHomeOverview()}
-        isStale={false}
-        transport={transport}
-        onOpenProjects={vi.fn()}
-        onOpenChat={vi.fn()}
-        onQuestionResolved={onQuestionResolved}
-      />,
-    );
-
-    const card = screen.getByTestId("home-work-question-card");
-    expect(card).toHaveTextContent("Acme");
-    expect(card).toHaveTextContent("For Drafting");
-    expect(card).toHaveTextContent("Choose a budget for the cost section");
-
-    fireEvent.click(within(card).getByRole("button", { name: "RM 25,000" }));
-    const err = await within(card).findByTestId("work-question-error");
-    fireEvent.click(within(err).getByRole("button", { name: "Retry" }));
-
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledTimes(2));
-    const firstOpId = vi.mocked(transport.requestMutation).mock.calls[0]?.[1]?.operation_id;
-    const secondOpId = vi.mocked(transport.requestMutation).mock.calls[1]?.[1]?.operation_id;
-    expect(firstOpId).toBeTruthy();
-    expect(secondOpId).toBe(firstOpId);
-    expect(vi.mocked(transport.requestMutation).mock.calls[1]?.[0]).toBe("projects.question.resolve");
-    expect(onQuestionResolved).toHaveBeenCalledTimes(1);
-
-    const receipt = await screen.findByTestId("work-question-receipt");
-    expect(receipt).toHaveTextContent("Budget saved · waiting for comparison");
-    expect(receipt).toHaveTextContent("Saved only · nothing was auto-sent.");
-  });
-
-  it("never commits a work question from free-text Home chat composer", async () => {
-    const onSendChat = vi.fn();
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi.fn(),
-    };
-
-    render(
-      <>
-        <HomeView
-          overview={makeHomeOverview()}
-          isStale={false}
-          transport={transport}
-          onOpenProjects={vi.fn()}
-          onOpenChat={vi.fn()}
-        />
-        <ThreadComposer onSend={onSendChat} />
-      </>,
-    );
-
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "Use RM 25,000 for budget" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-
-    expect(onSendChat).toHaveBeenCalledTimes(1);
-    expect(transport.requestMutation).not.toHaveBeenCalled();
-  });
-
-  it("keeps runtime approvals strictly separate from WorkQuestionCard in HomeView", () => {
+  it("offers opening the chat for the highest-priority open question", () => {
     const onOpenChat = vi.fn();
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi.fn(),
-    };
+    render(<HomeView overview={makeHomeOverview()} isStale={false} onOpenProjects={vi.fn()} onOpenChat={onOpenChat} />);
+
+    const notice = screen.getByTestId("home-question-notice");
+    expect(notice).toHaveTextContent("Needs your answer · Acme");
+    expect(notice).toHaveTextContent("Choose a budget for the cost section");
+    expect(within(notice).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(notice).getByRole("button", { name: "Open chat" }));
+    expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting");
+  });
+
+  it.each(Object.entries(views))("%s shows Needs your answer for a running chat with an open question", (_name, view) => {
+    const { container } = render(view(makeAskingOverview(), vi.fn()));
+
+    expect(container).toHaveTextContent("Needs your answer");
+    expect(container).toHaveTextContent("Choose a budget for the cost section");
+    expect(container).not.toHaveTextContent("Drafting costs");
+    expect(container).not.toHaveTextContent(/Running/);
+  });
+
+  it.each([
+    ["Work status", "button[data-state]"],
+    ["Projects", '[data-testid="session-row-asg_drafting"]'],
+  ] as const)("%s puts a pending approval before an open question", (name, selector) => {
+    const overview = makeAskingOverview();
+    overview.top_attention = null;
+    overview.projects[0]!.attention_items = [];
+    overview.projects[0]!.project_sessions[0]!.live_activity.state = "waiting_approval";
+    const { container } = render(views[name](overview, vi.fn()));
+
+    expect(container.querySelector(selector)).toHaveAttribute("data-state", "approval");
+  });
+
+  it("keeps runtime approvals separate from questions", () => {
+    const onOpenChat = vi.fn();
 
     render(
       <HomeView
@@ -172,9 +161,6 @@ describe("HomeView", () => {
           kind: "approval",
           title: "Run pytest",
           prompt: "Approve running shell command",
-          question_entry_id: null,
-          question_revision: null,
-          choices: undefined,
           approval_target: {
             approval_id: "apr_1",
             control_session_key: "websocket:acme-drafting",
@@ -193,82 +179,17 @@ describe("HomeView", () => {
           },
         })}
         isStale={false}
-        transport={transport}
         onOpenProjects={vi.fn()}
         onOpenChat={onOpenChat}
       />,
     );
 
-    expect(screen.queryByTestId("home-work-question-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("home-question-notice")).not.toBeInTheDocument();
     const notice = screen.getByTestId("home-runtime-approval-notice");
     expect(notice).toHaveTextContent("Runtime approval · Acme");
     expect(notice).toHaveTextContent("Run pytest tests/projects");
 
     fireEvent.click(within(notice).getByRole("button", { name: "Open chat" }));
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting");
-    expect(transport.requestMutation).not.toHaveBeenCalled();
-  });
-
-  it("handles 409 direct_input_conflict inline inside HomeView without forwarding direct input", async () => {
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi
-        .fn()
-        .mockRejectedValueOnce(
-          new ApiError(
-            409,
-            JSON.stringify({
-              error: "direct_input_conflict",
-              detail: "New direct input appeared",
-              details: {
-                assignment_id: "asg_drafting",
-                session_key: "websocket:acme-drafting",
-                question_source_revision: 4,
-                current_source_revision: 6,
-                intervening_event_ids: ["evt_5", "evt_6"],
-                intervening_previews: ["Wait until Tuesday"],
-              },
-            }),
-          ),
-        )
-        .mockResolvedValueOnce({
-          operation_id: "op_res",
-          replayed: false,
-          question_entry_id: "ent_q1",
-          decision_entry_id: "ent_d1",
-          decision_subject: "budget_ceiling",
-          decision_revision: 1,
-          decision_value: "RM 25,000",
-          readiness_label: "Ready to draft costs",
-          dispatched: false,
-        } satisfies ResolveQuestionResponse),
-    };
-
-    render(
-      <HomeView
-        overview={makeHomeOverview()}
-        isStale={false}
-        transport={transport}
-        onOpenProjects={vi.fn()}
-        onOpenChat={vi.fn()}
-      />,
-    );
-
-    const card = screen.getByTestId("home-work-question-card");
-    fireEvent.click(within(card).getByRole("button", { name: "RM 25,000" }));
-    const conflict = await within(card).findByTestId("work-question-direct-input-conflict");
-    expect(conflict).toHaveTextContent("Wait until Tuesday");
-    fireEvent.click(within(conflict).getByRole("button", { name: "Mark unrelated & save" }));
-
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(transport.requestMutation).mock.calls[1]?.[1]).toMatchObject({
-      direct_input_resolution: {
-        disposition: "mark_unrelated",
-        observed_source_revision: 6,
-        observed_event_ids: ["evt_5", "evt_6"],
-      },
-    });
-    expect(await within(card).findByTestId("work-question-receipt")).toHaveTextContent(
-      "Ready to draft costs",
-    );
   });
 });

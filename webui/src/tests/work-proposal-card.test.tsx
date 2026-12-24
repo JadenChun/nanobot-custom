@@ -4,12 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkMonitor } from "@/components/home/WorkMonitor";
 import { HomeView } from "@/components/home/HomeView";
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
-import { ApiError, type WebUIMutationTransport } from "@/lib/api";
-import type {
-  ProjectsOverviewResponse,
-  ResolveQuestionResponse,
-  WorkProposalPayload,
-} from "@/lib/projects-types";
+import type { ProjectsOverviewResponse, WorkProposalPayload } from "@/lib/projects-types";
 
 function makeProposal(overrides: Partial<WorkProposalPayload> = {}): WorkProposalPayload {
   return {
@@ -19,8 +14,6 @@ function makeProposal(overrides: Partial<WorkProposalPayload> = {}): WorkProposa
     executable_in_inc3: false,
     project_id: "proj_acme",
     project_name: "Acme Proposal",
-    outcome_id: "out_1",
-    outcome_objective: "Deliver Q4 proposal",
     destination_assignment_id: "asgn_drafting",
     destination_session_key: "websocket:acme-drafting",
     destination_label: "Drafting",
@@ -47,13 +40,12 @@ function makeProposal(overrides: Partial<WorkProposalPayload> = {}): WorkProposa
     },
     workspace_scope: {
       folder_path: "/work/acme",
-      shared_context_summary: "Outcome objective + Budget decision rev 2 (no unrelated projects)",
+      shared_context_summary: "Budget note (no unrelated projects)",
       grants_new_access: false,
     },
-    fit_rationale: "Drafting is idle on Acme Proposal / Deliver Q4 proposal with compatible scope.",
+    fit_rationale: "Drafting is idle on Acme Proposal with compatible scope.",
     warnings: [],
     clarification_prompt: null,
-    owner_action_hint: null,
     ...overrides,
   };
 }
@@ -79,38 +71,6 @@ function makeOverview(): ProjectsOverviewResponse {
 
 describe("WorkProposalCard", () => {
   afterEach(cleanup);
-
-  it("keeps an assigned owner question visible when the overview contains work proposals", () => {
-    const question = {
-      id: "att_budget",
-      kind: "question" as const,
-      project_id: "proj_acme",
-      project_name: "Acme",
-      outcome_id: "out_1",
-      assignment_id: "asgn_drafting",
-      session_key: "websocket:acme-drafting",
-      chat_id: "acme-drafting",
-      title: "Budget choice",
-      prompt: "Choose a budget",
-      created_at: "2026-12-13T11:00:00Z",
-      approval_target: null,
-      question_entry_id: "entry_budget",
-      question_revision: 1,
-      choices: [{ id: "opt_1", label: "RM 25,000", value: "RM 25,000" }],
-      allow_custom_answer: true,
-    };
-    render(
-      <HomeView
-        overview={{ ...makeOverview(), needs_attention_count: 1, top_attention: question, work_proposals: [] }}
-        isStale={false}
-        transport={{ requestMutation: vi.fn() }}
-        onOpenChat={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByTestId("home-work-question-card")).toBeVisible();
-    expect(screen.getByRole("button", { name: "RM 25,000" })).toBeEnabled();
-  });
 
   it.each(["Start anyway", "Retry"])("offers %s for shared work without a dispatch error", async name => {
     const requestMutation = vi.fn().mockResolvedValue({});
@@ -260,7 +220,6 @@ describe("WorkProposalCard", () => {
             mode,
             // Even if malformed true, routed send modes must never expose commit/send in Inc 3.
             executable_in_inc3: true,
-            owner_action_hint: { action: "projects.question.resolve" },
           })}
           onOpenChat={onOpenChat}
         />,
@@ -292,10 +251,6 @@ describe("WorkProposalCard", () => {
           destination_session_key: null,
           destination_label: null,
           clarification_prompt: "You asked not to use RM 25,000. What budget ceiling should be saved instead?",
-          owner_action_hint: {
-            action: "projects.decision.correct",
-            label: "Should never render",
-          },
           model_choice: {
             preset: "custom",
             provider: "custom",
@@ -325,82 +280,6 @@ describe("WorkProposalCard", () => {
     );
     expect(within(card).queryByTestId("work-proposal-confirm-button")).not.toBeInTheDocument();
     expect(within(card).queryByRole("button")).not.toBeInTheDocument();
-  });
-
-  it("wires confirm_decision with executable_in_inc3=true to Increment 2 owner handler only on explicit click", async () => {
-    let attempts = 0;
-    const requestMutation = vi.fn(async (_action, payload) => {
-      attempts += 1;
-      if (attempts === 1) {
-        throw new ApiError(
-          503,
-          JSON.stringify({ error: "projects_unavailable", detail: "Store busy" }),
-        );
-      }
-      return {
-        operation_id: String(payload?.operation_id ?? ""),
-        replayed: false,
-        question_entry_id: "ent_q1",
-        decision_entry_id: "ent_d2",
-        decision_subject: "budget_ceiling",
-        decision_revision: 2,
-        decision_value: "RM 22,000",
-        readiness_label: "Budget saved · ready to draft costs",
-        dispatched: false,
-      } satisfies ResolveQuestionResponse;
-    });
-    const transport: WebUIMutationTransport = { requestMutation };
-
-    render(
-      <WorkProposalCard
-        proposal={makeProposal({
-          proposal_id: "prop_confirm",
-          mode: "confirm_decision",
-          executable_in_inc3: true,
-          owner_action_hint: {
-            action: "projects.question.resolve",
-            label: "Confirm & save RM 22,000",
-            payload: {
-              project_id: "proj_acme",
-              question_entry_id: "ent_q1",
-              expected_revision: 1,
-              answer_value: "RM 22,000",
-            },
-          },
-        })}
-        transport={transport}
-      />,
-    );
-
-    // Never auto-confirms on render.
-    expect(requestMutation).not.toHaveBeenCalled();
-
-    const confirmBtn = screen.getByTestId("work-proposal-confirm-button");
-    expect(confirmBtn).toHaveTextContent("Confirm & save RM 22,000");
-    expect(confirmBtn.className).toContain("min-h-11");
-
-    fireEvent.click(confirmBtn);
-    const errorBanner = await screen.findByTestId("work-proposal-confirm-error");
-    expect(errorBanner).toHaveTextContent("Store busy");
-
-    fireEvent.click(within(errorBanner).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(requestMutation).toHaveBeenCalledTimes(2));
-
-    const firstOpId = requestMutation.mock.calls[0]?.[1]?.operation_id;
-    const secondOpId = requestMutation.mock.calls[1]?.[1]?.operation_id;
-    expect(firstOpId).toBeTruthy();
-    expect(secondOpId).toBe(firstOpId);
-    expect(requestMutation.mock.calls[1]?.[0]).toBe("projects.question.resolve");
-    expect(requestMutation.mock.calls[1]?.[1]).toMatchObject({
-      project_id: "proj_acme",
-      question_entry_id: "ent_q1",
-      expected_revision: 1,
-      answer_value: "RM 22,000",
-    });
-
-    const receipt = await screen.findByTestId("work-proposal-confirm-receipt");
-    expect(receipt).toHaveTextContent("Budget saved · ready to draft costs");
-    expect(receipt).toHaveTextContent("Saved only · nothing was auto-sent.");
   });
 
   it("renders proposals cleanly inside HomeView and hides them when accessRevoked is true", () => {
@@ -545,7 +424,7 @@ describe("confirmed dispatch", () => {
       operation_id: requestMutation.mock.calls[0][1].operation_id,
       action_id: "act", project_id: "proj_acme", assignment_id: "asgn_drafting",
       session_key: "websocket:acme-drafting", mode: "start", status: "claimed",
-      delivery_label: "Send pending", hold_reason: null, review_flagged: false,
+      delivery_label: "Send pending", hold_reason: null,
       destination_label: "Drafting", model_label: "strata (Local)", receipt: null,
       overlap_warning: null, replayed: false,
     }]} />);

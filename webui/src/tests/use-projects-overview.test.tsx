@@ -37,14 +37,10 @@ function makeOverview(
         revision: 1,
         summary: "Drafting introduction; awaiting budget choice.",
         counts: {
-          open_outcomes: 1,
-          accepted_outcomes: 0,
-          cancelled_outcomes: 0,
           active_runs: 0,
           needs_attention: 0,
         },
         attention_items: [],
-        outcomes: [],
         project_sessions: [],
       },
     ],
@@ -218,6 +214,21 @@ describe("useProjectsOverview", () => {
       expect(fetchMock).toHaveBeenCalledTimes(3);
     },
   );
+
+  it("refreshes a visible overview when the open questions change", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(makeOverview()));
+    vi.stubGlobal("fetch", fetchMock);
+    renderHook(() => useProjectsOverview({ polling: "invalidation" }), { wrapper: makeWrapper() });
+    await act(async () => {});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => { window.dispatchEvent(new Event("questions-invalidated")); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => { setVisibility("hidden"); });
+    await act(async () => { window.dispatchEvent(new Event("questions-invalidated")); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 
   it("keeps disconnect and unavailable signals in invalidation mode without timer retries", async () => {
     const fetchMock = vi.fn()

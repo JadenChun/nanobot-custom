@@ -112,9 +112,8 @@ async def _seed_worker(
     tmp_path: Path,
     *,
     session_key: str = "webui:acme-research",
-    with_outcome: bool = True,
     workspace_refs: tuple[str, ...] = (),
-) -> tuple[WorkStore, str, str | None, str, SourceOrigin]:
+) -> tuple[WorkStore, str, str, SourceOrigin]:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await store.initialize()
     project = await store.create_project(
@@ -122,14 +121,6 @@ async def _seed_worker(
         purpose="Vendor evaluation",
         workspace_refs=workspace_refs,
     )
-    outcome_id: str | None = None
-    if with_outcome:
-        outcome = await store.create_outcome(
-            project_id=project.id,
-            objective="Compare vendor quotes",
-            criteria="Three quotes with support fees",
-        )
-        outcome_id = outcome.id
     origin = SourceOrigin(
         store_identity="store-alpha",
         session_key=session_key,
@@ -139,11 +130,10 @@ async def _seed_worker(
     asg = await store.link_session(
         origin=origin,
         project_id=project.id,
-        outcome_id=outcome_id,
         role="research",
         started_source_revision=2,
     )
-    return store, project.id, outcome_id, asg.id, origin
+    return store, project.id, asg.id, origin
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +260,7 @@ async def test_receipts_idempotent_replay_and_conflict(tmp_path: Path) -> None:
 
 
 async def test_reporting_tool_eligibility_matrix(tmp_path: Path) -> None:
-    store, _, _, asg_id, origin = await _seed_worker(tmp_path)
+    store, _, asg_id, origin = await _seed_worker(tmp_path)
     state = _FakeSourceState(
         store_identity=origin.store_identity,
         session_key=origin.session_key,
@@ -429,7 +419,7 @@ async def test_worker_privilege_refusals_and_evidence_scope(tmp_path: Path) -> N
     inside = workspace / "quotes.md"
     inside.write_text("three quotes", encoding="utf-8")
 
-    store, project_id, _, _, origin = await _seed_worker(
+    store, project_id, _, origin = await _seed_worker(
         tmp_path,
         workspace_refs=(str(workspace),),
     )
@@ -454,29 +444,21 @@ async def test_worker_privilege_refusals_and_evidence_scope(tmp_path: Path) -> N
     registry.register(tool)
 
     with request_context(ctx):
-        # Attempt to create outcomes, authorize sends, resolve decisions, or override actor/project.
+        # Attempt to authorize sends, send unknown fields, or override actor/project.
         for forbidden in (
             {"finding": "ok", "project_id": "other-proj"},
             {"finding": "ok", "assignment_id": "asg-other"},
             {"finding": "ok", "actor_id": "owner"},
-            {"finding": "ok", "create_outcome": True},
-            {"finding": "ok", "accept_outcome": True},
-            {"finding": "ok", "outcome_disposition": "accepted"},
             {"finding": "ok", "authorize_send": True},
-            {"question": "Budget?", "resolve_question": True, "decision_answer": "RM 25,000"},
-            {"finding": "ok", "kind": "decision"},
+            {"question": "Budget?"},
+            {"finding": "ok", "input_versions_used": ["budget:v1"]},
+            {"finding": "ok", "kind": "question"},
         ):
             _, _, prep_err = registry.prepare_call("report_work_update", forbidden)
             assert prep_err is not None
             direct_res = await tool.execute(**forbidden)
             assert direct_res.is_error is True
             assert "refused" in str(direct_res).lower()
-
-        # Question cannot set covers_turn=True or mix with finding.
-        q_covers = await tool.execute(question="Which budget?", covers_turn=True)
-        assert q_covers.is_error is True
-        q_mixed = await tool.execute(question="Which budget?", finding="Drafted")
-        assert q_mixed.is_error is True
 
         # Oversized finding rejected.
         too_long = await tool.execute(finding="x" * (MAX_FINDING_CHARS + 1))
@@ -516,7 +498,7 @@ async def test_worker_privilege_refusals_and_evidence_scope(tmp_path: Path) -> N
     assert entries[0].actor_id == origin.session_key
 
 
-async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
+async def test_intermediate_vs_covers_turn_blocker_and_projection(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "ws"
@@ -524,11 +506,10 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
     evidence_file = workspace / "comparison.md"
     evidence_file.write_text("v2", encoding="utf-8")
 
-    store, project_id, outcome_id, asg_id, origin = await _seed_worker(
+    store, project_id, _, origin = await _seed_worker(
         tmp_path,
         workspace_refs=(str(workspace),),
     )
-    assert outcome_id is not None
     tool = ReportWorkUpdateTool(store)
 
     def make_ctx(exec_id: str, ordinal: int, *, rev: int = 3) -> RequestContext:
@@ -567,7 +548,6 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
         note_json = json.loads(str(note_res))
         assert note_json["kind"] == "note"
         assert note_json["covers_turn"] is False
-        assert note_json["outcome_revision"] == 1
 
     settled_meta = _FakeSavedMetadata(
         state=_FakeSourceState(
@@ -596,30 +576,16 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
     )
     mid_detail = await projection.detail(project_id)
     assert mid_detail is not None
-    mid_row = mid_detail.project.outcomes[0].sessions[0]
+    mid_row = mid_detail.project.project_sessions[0]
     assert mid_row.progress.settlement_status == "unconfirmed"
     assert mid_row.progress.last_result_summary is None
     assert mid_row.attention.external_wait == "Waiting on vendor 3 SLA sheet"
 
-    # 2. Owner question (separate entry kind='question', open).
-    with request_context(make_ctx("exec-q", 1, rev=4)):
-        q_res = await tool.execute(
-            question="Should support fees include 24/7 SLA?",
-            input_versions_used=["budget:v1"],
-            next_step="Await owner SLA choice",
-        )
-        assert q_res.is_error is False
-        q_json = json.loads(str(q_res))
-        assert q_json["kind"] == "question"
-        assert q_json["covers_turn"] is False
-        assert q_json["outcome_revision"] == 2
-
-    # 3. Turn-covering result (covers_turn=True) -> kind='result', updates outcome next_action & revision.
+    # 2. Turn-covering result (covers_turn=True) -> kind='result'.
     with request_context(make_ctx("exec-final", 2, rev=5)):
         final_res = await tool.execute(
             finding="Comparison v2 complete across all 3 vendors",
             permitted_evidence=["comparison.md"],
-            input_versions_used=["budget:v1", "quotes:v2"],
             next_step="Draft cost section using comparison v2",
             covers_turn=True,
         )
@@ -627,14 +593,6 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
         final_json = json.loads(str(final_res))
         assert final_json["kind"] == "result"
         assert final_json["covers_turn"] is True
-        assert final_json["outcome_revision"] == 3
-
-    outcome_after = await store.get_outcome(outcome_id)
-    assert outcome_after is not None
-    assert outcome_after.disposition == "open"  # Worker never accepts outcome.
-    assert outcome_after.next_entry_id == final_json["entry_id"]
-    assert outcome_after.next_action == "Draft cost section using comparison v2"
-    assert outcome_after.revision == 3
 
     reopened = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await reopened.initialize()
@@ -646,27 +604,22 @@ async def test_intermediate_vs_covers_turn_blocker_question_and_projection(
     other = await ProjectsReadProjection(
         reopened, source_reader=_FakeSavedSourceReader(different_turn)
     ).overview()
-    assert other.projects[0].outcomes[0].sessions[0].progress.settlement_status == "unconfirmed"
+    assert other.projects[0].project_sessions[0].progress.settlement_status == "unconfirmed"
     final_detail = await projection.detail(project_id)
     assert final_detail is not None
-    final_row = final_detail.project.outcomes[0].sessions[0]
+    final_row = final_detail.project.project_sessions[0]
     assert final_row.progress.settlement_status == "covered"
     assert final_row.progress.last_result_summary == "Comparison v2 complete across all 3 vendors"
     assert final_row.progress.evidence_status == "available"
     assert final_row.attention.external_wait is None
-    assert len(final_row.attention.open_questions) == 1
-    assert (
-        final_row.attention.open_questions[0].prompt
-        == "Should support fees include 24/7 SLA?"
-    )
+    assert final_row.attention.open_questions == []
 
 
 async def test_atomic_rollback_on_receipt_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store, project_id, outcome_id, _, origin = await _seed_worker(tmp_path)
-    assert outcome_id is not None
+    store, project_id, _, origin = await _seed_worker(tmp_path)
 
     def _boom(*args: object, **kwargs: object) -> object:
         raise RuntimeError("simulated crash before receipt insert")
@@ -697,10 +650,6 @@ async def test_atomic_rollback_on_receipt_failure(
         )
 
     assert await store.list_work_entries(project_id=project_id) == []
-    outcome = await store.get_outcome(outcome_id)
-    assert outcome is not None
-    assert outcome.revision == 1
-    assert outcome.next_entry_id is None
     assert await get_receipt_by_tool_execution(store, origin, "exec-rollback") is None
 
 
@@ -726,14 +675,9 @@ async def test_runner_report_crash_recovery_replay_conflict_and_new_call_id(
     work_store = WorkStore.for_runtime(tmp_path / "work", owner_store_id="owner-main")
     await work_store.initialize()
     project = await work_store.create_project(name="Acme Proposal")
-    outcome = await work_store.create_outcome(
-        project_id=project.id,
-        objective="Finish comparison",
-    )
     await work_store.link_session(
         origin=origin,
         project_id=project.id,
-        outcome_id=outcome.id,
         role="research",
         started_source_revision=upgraded.state.revision,
     )
@@ -823,7 +767,7 @@ async def test_runner_report_crash_recovery_replay_conflict_and_new_call_id(
     provider.chat_with_retry.assert_not_awaited()
 
     # Replaying the exact same (SourceOrigin, tool_execution_id) with identical payload returns the receipt
-    # without creating a second work entry or bumping outcome revision again.
+    # without creating a second work entry.
     replay_ctx = RequestContext(
         channel="websocket",
         chat_id="acme-research",
@@ -859,9 +803,6 @@ async def test_runner_report_crash_recovery_replay_conflict_and_new_call_id(
         assert replayed_json["entry_id"] == tool_payload["entry_id"]
 
     assert len(await work_store.list_work_entries(project_id=project.id)) == 1
-    outcome_after_replay = await work_store.get_outcome(outcome.id)
-    assert outcome_after_replay is not None and outcome_after_replay.revision == 2
-
     # Replaying the same (SourceOrigin, tool_execution_id) with a modified payload fails with conflict.
     with request_context(replay_ctx):
         conflict_res = await report_tool.execute(

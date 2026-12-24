@@ -19,8 +19,7 @@ from kohaku.projects.dispatcher import (
     RoutedInputStatus,
 )
 from kohaku.projects.model_routing import resolve_routing_choice
-from kohaku.projects.models import SourceOrigin, WorkEntryPayload
-from kohaku.projects.mutations import ProjectsMutationService
+from kohaku.projects.models import SourceOrigin
 from kohaku.projects.protocols import SavedSourceStateLike
 from kohaku.projects.store import WorkStore
 from kohaku.session.input_attempt import InputAttemptSource
@@ -130,18 +129,8 @@ class Queue:
 async def dispatcher(tmp_path: Path) -> ProjectsDispatcher:
     store = WorkStore(tmp_path / "work.db", owner_store_id="owner")
     await store.create_project(name="Project", project_id="p")
-    await store.create_outcome(project_id="p", objective="Draft", outcome_id="o")
     await store.link_session(
-        origin=origin, project_id="p", role="Drafting", outcome_id="o", assignment_id="a"
-    )
-    await store.append_work_entry(
-        project_id="p",
-        kind="decision",
-        subject="budget_ceiling",
-        entry_id="budget",
-        actor_kind="owner",
-        actor_id="owner",
-        payload=WorkEntryPayload(summary="RM 25,000"),
+        origin=origin, project_id="p", role="Drafting", assignment_id="a"
     )
     return ProjectsDispatcher(
         store,
@@ -160,7 +149,6 @@ def request(mode: str = "start", op: str = "op") -> dict[str, Any]:
     return dict(
         operation_id=op,
         project_id="p",
-        outcome_id="o",
         step_id="draft",
         step_revision=1,
         assignment_id="a",
@@ -168,7 +156,6 @@ def request(mode: str = "start", op: str = "op") -> dict[str, Any]:
         mode=mode,
         instruction="Draft cost",
         expected_origin=origin,
-        required_inputs={"budget_ceiling": 1},
         predecessor_turn_id="turn_4",
         target_run_id="run",
         target_turn_id="turn",
@@ -187,38 +174,6 @@ async def test_devices(dispatcher: ProjectsDispatcher) -> None:
     with pytest.raises(DispatchError, match="payload_conflict"):
         await dispatcher.confirm_dispatch(**{**args, "instruction": "different"})
     assert isinstance(dispatcher.queue, Queue) and dispatcher.queue.calls == 1
-
-
-@pytest.mark.parametrize("first", [True, False])
-async def test_correction(dispatcher: ProjectsDispatcher, first: bool) -> None:
-    result = await dispatcher.confirm_dispatch(**request("next_turn"))
-    assert result["delivery_label"] == "Queued after turn 4"
-
-    async def correct() -> None:
-        await ProjectsMutationService(dispatcher.store).correct_decision(
-            operation_id="fix",
-            project_id="p",
-            decision_entry_id="budget",
-            expected_revision=1,
-            new_value="RM 22,000",
-        )
-        (current,) = await dispatcher.list_active_dispatches("p")
-        assert current["review_flagged"] is (not first)
-        assert await dispatcher.flag_post_authorization_corrections("p", "budget_ceiling", 2) == 0
-
-    if first:
-        await correct()
-    row = await dispatcher.queue.release_next_eligible(
-        origin.session_key, pre_release_gate=dispatcher.pre_release_gate
-    )
-    assert row
-    if first:
-        assert row.status == "held" and row.hold_reason == "Held · budget changed"
-    else:
-        assert row.status == "authorized"
-        await correct()
-    (status,) = await dispatcher.list_active_dispatches("p")
-    assert status["review_flagged"] is (not first)
 
 
 @pytest.mark.parametrize(
@@ -336,7 +291,7 @@ async def test_withdraw_before_claim(
     assert isinstance(dispatcher.queue, Queue) and dispatcher.queue.calls == 0
 
 
-@pytest.mark.parametrize("change", ["hold", "cancel", "retire", "overlap", "position"])
+@pytest.mark.parametrize("change", ["retire", "overlap", "position"])
 async def test_gate_rechecks(dispatcher: ProjectsDispatcher, change: str, tmp_path: Path) -> None:
     result = await dispatcher.confirm_dispatch(**request("next_turn"))
     record = dispatcher.queue.lookup_receipt(origin.session_key, result["action_id"])
@@ -345,17 +300,8 @@ async def test_gate_rechecks(dispatcher: ProjectsDispatcher, change: str, tmp_pa
         await dispatcher.store.retire_assignment("a", expected_revision=1)
     elif change == "overlap":
         dispatcher.writers = lambda: WriterInventory({"a": tmp_path}, (Writer("external", None),))
-    elif change == "position":
-        record = replace(record, predecessor_turn_id="other")
     else:
-        await dispatcher.store.run_write(
-            lambda c: (
-                c.execute(
-                    "UPDATE outcomes SET held=?,disposition=? WHERE id='o'",
-                    (change == "hold", "cancelled" if change == "cancel" else "open"),
-                ).rowcount
-            )
-        )
+        record = replace(record, predecessor_turn_id="other")
     decision = await dispatcher.pre_release_gate(record)
     assert not decision.allowed and decision.status == (
         "unconfirmed" if change == "position" else "held"
@@ -383,14 +329,6 @@ async def test_assignment_guard(dispatcher: ProjectsDispatcher) -> None:
     with pytest.raises(DispatchError, match="assignment changed"):
         await dispatcher.confirm_dispatch(**{**request(), "assignment_revision": 2})
 
-
-@pytest.mark.parametrize("required", [{"budget_ceiling": 2}, {"budget_ceiling": 1, "missing": 1}])
-async def test_missing_or_stale_input(
-    dispatcher: ProjectsDispatcher, required: dict[str, int]
-) -> None:
-    with pytest.raises(DispatchError) as error:
-        await dispatcher.confirm_dispatch(**{**request(), "required_inputs": required})
-    assert error.value.code == "stale_required_input"
 
 
 async def crash_child(path: Path, point: str) -> None:

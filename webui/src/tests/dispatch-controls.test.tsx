@@ -7,7 +7,7 @@ const queued: DispatchStatusPayload = {
   operation_id: "op_1", replayed: false, action_id: "act_1", project_id: "p",
   assignment_id: "a", session_key: "websocket:drafting", mode: "next_turn",
   status: "queued", delivery_label: "Queued after turn 4", hold_reason: null,
-  review_flagged: false, destination_label: "Drafting", model_label: "strata (Local)",
+  destination_label: "Drafting", model_label: "strata (Local)",
   overlap_warning: null, receipt: { receipt_id: "r", admitted_turn_id: null, followup_id: "f" },
 };
 

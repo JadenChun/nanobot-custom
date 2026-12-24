@@ -5,8 +5,7 @@
     "failed": "Không thể gửi câu trả lời. Hãy thử lại.",
     "submit": "Gửi",
     "retry": "Không thể tải câu hỏi. Thử lại",
-    "waiting": "Đang chờ bạn trả lời",
-    "legacy": "Câu trả lời chỉ được lưu vào bảng. Phiên sẽ không tiếp tục."
+    "waiting": "Đang chờ bạn trả lời"
   },
   "board": {
     "title": "Bảng",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "Thử lại",
       "back": "Quay lại",
       "toggleSidebar": "Ẩn/hiện thanh bên",
-      "refreshProjects": "Làm mới dự án"
+      "refreshProjects": "Làm mới dự án",
+      "cancel": "Hủy"
     },
     "approval": {
       "separateLabel": "Phê duyệt thực thi · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "Thêm thư mục",
       "folderLabel": "Đường dẫn thư mục"
     },
-    "question": {
-      "cardAria": "Câu hỏi công việc: {{title}}",
-      "forRecipient": "Cho {{recipient}}",
-      "savedFallback": "Đã lưu quyết định: {{value}}",
-      "savedDispatched": "Đã lưu và gửi đi.",
-      "saveOnlyNotice": "Chỉ lưu · không có gì được gửi tự động.",
-      "saveFailed": "Không thể lưu quyết định. Vui lòng thử lại.",
-      "alreadyResolvedValue": "Đã giải quyết: {{value}} (rev {{revision}})",
-      "alreadyResolved": "Câu hỏi này đã được giải quyết.",
-      "alreadyResolvedHint": "Dùng Sửa quyết định để cập nhật giá trị đã lưu.",
-      "directInputConflictTitle": "Có nội dung nhập trực tiếp mới trong cuộc trò chuyện liên kết sau câu hỏi này",
-      "directInputConflictHint": "Hãy xem lại tin nhắn bên dưới trước khi lưu. Nội dung nhập trực tiếp không bao giờ tự động chuyển tiếp.",
-      "confirmMeaningAndSave": "Xác nhận ý nghĩa & lưu",
-      "markUnrelatedAndSave": "Đánh dấu không liên quan & lưu",
-      "directInputObserved": "Nội dung nhập trực tiếp gần đây:",
-      "customAnswer": "Câu trả lời tùy chỉnh",
-      "addReason": "Thêm lý do",
-      "reasonPlaceholder": "Lý do (tùy chọn)",
-      "customAnswerLabel": "Câu trả lời quyết định",
-      "customAnswerPlaceholder": "Nhập giá trị quyết định…",
-      "saveDecision": "Lưu quyết định"
-    },
-    "decisions": {
-      "heading": "Quyết định",
-      "correctAction": "Sửa quyết định",
-      "correctFailed": "Không thể cập nhật quyết định.",
-      "newValueLabel": "Giá trị mới",
-      "newValuePlaceholder": "Giá trị quyết định mới",
-      "saveCorrection": "Lưu chỉnh sửa"
-    },
-    "flaggedResults": {
-      "heading": "Kết quả cần xem lại",
-      "badge": "Cần xem lại"
-    },
-    "outcomes": {
-      "new": "Kết quả mới",
-      "objectiveLabel": "Mục tiêu kết quả",
-      "objectivePlaceholder": "vd. Chuẩn bị phần chi phí",
-      "criteriaLabel": "Tiêu chí nghiệm thu (tùy chọn)",
-      "criteriaPlaceholder": "Đã xác nhận so sánh phí hỗ trợ và trần ngân sách",
-      "createSubmit": "Tạo kết quả",
-      "created": "Đã tạo kết quả.",
-      "createFailed": "Không thể tạo kết quả.",
-      "updated": "Đã cập nhật kết quả.",
-      "updateFailed": "Không thể cập nhật kết quả.",
-      "accept": "Chấp nhận",
-      "hold": "Tạm giữ",
-      "resume": "Tiếp tục",
-      "cancel": "Hủy",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "Mở lại",
-      "disposition": {
-        "open": "Đang mở",
-        "accepted": "Đã chấp nhận",
-        "cancelled": "Đã hủy"
-      }
-    },
     "assignments": {
       "linkChat": "Liên kết cuộc trò chuyện",
-      "projectLevel": "Toàn dự án",
       "pickExistingChat": "Chọn cuộc trò chuyện hiện có",
       "attached": "Đã liên kết cuộc trò chuyện với vai trò {{role}}.",
       "attachFailed": "Không thể liên kết cuộc trò chuyện.",
@@ -2335,7 +2271,7 @@
       "cardAria": "Đề xuất công việc: {{mode}}",
       "dismiss": "Bỏ qua đề xuất",
       "clarificationTitle": "Cần làm rõ trước khi thực hiện",
-      "clarificationFallback": "Vui lòng làm rõ dự án, đích đến hoặc quyết định bạn muốn nói tới.",
+      "clarificationFallback": "Vui lòng làm rõ dự án hoặc đích đến bạn muốn nói tới.",
       "fullPrompt": "Câu lệnh đầy đủ",
       "instructionLabel": "Hướng dẫn đề xuất",
       "localityDisclosureFallback": "Ngữ cảnh sẽ được gửi tới {{locality}} ({{provider}} / {{model}}).",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "Không cấp quyền truy cập thư mục mới",
       "accessGrantBlocked": "Không cho phép thay đổi quyền thư mục trong bản xem trước",
       "noFolderAttached": "Không có thư mục đính kèm",
-      "confirmedSaved": "Đã xác nhận và lưu.",
-      "confirmFailed": "Không thể xác nhận quyết định. Vui lòng thử lại.",
       "previewOnlyNotice": "Xem trước đề xuất (tính năng gửi bị tắt ở Increment 3)",
       "explicitOwnerConfirmHint": "Yêu cầu xác nhận rõ ràng từ chủ sở hữu",
       "readOnlyNotice": "Tóm tắt chỉ đọc",
@@ -2358,7 +2292,6 @@
         "steer_active": "Điều hướng phiên đang chạy",
         "queue_next_turn": "Lượt tiếp theo",
         "start_fresh": "Phiên mới",
-        "confirm_decision": "Xác nhận quyết định",
         "clarify": "Cần làm rõ"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "Hành động này",
         "session_default": "Mặc định phiên",
         "role_default": "Mặc định vai trò"
-      },
-      "confirmActions": {
-        "resolveQuestion": "Xác nhận & lưu quyết định",
-        "correctDecision": "Xác nhận & sửa quyết định",
-        "updateOutcome": "Xác nhận & cập nhật kết quả",
-        "attachAssignment": "Xác nhận & liên kết trò chuyện"
       }
     },
     "title": "Dự án",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "Phê duyệt",
-      "review": "Xem xét",
       "question": "Câu hỏi",
       "needsYou": "Cần bạn xử lý",
       "needsKind": "Cần bạn xử lý · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "Không thể sử dụng lại cuộc trò chuyện Trang chủ",
       "workspaceMismatch": "Quyền truy cập không gian làm việc không khớp",
       "projectArchived": "Dự án đã được lưu trữ",
-      "outcomeClosed": "Kết quả không khả dụng hoặc đã đóng",
       "reconnectRequired": "Hãy kết nối lại cuộc trò chuyện này trước",
       "authorizationInterrupted": "Việc cấp quyền bị gián đoạn",
       "authorizationTimedOut": "Đã hết thời gian cấp quyền",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} cần bạn xử lý",
       "projects_one": "{{count}} dự án",
       "projects_other": "{{count}} dự án",
-      "openOutcomes_one": "{{count}} kết quả đang mở",
-      "openOutcomes_other": "{{count}} kết quả đang mở",
       "archivedSessions_one": "Phiên đã lưu trữ ({{count}})",
       "archivedSessions_other": "Phiên đã lưu trữ ({{count}})",
       "pastSessions_one": "Phiên trước ({{count}})",
-      "pastSessions_other": "Phiên trước ({{count}})",
-      "needsReview_one": "{{count}} cần xem xét",
-      "needsReview_other": "{{count}} cần xem xét"
+      "pastSessions_other": "Phiên trước ({{count}})"
     },
     "card": {
       "sessions": "Phiên",
       "folders": "Thư mục",
       "more": "Thao tác khác cho {{name}}",
-      "change": "Thay đổi",
       "fullReport": "Hiện toàn bộ báo cáo",
       "lessReport": "Thu gọn",
       "linkHint": "Theo dõi một cuộc trò chuyện có sẵn trong dự án này. Cuộc trò chuyện không thay đổi.",
@@ -2497,7 +2417,7 @@
       "export": "Xuất dữ liệu",
       "delete": "Xóa dự án…",
       "deleteTitle": "Xóa dự án này?",
-      "deleteDescription": "Thao tác này xóa dự án, mục tiêu, bản ghi công việc và bản chụp được chia sẻ. Các cuộc trò chuyện và mục loại trừ bộ nhớ được giữ lại để cuộc trò chuyện của dự án không vào bộ nhớ chung. Không thể hoàn tác.",
+      "deleteDescription": "Thao tác này xóa dự án, bản ghi công việc và bản chụp được chia sẻ. Các cuộc trò chuyện và mục loại trừ bộ nhớ được giữ lại để cuộc trò chuyện của dự án không vào bộ nhớ chung. Không thể hoàn tác.",
       "deleteConfirm": "Xóa dự án",
       "keep": "Giữ dự án",
       "typeName": "Nhập chính xác tên dự án: {{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "Cần phê duyệt công cụ",
       "external": "Đang chờ công việc bên ngoài",
       "question": "Cần bạn trả lời",
-      "review": "Cần bạn xem xét",
       "last": "Trạng thái gần nhất",
       "interrupted": "Hãy kiểm tra kết quả trước khi tiếp tục.",
       "lastReport": "Báo cáo gần nhất: {{summary}}",

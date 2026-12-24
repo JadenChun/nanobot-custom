@@ -667,46 +667,6 @@
       }
     },
     {
-      "id": "questions.reply",
-      "inventory_row": "chat.questions.reply",
-      "category": "chat",
-      "kind": "mutation",
-      "method": "POST",
-      "path": "/api/questions/reply",
-      "action": "questions.reply",
-      "ws_type": "webui_request",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 100000,
-        "max_response_bytes": 2097152,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
-      "id": "questions.read",
-      "inventory_row": "chat.questions.read",
-      "category": "chat",
-      "kind": "read",
-      "method": "GET",
-      "path": "/api/questions",
-      "action": null,
-      "ws_type": null,
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "none",
-      "bounds": {
-        "max_request_bytes": 100000,
-        "max_response_bytes": 2097152,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "chat.attach",
       "inventory_row": "chat.attach",
       "category": "chat",
@@ -1347,26 +1307,6 @@
       }
     },
     {
-      "id": "projects.decision.correct",
-      "inventory_row": "chat.projects.decision.correct",
-      "category": "chat",
-      "kind": "mutation",
-      "method": "POST",
-      "path": "/api/projects/decisions/correct",
-      "action": "projects.decision.correct",
-      "ws_type": "webui_request",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "projects.detail.read",
       "inventory_row": "chat.projects.detail",
       "category": "chat",
@@ -1447,46 +1387,6 @@
       }
     },
     {
-      "id": "projects.outcome.create",
-      "inventory_row": "chat.projects.outcome.create",
-      "category": "chat",
-      "kind": "mutation",
-      "method": "POST",
-      "path": "/api/projects/outcomes/create",
-      "action": "projects.outcome.create",
-      "ws_type": "webui_request",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
-      "id": "projects.outcome.update",
-      "inventory_row": "chat.projects.outcome.update",
-      "category": "chat",
-      "kind": "mutation",
-      "method": "POST",
-      "path": "/api/projects/outcomes/update",
-      "action": "projects.outcome.update",
-      "ws_type": "webui_request",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "projects.overview.read",
       "inventory_row": "chat.projects.overview",
       "category": "chat",
@@ -1547,26 +1447,6 @@
       }
     },
     {
-      "id": "projects.question.resolve",
-      "inventory_row": "chat.projects.question.resolve",
-      "category": "chat",
-      "kind": "mutation",
-      "method": "POST",
-      "path": "/api/projects/questions/resolve",
-      "action": "projects.question.resolve",
-      "ws_type": "webui_request",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "projects.worktree.discard",
       "inventory_row": "chat.projects.worktree.discard",
       "category": "chat",
@@ -1602,6 +1482,46 @@
       "bounds": {
         "max_request_bytes": 65536,
         "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "questions.read",
+      "inventory_row": "chat.questions.read",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/questions",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": 100000,
+        "max_response_bytes": 2097152,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "questions.reply",
+      "inventory_row": "chat.questions.reply",
+      "category": "chat",
+      "kind": "mutation",
+      "method": "POST",
+      "path": "/api/questions/reply",
+      "action": "questions.reply",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 100000,
+        "max_response_bytes": 2097152,
         "timeout_s": 30,
         "range_requests": false
       }

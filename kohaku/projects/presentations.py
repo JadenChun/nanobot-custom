@@ -17,10 +17,7 @@ from kohaku.projects.store import SchemaMigrationError, WorkStore
 
 PresentationItemType = Literal[
     "project",
-    "outcome",
     "assignment",
-    "question",
-    "decision",
     "proposal",
 ]
 PresentationResolutionStatus = Literal[
@@ -46,7 +43,7 @@ _ORDINAL_WORDS: dict[str, int] = {
     "tenth": 10,
 }
 
-_ORDINAL_SUFFIX_NOUNS = r"(?:one|item|option|choice|project|outcome|assignment|question|decision|proposal|card|entry)"
+_ORDINAL_SUFFIX_NOUNS = r"(?:one|item|option|choice|project|assignment|proposal|card|entry)"
 _WORD_ORDINAL_RE = re.compile(
     rf"^(?:the\s+)?({'|'.join(_ORDINAL_WORDS)})(?:\s+{_ORDINAL_SUFFIX_NOUNS})?$"
 )

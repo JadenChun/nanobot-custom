@@ -156,21 +156,14 @@ async def test_clean_creation_pragmas_and_reopen_persistence(tmp_path: Path) -> 
         assert busy_timeout == 5000
 
     project = await store.create_project(name="Acme Proposal", purpose="Client quote")
-    outcome = await store.create_outcome(
-        project_id=project.id,
-        objective="Deliver costed proposal",
-        criteria="Comparison + approved budget",
-    )
     asg = await store.link_session(
         origin=_origin("webui:acme-research"),
         project_id=project.id,
-        outcome_id=outcome.id,
         role="research",
         started_source_revision=3,
     )
     entry = await store.append_work_entry(
         project_id=project.id,
-        outcome_id=outcome.id,
         assignment_id=asg.id,
         kind="result",
         actor_kind="worker",
@@ -190,11 +183,9 @@ async def test_clean_creation_pragmas_and_reopen_persistence(tmp_path: Path) -> 
     reopened = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     assert await reopened.schema_version() == CURRENT_SCHEMA_VERSION
     got_project = await reopened.get_project(project.id)
-    got_outcome = await reopened.get_outcome(outcome.id)
     got_asg = await reopened.get_assignment(asg.id)
     got_entry = await reopened.get_work_entry(entry.id)
     assert got_project == project
-    assert got_outcome == outcome
     assert got_asg == asg
     assert got_entry == entry
 
@@ -286,7 +277,7 @@ async def test_schema_v2_creates_inc2_tables_and_supports_run_helpers(
     assert await store.run_write(_insert_exclusion) == 1
 
 
-async def test_folderless_project_shared_folder_projects_and_single_outcome_count(
+async def test_folderless_project_and_shared_folder_projects(
     tmp_path: Path,
 ) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
@@ -308,73 +299,35 @@ async def test_folderless_project_shared_folder_projects_and_single_outcome_coun
     assert beacon.workspace_refs == [shared_folder]
     assert internal.workspace_refs == [shared_folder]
 
-    # One Acme outcome with two linked sessions (Research + Drafting) must still count once
-    proposal = await store.create_outcome(
-        project_id=acme.id,
-        objective="Complete Acme proposal",
-        criteria="Quotes + budget + final draft",
-    )
+    # Two linked sessions on one Project are both listed
     research_asg = await store.link_session(
         origin=_origin("webui:acme-research"),
         project_id=acme.id,
-        outcome_id=proposal.id,
         role="Research",
     )
     drafting_asg = await store.link_session(
         origin=_origin("webui:acme-drafting"),
         project_id=acme.id,
-        outcome_id=proposal.id,
         role="Drafting",
     )
 
-    outcomes = await store.list_outcomes(project_id=acme.id)
-    assignments = await store.list_assignments(project_id=acme.id, outcome_id=proposal.id)
-    assert len(outcomes) == 1
-    assert outcomes[0].id == proposal.id
+    assignments = await store.list_assignments(project_id=acme.id)
     assert {a.id for a in assignments} == {research_asg.id, drafting_asg.id}
 
 
-async def test_cross_project_and_outcome_assignment_mismatch_rejected(tmp_path: Path) -> None:
+async def test_cross_project_assignment_reference_rejected(tmp_path: Path) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await store.initialize()
 
     proj_a = await store.create_project(name="Project A")
     proj_b = await store.create_project(name="Project B")
-    out_a1 = await store.create_outcome(project_id=proj_a.id, objective="Outcome A1")
-    out_a2 = await store.create_outcome(project_id=proj_a.id, objective="Outcome A2")
-
-    # Cannot link Outcome from Project A to Assignment in Project B
-    with pytest.raises(CrossProjectReferenceError):
-        await store.link_session(
-            origin=_origin("webui:b-worker"),
-            project_id=proj_b.id,
-            outcome_id=out_a1.id,
-            role="worker",
-        )
 
     asg_a1 = await store.link_session(
         origin=_origin("webui:a1-worker"),
         project_id=proj_a.id,
-        outcome_id=out_a1.id,
         role="worker",
     )
-    asg_a_general = await store.link_session(
-        origin=_origin("webui:a-general"),
-        project_id=proj_a.id,
-        outcome_id=None,
-        role="explorer",
-    )
-
-    # Cannot create work entry in Project B referencing Project A outcome or assignment
-    with pytest.raises(CrossProjectReferenceError):
-        await store.append_work_entry(
-            project_id=proj_b.id,
-            outcome_id=out_a1.id,
-            kind="note",
-            actor_kind="owner",
-            actor_id="owner",
-            payload=WorkEntryPayload(summary="Wrong project outcome"),
-        )
+    # Cannot create work entry in Project B referencing a Project A assignment
     with pytest.raises(CrossProjectReferenceError):
         await store.append_work_entry(
             project_id=proj_b.id,
@@ -385,33 +338,10 @@ async def test_cross_project_and_outcome_assignment_mismatch_rejected(tmp_path: 
             payload=WorkEntryPayload(summary="Wrong project assignment"),
         )
 
-    # Even within Project A, entry cannot set both outcome_id and assignment_id when they disagree
-    with pytest.raises(CrossProjectReferenceError):
-        await store.append_work_entry(
-            project_id=proj_a.id,
-            outcome_id=out_a2.id,
-            assignment_id=asg_a1.id,
-            kind="result",
-            actor_kind="worker",
-            actor_id="webui:a1-worker",
-            payload=WorkEntryPayload(summary="Mismatched outcome within same project"),
-        )
-    with pytest.raises(CrossProjectReferenceError):
-        await store.append_work_entry(
-            project_id=proj_a.id,
-            outcome_id=out_a1.id,
-            assignment_id=asg_a_general.id,
-            kind="result",
-            actor_kind="worker",
-            actor_id="webui:a-general",
-            payload=WorkEntryPayload(summary="Project-only assignment cannot claim outcome"),
-        )
-
     # Mismatched source_origin on payload is also rejected
     with pytest.raises(WorkStoreInvariantError):
         await store.append_work_entry(
             project_id=proj_a.id,
-            outcome_id=out_a1.id,
             assignment_id=asg_a1.id,
             kind="result",
             actor_kind="worker",
@@ -422,35 +352,21 @@ async def test_cross_project_and_outcome_assignment_mismatch_rejected(tmp_path: 
             ),
         )
 
-    # Verify SQLite composite foreign keys also enforce these invariants at raw SQL layer
+    # The composite foreign key enforces the same invariant at the raw SQL layer
     with store._connect() as conn:  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(
                 """
-                INSERT INTO assignments (
-                    id, project_id, outcome_id, role, store_identity, session_key,
-                    incarnation, generation, started_source_revision, ended_source_revision,
-                    active, revision, started_at, ended_at
-                ) VALUES (
-                    'raw_asg', ?, ?, 'worker', 'store-alpha', 'webui:raw',
-                    'inc-1', 0, 0, NULL, 1, 1, '2026-12-13T00:00:00+00:00', NULL
-                )
-                """,
-                (proj_b.id, out_a1.id),
-            )
-        with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                """
                 INSERT INTO work_entries (
-                    id, project_id, outcome_id, assignment_id, kind, actor_kind, actor_id,
+                    id, project_id, assignment_id, kind, actor_kind, actor_id,
                     operation_id, subject, prior_entry_id, revision, payload_json,
                     is_fixture, created_at
                 ) VALUES (
-                    'raw_ent', ?, ?, ?, 'note', 'owner', 'owner',
+                    'raw_ent', ?, ?, 'note', 'owner', 'owner',
                     NULL, NULL, NULL, 1, '{"summary": "bad"}', 0, '2026-12-13T00:00:00+00:00'
                 )
                 """,
-                (proj_a.id, out_a2.id, asg_a1.id),
+                (proj_b.id, asg_a1.id),
             )
 
 
@@ -459,14 +375,11 @@ async def test_unique_active_assignment_and_retired_history_preserved(tmp_path: 
     await store.initialize()
 
     proj = await store.create_project(name="Kohaku")
-    out_export = await store.create_outcome(project_id=proj.id, objective="CSV export")
-    out_reconnect = await store.create_outcome(project_id=proj.id, objective="Mobile reconnect")
 
     session_origin = _origin("webui:worker-1", store_identity="store-alpha", incarnation="inc-1")
     first = await store.link_session(
         origin=session_origin,
         project_id=proj.id,
-        outcome_id=out_export.id,
         role="developer",
         started_source_revision=2,
     )
@@ -476,7 +389,6 @@ async def test_unique_active_assignment_and_retired_history_preserved(tmp_path: 
         await store.link_session(
             origin=session_origin,
             project_id=proj.id,
-            outcome_id=out_reconnect.id,
             role="developer",
             started_source_revision=5,
         )
@@ -485,7 +397,6 @@ async def test_unique_active_assignment_and_retired_history_preserved(tmp_path: 
     other_store_asg = await store.link_session(
         origin=_origin("webui:worker-1", store_identity="store-beta"),
         project_id=proj.id,
-        outcome_id=out_reconnect.id,
         role="verifier",
     )
     assert other_store_asg.active is True
@@ -497,7 +408,6 @@ async def test_unique_active_assignment_and_retired_history_preserved(tmp_path: 
     second = await store.link_session(
         origin=new_origin,
         project_id=proj.id,
-        outcome_id=out_reconnect.id,
         role="developer",
         started_source_revision=0,
         retire_existing=True,
@@ -583,15 +493,6 @@ async def test_optimistic_revision_conflict_across_records_and_concurrent_writer
     assert len(failures) == 1
     assert isinstance(failures[0], RevisionConflictError)
 
-    # Outcome optimistic conflict
-    out = await writer_a.create_outcome(project_id=proj.id, objective="Initial")
-    updated_out = await writer_a.update_outcome(
-        out.id, expected_revision=out.revision, disposition="accepted"
-    )
-    assert updated_out.revision == 2
-    with pytest.raises(RevisionConflictError):
-        await writer_b.update_outcome(out.id, expected_revision=out.revision, held=True)
-
     # Assignment optimistic conflict
     asg = await writer_a.link_session(
         origin=_origin("webui:race"), project_id=proj.id, role="research"
@@ -603,63 +504,14 @@ async def test_optimistic_revision_conflict_across_records_and_concurrent_writer
     with pytest.raises(RevisionConflictError):
         await writer_b.retire_assignment(asg.id, expected_revision=asg.revision)
 
-    # Question resolution optimistic conflict + immutability of notes/results
-    question = await writer_a.append_work_entry(
-        project_id=proj.id,
-        kind="question",
-        actor_kind="worker",
-        actor_id="webui:drafting",
-        subject="budget_ceiling",
-        payload=WorkEntryPayload(
-            summary="Which budget ceiling should the proposal use?",
-            question_status="open",
-        ),
-    )
-    decision = await writer_a.append_work_entry(
-        project_id=proj.id,
-        kind="decision",
-        actor_kind="owner",
-        actor_id="desktop-owner",
-        subject="budget_ceiling",
-        payload=WorkEntryPayload(summary="RM 25,000", rationale="Client ceiling"),
-    )
-    resolved = await writer_a.resolve_question(
-        question.id,
-        expected_revision=question.revision,
-        question_status="resolved",
-        resolved_by_entry_id=decision.id,
-    )
-    assert resolved.revision == 2
-    assert resolved.payload.question_status == "resolved"
-    assert resolved.payload.resolved_by_entry_id == decision.id
-    with pytest.raises(RevisionConflictError):
-        await writer_b.resolve_question(
-            question.id,
-            expected_revision=question.revision,
-            question_status="resolved",
-            resolved_by_entry_id=decision.id,
-        )
-
-    note = await writer_a.append_work_entry(
-        project_id=proj.id,
-        kind="note",
-        actor_kind="owner",
-        actor_id="desktop-owner",
-        payload=WorkEntryPayload(summary="Immutable note"),
-    )
-    with pytest.raises(WorkStoreInvariantError):
-        await writer_a.resolve_question(note.id, expected_revision=note.revision)
-
 
 async def test_fixture_seeding_and_cleanup_round_trip(tmp_path: Path) -> None:
     store = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     await store.initialize()
 
     proj = await store.create_project(name="Acme")
-    outcome = await store.create_outcome(project_id=proj.id, objective="Finish proposal")
     real_entry = await store.append_work_entry(
         project_id=proj.id,
-        outcome_id=outcome.id,
         kind="note",
         actor_kind="owner",
         actor_id="desktop-owner",
@@ -667,26 +519,14 @@ async def test_fixture_seeding_and_cleanup_round_trip(tmp_path: Path) -> None:
     )
     f1 = await store.seed_fixture_entry(
         project_id=proj.id,
-        outcome_id=outcome.id,
         kind="result",
         payload=WorkEntryPayload(summary="Fixture quote 1"),
     )
     f2 = await store.seed_fixture_entry(
         project_id=proj.id,
-        outcome_id=outcome.id,
-        kind="question",
+        kind="note",
         prior_entry_id=f1.id,
-        payload=WorkEntryPayload(
-            summary="Fixture question?",
-            question_status="open",
-            external_wait=None,
-        ),
-    )
-    await store.update_outcome(
-        outcome.id,
-        expected_revision=outcome.revision,
-        next_entry_id=f2.id,
-        next_action="Answer fixture question",
+        payload=WorkEntryPayload(summary="Fixture follow-up"),
     )
 
     all_entries = await store.list_work_entries(project_id=proj.id, include_fixtures=True)
@@ -700,9 +540,6 @@ async def test_fixture_seeding_and_cleanup_round_trip(tmp_path: Path) -> None:
     reopened = WorkStore.for_runtime(tmp_path, owner_store_id="owner-main")
     remaining = await reopened.list_work_entries(project_id=proj.id, include_fixtures=True)
     assert [e.id for e in remaining] == [real_entry.id]
-    refreshed_outcome = await reopened.get_outcome(outcome.id)
-    assert refreshed_outcome is not None
-    assert refreshed_outcome.next_entry_id is None
 
 
 @pytest.mark.parametrize("version", [4, 6])

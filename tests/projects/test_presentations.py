@@ -112,7 +112,7 @@ async def test_origin_and_audience_isolation(tmp_path: Path) -> None:
         items=[
             PresentationItem(
                 ordinal=1,
-                item_type="question",
+                item_type="assignment",
                 item_id="ent_q1",
                 project_id="proj_acme",
                 revision=1,
@@ -171,7 +171,7 @@ async def test_expired_prose_ambiguous_and_out_of_range_clarifications(tmp_path:
         items=[
             PresentationItem(
                 ordinal=1,
-                item_type="question",
+                item_type="assignment",
                 item_id="ent_q1",
                 project_id="proj_acme",
                 revision=1,
@@ -179,7 +179,7 @@ async def test_expired_prose_ambiguous_and_out_of_range_clarifications(tmp_path:
             ),
             PresentationItem(
                 ordinal=2,
-                item_type="question",
+                item_type="assignment",
                 item_id="ent_q2",
                 project_id="proj_acme2",
                 revision=1,

@@ -6,11 +6,11 @@ import type { WorkProposalPayload } from "@/lib/projects-types";
 function proposal(id = "prop_1"): WorkProposalPayload {
   return {
     proposal_id: id, presentation_id: null, mode: "reuse_idle", executable_in_inc3: false,
-    project_id: "p", project_name: "Project", outcome_id: "o", outcome_objective: "Draft",
+    project_id: "p", project_name: "Project",
     destination_assignment_id: "a", destination_session_key: "websocket:draft", destination_label: "Drafting",
     role: "writing", instruction: "Draft it", source_evidence: [], model_choice: null,
     workspace_scope: { folder_path: null, shared_context_summary: "Project context", grants_new_access: false },
-    fit_rationale: "An idle worker", warnings: [], clarification_prompt: null, owner_action_hint: null,
+    fit_rationale: "An idle worker", warnings: [], clarification_prompt: null,
   };
 }
 
@@ -30,7 +30,6 @@ describe("extractWorkProposals", () => {
     { workspace_scope: [] }, { model_choice: { preset: "x" } }, { source_evidence: [{}] },
     { warnings: "warning" }, { step_revision: 0 }, { assignment_revision: true },
     { required_inputs: { budget: -1 } }, { expected_origin: { session_key: "websocket:draft" } },
-    { owner_action_hint: { action: "projects.question.resolve", payload: [] } },
     { workspace_scope: { folder_path: null, shared_context_summary: "", grants_new_access: true } },
   ])("rejects malformed nested fields %j", fields => {
     expect(extract([message(JSON.stringify({ ...proposal(), ...fields }))])).toEqual([]);
@@ -40,6 +39,14 @@ describe("extractWorkProposals", () => {
     expect(extract([message(JSON.stringify(old))])).toEqual([old]);
     const nullable = { ...old, step_id: null, step_revision: null, required_inputs: null, expected_origin: null };
     expect(extract([message(nullable)])).toEqual([nullable]);
+  });
+  it("skips an old confirm_decision card in saved history and keeps the others", () => {
+    const retired = {
+      ...proposal("retired"), mode: "confirm_decision", outcome_id: "o",
+      owner_action_hint: { action: "projects.question.resolve", payload: {} },
+    };
+    const older = { ...proposal("older"), outcome_id: "o", outcome_objective: "Draft" };
+    expect(extract([message(JSON.stringify(retired)), message(older)])).toEqual([older]);
   });
   it("only reads completed proposal tool results in the designated Home chat", () => {
     const p = proposal();

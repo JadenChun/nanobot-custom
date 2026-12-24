@@ -25,7 +25,6 @@ from kohaku.projects.model_routing import (
 )
 from kohaku.projects.models import (
     AssignmentRecord,
-    OutcomeRecord,
     ProjectRecord,
     SourceOrigin,
     WorkEntryKind,
@@ -66,18 +65,8 @@ ProposalMode = Literal[
     "steer_active",
     "queue_next_turn",
     "start_fresh",
-    "confirm_decision",
     "clarify",
 ]
-EXECUTABLE_INC3_OWNER_ACTIONS: frozenset[str] = frozenset(
-    {
-        "projects.question.resolve",
-        "projects.decision.correct",
-        "projects.outcome.update",
-        "projects.assignment.attach",
-    }
-)
-
 _NEGATIVE_INSTRUCTION_RE = re.compile(
     r"(?:"
     r"\b(?:don['’]?t|do\s+not|never|avoid|exclude|reject|stop)\s+"
@@ -121,13 +110,6 @@ class ProposalWorkspaceScope(BaseModel):
     grants_new_access: Literal[False] = False
 
 
-class ProposalOwnerActionHint(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    action: str
-    payload: dict[str, Any] = Field(default_factory=dict)
-
-
 class _ProposalDispatchContext(BaseModel):
     """One complete, gateway-read dispatch snapshot; never model arguments."""
 
@@ -137,7 +119,6 @@ class _ProposalDispatchContext(BaseModel):
     step_id: str
     step_revision: PositiveInt
     assignment_revision: PositiveInt
-    required_inputs: dict[str, PositiveInt]
     expected_origin: SourceOrigin
     target_run_id: str | None = None
     target_turn_id: str | None = None
@@ -164,11 +145,10 @@ class WorkProposalPayload(BaseModel):
     replacement: str | None = None
     presentation_id: str | None = None
     mode: ProposalMode
-    executable_in_inc3: bool
+    # Always false: proposals carry no owner action. The app requires the field.
+    executable_in_inc3: Literal[False] = False
     project_id: str | None = None
     project_name: str | None = None
-    outcome_id: str | None = None
-    outcome_objective: str | None = None
     destination_assignment_id: str | None = None
     destination_session_key: str | None = None
     destination_label: str | None = None
@@ -181,11 +161,9 @@ class WorkProposalPayload(BaseModel):
     fit_rationale: str
     warnings: list[str] = Field(default_factory=list)
     clarification_prompt: str | None = None
-    owner_action_hint: ProposalOwnerActionHint | None = None
     step_id: str | None = None
     step_revision: PositiveInt | None = None
     assignment_revision: PositiveInt | None = None
-    required_inputs: dict[str, PositiveInt] | None = None
     expected_origin: SourceOrigin | None = None
     target_run_id: str | None = None
     target_turn_id: str | None = None
@@ -228,15 +206,6 @@ def _resolve_home_key(
     return provider
 
 
-def _all_assignment_rows(
-    project: ProjectOverviewPayload,
-) -> list[SessionAssignmentRowPayload]:
-    return [
-        *[row for outcome in project.outcomes for row in outcome.sessions],
-        *project.project_sessions,
-    ]
-
-
 def _project_matches_query(
     project: ProjectOverviewPayload,
     query: str,
@@ -247,12 +216,10 @@ def _project_matches_query(
         project.name,
         project.purpose,
         project.summary,
-        *(o.id for o in project.outcomes),
-        *(o.objective for o in project.outcomes),
-        *(r.assignment_id for r in _all_assignment_rows(project)),
-        *(r.role for r in _all_assignment_rows(project)),
-        *(r.title for r in _all_assignment_rows(project)),
-        *(r.session_key for r in _all_assignment_rows(project)),
+        *(r.assignment_id for r in project.project_sessions),
+        *(r.role for r in project.project_sessions),
+        *(r.title for r in project.project_sessions),
+        *(r.session_key for r in project.project_sessions),
         *(a.id for a in project.attention_items),
         *(a.title for a in project.attention_items),
         *(a.prompt for a in project.attention_items),
@@ -270,7 +237,7 @@ def _serialize_project_match(
     project: ProjectOverviewPayload,
     detail: ProjectDetailResponse | None = None,
 ) -> dict[str, Any]:
-    rows = _all_assignment_rows(project)
+    rows = project.project_sessions
     result: dict[str, Any] = {
         "project_id": project.id,
         "name": project.name,
@@ -278,22 +245,9 @@ def _serialize_project_match(
         "workspace_refs": list(project.workspace_refs),
         "revision": project.revision,
         "counts": project.counts.model_dump(mode="json"),
-        "outcomes": [
-            {
-                "outcome_id": o.id,
-                "objective": o.objective,
-                "disposition": o.disposition,
-                "held": o.held,
-                "readiness_label": o.readiness_label,
-                "next_action": o.next_action,
-                "revision": o.revision,
-            }
-            for o in project.outcomes
-        ],
         "assignments": [
             {
                 "assignment_id": r.assignment_id,
-                "outcome_id": r.outcome_id,
                 "role": r.role,
                 "title": r.title,
                 "session_key": r.session_key,
@@ -344,8 +298,6 @@ def _serialize_project_match(
                 "kind": a.kind,
                 "title": a.title,
                 "prompt": a.prompt,
-                "question_entry_id": a.question_entry_id,
-                "question_revision": a.question_revision,
                 "assignment_id": a.assignment_id,
             }
             for a in project.attention_items
@@ -356,7 +308,6 @@ def _serialize_project_match(
         result["archived_sessions"] = [
             {
                 "assignment_id": r.assignment_id,
-                "outcome_id": r.outcome_id,
                 "role": r.role,
                 "title": r.title,
                 "session_key": r.session_key,
@@ -365,10 +316,6 @@ def _serialize_project_match(
                 "revision": r.assignment_revision,
             }
             for r in detail.archived_sessions[-20:]
-        ]
-        result["decisions"] = [d.model_dump(mode="json") for d in detail.decisions]
-        result["flagged_results"] = [
-            f.model_dump(mode="json") for f in detail.flagged_results
         ]
     return result
 
@@ -394,8 +341,8 @@ class LookupProjectWorkTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Read-only lookup across non-archived Projects, outcomes, assignments, "
-            "decisions, and open questions. Use this to check omitted candidates before "
+            "Read-only lookup across non-archived Projects, their assignments, open questions, "
+            "and pending approvals. Use this to check omitted candidates before "
             "claiming uniqueness or to revalidate stale facts. Never exposes hidden or archived projects."
         )
 
@@ -410,7 +357,7 @@ class LookupProjectWorkTool(Tool):
                 },
                 "project_id": {
                     "type": "string",
-                    "description": "Optional project ID to inspect fresh details and decisions.",
+                    "description": "Optional project ID to inspect fresh details.",
                 },
                 "limit": {
                     "type": "integer",
@@ -521,17 +468,11 @@ def _load_records_for_proposal_in_tx(
     *,
     project_id: str | None,
     evidence_ids: Sequence[str],
-    question_entry_id: str | None,
-    decision_entry_id: str | None,
 ) -> dict[str, Any]:
     entries_by_id: dict[str, WorkEntryRecord] = {}
     artifacts_by_id: dict[str, tuple[str, str, str]] = {}
 
-    query_ids = list(dict.fromkeys([
-        *(eid.strip() for eid in evidence_ids if eid.strip()),
-        *([question_entry_id.strip()] if question_entry_id and question_entry_id.strip() else []),
-        *([decision_entry_id.strip()] if decision_entry_id and decision_entry_id.strip() else []),
-    ]))
+    query_ids = list(dict.fromkeys(eid.strip() for eid in evidence_ids if eid.strip()))
     if query_ids:
         placeholders = ",".join("?" for _ in query_ids)
         rows = conn.execute(
@@ -540,13 +481,12 @@ def _load_records_for_proposal_in_tx(
         ).fetchall()
         for row in rows:
             kind_raw = _col_str(row, "kind")
-            if kind_raw not in {"result", "note", "decision", "question"}:
+            if kind_raw not in {"result", "note"}:
                 continue
             payload = WorkEntryPayload.model_validate_json(_col_str(row, "payload_json"))
             entry = WorkEntryRecord(
                 id=_col_str(row, "id"),
                 project_id=_col_str(row, "project_id"),
-                outcome_id=_col_opt_str(row, "outcome_id"),
                 assignment_id=_col_opt_str(row, "assignment_id"),
                 kind=cast(WorkEntryKind, kind_raw),
                 actor_kind=_col_str(row, "actor_kind"),
@@ -572,7 +512,6 @@ def _load_records_for_proposal_in_tx(
             )
 
     project: ProjectRecord | None = None
-    outcomes: dict[str, OutcomeRecord] = {}
     assignments: dict[str, AssignmentRecord] = {}
     if project_id is not None:
         proj_row = conn.execute(
@@ -594,31 +533,6 @@ def _load_records_for_proposal_in_tx(
                 created_at=datetime.fromisoformat(_col_str(proj_row, "created_at")),
                 updated_at=datetime.fromisoformat(_col_str(proj_row, "updated_at")),
             )
-            for out_row in conn.execute(
-                "SELECT * FROM outcomes WHERE project_id = ?", (project_id,)
-            ).fetchall():
-                disp_raw = _col_str(out_row, "disposition")
-                disp = (
-                    "accepted"
-                    if disp_raw == "accepted"
-                    else "cancelled"
-                    if disp_raw == "cancelled"
-                    else "open"
-                )
-                out_rec = OutcomeRecord(
-                    id=_col_str(out_row, "id"),
-                    project_id=_col_str(out_row, "project_id"),
-                    objective=_col_str(out_row, "objective"),
-                    criteria=_col_str(out_row, "criteria"),
-                    disposition=disp,
-                    held=bool(_col_int(out_row, "held")),
-                    next_entry_id=_col_opt_str(out_row, "next_entry_id"),
-                    next_action=_col_opt_str(out_row, "next_action"),
-                    revision=_col_int(out_row, "revision"),
-                    created_at=datetime.fromisoformat(_col_str(out_row, "created_at")),
-                    updated_at=datetime.fromisoformat(_col_str(out_row, "updated_at")),
-                )
-                outcomes[out_rec.id] = out_rec
             for asg_row in conn.execute(
                 "SELECT * FROM assignments WHERE project_id = ?", (project_id,)
             ).fetchall():
@@ -627,7 +541,6 @@ def _load_records_for_proposal_in_tx(
                 asg_rec = AssignmentRecord(
                     id=_col_str(asg_row, "id"),
                     project_id=_col_str(asg_row, "project_id"),
-                    outcome_id=_col_opt_str(asg_row, "outcome_id"),
                     role=_col_str(asg_row, "role"),
                     origin=SourceOrigin(
                         store_identity=_col_str(asg_row, "store_identity"),
@@ -653,7 +566,6 @@ def _load_records_for_proposal_in_tx(
 
     return {
         "project": project,
-        "outcomes": outcomes,
         "assignments": assignments,
         "entries_by_id": entries_by_id,
         "artifacts_by_id": artifacts_by_id,
@@ -750,7 +662,6 @@ class ProposeWorkActionTool(Tool):
                         "steer_active",
                         "queue_next_turn",
                         "start_fresh",
-                        "confirm_decision",
                         "clarify",
                         "dismiss",
                     ],
@@ -763,10 +674,6 @@ class ProposeWorkActionTool(Tool):
                 "project_id": {
                     "type": "string",
                     "description": "Target non-archived project ID.",
-                },
-                "outcome_id": {
-                    "type": "string",
-                    "description": "Target outcome ID within the project.",
                 },
                 "destination_assignment_id": {
                     "type": "string",
@@ -785,7 +692,7 @@ class ProposeWorkActionTool(Tool):
                     "maxLength": 160,
                     "description": (
                         "For dispatch, describe the proposed work in one short sentence for the owner. "
-                        "Start with a verb. Include the goal and any approval boundary. "
+                        "Start with a verb. Say what it achieves and any approval boundary. "
                         "Keep technical steps in instruction."
                     ),
                 },
@@ -828,32 +735,6 @@ class ProposeWorkActionTool(Tool):
                     "type": "string",
                     "enum": ["local", "cloud"],
                     "description": "Optional user-requested execution locality constraint.",
-                },
-                "question_entry_id": {
-                    "type": "string",
-                    "description": "Open question entry ID for confirm_decision (projects.question.resolve).",
-                },
-                "decision_entry_id": {
-                    "type": "string",
-                    "description": "Existing decision entry ID for confirm_decision (projects.decision.correct).",
-                },
-                "decision_value": {
-                    "type": "string",
-                    "description": "Proposed answer or corrected decision value for owner confirmation.",
-                },
-                "owner_action": {
-                    "type": "string",
-                    "enum": [
-                        "projects.question.resolve",
-                        "projects.decision.correct",
-                        "projects.outcome.update",
-                        "projects.assignment.attach",
-                    ],
-                    "description": "Existing Increment-2 owner action for confirm_decision.",
-                },
-                "attach_session_key": {
-                    "type": "string",
-                    "description": "Target session key when owner_action is projects.assignment.attach.",
                 },
                 "record_presentation": {
                     "type": "boolean",
@@ -932,14 +813,12 @@ class ProposeWorkActionTool(Tool):
                 "steer_active",
                 "queue_next_turn",
                 "start_fresh",
-                "confirm_decision",
                 "clarify",
             }
             else "clarify"
         )
 
         project_id = _opt_str(params.get("project_id"))
-        outcome_id = _opt_str(params.get("outcome_id"))
         dest_assignment_id = _opt_str(params.get("destination_assignment_id"))
         role = _opt_str(params.get("role"))
         session_title_arg = _opt_str(params.get("session_title"))
@@ -959,11 +838,6 @@ class ProposeWorkActionTool(Tool):
         requested_locality: ModelLocality | None = (
             cast(ModelLocality, raw_loc) if raw_loc in {"local", "cloud"} else None
         )
-        question_entry_id = _opt_str(params.get("question_entry_id"))
-        decision_entry_id = _opt_str(params.get("decision_entry_id"))
-        decision_value = _opt_str(params.get("decision_value"))
-        owner_action_arg = _opt_str(params.get("owner_action"))
-        attach_session_key = _opt_str(params.get("attach_session_key"))
         record_presentation = bool(params.get("record_presentation", True))
 
         raw_evidence_ids = params.get("evidence_ids")
@@ -974,18 +848,15 @@ class ProposeWorkActionTool(Tool):
         )
 
         # 1. Negative instructions must NEVER save or propose an affirmative commitment.
-        if _check_negative_instruction(user_intent, decision_value):
+        if _check_negative_instruction(user_intent):
             warnings.append("negative_instruction_requires_clarification")
             return await self._finalize(
                 req_ctx=req_ctx,
                 record_presentation=record_presentation,
                 proposal_id=proposal_id,
                 mode="clarify",
-                executable_in_inc3=False,
                 project_id=project_id,
                 project_name=None,
-                outcome_id=outcome_id,
-                outcome_objective=None,
                 dest_assignment_id=None,
                 dest_session_key=None,
                 dest_label=None,
@@ -998,10 +869,9 @@ class ProposeWorkActionTool(Tool):
                 fit_rationale="Negative instruction detected; clarification is required before acting.",
                 warnings=warnings,
                 clarification_prompt=(
-                    "You specified what NOT to use. No value was saved; please state the exact "
-                    "value or action you want to confirm or send."
+                    "You specified what NOT to use. Nothing was saved; please state the exact "
+                    "action you want to send."
                 ),
-                owner_action_hint=None,
             )
 
         # 2. Resolve presentation card reference if provided.
@@ -1050,14 +920,8 @@ class ProposeWorkActionTool(Tool):
                         prompt="The referenced card item belongs to a different project than the requested project_id.",
                     )
                 project_id = resolved_card_item.project_id
-            if resolved_card_item.item_type == "outcome" and outcome_id is None:
-                outcome_id = resolved_card_item.item_id
-            elif resolved_card_item.item_type == "assignment" and dest_assignment_id is None:
+            if resolved_card_item.item_type == "assignment" and dest_assignment_id is None:
                 dest_assignment_id = resolved_card_item.item_id
-            elif resolved_card_item.item_type == "question" and question_entry_id is None:
-                question_entry_id = resolved_card_item.item_id
-            elif resolved_card_item.item_type == "decision" and decision_entry_id is None:
-                decision_entry_id = resolved_card_item.item_id
 
         # 3. Resolve target project (non-archived only).
         visible_overview = await self._projection.overview(
@@ -1142,18 +1006,15 @@ class ProposeWorkActionTool(Tool):
                     prompt=f"Multiple active projects match ({top_names}); which one are you asking about?",
                 )
 
-        # Load authoritative WorkStore records for project + evidence/question/decision.
+        # Load authoritative WorkStore records for the project and its evidence.
         db_state = await self._store.run_read(
             lambda conn: _load_records_for_proposal_in_tx(
                 conn,
                 project_id=project_id,
                 evidence_ids=evidence_ids,
-                question_entry_id=question_entry_id,
-                decision_entry_id=decision_entry_id,
             )
         )
         project_rec: ProjectRecord | None = db_state["project"]
-        outcomes_map: dict[str, OutcomeRecord] = db_state["outcomes"]
         assignments_map: dict[str, AssignmentRecord] = db_state["assignments"]
         entries_by_id: dict[str, WorkEntryRecord] = db_state["entries_by_id"]
         artifacts_by_id: dict[str, tuple[str, str, str]] = db_state["artifacts_by_id"]
@@ -1175,15 +1036,9 @@ class ProposeWorkActionTool(Tool):
             stale_rev = False
             if resolved_card_item.item_type == "project" and project_rec is not None:
                 stale_rev = project_rec.revision != resolved_card_item.revision
-            elif resolved_card_item.item_type == "outcome":
-                out_rec = outcomes_map.get(resolved_card_item.item_id)
-                stale_rev = out_rec is None or out_rec.revision != resolved_card_item.revision
             elif resolved_card_item.item_type == "assignment":
                 asg_rec = assignments_map.get(resolved_card_item.item_id)
                 stale_rev = asg_rec is None or not asg_rec.active or asg_rec.revision != resolved_card_item.revision
-            elif resolved_card_item.item_type in {"question", "decision"}:
-                ent_rec = entries_by_id.get(resolved_card_item.item_id)
-                stale_rev = ent_rec is None or ent_rec.revision != resolved_card_item.revision
             if stale_rev:
                 warnings.append("stale_presentation_revision")
                 return await self._clarify_from_error(
@@ -1200,25 +1055,6 @@ class ProposeWorkActionTool(Tool):
                     ),
                 )
 
-        # Validate outcome if provided.
-        matched_outcome: OutcomeRecord | None = None
-        if outcome_id is not None:
-            matched_outcome = outcomes_map.get(outcome_id)
-            if matched_outcome is None or (
-                project_id is not None and matched_outcome.project_id != project_id
-            ):
-                warnings.append("outcome_not_found_or_mismatch")
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_id,
-                    project_name=project_rec.name if project_rec else None,
-                    role=role,
-                    warnings=warnings,
-                    prompt="Target outcome does not exist in the selected project.",
-                )
-
         # Validate source evidence strictly within the same project.
         verified_evidence: list[ProposalSourceEvidence] = []
         has_invalid_evidence = False
@@ -1229,8 +1065,6 @@ class ProposeWorkActionTool(Tool):
                 verified = same_project
                 if not same_project:
                     has_invalid_evidence = True
-                if same_project and entry.payload.needs_review:
-                    warnings.append("evidence_flagged_for_review")
                 label = (
                     f"{entry.subject}: {entry.payload.summary} (rev {entry.revision})"
                     if entry.subject
@@ -1278,8 +1112,6 @@ class ProposeWorkActionTool(Tool):
                 proposal_id=proposal_id,
                 project_id=project_id,
                 project_name=project_rec.name if project_rec else None,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 role=role,
                 warnings=warnings,
                 source_evidence=verified_evidence,
@@ -1289,7 +1121,7 @@ class ProposeWorkActionTool(Tool):
         # Resolve destination assignment row when applicable.
         dest_row: SessionAssignmentRowPayload | None = None
         if matched_project is not None:
-            proj_rows = {r.assignment_id: r for r in _all_assignment_rows(matched_project)}
+            proj_rows = {r.assignment_id: r for r in matched_project.project_sessions}
             if dest_assignment_id is not None:
                 dest_row = proj_rows.get(dest_assignment_id)
                 if dest_row is None:
@@ -1300,8 +1132,6 @@ class ProposeWorkActionTool(Tool):
                         proposal_id=proposal_id,
                         project_id=project_id,
                         project_name=project_rec.name if project_rec else None,
-                        outcome_id=outcome_id,
-                        outcome_objective=matched_outcome.objective if matched_outcome else None,
                         role=role,
                         warnings=warnings,
                         source_evidence=verified_evidence,
@@ -1309,8 +1139,6 @@ class ProposeWorkActionTool(Tool):
                     )
             elif requested_mode in {"reuse_idle", "steer_active", "queue_next_turn"}:
                 candidates = list(proj_rows.values())
-                if outcome_id is not None:
-                    candidates = [r for r in candidates if r.outcome_id == outcome_id]
                 if role is not None:
                     role_filtered = [r for r in candidates if r.role.lower() == role.lower()]
                     if role_filtered:
@@ -1326,20 +1154,14 @@ class ProposeWorkActionTool(Tool):
                         proposal_id=proposal_id,
                         project_id=project_id,
                         project_name=project_rec.name if project_rec else None,
-                        outcome_id=outcome_id,
-                        outcome_objective=matched_outcome.objective if matched_outcome else None,
                         role=role,
                         warnings=warnings,
                         source_evidence=verified_evidence,
                         prompt="Please specify which active worker session should receive this instruction.",
                     )
 
-        if dest_row is not None:
-            if outcome_id is None and dest_row.outcome_id is not None:
-                outcome_id = dest_row.outcome_id
-                matched_outcome = outcomes_map.get(outcome_id)
-            if role is None:
-                role = dest_row.role
+        if dest_row is not None and role is None:
+            role = dest_row.role
 
         # Verify model choice + locality BEFORE returning any actionable or send proposal.
         config = self._current_config()
@@ -1364,8 +1186,6 @@ class ProposeWorkActionTool(Tool):
                     proposal_id=proposal_id,
                     project_id=project_id,
                     project_name=project_rec.name if project_rec else None,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
@@ -1378,11 +1198,8 @@ class ProposeWorkActionTool(Tool):
                     record_presentation=record_presentation,
                     proposal_id=proposal_id,
                     mode="clarify",
-                    executable_in_inc3=False,
                     project_id=project_id,
                     project_name=project_rec.name if project_rec else None,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     dest_assignment_id=dest_assignment_id,
                     dest_session_key=dest_row.session_key if dest_row else None,
                     dest_label=dest_row.title if dest_row else None,
@@ -1400,7 +1217,6 @@ class ProposeWorkActionTool(Tool):
                         f"({resolved_model_choice.provider} / {resolved_model_choice.model}). "
                         "Choose a matching preset or relax the locality requirement."
                     ),
-                    owner_action_hint=None,
                 )
         elif requested_locality is not None:
             warnings.append("locality_unverified")
@@ -1410,8 +1226,6 @@ class ProposeWorkActionTool(Tool):
                 proposal_id=proposal_id,
                 project_id=project_id,
                 project_name=project_rec.name if project_rec else None,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 role=role,
                 warnings=warnings,
                 source_evidence=verified_evidence,
@@ -1425,11 +1239,7 @@ class ProposeWorkActionTool(Tool):
             else None
         )
         evidence_summary = ", ".join(ev.label for ev in verified_evidence[:3]) or "no external evidence"
-        scope_summary = (
-            f"Outcome objective + {evidence_summary} (no unrelated projects)"
-            if matched_outcome is not None
-            else f"Project summary + {evidence_summary} (no unrelated projects)"
-        )
+        scope_summary = f"Project summary + {evidence_summary} (no unrelated projects)"
 
         # Mode-specific validation
         if requested_mode == "clarify":
@@ -1438,11 +1248,8 @@ class ProposeWorkActionTool(Tool):
                 record_presentation=record_presentation,
                 proposal_id=proposal_id,
                 mode="clarify",
-                executable_in_inc3=False,
                 project_id=project_id,
                 project_name=project_rec.name if project_rec else None,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 dest_assignment_id=dest_assignment_id,
                 dest_session_key=dest_row.session_key if dest_row else None,
                 dest_label=dest_row.title if dest_row else None,
@@ -1454,8 +1261,7 @@ class ProposeWorkActionTool(Tool):
                 shared_context_summary=scope_summary,
                 fit_rationale="Clarification requested before proposing a work action.",
                 warnings=warnings,
-                clarification_prompt="Please clarify the target project, value, or action you would like to take.",
-                owner_action_hint=None,
+                clarification_prompt="Please clarify the target project or action you would like to take.",
             )
 
         if requested_mode == "read_only":
@@ -1464,11 +1270,8 @@ class ProposeWorkActionTool(Tool):
                 record_presentation=record_presentation,
                 proposal_id=proposal_id,
                 mode="read_only",
-                executable_in_inc3=False,
                 project_id=project_id,
                 project_name=project_rec.name if project_rec else None,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 dest_assignment_id=dest_row.assignment_id if dest_row else None,
                 dest_session_key=dest_row.session_key if dest_row else None,
                 dest_label=dest_row.title if dest_row else None,
@@ -1481,32 +1284,9 @@ class ProposeWorkActionTool(Tool):
                 fit_rationale="Status or progress question can be answered directly from authorized project state.",
                 warnings=warnings,
                 clarification_prompt=None,
-                owner_action_hint=None,
             )
 
-        if requested_mode == "confirm_decision":
-            return await self._handle_confirm_decision(
-                req_ctx=req_ctx,
-                record_presentation=record_presentation,
-                proposal_id=proposal_id,
-                project_rec=project_rec,
-                matched_outcome=matched_outcome,
-                dest_row=dest_row,
-                role=role,
-                owner_action_arg=owner_action_arg,
-                question_entry_id=question_entry_id,
-                decision_entry_id=decision_entry_id,
-                decision_value=decision_value,
-                attach_session_key=attach_session_key,
-                entries_by_id=entries_by_id,
-                verified_evidence=verified_evidence,
-                proposal_model_choice=proposal_model_choice,
-                folder_path=folder_path,
-                scope_summary=scope_summary,
-                warnings=warnings,
-            )
-
-        # Routed send modes (suggest-only in Inc 3: executable_in_inc3 is ALWAYS False).
+        # Routed send modes (suggest-only in Inc 3).
         if requested_mode == "start_fresh":
             if not instruction:
                 warnings.append("missing_instruction")
@@ -1516,8 +1296,6 @@ class ProposeWorkActionTool(Tool):
                     proposal_id=proposal_id,
                     project_id=project_id,
                     project_name=project_rec.name if project_rec else None,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
@@ -1526,8 +1304,7 @@ class ProposeWorkActionTool(Tool):
             fresh_label = session_title_arg
             if not fresh_label:
                 candidate = (
-                    (matched_outcome.objective if matched_outcome else None)
-                    or user_intent
+                    user_intent
                     or (f"{project_rec.name} ({role})" if project_rec and role else None)
                     or (project_rec.name if project_rec else None)
                 )
@@ -1541,11 +1318,8 @@ class ProposeWorkActionTool(Tool):
                 record_presentation=record_presentation,
                 proposal_id=proposal_id,
                 mode="start_fresh",
-                executable_in_inc3=False,
                 project_id=project_id,
                 project_name=project_rec.name if project_rec else None,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 dest_assignment_id=None,
                 dest_session_key=None,
                 dest_label=fresh_label,
@@ -1560,7 +1334,6 @@ class ProposeWorkActionTool(Tool):
                 ),
                 warnings=warnings,
                 clarification_prompt=None,
-                owner_action_hint=None,
             )
 
         assert dest_row is not None and project_rec is not None
@@ -1572,8 +1345,6 @@ class ProposeWorkActionTool(Tool):
                 proposal_id=proposal_id,
                 project_id=project_id,
                 project_name=project_rec.name,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 role=role,
                 warnings=warnings,
                 source_evidence=verified_evidence,
@@ -1591,8 +1362,6 @@ class ProposeWorkActionTool(Tool):
                 proposal_id=proposal_id,
                 project_id=project_id,
                 project_name=project_rec.name,
-                outcome_id=outcome_id,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
                 role=role,
                 warnings=warnings,
                 source_evidence=verified_evidence,
@@ -1624,8 +1393,6 @@ class ProposeWorkActionTool(Tool):
                     proposal_id=proposal_id,
                     project_id=project_id,
                     project_name=project_rec.name,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
@@ -1635,7 +1402,6 @@ class ProposeWorkActionTool(Tool):
                 project_id=project_rec.id,
                 session_key=dest_row.session_key,
                 role=dest_row.role,
-                outcome_id=outcome_id,
                 expected_origin=dest_row.origin,
                 source_reader=self._source_reader,
                 run_state_reader=self._run_state_reader,
@@ -1655,8 +1421,6 @@ class ProposeWorkActionTool(Tool):
                     proposal_id=proposal_id,
                     project_id=project_id,
                     project_name=project_rec.name,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
@@ -1667,11 +1431,7 @@ class ProposeWorkActionTool(Tool):
                     "Previous turn was interrupted during a tool call. External effects may "
                     "have completed — check outputs before confirming."
                 )
-            rationale = (
-                f"{dest_row.title} is idle on {project_rec.name}"
-                + (f" / {matched_outcome.objective}" if matched_outcome else "")
-                + " with compatible scope."
-            )
+            rationale = f"{dest_row.title} is idle on {project_rec.name} with compatible scope."
         elif requested_mode == "steer_active":
             if dest_row.live_activity.state != "running":
                 warnings.append(f"cannot_steer_{dest_row.live_activity.state}")
@@ -1691,8 +1451,6 @@ class ProposeWorkActionTool(Tool):
                     proposal_id=proposal_id,
                     project_id=project_id,
                     project_name=project_rec.name,
-                    outcome_id=outcome_id,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
                     role=role,
                     warnings=warnings,
                     source_evidence=verified_evidence,
@@ -1713,11 +1471,8 @@ class ProposeWorkActionTool(Tool):
             record_presentation=record_presentation,
             proposal_id=proposal_id,
             mode=requested_mode,
-            executable_in_inc3=False,
             project_id=project_rec.id,
             project_name=project_rec.name,
-            outcome_id=outcome_id,
-            outcome_objective=matched_outcome.objective if matched_outcome else None,
             dest_assignment_id=dest_row.assignment_id,
             dest_session_key=dest_row.session_key,
             dest_label=dest_row.title,
@@ -1730,233 +1485,6 @@ class ProposeWorkActionTool(Tool):
             fit_rationale=rationale,
             warnings=warnings,
             clarification_prompt=None,
-            owner_action_hint=None,
-        )
-
-    async def _handle_confirm_decision(
-        self,
-        *,
-        req_ctx: RequestContext | None,
-        record_presentation: bool,
-        proposal_id: str,
-        project_rec: ProjectRecord | None,
-        matched_outcome: OutcomeRecord | None,
-        dest_row: SessionAssignmentRowPayload | None,
-        role: str | None,
-        owner_action_arg: str | None,
-        question_entry_id: str | None,
-        decision_entry_id: str | None,
-        decision_value: str | None,
-        attach_session_key: str | None,
-        entries_by_id: Mapping[str, WorkEntryRecord],
-        verified_evidence: list[ProposalSourceEvidence],
-        proposal_model_choice: ProposalModelChoice | None,
-        folder_path: str | None,
-        scope_summary: str,
-        warnings: list[str],
-    ) -> WorkProposalPayload:
-        if project_rec is None:
-            warnings.append("project_not_specified")
-            return await self._clarify_from_error(
-                req_ctx=req_ctx,
-                record_presentation=record_presentation,
-                proposal_id=proposal_id,
-                project_id=None,
-                role=role,
-                warnings=warnings,
-                source_evidence=verified_evidence,
-                prompt="Please specify which project this confirmation applies to.",
-            )
-
-        action = owner_action_arg
-        if action is None:
-            if question_entry_id is not None:
-                action = "projects.question.resolve"
-            elif decision_entry_id is not None:
-                action = "projects.decision.correct"
-            elif attach_session_key is not None:
-                action = "projects.assignment.attach"
-            elif matched_outcome is not None:
-                action = "projects.outcome.update"
-
-        if action not in EXECUTABLE_INC3_OWNER_ACTIONS:
-            warnings.append("unsupported_owner_action")
-            return await self._clarify_from_error(
-                req_ctx=req_ctx,
-                record_presentation=record_presentation,
-                proposal_id=proposal_id,
-                project_id=project_rec.id,
-                project_name=project_rec.name,
-                outcome_id=matched_outcome.id if matched_outcome else None,
-                outcome_objective=matched_outcome.objective if matched_outcome else None,
-                role=role,
-                warnings=warnings,
-                source_evidence=verified_evidence,
-                prompt="Please clarify which structured owner action you want to confirm.",
-            )
-
-        hint: ProposalOwnerActionHint | None = None
-        if action == "projects.question.resolve":
-            q_entry = entries_by_id.get(question_entry_id or "")
-            if (
-                q_entry is None
-                or q_entry.project_id != project_rec.id
-                or q_entry.kind != "question"
-                or q_entry.payload.question_status == "resolved"
-                or not decision_value
-            ):
-                warnings.append("invalid_question_confirmation")
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_rec.id,
-                    project_name=project_rec.name,
-                    outcome_id=matched_outcome.id if matched_outcome else None,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
-                    role=role,
-                    warnings=warnings,
-                    source_evidence=verified_evidence,
-                    prompt="Cannot confirm question resolution without an open question and explicit answer value.",
-                )
-            hint = ProposalOwnerActionHint(
-                action="projects.question.resolve",
-                payload={
-                    "project_id": project_rec.id,
-                    "question_entry_id": q_entry.id,
-                    "expected_revision": q_entry.revision,
-                    "answer_value": decision_value,
-                },
-            )
-        elif action == "projects.decision.correct":
-            d_entry = entries_by_id.get(decision_entry_id or "")
-            if (
-                d_entry is None
-                or d_entry.project_id != project_rec.id
-                or d_entry.kind != "decision"
-                or not decision_value
-            ):
-                warnings.append("invalid_decision_correction")
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_rec.id,
-                    project_name=project_rec.name,
-                    outcome_id=matched_outcome.id if matched_outcome else None,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
-                    role=role,
-                    warnings=warnings,
-                    source_evidence=verified_evidence,
-                    prompt="Cannot confirm decision correction without an existing decision and explicit new value.",
-                )
-            hint = ProposalOwnerActionHint(
-                action="projects.decision.correct",
-                payload={
-                    "project_id": project_rec.id,
-                    "decision_entry_id": d_entry.id,
-                    "expected_revision": d_entry.revision,
-                    "new_value": decision_value,
-                },
-            )
-        elif action == "projects.outcome.update":
-            if matched_outcome is None:
-                warnings.append("missing_outcome")
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_rec.id,
-                    project_name=project_rec.name,
-                    role=role,
-                    warnings=warnings,
-                    source_evidence=verified_evidence,
-                    prompt="Please specify which outcome to update.",
-                )
-            hint = ProposalOwnerActionHint(
-                action="projects.outcome.update",
-                payload={
-                    "project_id": project_rec.id,
-                    "outcome_id": matched_outcome.id,
-                    "expected_revision": matched_outcome.revision,
-                },
-            )
-        elif action == "projects.assignment.attach":
-            if not attach_session_key or not role:
-                warnings.append("missing_attach_parameters")
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_rec.id,
-                    project_name=project_rec.name,
-                    outcome_id=matched_outcome.id if matched_outcome else None,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
-                    role=role,
-                    warnings=warnings,
-                    source_evidence=verified_evidence,
-                    prompt="Please specify the session_key and role to attach.",
-                )
-            reuse_decision = await self._reuse_policy.evaluate(
-                project_id=project_rec.id,
-                session_key=attach_session_key,
-                role=role,
-                outcome_id=matched_outcome.id if matched_outcome else None,
-                source_reader=self._source_reader,
-                run_state_reader=self._run_state_reader,
-                approvals_reader=self._approvals_reader,
-                session_reader=self._session_reader,
-                default_workspace=self._default_workspace,
-            )
-            if not reuse_decision.allowed:
-                warnings.append(reuse_decision.reason_code)
-                return await self._clarify_from_error(
-                    req_ctx=req_ctx,
-                    record_presentation=record_presentation,
-                    proposal_id=proposal_id,
-                    project_id=project_rec.id,
-                    project_name=project_rec.name,
-                    outcome_id=matched_outcome.id if matched_outcome else None,
-                    outcome_objective=matched_outcome.objective if matched_outcome else None,
-                    role=role,
-                    warnings=warnings,
-                    source_evidence=verified_evidence,
-                    prompt=reuse_decision.detail,
-                )
-            hint = ProposalOwnerActionHint(
-                action="projects.assignment.attach",
-                payload={
-                    "project_id": project_rec.id,
-                    "outcome_id": matched_outcome.id if matched_outcome else None,
-                    "role": role,
-                    "session_key": attach_session_key,
-                },
-            )
-
-        assert hint is not None
-        return await self._finalize(
-            req_ctx=req_ctx,
-            record_presentation=record_presentation,
-            proposal_id=proposal_id,
-            mode="confirm_decision",
-            executable_in_inc3=True,
-            project_id=project_rec.id,
-            project_name=project_rec.name,
-            outcome_id=matched_outcome.id if matched_outcome else None,
-            outcome_objective=matched_outcome.objective if matched_outcome else None,
-            dest_assignment_id=dest_row.assignment_id if dest_row else None,
-            dest_session_key=dest_row.session_key if dest_row else None,
-            dest_label=dest_row.title if dest_row else None,
-            role=role,
-            instruction=decision_value,
-            source_evidence=verified_evidence,
-            model_choice=proposal_model_choice,
-            folder_path=folder_path,
-            shared_context_summary=scope_summary,
-            fit_rationale=f"Ready for owner confirmation via {hint.action}.",
-            warnings=warnings,
-            clarification_prompt=None,
-            owner_action_hint=hint,
         )
 
     async def _clarify_from_error(
@@ -1967,8 +1495,6 @@ class ProposeWorkActionTool(Tool):
         proposal_id: str,
         project_id: str | None,
         project_name: str | None = None,
-        outcome_id: str | None = None,
-        outcome_objective: str | None = None,
         role: str | None = None,
         warnings: list[str],
         prompt: str,
@@ -1979,11 +1505,8 @@ class ProposeWorkActionTool(Tool):
             record_presentation=record_presentation,
             proposal_id=proposal_id,
             mode="clarify",
-            executable_in_inc3=False,
             project_id=project_id,
             project_name=project_name,
-            outcome_id=outcome_id,
-            outcome_objective=outcome_objective,
             dest_assignment_id=None,
             dest_session_key=None,
             dest_label=None,
@@ -1996,7 +1519,6 @@ class ProposeWorkActionTool(Tool):
             fit_rationale="Clarification required before proposing work.",
             warnings=warnings,
             clarification_prompt=prompt,
-            owner_action_hint=None,
         )
 
     async def _read_dispatch_context(
@@ -2005,7 +1527,6 @@ class ProposeWorkActionTool(Tool):
         proposal_id: str,
         mode: ProposalMode,
         project_id: str | None,
-        outcome_id: str | None,
         assignment_id: str | None,
         session_key: str | None,
     ) -> _ProposalDispatchContext | None:
@@ -2014,46 +1535,25 @@ class ProposeWorkActionTool(Tool):
             return None
 
         def read(c: sqlite3.Connection) -> _ProposalDispatchContext | None:
-            if outcome_id:
-                row = c.execute(
-                    """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
-                        a.incarnation, a.generation
-                    FROM assignments a JOIN projects p ON p.id=a.project_id
-                    JOIN outcomes o ON o.project_id=p.id AND o.id=?
-                    WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
-                    AND NOT p.archived AND o.disposition='open' AND NOT o.held
-                    AND (a.outcome_id IS NULL OR a.outcome_id=o.id)""",
-                    (outcome_id, assignment_id, project_id, session_key),
-                ).fetchone()
-            else:
-                row = c.execute(
-                    """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
-                        a.incarnation, a.generation
-                    FROM assignments a JOIN projects p ON p.id=a.project_id
-                    WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
-                    AND NOT p.archived""",
-                    (assignment_id, project_id, session_key),
-                ).fetchone()
+            row = c.execute(
+                """SELECT a.revision AS assignment_revision, a.store_identity, a.session_key,
+                    a.incarnation, a.generation
+                FROM assignments a JOIN projects p ON p.id=a.project_id
+                WHERE a.id=? AND a.project_id=? AND a.session_key=? AND a.active
+                AND NOT p.archived""",
+                (assignment_id, project_id, session_key),
+            ).fetchone()
             if row is None:
                 return None
             # A Home proposal is an ad hoc send: the proposed action is its own
             # logical step (implementation plan, "bind the distinct proposed
             # action as its own logical step"). Devices confirming this proposal
             # share one claim; a delivered dispatch never blocks later proposals
-            # for the same outcome.
-            # Guard every current project decision: confirm checks the same
-            # project-wide max revision by subject, including corrected decisions.
-            inputs = c.execute(
-                """SELECT subject, max(revision) AS revision FROM work_entries
-                WHERE project_id=? AND kind='decision' AND subject IS NOT NULL
-                GROUP BY subject""",
-                (project_id,),
-            ).fetchall()
+            # for the same work.
             return _ProposalDispatchContext(
                 step_id=proposal_id,
                 step_revision=1,
                 assignment_revision=_col_int(row, "assignment_revision"),
-                required_inputs={_col_str(r, "subject"): _col_int(r, "revision") for r in inputs},
                 expected_origin=SourceOrigin(
                     store_identity=_col_str(row, "store_identity"),
                     session_key=_col_str(row, "session_key"),
@@ -2135,11 +1635,8 @@ class ProposeWorkActionTool(Tool):
         record_presentation: bool,
         proposal_id: str,
         mode: ProposalMode,
-        executable_in_inc3: bool,
         project_id: str | None,
         project_name: str | None,
-        outcome_id: str | None,
-        outcome_objective: str | None,
         dest_assignment_id: str | None,
         dest_session_key: str | None,
         dest_label: str | None,
@@ -2152,21 +1649,12 @@ class ProposeWorkActionTool(Tool):
         fit_rationale: str,
         warnings: list[str],
         clarification_prompt: str | None,
-        owner_action_hint: ProposalOwnerActionHint | None,
     ) -> WorkProposalPayload:
-        # Enforce hard Inc 3 invariants.
-        effective_executable = (
-            bool(executable_in_inc3)
-            and mode == "confirm_decision"
-            and owner_action_hint is not None
-            and owner_action_hint.action in EXECUTABLE_INC3_OWNER_ACTIONS
-        )
-
         dispatch_context = None
         if mode in {"reuse_idle", "steer_active", "queue_next_turn"}:
             if instruction and model_choice and model_choice.scope == "this_action":
                 dispatch_context = await self._read_dispatch_context(
-                    proposal_id=proposal_id, mode=mode, project_id=project_id, outcome_id=outcome_id,
+                    proposal_id=proposal_id, mode=mode, project_id=project_id,
                     assignment_id=dest_assignment_id, session_key=dest_session_key,
                 )
             if dispatch_context is None:
@@ -2213,11 +1701,8 @@ class ProposeWorkActionTool(Tool):
             proposal_id=proposal_id,
             presentation_id=presentation_id,
             mode=mode,
-            executable_in_inc3=effective_executable,
             project_id=project_id,
             project_name=project_name,
-            outcome_id=outcome_id,
-            outcome_objective=outcome_objective,
             destination_assignment_id=dest_assignment_id,
             destination_session_key=dest_session_key,
             destination_label=dest_label,
@@ -2233,7 +1718,6 @@ class ProposeWorkActionTool(Tool):
             fit_rationale=fit_rationale,
             warnings=warnings,
             clarification_prompt=clarification_prompt,
-            owner_action_hint=owner_action_hint,
             **(dispatch_context.model_dump() if dispatch_context is not None else {}),
         )
 
@@ -2246,7 +1730,6 @@ def _opt_str(value: object) -> str | None:
 
 
 __all__ = [
-    "EXECUTABLE_INC3_OWNER_ACTIONS",
     "HOME_ASSISTANT_TOOL_NAMES",
     "LOOKUP_TOOL_NAME",
     "LookupProjectWorkTool",
@@ -2254,7 +1737,6 @@ __all__ = [
     "PROPOSE_TOOL_NAME",
     "ProposalModelChoice",
     "ProposalMode",
-    "ProposalOwnerActionHint",
     "ProposalSourceEvidence",
     "ProposalWorkspaceScope",
     "ProposeWorkActionTool",

@@ -5,8 +5,7 @@
     "failed": "回答を送信できませんでした。もう一度お試しください。",
     "submit": "送信",
     "retry": "質問を読み込めませんでした。再試行",
-    "waiting": "回答待ち",
-    "legacy": "回答はボードに保存されます。セッションは再開されません。"
+    "waiting": "回答待ち"
   },
   "board": {
     "title": "ボード",
@@ -2114,12 +2113,6 @@
   "projects": {
     "confirm": {
       "changed": "This changed while you were deciding. Close and check again.",
-      "cancelTitle": "Cancel this outcome?",
-      "cancelDescription": "Linked chats keep their history, but this outcome stops accepting new work. Running chats are not stopped. You can reopen it later.",
-      "keepOutcome": "Keep outcome",
-      "reopenTitle": "Reopen this outcome?",
-      "reopenDescription": "It goes back to open. If it is on hold, resume it to receive work again.",
-      "notNow": "Not now",
       "revokeTitle": "Revoke this snapshot?",
       "revokeDescription": "The linked recipient chat can no longer read {{label}} through this shared snapshot.",
       "keepSnapshot": "Keep snapshot"
@@ -2141,7 +2134,8 @@
       "retry": "再試行",
       "back": "戻る",
       "toggleSidebar": "サイドバーを切り替え",
-      "refreshProjects": "プロジェクトを更新"
+      "refreshProjects": "プロジェクトを更新",
+      "cancel": "キャンセル"
     },
     "approval": {
       "separateLabel": "実行承認 · {{project}}",
@@ -2158,66 +2152,8 @@
       "addFolder": "フォルダーを追加",
       "folderLabel": "フォルダーのパス"
     },
-    "question": {
-      "cardAria": "作業質問: {{title}}",
-      "forRecipient": "宛先: {{recipient}}",
-      "savedFallback": "決定を保存しました: {{value}}",
-      "savedDispatched": "保存して送信しました。",
-      "saveOnlyNotice": "保存のみ · 自動送信は行われていません。",
-      "saveFailed": "決定を保存できませんでした。もう一度お試しください。",
-      "alreadyResolvedValue": "解決済み: {{value}} (rev {{revision}})",
-      "alreadyResolved": "この質問はすでに解決済みです。",
-      "alreadyResolvedHint": "保存した値を変更するには「決定を訂正」を使用してください。",
-      "directInputConflictTitle": "この質問の後にリンク先チャットへ新しい直接入力がありました",
-      "directInputConflictHint": "保存前に以下のメッセージを確認してください。直接入力が自動転送されることはありません。",
-      "confirmMeaningAndSave": "意味を確認して保存",
-      "markUnrelatedAndSave": "無関係として保存",
-      "directInputObserved": "最近の直接チャット入力:",
-      "customAnswer": "自由回答",
-      "addReason": "理由を追加",
-      "reasonPlaceholder": "理由（任意）",
-      "customAnswerLabel": "決定の回答",
-      "customAnswerPlaceholder": "決定値を入力…",
-      "saveDecision": "決定を保存"
-    },
-    "decisions": {
-      "heading": "決定事項",
-      "correctAction": "決定を訂正",
-      "correctFailed": "決定を更新できませんでした。",
-      "newValueLabel": "新しい値",
-      "newValuePlaceholder": "新しい決定値",
-      "saveCorrection": "訂正を保存"
-    },
-    "flaggedResults": {
-      "heading": "確認が必要な結果",
-      "badge": "要確認"
-    },
-    "outcomes": {
-      "new": "新しい成果",
-      "objectiveLabel": "成果目標",
-      "objectivePlaceholder": "例: コストセクションを作成",
-      "criteriaLabel": "完了条件（任意）",
-      "criteriaPlaceholder": "サポート費用の比較と予算上限の確認",
-      "createSubmit": "成果を作成",
-      "created": "成果を作成しました。",
-      "createFailed": "成果を作成できませんでした。",
-      "updated": "成果を更新しました。",
-      "updateFailed": "成果を更新できませんでした。",
-      "accept": "承認",
-      "hold": "保留",
-      "resume": "再開",
-      "cancel": "キャンセル",
-      "cancelOutcome": "Cancel outcome",
-      "reopen": "再開する",
-      "disposition": {
-        "open": "未完了",
-        "accepted": "受け入れ済み",
-        "cancelled": "キャンセル済み"
-      }
-    },
     "assignments": {
       "linkChat": "チャットをリンク",
-      "projectLevel": "プロジェクト全体",
       "pickExistingChat": "既存のチャットを選択",
       "attached": "チャットを {{role}} としてリンクしました。",
       "attachFailed": "チャットをリンクできませんでした。",
@@ -2335,7 +2271,7 @@
       "cardAria": "作業提案: {{mode}}",
       "dismiss": "提案を閉じる",
       "clarificationTitle": "実行前に確認が必要です",
-      "clarificationFallback": "対象のプロジェクト、送信先、または決定内容を明確にしてください。",
+      "clarificationFallback": "対象のプロジェクトまたは送信先を明確にしてください。",
       "fullPrompt": "プロンプト全文",
       "instructionLabel": "提案された指示",
       "localityDisclosureFallback": "コンテキストは {{locality}} ({{provider}} / {{model}}) に送信されます。",
@@ -2347,8 +2283,6 @@
       "noNewFolderAccess": "新しいフォルダアクセス権は付与されません",
       "accessGrantBlocked": "プレビューではフォルダアクセス変更は許可されません",
       "noFolderAttached": "フォルダ未添付",
-      "confirmedSaved": "確認して保存しました。",
-      "confirmFailed": "決定を確認できませんでした。もう一度お試しください。",
       "previewOnlyNotice": "提案プレビュー（Increment 3 では送信無効）",
       "explicitOwnerConfirmHint": "オーナーの明示的な確認が必要です",
       "readOnlyNotice": "読み取り専用サマリー",
@@ -2358,7 +2292,6 @@
         "steer_active": "実行中セッションへ指示",
         "queue_next_turn": "次のターン",
         "start_fresh": "新規セッション",
-        "confirm_decision": "決定を確認",
         "clarify": "要確認"
       },
       "locality": {
@@ -2370,12 +2303,6 @@
         "this_action": "この操作のみ",
         "session_default": "セッション既定",
         "role_default": "ロール既定"
-      },
-      "confirmActions": {
-        "resolveQuestion": "確認して決定を保存",
-        "correctDecision": "確認して決定を訂正",
-        "updateOutcome": "確認して成果を更新",
-        "attachAssignment": "確認してチャットをリンク"
       }
     },
     "title": "プロジェクト",
@@ -2417,7 +2344,6 @@
     },
     "attention": {
       "approval": "承認",
-      "review": "確認",
       "question": "質問",
       "needsYou": "対応が必要",
       "needsKind": "対応が必要 · {{kind}}",
@@ -2459,7 +2385,6 @@
       "homeSession": "ホームのチャットは再利用できません",
       "workspaceMismatch": "ワークスペースのアクセス権が一致しません",
       "projectArchived": "プロジェクトはアーカイブされています",
-      "outcomeClosed": "成果は利用できないか終了しています",
       "reconnectRequired": "先にこのチャットを再接続してください",
       "authorizationInterrupted": "認証が中断されました",
       "authorizationTimedOut": "認証がタイムアウトしました",
@@ -2472,20 +2397,15 @@
       "needsYou_other": "{{count}} 件要対応",
       "projects_one": "{{count}} 件のプロジェクト",
       "projects_other": "{{count}} 件のプロジェクト",
-      "openOutcomes_one": "{{count}} 件の未完了の成果",
-      "openOutcomes_other": "{{count}} 件の未完了の成果",
       "archivedSessions_one": "アーカイブ済みのセッション ({{count}})",
       "archivedSessions_other": "アーカイブ済みのセッション ({{count}})",
       "pastSessions_one": "過去のセッション ({{count}})",
-      "pastSessions_other": "過去のセッション ({{count}})",
-      "needsReview_one": "{{count}} 件要確認",
-      "needsReview_other": "{{count}} 件要確認"
+      "pastSessions_other": "過去のセッション ({{count}})"
     },
     "card": {
       "sessions": "セッション",
       "folders": "フォルダー",
       "more": "{{name}} のその他の操作",
-      "change": "変更",
       "fullReport": "レポート全文を表示",
       "lessReport": "折りたたむ",
       "linkHint": "既存のチャットをこのプロジェクトで追跡します。チャット自体は変わりません。",
@@ -2497,7 +2417,7 @@
       "export": "データをエクスポート",
       "delete": "プロジェクトを削除…",
       "deleteTitle": "このプロジェクトを削除しますか？",
-      "deleteDescription": "プロジェクト、目標、作業記録、共有スナップショットを削除します。チャットとメモリ除外は保持され、プロジェクトのチャットはグローバルメモリから除外され続けます。この操作は取り消せません。",
+      "deleteDescription": "プロジェクト、作業記録、共有スナップショットを削除します。チャットとメモリ除外は保持され、プロジェクトのチャットはグローバルメモリから除外され続けます。この操作は取り消せません。",
       "deleteConfirm": "プロジェクトを削除",
       "keep": "プロジェクトを保持",
       "typeName": "プロジェクト名を正確に入力してください：{{name}}",
@@ -2519,7 +2439,6 @@
       "tool": "ツールの承認が必要",
       "external": "外部の作業を待っています",
       "question": "回答が必要",
-      "review": "確認が必要",
       "last": "最後に確認された状態",
       "interrupted": "続行する前に出力を確認してください。",
       "lastReport": "前回の報告: {{summary}}",

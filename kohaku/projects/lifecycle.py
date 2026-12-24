@@ -59,7 +59,6 @@ class LaunchInput(_Frozen):
 class LaunchRequest(_Frozen):
     request_id: Text
     project_id: Text
-    outcome_id: Text | None = None
     role: Text
     # Empty when the owner did not name the session. Its first turn names it.
     title: Annotated[str, StringConstraints(max_length=512, pattern=r"^(\S(.*\S)?)?$")]
@@ -94,7 +93,7 @@ def _receipt(row: sqlite3.Row) -> LaunchReceipt:
 
 
 def _check_work(c: sqlite3.Connection, req: LaunchRequest, default_workspace: Path) -> None:
-    project, outcome, old = req.project_id, req.outcome_id, req.predecessor
+    project, old = req.project_id, req.predecessor
     row = c.execute(
         "SELECT workspace_refs_json FROM projects WHERE id=? AND NOT archived", (project,),
     ).fetchone()
@@ -116,32 +115,24 @@ def _check_work(c: sqlite3.Connection, req: LaunchRequest, default_workspace: Pa
             raise LaunchHeldError("workspace outside project folders")
     elif Path(req.workspace) != default_workspace:
         raise LaunchHeldError("folderless project requires default workspace")
-    if outcome and not c.execute(
-        """SELECT 1 FROM outcomes WHERE project_id=? AND id=?
-           AND disposition='open' AND NOT held""", (project, outcome),
-    ).fetchone():
-        raise LaunchHeldError("outcome unavailable")
     if old and not c.execute(
-        """SELECT 1 FROM assignments WHERE project_id=? AND outcome_id IS ?
+        """SELECT 1 FROM assignments WHERE project_id=?
            AND id=? AND active AND revision=? AND store_identity=? AND session_key=?
            AND incarnation=? AND generation=?""",
-        (project, outcome, old.assignment_id, old.revision, old.origin.store_identity,
+        (project, old.assignment_id, old.revision, old.origin.store_identity,
          old.origin.session_key, old.origin.incarnation, old.origin.generation),
     ).fetchone():
         raise RevisionConflictError("predecessor changed")
     if c.execute(
-        """SELECT 1 FROM assignments WHERE project_id=? AND outcome_id IS ?
+        """SELECT 1 FROM assignments WHERE project_id=?
            AND role=? AND active AND id IS NOT ?""",
-        (project, outcome, req.role, old.assignment_id if old else None),
+        (project, req.role, old.assignment_id if old else None),
     ).fetchone():
         raise ActiveAssignmentConflictError("role already assigned")
     for ref in req.inputs:
         if not c.execute(
             """SELECT 1 FROM work_entries e WHERE project_id=? AND id=? AND revision=?
-               AND NOT is_fixture AND kind IN ('note','result','decision')
-               AND (kind!='decision' OR NOT EXISTS (
-                   SELECT 1 FROM work_entries d WHERE d.project_id=e.project_id
-                   AND d.kind='decision' AND d.subject=e.subject AND d.revision>e.revision))""",
+               AND NOT is_fixture AND kind IN ('note','result')""",
             (project, ref.entry_id, ref.revision),
         ).fetchone():
             raise LaunchHeldError("input no longer current")
@@ -321,10 +312,10 @@ class SessionLifecycle:
                 c.execute(
                     """INSERT INTO launch_reservations
                     (identity,principal,installation,request_id,payload_digest,confirmed_json,
-                     project_id,outcome_id,role,predecessor_id,predecessor_revision,state,
-                     created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'reserved',?,?)""",
+                     project_id,role,predecessor_id,predecessor_revision,state,
+                     created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'reserved',?,?)""",
                     (chat.identity, owner.principal, owner.installation, req.request_id,
-                     chat.digest, req.model_dump_json(), req.project_id, req.outcome_id, req.role,
+                     chat.digest, req.model_dump_json(), req.project_id, req.role,
                      old.assignment_id if old else None, old.revision if old else None, now, now),
                 )
             except sqlite3.IntegrityError as exc:
@@ -483,10 +474,10 @@ class SessionLifecycle:
                     raise RevisionConflictError("predecessor changed")
             successor = "asg_" + uuid4().hex
             c.execute(
-                """INSERT INTO assignments (id,project_id,outcome_id,role,store_identity,
+                """INSERT INTO assignments (id,project_id,role,store_identity,
                    session_key,incarnation,generation,started_source_revision,started_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (successor, req.project_id, req.outcome_id, req.role, state.store_identity,
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (successor, req.project_id, req.role, state.store_identity,
                  state.session_key, state.incarnation, state.generation, state.revision, now),
             )
             c.execute(

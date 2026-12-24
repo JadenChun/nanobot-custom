@@ -5,7 +5,7 @@ import { dispatchStatusLabel } from "@/components/projects/DispatchStatusBadge";
 import { ProposalDecision } from "@/components/projects/WorkProposalCard";
 import { collectProjectSessions, formatObservedTimestamp } from "@/components/projects/project-format";
 import {
-  pendingDeliveries, rowRank, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
+  hasOpenRun, pendingDeliveries, rowRank, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
   type SessionState,
 } from "@/components/projects/session-status";
 import { isWorkProposalStale } from "@/lib/workProposals";
@@ -61,7 +61,7 @@ function SessionRow({ row, onOpenChat }: {
   const { t, i18n } = useTranslation();
   const state = sessionState(row);
   const { live_activity: live, attention, progress } = row;
-  const active = state === "running" || state === "approval" || state === "stopping";
+  const active = hasOpenRun(row, state);
   const stamp = active ? (live.started_at ? new Date(live.started_at * 1000).toISOString() : null) : settledAt(row);
   const time = stamp && shortStamp(stamp, i18n.language);
   const approvals = attention.pending_approvals.map(a => a.summary).join(" · ");
@@ -74,7 +74,6 @@ function SessionRow({ row, onOpenChat }: {
     stopping: live.direction,
     approval: approvals || live.direction,
     question: questions,
-    review: attention.needs_review_reason,
     external: attention.external_wait,
     interrupted: t("projects.monitor.interrupted", "Check the outputs before you continue."),
     covered: report,
@@ -89,7 +88,6 @@ function SessionRow({ row, onOpenChat }: {
   const requests = [
     state !== "approval" && approvals && `${sessionStateLabel("approval", t)}: ${approvals}`,
     state !== "question" && questions && `${sessionStateLabel("question", t)}: ${questions}`,
-    state !== "review" && attention.needs_review_reason && `${sessionStateLabel("review", t)}: ${attention.needs_review_reason}`,
   ].filter((text): text is string => Boolean(text));
   const deliveries = pendingDeliveries(row);
   const pending = state === "none" && deliveries.length > 0;

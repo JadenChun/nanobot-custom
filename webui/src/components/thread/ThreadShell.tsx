@@ -80,7 +80,6 @@ import { useMobileBack } from "@/hooks/useMobileBack";
 import { useSessionArtifacts } from "@/hooks/useSessionArtifacts";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
-import { WorkQuestionCard } from "@/components/projects/WorkQuestionCard";
 import {
   ApiError,
   createProjectOperationId,
@@ -97,7 +96,6 @@ import {
   WorkspaceModeConflictError,
 } from "@/lib/api";
 import type {
-  AttentionItemPayload,
   SourceOriginPayload,
   WorkProposalPayload,
 } from "@/lib/projects-types";
@@ -908,7 +906,6 @@ interface ThreadShellProps {
   homeWorkRail?: ReactNode;
   onHomeProposals?: (sessionKey: string, proposals: WorkProposalPayload[]) => void;
   emptyDraftKey?: string | null;
-  linkedWorkQuestion?: AttentionItemPayload | null;
   sessionQuestions?: ReactNode;
   linkedAssignmentReconnect?: {
     projectId: string;
@@ -919,7 +916,6 @@ interface ThreadShellProps {
     newOrigin: SourceOriginPayload;
   } | null;
   onProjectsMutated?: () => void;
-  onJumpToProjectDecision?: (decisionEntryId: string, projectId: string) => void;
   projectsStale?: boolean;
   projectsMutationsEnabled?: boolean;
 }
@@ -1241,11 +1237,9 @@ export function ThreadShell({
   homeWorkRail = null,
   onHomeProposals,
   emptyDraftKey = null,
-  linkedWorkQuestion = null,
   sessionQuestions = null,
   linkedAssignmentReconnect = null,
   onProjectsMutated,
-  onJumpToProjectDecision,
   projectsStale = false,
   projectsMutationsEnabled = true,
 }: ThreadShellProps) {
@@ -4954,22 +4948,6 @@ export function ThreadShell({
           </div>
         ) : null}
         {board && historyKey && !temporary && <BoardNotices key={historyKey} session={historyKey} />}
-        {!temporary && !homeMode && linkedWorkQuestion ? (
-          <div className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]">
-            <div className="mx-auto w-full max-w-[46rem]">
-              <WorkQuestionCard
-                item={linkedWorkQuestion}
-                transport={client}
-                variant="compact"
-                mutationsEnabled={projectsMutationsEnabled}
-                isStale={projectsStale}
-                testId="linked-chat-work-question-banner"
-                onResolved={() => onProjectsMutated?.()}
-                onJumpToDecision={onJumpToProjectDecision}
-              />
-            </div>
-          </div>
-        ) : null}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}

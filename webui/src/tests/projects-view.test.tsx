@@ -159,7 +159,6 @@ function sampleOverview(): ProjectsOverviewResponse {
       kind: "question",
       project_id: "proj_acme",
       project_name: "Acme",
-      outcome_id: "out_cost",
       assignment_id: "asg_drafting",
       session_key: "websocket:acme-drafting",
       chat_id: "acme-drafting",
@@ -178,9 +177,6 @@ function sampleOverview(): ProjectsOverviewResponse {
         revision: 4,
         summary: "Research checking support fees; Drafting waiting on budget choice.",
         counts: {
-          open_outcomes: 1,
-          accepted_outcomes: 0,
-          cancelled_outcomes: 0,
           active_runs: 1,
           needs_attention: 1,
         },
@@ -190,7 +186,6 @@ function sampleOverview(): ProjectsOverviewResponse {
             kind: "question",
             project_id: "proj_acme",
             project_name: "Acme",
-            outcome_id: "out_cost",
             assignment_id: "asg_drafting",
             session_key: "websocket:acme-drafting",
             chat_id: "acme-drafting",
@@ -200,120 +195,102 @@ function sampleOverview(): ProjectsOverviewResponse {
             approval_target: null,
           },
         ],
-        outcomes: [
+        project_sessions: [
           {
-            id: "out_cost",
+            assignment_id: "asg_research",
             project_id: "proj_acme",
-            objective: "Prepare cost section",
-            criteria: "Confirmed support fee comparison and budget ceiling",
-            disposition: "open",
-            held: false,
-            next_action: "Finish comparison for Drafting",
-            revision: 2,
-            sessions: [
-              {
-                assignment_id: "asg_research",
-                project_id: "proj_acme",
-                outcome_id: "out_cost",
-                role: "Research",
-                session_key: "websocket:acme-research",
-                chat_id: "acme-research",
-                title: "Research",
-                origin: {
-                  store_identity: "store-1",
-                  session_key: "websocket:acme-research",
-                  incarnation: "inc-r1",
-                  generation: 1,
-                },
-                origin_status: "verified",
-                model_preset: "gemini-pro",
-                model_locality: "cloud",
-                live_activity: {
-                  state: "running",
-                  direction: "Checking support fees",
-                  direction_sequence: 3,
-                  run_id: "run_r1",
-                  turn_id: "turn_r1",
-                  started_at: 1797160000,
-                  can_stop: true,
-                },
-                progress: {
-                  last_result_summary: "Three quotes collected",
-                  last_result_at: "2026-12-13T11:18:00Z",
-                  next_action: "Finish comparison for Drafting",
-                  settlement_status: "covered",
-                  last_settled_at: "2026-12-13T11:18:00Z",
-                  last_settled_disposition: "completed",
-                  evidence_status: "available",
-                },
-                attention: {
-                  external_wait: null,
-                  open_questions: [],
-                  pending_approvals: [],
-                  needs_review_reason: null,
-                },
-              },
-              {
-                assignment_id: "asg_drafting",
-                project_id: "proj_acme",
-                outcome_id: "out_cost",
-                role: "Drafting",
-                session_key: "websocket:acme-drafting",
-                chat_id: "acme-drafting",
-                title: "Drafting",
-                origin: {
-                  store_identity: "store-1",
+            role: "Research",
+            session_key: "websocket:acme-research",
+            chat_id: "acme-research",
+            title: "Research",
+            origin: {
+              store_identity: "store-1",
+              session_key: "websocket:acme-research",
+              incarnation: "inc-r1",
+              generation: 1,
+            },
+            origin_status: "verified",
+            model_preset: "gemini-pro",
+            model_locality: "cloud",
+            live_activity: {
+              state: "running",
+              direction: "Checking support fees",
+              direction_sequence: 3,
+              run_id: "run_r1",
+              turn_id: "turn_r1",
+              started_at: 1797160000,
+              can_stop: true,
+            },
+            progress: {
+              last_result_summary: "Three quotes collected",
+              last_result_at: "2026-12-13T11:18:00Z",
+              next_action: "Finish comparison for Drafting",
+              settlement_status: "covered",
+              last_settled_at: "2026-12-13T11:18:00Z",
+              last_settled_disposition: "completed",
+              evidence_status: "available",
+            },
+            attention: {
+              external_wait: null,
+              open_questions: [],
+              pending_approvals: [],
+            },
+          },
+          {
+            assignment_id: "asg_drafting",
+            project_id: "proj_acme",
+            role: "Drafting",
+            session_key: "websocket:acme-drafting",
+            chat_id: "acme-drafting",
+            title: "Drafting",
+            origin: {
+              store_identity: "store-1",
+              session_key: "websocket:acme-drafting",
+              incarnation: "inc-d1",
+              generation: 1,
+            },
+            origin_status: "verified",
+            model_preset: "strata-local",
+            model_locality: "local",
+            live_activity: {
+              state: "running",
+              direction: null,
+              direction_sequence: null,
+              run_id: "run_d1",
+              turn_id: "turn_d1",
+              started_at: 1797160100,
+              can_stop: true,
+            },
+            progress: {
+              last_result_summary: "Scope and timeline drafted",
+              last_result_at: "2026-12-13T10:52:00Z",
+              next_action: "Draft costs once budget is chosen",
+              settlement_status: "covered",
+              last_settled_at: "2026-12-13T10:52:00Z",
+              last_settled_disposition: "completed",
+              evidence_status: "available",
+            },
+            attention: {
+              external_wait: null,
+              open_questions: [
+                {
+                  id: "att_budget",
+                  kind: "question",
+                  project_id: "proj_acme",
+                  project_name: "Acme",
+                  assignment_id: "asg_drafting",
                   session_key: "websocket:acme-drafting",
-                  incarnation: "inc-d1",
-                  generation: 1,
+                  chat_id: "acme-drafting",
+                  title: "Budget choice",
+                  prompt: "Choose a budget for the cost section",
+                  created_at: "2026-12-13T11:00:00Z",
+                  approval_target: null,
                 },
-                origin_status: "verified",
-                model_preset: "strata-local",
-                model_locality: "local",
-                live_activity: {
-                  state: "running",
-                  direction: null,
-                  direction_sequence: null,
-                  run_id: "run_d1",
-                  turn_id: "turn_d1",
-                  started_at: 1797160100,
-                  can_stop: true,
-                },
-                progress: {
-                  last_result_summary: "Scope and timeline drafted",
-                  last_result_at: "2026-12-13T10:52:00Z",
-                  next_action: "Draft costs once budget is chosen",
-                  settlement_status: "covered",
-                  last_settled_at: "2026-12-13T10:52:00Z",
-                  last_settled_disposition: "completed",
-                  evidence_status: "available",
-                },
-                attention: {
-                  external_wait: null,
-                  open_questions: [
-                    {
-                      id: "att_budget",
-                      kind: "question",
-                      project_id: "proj_acme",
-                      project_name: "Acme",
-                      outcome_id: "out_cost",
-                      assignment_id: "asg_drafting",
-                      session_key: "websocket:acme-drafting",
-                      chat_id: "acme-drafting",
-                      title: "Budget choice",
-                      prompt: "Choose a budget for the cost section",
-                      created_at: "2026-12-13T11:00:00Z",
-                      approval_target: null,
-                    },
-                  ],
-                  pending_approvals: [],
-                  needs_review_reason: null,
-                },
-              },
-            ],
+              ],
+              pending_approvals: [],
+            },
           },
         ],
-        project_sessions: [],
       },
       {
         id: "proj_kohaku",
@@ -324,19 +301,14 @@ function sampleOverview(): ProjectsOverviewResponse {
         revision: 7,
         summary: "CSV export testing 100,000 rows; Reconnect waiting on device.",
         counts: {
-          open_outcomes: 0,
-          accepted_outcomes: 0,
-          cancelled_outcomes: 0,
           active_runs: 1,
           needs_attention: 0,
         },
         attention_items: [],
-        outcomes: [],
         project_sessions: [
           {
             assignment_id: "asg_csv",
             project_id: "proj_kohaku",
-            outcome_id: null,
             role: "CSV export",
             session_key: "websocket:kohaku-csv",
             chat_id: "kohaku-csv",
@@ -372,13 +344,11 @@ function sampleOverview(): ProjectsOverviewResponse {
               external_wait: null,
               open_questions: [],
               pending_approvals: [],
-              needs_review_reason: null,
             },
           },
           {
             assignment_id: "asg_reconnect",
             project_id: "proj_kohaku",
-            outcome_id: null,
             role: "Reconnect",
             session_key: "websocket:kohaku-reconnect",
             chat_id: "kohaku-reconnect",
@@ -414,7 +384,6 @@ function sampleOverview(): ProjectsOverviewResponse {
               external_wait: "Waiting for a paired phone",
               open_questions: [],
               pending_approvals: [],
-              needs_review_reason: null,
             },
           },
         ],
@@ -447,7 +416,8 @@ describe("ProjectsView", () => {
     expect(within(acmeRow).getAllByText(/Choose a budget for the cost section/)).toHaveLength(1);
 
     expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
-    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveAttribute("data-state", "running");
+    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveAttribute("data-state", "question");
+    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveTextContent("Needs your answer");
     expect(within(kohakuRow).getByTestId("session-row-asg_csv")).toHaveAttribute("data-state", "unknown");
     expect(within(kohakuRow).getByTestId("external-wait-asg_reconnect")).toHaveTextContent("Waiting for a paired phone");
     expect(acmeRow).not.toHaveTextContent("gemini-pro");
@@ -507,7 +477,7 @@ describe("ProjectsView", () => {
     );
 
     expect(screen.getByTestId("projects-stale-badge")).toHaveTextContent("Stale · Disconnected");
-    expect(screen.getByTestId("projects-totals")).toHaveTextContent("2 projects · 2 running · 1 needs you · Stale");
+    expect(screen.getByTestId("projects-totals")).toHaveTextContent("2 projects · 1 running · 1 needs you · Stale");
 
     const openChatButton = within(screen.getByTestId("session-row-asg_research")).getByRole("button", {
       name: "Open chat",
@@ -576,8 +546,9 @@ describe("ProjectsView detail freshness", () => {
     return {
       project: structuredClone(overview.projects[0]!), observed_at: overview.observed_at,
       freshness: overview.freshness, historical_assignments: [], mutations_enabled: true,
-      decisions: [{ entry_id: "ent_detail", subject: "budget", value: "25,000", revision: 1,
-        reason: null, prior_entry_id: null, updated_at: overview.observed_at }],
+      shared_artifacts: [{ id: "shart_detail", target_assignment_id: "asg_drafting",
+        label: "Fee notes", byte_size: 2048, media_type: "text/markdown", status: "active",
+        created_at: overview.observed_at }],
     };
   }
 
@@ -592,9 +563,9 @@ describe("ProjectsView detail freshness", () => {
     };
     const { rerender } = render(<ProjectsView {...props} overview={overview} lastUpdatedAt={fetchedAt}
       expandedProjectIds={new Set(["proj_acme"])} />);
-    expect(screen.getByText("25,000")).toBeVisible();
+    expect(screen.getByText(/Fee notes/)).toBeVisible();
     overview.projects[0] = { ...overview.projects[0]!, name: "Updated project", summary: "New overview summary",
-      counts: { ...overview.projects[0]!.counts, active_runs: 3 }, attention_items: [], outcomes: [], project_sessions: [] };
+      counts: { ...overview.projects[0]!.counts, active_runs: 3 }, attention_items: [], project_sessions: [] };
     rerender(<ProjectsView {...props} overview={overview} lastUpdatedAt={Date.now()}
       expandedProjectIds={new Set()} />);
     const row = screen.getByTestId("project-row-proj_acme");
@@ -611,7 +582,7 @@ describe("ProjectsView detail freshness", () => {
     const detail = detailFor(overview);
     overview.projects[0]!.attention_items = [{
       id: "att_approval", kind: "approval", project_id: "proj_acme", project_name: "Acme",
-      outcome_id: "out_cost", assignment_id: "asg_research", session_key: "websocket:acme-research",
+      assignment_id: "asg_research", session_key: "websocket:acme-research",
       chat_id: "acme-research", title: "Run tool", prompt: "Approve running shell command",
       created_at: "2026-12-13T11:05:00Z",
       approval_target: {
@@ -665,15 +636,16 @@ describe("ProjectsView detail freshness", () => {
       transport={{ requestMutation: vi.fn() }} mutationsEnabled
       onRefresh={vi.fn()} onOpenChat={vi.fn()} />);
     const marker = screen.queryByTestId("project-detail-stale-proj_acme");
-    const correct = screen.getByTestId("correct-decision-btn-ent_detail");
+    const revoke = within(screen.getByTestId("shared-artifact-shart_detail"))
+      .getByRole("button", { name: "Revoke" });
     if (stale) {
       expect(marker).toHaveAttribute("role", "status");
       expect(marker).toHaveTextContent("These details may be out of date.");
       expect(within(marker!).getByRole("button", { name: "Refresh" })).toHaveClass("touch-target", "min-h-11");
-      expect(correct).toBeDisabled();
+      expect(revoke).toBeDisabled();
     } else {
       expect(marker).toBeNull();
-      expect(correct).toBeEnabled();
+      expect(revoke).toBeEnabled();
     }
   });
 
@@ -684,6 +656,9 @@ describe("ProjectsView detail freshness", () => {
     expect(screen.getByText("Refreshing project details…")).toBeVisible();
     expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
   });
+
+  const detailControl = () => within(screen.getByTestId("shared-artifact-shart_detail"))
+    .getByRole("button", { name: "Revoke" });
 
   function DetailsHarness() {
     const projects = useProjectsOverview({ expandedIds: new Set(["proj_acme"]) });
@@ -713,7 +688,7 @@ describe("ProjectsView detail freshness", () => {
     await act(async () => {});
     expect(detailRead).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
+    expect(detailControl()).toBeEnabled();
     vi.setSystemTime(Date.now() + 10_001);
     // An overview render is sufficient to re-evaluate detail age, without another detail read.
     rerender(<DetailsHarness />);
@@ -721,13 +696,13 @@ describe("ProjectsView detail freshness", () => {
     fireEvent.click(within(marker).getByRole("button", { name: "Refresh" }));
     expect(detailRead).toHaveBeenCalledTimes(2);
     expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    expect(detailControl()).toBeDisabled();
     await act(async () => { resolveReload(detailResponse(detailFor(overview))); });
     expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
+    expect(detailControl()).toBeEnabled();
   });
 
-  it("keeps cached decisions after a failed reload, explains staleness without raw codes, and disables mutations", async () => {
+  it("keeps cached details after a failed reload, explains staleness without raw codes, and disables mutations", async () => {
     const overview = sampleOverview();
     let resolveRetry!: (response: Response) => void;
     const detailRead = vi.fn()
@@ -745,8 +720,8 @@ describe("ProjectsView detail freshness", () => {
     const marker = screen.getByTestId("project-detail-stale-proj_acme");
     expect(marker).toHaveTextContent("These details may be out of date.");
     expect(screen.queryByText(/private_detail_read_failure/)).toBeNull();
-    expect(screen.getByText("25,000")).toBeVisible();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    expect(screen.getByText(/Fee notes/)).toBeVisible();
+    expect(detailControl()).toBeDisabled();
     const menu = within(screen.getByTestId("project-row-proj_acme")).getByRole("button", { name: "More actions for Acme" });
     fireEvent.keyDown(menu, { key: "Enter" });
     for (const item of screen.getAllByRole("menuitem")) expect(item).toHaveAttribute("aria-disabled", "true");
@@ -755,10 +730,10 @@ describe("ProjectsView detail freshness", () => {
     await act(async () => { fireEvent.click(within(marker).getByRole("button", { name: "Refresh" })); });
     expect(detailRead).toHaveBeenCalledTimes(3);
     expect(within(marker).getByRole("button", { name: "Refresh" })).toBeDisabled();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeDisabled();
+    expect(detailControl()).toBeDisabled();
     await act(async () => { resolveRetry(detailResponse(detailFor(overview))); });
     expect(screen.queryByTestId("project-detail-stale-proj_acme")).toBeNull();
-    expect(screen.getByTestId("correct-decision-btn-ent_detail")).toBeEnabled();
+    expect(detailControl()).toBeEnabled();
   });
 });
 
@@ -776,7 +751,7 @@ describe("LiveWorkStrip", () => {
     );
 
     const strip = screen.getByTestId("live-work-strip");
-    expect(strip).toHaveTextContent("2 running · 1 needs you");
+    expect(strip).toHaveTextContent("1 running · 1 needs you");
     expect(strip).toHaveTextContent("Acme: Budget choice");
     expect(screen.queryByTestId("live-work-strip-details")).not.toBeInTheDocument();
 
@@ -1027,22 +1002,21 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const overview = sampleOverview();
     overview.top_attention = null;
     const project = overview.projects[0];
-    const outcome = project.outcomes[0];
-    const assignment = outcome.sessions.find(row => row.assignment_id === "asg_drafting")!;
+    const assignment = project.project_sessions.find(row => row.assignment_id === "asg_drafting")!;
     assignment.assignment_revision = 2;
     assignment.dispatch_capabilities = { start: true, steer: true, next_turn: true };
     const proposal: WorkProposalPayload = {
       proposal_id: "prop_from_home", presentation_id: null, mode: "reuse_idle", executable_in_inc3: false,
-      project_id: project.id, project_name: project.name, outcome_id: outcome.id,
-      outcome_objective: outcome.objective, destination_assignment_id: assignment.assignment_id,
+      project_id: project.id, project_name: project.name,
+      destination_assignment_id: assignment.assignment_id,
       destination_session_key: assignment.session_key, destination_label: "Drafting", role: "writing",
       instruction: "Draft the cost section", source_evidence: [], model_choice: {
         preset: "strata", provider: "lm_studio", model: "qwen", locality: "local",
         reasoning_effort: null, config_fingerprint: "fingerprint", scope: "this_action",
         locality_disclosure: "Local model", matches_requested_locality: true,
       },
-      workspace_scope: { folder_path: null, shared_context_summary: "Project decisions", grants_new_access: false },
-      fit_rationale: "Idle worker", warnings: [], clarification_prompt: null, owner_action_hint: null,
+      workspace_scope: { folder_path: null, shared_context_summary: "Project context", grants_new_access: false },
+      fit_rationale: "Idle worker", warnings: [], clarification_prompt: null,
       step_id: "prop_from_home", step_revision: 1, assignment_revision: 2,
       required_inputs: { budget_ceiling: 2 }, expected_origin: assignment.origin,
       target_run_id: null, target_turn_id: null, predecessor_turn_id: null,
@@ -1080,7 +1054,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
   it("distinguishes approval waits from running sessions and keeps unknown mobile status visible", () => {
     const overview = sampleOverview();
     overview.work_proposals = [];
-    const rows = overview.projects[0].outcomes[0].sessions;
+    const rows = overview.projects[0].project_sessions;
     rows[1].live_activity.state = "waiting_approval";
     const props = { overview, isStale: false, onOpenProjects: vi.fn(), onOpenChat: vi.fn() };
     const { rerender } = render(<HomeView {...props} layout="rail" />);
@@ -1096,31 +1070,27 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const overview = sampleOverview();
     overview.work_proposals = [];
     const [acme, kohaku] = overview.projects;
-    const [research, drafting] = acme.outcomes[0].sessions;
+    const [research, drafting] = acme.project_sessions;
     const csv = kohaku.project_sessions[0];
-    acme.project_sessions = [];
-    acme.outcomes[0].sessions = [
+    acme.project_sessions = [
       { ...research, assignment_id: "failed", title: "Crawl", live_activity: { ...research.live_activity, state: "idle" },
         progress: { ...research.progress, settlement_status: "failed", last_result_summary: "Fetched 40 pages" } },
-      { ...research, assignment_id: "review", title: "Fees", live_activity: { ...research.live_activity, state: "idle" },
-        attention: { ...research.attention, needs_review_reason: "Budget changed" } },
       research,
       drafting,
     ];
     kohaku.project_sessions = [{ ...csv, live_activity: { ...csv.live_activity, state: "idle" } }];
-    const empty = { ...kohaku, id: "proj_empty", name: "Empty", project_sessions: [], outcomes: [], summary: "Nothing linked" };
+    const empty = { ...kohaku, id: "proj_empty", name: "Empty", project_sessions: [], summary: "Nothing linked" };
     overview.projects = [empty, kohaku, acme];
     const onOpenChat = vi.fn();
     render(<HomeView overview={overview} isStale={false} onOpenProjects={vi.fn()} onOpenChat={onOpenChat} layout="rail" />);
 
-    // The question stays visible although the session is running.
-    expect(screen.getByText("Needs your answer: Choose a budget for the cost section")).toBeVisible();
-    expect(screen.getByText("Needs your review")).toBeVisible();
-    expect(screen.getByText("Budget changed")).toBeVisible();
+    // A running session that asked a question is waiting for the owner, not running.
+    expect(screen.getByText("Needs your answer")).toBeVisible();
+    expect(screen.getByText("Choose a budget for the cost section")).toBeVisible();
     expect(screen.getByText("Last report: Fetched 40 pages")).toBeVisible();
     expect(screen.getAllByRole("heading", { level: 3 }).map(h => h.textContent)).toEqual(["Acme", "Kohaku", "Empty"]);
     const states = screen.getAllByRole("button").map(b => b.getAttribute("data-state")).filter(Boolean);
-    expect(states).toEqual(["review", "running", "running", "failed", "covered"]);
+    expect(states).toEqual(["question", "running", "failed", "covered"]);
     fireEvent.click(screen.getByText("Crawl"));
     expect(onOpenChat).toHaveBeenCalledWith(research.session_key);
   });
@@ -1234,7 +1204,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
       operation_id: "op-confirmed", action_id: "act-confirmed", project_id: proposal.project_id,
       assignment_id: proposal.destination_assignment_id, session_key: proposal.destination_session_key,
       mode: "start", status: "authorized", replayed: false,
-      delivery_label: "Start authorized · awaiting worker", hold_reason: null, review_flagged: false,
+      delivery_label: "Start authorized · awaiting worker", hold_reason: null,
       destination_label: "Drafting", model_label: "strata (Local)", overlap_warning: null,
       receipt: { receipt_id: "r", admitted_turn_id: null, followup_id: null },
     });
@@ -1275,15 +1245,14 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(appRequestMutationSpy).not.toHaveBeenCalled();
   });
 
-  it.each(["outcome", "assignment"])("uses the current overview to mark a stale %s even when cached project details still match", revision => {
+  it("uses the current overview to mark a stale assignment even when cached project details still match", () => {
     const proposal = seedHomeProposal();
     const overview = appProposalOverview!;
     const detail: ProjectDetailResponse = {
       observed_at: overview.observed_at, freshness: overview.freshness,
       project: structuredClone(overview.projects[0]), historical_assignments: [], mutations_enabled: true,
     };
-    if (revision === "outcome") overview.projects[0].outcomes[0].held = true;
-    else overview.projects[0].outcomes[0].sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
+    overview.projects[0].project_sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
     render(<ProjectsView overview={overview} proposals={[proposal]} loading={false} isStale={false}
       detailsByProjectId={{ proj_acme: detail }} expandedProjectIds={new Set(["proj_acme"])}
       transport={{ requestMutation: appRequestMutationSpy }} mutationsEnabled
@@ -1307,11 +1276,9 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(appRequestMutationSpy).not.toHaveBeenCalled();
   });
 
-  it.each(["outcome", "assignment"])("disables a proposal with a stale %s and refresh never confirms it", async revision => {
+  it("disables a proposal with a stale assignment and refresh never confirms it", async () => {
     seedHomeProposal();
-    const outcome = appProposalOverview!.projects[0].outcomes[0];
-    if (revision === "outcome") outcome.held = true;
-    else outcome.sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
+    appProposalOverview!.projects[0].project_sessions.find(row => row.assignment_id === "asg_drafting")!.assignment_revision = 3;
     render(<App />);
     const home = await screen.findByTestId("home-work-proposals");
     expect(await within(home).findByTestId("work-proposal-stale")).toHaveTextContent("ask Home for a new proposal");
@@ -1333,7 +1300,7 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
 
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByTestId("live-work-strip")).toHaveTextContent("2 running · 1 needs you");
+    expect(await screen.findByTestId("live-work-strip")).toHaveTextContent("1 running · 1 needs you");
 
     // Home uses Sandbox default indicator (never Full access).
     expect(await screen.findByTestId("home-sandbox-indicator")).toHaveTextContent("Sandbox");
@@ -1547,25 +1514,12 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     const base = sampleOverview();
     const acme = base.projects[0]!;
     acme.attention_items = [
-      {
-        ...acme.attention_items[0]!,
-        question_entry_id: "ent_q1",
-        question_revision: 1,
-        question_subject: "budget_ceiling",
-        recipient_label: "Drafting",
-        amount_or_value: "RM 25,000",
-        choices: [
-          { id: "opt_25k", label: "RM 25,000", value: "RM 25,000" },
-          { id: "opt_20k", label: "RM 20,000", value: "RM 20,000" },
-        ],
-        allow_custom_answer: true,
-      },
+      acme.attention_items[0]!,
       {
         id: "att_approval",
         kind: "approval",
         project_id: "proj_acme",
         project_name: "Acme",
-        outcome_id: "out_cost",
         assignment_id: "asg_research",
         session_key: "websocket:acme-research",
         chat_id: "acme-research",
@@ -1590,13 +1544,10 @@ describe("ProjectsView Increment 2 owner mutations", () => {
         },
       },
     ];
-    acme.outcomes[0]!.outcome_revision = 2;
-    acme.outcomes[0]!.readiness_label = "Budget saved · waiting for comparison";
-    acme.outcomes[0]!.flagged_review_count = 1;
-    acme.outcomes[0]!.sessions[1]!.assignment_revision = 3;
-    acme.outcomes[0]!.sessions[1]!.origin_status = "origin_reset";
-    acme.outcomes[0]!.sessions[1]!.can_reconnect = true;
-    acme.outcomes[0]!.sessions[1]!.current_live_origin = {
+    acme.project_sessions[1]!.assignment_revision = 3;
+    acme.project_sessions[1]!.origin_status = "origin_reset";
+    acme.project_sessions[1]!.can_reconnect = true;
+    acme.project_sessions[1]!.current_live_origin = {
       store_identity: "store-1",
       session_key: "websocket:acme-drafting",
       incarnation: "inc-d2",
@@ -1612,28 +1563,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       project: overview.projects[0]!,
       historical_assignments: [],
       mutations_enabled: true,
-      decisions: [
-        {
-          entry_id: "ent_d1",
-          subject: "budget_ceiling",
-          value: "RM 25,000",
-          revision: 1,
-          reason: "Initial target",
-          prior_entry_id: null,
-          updated_at: "2026-12-13T11:10:00Z",
-        },
-      ],
-      flagged_results: [
-        {
-          entry_id: "ent_draft_v3",
-          assignment_id: "asg_drafting",
-          summary: "Draft v3 needs review",
-          stale_reason: "Budget ceiling changed after draft v3 was produced",
-          superseded_subject: "budget_ceiling",
-          used_revision: 1,
-          current_revision: 2,
-        },
-      ],
       shared_artifacts: [
         {
           id: "shart_1",
@@ -1763,7 +1692,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     function archiveView(edit?: (detail: ProjectDetailResponse) => void) {
       const overview = sampleInc2Overview();
       const detail = sampleInc2Detail(overview);
-      const drafting = detail.project.outcomes[0]!.sessions[1]!;
+      const drafting = detail.project.project_sessions[1]!;
       drafting.live_activity = { ...drafting.live_activity, state: "idle" };
       edit?.(detail);
       const requestMutation = vi.fn(async (_action: string, payload?: Record<string, unknown>) => ({
@@ -1778,7 +1707,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       const view = render(<ProjectsView {...props} />);
       const putAway = () => {
         const next = structuredClone(detail);
-        const [row] = next.project.outcomes[0]!.sessions.splice(1, 1);
+        const [row] = next.project.project_sessions.splice(1, 1);
         next.archived_sessions = [{ ...row!, assignment_revision: 4 }];
         view.rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: next }} />);
       };
@@ -1825,7 +1754,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
 
     it.each(["running", "delivery"])("cannot archive with work in progress (%s)", (busy) => {
       const { requestMutation } = archiveView((detail) => {
-        const row = detail.project.outcomes[0]!.sessions[1]!;
+        const row = detail.project.project_sessions[1]!;
         if (busy === "running") row.live_activity.state = "running";
         else row.active_dispatches = [{ status: "queued" }] as typeof row.active_dispatches;
       });
@@ -1862,7 +1791,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
 
   function confirmationView(action: typeof confirmationCases[number]) {
     const overview = sampleInc2Overview();
-    if (action.label === "Reopen") overview.projects[0]!.outcomes[0]!.disposition = "accepted";
     const detail = sampleInc2Detail(overview);
     const requestMutation = vi.fn().mockResolvedValue({});
     const props = {
@@ -1937,11 +1865,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     it("blocks a changed revision or snapshot record until closed and checked again", () => {
       const { props, detail, rerender, requestMutation } = confirmationView(action);
       const changedDetail = structuredClone(detail);
-      if (action.label === "Revoke") {
-        changedDetail.shared_artifacts![0]!.created_at = "2026-12-13T11:21:00Z";
-      } else {
-        changedDetail.project.outcomes[0]!.outcome_revision = 3;
-      }
+      changedDetail.shared_artifacts![0]!.created_at = "2026-12-13T11:21:00Z";
       rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: changedDetail }} />);
       let dialog = screen.getByRole("alertdialog");
       expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
@@ -1957,11 +1881,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     it("blocks confirmation if its target disappears", () => {
       const { props, detail, rerender, requestMutation } = confirmationView(action);
       const changedDetail = structuredClone(detail);
-      if (action.label === "Revoke") {
-        changedDetail.shared_artifacts = [];
-      } else {
-        changedDetail.project.outcomes = [];
-      }
+      changedDetail.shared_artifacts = [];
       rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: changedDetail }} />);
       const dialog = screen.getByRole("alertdialog");
       expect(within(dialog).getByRole("button", { name: action.label })).toBeDisabled();
@@ -2003,27 +1923,10 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     });
   });
 
-  it("renders WorkQuestionCard separately from runtime ApprovalRequestCard and resolves questions with stable operation_id", async () => {
+  it("offers only the chat for a question, separately from the runtime ApprovalRequestCard", () => {
     const onApproveRuntimeApproval = vi.fn();
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi.fn(async (action, payload) => {
-        if (action === "projects.question.resolve") {
-          return {
-            operation_id: String(payload?.operation_id ?? ""),
-            replayed: false,
-            question_entry_id: "ent_q1",
-            decision_entry_id: "ent_d1",
-            decision_subject: "budget_ceiling",
-            decision_revision: 1,
-            decision_value: String(payload?.answer_value ?? ""),
-            readiness_label: "Ready to draft costs",
-            dispatched: false,
-          };
-        }
-        return {};
-      }),
-    };
-
+    const onOpenChat = vi.fn();
+    const requestMutation = vi.fn();
     const overview = sampleInc2Overview();
     render(
       <ProjectsView
@@ -2034,29 +1937,19 @@ describe("ProjectsView Increment 2 owner mutations", () => {
         expandedProjectIds={new Set(["proj_acme"])}
         onToggleProject={vi.fn()}
         onRefresh={vi.fn()}
-        onOpenChat={vi.fn()}
-        transport={transport}
+        onOpenChat={onOpenChat}
+        transport={{ requestMutation }}
         mutationsEnabled
         onApproveRuntimeApproval={onApproveRuntimeApproval}
       />,
     );
 
-    const questionCard = screen.getByTestId("attention-item-att_budget");
-    expect(questionCard).toHaveTextContent("For Drafting");
-    fireEvent.click(within(questionCard).getByRole("button", { name: "RM 25,000" }));
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.question.resolve",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        question_entry_id: "ent_q1",
-        expected_revision: 1,
-        answer_value: "RM 25,000",
-      }),
-      expect.any(Number),
-    ));
-    expect(await within(questionCard).findByTestId("work-question-receipt")).toHaveTextContent(
-      "Ready to draft costs",
-    );
+    const question = screen.getByTestId("attention-item-att_budget");
+    expect(question).toHaveTextContent("Choose a budget for the cost section");
+    expect(within(question).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(within(question).getByRole("button", { name: "Open chat" }));
+    expect(onOpenChat.mock.calls[0]![0]).toBe("websocket:acme-drafting");
+    expect(requestMutation).not.toHaveBeenCalled();
 
     // Runtime approval card stays completely separate and uses the exact approval_target.
     const approvalCard = screen.getByTestId("attention-item-att_approval");
@@ -2192,74 +2085,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     expect(onApprove).toHaveBeenCalledTimes(1);
   });
 
-  it("supports projects.decision.correct and flags only dependent results/sessions for review", async () => {
-    const onMutated = vi.fn();
-    const transport: WebUIMutationTransport = {
-      requestMutation: vi.fn(async (_action, payload) => ({
-        operation_id: String(payload?.operation_id ?? ""),
-        replayed: false,
-        prior_decision_entry_id: "ent_d1",
-        decision_entry_id: "ent_d2",
-        decision_subject: "budget_ceiling",
-        decision_revision: 2,
-        previous_value: "RM 25,000",
-        decision_value: String(payload?.new_value ?? ""),
-        reason: String(payload?.reason ?? ""),
-        flagged_entry_ids: ["ent_draft_v3"],
-        readiness_label: "Decision updated · 1 result needs review",
-        dispatched: false,
-      })),
-    };
-
-    const overview = sampleInc2Overview();
-    render(
-      <ProjectsView
-        overview={overview}
-        loading={false}
-        isStale={false}
-        detailsByProjectId={{ proj_acme: sampleInc2Detail(overview) }}
-        expandedProjectIds={new Set(["proj_acme"])}
-        onToggleProject={vi.fn()}
-        onRefresh={vi.fn()}
-        onOpenChat={vi.fn()}
-        transport={transport}
-        mutationsEnabled
-        onMutated={onMutated}
-      />,
-    );
-
-    // The flagged result says why, without revision numbers, and ONLY Drafting is badged.
-    const flagged = screen.getByTestId("flagged-result-ent_draft_v3");
-    expect(flagged).toHaveTextContent("Draft v3 needs review");
-    expect(flagged).toHaveTextContent("Budget ceiling changed after draft v3 was produced");
-    expect(flagged).not.toHaveTextContent(/\brev\b/);
-    expect(screen.getByTestId("session-needs-review-badge-asg_drafting")).toBeInTheDocument();
-    expect(screen.queryByTestId("session-needs-review-badge-asg_research")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("correct-decision-btn-ent_d1"));
-    const form = screen.getByTestId("correct-decision-form-ent_d1");
-    fireEvent.change(within(form).getByLabelText("New value"), {
-      target: { value: "RM 22,000" },
-    });
-    fireEvent.click(within(form).getByRole("button", { name: "Save correction" }));
-
-    await waitFor(() => expect(transport.requestMutation).toHaveBeenCalledWith(
-      "projects.decision.correct",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        decision_entry_id: "ent_d1",
-        expected_revision: 1,
-        new_value: "RM 22,000",
-      }),
-      expect.any(Number),
-    ));
-    expect(await screen.findByTestId("project-status-proj_acme")).toHaveTextContent(
-      "Decision updated · 1 result needs review",
-    );
-    expect(onMutated).toHaveBeenCalledWith("proj_acme");
-  });
-
-  it("handles origin_reset Reconnect this chat, reuse_denied attach with Start a new chat, outcome controls, and artifacts", async () => {
+  it("handles origin_reset Reconnect this chat, reuse_denied attach with Start a new chat, and artifacts", async () => {
     const onStartNewChat = vi.fn();
     const transport: WebUIMutationTransport = {
       requestMutation: vi.fn(async (action, payload) => {
@@ -2333,7 +2159,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     fireEvent.click(within(deniedBanner).getByRole("button", { name: "Start a new chat" }));
     expect(onStartNewChat).toHaveBeenCalledWith(expect.objectContaining({ id: "proj_acme" }));
 
-    // 4. Revoke shared artifact
+    // 3. Revoke shared artifact
     const artifactRow = screen.getByTestId("shared-artifact-shart_1");
     fireEvent.click(within(artifactRow).getByRole("button", { name: "Revoke" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke" }));
@@ -2347,11 +2173,8 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     ));
   });
 
-  it("renders compact WorkQuestionCard and Reconnect this chat banners in linked chat ThreadShell via App", async () => {
+  it("renders the Reconnect this chat banner in linked chat ThreadShell via App", async () => {
     const linkedOverview = sampleInc2Overview();
-    linkedOverview.projects[0]!.outcomes[0]!.sessions[1]!.open_question =
-      linkedOverview.projects[0]!.attention_items[0]!;
-
     appMockSessions = [
       {
         key: "websocket:acme-drafting",
@@ -2436,22 +2259,9 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
     }));
 
-    appRequestMutationSpy.mockImplementation(async (action: string, payload?: Record<string, unknown>) => {
-      if (action === "projects.question.resolve") {
-        return {
-          operation_id: String(payload?.operation_id ?? ""),
-          replayed: false,
-          question_entry_id: "ent_q1",
-          decision_entry_id: "ent_d1",
-          decision_subject: "budget_ceiling",
-          decision_revision: 1,
-          decision_value: "RM 25,000",
-          readiness_label: "Budget saved · waiting for comparison",
-          dispatched: false,
-        };
-      }
-      return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
-    });
+    appRequestMutationSpy.mockImplementation(async (_action: string, payload?: Record<string, unknown>) => (
+      { operation_id: String(payload?.operation_id ?? ""), replayed: false }
+    ));
 
     render(<App />);
     await waitFor(() => expect(appConnectSpy).toHaveBeenCalled());
@@ -2468,23 +2278,6 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       }),
       expect.any(Number),
     ));
-
-    const questionBanner = await screen.findByTestId("linked-chat-work-question-banner");
-    expect(questionBanner).toHaveTextContent("Choose a budget for the cost section");
-    fireEvent.click(within(questionBanner).getByRole("button", { name: "RM 25,000" }));
-    await waitFor(() => expect(appRequestMutationSpy).toHaveBeenCalledWith(
-      "projects.question.resolve",
-      expect.objectContaining({
-        project_id: "proj_acme",
-        question_entry_id: "ent_q1",
-        expected_revision: 1,
-        answer_value: "RM 25,000",
-      }),
-      expect.any(Number),
-    ));
-    expect(await within(questionBanner).findByTestId("work-question-receipt")).toHaveTextContent(
-      "Saved only · nothing was auto-sent.",
-    );
   });
 
   it("creates a project from a name and an optional folder, and offers no snapshot form", async () => {
@@ -2501,40 +2294,11 @@ describe("ProjectsView Increment 2 owner mutations", () => {
             },
           };
         }
-        if (action === "projects.outcome.create") {
-          return {
-            operation_id: String(payload?.operation_id ?? ""),
-            replayed: false,
-            outcome: {
-              id: "out_new",
-              project_id: "proj_acme",
-              objective: String(payload?.objective ?? ""),
-              criteria: String(payload?.criteria ?? ""),
-              disposition: "open",
-              held: false,
-              next_action: null,
-              revision: 1,
-              sessions: [],
-            },
-          };
-        }
         return { operation_id: String(payload?.operation_id ?? ""), replayed: false };
       }),
     };
 
     const overview = sampleInc2Overview();
-    overview.projects[0]!.outcomes.push({
-      id: "out_done",
-      project_id: "proj_acme",
-      objective: "Initial scoping",
-      criteria: "",
-      disposition: "accepted",
-      held: false,
-      next_action: null,
-      revision: 4,
-      sessions: [],
-    });
-
     render(
       <ProjectsView
         overview={overview}

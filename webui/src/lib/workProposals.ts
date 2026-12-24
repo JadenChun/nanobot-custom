@@ -26,42 +26,9 @@ export function saveDismissedWorkProposals(keys: ReadonlySet<string>): void {
   }
 }
 
-const GENERIC_ROLE_LABELS = new Set(["planning", "coding", "research", "writing", "worker"]);
-
-function trimTitleAtWord(raw: string, max = 64): string {
-  const normalized = raw.replace(/\s+/g, " ").trim();
-  if (normalized.length <= max) return normalized;
-  const cut = normalized.slice(0, max);
-  const lastSpace = cut.lastIndexOf(" ");
-  return (lastSpace > 24 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:–—-]+$/, "");
-}
-
-/** Derive a descriptive title for a newly launched session instead of bare role names. */
-export function deriveStartFreshTitle(proposal: WorkProposalPayload): string {
-  const explicit = proposal.destination_label?.trim();
-  if (explicit && !GENERIC_ROLE_LABELS.has(explicit.toLowerCase())) {
-    return trimTitleAtWord(explicit, 80);
-  }
-  const objective = proposal.outcome_objective?.trim();
-  if (objective) {
-    return trimTitleAtWord(objective, 64);
-  }
-  const firstLine = proposal.instruction
-    ?.split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  if (firstLine) {
-    const firstSentence = firstLine.split(/(?<=[.!?])\s+/)[0] || firstLine;
-    return trimTitleAtWord(firstSentence, 64);
-  }
-  if (proposal.project_name && proposal.role) {
-    return trimTitleAtWord(`${proposal.project_name} · ${proposal.role}`, 64);
-  }
-  return trimTitleAtWord(proposal.project_name || proposal.role || "Working session", 64);
-}
 const modes = new Set([
   "read_only", "reuse_idle", "steer_active", "queue_next_turn", "start_fresh",
-  "confirm_decision", "clarify",
+  "clarify",
 ]);
 const scopes = new Set(["this_action", "session_default", "role_default"]);
 const localities = new Set(["local", "cloud", "unknown"]);
@@ -88,9 +55,9 @@ function origin(value: unknown): boolean {
 function isProposal(value: unknown): value is WorkProposalPayload {
   if (!record(value) || !text(value.proposal_id) || !text(value.mode) || !modes.has(value.mode)
     || typeof value.executable_in_inc3 !== "boolean" || typeof value.fit_rationale !== "string"
-    || !["presentation_id", "project_id", "project_name", "outcome_id", "outcome_objective",
-      "destination_assignment_id", "destination_session_key", "destination_label", "role",
-      "instruction", "clarification_prompt"].every(key => nullableText(value[key]))
+    || !["presentation_id", "project_id", "project_name", "destination_assignment_id",
+      "destination_session_key", "destination_label", "role", "instruction",
+      "clarification_prompt"].every(key => nullableText(value[key]))
     || (value.workspace_conflict != null && (!record(value.workspace_conflict)
       || !nullableText(value.workspace_conflict.scope) || typeof value.workspace_conflict.label !== "string"))
     || !Array.isArray(value.warnings) || !value.warnings.every(w => typeof w === "string")
@@ -105,10 +72,6 @@ function isProposal(value: unknown): value is WorkProposalPayload {
     || !nullableText(model.reasoning_effort) || !text(model.config_fingerprint)
     || !text(model.scope) || !scopes.has(model.scope) || typeof model.locality_disclosure !== "string"
     || typeof model.matches_requested_locality !== "boolean")) return false;
-  const hint = value.owner_action_hint;
-  if (hint !== null && (!record(hint) || !text(hint.action)
-    || (hint.payload != null && !record(hint.payload))
-    || (hint.params != null && !record(hint.params)))) return false;
   return (value.step_id == null || text(value.step_id))
     && (value.step_revision == null || positiveInt(value.step_revision))
     && (value.assignment_revision == null || positiveInt(value.assignment_revision))
@@ -139,7 +102,7 @@ export function extractWorkProposals(
       }
       if (!isProposal(value)) continue;
       if (value.mode !== "clarify") {
-        // Only a clarification can be superseded without an explicit decision.
+        // Only a clarification can be superseded without the owner acting on it.
         for (const [id, prev] of [...latest.entries()]) {
           if (
             prev.mode === "clarify"
@@ -164,16 +127,10 @@ export function isWorkProposalStale(
 ): boolean {
   if (proposal.step_id == null && proposal.assignment_revision == null) return false;
   if (!project || project.archived) return true;
-  const outcome = proposal.outcome_id
-    ? project.outcomes.find(row => row.id === proposal.outcome_id)
-    : null;
-  const assignment = [...project.project_sessions, ...project.outcomes.flatMap(row => row.sessions)]
+  const assignment = project.project_sessions
     .find(row => row.assignment_id === proposal.destination_assignment_id);
   const expected = proposal.expected_origin;
-  // The step is the proposal itself (its own claim key), so any referenced outcome
-  // only has to stay open and unheld; required inputs are rechecked on confirm.
-  return (proposal.outcome_id != null && (!outcome || outcome.disposition !== "open" || outcome.held))
-    || !assignment || assignment.assignment_revision !== proposal.assignment_revision
+  return !assignment || assignment.assignment_revision !== proposal.assignment_revision
     || assignment.origin_status !== "verified" || !expected
     || assignment.origin.session_key !== proposal.destination_session_key
     || assignment.origin.store_identity !== expected.store_identity

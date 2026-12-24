@@ -26,9 +26,8 @@ async def _seed(tmp_path: Path) -> tuple[WorkStore, SharedArtifactStore, Path]:
     store = WorkStore(tmp_path / 'work.db', owner_store_id='store')
     await store.create_project(name='Exact Name', project_id='p', workspace_refs=[str(tmp_path)])
     await store.create_project(name='Other', project_id='other')
-    await store.create_outcome(project_id='p', objective='Goal', outcome_id='o')
     origin = SourceOrigin(store_identity='store', session_key='websocket:worker', incarnation='inc', generation=0)
-    await store.link_session(project_id='p', outcome_id='o', assignment_id='a', role='worker', origin=origin)
+    await store.link_session(project_id='p', assignment_id='a', role='worker', origin=origin)
     await store.append_work_entry(project_id='p', kind='note', actor_kind='owner', actor_id='owner',
                                   payload=WorkEntryPayload(summary='Archive me'), entry_id='e1')
     await store.append_work_entry(project_id='p', kind='note', actor_kind='owner', actor_id='owner',
@@ -51,13 +50,13 @@ async def _seed(tmp_path: Path) -> tuple[WorkStore, SharedArtifactStore, Path]:
             VALUES ('preview','p',1,'session','digest','{}','discarded',1)""")
         conn.execute("""INSERT INTO launch_reservations
             (identity,principal,installation,request_id,payload_digest,confirmed_json,project_id,
-             outcome_id,role,state,created_at,updated_at)
-            VALUES ('launch','owner','desktop','request','digest','{}','p','o','worker','abandoned','now','now')""")
+             role,state,created_at,updated_at)
+            VALUES ('launch','owner','desktop','request','digest','{}','p','worker','abandoned','now','now')""")
         conn.execute("""INSERT INTO dispatch_attempts
-            (action_id,operation_id,project_id,outcome_id,step_id,step_revision,assignment_id,
+            (action_id,operation_id,project_id,step_id,step_revision,assignment_id,
              assignment_revision,mode,actor_kind,actor_id,source_store_identity,source_session_key,
              source_incarnation,source_generation,payload_digest,instruction,status,claim_state,created_at,updated_at)
-            VALUES ('action','dispatch-op','p','o','step',1,'a',1,'start','owner','owner',
+            VALUES ('action','dispatch-op','p','step',1,'a',1,'start','owner','owner',
                     'store','websocket:worker','inc',0,'digest','Work','withdrawn','released','now','now')""")
         for pid in ('p', 'other'):
             conn.execute("""INSERT INTO delivered_presentations
@@ -81,10 +80,12 @@ async def test_export_content_all_tables_json_and_no_blobs(tmp_path: Path) -> No
     assert body['format'] == 'kohaku.project-export' and body['version'] == 1
     assert body['exported_at']
     tables = body['tables']
-    populated_tables = {'projects', 'outcomes', 'assignments', 'work_entries', 'shared_artifacts',
+    populated_tables = {'projects', 'assignments', 'work_entries', 'shared_artifacts',
                            'delivered_presentations', 'dispatch_attempts', 'launch_reservations',
                            'creation_previews', 'memory_exclusions', 'operation_receipts'}
-    assert set(tables) == populated_tables | {'work_proposals'}
+    # The unused outcomes table stays in the schema, so it is still exported, empty.
+    assert set(tables) == populated_tables | {'work_proposals', 'outcomes'}
+    assert not tables['outcomes']
     assert all(tables[name] for name in populated_tables)
     assert not tables['work_proposals']
     assert tables['projects'][0]['workspace_refs'] == [str(tmp_path)]

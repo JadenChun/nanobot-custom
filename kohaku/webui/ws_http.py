@@ -409,14 +409,10 @@ WEBSOCKET_MUTATION_ROUTES = {
     "desktop.notify": "/api/desktop/notify",
     "file_preview.open": "/api/file-preview/open",
     "projects.project.create": "/api/projects/create",
-    "projects.outcome.create": "/api/projects/outcomes/create",
-    "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
     "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
-    "projects.question.resolve": "/api/projects/questions/resolve",
-    "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
     "projects.creation.preview": "/api/projects/creation/preview",
     "projects.creation.confirm": "/api/projects/creation/confirm",
@@ -432,14 +428,10 @@ WEBSOCKET_MUTATION_ROUTES = {
 
 _PROJECTS_MUTATION_ACTION_PATHS: dict[str, str] = {
     "projects.project.create": "/api/projects/create",
-    "projects.outcome.create": "/api/projects/outcomes/create",
-    "projects.outcome.update": "/api/projects/outcomes/update",
     "projects.assignment.attach": "/api/projects/assignments/attach",
     "projects.assignment.end": "/api/projects/assignments/end",
     "projects.assignment.archive": "/api/projects/assignments/archive",
     "projects.assignment.reconnect": "/api/projects/assignments/reconnect",
-    "projects.question.resolve": "/api/projects/questions/resolve",
-    "projects.decision.correct": "/api/projects/decisions/correct",
     "projects.artifact.share": "/api/projects/artifacts/share",
     "projects.creation.preview": "/api/projects/creation/preview",
     "projects.creation.confirm": "/api/projects/creation/confirm",
@@ -4019,37 +4011,6 @@ class GatewayHTTPHandler:
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,
                 )
-            elif action == "projects.outcome.create":
-                result = await service.create_outcome(
-                    operation_id=operation_id,
-                    project_id=self._req_str(payload, "project_id"),
-                    objective=self._req_str(payload, "objective", max_length=4096),
-                    criteria=self._opt_str(payload, "criteria", max_length=16384) or "",
-                    actor_kind="owner",
-                    actor_id=actor_id,
-                    owner_authorized=owner_authorized,
-                )
-            elif action == "projects.outcome.update":
-                outcome_kwargs: dict[str, Any] = {}
-                if "disposition" in payload:
-                    outcome_kwargs["disposition"] = self._opt_str(payload, "disposition")
-                if "held" in payload:
-                    raw_held = payload.get("held")
-                    if not isinstance(raw_held, bool):
-                        raise ValueError("held must be a boolean")
-                    outcome_kwargs["held"] = raw_held
-                if "next_action" in payload:
-                    outcome_kwargs["next_action"] = self._opt_str(payload, "next_action", max_length=4096)
-                result = await service.update_outcome(
-                    operation_id=operation_id,
-                    project_id=self._req_str(payload, "project_id"),
-                    outcome_id=self._req_str(payload, "outcome_id"),
-                    expected_revision=self._req_int(payload, "expected_revision"),
-                    actor_kind="owner",
-                    actor_id=actor_id,
-                    owner_authorized=owner_authorized,
-                    **outcome_kwargs,
-                )
             elif action == "projects.assignment.attach":
                 raw_origin = payload.get("expected_origin")
                 if raw_origin is not None and not isinstance(raw_origin, dict):
@@ -4060,7 +4021,6 @@ class GatewayHTTPHandler:
                 result = await service.attach_assignment(
                     operation_id=operation_id,
                     project_id=self._req_str(payload, "project_id"),
-                    outcome_id=self._opt_str(payload, "outcome_id"),
                     role=self._req_str(payload, "role", max_length=512),
                     session_key=self._req_str(payload, "session_key", max_length=MAX_SESSION_KEY_CHARS),
                     expected_origin=cast(dict[str, Any] | None, raw_origin),
@@ -4104,35 +4064,6 @@ class GatewayHTTPHandler:
                     assignment_id=self._req_str(payload, "assignment_id"),
                     expected_revision=self._req_int(payload, "expected_revision"),
                     new_origin=cast(dict[str, Any], raw_new_origin),
-                    actor_kind="owner",
-                    actor_id=actor_id,
-                    owner_authorized=owner_authorized,
-                )
-            elif action == "projects.question.resolve":
-                raw_dir = payload.get("direct_input_resolution")
-                if raw_dir is not None and not isinstance(raw_dir, dict):
-                    raise ValueError("direct_input_resolution must be an object or null")
-                result = await service.resolve_question(
-                    operation_id=operation_id,
-                    project_id=self._req_str(payload, "project_id"),
-                    question_entry_id=self._req_str(payload, "question_entry_id"),
-                    expected_revision=self._req_int(payload, "expected_revision"),
-                    answer_value=self._req_str(payload, "answer_value", max_length=16384),
-                    selected_option_id=self._opt_str(payload, "selected_option_id"),
-                    reason=self._opt_str(payload, "reason", max_length=16384),
-                    direct_input_resolution=cast(dict[str, Any] | None, raw_dir),
-                    actor_kind="owner",
-                    actor_id=actor_id,
-                    owner_authorized=owner_authorized,
-                )
-            elif action == "projects.decision.correct":
-                result = await service.correct_decision(
-                    operation_id=operation_id,
-                    project_id=self._req_str(payload, "project_id"),
-                    decision_entry_id=self._req_str(payload, "decision_entry_id"),
-                    expected_revision=self._req_int(payload, "expected_revision"),
-                    new_value=self._req_str(payload, "new_value", max_length=16384),
-                    reason=self._opt_str(payload, "reason", max_length=16384),
                     actor_kind="owner",
                     actor_id=actor_id,
                     owner_authorized=owner_authorized,

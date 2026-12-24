@@ -10,7 +10,7 @@ from typing import Literal, cast
 
 from loguru import logger
 
-from kohaku.projects.models import SourceOriginLike, WorkEntryPayload, utc_now
+from kohaku.projects.models import SourceOriginLike, utc_now
 from kohaku.projects.store import (
     MemoryExclusionMarkersError,
     WorkStore,
@@ -196,11 +196,10 @@ class ProjectMemoryGuard:
         incarnation: str | None = None,
         generation: int | None = None,
         store_identity: str | None = None,
-        prompt_text: str | None = None,
         section_ids: Sequence[str] | None = None,
         is_cached_template: bool = True,
     ) -> bool:
-        """Verify cached prompt templates cannot carry cross-project or leaked project decisions."""
+        """Verify cached prompt templates cannot carry cross-project context."""
         if not isinstance(cast(object, session_key), str) or not session_key.strip():
             return False
         if isinstance(generation, bool) or (generation is not None and generation < 0):
@@ -297,34 +296,6 @@ class ProjectMemoryGuard:
                     return False
                 if reason == "manual_exclusion" and project_id is None:
                     return False
-
-            if prompt_text:
-                if project_id is not None:
-                    decision_rows = conn.execute(
-                        """
-                        SELECT project_id, payload_json
-                        FROM work_entries
-                        WHERE kind = 'decision' AND project_id != ?
-                        """,
-                        (project_id,),
-                    ).fetchall()
-                else:
-                    decision_rows = conn.execute(
-                        """
-                        SELECT project_id, payload_json
-                        FROM work_entries
-                        WHERE kind = 'decision'
-                        """
-                    ).fetchall()
-
-                for row in decision_rows:
-                    other_project = str(row["project_id"])
-                    if other_project in prompt_text:
-                        return False
-                    payload = WorkEntryPayload.model_validate_json(str(row["payload_json"]))
-                    summary = payload.summary.strip()
-                    if len(summary) >= 5 and summary in prompt_text:
-                        return False
 
             return True
 

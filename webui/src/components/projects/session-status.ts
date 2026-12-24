@@ -6,27 +6,31 @@ import { formatObservedTimestamp } from "./project-format";
 /** One headline status per session, shared by Home's Work status and the Board. */
 export function sessionState(row: SessionAssignmentRowPayload) {
   const { state } = row.live_activity;
-  const settled = row.progress.settlement_status;
   if (row.recovery_required) return "interrupted";
   if (row.attention.pending_approvals.length || state === "waiting_approval") return "approval";
+  // A run waiting for an answer still reports "running", so the question comes first.
+  if (row.attention.open_questions.length && (state === "running" || state === "idle")) return "question";
   if (state !== "idle") return state;
-  if (row.attention.open_questions.length) return "question";
   if (row.attention.external_wait) return "external";
-  // A failed or interrupted run stays the headline; its review request shows below it.
-  if (row.attention.needs_review_reason && settled !== "failed" && settled !== "interrupted") return "review";
-  return settled;
+  return row.progress.settlement_status;
 }
 
 export type SessionState = ReturnType<typeof sessionState>;
+
+/** A run is still in progress, including one paused for the owner. */
+export function hasOpenRun(row: SessionAssignmentRowPayload, state = sessionState(row)) {
+  return state === "running" || state === "approval" || state === "stopping"
+    || (state === "question" && row.live_activity.state === "running");
+}
 
 export function pendingDeliveries(row: SessionAssignmentRowPayload) {
   return row.active_dispatches?.filter(d => d.status !== "consumed") ?? [];
 }
 
 function asksOwner(row: SessionAssignmentRowPayload) {
-  const { pending_approvals, open_questions, needs_review_reason } = row.attention;
+  const { pending_approvals, open_questions } = row.attention;
   return row.live_activity.state === "waiting_approval" || pending_approvals.length > 0
-    || open_questions.length > 0 || Boolean(needs_review_reason);
+    || open_questions.length > 0;
 }
 
 /** Lower sorts first: needs the owner, live, broken, waiting, then settled. */
@@ -70,7 +74,6 @@ export function sessionStateLabel(state: SessionState, t: TFunction): string {
     case "interrupted": return t("projects.activity.interruptedShort", "Interrupted");
     case "external": return t("projects.monitor.external", "Waiting on external work");
     case "question": return t("projects.monitor.question", "Needs your answer");
-    case "review": return t("projects.monitor.review", "Needs your review");
     case "covered": return t("projects.result.completed");
     case "unconfirmed": return t("projects.result.unconfirmed");
     case "failed": return t("projects.result.failed");
@@ -83,7 +86,6 @@ export function stateStyle(state: SessionState) {
   switch (state) {
     case "approval":
     case "question":
-    case "review":
       return { Icon: CircleHelp, color: "text-amber-700 dark:text-amber-400" };
     case "external":
       return { Icon: Clock, color: "text-amber-700 dark:text-amber-400" };

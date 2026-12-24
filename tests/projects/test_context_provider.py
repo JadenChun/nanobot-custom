@@ -87,29 +87,12 @@ async def test_home_context_is_turn_only_escaped_bounded_and_hides_archived(tmp_
     assert secret_archived.archived is True
 
     acme = visible_projects[0]
-    out_acme = await store.create_outcome(
-        project_id=acme.id,
-        objective="Deliver Q4 proposal",
-        next_action="Confirm budget ceiling",
-    )
     worker_origin = _origin(store_id, "websocket:acme-drafting")
-    asgn_acme = await store.link_session(
+    await store.link_session(
         project_id=acme.id,
-        outcome_id=out_acme.id,
         role="writing",
         origin=worker_origin,
     )
-    await store.append_work_entry(
-        project_id=acme.id,
-        outcome_id=out_acme.id,
-        assignment_id=asgn_acme.id,
-        kind="decision",
-        actor_kind="owner",
-        actor_id="owner",
-        subject="budget",
-        payload=WorkEntryPayload(summary="RM 22,000 ceiling"),
-    )
-
     presentations = PresentationStore(store)
     home_origin = _origin(store_id, "websocket:home")
     await presentations.record_presentation(
@@ -167,7 +150,6 @@ async def test_home_context_is_turn_only_escaped_bounded_and_hides_archived(tmp_
     assert block.content.count("Project: ") == 4
     assert "Omitted_Candidates_Notice" in block.content
     assert "Acme Proposal" in block.content
-    assert "RM 22,000 ceiling" in block.content
     assert "Delivered_Card:" in block.content
     assert "Model_Hints:" in block.content
     assert "lookup_project_work" in block.content
@@ -216,37 +198,30 @@ async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leaka
     store = WorkStore.for_runtime(tmp_path, owner_store_id=store_id)
     await store.initialize()
 
-    # Project A (worker's own project) with two outcomes and two workers
+    # Project A (worker's own project) with two workers
     proj_a = await store.create_project(name="Acme Proposal")
-    out_a1 = await store.create_outcome(project_id=proj_a.id, objective="Draft cost section")
-    out_a2 = await store.create_outcome(project_id=proj_a.id, objective="UNRELATED_SIBLING_OUTCOME")
     origin_a1 = _origin(store_id, "websocket:acme-drafting")
     origin_a2 = _origin(store_id, "websocket:acme-legal")
     asgn_a1 = await store.link_session(
         project_id=proj_a.id,
-        outcome_id=out_a1.id,
         role="writing",
         origin=origin_a1,
     )
     asgn_a2 = await store.link_session(
         project_id=proj_a.id,
-        outcome_id=out_a2.id,
         role="legal",
         origin=origin_a2,
     )
     await store.append_work_entry(
         project_id=proj_a.id,
-        outcome_id=out_a1.id,
         assignment_id=asgn_a1.id,
-        kind="decision",
+        kind="note",
         actor_kind="owner",
         actor_id="owner",
-        subject="budget",
         payload=WorkEntryPayload(summary="RM 22,000"),
     )
     await store.append_work_entry(
         project_id=proj_a.id,
-        outcome_id=out_a2.id,
         assignment_id=asgn_a2.id,
         kind="result",
         actor_kind="worker",
@@ -256,14 +231,11 @@ async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leaka
 
     # Project B (completely separate project)
     proj_b = await store.create_project(name="Beacon Secret Project")
-    out_b = await store.create_outcome(project_id=proj_b.id, objective="BEACON_SECRET_OBJECTIVE")
     await store.append_work_entry(
         project_id=proj_b.id,
-        outcome_id=out_b.id,
-        kind="decision",
+        kind="note",
         actor_kind="owner",
         actor_id="owner",
-        subject="secret_budget",
         payload=WorkEntryPayload(summary="BEACON_SECRET_BUDGET"),
     )
 
@@ -301,18 +273,15 @@ async def test_linked_worker_sees_only_own_scoped_facts_zero_cross_project_leaka
     assert block.retention == "turn_only"
     assert "Projects_Role: linked_worker" in block.content
     assert "Acme Proposal" in block.content
-    assert "Draft cost section" in block.content
     assert "RM 22,000" in block.content
     assert shared.id in block.content
     assert "report_work_update" in block.content
     assert "Reporting_Rule:" in block.content
     assert "turns the owner sends here directly" in block.content
 
-    # Zero cross-project, sibling-outcome, or management-tool leakage
+    # Zero cross-project, sibling-worker, or management-tool leakage
     assert "Beacon Secret Project" not in block.content
-    assert "BEACON_SECRET_OBJECTIVE" not in block.content
     assert "BEACON_SECRET_BUDGET" not in block.content
-    assert "UNRELATED_SIBLING_OUTCOME" not in block.content
     assert "CONFIDENTIAL_SIBLING_WORKER_RESULT" not in block.content
     assert "lookup_project_work" not in block.content
     assert "propose_work_action" not in block.content
