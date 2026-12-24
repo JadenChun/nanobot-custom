@@ -5,6 +5,12 @@ Architecture research · Updated 2026-12-13 · Proposed direction for discussion
 The [consolidated SuperAgent architecture](superagent.md) sets the proposed
 boundaries and delivery order. This note explains the tracking criteria and experiments.
 
+**2026-12-24 update.** Project goals (“outcomes”), Project decisions and the old
+Project question records were removed from Kohaku. What the code tracks today is in
+[Smallest useful records](#smallest-useful-records). The outcome and decision
+material elsewhere in this note is kept as research history and describes no
+current feature.
+
 **Keep enough information to resume work after every session has closed.**
 For each project, Kohaku should be able to explain the intended outcomes, the
 last confirmed changes, what remains and who needs to act. The assistant and
@@ -211,13 +217,13 @@ transcript access.
 ## One new owner
 
 Keep a small work module in the gateway process. Its inputs are typed operations
-such as record progress, link a session, ask a question, resolve a question and
-accept an outcome. The user interface and assistant tools call the same operations.
+such as record progress and link a session. The user interface and assistant tools call the same operations.
 The module needs no knowledge of prompts, provider APIs or WebSocket payloads.
 
 | Question | Authoritative answer |
 | --- | --- |
-| What are we trying to achieve, what changed and what needs a decision? | Work records, including attributed reports and acceptance criteria |
+| What changed and what comes next? | Work records, including attributed reports |
+| What is waiting for an answer? | The open `ask_user` questions of the running chat |
 | Which conversation is responsible for validation? | A role on a session link, checked against the current session identity |
 | What ran, was admitted, failed or still needs approval? | Existing session, run, approval and process owners |
 | What can this actor see or change? | Existing access checks at each owner, including evidence access |
@@ -233,37 +239,24 @@ Never block Stop behind a dashboard query.
 
 - **Project** has a stable ID, purpose and optional resource references. Folder
   selection stays with [workspace scope](../architecture.md#agent-owned-state-vs-effective-project-context).
-- **Outcome** (work item) has exactly one owning project, an objective,
-  criteria, disposition, hold, next action and revision. Count it once.
-  If ownership is unclear, leave the chat unassigned and clarify before
-  recording the outcome. A sustained goal is a separate session control.
-- **Assignment** (session link) records the project, optional outcome in that
-  project, [source origin](../../kohaku/session/source_store.py#L151) (store,
+- **Assignment** (session link) records the project,
+  [source origin](../../kohaku/session/source_store.py#L151) (store,
   session key, incarnation and generation), role and active dates. Preserve
   historical links when reconnecting or replacing a chat.
 - **WorkEntry** (update) records author, source reference, time, scope and
   evidence. Results and notes are immutable. They can describe a finding,
-  blocker, next step, required inputs or review need. Reference an earlier
-  entry when correcting or resolving it. Decisions have a stable subject,
-  current authorized value, revision and optional rationale. A question is
-  open, awaiting confirmation or resolved by a named decision. Runtime
-  approvals remain with their existing owner.
+  blocker, next step or external wait. Reference an earlier entry when
+  correcting it. Questions and runtime approvals remain with their existing
+  owners.
 
-The next action on an outcome references the relevant entry. A proposed
-step has a stable identity within that entry's history. Revising the
-instruction, target or required inputs supersedes that step revision.
-Independent contributions can coexist. A new note about the introduction
-does not invalidate the cost step. Derive readiness from current entries.
-No work entry enqueues a turn.
-A separate dispatch attempt records only an authorized send when that
-capability is introduced. See [delivery recovery](../superagent-projects-and-routing.md#delivery-recovery-across-stores).
+A proposed step has a stable identity. Revising the instruction or target
+supersedes that step revision. No work entry enqueues a turn. A separate dispatch
+attempt records only an authorized send. See
+[delivery recovery](../superagent-projects-and-routing.md#delivery-recovery-across-stores).
 
 These are logical concepts. A separate service, repository interface and event
-type for each would add little value. Add milestones when users need a scoped
-denominator. Until then show counts and recent changes. Keep a dated summary
-for important decisions so losing access to a transcript does not erase the
-decision. Only retain summaries authorized for the project audience. Recheck
-linked evidence on every read and honor deletion and revocation.
+type for each would add little value. Recheck linked evidence on every read and
+honor deletion and revocation.
 
 ## Project knowledge over time
 
@@ -456,8 +449,8 @@ A local SQLite file is a candidate for work data. Kohaku already uses SQLite
 for [process completion](../../kohaku/process_completion.py). Keep separate
 ownership and short transactions given SQLite's [single writer](https://www.sqlite.org/lang_transaction.html).
 A work commit cannot atomically submit a session turn. For every confirmed
-send, [order permission to start](superagent.md#when-a-correction-races-a-start)
-against corrections in the work store. Record that permission once on the
+send, [record permission to start](superagent.md#when-a-correction-races-a-start)
+in the work store. Record that permission once on the
 attempt for the confirmed step revision. Preserve the destination's receipt
 separately. [Input attempt evidence](../../kohaku/session/input_attempt.py)
 is positive-only. Missing evidence cannot authorize another send.

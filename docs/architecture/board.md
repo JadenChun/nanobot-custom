@@ -32,9 +32,9 @@ The sketch shows one note in edit mode and one expanded project. The vertical ba
   ──────────────────────────────────────────────────────────────
   ▾  Client website                                 1 needs you
      The draft is ready for review.
-     Which quote should we use?        [Quote A]  [Quote B]
+     Which quote should we use?                    Open chat
      Sessions
-       Design       Waiting for a decision          Open chat
+       Design       Needs your answer               Open chat
   ──────────────────────────────────────────────────────────────
   ▸  Kohaku                                           1 running
      The mobile session is checking reconnect behavior.
@@ -75,20 +75,19 @@ Create the record on the first nonempty save. Use the first nonempty line as a d
 ### Projects
 
 Render the current project list as flat, scannable cards in its existing order, without a Board limit. Keep the totals, **New project**, refresh control and freshness status beside the section.
-A closed card shows the project's purpose, live status badges (`running`, `needs you`), attention items, and one short row per linked session, most urgent first. After three sessions, **Show more** opens the card. Show each question, approval or review once, in its attention item.
-The card header opens the card. An open card adds each session's next step, latest report (two lines, then **Show full report**), role and model, followed by results needing review, decisions, shared snapshots, archived sessions, past sessions and folders when they exist.
+A closed card shows the project's purpose, live status badges (`running`, `needs you`), attention items, and one short row per linked session, most urgent first. After three sessions, **Show more** opens the card. Show each question or approval once, in its attention item. A question is one a chat asked with `ask_user`; it is answered in that chat.
+The card header opens the card. An open card adds each session's next step, latest report (two lines, then **Show full report**), role and model, followed by shared snapshots, archived sessions, past sessions and folders when they exist.
 **New session** sits in every card header, open or closed. One click starts a session in the project's folder and opens its chat; the gateway supplies the role and model, and the chat takes its title from its first turn. A project with several folders or usable worktrees asks only which one to use.
 A `⋯` menu on the open card holds the rarely used actions: **Link chat**, **Export data** and **Delete project…**. Link chat is a list of chats to pick from, and the role comes from the chat name. Each session's `⋯` menu holds **Archive**. **New project** needs only a name; a folder is optional.
-**Archive** hides a quiet session at once, with **Undo**. Its link, history, decisions and shared snapshots stay, so it is still project context for Kohaku. It is refused while the session runs, waits for approval, or has work on the way.
-Archived sessions sit in a folded **Archived sessions** list with **Open chat** and **Restore**, and do not count toward the card's badges. A session returns to the card by itself when it runs again, asks something new, or finishes another turn. Archived sessions block project deletion only while they run. The gateway's daily cleanup also archives finished sessions with nothing open, once their outcome is closed or after seven quiet days, and the owner can ask Kohaku to archive or restore one; see [automatic archiving](superagent.md). The Board has no action to unlink a chat.
+**Archive** hides a quiet session at once, with **Undo**. Its link, history and shared snapshots stay, so it is still project context for Kohaku. It is refused while the session runs, waits for approval or an answer, or has work on the way.
+Archived sessions sit in a folded **Archived sessions** list with **Open chat** and **Restore**, and do not count toward the card's badges. A session returns to the card by itself when it runs again, asks something new, or finishes another turn. Archived sessions block project deletion only while they run. The gateway's daily cleanup also archives finished sessions with nothing open, after seven quiet days, and the owner can ask Kohaku to archive or restore one; see [automatic archiving](superagent.md). The Board has no action to unlink a chat.
 The owner normally asks Kohaku for this work, so the card has no worktree or snapshot form. Existing worktrees keep their recovery and removal controls, and existing snapshots can still be revoked.
-Projects focus on tracking active progress and linked sessions rather than manual backlog checklists: future ideas and backlog items belong in **Notes**, not as clickable outcome status buttons on project cards.
+Projects focus on tracking active progress and linked sessions rather than manual backlog checklists: future ideas and backlog items belong in **Notes**, not on project cards.
 Preserve approvals, proposals, archive actions and existing confirmation steps. Only an explicit chat action opens a conversation.
 
 In [App.tsx](../../webui/src/App.tsx), let Board own the page header and scroll container. Extract the existing Projects content as a section.
 Keep one [useProjectsOverview](../../webui/src/hooks/useProjectsOverview.ts) instance and the existing expanded IDs, refresh policy and detail loading.
-Route existing project links to the same rows. A decision link expands its row and focuses the decision after data loads.
-On return from chat, restore the target and scroll position even if notes above it changed height.
+Route existing project links to the same rows. On return from chat, restore the target and scroll position even if notes above it changed height.
 
 Use the existing `#/projects` route for Board. Keep one sidebar entry and retain existing links.
 Use a separate Board capability for authenticated Desktop and paired owner clients. SuperAgent controls only the Projects section and its queries.
@@ -102,7 +101,7 @@ Clients without Board support retain their existing Projects access. If SuperAge
 | “Add envelopes to my shopping list.” | Kohaku updates the matching note. If two lists match, it asks which one. |
 | “Remind me in 30 minutes to call the printer.” | Kohaku saves one reminder and confirms the resolved local time and date. |
 | “Remind me about this on Friday at 9 am.” | If the conversation identifies a note, Kohaku checks it and links the reminder. Otherwise it asks what “this” means. |
-| “What needs my attention?” | Kohaku reads current reminders and project decisions. It identifies unavailable sources. |
+| “What needs my attention?” | Kohaku reads current reminders and Project sessions waiting for an answer or approval. It identifies unavailable sources. |
 | “I called the printer.” | If the owner clearly reports completion of one matching reminder, Kohaku marks it done. Otherwise it asks before a change. |
 
 Kohaku confirms a change only after the gateway commits it. The reply links to the saved item.
