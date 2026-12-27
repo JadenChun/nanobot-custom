@@ -959,7 +959,7 @@ describe("ThreadComposer", () => {
     expect(badge).toHaveClass("w-fit");
     fireEvent.click(badge);
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    expect(picker).toHaveClass("w-[min(18rem,calc(100vw-2rem))]");
+    expect(picker).toHaveClass("w-[min(20rem,calc(100vw-2rem))]");
     expect(badge).toHaveClass("w-fit");
     expect(badge.querySelector(".composer-model-pill")).not.toHaveClass("w-full");
     expect(within(picker).getAllByRole("option")).toHaveLength(MODEL_PRESETS.length);
