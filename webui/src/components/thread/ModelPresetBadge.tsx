@@ -254,6 +254,8 @@ export function ModelPresetBadge({
     nextTop = Math.min(nextTop, maxAllowedTop);
     nextTop = Math.max(nextTop, minAllowedTop);
     setSubmenuTop(Math.round(nextTop));
+    const activeItem = el.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]');
+    activeItem?.scrollIntoView?.({ block: "nearest" });
   }, [submenu]);
 
   useEffect(() => cancelSubmenuClose, []);
@@ -671,6 +673,11 @@ interface ReasoningEffortPillsProps {
 
 function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) {
   const { t } = useTranslation();
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [scrollEdges, setScrollEdges] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const efforts = control.options;
   const modelDefault = control.modelDefaultValue;
   const presetDefault = control.defaultValue && efforts.includes(control.defaultValue)
@@ -679,6 +686,26 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
   const override = control.value && efforts.includes(control.value) ? control.value : null;
   const currentEffort = override ?? inheritedEffort;
   const committed = currentEffort === null ? -1 : efforts.indexOf(currentEffort);
+
+  const updateScrollEdges = () => {
+    const el = trackRef.current;
+    if (!el) return;
+    setScrollEdges({
+      left: el.scrollLeft > 1,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+    });
+  };
+
+  useLayoutEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const selectedBtn = el.querySelector<HTMLElement>('[aria-pressed="true"]');
+    selectedBtn?.scrollIntoView?.({ inline: "center", block: "nearest" });
+    updateScrollEdges();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateScrollEdges);
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [committed, efforts.length]);
 
   const commit = (index: number) => {
     if (index < 0 || index >= efforts.length) return;
@@ -699,28 +726,55 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
         <span className="shrink-0 text-[11.5px] font-medium text-muted-foreground/80">
           {t("thread.composer.effortShort", { defaultValue: "Effort" })}
         </span>
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/35 p-0.5 scrollbar-none">
-          {efforts.map((effort, index) => {
-            const active = index === committed;
-            return (
-              <button
-                key={effort}
-                type="button"
-                aria-pressed={active}
-                disabled={control.pending}
-                onClick={() => commit(index)}
-                className={cn(
-                  "min-h-[24px] shrink-0 whitespace-nowrap rounded-md px-2 text-[11.5px] transition-colors duration-150 motion-reduce:transition-none",
-                  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50 disabled:opacity-60",
-                  active
-                    ? "bg-background/95 font-medium text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {effort === "xhigh" ? "XHigh" : labelFor(effort)}
-              </button>
-            );
-          })}
+        <div className="relative min-w-0 max-w-full">
+          <div
+            ref={trackRef}
+            onScroll={updateScrollEdges}
+            onWheel={(event) => {
+              const el = event.currentTarget;
+              if (el.scrollWidth <= el.clientWidth) return;
+              if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                el.scrollLeft += event.deltaY;
+                event.preventDefault();
+                updateScrollEdges();
+              }
+            }}
+            className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/35 p-0.5 scrollbar-none"
+          >
+            {efforts.map((effort, index) => {
+              const active = index === committed;
+              return (
+                <button
+                  key={effort}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={control.pending}
+                  onClick={() => commit(index)}
+                  className={cn(
+                    "min-h-[24px] shrink-0 whitespace-nowrap rounded-md px-2 text-[11.5px] transition-colors duration-150 motion-reduce:transition-none",
+                    "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50 disabled:opacity-60",
+                    active
+                      ? "bg-background/95 font-medium text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {effort === "xhigh" ? "XHigh" : labelFor(effort)}
+                </button>
+              );
+            })}
+          </div>
+          {scrollEdges.left ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0.5 left-0.5 w-4 rounded-l-md bg-gradient-to-r from-popover to-transparent"
+            />
+          ) : null}
+          {scrollEdges.right ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0.5 right-0.5 w-4 rounded-r-md bg-gradient-to-l from-popover to-transparent"
+            />
+          ) : null}
         </div>
       </div>
       {control.failed ? (
