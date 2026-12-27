@@ -243,11 +243,12 @@ export function ModelPresetBadge({
     const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
     const margin = 12;
 
-    // Prefer aligning top with the row; if it would clip the bottom, align bottom with the row
+    // Align the first submenu option level with the hovered row (offset by submenu p-1 + border).
+    // If it would clip the bottom edge, align the submenu's bottom edge with the row bottom
     // and clamp cleanly inside the viewport.
-    let nextTop = submenu.rowTop;
+    let nextTop = submenu.rowTop - 5;
     if (containerRect.top + nextTop + menuHeight > viewportH - margin) {
-      nextTop = submenu.rowBottom - menuHeight;
+      nextTop = submenu.rowBottom - menuHeight + 5;
     }
     const maxAllowedTop = viewportH - margin - menuHeight - containerRect.top;
     const minAllowedTop = margin - containerRect.top;
@@ -628,7 +629,7 @@ export function ModelPresetBadge({
                 style={{ top: `${submenuTop}px`, maxHeight: `${submenu.maxHeight}px` }}
                 className={cn(
                   floatingSurfaceElevationClassName,
-                  "absolute z-50 min-w-[8.25rem] overflow-y-auto overscroll-contain rounded-xl border border-border/55 p-1 scrollbar-thin scrollbar-track-transparent",
+                  "absolute z-50 min-w-[9.5rem] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/70 p-1.5 scrollbar-thin scrollbar-track-transparent",
                   submenu.flipLeft ? "right-full mr-1.5" : "left-full ml-1.5",
                 )}
               >
@@ -644,17 +645,15 @@ export function ModelPresetBadge({
                       aria-label={`${target.name} ${effortLabel(effort)}`}
                       onClick={() => selectPreset(target.name, isDefault ? null : effort)}
                       className={cn(
-                        floatingItemClassName,
-                        floatingItemFocusClassName,
-                        "flex min-h-7 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1 text-left text-[12.5px] transition-colors",
-                        "hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-white/[0.10]",
+                        "flex min-h-[30px] w-full cursor-pointer select-none items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-tight outline-none transition-colors",
+                        "hover:bg-foreground/[0.06] hover:text-foreground focus-visible:bg-foreground/[0.06] dark:hover:bg-white/[0.09] dark:focus-visible:bg-white/[0.09]",
                         isCurrent
                           ? "font-medium text-foreground"
-                          : "text-foreground/75",
+                          : "font-normal text-foreground/75",
                       )}
                     >
                       <span>{effortLabelFor(effort)}</span>
-                      {isCurrent ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/80" aria-hidden /> : null}
+                      {isCurrent ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/85" strokeWidth={2} aria-hidden /> : null}
                     </button>
                   );
                 })}
@@ -696,13 +695,13 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
       role="group"
       aria-label={t("settings.models.reasoningEffort", { defaultValue: "Reasoning effort" })}
       aria-busy={control.pending}
-      className="mt-1 space-y-1 border-t border-border/50 px-1.5 pt-1.5"
+      className="mt-1.5 space-y-1 border-t border-border/50 px-2 pb-0.5 pt-2"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="shrink-0 text-[11px] font-medium text-muted-foreground/80">
+      <div className="flex items-center justify-between gap-2.5">
+        <span className="shrink-0 text-[11.5px] font-medium text-muted-foreground/80">
           {t("thread.composer.effortShort", { defaultValue: "Effort" })}
         </span>
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md bg-muted/40 p-0.5 scrollbar-none">
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/35 p-0.5 scrollbar-none">
           {efforts.map((effort, index) => {
             const active = index === committed;
             return (
@@ -713,7 +712,7 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
                 disabled={control.pending}
                 onClick={() => commit(index)}
                 className={cn(
-                  "min-h-6 shrink-0 whitespace-nowrap rounded px-1.5 text-[11px] transition-colors duration-150 motion-reduce:transition-none",
+                  "min-h-[24px] shrink-0 whitespace-nowrap rounded-md px-2 text-[11.5px] transition-colors duration-150 motion-reduce:transition-none",
                   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50 disabled:opacity-60",
                   active
                     ? "bg-background/95 font-medium text-foreground shadow-sm"
