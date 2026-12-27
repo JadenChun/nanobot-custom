@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import {
   floatingItemClassName,
   floatingItemFocusClassName,
+  floatingSurfaceElevationClassName,
 } from "@/components/ui/floating-surface";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
@@ -131,9 +132,17 @@ export function ModelPresetBadge({
   const [open, setOpen] = useState(false);
   const pickerTitleId = useId();
   const [modelQuery, setModelQuery] = useState("");
-  const [submenu, setSubmenu] = useState<{ name: string; top: number; flipLeft: boolean } | null>(null);
+  const [submenu, setSubmenu] = useState<{
+    name: string;
+    rowTop: number;
+    rowBottom: number;
+    flipLeft: boolean;
+    maxHeight: number;
+  } | null>(null);
+  const [submenuTop, setSubmenuTop] = useState<number>(0);
   const submenuCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const popoverBodyRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
   const [motion, setMotion] = useState<PresetMotion | null>(null);
   const [motionWidth, setMotionWidth] = useState<number | null>(null);
   const gestureRef = useRef<PresetGesture | null>(null);
@@ -205,17 +214,47 @@ export function ModelPresetBadge({
     cancelSubmenuClose();
     const container = popoverBodyRef.current;
     if (!container || !rowEl) {
-      setSubmenu({ name, top: 0, flipLeft: false });
+      setSubmenu({ name, rowTop: 0, rowBottom: 32, flipLeft: false, maxHeight: 260 });
+      setSubmenuTop(0);
       return;
     }
     const containerRect = container.getBoundingClientRect();
     const rowRect = rowEl.getBoundingClientRect();
-    const top = Math.max(0, Math.round(rowRect.top - containerRect.top));
+    const viewportW = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
+    const rowTop = Math.round(rowRect.top - containerRect.top);
+    const rowBottom = Math.round(rowRect.bottom - containerRect.top);
     // Flip to the left when there isn't enough room on the right (common with align="end").
-    const spaceRight = (typeof window !== "undefined" ? window.innerWidth : 1280) - containerRect.right;
-    const flipLeft = spaceRight < 168;
-    setSubmenu({ name, top, flipLeft });
+    const flipLeft = viewportW - containerRect.right < 168;
+    const maxHeight = Math.max(120, Math.min(280, viewportH - 24));
+    setSubmenu({ name, rowTop, rowBottom, flipLeft, maxHeight });
   };
+
+  useLayoutEffect(() => {
+    if (!submenu) return;
+    const container = popoverBodyRef.current;
+    const el = submenuRef.current;
+    if (!container || !el) {
+      setSubmenuTop(Math.max(0, submenu.rowTop));
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const menuHeight = el.getBoundingClientRect().height || el.scrollHeight || 0;
+    const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
+    const margin = 12;
+
+    // Prefer aligning top with the row; if it would clip the bottom, align bottom with the row
+    // and clamp cleanly inside the viewport.
+    let nextTop = submenu.rowTop;
+    if (containerRect.top + nextTop + menuHeight > viewportH - margin) {
+      nextTop = submenu.rowBottom - menuHeight;
+    }
+    const maxAllowedTop = viewportH - margin - menuHeight - containerRect.top;
+    const minAllowedTop = margin - containerRect.top;
+    nextTop = Math.min(nextTop, maxAllowedTop);
+    nextTop = Math.max(nextTop, minAllowedTop);
+    setSubmenuTop(Math.round(nextTop));
+  }, [submenu]);
 
   useEffect(() => cancelSubmenuClose, []);
 
@@ -580,14 +619,16 @@ export function ModelPresetBadge({
             const targetEffective = (isTargetActive ? reasoning?.value : null) ?? targetDefault;
             return (
               <div
+                ref={submenuRef}
                 data-testid={`model-picker-submenu-${target.name}`}
                 role="menu"
                 aria-label={`${target.name} effort`}
                 onMouseEnter={cancelSubmenuClose}
                 onMouseLeave={scheduleSubmenuClose}
-                style={{ top: `${submenu.top}px` }}
+                style={{ top: `${submenuTop}px`, maxHeight: `${submenu.maxHeight}px` }}
                 className={cn(
-                  "absolute z-50 min-w-[8.75rem] rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg",
+                  floatingSurfaceElevationClassName,
+                  "absolute z-50 min-w-[8.25rem] overflow-y-auto overscroll-contain rounded-xl border border-border/55 p-1 scrollbar-thin scrollbar-track-transparent",
                   submenu.flipLeft ? "right-full mr-1.5" : "left-full ml-1.5",
                 )}
               >
@@ -605,7 +646,7 @@ export function ModelPresetBadge({
                       className={cn(
                         floatingItemClassName,
                         floatingItemFocusClassName,
-                        "flex min-h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1 text-left text-[13px] transition-colors",
+                        "flex min-h-7 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1 text-left text-[12.5px] transition-colors",
                         "hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-white/[0.10]",
                         isCurrent
                           ? "font-medium text-foreground"
