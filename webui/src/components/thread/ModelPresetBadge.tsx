@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import {
   floatingItemClassName,
   floatingItemFocusClassName,
-  floatingSurfaceElevationClassName,
 } from "@/components/ui/floating-surface";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
@@ -628,8 +627,7 @@ export function ModelPresetBadge({
                 onMouseLeave={scheduleSubmenuClose}
                 style={{ top: `${submenuTop}px`, maxHeight: `${submenu.maxHeight}px` }}
                 className={cn(
-                  floatingSurfaceElevationClassName,
-                  "absolute z-50 min-w-[9.5rem] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/70 p-1.5 scrollbar-thin scrollbar-track-transparent",
+                  "absolute z-50 min-w-[9.5rem] space-y-0.5 overflow-y-auto overscroll-contain rounded-xl border border-border/70 bg-popover p-1.5 text-popover-foreground shadow-none scrollbar-thin scrollbar-track-transparent",
                   submenu.flipLeft ? "right-full mr-1.5" : "left-full ml-1.5",
                 )}
               >
