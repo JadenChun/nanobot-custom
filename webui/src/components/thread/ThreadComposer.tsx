@@ -382,7 +382,7 @@ interface ThreadComposerProps {
   modelDetail?: string | null;
   modelPreset?: string | null;
   modelPresets?: ModelPresetOption[];
-  onModelPresetChange?: (name: string) => void;
+  onModelPresetChange?: (name: string, effort?: string | null) => void;
   modelReasoning?: ModelReasoningControl;
   modelProvider?: string | null;
   modelProviderLabel?: string | null;

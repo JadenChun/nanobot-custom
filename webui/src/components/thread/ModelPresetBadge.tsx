@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { Check, ChevronLeft, ChevronRight, Search, Sparkles } from "lucide-react";
+import { Check, ChevronRight, Search, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -19,9 +19,8 @@ import { useLogoFallback } from "@/hooks/useLogoFallback";
 import { inferProviderFromModelName, modelBrandKey, providerBrand } from "@/lib/provider-brand";
 import { cn } from "@/lib/utils";
 
-const pickerWidthClassName = "w-[min(19.5rem,calc(100vw-2rem))]";
-const widePickerWidthClassName = "w-[min(22.5rem,calc(100vw-2rem))]";
-const QUICK_SWITCH_LIMIT = 3;
+const pickerWidthClassName = "w-[min(18rem,calc(100vw-2rem))]";
+const SEARCH_THRESHOLD = 5;
 const LONG_PRESS_MS = 400;
 const PRESS_SLOP_PX = 8;
 const PILL_GAP_PX = 4;
@@ -80,6 +79,8 @@ export interface ModelPresetOption {
   name: string;
   model?: string | null;
   provider?: string | null;
+  defaultReasoningEffort?: string | null;
+  reasoningEffortOptions?: string[];
 }
 
 export interface ModelReasoningControl {
@@ -97,7 +98,7 @@ interface ModelPresetBadgeProps {
   modelDetail?: string | null;
   modelPreset?: string | null;
   modelPresets?: ModelPresetOption[];
-  onPresetChange?: (name: string) => void;
+  onPresetChange?: (name: string, effort?: string | null) => void;
   reasoning?: ModelReasoningControl;
   onManageModels?: () => void;
   onRequestComposerFocus?: () => void;
@@ -129,8 +130,10 @@ export function ModelPresetBadge({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const pickerTitleId = useId();
-  const [showAllModels, setShowAllModels] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
+  const [submenu, setSubmenu] = useState<{ name: string; top: number; flipLeft: boolean } | null>(null);
+  const submenuCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const popoverBodyRef = useRef<HTMLDivElement | null>(null);
   const [motion, setMotion] = useState<PresetMotion | null>(null);
   const [motionWidth, setMotionWidth] = useState<number | null>(null);
   const gestureRef = useRef<PresetGesture | null>(null);
@@ -165,24 +168,13 @@ export function ModelPresetBadge({
   const opensSetup = Boolean(onClick);
   const canSwitch = !opensSetup && Boolean(onPresetChange) && activeName !== "" && presets.length > 1;
   const currentIndex = Math.max(0, presets.findIndex((preset) => preset.name === activeName));
-  const otherPresets = presets.filter((preset) => preset.name !== activeName);
-  const hasMoreModels = otherPresets.length > QUICK_SWITCH_LIMIT;
-  const quickSwitchPresets = hasMoreModels
-    ? otherPresets.slice(0, QUICK_SWITCH_LIMIT)
-    : otherPresets;
+  const showSearch = presets.length > SEARCH_THRESHOLD;
   const query = modelQuery.trim().toLowerCase();
   const filteredPresets = query
     ? presets.filter((preset) =>
         preset.name.toLowerCase().includes(query)
         || (preset.model ?? "").toLowerCase().includes(query))
     : presets;
-  const activeProviderLabel = providerLabel
-    || displayProvider
-    || inferProviderFromModelName(displayModelDetail || displayLabel);
-  // The composer label is the user-facing model name; the preset key is an
-  // internal identifier, so the header never leads with it.
-  const activeDisplayName = displayLabel;
-  const activeDetail = compactModelName(displayModelDetail);
   const effortLabelFor = (effort: string) => t(`thread.composer.reasoningEfforts.${effort}`, {
     defaultValue: effortLabel(effort),
   });
@@ -195,10 +187,52 @@ export function ModelPresetBadge({
     defaultValue: "Switch model for this chat",
   });
 
-  const selectPreset = (name: string) => {
+  const cancelSubmenuClose = () => {
+    if (submenuCloseTimerRef.current) {
+      clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleSubmenuClose = () => {
+    cancelSubmenuClose();
+    submenuCloseTimerRef.current = setTimeout(() => {
+      setSubmenu(null);
+    }, 140);
+  };
+
+  const openSubmenuForRow = (name: string, rowEl: HTMLElement | null) => {
+    cancelSubmenuClose();
+    const container = popoverBodyRef.current;
+    if (!container || !rowEl) {
+      setSubmenu({ name, top: 0, flipLeft: false });
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    const top = Math.max(0, Math.round(rowRect.top - containerRect.top));
+    // Flip to the left when there isn't enough room on the right (common with align="end").
+    const spaceRight = (typeof window !== "undefined" ? window.innerWidth : 1280) - containerRect.right;
+    const flipLeft = spaceRight < 168;
+    setSubmenu({ name, top, flipLeft });
+  };
+
+  useEffect(() => cancelSubmenuClose, []);
+
+  const selectPreset = (name: string, effort?: string | null) => {
     if (reasoning?.pending) return;
+    cancelSubmenuClose();
+    setSubmenu(null);
     setOpen(false);
-    if (name !== activeName) onPresetChange?.(name);
+    if (effort !== undefined) {
+      if (name === activeName && reasoning) {
+        reasoning.onChange(effort);
+      } else {
+        onPresetChange?.(name, effort);
+      }
+    } else if (name !== activeName) {
+      onPresetChange?.(name);
+    }
     requestAnimationFrame(() => onRequestComposerFocus?.());
   };
 
@@ -348,7 +382,11 @@ export function ModelPresetBadge({
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (!nextOpen) requestAnimationFrame(() => onRequestComposerFocus?.());
+        if (!nextOpen) {
+          cancelSubmenuClose();
+          setSubmenu(null);
+          requestAnimationFrame(() => onRequestComposerFocus?.());
+        }
       }}
     >
       <PopoverTrigger asChild>
@@ -438,157 +476,151 @@ export function ModelPresetBadge({
         side="top"
         sideOffset={10}
         role="dialog"
-        aria-labelledby={pickerTitleId}
+        aria-label={switchModelLabel}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          if (showAllModels) return;
           const content = event.currentTarget;
           if (!(content instanceof HTMLElement)) return;
+          if (showSearch) {
+            content.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+            return;
+          }
           const selected = content.querySelector<HTMLElement>(
             '[role="option"][aria-selected="true"]',
           );
           selected?.focus();
         }}
         className={cn(
-          reasoning && reasoning.options.length >= 5
-            ? widePickerWidthClassName
-            : pickerWidthClassName,
-          "max-h-[var(--radix-popover-content-available-height)] origin-[var(--radix-popover-content-transform-origin)] overflow-y-auto p-1.5 scrollbar-thin scrollbar-track-transparent data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:slide-in-from-bottom-1 duration-100 ease-out motion-reduce:animate-none",
+          pickerWidthClassName,
+          "relative max-h-[var(--radix-popover-content-available-height)] origin-[var(--radix-popover-content-transform-origin)] overflow-visible p-1.5 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:slide-in-from-bottom-1 duration-100 ease-out motion-reduce:animate-none",
         )}
       >
-        <h2 id={pickerTitleId} className="border-b border-border/55 px-2.5 pb-2 pt-1.5 text-sm font-semibold">
-          {switchModelLabel}
-        </h2>
-        {showAllModels ? (
-          <div data-testid="model-picker-all">
-            <div className="flex items-center gap-1 py-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAllModels(false);
-                  setModelQuery("");
-                }}
-                aria-label={t("thread.composer.backToQuickModels", {
-                  defaultValue: "Back to quick models",
-                })}
-                className={cn(
-                  floatingItemClassName,
-                  floatingItemFocusClassName,
-                  "inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <ChevronLeft className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden />
-                <span>{t("thread.composer.back", { defaultValue: "Back" })}</span>
-              </button>
-            </div>
-            <label className="flex items-center gap-2 rounded-lg bg-muted/45 px-2.5 py-1.5">
-              <Search className="size-3.5 shrink-0 text-muted-foreground/70" strokeWidth={1.9} aria-hidden />
+        <div ref={popoverBodyRef} className="relative">
+          <h2 id={pickerTitleId} aria-hidden="true" className="px-2 pb-1 pt-0.5 text-[11.5px] font-medium text-muted-foreground/75">
+            {t("thread.composer.modelHeading", { defaultValue: "Model" })}
+          </h2>
+          {showSearch ? (
+            <label className="mb-1 flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5">
+              <Search className="size-3.5 shrink-0 text-muted-foreground/65" strokeWidth={1.9} aria-hidden />
               <input
-                autoFocus
                 type="search"
                 value={modelQuery}
-                onChange={(event) => setModelQuery(event.target.value)}
+                onChange={(event) => {
+                  setModelQuery(event.target.value);
+                  setSubmenu(null);
+                }}
                 placeholder={t("thread.composer.searchModels", { defaultValue: "Search models" })}
                 aria-label={t("thread.composer.searchModels", { defaultValue: "Search models" })}
-                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/60"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/55"
               />
             </label>
-            <div
-              role="listbox"
-              aria-label={switchModelLabel}
-              className="max-h-[min(16rem,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain py-1 scrollbar-thin scrollbar-track-transparent"
-            >
-              {filteredPresets.map((preset) => (
+          ) : null}
+          <div
+            role="listbox"
+            aria-label={switchModelLabel}
+            data-testid="model-picker-list"
+            onScroll={() => setSubmenu(null)}
+            className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-5rem))] overflow-y-auto overscroll-contain scrollbar-thin scrollbar-track-transparent"
+          >
+            {filteredPresets.map((preset) => {
+              const isActive = preset.name === activeName;
+              const activeEffortOverride = isActive ? (reasoning?.value ?? null) : null;
+              const activeDefaultEffort = isActive
+                ? (reasoning?.defaultValue ?? reasoning?.modelDefaultValue ?? preset.defaultReasoningEffort ?? null)
+                : (preset.defaultReasoningEffort ?? null);
+              const activeEffortOptions = isActive && reasoning?.options?.length
+                ? reasoning.options
+                : preset.reasoningEffortOptions;
+              const hasSubmenu = (activeEffortOptions?.length ?? 0) > 1;
+              return (
                 <PresetOption
                   key={preset.name}
-                  preset={preset}
-                  selected={preset.name === activeName}
+                  preset={{
+                    ...preset,
+                    defaultReasoningEffort: activeDefaultEffort,
+                    reasoningEffortOptions: activeEffortOptions,
+                  }}
+                  selected={isActive}
+                  submenuOpen={submenu?.name === preset.name}
+                  effortOverride={activeEffortOverride}
+                  effortLabelFor={effortLabelFor}
+                  onHoverStart={hasSubmenu ? (rowEl) => openSubmenuForRow(preset.name, rowEl) : () => scheduleSubmenuClose()}
+                  onHoverEnd={hasSubmenu ? scheduleSubmenuClose : undefined}
                   onSelect={selectPreset}
                 />
-              ))}
-            </div>
-            {filteredPresets.length === 0 ? (
-              <p className="px-2.5 py-2 text-xs text-muted-foreground">
-                {t("thread.composer.noMatchingModels", { defaultValue: "No matching models" })}
-              </p>
-            ) : null}
+              );
+            })}
           </div>
-        ) : (
-          <div className="pt-1.5">
-            <div
-              data-testid="model-picker-active"
-              className="flex min-w-0 items-center gap-2.5 rounded-lg bg-muted/55 px-2.5 py-2"
-            >
-              <PresetProviderIcon
-                label={activeDisplayName}
-                modelDetail={activeDetail}
-                provider={displayProvider}
-                isHero={false}
-              />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">
-                    {activeDisplayName}
-                  </span>
-                  <Check className="size-3.5 shrink-0 text-foreground/70" aria-hidden />
-                </span>
-                {activeProviderLabel ? (
-                  <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">
-                    {activeProviderLabel}
-                  </span>
-                ) : activeDetail && activeDetail !== activeDisplayName ? (
-                  <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">
-                    {activeDetail}
-                  </span>
-                ) : null}
-              </span>
-            </div>
-            {reasoning ? (
-              <ReasoningEffortPills
-                key={activeName}
-                control={reasoning}
-                labelFor={effortLabelFor}
-              />
-            ) : null}
-            <div
-              role="listbox"
-              aria-label={switchModelLabel}
-              data-testid="model-picker-quick-switch"
-              className="py-1"
-            >
-              {quickSwitchPresets.map((preset) => (
-                <PresetOption
-                  key={preset.name}
-                  preset={preset}
-                  selected={preset.name === activeName}
-                  onSelect={selectPreset}
-                />
-              ))}
-            </div>
-            {hasMoreModels ? (
-              <div className="border-t border-border/55 pt-1">
-                <button
-                  type="button"
-                  data-testid="model-picker-more"
-                  onClick={() => setShowAllModels(true)}
-                  className={cn(
-                    floatingItemClassName,
-                    floatingItemFocusClassName,
-                    "flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {t("thread.composer.moreModels", {
-                      count: presets.length,
-                      defaultValue: "More models ({{count}})",
-                    })}
-                  </span>
-                  <ChevronRight className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-                </button>
+          {filteredPresets.length === 0 ? (
+            <p className="px-2.5 py-2 text-xs text-muted-foreground">
+              {t("thread.composer.noMatchingModels", { defaultValue: "No matching models" })}
+            </p>
+          ) : null}
+          {reasoning ? (
+            <ReasoningEffortPills
+              key={activeName}
+              control={reasoning}
+              labelFor={effortLabelFor}
+            />
+          ) : null}
+          {(() => {
+            if (!submenu) return null;
+            const target = filteredPresets.find((preset) => preset.name === submenu.name);
+            if (!target) return null;
+            const isTargetActive = target.name === activeName;
+            const targetOptions = (
+              isTargetActive && reasoning?.options?.length
+                ? reasoning.options
+                : target.reasoningEffortOptions
+            )?.filter(Boolean) ?? [];
+            if (targetOptions.length <= 1) return null;
+            const targetDefault = isTargetActive
+              ? (reasoning?.defaultValue ?? reasoning?.modelDefaultValue ?? target.defaultReasoningEffort ?? null)
+              : (target.defaultReasoningEffort ?? null);
+            const targetEffective = (isTargetActive ? reasoning?.value : null) ?? targetDefault;
+            return (
+              <div
+                data-testid={`model-picker-submenu-${target.name}`}
+                role="menu"
+                aria-label={`${target.name} effort`}
+                onMouseEnter={cancelSubmenuClose}
+                onMouseLeave={scheduleSubmenuClose}
+                style={{ top: `${submenu.top}px` }}
+                className={cn(
+                  "absolute z-50 min-w-[8.75rem] rounded-xl border border-border/70 bg-popover p-1 text-popover-foreground shadow-lg",
+                  submenu.flipLeft ? "right-full mr-1.5" : "left-full ml-1.5",
+                )}
+              >
+                {targetOptions.map((effort) => {
+                  const isCurrent = effort === targetEffective;
+                  const isDefault = effort === targetDefault;
+                  return (
+                    <button
+                      key={effort}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isCurrent}
+                      aria-label={`${target.name} ${effortLabel(effort)}`}
+                      onClick={() => selectPreset(target.name, isDefault ? null : effort)}
+                      className={cn(
+                        floatingItemClassName,
+                        floatingItemFocusClassName,
+                        "flex min-h-8 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1 text-left text-[13px] transition-colors",
+                        "hover:bg-foreground/[0.07] hover:text-foreground dark:hover:bg-white/[0.10]",
+                        isCurrent
+                          ? "font-medium text-foreground"
+                          : "text-foreground/75",
+                      )}
+                    >
+                      <span>{effortLabelFor(effort)}</span>
+                      {isCurrent ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/80" aria-hidden /> : null}
+                    </button>
+                  );
+                })}
               </div>
-            ) : null}
-          </div>
-        )}
+            );
+          })()}
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -601,10 +633,6 @@ interface ReasoningEffortPillsProps {
 
 function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) {
   const { t } = useTranslation();
-  const sliderId = useId();
-  const [preview, setPreview] = useState<number | null>(null);
-  const previewRef = useRef<number | null>(null);
-  const pointer = useRef<number | null>(null);
   const efforts = control.options;
   const modelDefault = control.modelDefaultValue;
   const presetDefault = control.defaultValue && efforts.includes(control.defaultValue)
@@ -613,142 +641,52 @@ function ReasoningEffortPills({ control, labelFor }: ReasoningEffortPillsProps) 
   const override = control.value && efforts.includes(control.value) ? control.value : null;
   const currentEffort = override ?? inheritedEffort;
   const committed = currentEffort === null ? -1 : efforts.indexOf(currentEffort);
-  const selected = preview ?? committed;
-  const last = efforts.length - 1;
-  const selectedEffort = efforts[selected];
-  const valueText = selectedEffort
-    ? labelFor(selectedEffort)
-    : t("thread.composer.reasoningLevelUnknown", { defaultValue: "Reasoning level unknown" });
 
   const commit = (index: number) => {
-    if (index < 0 || index > last) return;
+    if (index < 0 || index >= efforts.length) return;
     const effort = efforts[index];
     const next = effort === inheritedEffort ? null : effort;
     if (next !== override) control.onChange(next);
   };
-  const setPreviewIndex = (index: number) => {
-    previewRef.current = index;
-    setPreview(index);
-  };
-  const indexFromPointer = (input: HTMLInputElement, clientX: number): number | null => {
-    if (last <= 0 || !Number.isFinite(clientX)) return null;
-    const rect = input.getBoundingClientRect();
-    if (rect.width <= 0) return null;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return Math.round(ratio * last);
-  };
-  const endPreview = (event: PointerEvent<HTMLInputElement>, apply: boolean) => {
-    if (pointer.current !== event.pointerId) return;
-    pointer.current = null;
-    const target = previewRef.current ?? event.currentTarget.valueAsNumber;
-    previewRef.current = null;
-    setPreview(null);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId);
-    }
-    if (apply && Number.isFinite(target)) commit(target);
-  };
 
-  const denseStops = efforts.length >= 6;
   return (
     <div
       data-testid="reasoning-effort-pills"
       role="group"
       aria-label={t("settings.models.reasoningEffort", { defaultValue: "Reasoning effort" })}
       aria-busy={control.pending}
-      className="space-y-1.5 border-t border-border/55 px-1.5 py-2"
+      className="mt-1 space-y-1 border-t border-border/50 px-1.5 pt-1.5"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">
-        <label htmlFor={sliderId} className="text-xs font-medium text-muted-foreground">
-          {t("settings.models.reasoningEffort", { defaultValue: "Reasoning effort" })}
-        </label>
-        <span className="text-xs font-medium text-foreground">{valueText}</span>
-      </div>
-      <div className="space-y-1 px-1">
-        <input
-          id={sliderId}
-          type="range"
-          min={0}
-          max={last}
-          step={1}
-          value={Math.max(0, selected)}
-          aria-valuetext={valueText}
-          onChange={(event) => {
-            const index = event.target.valueAsNumber;
-            if (pointer.current === null) commit(index);
-            else setPreviewIndex(index);
-          }}
-          onPointerDown={(event) => {
-            if (event.pointerType === "mouse" && event.button !== 0) {
-              event.preventDefault();
-              return;
-            }
-            pointer.current = event.pointerId;
-            try {
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-            } catch {
-              // Synthetic or already-ended pointers cannot be captured.
-            }
-            const next = indexFromPointer(event.currentTarget, event.clientX);
-            if (next !== null) setPreviewIndex(next);
-          }}
-          onPointerMove={(event) => {
-            if (pointer.current !== event.pointerId) return;
-            const next = indexFromPointer(event.currentTarget, event.clientX);
-            if (next !== null) setPreviewIndex(next);
-          }}
-          onPointerUp={(event) => endPreview(event, true)}
-          onPointerCancel={(event) => endPreview(event, false)}
-          onLostPointerCapture={(event) => endPreview(event, false)}
-          className={cn(
-            "block h-5 w-full cursor-grab touch-none accent-foreground active:cursor-grabbing focus-visible:rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50",
-            selected === -1 && "[&::-webkit-slider-thumb]:invisible [&::-moz-range-thumb]:invisible",
-          )}
-        />
-        <div
-          aria-hidden="true"
-          className="flex items-center justify-between px-[7px]"
-        >
-          {efforts.map((effort, index) => (
-            <span
-              key={effort}
-              className={cn(
-                "h-1 w-1 rounded-full transition-colors",
-                index === selected
-                  ? "bg-foreground"
-                  : index < selected
-                    ? "bg-foreground/45"
-                    : "bg-muted-foreground/35",
-              )}
-            />
-          ))}
+      <div className="flex items-center justify-between gap-2">
+        <span className="shrink-0 text-[11px] font-medium text-muted-foreground/80">
+          {t("thread.composer.effortShort", { defaultValue: "Effort" })}
+        </span>
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md bg-muted/40 p-0.5 scrollbar-none">
+          {efforts.map((effort, index) => {
+            const active = index === committed;
+            return (
+              <button
+                key={effort}
+                type="button"
+                aria-pressed={active}
+                disabled={control.pending}
+                onClick={() => commit(index)}
+                className={cn(
+                  "min-h-6 shrink-0 whitespace-nowrap rounded px-1.5 text-[11px] transition-colors duration-150 motion-reduce:transition-none",
+                  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50 disabled:opacity-60",
+                  active
+                    ? "bg-background/95 font-medium text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {effort === "xhigh" ? "XHigh" : labelFor(effort)}
+              </button>
+            );
+          })}
         </div>
       </div>
-      <div className="flex items-center justify-between gap-0.5 overflow-x-auto scrollbar-none">
-        {efforts.map((effort, index) => {
-          const active = index === selected;
-          return (
-            <button
-              key={effort}
-              type="button"
-              aria-pressed={index === committed}
-              onClick={() => commit(index)}
-              className={cn(
-                "min-h-6 shrink-0 whitespace-nowrap rounded-md transition-colors duration-150 motion-reduce:transition-none",
-                denseStops ? "px-1 text-[10.5px]" : "px-1.5 text-[11px]",
-                "focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring/50",
-                active
-                  ? "bg-muted/80 font-semibold text-foreground"
-                  : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-              )}
-            >
-              {labelFor(effort)}
-            </button>
-          );
-        })}
-      </div>
       {control.failed ? (
-        <p role="status" className="px-1 text-xs text-red-500 dark:text-red-400">
+        <p role="status" className="px-0.5 text-[11px] text-red-500 dark:text-red-400">
           {t("thread.composer.reasoningEffortFailed", { defaultValue: "Could not update reasoning effort. Try again." })}
         </p>
       ) : null}
@@ -763,25 +701,50 @@ export function effortLabel(effort: string): string {
 function PresetOption({
   preset,
   selected,
+  submenuOpen = false,
+  effortOverride = null,
+  effortLabelFor,
+  onHoverStart,
+  onHoverEnd,
   onSelect,
 }: {
   preset: ModelPresetOption;
   selected: boolean;
-  onSelect: (name: string) => void;
+  submenuOpen?: boolean;
+  effortOverride?: string | null;
+  effortLabelFor?: (effort: string) => string;
+  onHoverStart?: (rowEl: HTMLElement | null) => void;
+  onHoverEnd?: () => void;
+  onSelect: (name: string, effort?: string | null) => void;
 }) {
   const detail = compactModelName(preset.model);
+  const effortOptions = preset.reasoningEffortOptions?.filter(Boolean) ?? [];
+  const defaultEffort = preset.defaultReasoningEffort ?? null;
+  const effectiveEffort = effortOverride ?? defaultEffort;
+  const hasEffortSubmenu = effortOptions.length > 1;
+  const displayEffort = effectiveEffort
+    ? (effortLabelFor ? effortLabelFor(effectiveEffort) : effortLabel(effectiveEffort))
+    : null;
+
   return (
     <button
       type="button"
       role="option"
       aria-label={preset.name}
       aria-selected={selected}
+      aria-haspopup={hasEffortSubmenu ? "menu" : undefined}
+      aria-expanded={hasEffortSubmenu ? submenuOpen : undefined}
+      onMouseEnter={(event) => onHoverStart?.(event.currentTarget)}
+      onMouseLeave={() => onHoverEnd?.()}
+      onFocus={(event) => onHoverStart?.(event.currentTarget)}
       onClick={() => onSelect(preset.name)}
       className={cn(
         floatingItemClassName,
         floatingItemFocusClassName,
-        "flex min-h-9 w-full cursor-pointer gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/55",
-        selected && "bg-muted/55 text-foreground",
+        "flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
+        selected || submenuOpen
+          ? "bg-muted/55 text-foreground"
+          : "hover:bg-muted/45",
       )}
     >
       <PresetProviderIcon
@@ -791,16 +754,29 @@ function PresetOption({
         isHero={false}
       />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium leading-snug text-foreground">
-          {preset.name}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate text-[13px] font-medium leading-tight text-foreground">
+            {preset.name}
+          </span>
+          {displayEffort ? (
+            <span
+              data-testid={`model-picker-effort-hint-${preset.name}`}
+              className="shrink-0 text-[12px] font-normal leading-tight text-muted-foreground/70"
+            >
+              {displayEffort}
+            </span>
+          ) : null}
         </span>
         {detail && detail !== preset.name ? (
-          <span className="truncate text-[11px] leading-tight text-muted-foreground/80">
+          <span className="truncate text-[11px] leading-tight text-muted-foreground/65">
             {detail}
           </span>
         ) : null}
       </span>
-      {selected ? <Check className="h-4 w-4 shrink-0 text-foreground/80" aria-hidden /> : null}
+      {selected ? <Check className="h-3.5 w-3.5 shrink-0 text-foreground/80" aria-hidden /> : null}
+      {!selected && hasEffortSubmenu ? (
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
+      ) : null}
     </button>
   );
 }

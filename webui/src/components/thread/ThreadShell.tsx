@@ -1009,10 +1009,18 @@ function modelPresetOptionsFromSettings(
     ))
     .map((preset) => {
       const name = preset.name.trim();
+      const options = preset.reasoning_effort_values?.filter(Boolean) ?? [];
+      const configuredDefault = preset.reasoning_effort?.trim() || null;
+      const modelDefault = preset.default_reasoning_effort?.trim() || null;
+      const effectiveDefault = configuredDefault
+        ?? (modelDefault && (options.length === 0 || options.includes(modelDefault)) ? modelDefault : null)
+        ?? (preset.effective_reasoning_effort?.trim() || null);
       return {
         name,
         model: preset.model,
         provider: preset.resolved_provider || preset.provider,
+        defaultReasoningEffort: effectiveDefault,
+        reasoningEffortOptions: options.length > 0 ? options : undefined,
       };
     });
 }
@@ -2658,14 +2666,20 @@ export function ThreadShell({
     (candidate) => candidate.name === configuredPresetName,
   )?.model;
   const hasConfiguredModel = typeof configuredModel === "string" && configuredModel.trim().length > 0;
-  const handleModelPresetChange = useCallback((name: string) => {
+  const handleModelPresetChange = useCallback((name: string, effort?: string | null) => {
     setLocalModelPreset(name);
-    setLocalReasoning((current) => current?.chatId === chatId ? null : current);
+    setLocalReasoning((current) => {
+      if (effort !== undefined) {
+        return { chatId, preset: name, effort };
+      }
+      return current?.chatId === chatId ? null : current;
+    });
     setReasoningUpdate((current) => current?.chatId === chatId ? null : current);
     setNextTurnSettingsError(null);
     if (!chatId) return;
     const ownerChatId = chatId;
-    const operation = client.sendSystemCommand(ownerChatId, `/model ${name}`).then(() => undefined);
+    const command = effort !== undefined ? modelReasoningCommand(name, effort) : `/model ${name}`;
+    const operation = client.sendSystemCommand(ownerChatId, command).then(() => undefined);
     const seq = trackNextTurnSetting(ownerChatId, "model", operation);
     void operation.catch((error: unknown) => {
       if (

@@ -3607,11 +3607,10 @@ describe("ThreadViewport", () => {
       scrollTop: { configurable: true, writable: true, value: 700 },
     });
 
-    // Open model list popover -> expand all models -> scroll inside listbox.
+    // Open model list popover -> scroll inside listbox.
     fireEvent.click(screen.getByRole("button", { name: "kimi" }));
     const modelPicker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    fireEvent.click(within(modelPicker).getByTestId("model-picker-more"));
-    const allModelsList = within(screen.getByTestId("model-picker-all")).getByRole("listbox");
+    const allModelsList = within(modelPicker).getByTestId("model-picker-list");
     fireEvent.wheel(within(allModelsList).getByRole("option", { name: "qwen" }), { deltaY: -160 });
     expect(scroller.scrollTop).toBe(700);
     fireEvent.keyDown(modelPicker, { key: "Escape" });

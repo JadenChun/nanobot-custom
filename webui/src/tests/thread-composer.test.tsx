@@ -959,15 +959,17 @@ describe("ThreadComposer", () => {
     expect(badge).toHaveClass("w-fit");
     fireEvent.click(badge);
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    expect(picker).toHaveClass("w-[min(19.5rem,calc(100vw-2rem))]");
+    expect(picker).toHaveClass("w-[min(18rem,calc(100vw-2rem))]");
     expect(badge).toHaveClass("w-fit");
     expect(badge.querySelector(".composer-model-pill")).not.toHaveClass("w-full");
-    expect(within(picker).getByTestId("model-picker-active")).toHaveTextContent("kimi");
-    expect(within(picker).getAllByRole("option")).toHaveLength(2);
+    expect(within(picker).getAllByRole("option")).toHaveLength(MODEL_PRESETS.length);
+    expect(within(picker).getByRole("option", { name: "kimi" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(within(picker).getByRole("option", { name: "dflash" })).toHaveTextContent(
       /dflash\s*deepseek-v4-flash/,
     );
-    expect(within(picker).queryByRole("option", { name: "kimi" })).not.toBeInTheDocument();
     fireEvent.click(within(picker).getByRole("option", { name: "dspro" }));
     expect(onPresetChange).toHaveBeenCalledWith("dspro");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -1001,23 +1003,24 @@ describe("ThreadComposer", () => {
     vi.useRealTimers();
   });
 
-  it("shows the active model header and one-click effort pills for every option", () => {
+  it("shows compact one-click effort pills for every option", () => {
     const { onChange } = renderReasoningComposer("high");
 
     fireEvent.click(screen.getByRole("button", { name: "DeepSeek V4.1 Flash" }));
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    expect(within(picker).getByTestId("model-picker-active")).toHaveTextContent(
-      "DeepSeek V4.1 Flash",
+    expect(within(picker).getByRole("option", { name: "dflash" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
 
-    // Every effort option is one click away, including middle values.
+    // Every effort option is one click away in a single compact row.
     const efforts = within(picker).getByTestId("reasoning-effort-pills");
     const buttons = within(efforts).getAllByRole("button");
     expect(buttons.map((button) => button.textContent)).toEqual([
       "Low",
       "Medium",
       "High",
-      "Extra high",
+      "XHigh",
     ]);
     expect(within(efforts).getByRole("button", { name: "High" })).toHaveAttribute(
       "aria-pressed",
@@ -1026,49 +1029,6 @@ describe("ThreadComposer", () => {
 
     fireEvent.click(within(efforts).getByRole("button", { name: "Low" }));
     expect(onChange).toHaveBeenCalledWith("low");
-  });
-
-  it("lets users change reasoning effort via the slider click, drag, or keyboard", () => {
-    const { onChange } = renderReasoningComposer("low");
-
-    fireEvent.click(screen.getByRole("button", { name: "DeepSeek V4.1 Flash" }));
-    const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    const slider = within(picker).getByRole("slider", { name: "Reasoning effort" });
-    expect(slider).toHaveValue("0");
-
-    // Keyboard / non-pointer change commits immediately.
-    fireEvent.change(slider, { target: { value: "2" } });
-    expect(onChange).toHaveBeenCalledWith("high");
-
-    // Pointer drag previews without committing until pointerUp.
-    onChange.mockClear();
-    fireEvent.pointerDown(slider, { button: 0, pointerId: 1 });
-    fireEvent.change(slider, { target: { value: "3" } });
-    expect(onChange).not.toHaveBeenCalled();
-    expect(slider).toHaveAttribute("aria-valuetext", "Extra high");
-    fireEvent.pointerUp(slider, { pointerId: 1 });
-    expect(onChange).toHaveBeenCalledWith("xhigh");
-
-    // Dragging across the slider track updates the preview via pointerMove and commits on pointerUp.
-    onChange.mockClear();
-    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue({
-      left: 0,
-      right: 200,
-      width: 200,
-      top: 0,
-      bottom: 24,
-      height: 24,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    fireEvent.pointerDown(slider, { button: 0, pointerId: 2, pointerType: "mouse", clientX: 0 });
-    expect(slider).toHaveAttribute("aria-valuetext", "Low");
-    fireEvent.pointerMove(slider, { pointerId: 2, pointerType: "mouse", clientX: 150 });
-    expect(onChange).not.toHaveBeenCalled();
-    expect(slider).toHaveAttribute("aria-valuetext", "High");
-    fireEvent.pointerUp(slider, { pointerId: 2, pointerType: "mouse", clientX: 150 });
-    expect(onChange).toHaveBeenCalledWith("high");
   });
 
   it("shows the effort tag on the closed composer pill only when it is not default", () => {
@@ -1091,8 +1051,6 @@ describe("ThreadComposer", () => {
     expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
       "Low", "Medium", "High",
     ]);
-    expect(within(efforts).getByRole("slider", { name: "Reasoning effort" }))
-      .toHaveAttribute("aria-valuetext", selected);
     expect(within(efforts).getByRole("button", { name: selected, pressed: true })).toBeInTheDocument();
   });
 
@@ -1101,8 +1059,6 @@ describe("ThreadComposer", () => {
     const defaults = { preset: "low" };
     const { badge, onChange } = renderReasoningComposer(null, levels, undefined, defaults);
     fireEvent.click(badge);
-    const slider = screen.getByRole("slider", { name: "Reasoning effort" });
-    expect(slider).toHaveAttribute("aria-valuetext", "Low");
     const off = screen.getByRole("button", { name: "Off" });
     fireEvent.click(off);
     expect(onChange).toHaveBeenCalledWith("off");
@@ -1111,7 +1067,6 @@ describe("ThreadComposer", () => {
     const reopened = renderReasoningComposer("off", levels, undefined, defaults);
     fireEvent.click(reopened.badge);
     const efforts = screen.getByTestId("reasoning-effort-pills");
-    expect(within(efforts).getByRole("slider")).toHaveAttribute("aria-valuetext", "Off");
     expect(within(efforts).getByRole("button", { name: "Off", pressed: true })).toBeInTheDocument();
     fireEvent.click(within(efforts).getByRole("button", { name: "Low" }));
     expect(reopened.onChange).toHaveBeenCalledWith(null);
@@ -1125,11 +1080,10 @@ describe("ThreadComposer", () => {
     expect(within(efforts).getAllByRole("button").map((button) => button.textContent)).toEqual([
       "Low", "Medium", "High",
     ]);
-    expect(within(efforts).getByRole("slider")).toHaveAttribute("aria-valuetext", "Reasoning level unknown");
     expect(within(efforts).queryByRole("button", { pressed: true })).not.toBeInTheDocument();
   });
 
-  it("collapses extra presets behind a searchable more-models view", () => {
+  it("lists all presets directly with inline search when there are many models", () => {
     const onPresetChange = vi.fn();
     render(
       <ThreadComposer
@@ -1143,28 +1097,67 @@ describe("ThreadComposer", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "kimi" }));
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    const quick = within(picker).getByTestId("model-picker-quick-switch");
-    expect(within(quick).getAllByRole("option")).toHaveLength(3);
-    expect(within(picker).queryByRole("option", { name: "qwen-27b-unc" })).toBeNull();
-
-    fireEvent.click(within(picker).getByTestId("model-picker-more"));
-    const all = screen.getByTestId("model-picker-all");
-    expect(within(all).getByRole("listbox")).toHaveClass("overflow-y-auto", "overscroll-contain");
-    expect(within(all).getAllByRole("option")).toHaveLength(MANY_MODEL_PRESETS.length);
-    fireEvent.change(within(all).getByRole("searchbox", { name: "Search models" }), {
+    const list = within(picker).getByTestId("model-picker-list");
+    expect(list).toHaveClass("overflow-y-auto", "overscroll-contain");
+    expect(within(list).getAllByRole("option")).toHaveLength(MANY_MODEL_PRESETS.length);
+    fireEvent.change(within(picker).getByRole("searchbox", { name: "Search models" }), {
       target: { value: "unc" },
     });
-    expect(within(all).getAllByRole("option")).toHaveLength(1);
-    fireEvent.click(within(all).getByRole("option", { name: "qwen-27b-unc" }));
+    expect(within(list).getAllByRole("option")).toHaveLength(1);
+    fireEvent.click(within(list).getByRole("option", { name: "qwen-27b-unc" }));
     expect(onPresetChange).toHaveBeenCalledWith("qwen-27b-unc");
   });
 
-  it("renders no more-models row when every preset is a quick switch", () => {
+  it("omits search when there are only a few presets", () => {
     const { badge } = renderPresetComposer();
     fireEvent.click(badge);
     const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
-    expect(within(picker).queryByTestId("model-picker-more")).toBeNull();
-    expect(within(picker).getAllByRole("option")).toHaveLength(MODEL_PRESETS.length - 1);
+    expect(within(picker).queryByRole("searchbox", { name: "Search models" })).toBeNull();
+    expect(within(picker).getAllByRole("option")).toHaveLength(MODEL_PRESETS.length);
+  });
+
+  it("shows each model's default effort and opens a floating effort submenu on hover", () => {
+    const onPresetChange = vi.fn();
+    render(
+      <ThreadComposer
+        onSend={vi.fn()}
+        modelLabel="kimi"
+        modelPreset="kimi"
+        modelPresets={[
+          {
+            name: "kimi",
+            model: "moonshot/kimi-k2.5",
+            provider: "moonshot",
+            defaultReasoningEffort: "medium",
+            reasoningEffortOptions: ["low", "medium", "high"],
+          },
+          {
+            name: "dspro",
+            model: "deepseek/deepseek-v4-pro",
+            provider: "deepseek",
+            defaultReasoningEffort: "high",
+            reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
+          },
+        ]}
+        onModelPresetChange={onPresetChange}
+        placeholder="Type your message..."
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "kimi" }));
+    const picker = screen.getByRole("dialog", { name: "Switch model for this chat" });
+    expect(within(picker).getByTestId("model-picker-effort-hint-kimi")).toHaveTextContent("Medium");
+    expect(within(picker).getByTestId("model-picker-effort-hint-dspro")).toHaveTextContent("High");
+    expect(within(picker).queryByTestId("model-picker-submenu-dspro")).toBeNull();
+
+    // Hovering a model row opens its floating child effort submenu without shifting the list.
+    fireEvent.mouseEnter(within(picker).getByRole("option", { name: "dspro" }));
+    const submenu = within(picker).getByTestId("model-picker-submenu-dspro");
+    expect(within(submenu).getByRole("menuitemradio", { name: "dspro High" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(within(submenu).getByRole("menuitemradio", { name: "dspro Low" }));
+    expect(onPresetChange).toHaveBeenCalledWith("dspro", "low");
   });
 
   it("uses the same click picker in hero mode", () => {
