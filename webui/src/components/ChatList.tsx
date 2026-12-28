@@ -582,7 +582,9 @@ export const ChatList = memo(function ChatList({
                             compact ? "min-h-7" : "min-h-8",
                             topicActive
                               ? "text-sidebar-foreground"
-                              : "text-sidebar-foreground/82 hover:text-sidebar-foreground",
+                              : "text-sidebar-foreground/82 hover:bg-sidebar-foreground/[0.04] hover:text-sidebar-foreground dark:hover:bg-white/[0.06]",
+                            actionMenus.openId === actionMenuId && !topicActive
+                              && "bg-sidebar-foreground/[0.04] text-sidebar-foreground dark:bg-white/[0.06]",
                             deleteSelectionMode && tabSelected
                               && "bg-sidebar-accent/55 text-sidebar-accent-foreground",
                           )}
@@ -627,7 +629,7 @@ export const ChatList = memo(function ChatList({
                                       {s.harnessBinding?.harness === "claude_sdk" ? <ClaudeBadge /> : null}
                                     {isPinned ? <PinnedChatIndicator /> : null}
                                     {timestamp ? (
-                                      <span className="shrink-0 text-[11.5px] font-medium text-muted-foreground/58">
+                                      <span className="shrink-0 text-[11.5px] font-medium tabular-nums text-muted-foreground/58">
                                         {timestamp}
                                       </span>
                                     ) : null}
@@ -667,9 +669,11 @@ export const ChatList = memo(function ChatList({
                             >
                             <DropdownMenuTrigger
                               className={cn(
-                                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 opacity-0 transition-opacity",
-                                "hover:bg-sidebar-accent hover:text-sidebar-foreground group-hover:opacity-100",
-                                "focus-visible:opacity-100 data-[state=open]:opacity-100",
+                                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/55 transition-colors duration-150 ease-out motion-reduce:transition-none",
+                                "group-hover:text-muted-foreground/80",
+                                "hover:bg-sidebar-foreground/[0.08] hover:text-sidebar-foreground dark:hover:bg-white/[0.1]",
+                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
+                                "data-[state=open]:bg-sidebar-foreground/[0.08] data-[state=open]:text-sidebar-foreground dark:data-[state=open]:bg-white/[0.1]",
                               )}
                               aria-label={t("chat.actions", { title })}
                             >
@@ -919,7 +923,7 @@ function ProjectGroupHeader({
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-sidebar-accent/45 hover:text-sidebar-foreground"
+      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
     >
       <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -932,7 +936,13 @@ function ProjectGroupHeader({
         onContextMenu={onRequestRename || onNewChat
           ? (event) => actionMenus.openFromContextMenu(event, actionMenuId)
           : undefined}
-        className="group flex min-w-0 items-center gap-1 px-1 pb-1 pt-1 text-[12px] font-medium text-muted-foreground/78"
+        className={cn(
+          "group flex min-h-8 min-w-0 items-center gap-1 rounded-xl px-2 text-[12px] font-medium text-muted-foreground/85",
+          "transition-colors duration-150 ease-out motion-reduce:transition-none",
+          "hover:bg-sidebar-foreground/[0.04] hover:text-sidebar-foreground dark:hover:bg-white/[0.06]",
+          actionMenus.openId === actionMenuId
+            && "bg-sidebar-foreground/[0.04] text-sidebar-foreground dark:bg-white/[0.06]",
+        )}
       >
         {path ? (
           <Tooltip>
@@ -943,7 +953,7 @@ function ProjectGroupHeader({
           </Tooltip>
         ) : projectButton}
         {updatedAt ? (
-          <span className="shrink-0 text-[11px] text-muted-foreground/55">
+          <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground/55">
             {relativeTime(updatedAt)}
           </span>
         ) : null}
@@ -955,9 +965,11 @@ function ProjectGroupHeader({
           >
             <DropdownMenuTrigger
               className={cn(
-                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity",
-                "hover:bg-sidebar-accent hover:text-sidebar-foreground group-hover:opacity-100 focus-visible:opacity-100",
-                "data-[state=open]:opacity-100",
+                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-150 ease-out motion-reduce:transition-none",
+                "group-hover:text-muted-foreground/85",
+                "hover:bg-sidebar-foreground/[0.08] hover:text-sidebar-foreground dark:hover:bg-white/[0.1]",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
+                "data-[state=open]:bg-sidebar-foreground/[0.08] data-[state=open]:text-sidebar-foreground dark:data-[state=open]:bg-white/[0.1]",
               )}
               aria-label={t("chat.actions", { title: label })}
               onClick={(event) => event.stopPropagation()}
@@ -993,9 +1005,10 @@ function ProjectGroupHeader({
             onClick={onToggle}
             className={cn(
               "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
-              "text-muted-foreground/70 transition-[background-color,color,transform] duration-150 ease-out",
-              "hover:bg-sidebar-accent hover:text-sidebar-foreground active:scale-[0.96]",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+              "text-muted-foreground/60 transition-[background-color,color,transform] duration-150 ease-out",
+              "group-hover:text-muted-foreground/85",
+              "hover:bg-sidebar-foreground/[0.08] hover:text-sidebar-foreground dark:hover:bg-white/[0.1] active:scale-[0.96]",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
               "motion-reduce:transition-none motion-reduce:active:scale-100",
             )}
           >
@@ -1004,7 +1017,7 @@ function ProjectGroupHeader({
               aria-hidden
               className={cn(
                 "h-3.5 w-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none",
-                collapsed && "rotate-90",
+                collapsed && "-rotate-90",
               )}
             />
           </button>

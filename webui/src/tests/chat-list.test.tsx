@@ -603,7 +603,7 @@ describe("ChatList", () => {
       "ease-out",
       "motion-reduce:transition-none",
     );
-    expect(expandedIcon).not.toHaveClass("rotate-90");
+    expect(expandedIcon).not.toHaveClass("-rotate-90");
     expect(screen.getByRole("button", { name: "Topic actions for Alpha project" })
       .compareDocumentPosition(disclosureButton) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
@@ -617,7 +617,7 @@ describe("ChatList", () => {
 
     expect(screen.getByRole("button", { name: "Projects: Alpha project" })
       .querySelector("[data-sidebar-project-disclosure-icon]"))
-      .toHaveClass("rotate-90");
+      .toHaveClass("-rotate-90");
     expect(projectButton).toHaveAttribute("aria-expanded", "false");
     expect(animate).toHaveBeenCalledWith(
       [
