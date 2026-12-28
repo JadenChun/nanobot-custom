@@ -464,6 +464,7 @@ class WebUIOutboundProjector:
         if isinstance(event, ExternalApprovalEvent):
             await self._transport.send_payload(
                 msg.chat_id, encode_external_approval(msg.chat_id, event), persistence="transient",
+                metadata=msg.metadata,
             )
             return
         if isinstance(event, SessionUpdatedEvent):

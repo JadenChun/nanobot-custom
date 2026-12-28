@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, temporary chats, media",
       "required": true,
-      "row_count": 62,
+      "row_count": 63,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -3840,6 +3840,63 @@
           },
           "exception": null,
           "notes": ""
+        },
+        {
+          "id": "chat.mobile.push",
+          "category": "chat",
+          "feature": "Task notifications",
+          "action": "Manage Android notifications",
+          "desktop": {
+            "source": [
+              "kohaku/webui/ws_http.py:_dispatch_resolved"
+            ],
+            "tests": [
+              "tests/remote/test_push.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "path": "/api/mobile/push",
+            "mutation_action": "mobile.push"
+          },
+          "ui": {
+            "entry": "Task notifications"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "mobile.push",
+            "bounds": {
+              "max_request_bytes": 8192,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M11",
+            "M12"
+          ],
+          "checks": {
+            "positive": [
+              "Register the current owner device"
+            ],
+            "negative": [
+              "Reject a different installation"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "mobile/mobile-bootstrap.js"
+            ]
+          }
         }
       ]
     },

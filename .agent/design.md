@@ -54,7 +54,7 @@ context survives. Read the note before reopening the topic.
   migration across 12 production modules, deferred until the session-load
   simplification (WI-1 … WI-8) has been measured.
 - [`../docs/mobile-notification-architecture-plan.md`](../docs/mobile-notification-architecture-plan.md) —
-  mobile stays fully self-contained on private Tailscale with no SaaS relay:
-  Android stays on `RunKeepAliveService` only (no FCM), and future personal
+  Android supports optional encrypted FCM alerts from the gateway.
+  Session traffic stays on private Tailscale. Future personal
   self-signed iOS builds will use direct outbound desktop-to-APNs wake-up
   pushes (`.p8` key stored locally on desktop, opaque payloads).

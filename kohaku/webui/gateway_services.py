@@ -231,10 +231,18 @@ def build_gateway_services(
     remote_owner = None
     if remote_access is not None:
         from kohaku.remote.client import RemoteAccessClient
-        from kohaku.remote.composition import build_mobile_edge, owner_socket_path
+        from kohaku.remote.composition import (
+            build_mobile_edge,
+            owner_socket_path,
+            remote_access_root,
+        )
         from kohaku.remote.permissions import OwnerPermissionAdapter
+        from kohaku.remote.push import AndroidPush
         from kohaku.webui.remote_owner import GatewayRemoteOwner
 
+        http.android_push = AndroidPush.configured(
+            remote_access_root(remote_access, instance_root=settings.config.path.parent)
+        )
         remote_owner = GatewayRemoteOwner(remote_access, settings.config)
         settings.config.set_remote_access_enabled = remote_owner.set_enabled
         if mobile_edge is None:

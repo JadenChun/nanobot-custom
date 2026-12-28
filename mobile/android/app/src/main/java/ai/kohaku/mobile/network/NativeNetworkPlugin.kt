@@ -41,6 +41,9 @@ import java.text.Normalizer
 import ai.kohaku.mobile.attachments.AttachmentLimits
 import ai.kohaku.mobile.attachments.AttachmentPolicy
 import ai.kohaku.mobile.MainActivity
+import ai.kohaku.mobile.SessionPush
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import ai.kohaku.mobile.RunKeepAliveRegistry
 import ai.kohaku.mobile.RunKeepAliveService
 import ai.kohaku.mobile.links.PairingChallenge
@@ -137,6 +140,7 @@ class NativeNetworkPlugin : Plugin() {
 
     override fun load() {
         super.load()
+        SessionPush.tokenChanged = { notifyListeners("pushTokenChanged", JSObject()) }
         // Capacitor keeps the default tone when createChannel omits sound.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val silent = NotificationChannel(
@@ -152,6 +156,7 @@ class NativeNetworkPlugin : Plugin() {
     override fun handleOnResume() {
         super.handleOnResume()
         isActivityResumed = true
+        SessionPush.resumed = true
         loginTabOpen = false
         context.getSystemService(NotificationManager::class.java).cancel(PAIRING_NOTIFICATION_ID)
         dispatchPairing {
@@ -162,6 +167,7 @@ class NativeNetworkPlugin : Plugin() {
     }
 
     override fun handleOnPause() {
+        SessionPush.resumed = false
         isActivityResumed = false
         super.handleOnPause()
     }
@@ -234,6 +240,71 @@ class NativeNetworkPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun pushRegistration(call: PluginCall) {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            call.resolve(JSObject().put("available", false))
+            return
+        }
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.isAutoInitEnabled = true
+        messaging.token.addOnCompleteListener(operationExecutor) { result ->
+            try {
+                if (!result.isSuccessful) throw IllegalStateException()
+                call.resolve(JSObject().put("token", result.result).put("publicKey", SessionPush.publicKey()))
+            } catch (_: Exception) {
+                call.reject("Android notification registration failed.")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun pushInstall(call: PluginCall) {
+        operationExecutor.execute {
+            try {
+                val wrapped = call.getString("wrapped")
+                if (call.getBoolean("fallback") == true) {
+                    SessionPush.resetVerification(context)
+                } else if (wrapped.isNullOrEmpty()) {
+                    if (FirebaseApp.getApps(context).isNotEmpty()) {
+                        FirebaseMessaging.getInstance().isAutoInitEnabled = false
+                    }
+                    SessionPush.clear(context)
+                } else {
+                    val record = checkNotNull(custody.load())
+                    check(!record.isUnpaired && !record.revocationPending)
+                    SessionPush.install(context, wrapped, call.getBoolean("sound") != false,
+                        call.getString("categories").orEmpty())
+                }
+                call.resolve()
+            } catch (_: Exception) {
+                call.reject("Android notification setup failed.")
+            }
+        }
+    }
+
+    @PluginMethod
+    fun pushOpen(call: PluginCall) {
+        mainHandler.post {
+            call.resolve(JSObject().put("chatId", SessionPush.consume(context, activity.intent)))
+        }
+    }
+
+    @PluginMethod
+    fun pushLive(call: PluginCall) {
+        operationExecutor.execute {
+            val id = call.getString("id").orEmpty()
+            val chat = call.getString("chatId").orEmpty()
+            val kind = call.getString("kind").orEmpty()
+            val handled = runCatching {
+                id.matches(Regex("[a-f0-9]{64}")) && chat.isNotEmpty() &&
+                    kind in setOf("completed", "failed", "attention") &&
+                    SessionPush.live(context, id, chat, kind)
+            }.getOrDefault(false)
+            call.resolve(JSObject().put("handled", handled))
+        }
+    }
+
+    @PluginMethod
     fun activityState(call: PluginCall) {
         call.resolve(JSObject().put("resumed", isActivityResumed))
     }
@@ -248,6 +319,10 @@ class NativeNetworkPlugin : Plugin() {
         val chatId = call.getString("chatId")?.trim()
         if (chatId.isNullOrBlank()) {
             call.reject("chatId is required")
+            return
+        }
+        if (SessionPush.verified(context)) {
+            call.resolve(JSObject().put("running", false))
             return
         }
         mainHandler.removeCallbacks(stopIdleKeepAlive)
@@ -340,6 +415,7 @@ class NativeNetworkPlugin : Plugin() {
                     RunKeepAliveService.stop(context.applicationContext)
                     NativeNetwork.mediaPurge(attempt.handle)
                     stopInternal()
+                    SessionPush.clear(context)
                     custody.logout(serverReachable = true)
                     custody.purgeMedia()
                     custody.attemptGeneration()
@@ -798,6 +874,7 @@ class NativeNetworkPlugin : Plugin() {
                         .put("expires_in", credentials.expiresIn)
                         .put("refresh_expires_in", credentials.refreshExpiresIn),
                 )
+                SessionPush.clear(context)
                 NativeNetwork.mediaSetToken(handle, saved.accessToken)
             }
         }
@@ -1651,6 +1728,7 @@ class NativeNetworkPlugin : Plugin() {
     fun logout(call: PluginCall) = pairingCall(call) {
         RunKeepAliveRegistry.clear()
         RunKeepAliveService.stop(context.applicationContext)
+        SessionPush.clear(context)
         legacyPendingLink = null
         val pending = synchronized(this) {
             val record = runCatching { custody.load() }.getOrNull()
@@ -1670,6 +1748,8 @@ class NativeNetworkPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        SessionPush.tokenChanged = null
+        SessionPush.resumed = false
         destroyed = true
         if (pairingCoordinatorDelegate.isInitialized()) pairingCoordinator.invalidate()
         unregisterNetworkCallback()

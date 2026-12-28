@@ -21,3 +21,4 @@ android/app/src/main/assets/public/
 *.jks
 *.keystore
 *.p12
+/android/app/google-services.json

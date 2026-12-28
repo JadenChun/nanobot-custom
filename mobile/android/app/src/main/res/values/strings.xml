@@ -9,4 +9,8 @@
     <string name="run_keepalive_channel_description">Keeps Kohaku connected while a task runs</string>
     <string name="run_keepalive_title">Kohaku is working</string>
     <string name="run_keepalive_text">Waiting for the current task to finish</string>
+    <string name="push_completed">Task completed</string>
+    <string name="push_failed">Task failed</string>
+    <string name="push_attention">Action required</string>
+    <string name="push_test">The gateway delivered this test notification.</string>
 </resources>

@@ -72,29 +72,69 @@ input** asks for access again if Android can show another prompt. If Android
 blocks the prompt, allow microphone access in the system settings for Kohaku.
 Android asks for camera access when you select **Camera** or scan a pairing code.
 
-## Turn-complete notifications
+## Android session notifications
 
-The shared WebUI **Task notifications** setting is bridged to Capacitor Local
-Notifications. Android 13+ asks for notification permission when the setting is
-enabled, and a completed turn shows a system notification while the app is not
-focused. Completion alerts are emitted by the shared client rather than an
-individual chat view, so leaving the thread or navigating elsewhere in the app
-does not lose the notification. Only runs started from this phone notify the
-phone.
+The APK supports local notifications and optional Firebase Cloud Messaging (FCM).
+The gateway sends encrypted alerts to FCM over outbound HTTPS.
+The phone uses its private Tailscale connection for registration, history, and approvals.
+The gateway needs no public port or hosted relay.
 
-While a phone-started run is active, the Android client starts a `dataSync`
-foreground service. The service shows a low-importance ongoing notification.
-The service keeps the process, the WebSocket, and the WebView JavaScript out of
-Android's cached-app freezer after the app goes to the background. The CPU can
-sleep between events. Incoming WebSocket frames wake the CPU. The service stops
-on completion, stop, failure, app destruction, or app termination.
+### Configure push delivery
 
-`dataSync` foreground services are limited to six hours per 24-hour period on
-Android 15+. The service implements `onTimeout()` and stops itself. Once the
-quota is exhausted, Android rejects another `dataSync` foreground service until
-the app is brought to the foreground. Swiping the app from Recents, exiting it,
-or force-stopping it ends background monitoring; the v1 client still does not
-use push delivery.
+1. In the [Firebase console](https://console.firebase.google.com/), create a project.
+2. Register `ai.kohaku.mobile` for release builds.
+3. If you use debug builds, also register `ai.kohaku.mobile.debug` in the same project.
+4. Enable the Firebase Cloud Messaging HTTP v1 API.
+5. Download the Android client configuration for the registered apps.
+6. Save it as `mobile/android/app/google-services.json`.
+7. Build the APK for the registered variant with the existing mobile build scripts.
+8. Install the APK on a phone with Google Play services.
+9. Give the gateway service account permission to send FCM messages in this project.
+10. Store its service account JSON file outside the repository with access limited to the gateway account.
+11. Install the Python `push` extra in the gateway environment.
+12. Set `KOHAKU_FCM_CREDENTIALS` to the absolute path of the service account file in the gateway environment.
+13. Restart the gateway.
+14. Open the paired owner app again.
+15. Enable **Task notifications** in Settings.
+16. Allow Android notifications.
+17. Check that **Android delivery** shows **Push registered**.
+18. Select **Test notification**.
+19. Check that Android displays the gateway test alert.
+
+Keep the service account file off the phone. Never put it in the APK or WebUI.
+The Android client configuration and the gateway service account file serve different purposes.
+See [Android registration](https://firebase.google.com/docs/cloud-messaging/android/get-started) and [server authorization](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
+
+### Check delivery
+
+The gateway queues a test before FCM delivers it.
+After the phone receives the test and posts the alert, new phone tasks skip the persistent background service.
+Lock the phone. Start a task on Desktop. Tap the completion alert.
+Check that the correct session opens with its final answer.
+Repeat this check after a network change and with a phone task.
+
+The app can alert for completion, failure, or a request for action.
+The user can mute each category or exclude tasks from other devices.
+The app suppresses system alerts while it is in the foreground.
+Temporary chats use local delivery only.
+
+The gateway stores device registrations and pending events in `notifications.sqlite3` under the private remote access directory.
+The gateway checks the current owner pairing before delivery. Events expire after 15 minutes.
+FCM receives encrypted data and delivery metadata. It receives no conversation text.
+The phone opens a session only through the paired gateway.
+If the token changes while the app is closed, reopen the app to register the new token.
+
+### Local delivery and rollback
+
+If either side lacks Firebase configuration, the APK can use local alerts for phone tasks.
+The Android foreground service keeps the connection active during a phone task.
+Android can still interrupt delivery during sleep, after a force stop, or when the service reaches its time limit.
+When the app resumes, it checks the socket and refreshes the session.
+
+To disable push on one device, turn off **Task notifications** while connected.
+To disable gateway delivery, remove `KOHAKU_FCM_CREDENTIALS` from the gateway environment.
+Restart the gateway. Reopen the app to refresh its capabilities.
+A queued event can still arrive if FCM accepted it before the change.
 
 ## Owner pairing (2026-11-03)
 

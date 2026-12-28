@@ -15,7 +15,7 @@ We are **keeping the self-contained embedded `tsnet` architecture** (`mobile/nat
 - **Fully self-contained Kohaku app:** No separate Tailscale app required on the phone.
 - **No SaaS console or hosted relay to operate:** All connectivity and auth remain directly between the paired phone and desktop host.
 - **Future iOS compatibility:** The C ABI boundary (`mobile/native-network/include/nanobot_network.h`) allows compiling the same Go `internal/broker` into an iOS `.xcframework` later (paired with Swift `NWPathMonitor` + Keychain/Secure Enclave).
-- **Notifications scope:** Android stays on `RunKeepAliveService` only; iOS direct-APNs push is deferred and documented in [mobile-notification-architecture-plan.md](./mobile-notification-architecture-plan.md).
+- **Notifications scope:** Android supports [optional direct FCM delivery](roadmap/android-session-notifications.md). The iOS direct-APNs push is deferred and documented in [mobile-notification-architecture-plan.md](./mobile-notification-architecture-plan.md).
 
 ---
 

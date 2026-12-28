@@ -221,7 +221,58 @@
       return previousSync;
     };
 
-    window.nanobotMobileNotifications = {
+    if (plugin.addListener) {
+      void subscribe("pushTokenChanged", () => window.dispatchEvent(new Event("kohaku-push-token")))
+        .catch(() => {});
+    }
+    let sync = Promise.resolve();
+    let revision = 0;
+    const bridge = window.nanobotMobileNotifications = {
+      pushActive: false,
+      async openPush() {
+        const { chatId } = await plugin.pushOpen();
+        if (!chatId) return;
+        window.location.hash = "#/chat/" + encodeURIComponent("websocket:" + chatId);
+        window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: chatId }));
+      },
+      async livePush(chatId, turnId, kind) {
+        const bytes = new TextEncoder().encode(JSON.stringify([chatId, turnId, kind]));
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        const id = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        return (await plugin.pushLive({ id, chatId, kind })).handled;
+      },
+      syncPush({ enabled, categories, sound }, send) {
+        const current = ++revision;
+        const state = (active) => {
+          bridge.pushActive = active;
+          window.dispatchEvent(new Event("kohaku-push-status"));
+        };
+        if (!enabled) state(false);
+        sync = sync.catch(() => {}).then(async () => {
+          if (current !== revision) return;
+          if (!enabled || (await notifications.checkPermissions()).display !== "granted") {
+            state(false);
+            await plugin.pushInstall({});
+            await send({ disable: true });
+            return;
+          }
+          const registration = await plugin.pushRegistration();
+          if (current !== revision) return;
+          if (!registration.token) {
+            await plugin.pushInstall({});
+            return state(false);
+          }
+          const { wrapped } = await send({ ...registration, categories });
+          if (current !== revision) return;
+          await plugin.pushInstall(wrapped ? { wrapped, sound, categories: categories.join(",") } : {});
+          state(Boolean(wrapped));
+        }).catch(async () => {
+          if (current !== revision) return;
+          state(false);
+          await plugin.pushInstall({ fallback: true }).catch(() => {});
+        });
+        return sync;
+      },
       async isBackground() {
         return (await plugin.activityState()).resumed === false;
       },

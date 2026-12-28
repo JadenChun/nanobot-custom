@@ -964,14 +964,21 @@ class WebSocketChannel(BaseChannel):
                 await runner()
                 return
             startup = asyncio.create_task(asyncio.to_thread(owner.start))
+            sender: asyncio.Task[None] | None = None
             watcher: asyncio.Task[None] | None = None
             try:
                 await asyncio.shield(startup)
                 watcher = asyncio.create_task(owner.watch(stop_event))
+                push = self.gateway.http.android_push
+                if push is not None:
+                    sender = asyncio.create_task(push.run())
                 await runner()
             finally:
                 stop_event.set()
                 try:
+                    if sender is not None:
+                        sender.cancel()
+                        await asyncio.gather(sender, return_exceptions=True)
                     await asyncio.gather(startup, return_exceptions=True)
                     if watcher is not None:
                         await watcher
@@ -1687,6 +1694,7 @@ class WebSocketChannel(BaseChannel):
                         pending.pop(approval_id, None)
                 if not pending:
                     self._external_approvals.pop(chat_id, None)
+        persisted = True
         if persistence == "turn_activity":
             self._persist_turn_transcript_event(
                 chat_id,
@@ -1717,6 +1725,12 @@ class WebSocketChannel(BaseChannel):
                 # recover the latter from session history after a gateway restart.
                 clear_websocket_turn_if_current(chat_id, turn_owner)
             self._clear_stream_buffers(chat_id)
+        push = self.gateway.http.android_push
+        if push is not None and persisted and self._temporary_chats.should_persist_transcript(chat_id):
+            from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
+
+            source = (metadata or {}).get(WEBUI_INSTALLATION_METADATA_KEY)
+            await push.publish(chat_id, body, source if isinstance(source, str) else "")
         raw = json.dumps(body, ensure_ascii=False)
         if not conns:
             return

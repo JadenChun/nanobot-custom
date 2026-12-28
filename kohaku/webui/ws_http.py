@@ -328,6 +328,7 @@ def _resolve_relative_preview_path(session_key: str, raw_path: str) -> str | Non
 _NO_STORE_HEADERS = [("Cache-Control", "no-store")]
 
 WEBSOCKET_MUTATION_ROUTES = {
+    "mobile.push": "/api/mobile/push",
     "automation.enable": "/api/webui/automations/enable",
     "automation.disable": "/api/webui/automations/disable",
     "automation.delete": "/api/webui/automations/delete",
@@ -588,6 +589,7 @@ if TYPE_CHECKING:
     from kohaku.cron.service import CronService
     from kohaku.projects.invalidation import ProjectsInvalidationCoordinator
     from kohaku.projects.projection import ProjectsReadProjection
+    from kohaku.remote.push import AndroidPush
     from kohaku.session.workspace_access_recovery import WorkspaceAccessRecoveryOwner
     from kohaku.triggers.local_store import LocalTriggerStore
     from kohaku.webui.mcp_cards import McpChangeCards
@@ -719,6 +721,7 @@ class GatewayHTTPHandler:
     services owned by the composition layer.
     """
 
+    android_push: AndroidPush | None = None
     run_state_for_key: Callable[[str], RunState | None] | None = None
 
     def __init__(
@@ -1175,6 +1178,11 @@ class GatewayHTTPHandler:
     ) -> WebUIMutationAuthorizationFailure | None:
         """Authorize the current socket for this action before cache admission or replay."""
         identity = attached_mobile_identity(connection)
+        if action == "mobile.push":
+            if not _typed_owner_identity(connection):
+                return WebUIMutationAuthorizationFailure(403, "scope_denied")
+            if len(json.dumps(payload).encode()) > 8192:
+                return WebUIMutationAuthorizationFailure(413, "payload_too_large")
         if identity is not None:
             from kohaku.remote.edge import AccessIdentity
             from kohaku.remote.operations import mobile_mutation_allowed
@@ -1455,6 +1463,26 @@ class GatewayHTTPHandler:
         request: WsRequest,
         got: str,
     ) -> Any | None:
+        if got == "/api/mobile/push":
+            from kohaku.remote.edge import AccessIdentity
+
+            identity = attached_mobile_identity(connection)
+            payload = _mutation_payload(request)
+            if not isinstance(identity, AccessIdentity) or not identity.is_owner or payload is None:
+                return _http_error(403, "scope_denied")
+            if self.android_push is None:
+                return _http_json_response({"enabled": False})
+            try:
+                result = await asyncio.to_thread(
+                    self.android_push.configure, identity.installation_id, payload
+                )
+            except ValueError:
+                return _http_error(400, "Invalid notification registration.")
+            except Exception:
+                return _http_error(503, "Notification registration is unavailable.")
+            self.android_push.wake.set()
+            return _http_json_response(result)
+
         # Token issue endpoint
         if self.config.token_issue_path:
             issue_expected = _normalize_config_path(self.config.token_issue_path)

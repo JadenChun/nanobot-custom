@@ -6,6 +6,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 
 | Topic | Status | Area | Summary | Document |
 | --- | --- | --- | --- | --- |
+| Android session notifications | `in-progress` | `mobile`, `remote`, `webui` | Send encrypted alerts through FCM and restore session state after sleep. | [Implementation plan](android-session-notifications.md) |
 | WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | `desktop/electron/` is already the single desktop shell; remaining work is scoping any obsolete WebUI-only code vs. the shared Desktop/Mobile UI in `webui/` (and keeping Desktop build docs clear). | *(needs doc)* |
 | Reusable WebUI / Desktop visual test harness (Playwright) | `planned` (needs scoping doc) | `webui`, `desktop`, `testing` | Add a standard real-browser harness (`webui/e2e/` + `bun run test:e2e`) with mocked WS/REST fixtures for desktop (`1280×800`) and mobile (`390×844`) viewports, console-error checks, and screenshots — so agents verify UI work consistently instead of building throwaway harnesses. Keep `desktop/electron` `bun run smoke` for full Electron + gateway lifecycle checks. | *(needs doc)* |
 | SuperAgent defect improvements | `review` (check against current `staging`) | `superagent` | Follow-up defects left open after the SuperAgent merge-blocker fixes. | [superagent-defect-improvements.md](../architecture/superagent-defect-improvements.md) |

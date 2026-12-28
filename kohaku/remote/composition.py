@@ -186,6 +186,7 @@ def build_mobile_edge(
         standard_handler=standard_handler,
         superagent_provider=lambda: _http_capability(http, "superagent"),
         board_provider=lambda: _http_capability(http, "board"),
+        push_provider=lambda: getattr(http, "android_push", None) is not None,
     )
 
 
