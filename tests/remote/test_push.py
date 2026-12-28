@@ -85,8 +85,8 @@ def test_turn_end_without_outcome_is_completed():
     assert isinstance(event["id"], str) and event["id"]
 
 
-@pytest.mark.asyncio
-async def test_android_push_delivers_one_encrypted_notification(tmp_path, monkeypatch):
+@pytest.fixture
+def paired_phone(tmp_path):
     store = RemoteAccessStore(tmp_path)
     store.load_or_create()
     store.set_enabled(True)
@@ -114,6 +114,12 @@ async def test_android_push_delivers_one_encrypted_notification(tmp_path, monkey
     ).decode("ascii")
     credentials = SimpleNamespace(valid=True, token="test", project_id="example")
     push = AndroidPush(tmp_path, credentials)
+    return store, push, private_key, public_key
+
+
+@pytest.mark.asyncio
+async def test_android_push_delivers_one_encrypted_notification(paired_phone, monkeypatch):
+    _, push, private_key, public_key = paired_phone
     configured = push.configure(
         "phone",
         {
@@ -171,3 +177,42 @@ async def test_android_push_delivers_one_encrypted_notification(tmp_path, monkey
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["revoked", "opted_out", "no_other"])
+async def test_queued_completion_not_delivered_after_access_changes(
+    paired_phone, monkeypatch, change
+):
+    store, push, _, public_key = paired_phone
+    registration = {
+        "token": "fresh",
+        "publicKey": public_key,
+        "categories": ["completed", "other"],
+    }
+    push.configure("phone", registration)
+    await push.publish("chat", {"event": "turn_end", "turn_id": "t"})
+
+    if change == "revoked":
+        store.revoke_device("phone")
+    elif change == "opted_out":
+        push.configure("phone", {"disable": True})
+    else:
+        push.configure("phone", {**registration, "categories": ["completed"]})
+
+    posts = []
+
+    async def capture_post(self, *args, **kwargs):
+        posts.append((args, kwargs))
+        return httpx.Response(
+            200, json={"name": "test"}, request=httpx.Request("POST", "https://example.com")
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", capture_post)
+    sender = asyncio.create_task(push.run())
+    try:
+        await asyncio.sleep(0.5)
+        assert posts == []
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
