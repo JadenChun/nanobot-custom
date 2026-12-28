@@ -43,7 +43,7 @@ async def test_browser_flow_retries_current_server_and_ignores_unrelated_reload_
         lambda _url: (True, ""),
     )
 
-    async def connect(servers, _registry, *, oauth_handlers):
+    async def connect(servers, _registry, *, oauth_handlers, **kwargs):
         assert set(servers) == {"xmind"}
         handlers = oauth_handlers["xmind"]
         await handlers.redirect_handler(
@@ -120,7 +120,7 @@ async def test_remote_http_flow_accepts_a_pasted_loopback_callback(
         lambda _url: (True, ""),
     )
 
-    async def connect(_servers, _registry, *, oauth_handlers):
+    async def connect(_servers, _registry, *, oauth_handlers, **kwargs):
         handlers = oauth_handlers["linear"]
         received["redirect_uri"] = handlers.redirect_uri
         await handlers.redirect_handler(
@@ -192,7 +192,7 @@ async def test_browser_flow_surfaces_provider_denial_without_callback_descriptio
         lambda _url: (True, ""),
     )
 
-    async def connect(_servers, _registry, *, oauth_handlers):
+    async def connect(_servers, _registry, *, oauth_handlers, **kwargs):
         handlers = oauth_handlers["notion"]
         await handlers.redirect_handler("https://accounts.example.com/auth?state=deny-state")
         await handlers.callback_handler()
@@ -238,7 +238,7 @@ async def test_browser_flow_blocks_unsafe_authorization_url(
         lambda _url: (url_is_safe, "private address"),
     )
 
-    async def connect(_servers, _registry, *, oauth_handlers):
+    async def connect(_servers, _registry, *, oauth_handlers, **kwargs):
         await oauth_handlers["linear"].redirect_handler(authorization_url)
         return {}
 

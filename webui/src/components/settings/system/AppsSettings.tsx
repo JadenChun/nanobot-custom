@@ -55,6 +55,7 @@ import type {
   CliAppsPayload,
   McpOAuthFlowPayload,
   McpPresetInfo,
+  McpAccess,
   McpPresetsPayload,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -175,7 +176,7 @@ export function AppsCatalogSettings({
   onMcpConfigImportChange: (value: string) => void;
   onSaveCustomMcp: () => void;
   onImportMcpConfig: () => void;
-  onMcpToolsChange: (name: string, enabledTools: string[]) => void;
+  onMcpToolsChange: (name: string, enabledTools: string[], access?: McpAccess) => void;
   onRestart?: () => void;
   isRestarting?: boolean;
 }) {
@@ -541,7 +542,7 @@ function McpAppsCatalogRow({
   onOAuthOpen: () => void;
   onOAuthCallbackUrlChange: (value: string) => void;
   onOAuthComplete: () => void;
-  onToolsChange: (name: string, enabledTools: string[]) => void;
+  onToolsChange: (name: string, enabledTools: string[], access?: McpAccess) => void;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
@@ -618,6 +619,8 @@ function McpAppsCatalogRow({
               <AppsTypeBadge>
                 {agentPlugin
                   ? tx("settings.apps.sourceAgentPlugin", "Agent plugin")
+                  : preset.source === "plugin-mcp"
+                    ? tx("settings.apps.sourceAgentPlugin", "Agent plugin")
                   : preset.source === "custom"
                     ? tx("settings.apps.sourceCustomMcp", "Custom MCP")
                     : tx("settings.apps.sourceBundledMcp", "Built-in MCP preset")}
@@ -641,7 +644,15 @@ function McpAppsCatalogRow({
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {oauthFlow ? (
+          {preset.source === "plugin-mcp" ? (
+            <AppsActionButton
+              ariaLabel={preset.display_name + " " + tx("settings.mcp.toolScope", "Tools")}
+              visibleLabel={tx("settings.mcp.toolScope", "Tools")}
+              onClick={() => openManagement("tools")}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden />
+            </AppsActionButton>
+          ) : oauthFlow ? (
             <>
               <AppsActionButton
                 ariaLabel={t("settings.mcp.connectingAccount", {

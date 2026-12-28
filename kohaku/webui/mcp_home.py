@@ -26,7 +26,7 @@ from kohaku.agent.tools.schema import (
     tool_parameters_schema,
 )
 from kohaku.webui.mcp_cards import CardError
-from kohaku.webui.mcp_presets_api import MCP_PRESETS, preset_missing_key
+from kohaku.webui.mcp_presets_api import MCP_PRESETS, preset_matches_target, preset_missing_key
 
 if TYPE_CHECKING:
     from kohaku.agent.tools.mcp import MCPFailureReason, MCPProvider
@@ -79,7 +79,7 @@ class McpServersTool(Tool):
             "server, or one with its tool names when name is given; 'test' tries a server "
             "without touching its live connection; 'reconnect' retries it. 'add', 'change' and "
             "'remove' show the user a card and wait for their answer; 'change' takes the full "
-            "new setup. For a built-in catalog server give only its name. For a custom one "
+            "new setup. Use sign_in to retry browser authorization. For a built-in catalog server give only its name. For a custom one "
             "give command and args, or url. Name the keys it needs in env_keys or "
             "header_names: the user types the values into the card. Never ask for a key in "
             "chat or put one in any argument. Use this instead of reading or editing config files."
@@ -89,12 +89,18 @@ class McpServersTool(Tool):
     def parameters(self) -> dict[str, Any]:
         return tool_parameters_schema(
             action=StringSchema(
-                "What to do.", enum=["list", "test", "reconnect", "add", "change", "remove"]
+                "What to do.", enum=["list", "test", "reconnect", "add", "change", "remove", "sign_in"]
             ),
             name=StringSchema("Server name.", max_length=200),
             command=StringSchema("Program for a custom local server.", max_length=500),
             args=ArraySchema(StringSchema("Argument", max_length=2000), max_items=50),
             url=StringSchema("Address for a custom remote server.", max_length=2000),
+            custom=BooleanSchema(description="Use a custom setup even for a catalog name."),
+            transport=StringSchema("Remote transport.", enum=["streamableHttp", "sse"]),
+            query_params=ArraySchema(
+                StringSchema("Public URL option as name=value. Never include credentials.", max_length=500),
+                max_items=20,
+            ),
             oauth=BooleanSchema(description="The remote service uses browser sign-in."),
             env_keys=ArraySchema(
                 StringSchema("Environment variable name holding a key.", max_length=128),
@@ -108,6 +114,8 @@ class McpServersTool(Tool):
 
     def _row(self, name: str, cfg: MCPServerConfig, plugins: set[str]) -> dict[str, Any]:
         preset = next((item for item in MCP_PRESETS if item.name == name), None)
+        if preset and not preset_matches_target(preset, cfg):
+            preset = None
         status = self._provider.runtime_status().get(name)
         reason: MCPFailureReason | None = self._provider.failure_reasons().get(name)
         if preset is not None and preset_missing_key(preset, cfg):
@@ -150,7 +158,7 @@ class McpServersTool(Tool):
             logger.error("MCP servers tool failed: {}", type(exc).__name__)
             return ToolResult.error("The MCP request failed. See the gateway log.")
 
-    async def _propose(self, action: ChangeAction, kwargs: dict[str, Any]) -> str:
+    async def _propose(self, action: str, kwargs: dict[str, Any]) -> str:
         ctx = current_request_context()
         if (
             self._cards is None
@@ -161,7 +169,13 @@ class McpServersTool(Tool):
         ):
             return ToolResult.error("Changing MCP servers needs the user in the Kohaku app.")
         try:
-            result = await self._cards.propose(action, ctx.session_key, kwargs)
+            if action == "sign_in":
+                result = await self._cards.sign_in(str(kwargs.get("name") or ""), ctx.session_key)
+            else:
+                result = await self._cards.propose(cast("ChangeAction", action), ctx.session_key, kwargs)
+                if result.get("reason") == "sign_in_needed":
+                    result = await self._cards.sign_in(result["name"], ctx.session_key)
+                    result["saved"] = True
         except CardError as exc:
             return ToolResult.error(str(exc))
         reason = result.pop("reason", None)
@@ -172,8 +186,8 @@ class McpServersTool(Tool):
 
     async def _run(self, action: str, kwargs: dict[str, Any]) -> str:
         name = str(kwargs.get("name") or "").strip()
-        if action in {"add", "change", "remove"}:
-            return await self._propose(cast("ChangeAction", action), kwargs)
+        if action in {"add", "change", "remove", "sign_in"}:
+            return await self._propose(action, kwargs)
         rows, configured = self._inventory()
         if action == "list":
             if not name:

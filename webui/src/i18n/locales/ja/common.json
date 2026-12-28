@@ -742,7 +742,8 @@
         "notion": "Notion ワークスペースを閲覧・更新します。",
         "linear": "Linear の課題、プロジェクト、コメントを検索・管理します。",
         "github": "GitHub のリポジトリ、Issue、Pull Request を管理します。",
-        "supabase": "Supabase プロジェクトを確認・管理します。"
+        "supabase": "Supabase プロジェクトを確認・管理します。",
+        "cloudflare": "Cloudflare の Workers、Pages、DNS、およびアカウントリソースを確認・管理します。"
       }
     },
     "api": {

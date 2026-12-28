@@ -742,7 +742,8 @@
         "notion": "Notion 작업 공간을 읽고 업데이트합니다.",
         "linear": "Linear 이슈, 프로젝트, 댓글을 찾고 관리합니다.",
         "github": "GitHub 저장소, 이슈, 풀 리퀘스트를 관리합니다.",
-        "supabase": "Supabase 프로젝트를 확인하고 관리합니다."
+        "supabase": "Supabase 프로젝트를 확인하고 관리합니다.",
+        "cloudflare": "Cloudflare Workers, Pages, DNS 및 계정 리소스를 확인하고 관리합니다."
       }
     },
     "api": {

@@ -305,6 +305,7 @@ class ToolDenialKind(StrEnum):
     PRIVATE_NETWORK = "private_network"
     MANAGED_UNAVAILABLE = "managed_unavailable"
     RESOURCE_POLICY = "resource_policy"
+    MCP_ACCESS = "mcp_access"
     WRITE_PERMISSION = "write_permission"
 
 

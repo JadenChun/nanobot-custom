@@ -12,16 +12,24 @@ import hashlib
 import json
 import os
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
+import httpx
 from filelock import FileLock
 from loguru import logger
 from mcp.client.auth import OAuthClientProvider
-from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from mcp.client.auth.exceptions import OAuthTokenError
+from mcp.client.auth.oauth2 import OAuthContext
+from mcp.shared.auth import (
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthMetadata,
+    OAuthToken,
+)
 from pydantic import AnyHttpUrl, AnyUrl
 
 from kohaku.config.paths import get_data_dir
@@ -343,6 +351,187 @@ async def _missing_callback() -> tuple[str, str | None]:
     raise MCPAuthorizationRequiredError("MCP server requires browser authorization")
 
 
+def _resolve_token_endpoint_auth_method(
+    client_info: OAuthClientInformationFull,
+    oauth_metadata: OAuthMetadata | None,
+) -> Literal["none", "client_secret_post", "client_secret_basic"]:
+    """Resolve client auth method per RFC 7591 §2 when DCR omits it."""
+    supported = (
+        oauth_metadata.token_endpoint_auth_methods_supported
+        if oauth_metadata is not None
+        else None
+    )
+    method = client_info.token_endpoint_auth_method
+    if method == "client_secret_basic" or method == "client_secret_post":
+        return method
+    if client_info.client_secret and (
+        method is None
+        or (method == "none" and supported is not None and "none" not in supported)
+    ):
+        if (
+            supported is not None
+            and "client_secret_basic" not in supported
+            and "client_secret_post" in supported
+        ):
+            return "client_secret_post"
+        return "client_secret_basic"
+    return "none"
+
+
+class _KohakuOAuthContext(OAuthContext):
+    """OAuthContext that aligns DCR and token auth with AS-advertised methods."""
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if name == "oauth_metadata" and isinstance(value, OAuthMetadata):
+            supported = value.token_endpoint_auth_methods_supported
+            if supported and "none" not in supported:
+                if "client_secret_basic" in supported:
+                    self.client_metadata.token_endpoint_auth_method = "client_secret_basic"
+                elif "client_secret_post" in supported:
+                    self.client_metadata.token_endpoint_auth_method = "client_secret_post"
+
+    def prepare_token_auth(
+        self,
+        data: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        if self.client_info is None:
+            return super().prepare_token_auth(data, headers)
+        original = self.client_info
+        resolved = _resolve_token_endpoint_auth_method(original, self.oauth_metadata)
+        if resolved == original.token_endpoint_auth_method:
+            return super().prepare_token_auth(data, headers)
+        self.client_info = original.model_copy(
+            update={"token_endpoint_auth_method": resolved}
+        )
+        try:
+            return super().prepare_token_auth(data, headers)
+        finally:
+            self.client_info = original
+
+
+class _KohakuOAuthClientProvider(OAuthClientProvider):
+    """OAuthClientProvider with RFC 7591 client auth and background 401 refresh."""
+
+    def __init__(
+        self,
+        server_url: str,
+        client_metadata: OAuthClientMetadata,
+        storage: MCPOAuthStorage,
+        *,
+        redirect_handler: Callable[[str], Awaitable[None]],
+        callback_handler: Callable[[], Awaitable[tuple[str, str | None]]],
+        timeout: float,
+        interactive: bool,
+    ) -> None:
+        super().__init__(
+            server_url,
+            client_metadata,
+            storage,
+            redirect_handler=redirect_handler,
+            callback_handler=callback_handler,
+            timeout=timeout,
+        )
+        self.context = _KohakuOAuthContext(
+            server_url=server_url,
+            client_metadata=client_metadata,
+            storage=storage,
+            redirect_handler=redirect_handler,
+            callback_handler=callback_handler,
+            timeout=timeout,
+        )
+        self._storage = storage
+        self._interactive = interactive
+        self._last_resource_status: int | None = None
+        self._refresh_in_step5 = False
+        self._prior_refresh_token: str | None = None
+
+    async def _auth_flow(
+        self,
+        request: httpx.Request,
+    ) -> AsyncGenerator[httpx.Request, httpx.Response]:
+        self._last_resource_status = None
+        self._refresh_in_step5 = False
+        self._prior_refresh_token = None
+        inner = super()._auth_flow(request)
+        try:
+            outgoing = await inner.__anext__()
+            while True:
+                response = yield outgoing
+                if outgoing is request:
+                    self._last_resource_status = response.status_code
+                outgoing = await inner.asend(response)
+        except StopAsyncIteration:
+            return
+        finally:
+            await inner.aclose()
+
+    async def _perform_authorization(self) -> httpx.Request:
+        if (
+            not self._interactive
+            and self._last_resource_status == 401
+            and self.context.can_refresh_token()
+            and not self._refresh_in_step5
+        ):
+            self._refresh_in_step5 = True
+            self._prior_refresh_token = (
+                self.context.current_tokens.refresh_token
+                if self.context.current_tokens is not None
+                else None
+            )
+            return await self._refresh_token()
+        return await super()._perform_authorization()
+
+    async def _handle_token_response(self, response: httpx.Response) -> None:
+        if self._refresh_in_step5:
+            self._refresh_in_step5 = False
+            prior_refresh = self._prior_refresh_token
+            self._prior_refresh_token = None
+            if response.status_code != 200:
+                self.context.clear_tokens()
+                await self._storage.clear_tokens()
+                raise MCPAuthorizationRequiredError("MCP server requires browser authorization")
+            try:
+                await super()._handle_token_response(response)
+            except OAuthTokenError:
+                self.context.clear_tokens()
+                await self._storage.clear_tokens()
+                raise MCPAuthorizationRequiredError(
+                    "MCP server requires browser authorization"
+                ) from None
+            if (
+                self.context.current_tokens is not None
+                and not self.context.current_tokens.refresh_token
+                and prior_refresh
+            ):
+                self.context.current_tokens = self.context.current_tokens.model_copy(
+                    update={"refresh_token": prior_refresh}
+                )
+                await self.context.storage.set_tokens(self.context.current_tokens)
+            return
+        await super()._handle_token_response(response)
+
+    async def _handle_refresh_response(self, response: httpx.Response) -> bool:
+        prior_refresh = (
+            self.context.current_tokens.refresh_token
+            if self.context.current_tokens is not None
+            else None
+        )
+        refreshed = await super()._handle_refresh_response(response)
+        if (
+            refreshed
+            and self.context.current_tokens is not None
+            and not self.context.current_tokens.refresh_token
+            and prior_refresh
+        ):
+            self.context.current_tokens = self.context.current_tokens.model_copy(
+                update={"refresh_token": prior_refresh}
+            )
+            await self.context.storage.set_tokens(self.context.current_tokens)
+        return refreshed
+
+
 async def create_mcp_oauth_auth(
     server_name: str,
     server_url: str,
@@ -382,13 +571,14 @@ async def create_mcp_oauth_auth(
         logo_uri=_LOGO_URI,
         software_id="https://github.com/HKUDS/nanobot",
     )
-    return OAuthClientProvider(
+    return _KohakuOAuthClientProvider(
         server_url,
         metadata,
         storage,
         redirect_handler=redirect_handler,
         callback_handler=callback_handler,
         timeout=300,
+        interactive=handlers is not None,
     )
 
 

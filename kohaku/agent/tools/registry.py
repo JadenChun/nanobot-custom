@@ -14,6 +14,7 @@ from weakref import ReferenceType, ref
 from kohaku.agent.tools.base import (
     Tool,
     ToolDenialKind,
+    ToolDenialResult,
     ToolPreparationError,
     ToolPreparationErrorKind,
     ToolResult,
@@ -519,7 +520,9 @@ class ToolRegistry:
                     else:
                         outcome = await self.execute_prepared(tool, params, context)
                         if (outcome.stop_reason == "tool_error" and isinstance(outcome.content, str)
-                                and not outcome.filesystem_effects):
+                                and not outcome.filesystem_effects
+                                and not (isinstance(outcome.content, ToolDenialResult)
+                                         and outcome.content.kind == ToolDenialKind.MCP_ACCESS)):
                             outcome = replace(outcome, content=ToolResult.error(outcome.content + hint))
         except Exception as exc:
             outcome = ToolOutcome(content=ToolResult.error(f"Error executing {name}: {exc}" + hint),

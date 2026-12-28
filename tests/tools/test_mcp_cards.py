@@ -197,3 +197,90 @@ async def test_changed_home_invalidates_an_open_card(tmp_path: Path) -> None:
     with pytest.raises(CardError, match="Home changed"):
         await task
     assert not load_config(path).tools.mcp_servers
+
+
+async def home_proposal(setup, monkeypatch, **args):
+    cards, _ = setup
+    monkeypatch.setattr("kohaku.webui.mcp_cards.validate_url_target", lambda url, **kw: (True, ""))
+    task = asyncio.create_task(cards.propose("add", _SESSION, args))
+    try:
+        while not cards.pending():
+            if task.done():
+                await task
+            await asyncio.sleep(0)
+        return cards.pending()[0]
+    except CardError as exc:
+        raise ValueError(str(exc)) from exc
+    finally:
+        if not task.done():
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport", ["streamableHttp", "sse"])
+async def test_custom_server_with_preset_name(setup, monkeypatch, transport):
+    card = await home_proposal(setup, monkeypatch,
+        name="supabase",
+        url="https://example.org/mcp?mode=read",
+        oauth=True,
+        custom=True,
+        transport=transport,
+        query_params=["label=a&b"],
+    )
+    assert card["catalog"] is False
+    assert card["url"] == "https://example.org/mcp?mode=read&label=a%26b"
+    assert card["transport"] == transport
+
+
+@pytest.mark.asyncio
+async def test_reject_credential_parameter(setup, monkeypatch):
+    with pytest.raises(ValueError) as error:
+        await home_proposal(setup, monkeypatch,
+            name="supabase",
+            url="https://example.org/mcp?mode=read",
+            oauth=True,
+            custom=True,
+            transport="streamableHttp",
+            query_params=["access_token=test-secret"],
+        )
+    assert "test-secret" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_supabase_catalog_card_uses_hosted_oauth(setup) -> None:
+    cards, _ = setup
+    task, card = await _card(cards, "add", {"name": "supabase"})
+    try:
+        assert card["catalog"] is True
+        assert card["oauth"] is True
+        assert card["url"] == "https://mcp.supabase.com/mcp"
+        assert card["transport"] == "streamableHttp"
+        assert card["fields"] == []
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_supabase_custom_override_hint_and_oauth_inference(setup, monkeypatch) -> None:
+    with pytest.raises(ValueError, match="custom=true"):
+        await home_proposal(
+            setup,
+            monkeypatch,
+            name="supabase",
+            url="https://mcp.supabase.com/mcp?read_only=true",
+        )
+
+    card = await home_proposal(
+        setup,
+        monkeypatch,
+        name="supabase",
+        url="https://mcp.supabase.com/mcp?read_only=true",
+        custom=True,
+    )
+    assert card["catalog"] is False
+    assert card["oauth"] is True
+    assert card["url"] == "https://mcp.supabase.com/mcp?read_only=true"

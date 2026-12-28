@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { McpPresetInfo } from "@/lib/types";
+import type { McpAccess, McpPresetInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type McpManagementTab = "overview" | "tools" | "connection";
@@ -41,7 +41,7 @@ interface McpManagementDialogProps {
   onFieldChange: (presetName: string, fieldName: string, value: string) => void;
   onAction: (action: McpAction, name: string, values?: Record<string, string>) => void;
   onOAuthConnect: (name: string, reset?: boolean) => void;
-  onToolsChange: (name: string, enabledTools: string[]) => void;
+  onToolsChange: (name: string, enabledTools: string[], access?: McpAccess) => void;
 }
 
 export function McpManagementDialog({
@@ -68,6 +68,10 @@ export function McpManagementDialog({
   const [draftEnabledTools, setDraftEnabledTools] = useState<string[]>(
     preset.enabled_tools ?? ["*"],
   );
+  const [mode, setMode] = useState<McpAccess["access_mode"]>(preset.access_mode ?? "full");
+  const [reads, setReads] = useState(preset.read_only_tools ?? []);
+  const accessDirty = mode !== (preset.access_mode ?? "full")
+    || JSON.stringify(reads) !== JSON.stringify(preset.read_only_tools ?? []);
   const testBusy = actionKey === `test:${preset.name}`;
   const reconnectBusy = actionKey === `reconnect:${preset.name}`;
   const removeBusy = actionKey === `remove:${preset.name}`;
@@ -183,7 +187,7 @@ export function McpManagementDialog({
         <div className="shrink-0 border-b border-border/45 px-5 py-3 sm:px-6">
           <SegmentedControl
             value={tab}
-            options={tabs}
+            options={preset.source === "plugin-mcp" ? tabs.filter(item => item.value === "tools") : tabs}
             onChange={onTabChange}
             mode="tabs"
             ariaLabel={tx("settings.mcp.manageTabs", "MCP management sections")}
@@ -206,7 +210,44 @@ export function McpManagementDialog({
               selectedToolCount={selectedToolCount}
             />
           ) : tab === "tools" ? (
+            <>
+            {preset.installed && preset.source !== "agent-plugin" && (
+              <section className="mb-4 space-y-2 rounded-floating border p-3 text-sm">
+                <label className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                  {tx("settings.mcp.accessMode", "Connection access")}
+                  <select className="min-h-10 max-w-full rounded-control border bg-background px-2"
+                    value={mode} disabled={toolsBusy}
+                    onChange={event => setMode(event.target.value as McpAccess["access_mode"])}>
+                    <option value="read_only">{tx("settings.mcp.readOnly", "Read-only")}</option>
+                    <option value="ask_changes">{tx("settings.mcp.askChanges", "Ask before changes")}</option>
+                    <option value="always_ask">{tx("settings.mcp.alwaysAsk", "Always ask")}</option>
+                    <option value="full">{tx("settings.mcp.fullAccess", "Full access")}</option>
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  {mode === "full" ? tx("settings.mcp.fullHelp", "Enabled tools can run without a connection approval.")
+                    : mode === "always_ask" ? tx("settings.mcp.askHelp", "You must approve each tool call. Unattended calls cannot run.")
+                    : mode === "read_only" ? tx("settings.mcp.readHelp", "Only enabled tools that you mark as read-only can run.")
+                    : tx(
+                        "settings.mcp.changeHelp",
+                        "Safe read actions run automatically, and auto-review checks ambiguous calls when enabled. Actions that alter or remove data require your approval.",
+                      )}
+                </p>
+                {mode === "read_only" && (
+                  <p className="text-xs">{tx("settings.mcp.verifyRead", "Verify each tool before you mark it. Never mark tools that can run arbitrary SQL, code or API requests.")}</p>
+                )}
+                {mode === "ask_changes" && (
+                  <p className="text-xs">{tx("settings.mcp.verifyReadOptional", "You can also pre-mark trusted read tools below. Never mark tools that can run arbitrary SQL, code or API requests.")}</p>
+                )}
+                {mode !== "full" && <p className="text-xs text-muted-foreground">
+                  {tx("settings.mcp.extraAccess", "This mode disables MCP resources and prompts. It does not change the provider's permissions.")}
+                </p>}
+              </section>
+            )}
             <ToolsPanel
+              reads={mode === "ask_changes" || mode === "read_only" ? reads : undefined}
+              onReadChange={name => setReads(prev => prev.includes(name)
+                ? prev.filter(item => item !== name) : [...prev, name])}
               preset={preset}
               toolNames={toolNames}
               filteredTools={filteredTools}
@@ -223,6 +264,7 @@ export function McpManagementDialog({
               onTest={inspectTools}
               onOpenConnection={() => onTabChange("connection")}
             />
+            </>
           ) : (
             <ConnectionPanel
               preset={preset}
@@ -241,12 +283,14 @@ export function McpManagementDialog({
           )}
         </div>
 
-        {tab === "tools" && toolsDirty ? (
+        {tab === "tools" && (toolsDirty || accessDirty) ? (
           <div className="flex shrink-0 items-center justify-end border-t border-border/45 bg-background/95 px-5 py-3 sm:px-6">
             <Button
               type="button"
-              disabled={toolsBusy || !toolNames.length}
-              onClick={() => onToolsChange(preset.name, draftEnabledTools)}
+              disabled={toolsBusy || !preset.installed}
+              onClick={() => accessDirty
+                ? onToolsChange(preset.name, draftEnabledTools, { access_mode: mode, read_only_tools: reads })
+                : onToolsChange(preset.name, draftEnabledTools)}
               className="h-9 rounded-full px-4 text-[13px] font-semibold"
             >
               {toolsBusy ? (
@@ -336,6 +380,8 @@ function OverviewPanel({
 }
 
 function ToolsPanel({
+  reads,
+  onReadChange,
   preset,
   toolNames,
   filteredTools,
@@ -353,6 +399,8 @@ function ToolsPanel({
   onOpenConnection,
 }: {
   preset: McpPresetInfo;
+  reads?: string[];
+  onReadChange: (name: string) => void;
   toolNames: string[];
   filteredTools: string[];
   query: string;
@@ -447,9 +495,9 @@ function ToolsPanel({
         {filteredTools.length ? filteredTools.map((toolName) => {
           const selected = selectedTools.has(toolName);
           return (
+            <div key={toolName} className="flex items-center border-b border-border/45 last:border-b-0">
             <label
-              key={toolName}
-              className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border/45 px-3.5 py-2.5 transition-colors last:border-b-0 hover:bg-muted/35 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
+              className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/35 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring"
             >
               <span className="relative h-5 w-5 shrink-0">
                 <input
@@ -475,6 +523,15 @@ function ToolsPanel({
                 {displayToolName(toolName, preset.name)}
               </code>
             </label>
+            {reads && (
+              <label className="flex min-h-11 shrink-0 items-center gap-1.5 px-3 text-xs">
+                <input type="checkbox" checked={reads.includes(toolName)}
+                  aria-label={tx("settings.mcp.readOnly", "Read-only") + " " + toolName}
+                  disabled={toolsBusy || !selected} onChange={() => onReadChange(toolName)} />
+                {tx("settings.mcp.readOnly", "Read-only")}
+              </label>
+            )}
+            </div>
           );
         }) : (
           <div className="px-4 py-10 text-center text-[12.5px] text-muted-foreground">

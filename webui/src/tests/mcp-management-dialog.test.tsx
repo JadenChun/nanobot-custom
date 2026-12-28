@@ -133,3 +133,26 @@ function renderDialog({
   }
   return render(<Harness />);
 }
+
+function renderAccess() {
+  const save = vi.fn();
+  renderDialog({
+    initialTab: "tools",
+    onToolsChange: save,
+    preset: { ...connectedPreset, access_mode: "full", tool_names: ["mcp_docs_inspect", "mcp_docs_execute"] },
+  });
+  return save;
+}
+
+it('saves Ask before changes with only inspect marked as read-only', async () => {
+  const save = renderAccess()
+  const access = screen.getByRole('combobox', { name: 'Connection access' })
+  const option = screen.getByRole<HTMLOptionElement>('option', { name: 'Ask before changes' })
+  fireEvent.change(access, { target: { value: option.value } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Read-only mcp_docs_inspect' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith('docs', ['*'], {
+    access_mode: 'ask_changes',
+    read_only_tools: ['mcp_docs_inspect'],
+  }))
+})

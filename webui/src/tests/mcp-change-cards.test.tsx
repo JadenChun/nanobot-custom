@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { McpChangeCards, McpChangeCardView } from "@/components/thread/McpChangeCards";
@@ -65,3 +65,64 @@ it("refreshes after reconnect and drops a card answered on another device", asyn
   await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
   expect(transport.requestMutation).not.toHaveBeenCalled();
 });
+
+async function renderHomeSignIn() {
+  const item: McpChangeCard = {
+    ...card, action: "sign_in", oauth: true, command: [], fields: [], url: "example.org",
+  };
+  let status = "authorization_required";
+  let answered = false;
+  const flow = () => ({ flow_id: "flow", name: item.name, status, expires_in: 300 });
+  vi.stubGlobal("open", () => null);
+  vi.stubGlobal("fetch", async (url: string) => url.includes("mcp-oauth/status")
+    ? Response.json(flow()) : response(answered ? [] : [item]));
+  const transport = { requestMutation: vi.fn(async (action: string) => {
+    if (action === "mcp.change.reply") answered = true;
+    if (action === "settings.mcp.oauth_cancel") status = "cancelled";
+    if (action === "settings.mcp.oauth_start") status = "authorization_required";
+    return flow();
+  }) };
+  await act(async () => {
+    render(<McpChangeCards transport={transport} getToken={() => "mock"} connected />);
+  });
+  return {
+    grantConsent: () => { status = "connecting"; },
+    activateTools: () => { status = "connected"; },
+  };
+}
+
+it('allows cancellation and retry, then connects after delayed consent and tool activation', async () => {
+  vi.useFakeTimers()
+  try {
+    const { grantConsent, activateTools } = await renderHomeSignIn()
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    }
+    const click = async (name: string) => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }))
+      })
+    }
+
+    await click('Sign in')
+    await click('Cancel')
+    expect(screen.queryByText('Connected.')).toBeNull()
+    await click('Sign in')
+    await advance(15_000)
+    expect(screen.queryByText('Connected.')).toBeNull()
+
+    await act(async () => { grantConsent() })
+    await advance(2_000)
+    expect(screen.queryByText('Connected.')).toBeNull()
+
+    await act(async () => { activateTools() })
+    for (let elapsed = 0; elapsed < 2_000 && !screen.queryByText('Connected.'); elapsed += 100) {
+      await advance(100)
+    }
+    expect(screen.getByText('Connected.')).toBeTruthy()
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from kohaku.agent.skills import parse_skill_metadata, valid_skill_metadata
 from kohaku.config.loader import get_config_path
-from kohaku.config.schema import MCPServerConfig
+from kohaku.config.schema import MCPAccessConfig, MCPServerConfig
 
 AGENT_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 AGENT_PLUGIN_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
@@ -213,6 +213,8 @@ def _load_manifest(plugin_root: Path) -> AgentPlugin | None:
 def agent_plugin_mcp_servers(
     workspace: Path,
     configured: dict[str, MCPServerConfig] | None = None,
+    *,
+    access: dict[str, MCPAccessConfig] | None = None,
 ) -> dict[str, MCPServerConfig]:
     """Merge explicitly enabled plugin MCP servers with user configuration.
 
@@ -227,6 +229,9 @@ def agent_plugin_mcp_servers(
             # ``--`` cannot occur in a valid plugin identity, so multi-server
             # namespaces cannot collide with a single-server plugin name.
             host_name = plugin.name if len(plugin_servers) == 1 else f"{plugin.name}--{name}"
+            if access is not None:
+                policy = access.get(host_name, MCPAccessConfig(access_mode="ask_changes"))
+                server = server.model_copy(update=policy.model_dump())
             servers[host_name] = server
     configured = configured or {}
     if collisions := servers.keys() & configured.keys():

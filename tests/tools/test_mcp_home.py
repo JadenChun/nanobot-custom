@@ -76,3 +76,23 @@ def test_settings_rows_carry_the_reason() -> None:
     payload = {"presets": [{"name": "a", "installed": True, "configured": True}]}
     row = attach_mcp_runtime_status(payload, {"a": "failed:timed_out"})["presets"][0]
     assert (row["runtime_status"], row["failure_reason"]) == ("failed", "timed_out")
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(401, "sign_in_needed"), (403, "permission_denied")],
+)
+def test_unfamiliar_remote_server(status, expected):
+    response = httpx.Response(
+        status,
+        request=httpx.Request("POST", "https://example.org/mcp"),
+        headers={
+            "WWW-Authenticate": (
+                'Bearer resource_metadata="https://example.org/.well-known/'
+                'oauth-protected-resource/mcp"'
+            ),
+        },
+    )
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        response.raise_for_status()
+    assert classify_mcp_failure(error.value) == expected

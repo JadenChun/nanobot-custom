@@ -35,6 +35,7 @@ import type { KohakuClient } from "@/lib/kohaku-client";
 import type {
   AutomationUpdatePayload,
   McpOAuthFlowPayload,
+  McpAccess,
   McpPresetsPayload,
   KohakuFeatureInfo,
   SessionAutomationJob,
@@ -617,12 +618,12 @@ export function createSystemSettingsActions({
     }
   };
 
-  const handleMcpToolsChange = async (name: string, enabledTools: string[]) => {
+  const handleMcpToolsChange = async (name: string, enabledTools: string[], access?: McpAccess) => {
     setMcpPresetAction(`tools:${name}`);
     setMcpMessage(null);
     setMcpError(null);
     try {
-      const payload = await updateMcpServerTools(client, name, enabledTools);
+      const payload = await updateMcpServerTools(client, name, enabledTools, access);
       setMcpPresets(payload);
       applyMcpActionFeedback(payload);
       notifyMcpPresetsChanged(payload);

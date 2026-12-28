@@ -742,7 +742,8 @@
         "notion": "Đọc và cập nhật không gian làm việc Notion.",
         "linear": "Tìm và quản lý vấn đề, dự án và bình luận Linear.",
         "github": "Quản lý kho mã, issue và pull request GitHub.",
-        "supabase": "Kiểm tra và quản lý dự án Supabase."
+        "supabase": "Kiểm tra và quản lý dự án Supabase.",
+        "cloudflare": "Kiểm tra và quản lý Workers, Pages, DNS và tài nguyên tài khoản Cloudflare."
       }
     },
     "api": {

@@ -13,6 +13,7 @@ import type {
   FolderAccessRequest,
   FolderGrantInput,
   ImageGenerationSettingsUpdate,
+  McpAccess,
   McpPresetsPayload,
   McpOAuthFlowPayload,
   MarketplaceProvider,
@@ -2052,11 +2053,12 @@ export async function updateMcpServerTools(
   transport: WebUIMutationTransport,
   name: string,
   enabledTools: string[],
+  access?: McpAccess,
 ): Promise<McpPresetsPayload> {
   return mutation<McpPresetsPayload>(
     transport,
     "settings.mcp.tools",
-    { name, enabled_tools: enabledTools },
+    { name, enabled_tools: enabledTools, ...access },
   );
 }
 
@@ -2866,7 +2868,10 @@ export function fetchSessionQuestions(token: string) {
 export interface McpChangeCard {
   request_id: string;
   session_key: string;
-  action: "add" | "change" | "remove";
+  action: "add" | "change" | "remove" | "sign_in" | "approve_call";
+  tool?: string;
+  arguments?: string;
+  transport?: string;
   name: string;
   catalog: boolean;
   replaces: boolean;

@@ -546,7 +546,8 @@
         "notion": "Leia e atualize seu espaço de trabalho do Notion.",
         "linear": "Encontre e gerencie issues, projetos e comentários do Linear.",
         "github": "Gerencie repositórios, issues e pull requests do GitHub.",
-        "supabase": "Inspecione e gerencie projetos do Supabase."
+        "supabase": "Inspecione e gerencie projetos do Supabase.",
+        "cloudflare": "Inspecione e gerencie Workers, Pages, DNS e recursos da conta Cloudflare."
       }
     },
     "values": {

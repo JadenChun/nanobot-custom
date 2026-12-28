@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit, urlunsplit
 
-from kohaku.agent.tools.mcp import MCPConnection, connect_mcp_servers
+from kohaku.agent.tools.mcp import (
+    MCP_FAILURE_TEXT,
+    MCPConnection,
+    MCPFailureReason,
+    connect_mcp_servers,
+)
 from kohaku.agent.tools.mcp_oauth import MCP_OAUTH_CALLBACK_PATH, MCPOAuthHandlers
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.config.schema import MCPServerConfig
@@ -292,22 +297,27 @@ class McpOAuthManager:
     async def _connect(self, flow: _McpOAuthFlow, handlers: MCPOAuthHandlers) -> bool:
         connections: dict[str, MCPConnection] = {}
         try:
-            if self._data_dir is None:
-                connections = await connect_mcp_servers(
-                    {flow.name: flow.cfg},
-                    ToolRegistry(),
-                    oauth_handlers={flow.name: handlers},
-                )
-            else:
-                connections = await connect_mcp_servers(
-                    {flow.name: flow.cfg},
-                    ToolRegistry(),
-                    oauth_handlers={flow.name: handlers},
-                    data_dir=self._data_dir,
-                )
+            failures: dict[str, MCPFailureReason] = {}
+            connections = await connect_mcp_servers(
+                {flow.name: flow.cfg},
+                ToolRegistry(),
+                oauth_handlers={flow.name: handlers},
+                data_dir=self._data_dir,
+                readiness_timeout=max(0.1, flow.expires_at - time.monotonic()),
+                failures=failures,
+            )
             succeeded = flow.name in connections
             if not succeeded and flow.error is None:
-                flow.error = "Could not complete the MCP OAuth connection."
+                reason = failures.get(flow.name, "unknown")
+                if reason == "timed_out":
+                    flow.error = "MCP authorization timed out."
+                elif reason in {"unknown", "sign_in_needed", "key_missing"}:
+                    flow.error = (
+                        "Kohaku could not complete sign-in or initialize the server."
+                        if flow.callback_received else "Kohaku could not start browser sign-in."
+                    )
+                else:
+                    flow.error = ". ".join(MCP_FAILURE_TEXT[reason])
             return succeeded
         except asyncio.CancelledError:
             raise
@@ -356,7 +366,9 @@ class McpOAuthManager:
     def _payload(self, flow: _McpOAuthFlow) -> dict[str, Any]:
         task = flow.task
         connected = flow.reload_result.get("connected") if flow.reload_result is not None else None
-        if task is not None and task.cancelled():
+        if flow.error and flow.expires_at <= time.monotonic():
+            status = "failed"
+        elif task is not None and task.cancelled():
             status = "cancelled"
         elif task is not None and task.done():
             try:
@@ -418,8 +430,11 @@ class McpOAuthManager:
             if flow.state:
                 self._states.pop(flow.state, None)
             if flow.task is not None and not flow.task.done():
+                flow.error = "MCP authorization timed out."
                 flow.task.cancel()
             callback_result = flow.callback_result
             if callback_result is not None and not callback_result.done():
                 callback_result.cancel()
-            self._flows.pop(flow_id, None)
+            # Keep the terminal result briefly for clients that resume after sleep.
+            if now >= flow.expires_at + 60:
+                self._flows.pop(flow_id, None)

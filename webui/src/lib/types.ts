@@ -1788,7 +1788,12 @@ interface McpPresetField {
   env_var?: string | null;
 }
 
-export interface McpPresetInfo {
+export interface McpAccess {
+  access_mode: "full" | "read_only" | "always_ask" | "ask_changes";
+  read_only_tools: string[];
+}
+
+export interface McpPresetInfo extends Partial<McpAccess> {
   name: string;
   display_name: string;
   category: string;

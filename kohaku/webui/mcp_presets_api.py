@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, Mapping, cast
 
 from kohaku.agent.plugins import (
     AgentPlugin,
+    agent_plugin_mcp_servers,
     discover_agent_plugins,
     set_agent_plugin_enabled,
 )
@@ -30,7 +31,7 @@ from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.apps.protocol import app_manifest, compact_dict
 from kohaku.config.loader import load_config, resolve_config_env_vars, save_config
 from kohaku.config.paths import get_runtime_subdir
-from kohaku.config.schema import MCPServerConfig
+from kohaku.config.schema import Config, MCPAccessConfig, MCPAccessMode, MCPServerConfig
 from kohaku.utils.helpers import ensure_dir
 
 QueryParams = dict[str, list[str]]
@@ -445,27 +446,37 @@ MCP_PRESETS: tuple[McpPreset, ...] = (
         category="database",
         description="Inspect and manage Supabase projects through the Supabase MCP server.",
         docs_url="https://supabase.com/docs/guides/ai-tools/mcp",
-        transport="stdio",
+        transport="streamableHttp",
         install_supported=True,
         brand_domain="supabase.com",
         brand_color="#3ECF8E",
-        requires="Node.js, npx, and Supabase access token",
+        requires="Supabase account",
         server=MCPServerConfig(
-            type="stdio",
-            command="npx",
-            args=["-y", "@supabase/mcp-server-supabase@latest", "--read-only"],
+            type="streamableHttp",
+            auth="oauth",
+            url="https://mcp.supabase.com/mcp",
             tool_timeout=60,
         ),
-        fields=(
-            McpPresetField(
-                name="supabase_access_token",
-                label="Supabase access token",
-                target=("env", "SUPABASE_ACCESS_TOKEN"),
-                env_var="SUPABASE_ACCESS_TOKEN",
-                placeholder="sbp_...",
-            ),
+        note="Connects securely in your browser with Supabase OAuth.",
+    ),
+    McpPreset(
+        name="cloudflare",
+        display_name="Cloudflare",
+        category="cloud",
+        description="Inspect and manage Cloudflare Workers, Pages, DNS, and account resources.",
+        docs_url="https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/",
+        transport="streamableHttp",
+        install_supported=True,
+        brand_domain="cloudflare.com",
+        brand_color="#F38020",
+        requires="Cloudflare account",
+        server=MCPServerConfig(
+            type="streamableHttp",
+            auth="oauth",
+            url="https://mcp.cloudflare.com/mcp",
+            tool_timeout=60,
         ),
-        note="MVP config starts read-only by default.",
+        note="Connects securely in your browser with Cloudflare OAuth.",
     ),
 )
 
@@ -931,6 +942,8 @@ def _preset_payload(
         "required_fields": [_field_payload(field, cfg) for field in preset.fields],
         "connection_summary": _connection_summary(cfg),
         "enabled_tools": _tool_allowlist(cfg),
+        "access_mode": cfg.access_mode if cfg else "ask_changes",
+        "read_only_tools": list(cfg.read_only_tools) if cfg else [],
         "source": "preset",
         "manifest": _preset_manifest(preset, logo_url=logo_url),
     }
@@ -973,6 +986,8 @@ def _custom_payload(
         "required_fields": [],
         "connection_summary": _connection_summary(cfg),
         "enabled_tools": _tool_allowlist(cfg),
+        "access_mode": cfg.access_mode if cfg else "ask_changes",
+        "read_only_tools": list(cfg.read_only_tools) if cfg else [],
         "tool_names": tool_names or [],
         "source": "custom",
         "manifest": _custom_manifest(name, cfg),
@@ -1003,6 +1018,14 @@ def _agent_plugin_payload(plugin: AgentPlugin) -> dict[str, Any]:
     }
 
 
+_PLUGIN_MCP_PREFIX = "@plugin/"
+
+
+def _plugin_connections(config: Config) -> dict[str, MCPServerConfig]:
+    servers = agent_plugin_mcp_servers(config.workspace_path, access=config.tools.plugin_mcp_access)
+    return {name: cfg for name, cfg in servers.items() if name not in config.tools.mcp_servers}
+
+
 def mcp_presets_payload(
     *,
     last_action: dict[str, Any] | None = None,
@@ -1012,11 +1035,15 @@ def mcp_presets_payload(
 ) -> dict[str, Any]:
     config = load_config(config_path) if config_path is not None else load_config()
     data_dir = config.runtime_data_dir
-    known = _known_preset_names()
+    known = {
+        preset.name for preset in MCP_PRESETS
+        if (saved := config.tools.mcp_servers.get(preset.name)) is None
+        or preset_matches_target(preset, saved)
+    }
     preset_rows = [
         _preset_payload(preset, config.tools.mcp_servers, data_dir=data_dir)
         | ({"tool_names": tool_preview.get(preset.name, [])} if tool_preview and preset.name in tool_preview else {})
-        for preset in MCP_PRESETS
+        for preset in MCP_PRESETS if preset.name in known
     ]
     custom_rows = [
         _custom_payload(
@@ -1028,6 +1055,11 @@ def mcp_presets_payload(
         for name, cfg in sorted(config.tools.mcp_servers.items())
         if name not in known
     ]
+    for host, server in _plugin_connections(config).items():
+        key = _PLUGIN_MCP_PREFIX + host
+        row = _custom_payload(key, server, tool_names=(tool_preview or {}).get(key), data_dir=data_dir)
+        row.update(source="plugin-mcp", display_name=host, description="MCP connection from an enabled plugin.")
+        custom_rows.append(row)
     existing_names = {str(row["name"]) for row in (*preset_rows, *custom_rows)}
     plugin_rows = [
         _agent_plugin_payload(plugin)
@@ -1071,6 +1103,8 @@ def attach_mcp_runtime_status(
             and row.get("installed") is True
         ):
             label, next_step = MCP_FAILURE_TEXT[reason]
+            if reason == "sign_in_needed" and not row.get("auth"):
+                row.update(auth="oauth", configured=False, status="authorization_required")
             row["failure_reason"] = reason
             row["failure_next_step"] = f"{label}. {next_step}"
         if (
@@ -1181,7 +1215,8 @@ async def mcp_presets_test_action(
     name = (_query_first(query, "name") or "").strip()
     if not name:
         raise McpPresetError("missing MCP preset name")
-    if _MCP_PRESET_NAME_RE.match(name) is None:
+    plugin_host = name.removeprefix(_PLUGIN_MCP_PREFIX) if name.startswith(_PLUGIN_MCP_PREFIX) else None
+    if plugin_host is None and _MCP_PRESET_NAME_RE.match(name) is None:
         raise McpPresetError("invalid MCP server name")
     preset = _preset_by_name_optional(name)
     display_name = _display_name_for(name, preset)
@@ -1204,10 +1239,14 @@ async def mcp_presets_test_action(
             config_path=config_path,
         )
 
-    cfg = config.tools.mcp_servers.get(name)
+    cfg = (_plugin_connections(config).get(plugin_host) if plugin_host is not None
+           else config.tools.mcp_servers.get(name))
     if cfg is None:
         raise McpPresetError(f"{display_name} is not enabled", status=404)
 
+    if preset and not preset_matches_target(preset, cfg):
+        preset = None
+        display_name = name
     status = _status_for(preset, cfg, data_dir=config.runtime_data_dir) if preset is not None else (
         "missing_dependency" if cfg.command and not _command_available(cfg.command) else "configured"
     )
@@ -1240,20 +1279,20 @@ async def mcp_presets_test_action(
     try:
         stacks = await asyncio.wait_for(
             connect_mcp_servers(
-                {name: inspection_cfg},
+                {plugin_host or name: inspection_cfg},
                 registry,
                 data_dir=config.runtime_data_dir,
                 failures=failures,
             ),
             timeout=_test_timeout(cfg),
         )
-        tool_prefix = f"mcp_{name}_"
+        tool_prefix = f"mcp_{plugin_host or name}_"
         tool_names = sorted(
             tool_name
             for tool_name in registry.tool_names
             if tool_name.startswith(tool_prefix)
         )
-        ok = name in stacks
+        ok = (plugin_host or name) in stacks
         if ok:
             last_action = {
                 "ok": True,
@@ -1267,7 +1306,7 @@ async def mcp_presets_test_action(
                 "checked_at": _checked_at(),
             }
         else:
-            label, next_step = MCP_FAILURE_TEXT[failures.get(name, "unknown")]
+            label, next_step = MCP_FAILURE_TEXT[failures.get(plugin_host or name, "unknown")]
             last_action = {
                 "ok": False,
                 "message": f"{display_name}: {label}. {next_step}",
@@ -1373,13 +1412,20 @@ def _normalize_transport(value: str | None, *, command: str = "", url: str = "")
     return normalized  # type: ignore[return-value]
 
 
+def _canonical_oauth_target(url: str) -> tuple[str, str, str] | None:
+    parsed = urllib.parse.urlsplit(url.strip())
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return (parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/"))
+
+
 def implied_oauth_url(url: str) -> bool:
     """Whether a custom address without headers is saved with browser sign-in."""
-    normalized = url.rstrip("/")
-    return bool(normalized) and any(
+    target = _canonical_oauth_target(url)
+    return target is not None and any(
         preset.server is not None
         and preset.server.auth == "oauth"
-        and preset.server.url.rstrip("/") == normalized
+        and _canonical_oauth_target(preset.server.url) == target
         for preset in MCP_PRESETS
     )
 
@@ -1540,6 +1586,26 @@ def _oauth_credentials_replaced(
     return replacement.auth != "oauth" or replacement.url != previous.url
 
 
+def _preserve_access(cfg: MCPServerConfig, previous: MCPServerConfig | None) -> None:
+    """Only an owner action in Tools can grant additional access."""
+    cfg.access_mode = "ask_changes"
+    cfg.read_only_tools = []
+    if previous is None:
+        return
+    if previous.access_mode == "read_only":
+        cfg.access_mode = "read_only"
+    elif previous.access_mode == "always_ask":
+        cfg.access_mode = "always_ask"
+    if (
+        previous.url == cfg.url and previous.command == cfg.command
+        and previous.args == cfg.args and previous.cwd == cfg.cwd
+        and previous.type == cfg.type and previous.headers == cfg.headers
+        and previous.env == cfg.env and previous.auth == cfg.auth
+    ):
+        cfg.access_mode = previous.access_mode
+        cfg.read_only_tools = list(previous.read_only_tools)
+
+
 def custom_mcp_action(
     action: str,
     query: QueryParams,
@@ -1549,6 +1615,7 @@ def custom_mcp_action(
     config = load_config(config_path) if config_path is not None else load_config()
     if action == "custom":
         name, cfg = _custom_server_from_query(query)
+        _preserve_access(cfg, config.tools.mcp_servers.get(name))
         delete_credentials = _oauth_credentials_replaced(config.tools.mcp_servers.get(name), cfg)
         config.tools.mcp_servers[name] = cfg
         save_config(config, config_path)
@@ -1568,6 +1635,8 @@ def custom_mcp_action(
             for name, cfg in servers.items()
             if _oauth_credentials_replaced(config.tools.mcp_servers.get(name), cfg)
         ]
+        for name, cfg in servers.items():
+            _preserve_access(cfg, config.tools.mcp_servers.get(name))
         config.tools.mcp_servers.update(servers)
         save_config(config, config_path)
         for name in delete_credentials:
@@ -1583,12 +1652,31 @@ def custom_mcp_action(
         return payload
 
     if action == "tools":
-        name = _validated_server_name((_query_first(query, "name") or "").strip())
-        cfg = config.tools.mcp_servers.get(name)
+        name = _query_first(query, "name") or ""
+        plugin_host = name.removeprefix(_PLUGIN_MCP_PREFIX) if name.startswith(_PLUGIN_MCP_PREFIX) else None
+        if plugin_host is not None:
+            cfg = _plugin_connections(config).get(plugin_host)
+        else:
+            name = _validated_server_name(name.strip())
+            cfg = config.tools.mcp_servers.get(name)
         if cfg is None:
             raise McpPresetError("unknown MCP server", status=404)
-        cfg.enabled_tools = _parse_enabled_tools(_query_first(query, "enabled_tools"))
-        config.tools.mcp_servers[name] = cfg
+        mode = _query_first(query, "access_mode")
+        if mode is not None:
+            if mode not in {"full", "read_only", "ask_changes", "always_ask"}:
+                raise McpPresetError("Invalid MCP access mode.")
+            cfg.access_mode = cast(MCPAccessMode, mode)
+            reads = _parse_string_list(_query_first(query, "read_only_tools"))
+            if any(not item.startswith(f"mcp_{plugin_host or name}_") or "*" in item for item in reads):
+                raise McpPresetError("Select read tools from this connection.")
+            cfg.read_only_tools = list(dict.fromkeys(reads))
+        if "enabled_tools" in query:
+            cfg.enabled_tools = _parse_enabled_tools(_query_first(query, "enabled_tools"))
+        if plugin_host is not None:
+            config.tools.plugin_mcp_access[plugin_host] = MCPAccessConfig(
+                access_mode=cfg.access_mode, read_only_tools=cfg.read_only_tools,
+                enabled_tools=cfg.enabled_tools,
+            )
         save_config(config, config_path)
         payload = mcp_presets_payload(
             last_action=_server_action_message(action, name),
@@ -1603,6 +1691,7 @@ def custom_mcp_action(
 def ensure_mcp_oauth_server(
     query: QueryParams,
     *,
+    discovered_oauth: bool = False,
     config_path: Path | None = None,
 ) -> tuple[str, MCPServerConfig]:
     """Materialize an OAuth preset on first click and return its saved config."""
@@ -1614,7 +1703,15 @@ def ensure_mcp_oauth_server(
         if preset.server is None or preset.server.auth != "oauth":
             raise McpPresetError("MCP server does not support browser authorization", status=409)
         cfg = _materialize_server(preset, query, None, data_dir=config.runtime_data_dir)
+        _preserve_access(cfg, None)
         config.tools.mcp_servers[name] = cfg
+        save_config(config, config_path)
+    if (
+        cfg.auth is None and not cfg.headers and cfg.url and not cfg.command
+        and discovered_oauth and cfg.type != "stdio"
+    ):
+        cfg.auth = "oauth"
+        cfg.type = cfg.type or ("sse" if cfg.url.rstrip("/").endswith("/sse") else "streamableHttp")
         save_config(config, config_path)
     if cfg.auth != "oauth" or cfg.type not in {"sse", "streamableHttp"} or not cfg.url:
         raise McpPresetError("MCP server is not configured for OAuth", status=409)
@@ -1642,6 +1739,7 @@ def mcp_presets_action(
         config.tools.mcp_servers[preset.name] = _materialize_server(
             preset, query, existing if reuse_existing_fields else None, data_dir=config.runtime_data_dir
         )
+        _preserve_access(config.tools.mcp_servers[preset.name], existing)
         save_config(config, config_path)
         payload = mcp_presets_payload(
             last_action=_action_message(action, preset),

@@ -742,7 +742,8 @@
         "notion": "Baca dan perbarui ruang kerja Notion Anda.",
         "linear": "Cari dan kelola isu, proyek, dan komentar Linear.",
         "github": "Kelola repositori, isu, dan pull request GitHub.",
-        "supabase": "Periksa dan kelola proyek Supabase."
+        "supabase": "Periksa dan kelola proyek Supabase.",
+        "cloudflare": "Periksa dan kelola Workers, Pages, DNS, dan sumber daya akun Cloudflare."
       }
     },
     "api": {

@@ -742,7 +742,8 @@
         "notion": "Consultez et mettez à jour votre espace de travail Notion.",
         "linear": "Recherchez et gérez les tickets, projets et commentaires Linear.",
         "github": "Gérez les dépôts, tickets et pull requests GitHub.",
-        "supabase": "Consultez et gérez les projets Supabase."
+        "supabase": "Consultez et gérez les projets Supabase.",
+        "cloudflare": "Inspectez et gérez vos Workers, Pages, DNS et ressources de compte Cloudflare."
       }
     },
     "api": {

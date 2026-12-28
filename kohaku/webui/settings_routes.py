@@ -658,10 +658,13 @@ class WebUISettingsRouter:
             return self._error_response(500, "MCP OAuth callback is not configured")
         query = self._parse_mcp_settings_query(request)
         try:
+            server_name = _query_first(query, "name") or ""
+            runtime: Mapping[str, str] = self._mcp_runtime_status() if self._mcp_runtime_status else {}
             name, cfg = await asyncio.to_thread(
                 self.settings.mutate,
                 ensure_mcp_oauth_server,
                 query,
+                discovered_oauth=runtime.get(server_name) == "failed:sign_in_needed",
             )
             redirect_uri = self._mcp_oauth_redirect_uri(request)
             reset = (_query_first(query, "reset") or "").lower() in {"1", "true", "yes"}

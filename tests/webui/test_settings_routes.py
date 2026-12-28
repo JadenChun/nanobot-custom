@@ -199,7 +199,7 @@ async def test_mcp_oauth_start_uses_gateway_callback_and_requires_api_auth(monke
     )
     monkeypatch.setattr(
         "kohaku.webui.settings_routes.ensure_mcp_oauth_server",
-        lambda _query, *, config_path=None: ("xmind", config),
+        lambda _query, *, config_path=None, discovered_oauth=False: ("xmind", config),
     )
     router = _router()
     start = AsyncMock(return_value={

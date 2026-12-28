@@ -546,7 +546,8 @@
         "notion": "读取和更新 Notion 工作区。",
         "linear": "查找和管理 Linear 议题、项目和评论。",
         "github": "管理 GitHub 仓库、议题和拉取请求。",
-        "supabase": "查看和管理 Supabase 项目。"
+        "supabase": "查看和管理 Supabase 项目。",
+        "cloudflare": "查看和管理 Cloudflare Workers、Pages、DNS 及账户资源。"
       }
     },
     "values": {

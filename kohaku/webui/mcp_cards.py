@@ -18,6 +18,9 @@ from uuid import uuid4
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from kohaku.agent.auto_review import review_mcp_tool_call
+from kohaku.agent.tools.context import current_request_context
+from kohaku.providers.base import ToolCallRequest
 from kohaku.security.network import NetworkPolicy, validate_url_target
 from kohaku.webui.mcp_presets_api import (
     MCP_PRESETS,
@@ -60,12 +63,15 @@ class CardField(BaseModel):
 class PendingChange(BaseModel):
     request_id: str
     session_key: str
-    action: ChangeAction
+    action: Literal["add", "change", "remove", "sign_in", "approve_call"]
+    tool: str = ""
+    arguments: str = ""
     name: str
     catalog: bool
     replaces: bool
     command: list[str] = Field(default_factory=list)
     url: str = ""
+    transport: str = ""
     oauth: bool = False
     fields: list[CardField] = Field(default_factory=list)
     kept_keys: list[str] = Field(default_factory=list)
@@ -122,7 +128,7 @@ class McpChangeCards:
     def __init__(
         self,
         provider: MCPProvider,
-        config: WebUISettingsConfig,
+        config: WebUISettingsConfig | None,
         invalidate: Callable[[], Awaitable[None]],
         home_key: Callable[[], str | None],
     ) -> None:
@@ -140,7 +146,7 @@ class McpChangeCards:
         pair = self._pending.get(reply.request_id)
         if not pair or pair[1].done() or pair[0].session_key != reply.session_key:
             return False
-        if reply.approve and self._home_key() != reply.session_key:
+        if reply.approve and pair[0].action != "approve_call" and self._home_key() != reply.session_key:
             pair[1].set_exception(CardError("Home changed. Nothing was saved."))
             return False
         if reply.approve:
@@ -166,12 +172,16 @@ class McpChangeCards:
         name = str(args.get("name") or "").strip().lower()
         if not _NAME_RE.match(name) or name.startswith("plugin-"):
             raise CardError("Server names use letters, digits, '-' and '_'.")
+        if self._config is None:
+            raise CardError("MCP configuration is unavailable.")
         existing = self._config.load().tools.mcp_servers.get(name)
         if existing is None and name in self._provider.server_configs():
             raise CardError("That server comes from a plugin. Manage it in Settings.")
         if existing is None and action != "add":
             raise CardError("No saved server has that name.")
         preset = next((item for item in MCP_PRESETS if item.name == name), None)
+        if args.get("custom") is True and action != "remove":
+            preset = None
         plan = _Plan(existing)
         card = PendingChange(
             request_id=uuid4().hex,
@@ -190,8 +200,8 @@ class McpChangeCards:
         if preset is not None:
             if command or url:
                 raise CardError(
-                    "That name is in the built-in catalog. Omit command and url, "
-                    "or pick another name for a custom server."
+                    "That name is in the built-in catalog. Omit command and url to use it, "
+                    "set custom=true to override it, or pick another name."
                 )
             return self._plan_catalog(card, plan, preset, existing), plan
         return self._plan_custom(card, plan, existing, args), plan
@@ -212,6 +222,7 @@ class McpChangeCards:
         plan.reuse_existing_fields = existing is not None
         card.command = [server.command, *server.args] if server.command else []
         card.url = "" if server.command else server.url
+        card.transport = "" if server.command else (server.type or "")
         card.oauth = server.auth == "oauth"
         card.fields = [
             CardField(
@@ -242,7 +253,7 @@ class McpChangeCards:
         header_names = _names(args.get("header_names"), _HEADER_RE)
         card.oauth = args.get("oauth") is True
         if command:
-            if header_names or card.oauth:
+            if header_names or card.oauth or args.get("query_params") or args.get("transport"):
                 raise CardError("Headers and sign-in are for remote services only.")
             raw_args: object = args.get("args") or []
             items = cast(list[object], raw_args) if isinstance(raw_args, list) else None
@@ -258,10 +269,38 @@ class McpChangeCards:
             if env_keys:
                 raise CardError("Use header_names for a remote service.")
             parts = urllib.parse.urlsplit(url)
-            if parts.username or parts.password or parts.query or parts.fragment:
+            if parts.username is not None or parts.password is not None or parts.fragment:
                 raise CardError(
-                    "Give the address without a user name, sign-in details, query or fragment."
+                    "Give the address without a user name, sign-in details or a fragment."
                 )
+            raw_params: object = args.get("query_params", [])
+            if not isinstance(raw_params, list) or len(cast(list[object], raw_params)) > 20:
+                raise CardError("Give the public parameters as a list.")
+            try:
+                params = urllib.parse.parse_qsl(
+                    parts.query, keep_blank_values=True, strict_parsing=True,
+                    max_num_fields=20, errors="strict",
+                )
+            except ValueError:
+                raise CardError("Invalid public URL parameters.") from None
+            for item in cast(list[object], raw_params):
+                key, sep, value = _plain(item, 500).partition("=")
+                if not sep:
+                    raise CardError("Give each public parameter as name=value.")
+                params.append((key, value))
+            if len(params) > 20:
+                raise CardError("Too many URL parameters.")
+            for key, value in params:
+                if not _ENV_RE.fullmatch(key.replace("-", "_")) or re.search(
+                    r"key|token|secret|passw|bearer|^auth|signature|credential|^sig$|^code$|cookie|session",
+                    key, re.I,
+                ):
+                    raise CardError("Use public URL parameters only. Enter keys in the card.")
+                _plain(value, 500)
+            if params:
+                url = parts._replace(query=urllib.parse.urlencode(params)).geturl()
+                if len(url) > 2000:
+                    raise CardError("The server address is too long.")
             ok, error = validate_url_target(url, policy=NetworkPolicy())
             if not ok:
                 raise CardError(
@@ -269,7 +308,12 @@ class McpChangeCards:
                     if error.startswith("Cannot resolve")
                     else "That address is blocked. Local and private addresses are not allowed."
                 )
-            plan.transport = "sse" if url.rstrip("/").endswith("/sse") else "streamableHttp"
+            transport = args.get("transport") or (
+                "sse" if parts.path.rstrip("/").endswith("/sse") else "streamableHttp"
+            )
+            if transport not in ("sse", "streamableHttp"):
+                raise CardError("Select sse or streamableHttp.")
+            card.transport = plan.transport = transport
             card.url = url
             same = existing is not None and not existing.command and existing.url == url
         # Saved keys follow only the exact command or address they were saved for.
@@ -338,14 +382,10 @@ class McpChangeCards:
 
         return load_config(path, apply_network_policy=False).tools.mcp_servers.get(card.name)
 
-    async def propose(
-        self, action: ChangeAction, session_key: str, args: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Show a card, wait for the owner, then apply exactly what it showed."""
-        if self._home_key() != session_key:
-            raise CardError("Only the current Home session can request an MCP change.")
-        card, plan = self._plan(action, session_key, args)
-        if self._pending:
+    async def _ask(self, card: PendingChange) -> Reply:
+        if card.action != "approve_call" and any(
+            item.action != "approve_call" for item, _ in self._pending.values()
+        ):
             raise CardError("Another MCP card is waiting for an answer.")
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         self._pending[card.request_id] = card, future
@@ -355,11 +395,108 @@ class McpChangeCards:
         finally:
             self._pending.pop(card.request_id, None)
             await self._notify()
+        return reply
+
+    async def approve_call(self, server: str, tool: str, arguments: dict[str, Any]) -> bool:
+        """Ask the owner once. Keep the arguments out of logs and chat history."""
+        ctx = current_request_context()
+        if not ctx or ctx.channel != "websocket" or not ctx.session_key or not ctx.persistent_session:
+            return False
+        cfg = self._provider.server_configs().get(server)
+        if cfg is None:
+            return False
+        if cfg.access_mode == "ask_changes" and ctx.runtime is not None and self._config is not None:
+            try:
+                loaded = await asyncio.to_thread(self._config.load)
+            except Exception as exc:
+                logger.warning("Could not load permissions for MCP auto-review: {}", type(exc).__name__)
+                loaded = None
+            if loaded is not None and loaded.tools.permissions.sandbox_auto_review:
+                wrapper = self._provider.tool_for(server, tool)
+                call = ToolCallRequest(
+                    id=f"mcp:{server}:{tool}",
+                    name=wrapper.name if wrapper is not None else f"mcp_{server}_{tool}",
+                    arguments=dict(arguments),
+                )
+                review = await review_mcp_tool_call(
+                    runtime=ctx.runtime,
+                    permissions=loaded.tools.permissions,
+                    workspace=ctx.workspace or loaded.workspace_path,
+                    server_name=server,
+                    original_tool_name=tool,
+                    tool_description=wrapper.description if wrapper is not None else "",
+                    call=call,
+                    user_prompt=ctx.original_user_text or "",
+                    read_only_hint=wrapper.mcp_metadata.read_only_hint if wrapper is not None else None,
+                    destructive_hint=wrapper.mcp_metadata.destructive_hint if wrapper is not None else None,
+                )
+                if review.decision == "approve":
+                    logger.info(
+                        "MCP auto-review approved server={!r} tool={!r} session={!r} reason={!r}",
+                        server, tool, ctx.session_key, review.reason,
+                    )
+                    return True
+                logger.info(
+                    "MCP auto-review deferred server={!r} tool={!r} stage={} session={!r} reason={!r}",
+                    server, tool, review.stage, ctx.session_key, review.reason,
+                )
+        target = urllib.parse.urlsplit(cfg.url).hostname if cfg.url else cfg.command
+        details = json.dumps(arguments, ensure_ascii=True, indent=2, allow_nan=False)
+        if len(details) > 32000 or len(self._pending) >= 12:
+            return False
+        card = PendingChange(
+            request_id=uuid4().hex, session_key=ctx.session_key, action="approve_call",
+            name=server, tool=tool, arguments=details, url=target or "",
+            catalog=False, replaces=False,
+        )
+        decision = "cancelled"
+        try:
+            reply = await asyncio.wait_for(self._ask(card), timeout=180)
+            decision = "approved" if reply.approve else "denied"
+            return reply.approve
+        except asyncio.TimeoutError:
+            decision = "expired"
+            return False
+        finally:
+            logger.info("MCP owner decision={} request={} server={!r} tool={!r} session={!r}",
+                        decision, card.request_id, server, tool, ctx.session_key)
+
+    async def sign_in(self, name: str, session_key: str) -> dict[str, Any]:
+        if self._home_key() != session_key:
+            raise CardError("Only Home can request sign-in.")
+        cfg = self._provider.server_configs().get(name)
+        if not cfg or not cfg.url or (
+            cfg.auth != "oauth" and self._provider.failure_reasons().get(name) != "sign_in_needed"
+        ):
+            raise CardError("This server does not require browser sign-in.")
+        if self._provider.runtime_status().get(name) != "connected":
+            reply = await self._ask(PendingChange(
+                request_id=uuid4().hex, session_key=session_key, action="sign_in",
+                name=name, catalog=False, replaces=False, oauth=True,
+                url=urllib.parse.urlsplit(cfg.url).hostname or "",
+            ))
+            if not reply.approve:
+                return {"name": name, "state": "cancelled"}
+        if self._provider.runtime_status().get(name) == "connected":
+            return {"name": name, "state": "connected", "tools": self._provider.server_tool_names(name)}
+        return {"name": name, "reason": self._provider.failure_reasons().get(name, "unknown")}
+
+    async def propose(
+        self, action: ChangeAction, session_key: str, args: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Show a card, wait for the owner, then apply exactly what it showed."""
+        if self._home_key() != session_key:
+            raise CardError("Only the current Home session can request an MCP change.")
+        card, plan = self._plan(action, session_key, args)
+        reply = await self._ask(card)
         if not reply.approve:
             return {"name": card.name, "saved": False, "declined": True}
+        config_store = self._config
+        if config_store is None:
+            raise CardError("MCP configuration is unavailable.")
         try:
             saved = await asyncio.to_thread(
-                self._config.run_serialized,
+                config_store.run_serialized,
                 lambda path: self._save(path, card, plan, reply.values),
             )
         except CardError:

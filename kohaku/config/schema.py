@@ -786,7 +786,19 @@ class RemoteAccessConfig(Base):
 
 
 
-class MCPServerConfig(Base):
+MCPAccessMode = Literal["read_only", "ask_changes", "always_ask", "full"]
+
+
+class MCPAccessConfig(Base):
+    """Owner permissions for one MCP connection."""
+
+    # Existing config files keep their behavior. The app protects new connections.
+    access_mode: MCPAccessMode = "full"
+    read_only_tools: list[str] = Field(default_factory=list)
+    enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
+
+
+class MCPServerConfig(MCPAccessConfig):
     """MCP server connection configuration (stdio or HTTP)."""
 
     type: Literal["stdio", "sse", "streamableHttp"] | None = None  # auto-detected if omitted
@@ -799,7 +811,6 @@ class MCPServerConfig(Base):
     headers: dict[str, str] = Field(default_factory=dict)  # HTTP/SSE: custom headers
     tool_timeout: int = 30  # seconds before a tool call is cancelled
     defer_loading: bool = True
-    enabled_tools: list[str] = Field(default_factory=lambda: ["*"])  # Only register these tools; accepts raw MCP names or wrapped mcp_<server>_<tool> names; ["*"] = all capabilities (tools, resources, prompts); any restriction = only listed tools, no resources/prompts
 
 
 def _lazy_default(module_path: str, class_name: str) -> Any:
@@ -911,6 +922,7 @@ class ToolsConfig(Base):
         ),
     )  # allow non-local WebUI clients to install optional packages and agent skills
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
+    plugin_mcp_access: dict[str, MCPAccessConfig] = Field(default_factory=dict)
     ssrf_whitelist: list[str] = Field(default_factory=list)  # CIDR ranges to exempt from SSRF blocking (e.g. ["100.64.0.0/10"] for Tailscale)
 
     @field_validator("media_output_roots")

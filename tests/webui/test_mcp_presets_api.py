@@ -83,6 +83,8 @@ def test_mcp_presets_payload_lists_supported_cards(tmp_path, monkeypatch: pytest
         "xmind",
         "notion",
         "linear",
+        "supabase",
+        "cloudflare",
     }.issubset(names)
     browserbase = next(preset for preset in payload["presets"] if preset["name"] == "browserbase")
     assert browserbase["installed"] is False
@@ -811,3 +813,124 @@ def test_normalize_mcp_mentions_uses_explicit_gateway_config(
     )
 
     assert payload == [{"name": "gateway-docs", "display_name": "Gateway docs"}]
+
+
+@pytest.mark.asyncio
+async def test_supabase_preset_uses_hosted_oauth(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+
+    payload = mcp_presets_action("enable", {"name": ["supabase"]})
+    row = next(item for item in payload["presets"] if item["name"] == "supabase")
+    assert row["installed"] is True
+    assert row["configured"] is False
+    assert row["status"] == "authorization_required"
+    assert row["transport"] == "streamableHttp"
+    assert row["auth"] == "oauth"
+    assert row["required_fields"] == []
+    assert row["access_mode"] == "ask_changes"
+
+    cfg = load_config().tools.mcp_servers["supabase"]
+    assert cfg.type == "streamableHttp"
+    assert cfg.auth == "oauth"
+    assert cfg.url == "https://mcp.supabase.com/mcp"
+    assert cfg.access_mode == "ask_changes"
+
+    await MCPOAuthStorage("supabase", cfg.url).set_tokens(OAuthToken(access_token="secret"))
+    connected = mcp_presets_payload()
+    row = next(item for item in connected["presets"] if item["name"] == "supabase")
+    assert row["configured"] is True
+    assert row["status"] == "configured"
+
+
+def test_implied_oauth_matches_query_parameterized_preset_url(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    scoped_url = "https://mcp.supabase.com/mcp?read_only=true&project_ref=demo"
+
+    custom_mcp_action(
+        "import",
+        {
+            "config": [
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "supabase-readonly": {"url": scoped_url},
+                            "supabase-pat": {
+                                "url": scoped_url,
+                                "headers": {"Authorization": "Bearer secret"},
+                            },
+                        }
+                    }
+                )
+            ],
+        },
+    )
+
+    servers = load_config().tools.mcp_servers
+    assert servers["supabase-readonly"].auth == "oauth"
+    assert servers["supabase-pat"].auth is None
+
+
+def test_legacy_stdio_supabase_config_stays_custom(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    config_path = tmp_path / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["tools"] = {
+        "mcpServers": {
+            "supabase": {
+                "type": "stdio",
+                "command": "npx",
+                "args": ["-y", "@supabase/mcp-server-supabase@latest", "--read-only"],
+            }
+        }
+    }
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    rows = [item for item in mcp_presets_payload()["presets"] if item["name"] == "supabase"]
+    assert len(rows) == 1
+    assert rows[0]["source"] == "custom"
+    assert rows[0]["transport"] == "stdio"
+
+
+@pytest.mark.asyncio
+async def test_cloudflare_preset_matches_existing_oauth_config_and_preserves_access(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+
+    enabled = mcp_presets_action("enable", {"name": ["cloudflare"]})
+    row = next(item for item in enabled["presets"] if item["name"] == "cloudflare")
+    assert row["source"] == "preset"
+    assert row["brand_color"] == "#F38020"
+    assert row["transport"] == "streamableHttp"
+    assert row["auth"] == "oauth"
+    assert row["required_fields"] == []
+    assert row["access_mode"] == "ask_changes"
+    assert load_config().tools.mcp_servers["cloudflare"].access_mode == "ask_changes"
+
+    config_path = tmp_path / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["tools"]["mcpServers"]["cloudflare"] = {
+        "type": "streamableHttp",
+        "auth": "oauth",
+        "url": "https://mcp.cloudflare.com/mcp",
+        "accessMode": "full",
+    }
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    rows = [item for item in mcp_presets_payload()["presets"] if item["name"] == "cloudflare"]
+    assert len(rows) == 1
+    assert rows[0]["source"] == "preset"
+    assert rows[0]["brand_color"] == "#F38020"
+    assert rows[0]["auth"] == "oauth"
+    assert rows[0]["required_fields"] == []
+    assert rows[0]["access_mode"] == "full"

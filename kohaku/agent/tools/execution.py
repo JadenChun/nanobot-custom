@@ -862,8 +862,9 @@ async def _execute_tool_call(
 
     if is_tool_error_result(result) or (outcome is not None and outcome.stop_reason == "tool_error"):
         recovery_kind = _trusted_exec_denial_kind(tool, result)
+        access_denied = isinstance(result, ToolDenialResult) and result.kind == ToolDenialKind.MCP_ACCESS
         result = str(result)
-        payload = result if outcome is not None and outcome.filesystem_effects else _with_retry_hint(result)
+        payload = result if access_denied or (outcome and outcome.filesystem_effects) else _with_retry_hint(result)
         event = {
             "name": tool_call.name,
             "status": "error",
