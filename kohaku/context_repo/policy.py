@@ -268,6 +268,31 @@ class ResourceAccessPolicy:
             return False
         return True
 
+    def sandbox_command_directories(self) -> tuple[Path, ...]:
+        """Return grants that an external sandbox can mount as writable directories."""
+        view = self.folder_grants
+        if view is None or not self.managed_mode or not self.folder_grants_allowed:
+            return ()
+        snapshot = view.snapshot()
+        if not snapshot.enabled:
+            return ()
+        # A whole-directory mount cannot enforce a narrower rule below the root.
+        excluded = [
+            Path(grant.path) for grant in snapshot.grants
+            if grant.file_access != "read_write" or not grant.commands
+        ]
+        excluded.extend(self.managed_repository_roots())
+        roots: list[Path] = []
+        for grant in snapshot.grants:
+            root = Path(grant.path)
+            if not grant.commands or grant.file_access != "read_write":
+                continue
+            if any(path.is_relative_to(root) for path in excluded):
+                continue
+            if self._implicit_root_allowed(root) and view.effective_grant_for(root) == grant:
+                roots.append(root)
+        return tuple(roots)
+
     def readable_roots_summary(self, *, limit: int = 8) -> tuple[list[str], bool]:
         """Return a small privacy-filtered summary, never a capability grant."""
         candidates: list[Path] = [self.workspace]

@@ -14,6 +14,7 @@ from kohaku.security.desktop_permissions import (
     WorkspacePermissionConflictError,
     WorkspacePermissionReference,
     WorkspaceTaskAccessReference,
+    permission_source_token,
 )
 from kohaku.security.folder_grants import FolderGrantsUnavailableError
 from kohaku.session.live_folder_access import LiveFolderAccess, LiveFolderSelection
@@ -1086,7 +1087,7 @@ class WorkspaceAccessRecoveryOwner:
             record["source_binding"],
             metadata=metadata,
         )
-        return owner.projection(
+        projection = owner.projection(
             session_key=key,
             source_binding=record["source_binding"],
             task_turn_id=task_identity[0],
@@ -1103,6 +1104,8 @@ class WorkspaceAccessRecoveryOwner:
                 else None
             ),
         )
+        projection["source_token"] = permission_source_token(record["source_binding"])
+        return projection
 
     def _action_result(
         self,

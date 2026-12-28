@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import time
 from collections.abc import AsyncGenerator
@@ -13,6 +14,7 @@ from loguru import logger
 
 from kohaku.harness.acp_client import ACPClient, ACPError
 from kohaku.harness.backend import (
+    HOME_DISPATCH_GUIDANCE,
     ExternalEvent,
     ExternalReasoning,
     ExternalSessionStarted,
@@ -39,6 +41,7 @@ from kohaku.utils.file_edit_events import (
     display_file_edit_path,
     read_file_snapshot,
 )
+from kohaku.utils.helpers import detect_image_mime
 
 ANTIGRAVITY_TOOL_NAMES: dict[str, str] = {
     "view_file": "read_file",
@@ -124,12 +127,15 @@ def _bridged_tools_guidance(tool_names: tuple[str, ...]) -> str:
     if not tool_names:
         return ""
     joined = ", ".join(tool_names)
-    return (
+    guidance = (
         "## Kohaku Tools\n"
         f"You have Kohaku capabilities exposed via the `kohaku` MCP server: {joined}. "
         "Prefer these tools for Kohaku Board notes/reminders, project work lookup, "
         "browser automation, web lookup, and delegating subtasks to configured Kohaku presets."
     )
+    if "manage_chats" in tool_names:
+        guidance += "\n" + HOME_DISPATCH_GUIDANCE
+    return guidance
 
 
 def _extract_content_text(update: dict[str, object]) -> str:
@@ -211,8 +217,16 @@ class AntigravityACPBackend:
         if request.policy.sandboxed:
             cmd.append("--sandbox")
         extra_dirs: list[str] = []
+        ws = request.workspace.resolve(strict=False)
+        if request.policy.sandboxed and request.policy.write_scope is None:
+            for root in request.policy.sandbox_command_dirs:
+                if root.is_relative_to(ws):
+                    continue
+                if not root.is_dir() or root.resolve(strict=True) != root:
+                    raise HarnessCapabilityError("The approved folder changed before launch.")
+                extra_dirs.append(str(root))
+                cmd.extend(["--add-dir", str(root)])
         if request.policy.write_scope:
-            ws = request.workspace.resolve(strict=False)
             for target in request.policy.write_scope:
                 resolved = target.resolve(strict=False)
                 parent = resolved if resolved.is_dir() else resolved.parent
@@ -314,6 +328,7 @@ class _AntigravityACPProcess:
             except ACPError as exc:
                 logger.warning("Antigravity session/resume failed, starting fresh: {}", exc)
         if result is None:
+            self._resume = None
             result = await self._client.session_new(
                 cwd,
                 mcp_servers,
@@ -356,6 +371,22 @@ class _AntigravityACPProcess:
             yield ExternalSessionStarted(sid)
             configured_model = await self._configure_session(sid, request)
             prompt_blocks: list[dict[str, object]] = [{"type": "text", "text": request.prompt}]
+            # ACP only accepts the system prompt append on session/new.
+            if self._resume and any(tool.name == "manage_chats" for tool in request.bridged_tools):
+                prompt_blocks.insert(0, {"type": "text", "text": HOME_DISPATCH_GUIDANCE})
+            for path in request.image_paths:
+                try:
+                    raw = await asyncio.to_thread(Path(path).read_bytes)
+                except OSError:
+                    yield ExternalTurnFinished(error="Kohaku cannot read the attached image.")
+                    return
+                mime = detect_image_mime(raw)
+                if mime is None:
+                    yield ExternalTurnFinished(error="Kohaku cannot identify the attached image format.")
+                    return
+                prompt_blocks.append({
+                    "type": "image", "mimeType": mime, "data": base64.b64encode(raw).decode("ascii"),
+                })
             async for kind, payload in self._client.stream_prompt(sid, prompt_blocks):
                 if kind == "result":
                     raw_usage = _as_str_dict(payload.get("usage"))

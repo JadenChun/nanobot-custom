@@ -380,13 +380,18 @@ def verified_record(
         ):
             return None, True
         req = _request(row)
+        payload = req.model_dump(mode="json")
+        if row["v11_request_fields"] is not None:
+            fields = json.loads(row["v11_request_fields"])
+            payload["outcome_id"] = fields["outcome_id"]
+            payload["required_inputs"] = fields["required_inputs"]
         actual = record.one_action_model_binding
         if isinstance(actual, BaseModel):
             actual = actual.model_dump(mode="json")
         if (req.mode == "steer" and actual is not None) or (
             req.mode != "steer" and actual != _wire_binding(req.model_binding)
         ) or (
-            canonical_payload_digest(req) != record.payload_digest
+            canonical_payload_digest(payload) != record.payload_digest
         ):
             return None, True
         return record, False
@@ -997,6 +1002,15 @@ class ProjectsDispatcher:
                         (row["action_id"],),
                     )
                 if row["receipt_check"] == "quarantined":
+                    # Version 12 lost two request fields. Only restore a fully matched,
+                    # already consumed delivery. Never reauthorize an outstanding send.
+                    if (row["v11_request_fields"] is not None and not released
+                            and record is not None and not mismatch and record.status == "consumed"):
+                        c.execute("""UPDATE dispatch_attempts SET receipt_check='verified',updated_at=?
+                            WHERE action_id=? AND receipt_check='quarantined' AND claim_state='active'
+                              AND updated_at=? AND receipt_id=? AND payload_digest=?""",
+                            (now, row["action_id"], row["updated_at"], record.receipt_id,
+                             record.payload_digest))
                     continue
                 unresolved_absence = (
                     record is None and row["claim_state"] == "active"

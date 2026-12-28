@@ -298,7 +298,7 @@ class ExternalHarnessRunner:
                     process = await self._relaunch(session, request)
                     session.launch_key = launch_key
                     turn.status = "failed"
-                    next_request = replace(request, prompt=_CONTINUATION_PROMPT.format(
+                    next_request = replace(request, image_paths=(), prompt=_CONTINUATION_PROMPT.format(
                         round=turn.continuation_rounds, limit=request.max_continuations,
                     ))
                     continue
@@ -309,7 +309,7 @@ class ExternalHarnessRunner:
                 if not prompts:
                     break
                 turn.status = "failed"
-                next_request = replace(request, prompt="\n\n".join(prompts))
+                next_request = replace(request, image_paths=(), prompt="\n\n".join(prompts))
             if turn.status == "exhausted" and not session.stopping and request.is_authorized():
                 await self._write_handoff(session, turn, request, approve)
             outcome = await turn.finish(session.session_id)
@@ -400,6 +400,7 @@ class ExternalHarnessRunner:
         handoff_request = replace(
             request,
             prompt=_HANDOFF_PROMPT,
+            image_paths=(),
             max_turns=1,
             policy=replace(request.policy, allowed_tools=frozenset()),
             bridged_tools=(),

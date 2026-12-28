@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -136,6 +139,8 @@ for line in sys.stdin:
             config_modes.append(msg["params"].get("value"))
         send({"jsonrpc": "2.0", "id": req_id, "result": {"configOptions": []}})
     elif method == "session/prompt":
+        with open(__file__ + ".jsonl", "a") as prompts:
+            print(json.dumps(msg["params"]["prompt"]), file=prompts)
         sid = msg["params"]["sessionId"]
         send({
             "jsonrpc": "2.0", "method": "session/update",
@@ -244,6 +249,36 @@ def _make_turn_request(
         usage_source="user",
         persist_session_binding=False,
     )
+
+
+@pytest.mark.asyncio
+async def test_antigravity_sends_image_only_with_its_caption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("kohaku.harness.antigravity_acp.record_llm_call", lambda *_: None)
+    backend = AntigravityACPBackend(cli_path=str(_write_fake_agy_script(tmp_path)))
+    image = tmp_path / "chart.png"
+    image.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+    req = _make_turn_request(tmp_path, policy=ExternalToolPolicy(mode="sandbox"))
+    first = replace(req, prompt="Describe this chart", image_paths=(str(image),))
+    second = replace(req, prompt="What day is it?", run_id="run-2")
+
+    async def approve(*_args: Any):
+        return "approve"
+
+    proc = await backend.start(first, resume=None, fork_session=False)
+    try:
+        for turn in (first, second):
+            async for _ in proc.run(turn, approve):
+                pass
+    finally:
+        await proc.close()
+
+    lines = (tmp_path / "fake_agy.py.jsonl").read_text().splitlines()
+    initial, follow_up = map(json.loads, lines)
+    assert {"type": "text", "text": first.prompt} in initial
+    block, = [item for item in initial if item["type"] == "image"]
+    assert block["mimeType"] == "image/png"
+    assert base64.b64decode(block["data"]) == image.read_bytes()
+    assert follow_up == [{"type": "text", "text": second.prompt}]
 
 
 @pytest.mark.asyncio

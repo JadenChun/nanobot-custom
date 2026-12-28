@@ -4056,8 +4056,10 @@ def replay_transcript_to_ui_messages(
             if isinstance(media_paths, list):
                 paths = [str(p) for p in cast(list[Any], media_paths) if p]
             media_att: list[dict[str, Any]] | None = None
-            if paths and augment_user_media is not None:
-                media_att = augment_user_media(paths)
+            if augment_user_media is not None:
+                paths = paths or media_paths_for_message(rec)
+                if paths:
+                    media_att = augment_user_media(paths)
             row: dict[str, Any] = {
                 "id": _new_id("u", idx),
                 "role": "user",

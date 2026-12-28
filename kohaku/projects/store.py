@@ -30,9 +30,9 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 12
-# Version 12 deletes saved rows, so a database older than that is copied before its upgrade.
-_BACKUP_BEFORE_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
+# Keep the last compatible database for rollback across the delivery format change.
+_BACKUP_BEFORE_VERSION = 13
 
 _T = TypeVar("_T")
 
@@ -1151,6 +1151,37 @@ def _migrate_v12(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def _migrate_v13(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE dispatch_attempts ADD COLUMN v11_request_fields TEXT")
+
+
+def _v11_dispatches(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    # Retain only the fields needed to verify the original request, never a new instruction.
+    return conn.execute("""
+        SELECT action_id, operation_id, receipt_id, payload_digest, outcome_id, required_inputs_json
+        FROM dispatch_attempts WHERE receipt_check='verified' AND receipt_id IS NOT NULL
+    """).fetchall()
+
+
+def _saved_v11_dispatches(path: Path, owner: str) -> list[sqlite3.Row]:
+    backup = path.with_name(f"{path.stem}.v11{path.suffix}")
+    if backup.is_symlink() or not backup.is_file():
+        return []
+    try:
+        with contextlib.closing(sqlite3.connect(
+            backup.absolute().as_uri() + "?mode=ro", uri=True,
+        )) as source:
+            source.row_factory = sqlite3.Row
+            source.execute("PRAGMA trusted_schema=OFF")
+            meta = source.execute("SELECT version, owner_store_id FROM schema_meta").fetchall()
+            if len(meta) == 1 and tuple(meta[0]) == (11, owner):
+                return _v11_dispatches(source)
+    except sqlite3.Error:
+        # Without original evidence the dispatcher keeps the delivery unconfirmed.
+        return []
+    return []
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _migrate_v1,
     2: _migrate_v2,
@@ -1164,6 +1195,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     10: _migrate_v10,
     11: _migrate_v11,
     12: _migrate_v12,
+    13: _migrate_v13,
 }
 
 
@@ -1421,8 +1453,21 @@ class WorkStore:
                     if stored_version < CURRENT_SCHEMA_VERSION:
                         if stored_version < _BACKUP_BEFORE_VERSION:
                             _backup_database(self.db_path, stored_version)
+                        prior: list[sqlite3.Row] = []
                         for target in range(stored_version + 1, CURRENT_SCHEMA_VERSION + 1):
+                            if target == 12 and CURRENT_SCHEMA_VERSION >= 13:
+                                prior = _v11_dispatches(conn)
+                            if target == 13 and stored_version == 12:
+                                prior = _saved_v11_dispatches(self.db_path, self.owner_store_id)
                             _MIGRATIONS[target](conn)
+                            if target == 13:
+                                conn.executemany("""
+                                    UPDATE dispatch_attempts SET v11_request_fields=json_object(
+                                        'outcome_id', :outcome_id, 'required_inputs', json(:required_inputs_json))
+                                    WHERE action_id=:action_id AND operation_id=:operation_id
+                                      AND receipt_id=:receipt_id AND payload_digest=:payload_digest
+                                      AND json_valid(:required_inputs_json)
+                                """, [dict(row) for row in prior])
                         _check_foreign_keys(conn)
                         conn.execute(
                             "UPDATE schema_meta SET version = ?, updated_at = ? "

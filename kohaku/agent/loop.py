@@ -5103,7 +5103,8 @@ class AgentLoop:
                 return text
             return text + (
                 "\n\n[Kohaku] Use report_work_update for progress or blockers. "
-                "Report the final result once with covers_turn=true."
+                "Before your final reply, call report_work_update once with a concise finding "
+                "and covers_turn=true. If the tool fails, tell the user."
             )
 
         async def _drain_external_steer(
@@ -5313,6 +5314,7 @@ class AgentLoop:
                 return await run_direct_turn(
                     self.external_harness, context=run_context, binding=binding,
                     scope=effective_scope, prompt=transcript_input.current_message or "",
+                    image_paths=tuple(transcript_input.media or ()),
                     runtime=runtime, hook=hook, events=events,
                     permissions=self.sessions.desktop_permissions,
                     policy=replace(
@@ -5369,9 +5371,14 @@ class AgentLoop:
                     self.external_harness, context=run_context, binding=binding,
                     scope=effective_scope,
                     prompt=external_prompt(transcript_input.current_message or "", request_metadata),
+                    image_paths=tuple(transcript_input.media or ()),
                     runtime=runtime, hook=hook, events=events, permissions=permissions,
                     policy=ExternalToolPolicy(
                         mode="full_access" if full else "sandbox",
+                        sandbox_command_dirs=(
+                            policy.sandbox_command_directories()
+                            if binding.harness == "antigravity_acp" and not full else ()
+                        ),
                         sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
                         sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
                         sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
@@ -5430,6 +5437,9 @@ class AgentLoop:
                 external_policy = (
                     ExternalToolPolicy(
                         mode="full_access" if full else "sandbox",
+                        sandbox_command_dirs=(
+                            policy_obj.sandbox_command_directories() if not full else ()
+                        ),
                         sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
                         sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
                         sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
@@ -5470,7 +5480,8 @@ class AgentLoop:
                     context=run_context,
                     binding=SessionHarnessBinding("external", "antigravity_acp", resume_sid, None, 0),
                     scope=dynamic_scope,
-                    prompt=turn_prompt,
+                    prompt=external_prompt(turn_prompt, request_metadata),
+                    image_paths=tuple(transcript_input.media or ()),
                     runtime=runtime,
                     hook=hook,
                     events=events,

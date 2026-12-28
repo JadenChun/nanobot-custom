@@ -28,6 +28,23 @@ ExternalApprovalRegistry = TurnApprovalRegistry
 ExternalApprovalSaveError = TurnApprovalSaveError
 
 
+HOME_DISPATCH_GUIDANCE = (
+    "## Kohaku Home work sessions\n"
+    "Handle quick questions and status checks in Home. "
+    "For a new work session, use Kohaku manage_chats with action=start. "
+    "Never substitute an internal subagent or do the assigned work in Home. "
+    "First use lookup_project_work to identify the project. "
+    "Include the matching project_id when applicable. Ask if the destination is ambiguous. "
+    "Supply a title, the full message with all limits, and a summary of at most 160 characters. "
+    "For an existing chat, use list_sessions this turn and pass its exact @handle to manage_chats with action=send. "
+    "Respect approval requirements. Report pending approval, sending, queued delivery, failure, or uncertainty accurately. "
+    "A proposal or sending=true does not confirm delivery. "
+    "Only claim a start or delivery after a Kohaku receipt or status check confirms it. "
+    "If dispatch is unavailable, report the blocker. "
+    "Return control to the user after dispatch so Home stays available while the worker runs."
+)
+
+
 class LoopbackBridgeHandle(Protocol):
     @property
     def base_url(self) -> str: ...
@@ -52,6 +69,7 @@ class ExternalToolPolicy:
     sandbox_allowed_domains: tuple[str, ...] = ()
     exact_write_paths: frozenset[Path] = frozenset()
     allowed_tools: frozenset[str] | None = None
+    sandbox_command_dirs: tuple[Path, ...] = ()
 
     @property
     def sandboxed(self) -> bool:
@@ -97,6 +115,7 @@ class ExternalTurnRequest:
     bridged_tools: tuple[ExternalBridgedTool, ...] = ()
     execute_bridged_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]] | None = None
     persist_session_binding: bool = True
+    image_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

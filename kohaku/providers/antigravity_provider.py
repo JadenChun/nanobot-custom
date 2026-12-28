@@ -163,6 +163,13 @@ class AntigravityACPProvider(LLMProvider):
             return LLMResponse(content=INSTALL_HINT, finish_reason="error")
         base_model, implicit_effort = split_antigravity_model(model or self.default_model)
         effort = (reasoning_effort or implicit_effort or "").strip().lower()
+        if effort == "none":
+            # Internal reviewers request the lowest effort. agy rejects unsupported levels.
+            spec = _ANTIGRAVITY_MODEL_CATALOG.peek(base_model) or next(
+                (item for item in _ANTIGRAVITY_FALLBACK_MODELS if base_model in item.aliases),
+                None,
+            )
+            effort = spec.reasoning_efforts[0] if spec and spec.reasoning_efforts else ""
         prompt = _format_messages_prompt(messages)
         if not prompt:
             return LLMResponse(content="", finish_reason="stop")

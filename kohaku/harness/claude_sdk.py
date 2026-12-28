@@ -28,6 +28,7 @@ from kohaku.agent.permission_rules import (
 )
 from kohaku.agent.tools.sandbox import managed_bwrap_available
 from kohaku.harness.backend import (
+    HOME_DISPATCH_GUIDANCE,
     BridgeFactory,
     ExternalBridgedTool,
     ExternalEvent,
@@ -78,6 +79,8 @@ def _bridged_tools_guidance(tool_names: tuple[str, ...]) -> str:
         "## Kohaku Tools",
         f"You also have Kohaku capabilities exposed as MCP tools (`{KOHAKU_MCP_TOOL_PREFIX}*`): {joined}.",
     ]
+    if "manage_chats" in tool_names:
+        lines.append(HOME_DISPATCH_GUIDANCE)
     if "agent_browser" in tool_names:
         lines.append(
             "For interactive websites, logged-in pages, JS-rendered feeds, or inspecting the user's open browser, "

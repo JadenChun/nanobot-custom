@@ -11,6 +11,7 @@ index. No fixture copies an implementation branch.
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -701,6 +702,38 @@ def test_interrupted_rotation_intent_is_rolled_back_and_read_once(
 # ---------------------------------------------------------------------------
 # 7. Media, attachments, signed URLs, and generated assets
 # ---------------------------------------------------------------------------
+
+
+def test_saved_user_image_survives_history_reload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from loguru import logger
+
+    from kohaku.webui.media_gateway import WebUIMediaGateway
+
+    monkeypatch.setattr("kohaku.config.paths.get_config_path", lambda: tmp_path / "config.json")
+    data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    gateway = WebUIMediaGateway(workspace_path=tmp_path, logger=logger)
+    records, rejection = gateway.store_inbound_records([
+        {"data_url": f"data:image/png;base64,{data}", "name": "chart.png"},
+    ])
+    assert rejection is None
+    state = _state()
+    _append(KEY, state, event="user", text="See chart", attachments=[records[0].to_dict()])
+    _append(KEY, state, event="turn_end", turn_id="turn-chart")
+
+    for reader in (gateway, WebUIMediaGateway(workspace_path=tmp_path, logger=logger)):
+        page = build_webui_thread_response(
+            KEY, expected_source=state, augment_user_media=reader.augment_transcript_user_media,
+            limit=10, direction="latest",
+        )
+        assert page is not None
+        row = page["messages"][0]
+        assert row["content"] == "See chart"
+        image, = row["media"]
+        assert image["kind"] == "image"
+        sig, payload = image["url"].removeprefix("/api/media/").split("/")
+        response = reader.serve_signed_media(sig, payload)
+        assert response.status_code == 200
+        assert response.body == base64.b64decode(data)
 
 
 def test_media_references_are_rewritten_and_raw_host_paths_never_leak(

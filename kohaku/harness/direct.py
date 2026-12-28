@@ -140,6 +140,7 @@ async def run_direct_turn(
     binding: SessionHarnessBinding,
     scope: WorkspaceScope,
     prompt: str,
+    image_paths: tuple[str, ...] = (),
     runtime: LLMRuntime,
     policy: ExternalToolPolicy,
     permissions: DesktopPermissionOwner,
@@ -296,6 +297,7 @@ async def run_direct_turn(
             bridged_tools=bridged_tools,
             execute_bridged_tool=_execute_bridged_tool if bridged_tools else None,
             persist_session_binding=persist_session_binding,
+            image_paths=image_paths,
             on_session_id=on_session_id,
         ))
         acknowledge = context.followup_request_acknowledged

@@ -568,3 +568,61 @@ async def test_confirm_start_settles_interrupted_session_when_callback_succeeds(
     with pytest.raises(DispatchError) as exc_info:
         await dispatcher.confirm_dispatch(**{**request("start", op="settle-fail"), "step_id": "s2"})
     assert exc_info.value.code == "origin_mismatch"
+
+
+@pytest.mark.parametrize("case", ["direct", "quarantined", "missing", "contradiction"])
+async def test_consumed_delivery_across_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    from kohaku.projects import store as schema
+    from kohaku.projects.dispatcher import DispatchRequest
+    from kohaku.projects.receipts import canonical_payload_digest
+
+    path = tmp_path / "work.db"
+    queue = Queue(tmp_path / "queue")
+    req = DispatchRequest.model_validate(request("next_turn"))
+    digest = canonical_payload_digest({
+        **req.model_dump(mode="json"), "outcome_id": None, "required_inputs": {"selection": 1},
+    })
+    queue.save(Record(
+        action_id="act", receipt_id="r", session_key=origin.session_key, mode="next_turn",
+        source_origin=InputAttemptSource("owner", origin.session_key, "inc", 1),
+        payload_digest=digest, instruction="Other" if case == "contradiction" else req.instruction,
+        status="consumed", owner_id="owner", predecessor_turn_id="turn_4",
+    ))
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 11)
+        old = WorkStore(path, owner_store_id="owner")
+        await old.create_project(name="Project", project_id="p")
+        await old.link_session(origin=origin, project_id="p", role="Drafting", assignment_id="a")
+        await old.run_write(lambda c: c.execute("""
+            INSERT INTO operation_receipts(operation_id,operation_kind,project_id,actor_kind,
+              actor_id,payload_digest,status,result_json,created_at)
+            VALUES('op','dispatch','p','owner','owner',?,'committed',
+              '{"manual":false,"locality":null,"destination_label":"Draft","overlap_warning":null}',datetime('now'))""", (digest,)))
+        await old.run_write(lambda c: c.execute("""
+            INSERT INTO dispatch_attempts(action_id,operation_id,project_id,step_id,step_revision,
+              assignment_id,assignment_revision,mode,actor_kind,actor_id,source_store_identity,
+              source_session_key,source_incarnation,source_generation,target_run_id,target_turn_id,
+              predecessor_turn_id,payload_digest,instruction,required_inputs_json,status,
+              receipt_check,receipt_id,created_at,updated_at)
+            VALUES('act','op','p','draft',1,'a',1,'next_turn','owner','owner','owner',?,'inc',1,
+              'run','turn','turn_4',?,?,'{"selection":1}','claimed','verified','r',
+              datetime('now'),datetime('now'))""", (origin.session_key, digest, req.instruction)))
+        if case != "direct":
+            patch.setattr(schema, "CURRENT_SCHEMA_VERSION", 12)
+            await WorkStore(path, owner_store_id="owner").run_write(lambda c: c.execute(
+                "UPDATE dispatch_attempts SET receipt_check='quarantined'"))
+    backup = tmp_path / "work.v11.db"
+    if case == "missing":
+        backup.unlink()
+    expected = "unconfirmed" if case in ("missing", "contradiction") else "consumed"
+    for _ in range(2):
+        dispatcher = ProjectsDispatcher(
+            WorkStore(path, owner_store_id="owner"), queue, writers=lambda: WriterInventory({}),
+        )
+        await dispatcher.reconcile_all_pending()
+        (delivery,) = await dispatcher.list_active_dispatches("p")
+        assert delivery["status"] == expected
+        assert queue.calls == 0 and queue.read().status == "consumed"
+        backup.unlink(missing_ok=True)

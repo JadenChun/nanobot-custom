@@ -415,6 +415,11 @@ class ManageChatsTool(Tool):
         self._home_session_key = home_session_key
         self.creation = creation
 
+    def available_for_request(self) -> bool:
+        return is_home_assistant_context(
+            current_request_context(), home_session_key=_resolve_home_key(self._home_session_key),
+        )
+
     @property
     def name(self) -> str:
         return MANAGE_CHATS_TOOL_NAME

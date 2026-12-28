@@ -177,6 +177,7 @@ async def test_upgrade_keeps_everything_but_goals_and_decisions(
     version, expected, ddl = _dump(path)
     assert version == 11
 
+    monkeypatch.setattr(schema, "CURRENT_SCHEMA_VERSION", 12)
     assert await _store(path).initialize() == 12
 
     del expected["outcomes"]
