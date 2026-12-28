@@ -77,6 +77,11 @@ export interface MobileRuntime {
 let installedMobileRuntime: MobileRuntime | null = null;
 let ownerCapability = false;
 let standardDispatchCapability = false;
+let pushCapability = false;
+
+export function mobilePushCapability(): boolean {
+  return pushCapability;
+}
 
 /** Whether the paired device negotiated the owner capability (M30/M31). */
 export function mobileOwnerCapability(): boolean {
@@ -116,6 +121,7 @@ export function resetMobileRuntime(): void {
   installedMobileRuntime?.dispose?.();
   installedMobileRuntime = null;
   ownerCapability = false;
+  pushCapability = false;
   standardDispatchCapability = false;
 }
 
@@ -298,6 +304,8 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
           && capabilities !== null
           && (capabilities as Record<string, unknown>).owner === true,
       );
+      pushCapability = ownerCapability && typeof capabilities === "object" && capabilities !== null
+        && (capabilities as Record<string, unknown>).android_push === true;
       setMobileStandardDispatchCapability(
         payload.request_settings_version === 1
         || (

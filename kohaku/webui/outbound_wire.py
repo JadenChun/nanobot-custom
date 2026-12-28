@@ -430,7 +430,9 @@ def project_notification(
     if isinstance(event, RetryStatusEvent):
         return NotificationProjection(encode_retry_status(chat_id, event, metadata))
     if isinstance(event, RecoveryStateEvent):
-        return NotificationProjection(encode_recovery_state(chat_id, event))
+        return NotificationProjection(
+            encode_recovery_state(chat_id, event), deliver_offline=True, attach_turn_metadata=True,
+        )
     return None
 
 

@@ -95,6 +95,7 @@ repositories {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "com.google.firebase:firebase-messaging:24.1.2"
     implementation "androidx.browser:browser:1.8.0"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
@@ -114,13 +115,8 @@ apply from: 'capacitor.build.gradle'
 registerJniContract(probeClassName, file('src/main/cpp/probe.c'),
                     ScopedArtifacts.Scope.PROJECT, ScopedArtifact.CLASSES.INSTANCE)
 
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+if (file('google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
 }
 
 tasks.register("verifyReleaseSigning") {

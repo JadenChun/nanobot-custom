@@ -264,10 +264,12 @@ class MobileGatewayEdge:
         ] | None = None,
         superagent_provider: Callable[[], bool] | None = None,
         board_provider: Callable[[], bool] | None = None,
+        push_provider: Callable[[], bool] | None = None,
     ) -> None:
         self.validator = validator
         self.superagent_provider = superagent_provider
         self.board_provider = board_provider
+        self.push_provider = push_provider
         self.generation_provider = generation_provider
         self.socket_epoch = socket_epoch if socket_epoch is not None else int(time.time())
         self.read_handler = read_handler
@@ -846,6 +848,8 @@ class MobileGatewayEdge:
             "superagent": self._enabled(self.superagent_provider),
             "board": identity.is_owner and self._enabled(self.board_provider),
         }
+        if mobile_mutation_allowed(identity.scopes, "mobile.push") and self._enabled(self.push_provider):
+            capabilities["android_push"] = True
         return {
             "mobile_protocol": MOBILE_PROTOCOL_VERSION,
             "bridge_version": BRIDGE_VERSION,

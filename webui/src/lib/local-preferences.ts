@@ -11,6 +11,10 @@ export interface LocalPreferences {
   brandLogos: boolean;
   browserNotifications: boolean;
   notificationSound: boolean;
+  pushCompleted?: boolean;
+  pushFailed?: boolean;
+  pushAttention?: boolean;
+  pushOtherDevices?: boolean;
   fileEditDisplayMode: FileEditDisplayMode;
   textSize: TextSize;
 }
@@ -52,6 +56,10 @@ export function readLocalPreferences(): LocalPreferences {
         : true,
       browserNotifications: parsed.browserNotifications === true,
       notificationSound: parsed.notificationSound !== false,
+      pushCompleted: parsed.pushCompleted !== false,
+      pushFailed: parsed.pushFailed !== false,
+      pushAttention: parsed.pushAttention !== false,
+      pushOtherDevices: parsed.pushOtherDevices !== false,
       fileEditDisplayMode: normalizeFileEditDisplayMode(parsed.fileEditDisplayMode),
       textSize: normalizeTextSize(parsed.textSize),
     };

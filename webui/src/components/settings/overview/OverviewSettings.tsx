@@ -1,5 +1,5 @@
 import { useClient } from "@/providers/ClientProvider";
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   Bot,
   ChevronRight,
@@ -63,18 +63,33 @@ export function OverviewSettings({
   const { client } = useClient();
   const [feedback, setFeedback] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
+  const mobile = window.nanobotMobileNotifications;
+  const [push, setPush] = useState(Boolean(mobile?.pushActive));
+  useEffect(() => {
+    const update = () => setPush(Boolean(mobile?.pushActive));
+    window.addEventListener("kohaku-push-status", update);
+    return () => window.removeEventListener("kohaku-push-status", update);
+  }, [mobile]);
 
   async function sendTestNotification() {
     if (sendingTest) return;
     setSendingTest(true);
     setFeedback("");
     try {
+      if (push) {
+        const result = await client.requestMutation<{ queued?: boolean }>("mobile.push", { test: true });
+        setFeedback(result.queued ? tx("settings.rows.pushQueued", "The gateway queued the test alert.")
+          : t("settings.rows.notifierUnavailable"));
+        return;
+      }
       const sent = await showTaskNotification({
         t,
         sound: localPrefs.notificationSound,
         requestMutation: (action, payload) => client.requestMutation(action, payload),
       });
       setFeedback(t(sent ? "settings.rows.notificationSent" : "settings.rows.notifierUnavailable"));
+    } catch {
+      setFeedback(t("settings.rows.notifierUnavailable"));
     } finally {
       setSendingTest(false);
     }
@@ -263,6 +278,26 @@ export function OverviewSettings({
             />
           </SettingsRow>
           {localPrefs.browserNotifications && <>
+            {mobile?.syncPush && <>
+              <SettingsRow title={tx("settings.rows.pushDelivery", "Android delivery")}>
+                <span className="text-sm text-muted-foreground">
+                  {push ? tx("settings.rows.pushReady", "Push registered") : tx("settings.rows.pushLocal", "Local only")}
+                </span>
+              </SettingsRow>
+              {push && ([
+                ["pushCompleted", "Task completed"],
+                ["pushFailed", "Task failed"],
+                ["pushAttention", "Action required"],
+                ["pushOtherDevices", "Tasks from other devices"],
+              ] as const).map(([key, label]) => (
+                <SettingsRow key={key} title={tx(`settings.rows.${key}`, label)}>
+                  <ToggleButton checked={localPrefs[key] !== false}
+                    onChange={enabled => onChangeLocalPrefs(prev => ({ ...prev, [key]: enabled }))}
+                    ariaLabel={tx(`settings.rows.${key}`, label)}
+                    label={t(localPrefs[key] !== false ? "settings.values.on" : "settings.values.off")} />
+                </SettingsRow>
+              ))}
+            </>}
             <SettingsRow title={t("settings.rows.notificationSound")}>
               <ToggleButton checked={localPrefs.notificationSound}
                 onChange={(notificationSound) => onChangeLocalPrefs((prev) => ({ ...prev, notificationSound }))}

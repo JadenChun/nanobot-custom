@@ -41,6 +41,8 @@ def mobile_mutation_allowed(scopes: Collection[str], action: str) -> bool:
         return False
     if action in {"process.terminate", "board.change", "questions.reply", "mcp.change.reply"}:
         return "owner" in scopes and "chat.write" in scopes
+    if action == "mobile.push":
+        return "owner" in scopes and "chat.read" in scopes
     if action in CHAT_MUTATIONS:
         if action == "session.delete":
             return "chat.write" in scopes and "owner" in scopes and spec.scope in scopes

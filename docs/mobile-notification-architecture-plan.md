@@ -1,7 +1,7 @@
 # Mobile Background Notification Architecture Plan
 
 **Date:** 2026-11-22\
-**Status:** Decided (Deferred Implementation — Future Session)\
+**Status:** Android decision updated on 2026-12-28. The iOS proposal remains deferred.\
 **Related:** [Mobile Connectivity Reliability & UX Plan](./mobile-connectivity-reliability-ux-plan.md)
 
 ---
@@ -12,20 +12,18 @@ All mobile notification decisions must respect these core constraints:
 
 1. **No public internet exposure for the desktop host:** The gateway stays private-only on the user's Tailscale tailnet (`tailscale serve`, no Funnel / public tunnel).
 2. **Fully self-contained Kohaku app:** No separate VPN app required on the phone.
-3. **No SaaS platform console or hosted push relay to manage:** This is a personal/self-signed build; the desktop talks directly to OS push endpoints (outbound only) or relies on local foreground keep-alive.
+3. **Direct delivery:** The Android gateway can send encrypted alerts through FCM. The gateway needs no hosted relay.
 
 ---
 
 ## 2. Platform Decisions
 
-### Android — Stay on `RunKeepAliveService` Only (No FCM)
-- **Decision:** Android will **not** add Firebase Cloud Messaging (FCM) or any external push service. It will continue using the local Android foreground service (`RunKeepAliveService`) for active turns started from the phone.
-- **Why:** Keeps Android 100% self-contained with zero external accounts/consoles.
-- **Required fixes (tracked in Phase 1 of the Connectivity Plan):**
-  - Decouple `startMobileRunKeepAlive()` (`webui/src/lib/mobile-run-keep-alive.ts`) from `browserNotifications: false` so active phone-started turns keep alive by default.
-  - Request `POST_NOTIFICATIONS` runtime permission on Android 13+ in `MainActivity.java`.
-  - Fix the `RunKeepAliveService.onDestroy()` race unconditionally clearing `RunKeepAliveRegistry`, and handle Android 15 `dataSync` `onTimeout()` cleanly.
-- **Idle / scheduled tasks on Android:** Users who want notifications while the app is closed can use nanobot's existing outbound chat channels (Telegram, Slack, Discord, or self-hosted `ntfy`).
+### Android
+
+The [Android notification plan](roadmap/android-session-notifications.md) supersedes the earlier local-only decision.
+The Capacitor APK supports direct gateway delivery through FCM.
+The foreground service remains available for local delivery.
+See the [setup guide](../mobile/README.md#android-session-notifications).
 
 ### iOS (Future Personal Self-Signed Build) — Direct Desktop-to-APNs Push
 - **Why iOS differs:** iOS suspends normal apps ~30 seconds after backgrounding and freezes `tsnet`/WebSocket connections; there is no equivalent of Android's `RunKeepAliveService`.

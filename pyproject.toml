@@ -65,6 +65,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+push = ["google-auth[requests]>=2.30,<3"]
 coding-sdk = [
     # Compatibility extra: claude-agent-sdk is bundled in core dependencies.
     "claude-agent-sdk>=0.2.188",

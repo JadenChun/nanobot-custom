@@ -14,6 +14,11 @@ import type { TaskNotificationEvent } from "@/lib/kohaku-client";
 import { resolveModelRequestFailureCopy } from "@/lib/model-request-failure";
 
 interface MobileTaskNotificationBridge {
+  pushActive?: boolean;
+  syncPush?: (options: { enabled: boolean; sound: boolean; categories: string[] },
+    send: (payload: Record<string, unknown>) => Promise<{ wrapped?: string }>) => Promise<void>;
+  openPush?: () => Promise<void>;
+  livePush?: (chatId: string, turnId: string, kind: string) => Promise<boolean>;
   isBackground?: () => Promise<boolean>;
   requestPermission?: () => Promise<boolean> | boolean;
   notify?: (options: {
