@@ -493,6 +493,10 @@ export function useSessions(): {
       });
     };
     const unsubscribeUpdate = client.onSessionUpdate(queueRefresh);
+    // Home can dispatch a chat before this client subscribes to its thread.
+    const unsubscribeWork = client.onProjectsInvalidated(({ reason }) => {
+      if (reason === "work") queueRefresh();
+    });
     let sawDisconnect = client.status !== "open";
     const unsubscribeStatus = client.onStatus((status) => {
       if (status !== "open") {
@@ -512,6 +516,7 @@ export function useSessions(): {
     return () => {
       disposed = true;
       unsubscribeUpdate();
+      unsubscribeWork();
       unsubscribeStatus();
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("nanobot-native-resume", onResume);

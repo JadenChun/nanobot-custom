@@ -196,6 +196,39 @@ describe("HomeView", () => {
 
 describe("Other chats", () => {
   afterEach(cleanup);
+  it.each(["rail", "pill"] as const)("limits recent results across projects and chats in the %s", layout => {
+    const data = makeAskingOverview();
+    const project = data.projects[0];
+    const asking = project.project_sessions[0];
+    const finished = (title: string, project_id: string | null, days: number, hour: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - days);
+      date.setHours(hour, 0, 0, 0);
+      return { ...asking, title, project_id, assignment_id: title, session_key: "websocket:" + title,
+        attention: { ...asking.attention, open_questions: [] },
+        live_activity: { ...asking.live_activity, state: "idle" as const },
+        progress: { ...asking.progress, settlement_status: "covered" as const, last_settled_at: date.toISOString() } };
+    };
+    const running = { ...asking, title: "Running A", assignment_id: "active", session_key: "websocket:active",
+      attention: { ...asking.attention, open_questions: [] } };
+    project.project_sessions = [finished("Fourth", project.id, 1, 17), running, finished("First", project.id, 0, 10)];
+    data.projects.push({ ...project, id: "b", name: "Second project", attention_items: [],
+      project_sessions: [finished("Third", "b", 1, 18)] },
+      { ...project, id: "c", name: "Empty", attention_items: [], project_sessions: [] });
+    data.other_chats = [{ ...asking, project_id: null }, finished("Second", null, 0, 9)];
+    data.work_proposals = [];
+    render(<HomeView overview={data} layout={layout} isStale={false}
+      onOpenChat={vi.fn()} onOpenProjects={vi.fn()} />);
+    if (layout === "pill") fireEvent.click(screen.getByRole("button"));
+    const sessions = screen.getAllByRole("button", { name: /^(Drafting|Running A|First|Second|Third|Fourth) / });
+    expect(sessions).toHaveLength(5);
+    ["Drafting", "Running A", "First", "Second", "Third"].forEach((title, index) => {
+      expect(sessions[index]).toHaveAccessibleName(new RegExp("^" + title + " "));
+    });
+    expect(screen.queryByText("Empty")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show .*more/ })).toBeNull();
+  });
+
   it("keeps yesterday and waiting chats on Home and older work on the Board", () => {
     const data = makeAskingOverview();
     const row = { ...data.projects[0].project_sessions[0], project_id: null };
@@ -211,7 +244,7 @@ describe("Other chats", () => {
     data.other_chats = [finished(2), finished(1), row];
     const open = vi.fn();
     const view = render(views["Work status"](data, open));
-    expect(screen.getByText("Other chats")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Other chats" })).toBeNull();
     expect(screen.getByText("Draft 1")).toBeInTheDocument();
     expect(screen.queryByText("Draft 2")).toBeNull();
     fireEvent.click(screen.getByText("Drafting"));

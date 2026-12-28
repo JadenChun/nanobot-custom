@@ -17,7 +17,7 @@ import {
   type MobileHttpResponse,
   type MobileRuntime,
 } from "@/lib/mobile-runtime";
-import type { ProjectDetailResponse, ProjectsOverviewResponse, WorkProposalPayload } from "@/lib/projects-types";
+import type { DispatchStatusPayload, ProjectDetailResponse, ProjectsOverviewResponse, WorkProposalPayload } from "@/lib/projects-types";
 import type { ChatSummary, ConnectionStatus, SidebarStatePayload, UIMessage, WorkspaceScopePayload } from "@/lib/types";
 
 const appConnectSpy = vi.fn();
@@ -401,33 +401,34 @@ function pickFromMenu(scope: HTMLElement, menu: string, item: string) {
 }
 
 describe("ProjectsView", () => {
-  it("keeps a closed card short: purpose, one copy of the question, and one status per session", () => {
+  it("shows the latest session on a closed card and project details on expansion", () => {
     const onOpenChat = vi.fn();
     const props = { overview: sampleOverview(), loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat };
     const view = render(<ProjectsView {...props} />);
     const acmeRow = screen.getByTestId("project-row-proj_acme");
     const kohakuRow = screen.getByTestId("project-row-proj_kohaku");
 
-    expect(within(acmeRow).getByText("Enterprise proposal")).toBeInTheDocument();
-    expect(within(kohakuRow).getByText("Framework reliability")).toBeInTheDocument();
-    // The gateway summary only repeats the session rows.
-    expect(acmeRow).not.toHaveTextContent("Research checking support fees; Drafting");
-    expect(within(acmeRow).getByTestId("attention-item-att_budget")).toBeInTheDocument();
+    expect(acmeRow).not.toHaveTextContent("Enterprise proposal");
+    expect(acmeRow).not.toHaveTextContent("Three quotes collected");
+    expect(acmeRow).not.toHaveTextContent("Checking support fees");
+    expect(kohakuRow).not.toHaveTextContent("Framework reliability");
     expect(within(acmeRow).getAllByText(/Choose a budget for the cost section/)).toHaveLength(1);
-
-    expect(within(acmeRow).getByText("Checking support fees")).toBeInTheDocument();
-    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveAttribute("data-state", "question");
-    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveTextContent("Needs your answer");
+    expect(within(acmeRow).getByTestId("session-row-asg_research")).toHaveTextContent("Research");
+    expect(within(acmeRow).getByRole("button", { name: "Show 1 more" })).toBeVisible();
     expect(within(kohakuRow).getByTestId("session-row-asg_csv")).toHaveAttribute("data-state", "unknown");
-    expect(within(kohakuRow).getByTestId("external-wait-asg_reconnect")).toHaveTextContent("Waiting for a paired phone");
     expect(acmeRow).not.toHaveTextContent("gemini-pro");
     expect(within(acmeRow).queryByRole("button", { name: /^More actions/ })).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByTestId("session-row-asg_research")).getByRole("button", { name: "Open chat" }));
+    fireEvent.click(within(screen.getByTestId("session-row-asg_research")).getByRole("button", { name: "Research" }));
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-research", "session:asg_research");
 
     // Opening adds the next step, model and an honest account of an unconfirmed run.
     view.rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_acme", "proj_kohaku"])} />);
+    expect(within(acmeRow).getByText("Enterprise proposal")).toBeVisible();
+    expect(within(kohakuRow).getByText("Framework reliability")).toBeVisible();
+    expect(within(acmeRow).getByText("Checking support fees")).toBeVisible();
+    expect(within(acmeRow).getByTestId("session-row-asg_drafting")).toHaveTextContent("Needs your answer");
+    expect(within(kohakuRow).getByTestId("external-wait-asg_reconnect")).toHaveTextContent("Waiting for a paired phone");
     expect(within(acmeRow).getByText("gemini-pro · Cloud")).toBeInTheDocument();
     expect(within(acmeRow).getByText("strata-local · Local")).toBeInTheDocument();
     expect(within(acmeRow).getByText("Next: Finish comparison for Drafting")).toBeInTheDocument();
@@ -435,7 +436,32 @@ describe("ProjectsView", () => {
     expect(within(kohakuRow).getByText("/workspaces/kohaku")).toBeInTheDocument();
   });
 
-  it("folds sessions after three on a closed card and long reports on an open one", () => {
+  it("holds activity order while expanded and updates it on collapse", () => {
+    const overview = sampleOverview();
+    const [alpha, beta] = overview.projects;
+    alpha.attention_items = [];
+    beta.attention_items = [];
+    alpha.project_sessions = [alpha.project_sessions[0]];
+    beta.project_sessions = [beta.project_sessions[0]];
+    const a = alpha.project_sessions[0];
+    const b = beta.project_sessions[0];
+    a.live_activity = { ...a.live_activity, state: "idle", started_at: null };
+    a.progress.last_settled_at = a.progress.last_result_at = "2026-12-13T10:00:00Z";
+    b.live_activity = { ...b.live_activity, state: "running", started_at: Date.parse("2026-12-13T11:00:00Z") / 1000 };
+    b.progress.last_settled_at = b.progress.last_result_at = null;
+    const props = { overview, loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat: vi.fn() };
+    const { rerender } = render(<ProjectsView {...props} />);
+    const first = () => screen.getAllByTestId(/^project-row-/)[0];
+    expect(first()).toHaveTextContent(beta.name);
+    fireEvent.click(screen.getByRole("button", { name: alpha.name }));
+    a.progress.last_result_at = "2026-12-13T12:00:00Z";
+    rerender(<ProjectsView {...props} overview={{ ...overview }} />);
+    expect(first()).toHaveTextContent(beta.name);
+    fireEvent.click(screen.getByRole("button", { name: alpha.name }));
+    expect(first()).toHaveTextContent(alpha.name);
+  });
+
+  it("folds all but one session on a closed card and long reports on an open one", () => {
     const overview = sampleOverview();
     const project = overview.projects[1]!;
     const base = project.project_sessions[0]!;
@@ -448,8 +474,8 @@ describe("ProjectsView", () => {
     const props = { overview, loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat: vi.fn(), onToggleProject };
     const view = render(<ProjectsView {...props} expandedProjectIds={new Set()} />);
     const card = screen.getByTestId("project-row-proj_kohaku");
-    expect(within(card).getAllByTestId(/^session-row-/)).toHaveLength(3);
-    fireEvent.click(within(card).getByRole("button", { name: "Show 2 more" }));
+    expect(within(card).getAllByTestId(/^session-row-/)).toHaveLength(1);
+    fireEvent.click(within(card).getByRole("button", { name: "Show 4 more" }));
     expect(onToggleProject).toHaveBeenCalledWith("proj_kohaku");
 
     view.rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_kohaku"])} />);
@@ -552,7 +578,7 @@ describe("ProjectsView detail freshness", () => {
     };
   }
 
-  it("uses newer overview names, counts, attention and summary after a cached project is collapsed", () => {
+  it("uses newer overview names, counts and attention after a cached project is collapsed", () => {
     const overview = sampleOverview();
     const detail = detailFor(overview);
     const fetchedAt = Date.now() - 5_000;
@@ -571,7 +597,7 @@ describe("ProjectsView detail freshness", () => {
     const row = screen.getByTestId("project-row-proj_acme");
     expect(within(row).getByRole("heading", { name: "Updated project" })).toBeVisible();
     expect(row).toHaveTextContent("3 running");
-    expect(row).toHaveTextContent("New overview summary");
+    expect(row).not.toHaveTextContent("New overview summary");
     expect(within(row).queryByTestId("attention-item-att_budget")).toBeNull();
     expect(within(row).queryByText(detail.project.summary)).toBeNull();
     expect(within(row).queryByTestId("project-detail-stale-proj_acme")).toBeNull();
@@ -1072,13 +1098,17 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     const [acme, kohaku] = overview.projects;
     const [research, drafting] = acme.project_sessions;
     const csv = kohaku.project_sessions[0];
+    const today = new Date();
+    today.setHours(10, 0, 0, 0);
     acme.project_sessions = [
       { ...research, assignment_id: "failed", title: "Crawl", live_activity: { ...research.live_activity, state: "idle" },
-        progress: { ...research.progress, settlement_status: "failed", last_result_summary: "Fetched 40 pages" } },
+        progress: { ...research.progress, settlement_status: "failed", last_settled_at: today.toISOString(), last_result_summary: "Fetched 40 pages" } },
       research,
       drafting,
     ];
-    kohaku.project_sessions = [{ ...csv, live_activity: { ...csv.live_activity, state: "idle" } }];
+    today.setHours(9);
+    kohaku.project_sessions = [{ ...csv, live_activity: { ...csv.live_activity, state: "idle" },
+      progress: { ...csv.progress, last_settled_at: today.toISOString() } }];
     const empty = { ...kohaku, id: "proj_empty", name: "Empty", project_sessions: [], summary: "Nothing linked" };
     overview.projects = [empty, kohaku, acme];
     const onOpenChat = vi.fn();
@@ -1088,22 +1118,17 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(screen.getByText("Needs your answer")).toBeVisible();
     expect(screen.getByText("Choose a budget for the cost section")).toBeVisible();
     expect(screen.getByText("Last report: Fetched 40 pages")).toBeVisible();
-    expect(screen.getAllByRole("heading", { level: 3 }).map(h => h.textContent)).toEqual(["Acme", "Kohaku", "Empty"]);
+    expect(screen.queryByText("Empty")).toBeNull();
     const states = screen.getAllByRole("button").map(b => b.getAttribute("data-state")).filter(Boolean);
     expect(states).toEqual(["question", "running", "failed", "covered"]);
     fireEvent.click(screen.getByText("Crawl"));
     expect(onOpenChat).toHaveBeenCalledWith(research.session_key);
   });
 
-  it("folds older finished sessions and shows requests for projects outside the loaded page", () => {
+  it("keeps unavailable proposals visible without offering acceptance", () => {
     const p = { ...seedHomeProposal(), managed: true };
     const overview = sampleOverview();
-    const csv = overview.projects[1].project_sessions[0];
-    overview.projects = [{ ...overview.projects[1], project_sessions: [1, 2, 3, 4, 5].map(day => ({
-      ...csv, assignment_id: `done_${day}`, title: `Done ${day}`,
-      live_activity: { ...csv.live_activity, state: "idle" as const },
-      progress: { ...csv.progress, last_settled_at: `2026-12-0${day}T10:00:00Z` },
-    })) }];
+    overview.projects = [];
     overview.needs_attention_count = 0;
     overview.work_proposals = [{ ...p, project_id: "proj_far", project_name: "Far project", work_summary: "Remote request" }];
     render(<HomeView overview={overview} isStale={false} onOpenProjects={vi.fn()} onOpenChat={vi.fn()} layout="rail" />);
@@ -1113,12 +1138,6 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     // Its project cannot be checked, so it is withheld rather than counted as ready to accept.
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     expect(screen.queryByText(/needs? you/)).toBeNull();
-    expect(screen.getByText("Done 5")).toBeVisible();
-    expect(screen.queryByText("Done 1")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
-    expect(screen.getByText("Done 1")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-    expect(screen.queryByText("Done 1")).toBeNull();
   });
 
   it("does not report idle or empty work before the first overview arrives", () => {
@@ -1686,6 +1705,48 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       click.mockRestore();
       createUrl.mockRestore();
     }
+  });
+
+  it("groups unconfirmed deliveries after sessions and keeps queued work visible", async () => {
+    const overview = sampleInc2Overview();
+    const detail = sampleInc2Detail(overview);
+    const send = (action_id: string, status: DispatchStatusPayload["status"]): DispatchStatusPayload => ({
+      action_id, status, operation_id: action_id, replayed: false, project_id: "proj_acme",
+      assignment_id: "asg_drafting", session_key: "websocket:acme-drafting", mode: "next_turn",
+      delivery_label: "Queued after turn 4", destination_label: action_id, model_label: "Local",
+      hold_reason: null, overlap_warning: null,
+      receipt: { receipt_id: action_id, admitted_turn_id: null, followup_id: null },
+    });
+    detail.active_dispatches = [send("First", "unconfirmed"), send("Second", "unconfirmed"),
+      send("Waiting", "queued"), send("Finished", "consumed")];
+    const requestMutation = vi.fn().mockResolvedValue({
+      action_id: "First", withdrawn_before_claim: false, reconciliation_requested: true,
+      status: "withdrawn", delivery_label: "Marked not sent",
+    });
+    const props = {
+      overview, loading: false, isStale: false, detailsByProjectId: { proj_acme: detail },
+      expandedProjectIds: new Set(["proj_acme"]), onRefresh: vi.fn(), onOpenChat: vi.fn(),
+      onMutated: vi.fn(), transport: { requestMutation }, mutationsEnabled: true,
+    };
+    const view = render(<ProjectsView {...props} />);
+    const summary = screen.getByText("Delivery unconfirmed (2)");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByTestId("session-row-asg_drafting").compareDocumentPosition(summary)
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Waiting · Local")).toBeVisible();
+    fireEvent.click(summary);
+    expect(screen.getByText("Waiting · Local")).toBeVisible();
+    expect(screen.queryByText("Finished · Local")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: "Mark as not sent" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(props.onMutated).toHaveBeenCalledOnce());
+    expect(requestMutation.mock.calls[0]![1]).toMatchObject({ action_id: "First" });
+    const next = { ...detail, active_dispatches: detail.active_dispatches.slice(1) };
+    view.rerender(<ProjectsView {...props} detailsByProjectId={{ proj_acme: next }} />);
+    expect(screen.getByText("Delivery unconfirmed (1)")).toBeVisible();
+    expect(screen.getByText("Second · Local")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Mark as not sent" })).toHaveLength(1);
   });
 
   describe("archiving a session", () => {

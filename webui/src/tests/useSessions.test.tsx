@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { sessionTitle, useSessionHistory, useSessions } from "@/hooks/useSessions";
 import * as api from "@/lib/api";
+import type { ProjectsInvalidatedEvent } from "@/lib/projects-types";
 import { ClientProvider } from "@/providers/ClientProvider";
 import { folderAccessThreadFixture } from "@/tests/fixtures/folder-access-request";
 import { resetSessionPageCache } from "@/lib/session-page-cache";
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 function fakeClient() {
+  const workHandlers = new Set<(event: ProjectsInvalidatedEvent) => void>();
   const sessionUpdateHandlers = new Set<(chatId: string, scope?: string) => void>();
   const chatHandlers = new Map<string, Set<(event: { event: string; [key: string]: unknown }) => void>>();
   return {
@@ -43,6 +45,15 @@ function fakeClient() {
       for (const handler of chatHandlers.get(chatId) ?? []) handler(event);
     },
     getRunStartedAt: () => null,
+    onProjectsInvalidated: (handler: (event: ProjectsInvalidatedEvent) => void) => {
+      workHandlers.add(handler);
+      return () => workHandlers.delete(handler);
+    },
+    emitWork: (projectIds: string[] | null) => {
+      for (const handler of workHandlers) {
+        handler({ event: "projects_invalidated", reason: "work", project_ids: projectIds });
+      }
+    },
     onSessionUpdate: (handler: (chatId: string, scope?: string) => void) => {
       sessionUpdateHandlers.add(handler);
       return () => sessionUpdateHandlers.delete(handler);
@@ -269,6 +280,44 @@ describe("useSessions", () => {
 
     await waitFor(() => expect(result.current.sessions[0]?.title).toBe("生成的小标题"));
     expect(api.listSessions).toHaveBeenCalledTimes(2);
+  });
+
+  const chat = (id: string) => ({
+    key: `websocket:${id}`, channel: "websocket", chatId: id, title: id, preview: "",
+    createdAt: "2026-04-16T10:00:00Z", updatedAt: "2026-04-16T10:00:00Z",
+  });
+  const projectChat = {
+    ...chat("B"),
+    workspaceScope: { project_path: "/projects/P", project_name: "P", access_mode: "restricted" as const },
+  };
+
+  it.each([
+    { ids: ["P"], worker: projectChat },
+    { ids: null, worker: chat("C") },
+  ])("lists dispatched work without opening the chat ($ids)", async ({ ids, worker }) => {
+    const client = fakeClient();
+    vi.mocked(api.listSessions).mockResolvedValueOnce([chat("A")])
+      .mockResolvedValueOnce([chat("A"), worker]);
+    const { result } = renderHook(() => useSessions(), { wrapper: wrap(client) });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => client.emitWork(ids));
+    await waitFor(() => expect(result.current.sessions).toEqual([chat("A"), worker]));
+  });
+
+  it("keeps work announced during the initial sidebar load", async () => {
+    const client = fakeClient();
+    let release!: (rows: ReturnType<typeof chat>[]) => void;
+    const initial = new Promise<ReturnType<typeof chat>[]>((resolve) => { release = resolve; });
+    const rows = [chat("A"), projectChat, chat("C")];
+    vi.mocked(api.listSessions).mockReturnValueOnce(initial).mockResolvedValue(rows);
+    const { result } = renderHook(() => useSessions(), { wrapper: wrap(client) });
+    await act(async () => {
+      client.emitWork(["P"]);
+      client.emitWork(null);
+      release([chat("A")]);
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.sessions).toEqual(rows);
   });
 
   it("coalesces a same-task burst of session updates into one refresh", async () => {

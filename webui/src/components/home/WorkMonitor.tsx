@@ -1,71 +1,47 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CircleHelp, Folder, Loader2, ChevronDown } from "lucide-react";
+import { CircleHelp, Loader2, ChevronUp, Layers } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { dispatchStatusLabel } from "@/components/projects/DispatchStatusBadge";
 import { ProposalDecision } from "@/components/projects/WorkProposalCard";
 import { collectProjectSessions, formatObservedTimestamp } from "@/components/projects/project-format";
 import {
-  hasOpenRun, pendingDeliveries, rowRank, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
+  hasOpenRun, pendingDeliveries, sessionState, sessionStateLabel, sessionTitle, settledAt, shortStamp, sortRows, stateStyle,
   type SessionState,
 } from "@/components/projects/session-status";
 import { isWorkProposalStale } from "@/lib/workProposals";
 import { cn } from "@/lib/utils";
 import type {
-  ProjectOverviewPayload,
   ProjectsOverviewResponse,
   SessionAssignmentRowPayload,
-  WorkProposalPayload,
 } from "@/lib/projects-types";
 import type { HomeViewProps } from "./HomeView";
 
-/** Finished or idle rows shown per project before the rest fold away. */
-const VISIBLE_SETTLED_ROWS = 2;
+const RECENT_RESULTS = 3;
 
-interface WorkGroup {
-  id: string;
-  name: string;
-  project?: ProjectOverviewPayload;
-  rows: SessionAssignmentRowPayload[];
-  proposals: WorkProposalPayload[];
-}
-
-function groupRank({ project, rows, proposals }: WorkGroup): number {
-  if (proposals.length || project?.attention_items.some(item => !item.assignment_id)) return 0;
-  return rows.length ? rowRank(rows[0]) : 6;
-}
-
-function collectGroups(overview: ProjectsOverviewResponse, otherLabel: string): WorkGroup[] {
-  const requests = overview.work_proposals ?? [];
-  const groups: WorkGroup[] = overview.projects.filter(p => !p.archived).map(project => ({
-    id: project.id, name: project.name, project,
-    rows: sortRows(collectProjectSessions(project)),
-    proposals: requests.filter(p => p.project_id === project.id),
-  }));
+function recentSessions(overview: ProjectsOverviewResponse) {
   const yesterday = new Date();
   yesterday.setHours(0, 0, 0, 0);
   yesterday.setDate(yesterday.getDate() - 1);
-  const other = (overview.other_chats ?? []).filter(row =>
-    hasOpenRun(row) || row.attention.open_questions.length || row.attention.external_wait
-    || pendingDeliveries(row).length || sessionState(row) === "interrupted"
-    || Date.parse(settledAt(row) ?? "") >= yesterday.getTime());
-  const standalone = requests.filter(p => !p.project_id);
-  if (other.length || standalone.length) {
-    groups.push({ id: "other:", name: otherLabel, rows: sortRows(other), proposals: standalone });
+  const active: SessionAssignmentRowPayload[] = [];
+  const finished: { row: SessionAssignmentRowPayload; time: number }[] = [];
+  const projects = overview.projects.filter(project => !project.archived);
+  for (const row of [...projects.flatMap(collectProjectSessions), ...(overview.other_chats ?? [])]) {
+    const state = sessionState(row);
+    if (hasOpenRun(row, state) || row.attention.open_questions.length || row.attention.external_wait
+      || pendingDeliveries(row).length || state === "interrupted" || state === "unknown") {
+      active.push(row);
+    } else {
+      const time = Date.parse(settledAt(row) ?? "");
+      if (time >= yesterday.getTime()) finished.push({ row, time });
+    }
   }
-  // A request can belong to a project outside the loaded page. Never count it without showing it.
-  const known = new Set(groups.map(g => g.id));
-  for (const proposal of requests) {
-    if (!proposal.project_id || known.has(proposal.project_id)) continue;
-    const id = `other:${proposal.project_id ?? ""}`;
-    const group = groups.find(g => g.id === id);
-    if (group) group.proposals.push(proposal);
-    else groups.push({ id, name: proposal.project_name?.trim() || "", rows: [], proposals: [proposal] });
-  }
-  const live = (g: WorkGroup) => Number(g.rows.some(row => row.live_activity.state === "running"));
-  return groups.sort((a, b) => groupRank(a) - groupRank(b) || live(b) - live(a));
+  finished.sort((a, b) => b.time - a.time);
+  return [...sortRows(active), ...finished.slice(0, RECENT_RESULTS).map(item => item.row)];
 }
 
-function SessionRow({ row, onOpenChat }: {
+function SessionRow({ row, projectName, onOpenChat }: {
+  projectName?: string;
   row: SessionAssignmentRowPayload;
   onOpenChat: (sessionKey: string) => void;
 }) {
@@ -110,9 +86,10 @@ function SessionRow({ row, onOpenChat }: {
       <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color,
         state === "running" && "animate-spin motion-reduce:animate-none")} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[12px] font-medium leading-snug text-foreground">
+        <span className="block text-[13px] font-medium leading-snug text-foreground">
           {sessionTitle(row)}
         </span>
+        {projectName && <span className="block truncate text-[11px] leading-4 text-muted-foreground" title={projectName}>{projectName}</span>}
         <span className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
           <span className={cn("font-medium", color)}>{pending ? dispatchStatusLabel(deliveries[0], t) : sessionStateLabel(state, t)}</span>
           {stamp && time && <time dateTime={stamp} title={new Date(stamp).toLocaleString(i18n.language)}
@@ -130,42 +107,20 @@ function SessionRow({ row, onOpenChat }: {
   );
 }
 
-function ProjectGroup({ group, others, stale, transport, onOpenChat, onRefresh }: {
-  group: WorkGroup;
-  others: ProjectsOverviewResponse["other_chats"];
-  stale: boolean;
-} & Pick<HomeViewProps, "transport" | "onOpenChat" | "onRefresh">) {
-  const { t } = useTranslation();
-  const [showAll, setShowAll] = useState(false);
-  const { project, rows, proposals } = group;
-  const settled = rows.filter(row => rowRank(row) >= 4);
-  // Folding a single row would cost as much space as showing it.
-  const folded = settled.length > VISIBLE_SETTLED_ROWS + 1 ? settled.slice(VISIBLE_SETTLED_ROWS) : [];
-  const visible = showAll ? rows : rows.filter(row => !folded.includes(row));
-  const requests = project?.attention_items.filter(item => !item.assignment_id) ?? [];
-  const summary = project?.summary || project?.purpose || t("projects.activity.idle");
-
-  return (
-    <section className="border-t border-border/60 py-2.5 [overflow-wrap:anywhere]">
-      <h3 className="mb-1 flex items-start gap-2 text-[11.5px] font-medium leading-4 text-muted-foreground">
-        <Folder aria-hidden className="mt-px size-3.5 shrink-0" />
-        <span className="min-w-0">{group.name || t("projects.title")}</span>
-      </h3>
-      {proposals.map(p => <ProposalDecision key={p.proposal_id} proposal={p} transport={transport}
-        isStale={stale || isWorkProposalStale(p, project, others)} onRefresh={onRefresh} allowDismiss />)}
-      {requests.map(item =>
-        <p key={item.id} className="py-1 text-[12px] leading-snug text-amber-800 dark:text-amber-300">{item.prompt || item.title}</p>)}
-      {!rows.length && !proposals.length && !requests.length
-        && <p className="line-clamp-2 text-[12px] leading-snug text-muted-foreground">{summary}</p>}
-      {visible.map(row => <SessionRow key={row.assignment_id} row={row} onOpenChat={onOpenChat} />)}
-      {folded.length > 0 && <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}
-        className="-mx-2 flex min-h-8 items-center gap-2.5 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11">
-        <ChevronDown aria-hidden className={cn("size-4 shrink-0", showAll && "rotate-180")} />
-        {showAll ? t("projects.monitor.showFewer", "Show fewer")
-          : t("projects.monitor.showEarlier", { count: folded.length, defaultValue: "Show {{count}} more" })}
-      </button>}
-    </section>
-  );
+export function RecentSessions({ overview, onOpenChat, rows = recentSessions(overview) }: {
+  overview: ProjectsOverviewResponse;
+  onOpenChat: HomeViewProps["onOpenChat"];
+  rows?: SessionAssignmentRowPayload[];
+}) {
+  const projects = new Map(overview.projects.map(project => [project.id, project.name]));
+  return <div className="divide-y divide-border/50 border-t border-border/60 [overflow-wrap:anywhere]">
+    {rows.map(row => (
+      <div key={row.assignment_id}>
+        <SessionRow row={row} projectName={row.project_id ? projects.get(row.project_id) : undefined}
+          onOpenChat={onOpenChat} />
+      </div>
+    ))}
+  </div>;
 }
 
 type Props = Pick<HomeViewProps, "layout" | "onOpenChat" | "transport" | "onRefresh"> & {
@@ -176,14 +131,16 @@ type Props = Pick<HomeViewProps, "layout" | "onOpenChat" | "transport" | "onRefr
 export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, onRefresh }: Props) {
   const { t, i18n } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const groups = collectGroups(overview, t("projects.monitor.otherChats", "Other chats"));
-  const rows = groups.flatMap(g => g.rows);
-  const requests = groups.flatMap(g => g.proposals.map(p => ({
-    sending: p.sending,
-    unconfirmed: p.delivery_unconfirmed,
-    // Matches the card, which withholds Accept for an outdated request.
-    blocked: Boolean(p.blocked_reason) || isWorkProposalStale(p, g.project, overview.other_chats),
-  })));
+  const projects = overview.projects.filter(project => !project.archived);
+  const rows = recentSessions(overview);
+  const requests = (overview.work_proposals ?? []).map(proposal => {
+    const project = projects.find(p => p.id === proposal.project_id);
+    const outdated = isWorkProposalStale(proposal, project, overview.other_chats);
+    return { proposal, project, outdated, sending: proposal.sending,
+      unconfirmed: proposal.delivery_unconfirmed, blocked: Boolean(proposal.blocked_reason) || outdated };
+  });
+  const attention = projects.flatMap(project => project.attention_items.filter(item => !item.assignment_id));
+  const empty = !rows.length && !requests.length && !attention.length;
   const running = rows.filter(r => sessionState(r) === "running").length;
   const needs = requests.filter(p => !p.sending && !p.unconfirmed && !p.blocked).length + overview.needs_attention_count;
   const sending = requests.some(p => p.sending);
@@ -208,9 +165,20 @@ export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, on
 
   const content = <>
     {stale && <p className="border-t border-border/60 py-2 text-xs text-muted-foreground">{t("projects.monitor.last", "Last known status")} · {formatObservedTimestamp(overview.observed_at, i18n.language)}</p>}
-    {!groups.length && <p className="border-t border-border/60 py-3 text-[12px] leading-relaxed text-muted-foreground">{t("projects.live.noActiveProjects", "No active projects.")}</p>}
-    {groups.map(group => <ProjectGroup key={group.id} group={group} others={overview.other_chats} stale={stale} transport={transport}
-      onOpenChat={onOpenChat} onRefresh={onRefresh} />)}
+    {requests.map(({ proposal, project, outdated }) => (
+      <section key={proposal.proposal_id} className="border-t border-border/60 pt-2 [overflow-wrap:anywhere]">
+        <h3 className="text-xs font-medium text-muted-foreground">
+          {project?.name || proposal.project_name || t("projects.monitor.otherChats", "Other chats")}
+        </h3>
+        <ProposalDecision proposal={proposal} transport={transport} isStale={stale || outdated}
+          onRefresh={onRefresh} allowDismiss />
+      </section>
+    ))}
+    {attention.map(item => <p key={item.id} className="py-1 text-xs text-amber-800 dark:text-amber-300 [overflow-wrap:anywhere]">
+      {item.project_name} · {item.prompt || item.title}
+    </p>)}
+    {empty && !stale && <p className="border-t border-border/60 py-3 text-xs text-muted-foreground">{t("projects.activity.noRuns")}</p>}
+    {rows.length > 0 && <RecentSessions overview={overview} rows={rows} onOpenChat={onOpenChat} />}
   </>;
 
   if (layout === "rail") return <div data-testid="home-work-rail" className="min-w-0 px-2 text-[12px]">
@@ -219,19 +187,28 @@ export function WorkMonitor({ overview, layout, stale, transport, onOpenChat, on
       {summary && <p className="mt-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground">{summary}</p>}
     </header>{content}
   </div>;
-  if (!groups.length && !stale) return null;
-  return <div className="relative z-20 h-0 shrink-0" data-testid="home-work-strip">
-    <div className="pointer-events-none absolute inset-x-3 top-1.5 flex flex-col items-center" data-testid="live-work-strip">
-      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-        className="pointer-events-auto flex min-h-11 max-w-full items-center gap-2 rounded-full border bg-background px-4 text-xs font-medium shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {!stale && running > 0
-          ? <Loader2 aria-hidden className="size-4 shrink-0 animate-spin text-sky-700 motion-reduce:animate-none dark:text-sky-400" />
-          : !stale && needs > 0
-            ? <CircleHelp aria-hidden className="size-4 shrink-0 text-amber-700 dark:text-amber-400" /> : null}
-        <span className="min-w-0 py-1 text-left">{summary || heading}</span>
-        <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground", expanded && "rotate-180")} />
-      </button>
-      {expanded && <div className="pointer-events-auto mt-2 max-h-[65dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border bg-background px-4 shadow-lg [&>:first-child]:border-t-0">{content}</div>}
-    </div>
+  if (empty && !stale) return null;
+  return <div className="min-w-0 max-w-full" data-testid="home-work-strip">
+    <Popover open={expanded} onOpenChange={setExpanded}>
+      <PopoverTrigger asChild>
+        <button type="button" data-testid="live-work-strip" title={summary || heading}
+          aria-label={[heading, summary].filter(Boolean).join(" · ")}
+          className="thread-composer-workspace-action relative inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-compact px-2 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          {!stale && running > 0
+            ? <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-sky-700 motion-reduce:animate-none dark:text-sky-400" />
+            : !stale && needs > 0
+              ? <CircleHelp aria-hidden className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+              : <Layers aria-hidden className="size-3.5 shrink-0" />}
+          <span className="truncate">{summary || heading}</span>
+          <ChevronUp aria-hidden className={cn("size-3 shrink-0 max-[360px]:hidden", expanded && "rotate-180")} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" collisionPadding={10} sideOffset={6}
+        aria-label={heading} className="w-[min(24rem,calc(100vw-1.5rem))] border px-4">
+        <h2 className="py-2 text-xs font-medium">{heading}</h2>
+        {summary && <p className="pb-2 text-xs text-muted-foreground">{summary}</p>}
+        {content}
+      </PopoverContent>
+    </Popover>
   </div>;
 }

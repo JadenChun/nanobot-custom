@@ -3272,7 +3272,7 @@ export function ThreadComposer({
           isHero ? "max-w-[58rem]" : "max-w-[46rem]",
         )}>
           {showAboveInput ? (
-            <div className="flex min-w-0 items-center">{aboveInput}</div>
+            <div className={cn("flex min-w-0 items-center", homeMode && "max-w-[45%] shrink-0 empty:hidden")}>{aboveInput}</div>
           ) : null}
           {showContextControls ? (
             <div className="ml-auto flex min-w-0 items-center justify-end gap-1">

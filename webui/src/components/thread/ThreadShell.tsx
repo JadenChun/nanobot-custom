@@ -4001,6 +4001,32 @@ export function ThreadShell({
   const awaitingFirstMessage = Boolean(
     pendingFirstRef.current && (booting || (chatId && pendingFirstTargetChatId === chatId)),
   );
+  const effectiveChatPaneWidth =
+    chatPaneWidth > 0
+      ? chatPaneWidth
+      : shellWidth > 0
+        ? Math.max(0, shellWidth - (inspectorOpen && inspectorDocked ? 440 : 0))
+        : 0;
+  // The header button is available whenever a session exists, at every width (plan D6): it
+  // opens the summary menu. A pane with room for the right rail beside the message column
+  // (moving the column left on laptop-sized panes) shows the card, and the button toggles it.
+  const columnLayout = threadColumnLayout(
+    effectiveChatPaneWidth,
+    inspectorOpen && inspectorDocked ? MIN_DOCKED_CHAT_WIDTH : undefined,
+    Boolean(homeMode && homeWorkRail),
+    !hidePromptRail,
+  );
+  const sessionSummaryAvailable = Boolean(historyKey);
+  const sessionSummaryGutterAvailable = sessionSummaryAvailable
+    && !isMobileRuntimeActive()
+    && columnLayout.railFits
+    && !inspectorModal;
+  // With no explicit choice the card shows wherever it fits.
+  const sessionSummaryVisible = sessionSummaryGutterAvailable && (
+    sessionSummaryPreference === null || sessionSummaryPreference === "shown"
+  );
+  const showHomeWorkInSummary = Boolean(homeMode && homeWorkRail && sessionSummaryGutterAvailable);
+
   const composer = (
     <>
       {recoveryState ? (
@@ -4216,7 +4242,9 @@ export function ThreadShell({
         />
       ) : null}
       <ThreadComposer
-        aboveInput={!session && !historyKey && !openingConversation && !homeMode
+        aboveInput={homeMode
+          ? (showHomeWorkInSummary && sessionSummaryVisible ? null : liveWorkStrip)
+          : !session && !historyKey && !openingConversation
           && (!isMobileRuntimeActive() || mobileOwnerCapability()) ? (
           <HarnessControl
             value={activeHarness}
@@ -4450,30 +4478,6 @@ export function ThreadShell({
       </Button>
     </>
   ) : undefined;
-  const effectiveChatPaneWidth =
-    chatPaneWidth > 0
-      ? chatPaneWidth
-      : shellWidth > 0
-        ? Math.max(0, shellWidth - (inspectorOpen && inspectorDocked ? 440 : 0))
-        : 0;
-  // The header button is available whenever a session exists, at every width (plan D6): it
-  // opens the summary menu. A pane with room for the right rail beside the message column
-  // (moving the column left on laptop-sized panes) shows the card, and the button toggles it.
-  const columnLayout = threadColumnLayout(
-    effectiveChatPaneWidth,
-    inspectorOpen && inspectorDocked ? MIN_DOCKED_CHAT_WIDTH : undefined,
-    Boolean(homeMode && homeWorkRail),
-    !hidePromptRail,
-  );
-  const sessionSummaryAvailable = Boolean(historyKey);
-  const sessionSummaryGutterAvailable = sessionSummaryAvailable
-    && !isMobileRuntimeActive()
-    && columnLayout.railFits
-    && !inspectorModal;
-  // With no explicit choice the card shows wherever it fits.
-  const sessionSummaryVisible = sessionSummaryGutterAvailable && (
-    sessionSummaryPreference === null || sessionSummaryPreference === "shown"
-  );
   const sessionSummaryMenuOpen = sessionMenuOpen && sessionSummaryAvailable && !sessionSummaryGutterAvailable;
   const setSessionSummaryChoice = (shown: boolean) => {
     const value = shown ? "shown" : "hidden";
@@ -4613,7 +4617,6 @@ export function ThreadShell({
     onRevealFileChange: handleRevealFileChange,
     workspaceRefreshKey: turnEndRevision,
   };
-  const showHomeWorkInSummary = Boolean(homeMode && homeWorkRail && sessionSummaryGutterAvailable);
   const sessionSummaryCard = sessionSummaryRendered && historyKey && sessionSummaryGutterAvailable ? (
     showHomeWorkInSummary ? (
       <SessionSummaryCard
@@ -4929,7 +4932,6 @@ export function ThreadShell({
           </div>
         ) : null}
         {headerPortalTarget === undefined ? threadHeader : null}
-        {!(showHomeWorkInSummary && sessionSummaryVisible) ? liveWorkStrip : null}
         {!temporary && !homeMode && linkedAssignmentReconnect ? (
           <div
             data-testid="linked-chat-reconnect-banner"

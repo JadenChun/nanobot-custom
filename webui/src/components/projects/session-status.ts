@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { CircleAlert, CircleCheck, CircleHelp, Clock, Loader2, MinusCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleHelp, Circle, Clock, Dot, Loader2, Square } from "lucide-react";
 import type { SessionAssignmentRowPayload } from "@/lib/projects-types";
 import { formatObservedTimestamp } from "./project-format";
 
@@ -89,14 +89,19 @@ export function stateStyle(state: SessionState) {
       return { Icon: CircleHelp, color: "text-amber-700 dark:text-amber-400" };
     case "external":
       return { Icon: Clock, color: "text-amber-700 dark:text-amber-400" };
-    case "failed":
     case "interrupted":
+      return { Icon: CircleAlert, color: "text-amber-700 dark:text-amber-400" };
+    case "failed":
       return { Icon: CircleAlert, color: "text-destructive" };
     case "covered":
       return { Icon: CircleCheck, color: "text-emerald-700 dark:text-emerald-400" };
     case "running":
       return { Icon: Loader2, color: "text-sky-700 dark:text-sky-400" };
+    case "none":
+      return { Icon: Dot, color: "text-muted-foreground" };
+    case "stopped":
+      return { Icon: Square, color: "text-muted-foreground" };
     default:
-      return { Icon: MinusCircle, color: "text-muted-foreground" };
+      return { Icon: Circle, color: "text-muted-foreground" };
   }
 }

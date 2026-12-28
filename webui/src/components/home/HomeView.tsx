@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
   CircleHelp,
   Loader2,
   ShieldAlert,
@@ -12,23 +11,17 @@ import { collectDispatches, DispatchStatusBadge } from "@/components/projects/Di
 import { LiveWorkStrip } from "@/components/projects/LiveWorkStrip";
 import {
   collectProjectSessions,
-  formatActivityDirection,
-  formatModelMetadata,
-  formatSettlementResult,
   formatStripSummary,
 } from "@/components/projects/project-format";
 import { WorkProposalCard } from "@/components/projects/WorkProposalCard";
-import { sessionState } from "@/components/projects/session-status";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import type { WebUIMutationTransport } from "@/lib/api";
 import type {
-  ProjectOverviewPayload,
   ProjectsOverviewResponse,
-  SessionAssignmentRowPayload,
   WorkProposalPayload,
 } from "@/lib/projects-types";
 import { isWorkProposalStale } from "@/lib/workProposals";
-import { WorkMonitor } from "./WorkMonitor";
+import { RecentSessions, WorkMonitor } from "./WorkMonitor";
 
 export interface HomeViewProps {
   overview: ProjectsOverviewResponse | null;
@@ -45,47 +38,6 @@ export interface HomeViewProps {
   onDismissProposal?: (proposalId: string) => void;
   /** "rail" renders inside the right-gutter summary card; "pill" renders the floating strip. */
   layout?: "pill" | "rail";
-}
-
-interface RailProjectEntry {
-  project: ProjectOverviewPayload;
-  sessions: SessionAssignmentRowPayload[];
-  state: "running" | "interrupted" | "waiting" | "idle";
-}
-
-function isAskingRow(row: SessionAssignmentRowPayload): boolean {
-  return sessionState(row) === "question";
-}
-
-function isRunningRow(row: SessionAssignmentRowPayload): boolean {
-  return (
-    !isAskingRow(row)
-    && (
-      row.live_activity.state === "running"
-      || row.live_activity.state === "stopping"
-      || row.live_activity.state === "waiting_approval"
-    )
-  );
-}
-
-function isInterruptedRow(row: SessionAssignmentRowPayload): boolean {
-  return (
-    !isRunningRow(row)
-    && Boolean(
-      row.recovery_required
-      || row.progress.settlement_status === "interrupted"
-      || row.progress.last_settled_disposition === "interrupted",
-    )
-  );
-}
-
-function isWaitingRow(row: SessionAssignmentRowPayload): boolean {
-  return !isRunningRow(row) && !isInterruptedRow(row)
-    && (isAskingRow(row) || Boolean(row.attention.external_wait?.trim()));
-}
-
-function projectStateRank(state: RailProjectEntry["state"]): number {
-  return state === "running" ? 3 : state === "interrupted" ? 2 : state === "waiting" ? 1 : 0;
 }
 
 /**
@@ -170,39 +122,6 @@ export function HomeView({
       defaultValue: overlayItemCount === 1 ? "1 item to check" : "{{count}} items to check",
     })
     : null;
-
-  const railProjects = useMemo<RailProjectEntry[]>(() => {
-    if (accessRevoked || !overview) return [];
-    const entries: RailProjectEntry[] = [];
-    for (const project of overview.projects) {
-      if (project.archived) continue;
-      const projectSessions = [...collectProjectSessions(project)].sort((a, b) => {
-        const rankA = isRunningRow(a) ? 3 : isInterruptedRow(a) ? 2 : isWaitingRow(a) ? 1 : 0;
-        const rankB = isRunningRow(b) ? 3 : isInterruptedRow(b) ? 2 : isWaitingRow(b) ? 1 : 0;
-        return rankB - rankA;
-      });
-      // A run waiting for an answer is active, but it is not shown as running.
-      const asking = projectSessions.filter(isAskingRow).length;
-      const hasRunning = project.counts.active_runs > asking || projectSessions.some(isRunningRow);
-      const hasInterrupted = !hasRunning && projectSessions.some(isInterruptedRow);
-      const hasWaiting = !hasRunning && !hasInterrupted && (
-        project.counts.needs_attention > 0 || projectSessions.some(isWaitingRow)
-      );
-      entries.push({
-        project,
-        sessions: projectSessions,
-        state: hasRunning
-          ? "running"
-          : hasInterrupted
-            ? "interrupted"
-            : hasWaiting
-              ? "waiting"
-              : "idle",
-      });
-    }
-    entries.sort((a, b) => projectStateRank(b.state) - projectStateRank(a.state));
-    return entries;
-  }, [accessRevoked, overview]);
 
   // Work status shows questions on their own rows; approvals keep the notice below.
   if (overview?.work_proposals && !accessRevoked && (!showApprovalNotice || overview.other_chats?.length || overview.work_proposals.some(p => !p.project_id))) {
@@ -403,176 +322,7 @@ export function HomeView({
           </section>
         ) : null}
 
-        {/* Active projects & their sessions. Without an overview there is nothing to claim yet. */}
-        {!accessRevoked && overview ? (
-          <section className="space-y-1.5 border-t border-border/45 pt-3">
-            <div className="flex items-center justify-between px-0.5">
-              <h3 className="text-[12px] font-medium text-muted-foreground">
-                {t("projects.live.projectsHeading", { defaultValue: "Projects" })}
-              </h3>
-              {railProjects.length > 0 ? (
-                <span className="rounded-full bg-muted/65 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-muted-foreground">
-                  {railProjects.length}
-                </span>
-              ) : null}
-            </div>
-
-            {railProjects.length === 0 ? (
-              <p className="px-0.5 py-1 text-[12px] text-muted-foreground/80">
-                {t("projects.live.noActiveProjects", {
-                  defaultValue: "No active projects.",
-                })}
-              </p>
-            ) : (
-              <div className="divide-y divide-border/40">
-                {railProjects.map(({ project, sessions: projectSessions, state }) => {
-                  const projectSubtitle = project.summary?.trim() || project.purpose?.trim() || "";
-                  const openChatLabel = t("projects.actions.openChat", { defaultValue: "Open chat" });
-
-                  return (
-                    <div
-                      key={project.id}
-                      data-testid={`rail-project-${project.id}`}
-                      className="space-y-2 px-0.5 py-2.5 text-left first:pt-1.5 last:pb-0.5"
-                    >
-                      {/* Project header: status dot + Project Name + state */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 flex-1 items-start gap-2">
-                          <span
-                            className={
-                              state === "running"
-                                ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500 ring-2 ring-sky-500/25 motion-safe:animate-pulse"
-                                : state === "interrupted"
-                                  ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-destructive"
-                                  : state === "waiting"
-                                    ? "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/90"
-                                    : "mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/40"
-                            }
-                            aria-hidden
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="break-words text-[13px] font-medium leading-snug tracking-[-0.005em] text-foreground [overflow-wrap:anywhere]">
-                              {project.name}
-                            </p>
-                            {projectSessions.length === 0 && projectSubtitle ? (
-                              <p className="mt-0.5 break-words text-[12px] leading-[1.45] text-muted-foreground text-pretty [overflow-wrap:anywhere]">
-                                {projectSubtitle}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                        <span
-                          className={
-                            state === "running"
-                              ? "shrink-0 pt-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
-                              : state === "interrupted"
-                                ? "shrink-0 pt-0.5 text-[11px] font-medium text-destructive"
-                                : state === "waiting"
-                                  ? "shrink-0 pt-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400"
-                                  : "shrink-0 pt-0.5 text-[11px] text-muted-foreground/70"
-                          }
-                        >
-                          {state === "running"
-                            ? t("projects.activity.runningShort", { defaultValue: "Running" })
-                            : state === "interrupted"
-                              ? t("projects.activity.interruptedShort", { defaultValue: "Interrupted" })
-                              : state === "waiting"
-                                ? t("projects.attention.waitingShort", { defaultValue: "Waiting" })
-                                : t("projects.activity.idle", { defaultValue: "Idle" })}
-                        </span>
-                      </div>
-
-                      {/* Sessions belonging to this project */}
-                      {projectSessions.length > 0 ? (
-                        <div className="space-y-2 pl-3.5">
-                          {projectSessions.map((row) => {
-                            const running = isRunningRow(row);
-                            const interrupted = isInterruptedRow(row);
-                            const waiting = isWaitingRow(row);
-                            const asking = isAskingRow(row);
-                            const activity = formatActivityDirection(row.live_activity, t);
-                            const statusText = running
-                              ? activity.text
-                              : interrupted
-                                ? t("projects.activity.interruptedDetail", {
-                                  defaultValue: "Stopped mid-tool — check outputs before continuing.",
-                                })
-                                : asking
-                                  ? row.attention.open_questions.map((item) => item.prompt).join(" · ")
-                                  : waiting
-                                    ? row.attention.external_wait!.trim()
-                                    : formatSettlementResult(row.progress, t);
-                            const label = row.title?.trim() || row.role;
-                            const modelMeta = formatModelMetadata(row.model_preset, row.model_locality, t);
-
-                            return (
-                              <div
-                                key={row.assignment_id}
-                                className="group/session-row space-y-1"
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="min-w-0 flex-1 truncate text-[12px] leading-snug">
-                                    <span className="font-medium text-foreground/90">{label}</span>
-                                    {modelMeta ? (
-                                      <span className="text-[11px] text-muted-foreground/80">
-                                        {` · ${modelMeta}`}
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    aria-label={openChatLabel}
-                                    title={openChatLabel}
-                                    onClick={() => onOpenChat(row.session_key)}
-                                    className="-mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-[background-color,color,transform] duration-150 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.95] [@media(hover:hover)]:hover:bg-muted/70 [@media(pointer:coarse)]:h-9 [@media(pointer:coarse)]:w-9"
-                                  >
-                                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-                                  </button>
-                                </div>
-
-                                {row.active_dispatches?.some(item => item.status === "consumed"
-                                  && item.operation_id.startsWith("dispatch_prop_")) && (
-                                  <button type="button" onClick={() => onOpenChat(row.session_key)}
-                                    className="touch-target max-w-full truncate text-xs text-muted-foreground underline underline-offset-2">
-                                    {t("projects.monitor.sentTo", { defaultValue: "Sent to {{chat}}", chat: label })}
-                                  </button>
-                                )}
-                                {statusText ? (
-                                  <div
-                                    className={
-                                      interrupted
-                                        ? "space-y-0.5 border-l-2 border-destructive/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                        : waiting
-                                          ? "space-y-0.5 border-l-2 border-amber-500/50 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                          : running
-                                            ? "space-y-0.5 border-l-2 border-sky-500/55 pl-2.5 text-[12px] leading-[1.5] text-foreground/90"
-                                            : "text-[12px] leading-[1.5] text-muted-foreground"
-                                    }
-                                  >
-                                    {waiting ? (
-                                      <span className="block text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                                        {asking
-                                          ? t("projects.monitor.question", "Needs your answer")
-                                          : t("projects.attention.waiting", { defaultValue: "Waiting on you" })}
-                                      </span>
-                                    ) : null}
-                                    <p className="whitespace-pre-wrap break-words text-pretty [overflow-wrap:anywhere]">
-                                      {statusText}
-                                    </p>
-                                  </div>
-                                ) : null}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        ) : null}
+        {!accessRevoked && overview && <RecentSessions overview={overview} onOpenChat={onOpenChat} />}
 
         {isStale ? (
           <p
@@ -591,25 +341,20 @@ export function HomeView({
   }
 
   return (
-    <div
-      data-testid="home-work-strip"
-      className="pointer-events-none relative z-20 h-0 w-full shrink-0 overflow-visible"
-    >
-      <div className="absolute inset-x-0 top-1.5 z-20">
-        <LiveWorkStrip
-          overview={overview}
-          isStale={isStale}
-          staleReason={staleReason}
-          unavailable={unavailable}
-          accessRevoked={accessRevoked}
-          onOpenProjects={onOpenProjects}
-          onOpenChat={onOpenChat}
-          onRefresh={onRefresh}
-          extraBadge={extraBadge}
-          overlayContent={pendingItemsContent}
-          hasOverlayItems={hasOverlayItems}
-        />
-      </div>
+    <div data-testid="home-work-strip" className="min-w-0 max-w-full">
+      <LiveWorkStrip
+        overview={overview}
+        isStale={isStale}
+        staleReason={staleReason}
+        unavailable={unavailable}
+        accessRevoked={accessRevoked}
+        onOpenProjects={onOpenProjects}
+        onOpenChat={onOpenChat}
+        onRefresh={onRefresh}
+        extraBadge={extraBadge}
+        overlayContent={pendingItemsContent}
+        hasOverlayItems={hasOverlayItems}
+      />
     </div>
   );
 }

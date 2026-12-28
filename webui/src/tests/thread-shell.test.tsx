@@ -2339,20 +2339,29 @@ describe("ThreadShell", () => {
     const { rerender } = render(view(["fast", "steady"]));
     fireEvent.click(await screen.findByRole("button", { name: "fast" }));
     const picker = await screen.findByRole("dialog", { name: "Switch model for this chat" });
-    expect(within(picker).getAllByRole("option")).toHaveLength(1);
+    const initialOptions = within(picker).getAllByRole("option");
+    expect(initialOptions).toHaveLength(2);
+    expect(initialOptions[0]).toHaveAccessibleName("fast");
+    expect(initialOptions[0]).toHaveAttribute("aria-selected", "true");
     expect(within(picker).getByRole("option", { name: /^steady\b/ })).toBeInTheDocument();
 
     rerender(view(["fast", "catalog", "steady"]));
     await waitFor(() => {
       const options = within(picker).getAllByRole("option");
-      expect(options).toHaveLength(2);
-      expect(options[0]).toHaveAccessibleName("catalog");
-      expect(options[1]).toHaveAccessibleName("steady");
+      expect(options).toHaveLength(3);
+      expect(options[0]).toHaveAccessibleName("fast");
+      expect(options[1]).toHaveAccessibleName("catalog");
+      expect(options[2]).toHaveAccessibleName("steady");
     });
 
     rerender(view(["fast", "steady"]));
-    await waitFor(() => expect(within(picker).getAllByRole("option")).toHaveLength(1));
-    expect(within(picker).getByRole("option", { name: /^steady\b/ })).toBeInTheDocument();
+    await waitFor(() => {
+      const options = within(picker).getAllByRole("option");
+      expect(options).toHaveLength(2);
+      expect(options[0]).toHaveAccessibleName("fast");
+      expect(options[1]).toHaveAccessibleName("steady");
+    });
+    expect(within(picker).queryByRole("option", { name: /^catalog\b/ })).not.toBeInTheDocument();
   });
 
   it("uses the backend-resolved provider for an auto session preset", async () => {
@@ -2860,6 +2869,33 @@ describe("ThreadShell", () => {
       )),
     };
   }
+
+  it("shows Home work beside the composer controls only while the rail is absent", async () => {
+    const resize = stubThreadResizeObserver();
+    try {
+      const { container } = render(wrap(makeClient(), (
+        <ThreadShell session={session("home")} homeMode title="Home" onToggleSidebar={() => {}}
+          liveWorkStrip={<button>Work status</button>} homeWorkRail={<div>Recent work</div>} />
+      )));
+      const shell = container.querySelector("section")!;
+      const observer = resize.observers.find(entry => entry.elements.includes(shell))!;
+      const setWidth = (value: number) => {
+        Object.defineProperty(shell, "clientWidth", { configurable: true, value });
+        act(() => observer.callback([], observer as unknown as ResizeObserver));
+      };
+      for (const width of [390, 800]) {
+        setWidth(width);
+        const button = await screen.findByRole("button", { name: "Work status" });
+        expect(button.closest(".thread-composer-context-row")).toBeInTheDocument();
+        expect(screen.queryByText("Recent work")).toBeNull();
+      }
+      setWidth(1600);
+      expect(await screen.findByText("Recent work")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Work status" })).toBeNull();
+    } finally {
+      resize.restore();
+    }
+  });
 
   it("starts Home in Sandbox and lets the owner choose Full", async () => {
     const user = (await import("@testing-library/user-event")).default.setup();

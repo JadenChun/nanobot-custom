@@ -602,24 +602,24 @@ function Notes({ active }: { active: boolean }) {
   const keys = useRef(new Map<string, string>());
   return (
     <section
-      className="min-w-0 rounded-xl border border-border/70 bg-muted/20 p-4"
+      className="min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"
       aria-labelledby="board-notes"
     >
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
         <h2 id="board-notes" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
           <StickyNote className="size-4 text-muted-foreground" aria-hidden />
           {t("board.notes")}
           {ready && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{visible.length}{more && "+"}</span>}
         </h2>
+        <button
+          type="button"
+          className="flex min-h-11 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+          onClick={() => setNewNote({ id: "", revision: 0, body: "", title: "", pinned: false })}
+        >
+          <Plus className="size-4 shrink-0" aria-hidden />
+          {t("board.addNote", { defaultValue: "Take a note…" })}
+        </button>
       </div>
-      <button
-        type="button"
-        className="mb-2.5 flex min-h-11 w-full items-center gap-2 rounded-lg border border-border/70 bg-background px-3 text-left text-sm text-muted-foreground hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => setNewNote({ id: "", revision: 0, body: "", title: "", pinned: false })}
-      >
-        <Plus className="size-4 shrink-0" aria-hidden />
-        {t("board.addNote", { defaultValue: "Take a note…" })}
-      </button>
       {deleted && (
         <div role="status" className="mb-2.5 flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-[13px]">
           <span>
@@ -633,11 +633,11 @@ function Notes({ active }: { active: boolean }) {
         </div>
       )}
       {ready && !newNote && visible.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">
+        <p className="sr-only">
           {t("board.noNotes", { defaultValue: "No notes" })}
         </p>
       ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-2.5">
+        <div className="mt-2 grid min-w-0 grid-cols-1 gap-2.5 empty:mt-0">
           {(newNote ? [newNote, ...visible] : visible).map((n) => (
             <NoteEditor
               key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
@@ -932,12 +932,12 @@ export function BoardSections({ active }: { active: boolean }) {
   }, []);
   const list = useList<Reminder>(history ? "history" : "reminders", active);
   return (
-    <div className="board-tools grid min-w-0 grid-cols-1 items-start gap-5">
+    <div className="board-tools grid min-w-0 grid-cols-1 items-start gap-2">
       <section
-        className="min-w-0 rounded-xl border border-border/70 bg-muted/20 p-4"
+        className="min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"
         aria-labelledby="board-reminders"
       >
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <h2 id="board-reminders" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
             <Bell className="size-4 text-muted-foreground" aria-hidden />
             {t("board.reminders")}
@@ -953,7 +953,7 @@ export function BoardSections({ active }: { active: boolean }) {
           <ReminderRow r={r} key={r.id} />
         ))}
         {list.ready && !list.rows.length && (
-          <p className="text-[13px] text-muted-foreground">
+          <p className="sr-only">
             {t("board.noReminders", { defaultValue: "No reminders" })}
           </p>
         )}

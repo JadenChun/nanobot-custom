@@ -11,6 +11,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import type { ProjectsOverviewResponse } from "@/lib/projects-types";
 import { cn } from "@/lib/utils";
@@ -69,42 +70,41 @@ export function LiveWorkStrip({
         data-testid="live-work-strip"
         role="region"
         aria-label={t("projects.live.aria")}
-        className="pointer-events-none relative mx-auto flex w-full max-w-[46rem] justify-center px-3 sm:px-4"
+        className="min-w-0 max-w-full"
       >
-        <div className="pointer-events-auto relative inline-flex max-w-full flex-col rounded-full border border-border/75 bg-background/85 text-[12px] text-muted-foreground shadow-sm backdrop-blur-md">
-          <div className="flex min-h-9 items-center gap-1.5 px-3 py-1 sm:min-h-8">
-            <button
-              type="button"
-              disabled={!hasOverlayItems}
-              aria-expanded={hasOverlayItems ? expanded : undefined}
-              aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
-              onClick={() => {
-                if (hasOverlayItems) setExpanded((current) => !current);
-              }}
-              className="touch-target flex min-w-0 items-center gap-2 rounded-full text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60"
-            >
-              {unavailable ? (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <span className="truncate font-medium text-foreground">{t("projects.unavailable")}</span>
-                  <span className="shrink-0 rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    {t("projects.stale.badge")}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="truncate font-medium text-foreground">{extraBadge || t("projects.title")}</span>
-                </>
-              )}
-              {hasOverlayItems ? (
-                expanded ? (
-                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <Popover open={expanded} onOpenChange={setExpanded}>
+          <div className="flex items-center gap-1.5">
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                disabled={!hasOverlayItems}
+                aria-expanded={hasOverlayItems ? expanded : undefined}
+                aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
+                className="thread-composer-workspace-action relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-compact px-2 text-[11px] text-muted-foreground hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {unavailable ? (
+                  <>
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span className="truncate font-medium text-foreground">{t("projects.unavailable")}</span>
+                    <span className="shrink-0 rounded border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {t("projects.stale.badge")}
+                    </span>
+                  </>
                 ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                )
-              ) : null}
-            </button>
+                  <>
+                    <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="truncate font-medium text-foreground">{extraBadge || t("projects.title")}</span>
+                  </>
+                )}
+                {hasOverlayItems ? (
+                  expanded ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  )
+                ) : null}
+              </button>
+            </PopoverTrigger>
             {onRefresh && unavailable ? (
               <button
                 type="button"
@@ -116,14 +116,13 @@ export function LiveWorkStrip({
             ) : null}
           </div>
           {expanded && overlayContent ? (
-            <div
-              data-testid="home-work-overlay"
-              className="pointer-events-auto absolute left-1/2 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] w-[min(calc(100vw-1.5rem),47.5rem)] -translate-x-1/2 space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 p-2 shadow-lg backdrop-blur-md"
-            >
+            <PopoverContent side="top" align="start" collisionPadding={10} sideOffset={6}
+              data-testid="home-work-overlay" onOpenAutoFocus={event => event.preventDefault()}
+              className="w-[min(24rem,calc(100vw-1.5rem))] space-y-2 border text-xs">
               {overlayContent}
-            </div>
+            </PopoverContent>
           ) : null}
-        </div>
+        </Popover>
       </div>
     );
   }
@@ -145,64 +144,64 @@ export function LiveWorkStrip({
       data-testid="live-work-strip"
       role="region"
       aria-label={t("projects.live.aria")}
-      className="pointer-events-none relative mx-auto flex w-full max-w-[46rem] justify-center px-3 sm:px-4"
+      className="min-w-0 max-w-full"
     >
-      <div className="pointer-events-auto relative inline-flex max-w-full items-center rounded-full border border-border/75 bg-background/85 text-[12px] shadow-sm backdrop-blur-md transition-colors hover:border-border">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
-          onClick={() => setExpanded((current) => !current)}
-          className="touch-target flex min-h-9 min-w-0 items-center gap-2 rounded-full px-3.5 py-0.5 text-left transition-colors hover:bg-accent/35 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60 sm:min-h-8"
-        >
-          {overview.active_run_count > 0 ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
-          ) : (
-            <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-          <span className="shrink-0 font-medium text-foreground">
-            {summary}
-          </span>
-          {extraBadge ? (
-            <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
-              {extraBadge}
+      <Popover open={expanded} onOpenChange={setExpanded}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={t(expanded ? "projects.live.hide" : "projects.live.show")}
+            className="thread-composer-workspace-action relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-compact px-2 text-[11px] text-muted-foreground hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {overview.active_run_count > 0 ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground/75 motion-reduce:animate-none" aria-hidden />
+            ) : (
+              <Layers className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            )}
+            <span className="truncate font-medium text-foreground">
+              {summary}
             </span>
-          ) : null}
-          {topAttention ? (
-            <span
-              className="hidden min-w-0 truncate text-muted-foreground sm:inline"
-              title={`${topAttention.project_name}: ${topAttention.title || topAttention.prompt}`}
-            >
-              · {topAttention.project_name}: {topAttention.title || topAttention.prompt}
-            </span>
-          ) : null}
-          {isStale ? (
-            <span
-              data-testid="live-work-strip-stale"
-              title={
-                staleReason === "disconnected"
-                  ? t("projects.live.disconnected")
-                  : staleReason === "unavailable"
-                    ? t("projects.live.unavailable")
-                    : t("projects.stale.expired")
-              }
-              className="shrink-0 rounded border border-border/80 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-            >
-              {t("projects.stale.badge")}
-            </span>
-          ) : null}
-          {expanded ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          )}
-        </button>
+            {extraBadge ? (
+              <span className="shrink-0 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+                {extraBadge}
+              </span>
+            ) : null}
+            {topAttention ? (
+              <span
+                className="hidden min-w-0 truncate text-muted-foreground sm:inline"
+                title={`${topAttention.project_name}: ${topAttention.title || topAttention.prompt}`}
+              >
+                · {topAttention.project_name}: {topAttention.title || topAttention.prompt}
+              </span>
+            ) : null}
+            {isStale ? (
+              <span
+                data-testid="live-work-strip-stale"
+                title={
+                  staleReason === "disconnected"
+                    ? t("projects.live.disconnected")
+                    : staleReason === "unavailable"
+                      ? t("projects.live.unavailable")
+                      : t("projects.stale.expired")
+                }
+                className="shrink-0 rounded border border-border/80 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+              >
+                {t("projects.stale.badge")}
+              </span>
+            ) : null}
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            )}
+          </button>
+        </PopoverTrigger>
 
         {expanded ? (
-          <div
-            data-testid="live-work-strip-details"
-            className="pointer-events-auto absolute left-1/2 top-full z-30 mt-1.5 max-h-[min(65vh,34rem)] w-[min(calc(100vw-1.5rem),47.5rem)] -translate-x-1/2 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-background/95 shadow-lg backdrop-blur-md"
-          >
+          <PopoverContent side="top" align="start" collisionPadding={10} sideOffset={6}
+              data-testid="live-work-strip-details" onOpenAutoFocus={event => event.preventDefault()}
+              className="w-[min(24rem,calc(100vw-1.5rem))] space-y-2 border text-xs">
             {(topAttention || liveRows.length > 0 || !hasOverlayItems) ? (
               <div className="divide-y divide-border/60">
                 {topAttention ? (
@@ -299,9 +298,9 @@ export function LiveWorkStrip({
                 {overlayContent}
               </div>
             ) : null}
-          </div>
+          </PopoverContent>
         ) : null}
-      </div>
+      </Popover>
     </div>
   );
 }
