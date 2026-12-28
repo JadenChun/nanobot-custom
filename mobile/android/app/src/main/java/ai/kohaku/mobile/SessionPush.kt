@@ -95,7 +95,7 @@ object SessionPush {
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, packet, 0, 12))
         cipher.updateAAD("kohaku-push-v1".toByteArray())
         val event = JSONObject(String(cipher.doFinal(packet, 12, packet.size - 12), Charsets.UTF_8))
-        display(context, event)
+        display(context, event, fromPush = true)
     }
 
     fun resetVerification(context: Context) {
@@ -110,11 +110,11 @@ object SessionPush {
         if (!prefs(context).contains("wrapped")) return false
         val now = System.currentTimeMillis()
         display(context, JSONObject().put("id", id).put("chatId", chat).put("kind", kind)
-            .put("created", now).put("expires", now + 900_000))
+            .put("created", now).put("expires", now + 900_000), fromPush = false)
         return true
     }
 
-    private fun display(context: Context, event: JSONObject) {
+    private fun display(context: Context, event: JSONObject, fromPush: Boolean) {
         val settings = prefs(context)
         val now = System.currentTimeMillis()
         if (event.getLong("expires") <= now) return
@@ -122,9 +122,11 @@ object SessionPush {
         val kind = event.getString("kind")
         val stamp = event.getLong("created")
         val tag = "chat:$chat"
-        if (stamp < settings.getLong("latest:$chat", 0L)) return
+        if (fromPush && stamp < settings.getLong("push:$chat", 0L)) return
         if (!claim(context, event.getString("id"))) return
-        settings.edit().putLong("latest:$chat", stamp).apply()
+        val update = settings.edit().putLong("latest:$chat", now)
+        if (fromPush) update.putLong("push:$chat", stamp)
+        update.apply()
         if (kind != "test") {
             if (kind != "attention") {
                 RunKeepAliveRegistry.remove(chat)

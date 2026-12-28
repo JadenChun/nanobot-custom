@@ -52,6 +52,27 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 
 
+def _is_unregistered(response: httpx.Response) -> bool:
+    if response.status_code != 404:
+        return False
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    error = cast(dict[object, object], body).get("error")
+    if not isinstance(error, dict):
+        return False
+    details = cast(dict[object, object], error).get("details")
+    if not isinstance(details, list):
+        return False
+    return any(
+        isinstance(item, dict) and cast(dict[object, object], item).get("errorCode") == "UNREGISTERED"
+        for item in cast(list[object], details)
+    )
+
+
 class AndroidPush:
     def __init__(self, root: Path, credentials: Any) -> None:
         self.store = RemoteAccessStore(root)
@@ -151,6 +172,10 @@ class AndroidPush:
             db.execute(
                 "DELETE FROM devices WHERE device=? AND (pairing!=? OR public!=?)",
                 (device, pairing, public),
+            )
+            db.execute(
+                "DELETE FROM devices WHERE token=? AND device!=?",
+                (token, device),
             )
             if "other" not in categories:
                 db.execute("DELETE FROM queue WHERE device=? AND other=1", (device,))
@@ -299,10 +324,7 @@ class AndroidPush:
             )
             if response.is_success:
                 delay = None
-            elif response.status_code == 404 and any(
-                item.get("errorCode") == "UNREGISTERED"
-                for item in response.json().get("error", {}).get("details", [])
-            ):
+            elif _is_unregistered(response):
                 delay = -1
             else:
                 logger.warning(

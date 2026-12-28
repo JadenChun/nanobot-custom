@@ -1386,6 +1386,7 @@ class GatewayHTTPHandler:
             return True
         return path in {
             "/api/desktop/notify",
+            "/api/mobile/push",
             "/api/file-preview/open",
             "/api/webui/skills/install",
             "/api/webui/skills/update",
@@ -1471,7 +1472,7 @@ class GatewayHTTPHandler:
             if not isinstance(identity, AccessIdentity) or not identity.is_owner or payload is None:
                 return _http_error(403, "scope_denied")
             if self.android_push is None:
-                return _http_json_response({"enabled": False})
+                return _http_json_response({"enabled": False}, extra_headers=_NO_STORE_HEADERS)
             try:
                 result = await asyncio.to_thread(
                     self.android_push.configure, identity.installation_id, payload
@@ -1481,7 +1482,7 @@ class GatewayHTTPHandler:
             except Exception:
                 return _http_error(503, "Notification registration is unavailable.")
             self.android_push.wake.set()
-            return _http_json_response(result)
+            return _http_json_response(result, extra_headers=_NO_STORE_HEADERS)
 
         # Token issue endpoint
         if self.config.token_issue_path:

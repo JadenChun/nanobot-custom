@@ -216,3 +216,165 @@ async def test_queued_completion_not_delivered_after_access_changes(
     finally:
         sender.cancel()
         await asyncio.gather(sender, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_token_reassignment_on_repair(paired_phone, monkeypatch):
+    store, push, _, public_key = paired_phone
+    store.add_device(
+        installation_id="phone2",
+        label="Phone 2",
+        scopes=("owner", "chat.read", "chat.write", "media.read", "attachment.write"),
+        refresh_token="",
+        refresh_expires_at=0.0,
+        proof=DeviceProofRecord(
+            fingerprint="c" * 64,
+            generation=2,
+            origin="https://example.com",
+            pairing_id="p2",
+            cancel_digest="d" * 64,
+        ),
+    )
+    push.configure(
+        "phone",
+        {
+            "token": "shared-token",
+            "publicKey": public_key,
+            "categories": ["completed", "other"],
+        },
+    )
+    await push.publish("old-chat", {"event": "turn_end", "turn_id": "t-old"})
+
+    reassigned = push.configure(
+        "phone2",
+        {
+            "token": "shared-token",
+            "publicKey": public_key,
+            "categories": ["completed", "other"],
+        },
+    )
+    assert reassigned["enabled"] is True
+    assert isinstance(reassigned["wrapped"], str) and reassigned["wrapped"]
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key_2 = base64.b64encode(
+        private_key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    ).decode("ascii")
+    reassigned_2 = push.configure(
+        "phone2",
+        {
+            "token": "shared-token",
+            "publicKey": public_key_2,
+            "categories": ["completed", "other"],
+        },
+    )
+    key = private_key.decrypt(
+        base64.b64decode(reassigned_2["wrapped"]),
+        padding.OAEP(
+            mgf=padding.MGF1(hashes.SHA1()),
+            algorithm=hashes.SHA256(),
+            label=None,
+        ),
+    )
+    await push.publish("new-chat", {"event": "turn_end", "turn_id": "t-new"})
+
+    delivered = []
+    sent = asyncio.Event()
+
+    async def post(client, url, *, headers, json):
+        delivered.append(json)
+        sent.set()
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    sender = asyncio.create_task(push.run())
+    try:
+        await asyncio.wait_for(sent.wait(), timeout=5)
+        await asyncio.sleep(0.2)
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+
+    assert len(delivered) == 1
+    ciphertext = base64.b64decode(delivered[0]["message"]["data"]["v1"])
+    event = json.loads(AESGCM(key).decrypt(ciphertext[:12], ciphertext[12:], b"kohaku-push-v1"))
+    assert event["chatId"] == "new-chat"
+
+
+@pytest.mark.asyncio
+async def test_non_json_404_settles_without_deleting_device(paired_phone, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    _, push, _, public_key = paired_phone
+    push.configure(
+        "phone",
+        {
+            "token": "device-token",
+            "publicKey": public_key,
+            "categories": ["completed", "other"],
+        },
+    )
+    await push.publish("chat", {"event": "turn_end", "turn_id": "t-404"})
+
+    attempted = asyncio.Event()
+
+    async def post(client, url, *, headers, json):
+        attempted.set()
+        return httpx.Response(404, text="not found", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    sender = asyncio.create_task(push.run())
+    try:
+        await asyncio.wait_for(attempted.wait(), timeout=5)
+        await asyncio.sleep(0.2)
+    finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+
+    with closing(sqlite3.connect(push.path)) as db:
+        device_row = db.execute("SELECT device FROM devices WHERE device='phone'").fetchone()
+        queue_row = db.execute("SELECT due, attempts FROM queue WHERE device='phone'").fetchone()
+    assert device_row == ("phone",)
+    assert queue_row is not None
+    assert queue_row[0] is None
+    assert queue_row[1] == 1
+
+
+@pytest.mark.asyncio
+async def test_mobile_push_http_guard_and_no_store(paired_phone):
+    from kohaku.remote.edge import AccessIdentity
+    from kohaku.webui.ws_http import (
+        _WEBUI_MUTATION_PAYLOAD_ATTR,
+        _WEBUI_MUTATION_REQUEST_ATTR,
+        GatewayHTTPHandler,
+    )
+
+    _, push, _, _ = paired_phone
+    handler = object.__new__(GatewayHTTPHandler)
+    handler.settings_routes = SimpleNamespace(is_mutation_path=lambda _path: False)
+    handler.android_push = push
+    assert handler._is_webui_mutation_path("/api/mobile/push") is True
+
+    identity = AccessIdentity(
+        installation_id="phone",
+        scopes=("owner", "chat.read"),
+        expires_at=9999999999.0,
+        generation=1,
+    )
+    connection = SimpleNamespace(mobile_identity=identity)
+    request = SimpleNamespace(
+        path="/api/mobile/push",
+        **{_WEBUI_MUTATION_REQUEST_ATTR: True, _WEBUI_MUTATION_PAYLOAD_ATTR: {"disable": True}},
+    )
+    response = await handler._dispatch_resolved(connection, request, "/api/mobile/push")
+    assert response.status_code == 200
+    assert response.headers.get("Cache-Control") == "no-store"
+
+    handler.android_push = None
+    disabled_response = await handler._dispatch_resolved(connection, request, "/api/mobile/push")
+    assert disabled_response.status_code == 200
+    assert disabled_response.headers.get("Cache-Control") == "no-store"
