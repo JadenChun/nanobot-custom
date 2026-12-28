@@ -73,6 +73,7 @@ from kohaku.webui.ws_http import attached_mobile_identity
 if TYPE_CHECKING:
     from kohaku.bus.events import CommittedUserInput
     from kohaku.bus.outbound_events import ProgressEvent
+    from kohaku.remote.push import AndroidPush
     from kohaku.security.desktop_permissions import WorkspacePermissionProjection
     from kohaku.security.workspace_access import WorkspaceScope
     from kohaku.workspace_access_recovery import FolderAccessRequest, WorkspaceScopePayload
@@ -969,7 +970,7 @@ class WebSocketChannel(BaseChannel):
             try:
                 await asyncio.shield(startup)
                 watcher = asyncio.create_task(owner.watch(stop_event))
-                push = self.gateway.http.android_push
+                push = self._android_push()
                 if push is not None:
                     sender = asyncio.create_task(push.run())
                 await runner()
@@ -1666,6 +1667,12 @@ class WebSocketChannel(BaseChannel):
         for connection in conns:
             await self._safe_send_to(connection, raw, label=" stream ")
 
+    def _android_push(self) -> AndroidPush | None:
+        from kohaku.remote.push import AndroidPush
+
+        push: object = getattr(getattr(self.gateway, "http", None), "android_push", None)
+        return push if isinstance(push, AndroidPush) else None
+
     async def send_payload(
         self,
         chat_id: str,
@@ -1725,7 +1732,7 @@ class WebSocketChannel(BaseChannel):
                 # recover the latter from session history after a gateway restart.
                 clear_websocket_turn_if_current(chat_id, turn_owner)
             self._clear_stream_buffers(chat_id)
-        push = self.gateway.http.android_push
+        push = self._android_push()
         if push is not None and persisted and self._temporary_chats.should_persist_transcript(chat_id):
             from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
 

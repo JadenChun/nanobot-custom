@@ -186,8 +186,15 @@ def build_mobile_edge(
         standard_handler=standard_handler,
         superagent_provider=lambda: _http_capability(http, "superagent"),
         board_provider=lambda: _http_capability(http, "board"),
-        push_provider=lambda: getattr(http, "android_push", None) is not None,
+        push_provider=lambda: _has_android_push(http),
     )
+
+
+def _has_android_push(http: Any) -> bool:
+    """Return True only when the gateway has a real AndroidPush instance."""
+    from kohaku.remote.push import AndroidPush
+
+    return isinstance(getattr(http, "android_push", None), AndroidPush)
 
 
 def _http_capability(http: Any, name: str) -> bool:
