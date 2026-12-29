@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, TypeVar, runtime_checkable
 
 from kohaku.agent.approvals import (
     PendingTurnApproval,
@@ -91,8 +92,18 @@ class ExternalBridgedTool:
     parameters: dict[str, object]
 
 
+_T = TypeVar("_T")
+
+
 class BridgedToolCallHooks(Protocol):
     """Per-turn host bridge hooks owned by ``ExternalHarnessRunner``."""
+
+    async def run_bridged_task(
+        self,
+        factory: Callable[[], Awaitable[_T]],
+        *,
+        context: contextvars.Context | None = None,
+    ) -> _T: ...
 
     async def prepare_bridged_call(
         self,

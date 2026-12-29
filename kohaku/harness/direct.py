@@ -370,7 +370,10 @@ async def run_direct_turn(
                     if ctx_aware is not None and outer_ctx is not None and bound_ctx is not outer_ctx:
                         ctx_aware.set_context(outer_ctx)
 
-            raw = await asyncio.create_task(_invoke(), context=turn_contextvars.copy())
+            if hooks is not None:
+                raw = await hooks.run_bridged_task(_invoke, context=turn_contextvars.copy())
+            else:
+                raw = await asyncio.create_task(_invoke(), context=turn_contextvars.copy())
             if isinstance(raw, ToolOutcome) and hooks is not None and (
                 raw.media_artifacts or raw.session_artifacts
             ):

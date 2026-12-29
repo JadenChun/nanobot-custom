@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import cast
 
 from aiohttp import web
+from loguru import logger
 
 from kohaku.harness.backend import ExternalBridgedTool
 
@@ -161,6 +162,11 @@ class LoopbackMCPBridge:
             try:
                 result = await self._execute_tool(name, arguments)
             except Exception as exc:
+                logger.opt(exception=True).warning(
+                    "LoopbackMCPBridge tool call failed for tool={!r}: {}",
+                    name,
+                    type(exc).__name__,
+                )
                 return web.json_response(
                     {
                         "jsonrpc": "2.0",

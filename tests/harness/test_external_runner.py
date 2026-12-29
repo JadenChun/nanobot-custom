@@ -458,3 +458,357 @@ async def test_approval_waiter_is_dismissed_by_its_owner(store, cancel):
         assert await registry.request(
             request, ExternalToolCall("tool", "exec", {"command": "pytest"}), "Allow?", True,
         ) == "deny"
+
+
+async def test_bridged_mcp_call_after_prior_batch_runs_under_real_execution_owner(store):
+    import aiohttp
+
+    from kohaku.agent.tools.base import Tool
+    from kohaku.agent.tools.context import (
+        RequestContext,
+        current_request_context,
+        request_context,
+    )
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.turn import TurnContext
+    from kohaku.events import EventSink
+    from kohaku.harness.direct import run_direct_turn
+    from kohaku.harness.mcp_bridge import LoopbackMCPBridge
+    from kohaku.security.workspace_access import build_workspace_scope
+
+    key = "test:bridged-real-owner"
+    session = Session(key, messages=[{"role": "user", "content": "Check org."}])
+    store.save(session)
+    store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+
+    observed: list[tuple[str, str]] = []
+    owner_ref: list[object] = []
+
+    class _ProbeTool(Tool):
+        @property
+        def name(self):
+            return "mcp_probe"
+
+        @property
+        def description(self):
+            return "Probe bridged MCP tool."
+
+        @property
+        def parameters(self):
+            return {"type": "object", "properties": {"id": {"type": "string"}}}
+
+        async def execute(self, **kwargs):
+            owner_ref[0].validate_dispatch()
+            req_ctx = current_request_context()
+            assert req_ctx is not None and req_ctx.tool_execution is not None
+            observed.append((req_ctx.tool_execution.tool_name, req_ctx.tool_execution.tool_call_id))
+            return f"org:{kwargs.get('id')}"
+
+    class _NoopPermissions:
+        def is_current_full_reference(self, _ref):
+            return False
+
+        def register_native_stdin(self, *_args, **_kwargs):
+            return True
+
+        def unregister_native_stdin(self, *_args, **_kwargs):
+            return None
+
+    async def script(request, approve):
+        del approve
+        # First batch settles completely so ordinal 0 is already completed.
+        yield ExternalToolIntent(ExternalToolCall("exec-1", "exec", {"command": "git status"}))
+        yield ExternalToolBatchReady()
+        yield ExternalToolResult("exec-1", "clean")
+        # Second batch omits ExternalToolBatchReady (Antigravity ACP behavior).
+        yield ExternalToolIntent(ExternalToolCall("mcp-1", "mcp_probe", {"id": "org-1"}))
+        bridge = LoopbackMCPBridge(request.bridged_tools, request.execute_bridged_tool)
+        await bridge.start()
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.post(
+                    bridge.url,
+                    headers={"Authorization": f"Bearer {bridge.auth_token}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "mcp_probe", "arguments": {"id": "org-1"}},
+                    },
+                ) as resp:
+                    assert resp.status == 200
+                    payload = await resp.json()
+                    assert payload["result"]["isError"] is False
+                    assert payload["result"]["content"][0]["text"] == "org:org-1"
+        finally:
+            await bridge.close()
+        yield ExternalToolResult("mcp-1", "org:org-1")
+        yield ExternalTurnFinished()
+
+    tools = ToolRegistry()
+    tools.register(_ProbeTool())
+    runner = ExternalHarnessRunner({"antigravity_acp": ScriptedBackend(script)})
+    try:
+        async with acquire_execution(store, key, run_id="bridged-real") as owner:
+            owner_ref.append(owner)
+            writer = SourceTurnWriter(store.source, owner, run_id="bridged-real")
+            req_ctx = RequestContext(
+                channel="websocket",
+                chat_id="bridged-real",
+                session_key=key,
+                source_state=owner.read_snapshot().state,
+            )
+            with request_context(req_ctx):
+                await run_direct_turn(
+                    runner,
+                    context=TurnContext(
+                        run_id="bridged-real",
+                        session_key=key,
+                        source_writer=writer,
+                        execution_owner=owner,
+                    ),
+                    binding=SessionHarnessBinding("external", "antigravity_acp", None, None, 0),
+                    scope=build_workspace_scope(store.workspace, "restricted"),
+                    prompt="check org",
+                    runtime=LLMRuntime(
+                        type("P", (), {"provider_name": "antigravity"})(),
+                        "antigravity/gemini-4-neon",
+                        GenerationSettings(),
+                        4096,
+                    ),
+                    policy=ExternalToolPolicy(write_scope=(), allow_bridged_tools=True),
+                    permissions=_NoopPermissions(),
+                    hook=CaptureHook(),
+                    events=EventSink(),
+                    usage_source="user",
+                    private_roots=(),
+                    is_closing=lambda: False,
+                    workspace_is_authorized=lambda: True,
+                    tools=tools,
+                    persist_session_binding=False,
+                )
+        assert observed == [("mcp_probe", "mcp-1")]
+        events = store.source.load_source_snapshot(key).events
+        tool_events = [e for e in events if e.get("role") == "tool"]
+        assert [(e["tool_call_id"], e["name"], e["_outcome_status"]) for e in tool_events] == [
+            ("exec-1", "exec", "ok"),
+            ("mcp-1", "mcp_probe", "ok"),
+        ]
+        assert events[-1]["_external_outcome"] == "completed"
+    finally:
+        await runner.shutdown()
+
+
+async def test_concurrent_and_fallback_bridged_calls_under_real_execution_owner(store):
+    hooks_slot = []
+    batch_calls = 0
+
+    async def script(request, approve):
+        del request, approve
+        hooks = hooks_slot[0]
+        # Open batch forces fallback identity minting from unregistered tasks.
+        yield ExternalToolIntent(ExternalToolCall("open-1", "exec", {"command": "sleep 1"}))
+        yield ExternalToolBatchReady()
+        fallback_a, fallback_b = await asyncio.gather(
+            asyncio.create_task(hooks.prepare_bridged_call("mcp_a", {"i": 1})),
+            asyncio.create_task(hooks.prepare_bridged_call("mcp_b", {"i": 2})),
+        )
+        assert fallback_a[0] is None and fallback_a[1] is not None
+        assert fallback_b[0] is None and fallback_b[1] is not None
+        assert fallback_a[1].execution_id != fallback_b[1].execution_id
+        yield ExternalToolResult("open-1", "done")
+
+        # Queued intent without ExternalToolBatchReady + two concurrent callers:
+        # begin_tool_batch must fire once, one caller claims mcp-c, the other falls back.
+        yield ExternalToolIntent(ExternalToolCall("mcp-c", "mcp_c", {"i": 3}))
+        res_1, res_2 = await asyncio.gather(
+            asyncio.create_task(hooks.prepare_bridged_call("mcp_c", {"i": 3})),
+            asyncio.create_task(hooks.prepare_bridged_call("mcp_c", {"i": 3})),
+        )
+        claimed = [r[0] for r in (res_1, res_2) if r[0] is not None]
+        fallbacks = [r[0] for r in (res_1, res_2) if r[0] is None]
+        assert claimed == ["mcp-c"]
+        assert len(fallbacks) == 1
+        assert res_1[1] is not None and res_2[1] is not None
+        yield ExternalToolResult("mcp-c", "ok-c")
+        yield ExternalTurnFinished()
+
+    runner = ExternalHarnessRunner(ScriptedBackend(script))
+    try:
+        async with request_for(store, "concurrent-bridged") as request:
+            orig_begin = request.writer.begin_tool_batch
+
+            def counting_begin(payload):
+                nonlocal batch_calls
+                batch_calls += 1
+                return orig_begin(payload)
+
+            request.writer.begin_tool_batch = counting_begin
+            request = replace(request, on_bridged_hooks_ready=hooks_slot.append)
+            outcome = await runner.run(request)
+        assert outcome.status == "completed"
+        assert batch_calls == 2
+        events = store.source.load_source_snapshot("test:external").events
+        tool_events = [e for e in events if e.get("role") == "tool"]
+        assert [(e["tool_call_id"], e["name"], e["_outcome_status"]) for e in tool_events] == [
+            ("open-1", "exec", "ok"),
+            ("mcp-c", "mcp_c", "ok"),
+        ]
+    finally:
+        await runner.shutdown()
+
+
+async def test_write_batch_is_atomic_when_begin_tool_batch_fails(store):
+    from kohaku.harness.runner import _Turn
+
+    async with request_for(store, "atomic-batch") as request:
+        turn = _Turn(request)
+
+        def fail_begin(_payload):
+            raise RuntimeError("boom")
+
+        request.writer.begin_tool_batch = fail_begin
+        await turn.tool_intent(ExternalToolCall("c1", "mcp_probe", {"x": 1}))
+        with pytest.raises(RuntimeError, match="boom"):
+            await turn.write_batch()
+        assert turn.active_calls == {}
+        assert "c1" in turn.queued_calls
+
+
+async def test_stop_during_inflight_loopback_mcp_bridged_call_cancels_promptly(store):
+    import aiohttp
+
+    from kohaku.agent.tools.base import Tool
+    from kohaku.agent.tools.context import RequestContext, request_context
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.turn import TurnContext
+    from kohaku.events import EventSink
+    from kohaku.harness.direct import run_direct_turn
+    from kohaku.harness.mcp_bridge import LoopbackMCPBridge
+    from kohaku.security.workspace_access import build_workspace_scope
+
+    key = "test:bridged-stop"
+    session = Session(key, messages=[{"role": "user", "content": "Wait forever."}])
+    store.save(session)
+    store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+
+    entered = asyncio.Event()
+    owner_ref: list[object] = []
+
+    class _BlockingTool(Tool):
+        @property
+        def name(self):
+            return "mcp_block"
+
+        @property
+        def description(self):
+            return "Block until cancelled."
+
+        @property
+        def parameters(self):
+            return {"type": "object", "properties": {}}
+
+        async def execute(self, **_kwargs):
+            owner_ref[0].validate_dispatch()
+            entered.set()
+            await asyncio.Future()
+            return "never"
+
+    class _NoopPermissions:
+        def is_current_full_reference(self, _ref):
+            return False
+
+        def register_native_stdin(self, *_args, **_kwargs):
+            return True
+
+        def unregister_native_stdin(self, *_args, **_kwargs):
+            return None
+
+    async def script(request, approve):
+        del approve
+        yield ExternalToolIntent(ExternalToolCall("blk-1", "mcp_block", {}))
+        bridge = LoopbackMCPBridge(request.bridged_tools, request.execute_bridged_tool)
+        await bridge.start()
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.post(
+                    bridge.url,
+                    headers={"Authorization": f"Bearer {bridge.auth_token}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {"name": "mcp_block", "arguments": {}},
+                    },
+                ) as resp:
+                    await resp.text()
+        finally:
+            await bridge.close()
+        yield ExternalToolResult("blk-1", "never")
+        yield ExternalTurnFinished()
+
+    tools = ToolRegistry()
+    tools.register(_BlockingTool())
+    runner = ExternalHarnessRunner({"antigravity_acp": ScriptedBackend(script)})
+
+    async def run_turn():
+        async with acquire_execution(store, key, run_id="bridged-stop") as owner:
+            owner_ref.append(owner)
+            writer = SourceTurnWriter(store.source, owner, run_id="bridged-stop")
+            req_ctx = RequestContext(
+                channel="websocket",
+                chat_id="bridged-stop",
+                session_key=key,
+                source_state=owner.read_snapshot().state,
+            )
+            with request_context(req_ctx):
+                return await run_direct_turn(
+                    runner,
+                    context=TurnContext(
+                        run_id="bridged-stop",
+                        session_key=key,
+                        source_writer=writer,
+                        execution_owner=owner,
+                    ),
+                    binding=SessionHarnessBinding("external", "antigravity_acp", None, None, 0),
+                    scope=build_workspace_scope(store.workspace, "restricted"),
+                    prompt="block",
+                    runtime=LLMRuntime(
+                        type("P", (), {"provider_name": "antigravity"})(),
+                        "antigravity/gemini-4-neon",
+                        GenerationSettings(),
+                        4096,
+                    ),
+                    policy=ExternalToolPolicy(write_scope=(), allow_bridged_tools=True),
+                    permissions=_NoopPermissions(),
+                    hook=CaptureHook(),
+                    events=EventSink(),
+                    usage_source="user",
+                    private_roots=(),
+                    is_closing=lambda: False,
+                    workspace_is_authorized=lambda: True,
+                    tools=tools,
+                    persist_session_binding=False,
+                )
+
+    task = asyncio.create_task(run_turn())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5.0)
+        await asyncio.wait_for(runner.stop(key), timeout=5.0)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5.0)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await runner.shutdown()

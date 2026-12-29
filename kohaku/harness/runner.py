@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 from collections import deque
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from loguru import logger
 
@@ -53,6 +54,13 @@ if TYPE_CHECKING:
         SourceToolIntentBinding,
     )
 
+_T = TypeVar("_T")
+_OwnerSpawnRequest = tuple[
+    Callable[[], Awaitable[object]],
+    contextvars.Context | None,
+    asyncio.Future[asyncio.Task[object]],
+]
+
 CLAUDE_TOOL_NAMES: dict[str, str] = dict(CLAUDE_SDK_SPEC.native_to_canonical)
 _CONTINUATION_PROMPT = (
     "[Internal continuation {round}/{limit}] Your previous turn reached its turn budget. "
@@ -80,6 +88,7 @@ class _Session:
     idle_timer: asyncio.TimerHandle | None = None
     closing: asyncio.Task[None] | None = None
     active: asyncio.Task[object] | None = None
+    active_turn: _Turn | None = None
     done: asyncio.Future[None] | None = None
     stopping: bool = False
 
@@ -187,8 +196,7 @@ class ExternalHarnessRunner:
         done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         session.done = done
         turn = _Turn(request)
-        if request.on_bridged_hooks_ready is not None:
-            request.on_bridged_hooks_ready(turn)
+        session.active_turn = turn
         reusable = False
 
         async def approve(
@@ -231,6 +239,9 @@ class ExternalHarnessRunner:
                 raise
 
         try:
+            if request.on_bridged_hooks_ready is not None:
+                turn.start_owner_bridge()
+                request.on_bridged_hooks_ready(turn)
             if session.incarnation != incarnation:
                 await session.close_process_inline()
                 session.incarnation = incarnation
@@ -306,6 +317,7 @@ class ExternalHarnessRunner:
                 next_request = replace(request, image_paths=(), prompt="\n\n".join(prompts))
             if turn.status == "exhausted" and not session.stopping and request.is_authorized():
                 await self._write_handoff(session, turn, request, approve)
+            await turn.close_owner_bridge()
             outcome = await turn.finish(session.session_id)
             reusable = (
                 request.retain_process and outcome.status == "completed" and session.session_id is not None
@@ -335,6 +347,7 @@ class ExternalHarnessRunner:
         finally:
             self.approvals.cancel_for_run(request.run_id)
             try:
+                await turn.close_owner_bridge()
                 if not reusable:
                     try:
                         await session.close_process_inline()
@@ -356,7 +369,9 @@ class ExternalHarnessRunner:
                             type(exc).__name__,
                         )
             finally:
+                await turn.close_owner_bridge()
                 session.active = None
+                session.active_turn = None
                 done.set_result(None)
                 if not request.retain_process:
                     self._sessions.pop(request.session_key, None)
@@ -435,6 +450,8 @@ class ExternalHarnessRunner:
                 raise RuntimeError("Stop must run outside the active turn.")
             if not session.stopping:
                 session.stopping = True
+                if session.active_turn is not None:
+                    session.active_turn.cancel_bridged_tasks()
                 session.active.cancel()
             if session.done is not None:
                 await asyncio.shield(session.done)
@@ -480,9 +497,176 @@ class _Turn:
         str, deque[tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]]
     ] = field(default_factory=dict)
     intent_arrived: asyncio.Event = field(default_factory=asyncio.Event)
+    batch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _owner_bridge_queue: asyncio.Queue[_OwnerSpawnRequest] | None = None
+    _owner_bridge_task: asyncio.Task[None] | None = None
+    _owner_bridge_closed: bool = False
+    _bridged_tasks: set[asyncio.Task[object]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.context = AgentHookContext(1, [], session_key=self.request.session_key)
+
+    def start_owner_bridge(self) -> None:
+        """Start a root-registered task dispatcher for out-of-band bridged calls."""
+        if self._owner_bridge_task is not None:
+            return
+        self._owner_bridge_queue = asyncio.Queue()
+        self._owner_bridge_closed = False
+        task = asyncio.create_task(self._run_owner_bridge())
+        self._owner_bridge_task = task
+        track = getattr(self.request.writer.owner, "track_task", None)
+        if callable(track):
+            try:
+                track(cast(asyncio.Task[object], task))
+            except BaseException:
+                task.cancel()
+                self._owner_bridge_task = None
+                self._owner_bridge_queue = None
+                self._owner_bridge_closed = True
+                raise
+
+    async def _run_owner_bridge(self) -> None:
+        queue = self._owner_bridge_queue
+        if queue is None:
+            return
+        while True:
+            try:
+                factory, ctx, future = await queue.get()
+            except asyncio.CancelledError:
+                return
+            if future.done():
+                continue
+
+            async def _run(fn: Callable[[], Awaitable[object]] = factory) -> object:
+                return await fn()
+
+            child: asyncio.Task[object] = (
+                asyncio.create_task(_run(), context=ctx)
+                if ctx is not None
+                else asyncio.create_task(_run())
+            )
+            track = getattr(self.request.writer.owner, "track_task", None)
+            if callable(track):
+                try:
+                    track(child)
+                except BaseException as exc:
+                    child.cancel()
+                    with contextlib.suppress(BaseException):
+                        await child
+                    if not future.done():
+                        future.set_exception(exc)
+                    if isinstance(exc, asyncio.CancelledError):
+                        return
+                    continue
+            self._bridged_tasks.add(child)
+            child.add_done_callback(self._bridged_tasks.discard)
+            if future.done():
+                child.cancel()
+            else:
+                future.set_result(child)
+
+    def cancel_bridged_tasks(self) -> None:
+        """Eagerly cancel pending and running bridged tasks without clearing tracking."""
+        self._owner_bridge_closed = True
+        queue = self._owner_bridge_queue
+        if queue is not None:
+            while True:
+                try:
+                    _factory, _ctx, future = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if not future.done():
+                    future.set_exception(RuntimeError("The external turn has ended."))
+        if self._owner_bridge_task is not None and not self._owner_bridge_task.done():
+            self._owner_bridge_task.cancel()
+        for task in list(self._bridged_tasks):
+            if not task.done():
+                task.cancel()
+
+    async def close_owner_bridge(self) -> None:
+        """Stop accepting bridged tasks and drain all tracked children before exit."""
+        self._owner_bridge_closed = True
+        queue = self._owner_bridge_queue
+        self._owner_bridge_queue = None
+        bridge_task = self._owner_bridge_task
+        self._owner_bridge_task = None
+        interrupted = False
+        if bridge_task is not None:
+            bridge_task.cancel()
+            while not bridge_task.done():
+                try:
+                    await asyncio.shield(bridge_task)
+                except asyncio.CancelledError:
+                    if not bridge_task.cancelled():
+                        interrupted = True
+                except BaseException:
+                    break
+        if queue is not None:
+            while True:
+                try:
+                    _factory, _ctx, future = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if not future.done():
+                    future.set_exception(RuntimeError("The external turn has ended."))
+        while pending := [task for task in self._bridged_tasks if not task.done()]:
+            for task in pending:
+                task.cancel()
+            joined = asyncio.gather(*pending, return_exceptions=True)
+            while not joined.done():
+                try:
+                    await asyncio.shield(joined)
+                except asyncio.CancelledError:
+                    interrupted = True
+        self._bridged_tasks.clear()
+        if interrupted:
+            raise asyncio.CancelledError()
+
+    async def run_bridged_task(
+        self,
+        factory: Callable[[], Awaitable[_T]],
+        *,
+        context: contextvars.Context | None = None,
+    ) -> _T:
+        """Execute a coroutine factory inside an ``ExecutionOwner``-tracked task."""
+        if self._owner_bridge_closed:
+            raise RuntimeError("The external turn has ended.")
+        queue = self._owner_bridge_queue
+        if queue is None:
+            async def _run_direct() -> _T:
+                return await factory()
+
+            task: asyncio.Task[_T] = (
+                asyncio.create_task(_run_direct(), context=context)
+                if context is not None
+                else asyncio.create_task(_run_direct())
+            )
+            try:
+                return await task
+            except asyncio.CancelledError:
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+                raise
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[asyncio.Task[object]] = loop.create_future()
+        queue.put_nowait((factory, context, future))
+        try:
+            spawned = await future
+        except asyncio.CancelledError:
+            if future.done() and not future.cancelled() and future.exception() is None:
+                late_task = future.result()
+                late_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await late_task
+            raise
+        try:
+            return cast(_T, await spawned)
+        except asyncio.CancelledError:
+            spawned.cancel()
+            with contextlib.suppress(BaseException):
+                await spawned
+            raise
 
     @property
     def _display_name(self) -> str:
@@ -510,34 +694,42 @@ class _Turn:
         tool_name: str,
         arguments: dict[str, object],
     ) -> tuple[str | None, SourceToolExecutionIdentity | None, SourceToolIntentBinding | None]:
-        active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
-        matched = self._find_unclaimed_call(active_map, tool_name, arguments)
-        if matched is not None:
-            self.claimed_bridged_calls.add(matched)
-            return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
-        if not self.active_calls:
-            matched_queued = self._find_unclaimed_call(self.queued_calls, tool_name, arguments)
-            if matched_queued is None:
-                deadline = asyncio.get_running_loop().time() + 0.2
-                while not self.active_calls and matched_queued is None:
-                    remaining = deadline - asyncio.get_running_loop().time()
-                    if remaining <= 0:
-                        break
-                    self.intent_arrived.clear()
-                    try:
-                        await asyncio.wait_for(self.intent_arrived.wait(), timeout=remaining)
-                    except asyncio.TimeoutError:
-                        break
-                    matched_queued = self._find_unclaimed_call(
-                        self.queued_calls, tool_name, arguments,
-                    )
-            if matched_queued is not None and not self.active_calls:
-                await self.write_batch()
-            active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
-            matched = self._find_unclaimed_call(active_map, tool_name, arguments)
-            if matched is not None:
-                self.claimed_bridged_calls.add(matched)
-                return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
+        return await self.run_bridged_task(
+            lambda: self._prepare_bridged_call_registered(tool_name, arguments),
+        )
+
+    async def _prepare_bridged_call_registered(
+        self,
+        tool_name: str,
+        arguments: dict[str, object],
+    ) -> tuple[str | None, SourceToolExecutionIdentity | None, SourceToolIntentBinding | None]:
+        deadline = asyncio.get_running_loop().time() + 0.2
+        while True:
+            async with self.batch_lock:
+                active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
+                matched = self._find_unclaimed_call(active_map, tool_name, arguments)
+                if matched is not None:
+                    self.claimed_bridged_calls.add(matched)
+                    return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
+                if self.active_calls:
+                    break
+                matched_queued = self._find_unclaimed_call(self.queued_calls, tool_name, arguments)
+                if matched_queued is not None:
+                    await self._write_batch_locked()
+                    active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
+                    matched = self._find_unclaimed_call(active_map, tool_name, arguments)
+                    if matched is not None:
+                        self.claimed_bridged_calls.add(matched)
+                        return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
+                    break
+                self.intent_arrived.clear()
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                break
+            try:
+                await asyncio.wait_for(self.intent_arrived.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                break
         return None, self.request.writer.mint_bridged_execution_identity(tool_name), None
 
     def record_bridged_artifacts(
@@ -585,58 +777,62 @@ class _Turn:
 
     async def consume(self, session: _Session, events: AsyncGenerator[ExternalEvent, None]) -> None:
         async with aclosing(events):
-            async for event in events:
-                if isinstance(event, ExternalSessionStarted):
-                    if event.session_id != session.session_id:
-                        self.persist_binding(event.session_id)
-                        session.session_id = event.session_id
-                        if self.request.on_session_id is not None:
-                            self.request.on_session_id(event.session_id)
-                elif isinstance(event, ExternalText):
-                    await self.add_text(event.text)
-                elif isinstance(event, ExternalReasoning):
-                    if event.text is None:
-                        await self.end_reasoning()
-                    else:
-                        self.reasoning = True
-                        self.context.streamed_reasoning = True
-                        await self.request.hook.emit_reasoning(event.text)
-                elif isinstance(event, ExternalToolIntent):
-                    await self.tool_intent(event.call)
-                elif isinstance(event, ExternalToolResult):
-                    if event.call_id in self.active_calls or event.call_id in self.queued_calls:
-                        self.results[event.call_id] = event
-                        await self.flush_tools()
-                elif isinstance(event, ExternalToolBatchReady):
-                    if self.queued_calls and not self.active_calls:
-                        await self.write_batch()
-                elif isinstance(event, ExternalQueryFinished):
-                    if not (self.active_calls or self.queued_calls):
-                        await self.commit_query_segment()
-                elif not isinstance(event, ExternalSteerAvailable):
-                    if event.final_text and len(self.text) == self.query_text_start:
-                        await self.add_text(event.final_text)
-                    self.error = event.error
-                    if session.stopping:
-                        self.error = None
-                        self.status = "cancelled"
-                    elif event.cancelled:
-                        self.status = "cancelled"
-                    elif event.exhausted and not (self.active_calls or self.queued_calls):
-                        self.status = "exhausted"
-                    elif event.error is None and not (self.active_calls or self.queued_calls):
-                        self.status = "completed"
-                    else:
-                        self.error = event.error or f"{self._display_name} did not report every tool result."
-                    return
-                if (
-                    isinstance(event, (ExternalSessionStarted, ExternalToolResult, ExternalSteerAvailable))
-                    and isinstance(session.process, StreamingSteerProcess)
-                    and not session.stopping and self.request.is_authorized()
-                ):
-                    prompts = await self.drain_guidance()
-                    if prompts and not await session.process.send_steer("\n\n".join(prompts)):
-                        self.unsent_guidance.extend(prompts)
+            try:
+                async for event in events:
+                    if isinstance(event, ExternalSessionStarted):
+                        if event.session_id != session.session_id:
+                            self.persist_binding(event.session_id)
+                            session.session_id = event.session_id
+                            if self.request.on_session_id is not None:
+                                self.request.on_session_id(event.session_id)
+                    elif isinstance(event, ExternalText):
+                        await self.add_text(event.text)
+                    elif isinstance(event, ExternalReasoning):
+                        if event.text is None:
+                            await self.end_reasoning()
+                        else:
+                            self.reasoning = True
+                            self.context.streamed_reasoning = True
+                            await self.request.hook.emit_reasoning(event.text)
+                    elif isinstance(event, ExternalToolIntent):
+                        await self.tool_intent(event.call)
+                    elif isinstance(event, ExternalToolResult):
+                        if event.call_id in self.active_calls or event.call_id in self.queued_calls:
+                            self.results[event.call_id] = event
+                            await self.flush_tools()
+                    elif isinstance(event, ExternalToolBatchReady):
+                        if self.queued_calls and not self.active_calls:
+                            await self.write_batch()
+                    elif isinstance(event, ExternalQueryFinished):
+                        if not (self.active_calls or self.queued_calls):
+                            await self.commit_query_segment()
+                    elif not isinstance(event, ExternalSteerAvailable):
+                        if event.final_text and len(self.text) == self.query_text_start:
+                            await self.add_text(event.final_text)
+                        self.error = event.error
+                        if session.stopping:
+                            self.error = None
+                            self.status = "cancelled"
+                        elif event.cancelled:
+                            self.status = "cancelled"
+                        elif event.exhausted and not (self.active_calls or self.queued_calls):
+                            self.status = "exhausted"
+                        elif event.error is None and not (self.active_calls or self.queued_calls):
+                            self.status = "completed"
+                        else:
+                            self.error = event.error or f"{self._display_name} did not report every tool result."
+                        return
+                    if (
+                        isinstance(event, (ExternalSessionStarted, ExternalToolResult, ExternalSteerAvailable))
+                        and isinstance(session.process, StreamingSteerProcess)
+                        and not session.stopping and self.request.is_authorized()
+                    ):
+                        prompts = await self.drain_guidance()
+                        if prompts and not await session.process.send_steer("\n\n".join(prompts)):
+                            self.unsent_guidance.extend(prompts)
+            except asyncio.CancelledError:
+                self.cancel_bridged_tasks()
+                raise
         if session.stopping:
             self.status = "cancelled"
             self.error = None
@@ -667,11 +863,13 @@ class _Turn:
         })
 
     async def write_batch(self) -> None:
+        async with self.batch_lock:
+            await self._write_batch_locked()
+
+    async def _write_batch_locked(self) -> None:
+        if self.active_calls or not self.queued_calls:
+            return
         calls = list(self.queued_calls.values())
-        self.active_calls = {call.id: (index, call) for index, call in enumerate(calls)}
-        self.queued_calls.clear()
-        self.batch_identities.clear()
-        self.batch_intents.clear()
         entry = self.request.writer.begin_tool_batch({
             "role": "assistant",
             "content": "".join(self.segment) or None,
@@ -682,6 +880,11 @@ class _Turn:
                 for call in calls
             ],
         })
+        self.active_calls = {call.id: (index, call) for index, call in enumerate(calls)}
+        for call in calls:
+            self.queued_calls.pop(call.id, None)
+        self.batch_identities.clear()
+        self.batch_intents.clear()
         event_id = str(entry["_event_id"])
         for ident in self.request.writer.bind_tool_executions(event_id) or ():
             if ident is not None:
@@ -689,6 +892,7 @@ class _Turn:
         for intent in self.request.writer.bind_tool_intents(event_id) or ():
             if intent is not None:
                 self.batch_intents[intent.tool_call_id] = intent
+        self.intent_arrived.set()
         await self.end_segment(event_id, resuming=True)
 
     def record_unapproved_call(self, call_id: str) -> None:
@@ -700,55 +904,58 @@ class _Turn:
     async def flush_tools(self) -> None:
         # SourceTurnWriter accepts results for one batch at a time. Buffer SDK
         # results that arrive for a later batch while the current batch settles.
-        while self.results:
-            if not self.active_calls:
-                await self.write_batch()
-            ready = self.results.keys() & self.active_calls.keys()
-            if not ready:
-                return
-            for call_id in tuple(self.results):
-                if call_id not in ready:
-                    continue
-                result = self.results.pop(call_id)
-                ordinal, call = self.active_calls.pop(call_id)
-                status = "error" if result.is_error else "ok"
-                if not result.is_error and result.dispatched:
-                    self.slice_progress = True
-                command = call.arguments.get("command")
-                if call.name == "exec" and isinstance(command, str):
-                    self.commands.append((command, status if result.dispatched else "not_run"))
-                captured = self.bridged_artifacts.pop(call.id, None)
-                if captured is None and (pending := self.unmatched_bridged_artifacts.get(call.name)):
-                    captured = pending.popleft()
-                media_items: list[dict[str, object]] = list(result.media_artifacts)
-                session_items: list[dict[str, object]] = list(result.session_artifacts)
-                if captured is not None:
-                    media_items.extend(captured[0])
-                    session_items.extend(captured[1])
-                result_event: dict[str, Any] = {"status": status}
-                if media_items:
-                    result_event["media_artifacts"] = media_items
-                if status == "ok" and session_items:
-                    result_event["session_artifacts"] = session_items
-                await self.request.writer.record_tool_result(KnownToolResult(
-                    ordinal, call.id, call.name, result.content, result.content,
-                    result_event, result.dispatched,
-                ))
-                phase = "error" if result.is_error else "end"
-                tool_event: dict[str, Any] = {
-                    "phase": phase, "call_id": call_id, "name": call.name,
-                    "arguments": call.arguments,
-                    "error" if result.is_error else "result": result.content,
-                }
-                if media_items:
-                    tool_event["media_artifacts"] = media_items
-                if status == "ok" and session_items:
-                    tool_event["session_artifacts"] = session_items
-                await self.request.hook.on_provider_tool_event(self.context, tool_event)
-                if result.file_edit is not None:
-                    self.edits.append(result.file_edit)
-                    if self.request.events.accepts(FileEditEvent):
-                        await self.request.events.emit(FileEditEvent(file_edit_events=[result.file_edit]))
+        async with self.batch_lock:
+            while self.results:
+                if not self.active_calls:
+                    if not self.queued_calls:
+                        return
+                    await self._write_batch_locked()
+                ready = self.results.keys() & self.active_calls.keys()
+                if not ready:
+                    return
+                for call_id in tuple(self.results):
+                    if call_id not in ready:
+                        continue
+                    result = self.results.pop(call_id)
+                    ordinal, call = self.active_calls.pop(call_id)
+                    status = "error" if result.is_error else "ok"
+                    if not result.is_error and result.dispatched:
+                        self.slice_progress = True
+                    command = call.arguments.get("command")
+                    if call.name == "exec" and isinstance(command, str):
+                        self.commands.append((command, status if result.dispatched else "not_run"))
+                    captured = self.bridged_artifacts.pop(call.id, None)
+                    if captured is None and (pending := self.unmatched_bridged_artifacts.get(call.name)):
+                        captured = pending.popleft()
+                    media_items: list[dict[str, object]] = list(result.media_artifacts)
+                    session_items: list[dict[str, object]] = list(result.session_artifacts)
+                    if captured is not None:
+                        media_items.extend(captured[0])
+                        session_items.extend(captured[1])
+                    result_event: dict[str, Any] = {"status": status}
+                    if media_items:
+                        result_event["media_artifacts"] = media_items
+                    if status == "ok" and session_items:
+                        result_event["session_artifacts"] = session_items
+                    await self.request.writer.record_tool_result(KnownToolResult(
+                        ordinal, call.id, call.name, result.content, result.content,
+                        result_event, result.dispatched,
+                    ))
+                    phase = "error" if result.is_error else "end"
+                    tool_event: dict[str, Any] = {
+                        "phase": phase, "call_id": call_id, "name": call.name,
+                        "arguments": call.arguments,
+                        "error" if result.is_error else "result": result.content,
+                    }
+                    if media_items:
+                        tool_event["media_artifacts"] = media_items
+                    if status == "ok" and session_items:
+                        tool_event["session_artifacts"] = session_items
+                    await self.request.hook.on_provider_tool_event(self.context, tool_event)
+                    if result.file_edit is not None:
+                        self.edits.append(result.file_edit)
+                        if self.request.events.accepts(FileEditEvent):
+                            await self.request.events.emit(FileEditEvent(file_edit_events=[result.file_edit]))
 
     async def end_segment(self, event_id: str, *, resuming: bool) -> None:
         self.context.source_event_id = event_id
@@ -761,10 +968,12 @@ class _Turn:
         hook = self.request.hook
         try:
             await self.end_reasoning()
-            if self.queued_calls:
+            await self.flush_tools()
+            if self.queued_calls and not self.active_calls:
                 # Leave unresolved intents for source recovery after interruption.
                 await self.write_batch()
-            await self.flush_tools()
+            if self.results:
+                await self.flush_tools()
             entry = self.request.writer.append_message({
                 "role": "assistant", "content": "".join(self.segment) or self.error or "",
                 "_external_outcome": self.status, "_external_error": self.error,
