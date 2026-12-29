@@ -626,11 +626,14 @@ class AgentBrowserTool(Tool):
 
     @property
     def description(self) -> str:
+        desktop_active = self.target == "desktop" or (
+            self.target == "auto" and current_host() is not None
+        )
         session_hint = (
             " A shared Chrome session is attached automatically: it runs on the user's real "
             "Chrome profile, so their cookies, sign-ins, and open tabs are available. Use `tab` "
             "to switch tabs and prefer inspecting the existing page before navigating."
-            if self.cdp_url
+            if self.cdp_url and not desktop_active
             else ""
         )
         desktop_hint = (
@@ -644,12 +647,23 @@ class AgentBrowserTool(Tool):
             if self.target in {"auto", "desktop"}
             else ""
         )
+        lead = (
+            "Run agent-browser CLI against Kohaku Desktop's single-page browser for web-app "
+            "testing, visual QA, and screenshots (recording, tabs, and device emulation are "
+            "unavailable). Pass CLI args as a string array (for example ['--help'], "
+            "['open', 'https://example.com'], ['snapshot'], ['screenshot'], or "
+            "['screenshot', '--annotate']). "
+            if desktop_active
+            else (
+                "Run agent-browser CLI for browser/electron automation, web-app testing, visual QA, "
+                "screenshots, and session recording. Pass CLI args as a string array (for example "
+                "['--help'], ['--headed', 'open', 'https://example.com'], ['snapshot'], "
+                "['screenshot'], ['screenshot', '--annotate'], or ['record', 'start', 'session.webm']). "
+            )
+        )
         return (
-            "Run agent-browser CLI for browser/electron automation, web-app testing, visual QA, "
-            "screenshots, and session recording. Pass CLI args as a string array (for example "
-            "['--help'], ['--headed', 'open', 'https://example.com'], ['snapshot'], "
-            "['screenshot'], ['screenshot', '--annotate'], or ['record', 'start', 'session.webm']). "
-            "For viewing the page, prefer path-less ['screenshot'] (or ['screenshot', '--full'] / "
+            lead
+            + "For viewing the page, prefer path-less ['screenshot'] (or ['screenshot', '--full'] / "
             "['screenshot', '--annotate']): it returns the image inline without writing a file or "
             "needing read_file; only pass an output path when the user wants a saved file."
             + session_hint
@@ -864,14 +878,12 @@ class AgentBrowserTool(Tool):
                       else None)
             )
             if refusal is not None:
+                # Leave policy_metadata empty so AgentRunner treats this desktop capability
+                # refusal as a recoverable tool_error under fail_on_tool_error=True instead
+                # of aborting the turn.
                 return ToolOutcome(
                     content=f"Error: {refusal}",
                     stop_reason="tool_error",
-                    policy_metadata={
-                        "policy": "desktop_browser",
-                        "reason": refusal,
-                        "requires_approval": False,
-                    },
                 )
             if needs_session:
                 if host.user_controlled(session_key):

@@ -40,6 +40,7 @@ const ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "Runtime.releaseObjectGroup",
   "Runtime.runIfWaitingForDebugger",
   "Page.enable",
+  "Page.createIsolatedWorld",
   "Page.getFrameTree",
   "Page.getLayoutMetrics",
   "Page.captureScreenshot",
@@ -220,6 +221,20 @@ export class CdpFilter {
           ? null
           : "navigation to this address is not allowed";
       }
+      case "Page.createIsolatedWorld":
+        if (typeof params.frameId !== "string" || params.frameId.length === 0) {
+          return "frameId must be a non-empty string";
+        }
+        if (params.worldName !== undefined && typeof params.worldName !== "string") {
+          return "worldName must be a string";
+        }
+        if (params.grantUniveralAccess !== undefined && params.grantUniveralAccess !== false) {
+          return "grantUniveralAccess is not allowed";
+        }
+        if (params.grantUniversalAccess !== undefined && params.grantUniversalAccess !== false) {
+          return "grantUniversalAccess is not allowed";
+        }
+        return null;
       case "Page.navigateToHistoryEntry":
         // The address is behind an entry id; the network layer still blocks what it names.
         return Number.isSafeInteger(params.entryId) ? null : "entryId must be an integer";

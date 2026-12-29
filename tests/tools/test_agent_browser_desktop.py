@@ -147,7 +147,7 @@ async def test_refusal_stops_before_any_process(monkeypatch):
     process = _setup(monkeypatch, host)
     outcome = await AgentBrowserTool().execute(["tab", "list"])
     assert outcome.stop_reason == "tool_error"
-    assert outcome.policy_metadata["policy"] == "desktop_browser"
+    assert outcome.policy_metadata == {}
     assert "not available in Kohaku's browser" in outcome.content
     process.assert_not_awaited()
     assert host.opened == []
@@ -200,6 +200,65 @@ async def test_desktop_refusal_is_recoverable_in_tool_execution(monkeypatch):
     assert events[0]["status"] == "error"
     process.assert_not_awaited()
     assert host.opened == []
+
+
+@pytest.mark.asyncio
+async def test_desktop_refusal_recovers_in_agent_runner_with_fail_on_tool_error(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from kohaku.agent.runner import AgentRunner
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+    from tests.agent.runner_helpers import make_run_spec
+
+    host = FakeHost()
+    process = _setup(monkeypatch, host, _result(out="snapshot ok"))
+    registry = ToolRegistry()
+    registry.register(AgentBrowserTool())
+
+    provider = MagicMock(spec=LLMProvider)
+    provider.chat_with_retry = AsyncMock(side_effect=[
+        LLMResponse(
+            content="",
+            tool_calls=[
+                ToolCallRequest(
+                    id="call_1",
+                    name="agent_browser",
+                    arguments={"args": ["record", "start", "a.webm"]},
+                ),
+            ],
+        ),
+        LLMResponse(
+            content="",
+            tool_calls=[
+                ToolCallRequest(
+                    id="call_2",
+                    name="agent_browser",
+                    arguments={"args": ["snapshot"]},
+                ),
+            ],
+        ),
+        LLMResponse(content="recovered with snapshot", tool_calls=[]),
+    ])
+
+    result = await AgentRunner().run(make_run_spec(
+        provider,
+        initial_messages=[],
+        tools=registry,
+        model="test-model",
+        max_iterations=3,
+        max_tool_result_chars=12000,
+        fail_on_tool_error=True,
+    ))
+
+    assert result.stop_reason == "completed"
+    assert result.final_content == "recovered with snapshot"
+    assert provider.chat_with_retry.await_count == 3
+    assert result.tool_events[0]["status"] == "error"
+    assert result.tool_events[1]["status"] == "ok"
+    assert process.await_count == 1
+    first_tool_message = next(msg for msg in result.messages if msg.get("role") == "tool")
+    assert "'record' is not available in Kohaku's browser" in str(first_tool_message["content"])
 
 
 @pytest.mark.asyncio
@@ -338,6 +397,18 @@ def test_session_names_differ_per_session_and_are_stable():
 def test_description_mentions_the_visible_browser_only_when_desktop_is_possible():
     assert "user watches live" in AgentBrowserTool().description
     assert "user watches live" not in AgentBrowserTool(target="isolated").description
+
+
+def test_description_omits_recording_and_tab_hints_when_desktop_host_is_active(monkeypatch):
+    monkeypatch.setattr("kohaku.agent.tools.agent_browser.current_host", lambda: FakeHost())
+    active = AgentBrowserTool(cdp_url="http://127.0.0.1:9222").description
+    assert "['record', 'start', 'session.webm']" not in active
+    assert "Use `tab`" not in active
+    assert "unavailable" in active.split(".", 1)[0]
+
+    monkeypatch.setattr("kohaku.agent.tools.agent_browser.current_host", lambda: None)
+    inactive = AgentBrowserTool().description
+    assert "['record', 'start', 'session.webm']" in inactive
 
 
 def test_config_target_is_validated():

@@ -69,6 +69,36 @@ describe("cdp filter: methods", () => {
     expect(request.method).toBe(method);
   });
 
+  it("allows_safe_create_isolated_world", () => {
+    const { filter } = make();
+    expect(
+      forwarded(send(filter, "Page.createIsolatedWorld", { frameId: "F1" })).method,
+    ).toBe("Page.createIsolatedWorld");
+    expect(
+      forwarded(
+        send(filter, "Page.createIsolatedWorld", {
+          frameId: "F1",
+          worldName: "agent-browser-click",
+          grantUniveralAccess: false,
+        }),
+      ).method,
+    ).toBe("Page.createIsolatedWorld");
+  });
+
+  it.each([
+    {},
+    { frameId: "" },
+    { frameId: 123 },
+    { frameId: "F1", worldName: 123 },
+    { frameId: "F1", grantUniveralAccess: true },
+    { frameId: "F1", grantUniveralAccess: "true" },
+    { frameId: "F1", grantUniversalAccess: true },
+  ])("refuses_invalid_create_isolated_world_%j", (params) => {
+    expect(refusal(send(make().filter, "Page.createIsolatedWorld", params)).error.code).toBe(
+      ERROR_INVALID_PARAMS,
+    );
+  });
+
   it.each(EXPLICITLY_REFUSED)("refuses_%s_by_name", (method) => {
     const error = refusal(send(make().filter, method, {})).error;
     expect(error.code).toBe(ERROR_METHOD_NOT_ALLOWED);
@@ -294,7 +324,13 @@ describe("cdp filter: user control", () => {
   it("refuses_every_command_including_reads_while_the_user_holds_control", () => {
     const { filter, control } = make();
     control.held = true;
-    for (const method of ["Runtime.evaluate", "Accessibility.getFullAXTree", "Page.captureScreenshot", "Input.insertText"]) {
+    for (const method of [
+      "Runtime.evaluate",
+      "Accessibility.getFullAXTree",
+      "Page.captureScreenshot",
+      "Page.createIsolatedWorld",
+      "Input.insertText",
+    ]) {
       expect(refusal(send(filter, method, {})).error, method).toMatchObject({
         code: ERROR_USER_CONTROL,
         message: "user_has_control",
