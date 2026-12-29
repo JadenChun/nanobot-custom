@@ -6,7 +6,6 @@ import {
 } from "react";
 import {
   Archive,
-  Brain,
   CalendarClock,
   LayoutDashboard,
   Menu,
@@ -15,7 +14,6 @@ import {
   Search,
   Settings,
   SquarePen,
-  Blocks,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -68,14 +66,12 @@ interface SidebarProps {
   onRequestRenameProject: (projectKey: string, label: string) => void;
   onNewChatInProject: (projectPath: string, projectName: string) => void;
   onOpenSettings: () => void;
-  onOpenApps: () => void;
-  onOpenSkills: () => void;
   onOpenAutomations: () => void;
   /** Server administration is local-only; mobile hides these entry points. */
   settingsAvailable?: boolean;
   onSettingsIntent?: () => void;
   onOpenSearch: () => void;
-  activeUtility?: "apps" | "skills" | "automations" | null;
+  activeUtility?: "automations" | null;
   onToggleArchived: () => void;
   onCollapse?: () => void;
   onExpand?: () => void;
@@ -306,35 +302,15 @@ export function Sidebar(props: SidebarProps) {
           icon={<Search className="h-4 w-4" />}
         />
         {props.settingsAvailable !== false ? (
-          <>
-            <SidebarActionButton
-              collapsed={collapsed}
-              label={t("sidebar.apps")}
-              onClick={props.onOpenApps}
-              onIntent={props.onSettingsIntent}
-              active={props.activeUtility === "apps"}
-              selectionRef={activeActionRef}
-              icon={<Blocks className="h-4 w-4" />}
-            />
-            <SidebarActionButton
-              collapsed={collapsed}
-              label={t("sidebar.skills.title")}
-              onClick={props.onOpenSkills}
-              onIntent={props.onSettingsIntent}
-              active={props.activeUtility === "skills"}
-              selectionRef={activeActionRef}
-              icon={<Brain className="h-4 w-4" />}
-            />
-            <SidebarActionButton
-              collapsed={collapsed}
-              label={t("sidebar.automations", { defaultValue: "Automations" })}
-              onClick={props.onOpenAutomations}
-              onIntent={props.onSettingsIntent}
-              active={props.activeUtility === "automations"}
-              selectionRef={activeActionRef}
-              icon={<CalendarClock className="h-4 w-4" />}
-            />
-          </>
+          <SidebarActionButton
+            collapsed={collapsed}
+            label={t("sidebar.automations", { defaultValue: "Automations" })}
+            onClick={props.onOpenAutomations}
+            onIntent={props.onSettingsIntent}
+            active={props.activeUtility === "automations"}
+            selectionRef={activeActionRef}
+            icon={<CalendarClock className="h-4 w-4" />}
+          />
         ) : null}
         {props.archivedCount ? (
           <SidebarActionButton

@@ -578,19 +578,18 @@ describe("App layout", () => {
     expect(screen.queryByRole("dialog", { name: "Choose your AI" })).not.toBeInTheDocument();
   });
 
-  it("places Automations after Skills in the main sidebar", async () => {
+  it("places Automations in the main sidebar and moves Apps and Skills into Settings", async () => {
     render(<App />);
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const appsButton = within(sidebar).getByRole("button", { name: "Apps" });
-    const skillsButton = within(sidebar).getByRole("button", { name: "Skills" });
+    const searchButton = within(sidebar).getByRole("button", { name: "Search" });
     const automationsButton = within(sidebar).getByRole("button", { name: "Automations" });
 
-    expect(appsButton.compareDocumentPosition(skillsButton) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy();
+    expect(within(sidebar).queryByRole("button", { name: "Apps" })).not.toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "Skills" })).not.toBeInTheDocument();
     expect(
-      skillsButton.compareDocumentPosition(automationsButton) &
+      searchButton.compareDocumentPosition(automationsButton) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -1210,7 +1209,7 @@ describe("App layout", () => {
     expect(window.location.hash).toBe("#/settings?section=channels");
   });
 
-  it("opens Skills from the main sidebar", async () => {
+  it("opens Skills from Settings", async () => {
     const longSkillDescription = [
       "Work with GitHub repositories, issues, pull requests, releases, workflows,",
       "and code search through the GitHub CLI.",
@@ -1308,12 +1307,11 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const skillsButton = within(sidebar).getByRole("button", { name: "Skills" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
+    const settingsNav = await screen.findByRole("navigation", { name: "Settings sections" });
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Skills" }));
 
-    fireEvent.click(skillsButton);
-
-    expect(await screen.findByRole("heading", { name: "Skills" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Search installed skills" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Search installed skills" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Workspace" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Built-in" })).toBeInTheDocument();
     expect(screen.getByText("cron")).toBeInTheDocument();
@@ -1322,19 +1320,28 @@ describe("App layout", () => {
     expect(
       screen.queryByText("Review the instruction skills this agent can load during a conversation."),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Sidebar navigation" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Settings sections" })).not.toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: "Skills" })).toHaveAttribute(
+    expect(screen.queryByRole("navigation", { name: "Sidebar navigation" })).not.toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Skills" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(document.title).toBe("Skills · Kohaku");
+    expect(document.title).toBe("Settings · Kohaku");
 
     fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
     expect(await screen.findByText(HERO_GREETING_PATTERN)).toBeInTheDocument();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Skills" }));
-    expect(await screen.findByRole("heading", { name: "Skills" })).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Sidebar navigation" })).getByRole("button", {
+        name: "Settings",
+      }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole("navigation", { name: "Settings sections" })).getByRole(
+        "button",
+        { name: "Skills" },
+      ),
+    );
+    expect(await screen.findByRole("textbox", { name: "Search installed skills" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open details for github" }));
 
@@ -1411,7 +1418,9 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Skills" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
+    const settingsNav = await screen.findByRole("navigation", { name: "Settings sections" });
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Skills" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Open details for custom-skill" }),
     );
@@ -1543,7 +1552,9 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Skills" }));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
+    const settingsNav = await screen.findByRole("navigation", { name: "Settings sections" });
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Skills" }));
     const discoverTab = await screen.findByRole("tab", { name: "Browse online" });
     expect(discoverTab.querySelector("svg")).toBeNull();
     fireEvent.click(discoverTab);
@@ -2951,8 +2962,10 @@ describe("App layout", () => {
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     const searchButton = within(sidebar).getByRole("button", { name: "Search" });
-    const appsButton = within(sidebar).getByRole("button", { name: "Apps" });
-    expect(searchButton.compareDocumentPosition(appsButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const automationsButton = within(sidebar).getByRole("button", { name: "Automations" });
+    expect(
+      searchButton.compareDocumentPosition(automationsButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     await user.click(within(sidebar).getByRole("button", { name: "Settings" }));
 
     expect(
@@ -2978,7 +2991,8 @@ describe("App layout", () => {
     expect(within(settingsNav).getByRole("button", { name: "Image" })).toBeInTheDocument();
     expect(within(settingsNav).queryByRole("button", { name: "Files" })).not.toBeInTheDocument();
     expect(within(settingsNav).getByRole("button", { name: "Web" })).toBeInTheDocument();
-    expect(within(settingsNav).queryByRole("button", { name: "Apps" })).not.toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Apps" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Skills" })).toBeInTheDocument();
     expect(within(settingsNav).getByRole("button", { name: "Security" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
     fireEvent.pointerDown(within(settingsNav).getByRole("button", { name: "Settings: Overview" }));
@@ -3227,7 +3241,7 @@ describe("App layout", () => {
     expect(settingsHighlight).toHaveAttribute("data-active-id", "voice");
   });
 
-  it("transitions between Apps and Skills without replacing the sidebar", async () => {
+  it("transitions between Apps and Skills inside Settings", async () => {
     mockFetchRoutes({
       "/api/settings": baseSettingsPayload(),
       "/api/settings/cli-apps": { apps: [], installed_count: 0, catalog_updated_at: "2026-04-18" },
@@ -3239,23 +3253,18 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const appsButton = within(sidebar).getByRole("button", { name: "Apps" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Settings" }));
 
-    fireEvent.click(appsButton);
+    const settingsNav = await screen.findByRole("navigation", { name: "Settings sections" });
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Apps" }));
 
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Apps" })).not.toBeInTheDocument();
     expect(screen.queryByText("Add tools to Kohaku, then @ them in chat.")).not.toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Sidebar navigation" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Settings sections" })).not.toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: "Apps" })).toHaveAttribute(
+    expect(screen.queryByRole("navigation", { name: "Sidebar navigation" })).not.toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Apps" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
-      "data-active-id",
-      "utility:apps",
-    );
-    expect(within(sidebar).queryAllByRole("button", { current: "page" })).toHaveLength(1);
     expect(screen.getByTestId("settings-section-transition")).toHaveAttribute(
       "data-settings-section",
       "apps",
@@ -3269,27 +3278,23 @@ describe("App layout", () => {
     expect(screen.getByTestId("settings-section-transition")).not.toHaveClass(
       "slide-in-from-bottom-1",
     );
-    expect(document.title).toBe("Apps · Kohaku");
+    expect(document.title).toBe("Settings · Kohaku");
+    expect(window.location.hash).toBe("#/settings?section=apps");
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Skills" }));
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Skills" }));
 
-    expect(await screen.findByRole("heading", { name: "Skills" })).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("settings-section-transition")).toHaveAttribute(
         "data-settings-section",
         "skills",
       );
     });
-    expect(screen.getByRole("navigation", { name: "Sidebar navigation" })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", { name: "Skills" })).toHaveAttribute(
+    expect(within(settingsNav).getByRole("button", { name: "Skills" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
-      "data-active-id",
-      "utility:skills",
-    );
-    expect(document.title).toBe("Skills · Kohaku");
+    expect(document.title).toBe("Settings · Kohaku");
+    expect(window.location.hash).toBe("#/settings?section=skills");
   });
 
   it("returns from settings to the blank start page when no session was active", async () => {

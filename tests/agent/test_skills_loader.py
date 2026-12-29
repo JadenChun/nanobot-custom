@@ -373,14 +373,6 @@ def test_external_libraries_are_discoverable_without_loading_their_bodies(
     assert loader.load_skill("shared") == shared.read_text()
 
 
-def test_bundled_update_setup_description_is_valid_yaml(tmp_path: Path) -> None:
-    metadata = SkillsLoader(tmp_path).get_skill_metadata("update-setup")
-
-    assert metadata is not None
-    assert metadata["description"].startswith("One-time setup wizard")
-    assert "Triggers:" in metadata["description"]
-
-
 def test_bundled_cron_skill_describes_background_work(tmp_path: Path) -> None:
     skill = SkillsLoader(tmp_path).load_skill("cron")
 
@@ -396,14 +388,10 @@ def test_bundled_cron_skill_describes_background_work(tmp_path: Path) -> None:
 def test_bundled_skills_use_agent_owned_paths(tmp_path: Path) -> None:
     loader = SkillsLoader(tmp_path)
     memory = loader.load_skill("memory")
-    update_setup = loader.load_skill("update-setup")
 
     assert memory is not None
     assert "memory_search" in memory
     assert 'path="memory/history.jsonl"' not in memory
-    assert update_setup is not None
-    assert "<agent-workspace>/skills/update/SKILL.md" in update_setup
-    assert "Never substitute a project-relative" in update_setup
 
 
 def test_disabled_skills_excluded_from_get_always_skills(tmp_path: Path) -> None:

@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import {
   Activity,
+  Blocks,
+  Brain,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -43,15 +45,15 @@ const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: LucideIcon; fal
   { key: "browser", icon: Globe2, fallback: "Web" },
   { key: "channels", icon: MessageCircle, fallback: "Channels" },
   { key: "folders", icon: Folder, fallback: "Folders & Workspaces" },
+  { key: "apps", icon: Blocks, fallback: "Apps" },
+  { key: "skills", icon: Brain, fallback: "Skills" },
   { key: "runtime", icon: Server, fallback: "System" },
   { key: "advanced", icon: ShieldCheck, fallback: "Security" },
   { key: "remote_access", icon: Smartphone, fallback: "Remote access" },
 ];
 
 export function standaloneSectionTitle(section: SettingsSectionKey): string {
-  if (section === "apps") return "Apps";
   if (section === "automations") return "Automations";
-  if (section === "skills") return "Skills";
   return SETTINGS_NAV_ITEMS.find((item) => item.key === section)?.fallback ?? "Settings";
 }
 

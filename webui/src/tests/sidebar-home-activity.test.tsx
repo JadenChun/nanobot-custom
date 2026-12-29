@@ -32,8 +32,6 @@ function renderSidebar(homeActivity: SidebarActivityState) {
         onRequestRenameProject={vi.fn()}
         onNewChatInProject={vi.fn()}
         onOpenSettings={vi.fn()}
-        onOpenApps={vi.fn()}
-        onOpenSkills={vi.fn()}
         onOpenAutomations={vi.fn()}
         onOpenSearch={vi.fn()}
         onToggleArchived={vi.fn()}

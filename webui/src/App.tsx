@@ -145,7 +145,7 @@ const TOKEN_REFRESH_MIN_DELAY_MS = 5_000;
 const PAIRING_POLL_INTERVAL_MS = 5_000;
 const PAIRING_IDLE_POLL_INTERVAL_MS = 15_000;
 const PAIRING_DISMISS_SNOOZE_MS = 30_000;
-type ShellView = "chat" | "projects" | "settings" | "apps" | "automations" | "skills";
+type ShellView = "chat" | "projects" | "settings" | "automations";
 type ShellRoute = {
   view: ShellView;
   activeKey: string | null;
@@ -235,7 +235,7 @@ function defaultShellRoute(): ShellRoute {
 }
 
 function shellViewForSettingsSection(section: SettingsSectionKey): ShellView {
-  if (section === "apps" || section === "automations" || section === "skills") return section;
+  if (section === "automations") return section;
   return "settings";
 }
 
@@ -301,13 +301,13 @@ function readShellRoute(): ShellRoute {
     };
   }
   if (path === "/apps") {
-    return { view: "apps", activeKey, settingsSection: "apps" };
+    return { view: "settings", activeKey, settingsSection: "apps" };
   }
   if (path === "/automations") {
     return { view: "automations", activeKey, settingsSection: "automations" };
   }
   if (path === "/skills") {
-    return { view: "skills", activeKey, settingsSection: "skills" };
+    return { view: "settings", activeKey, settingsSection: "skills" };
   }
   if (path.startsWith("/temporary/")) {
     const encoded = path.slice("/temporary/".length);
@@ -2376,21 +2376,9 @@ function Shell({
     onOpenSettings("models");
   }, [onOpenSettings]);
 
-  const onOpenApps = useCallback(() => {
-    setSessionSearchOpen(false);
-    navigate({ view: "apps", activeKey, settingsSection: "apps" });
-    setMobileSidebarOpen(false);
-  }, [activeKey, navigate]);
-
   const onOpenAutomations = useCallback(() => {
     setSessionSearchOpen(false);
     navigate({ view: "automations", activeKey, settingsSection: "automations" });
-    setMobileSidebarOpen(false);
-  }, [activeKey, navigate]);
-
-  const onOpenSkills = useCallback(() => {
-    setSessionSearchOpen(false);
-    navigate({ view: "skills", activeKey, settingsSection: "skills" });
     setMobileSidebarOpen(false);
   }, [activeKey, navigate]);
 
@@ -2869,21 +2857,9 @@ function Shell({
       });
       return;
     }
-    if (view === "apps") {
-      document.title = t("app.documentTitle.chat", {
-        title: t("settings.nav.apps", { defaultValue: "Apps" }),
-      });
-      return;
-    }
     if (view === "automations") {
       document.title = t("app.documentTitle.chat", {
         title: t("settings.nav.automations", { defaultValue: "Automations" }),
-      });
-      return;
-    }
-    if (view === "skills") {
-      document.title = t("app.documentTitle.chat", {
-        title: t("settings.nav.skills", { defaultValue: "Skills" }),
       });
       return;
     }
@@ -2935,12 +2911,10 @@ function Shell({
     onNewChatInProject,
     onOpenSettings,
     settingsAvailable: !isMobileRuntimeActive() || mobileOwnerCapability(),
-    onOpenApps,
     onOpenAutomations,
-    onOpenSkills,
     onSettingsIntent,
     onOpenSearch: onOpenSessionSearch,
-    activeUtility: view === "apps" || view === "automations" || view === "skills" ? view : null,
+    activeUtility: view === "automations" ? ("automations" as const) : null,
     onToggleArchived,
     pinnedKeys: sidebarPinnedKeys,
     archivedKeys: sidebarArchivedKeys,

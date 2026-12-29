@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from kohaku.agent.context import ContextBuilder
-from kohaku.agent.skills import SkillsLoader
+from kohaku.agent.skills import BUILTIN_SKILLS_DIR, SkillsLoader
 from kohaku.channels.websocket.runtime import WebSocketConfig
 from kohaku.config.loader import load_config, save_config
 from kohaku.config.schema import Config
@@ -132,11 +132,16 @@ def test_private_shared_snapshot_lists_and_loads_eight_skills_with_complete_cata
         (skill["name"], skill["source"], skill["verification"])
         for skill in payload["skills"]
     ]
-    assert len(payload["skills"]) == 24
+    expected_builtin_count = sum(
+        1
+        for entry in BUILTIN_SKILLS_DIR.iterdir()
+        if entry.is_dir() and (entry / "SKILL.md").is_file()
+    )
+    assert len(payload["skills"]) == len(_SHARED_SKILL_NAMES) + expected_builtin_count
     shared_rows = [skill for skill in payload["skills"] if skill["source"] == "library"]
     builtin_rows = [skill for skill in payload["skills"] if skill["source"] == "builtin"]
     assert {skill["name"] for skill in shared_rows} == set(_SHARED_SKILL_NAMES)
-    assert len(builtin_rows) == 16
+    assert len(builtin_rows) == expected_builtin_count
     assert all(skill["verification"] == "verified" for skill in [*shared_rows, *builtin_rows])
     assert all(skill["deletable"] is False for skill in shared_rows)
     assert next(skill for skill in shared_rows if skill["name"] == _SHARED_SKILL_NAMES[-1])["enabled"] is False
