@@ -301,12 +301,56 @@ def _is_sensitive_env_key(key: str) -> bool:
     )
 
 
+def _terminal_summary(command: str, summary: str | None) -> str:
+    """Keep the agent's purpose when available. Never use the command line as a title."""
+    title = (summary or "").strip()
+    if title and not command.strip().startswith(title):
+        return title
+
+    # Read only the first task after shell setup. Do not put arguments in the title.
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    words: list[str] = []
+    try:
+        for token in lexer:
+            if token and not token.strip(";&|\n"):
+                if words and words[0] not in {"cd", "export", "source", ".", "set", "unset"}:
+                    break
+                words.clear()
+            elif not words and (token in {"env", "exec", "nohup"} or re.match(r"\w+=", token)):
+                continue
+            else:
+                words.append(token)
+    except ValueError:
+        return "Background task"
+
+    if not words:
+        return "Background task"
+    program = Path(words[0]).name
+    if program in {"npm", "bun", "yarn", "pnpm"}:
+        task = words[2:3] if words[1:2] == ["run"] else words[1:2]
+        if task:
+            return {
+                "dev": "Start development server",
+                "build": "Build project",
+                "test": "Run tests",
+                "lint": "Check code style",
+                "install": "Install dependencies",
+            }.get(task[0], f"Run {program} task")
+    if program == "pytest" or (program.startswith("python") and words[1:3] == ["-m", "pytest"]):
+        return "Run tests"
+    if re.fullmatch(r"[\w][\w.+-]{0,39}", program):
+        return f"Run {program}"
+    return "Background task"
+
+
 @tool_parameters(
     tool_parameters_schema(
         command=StringSchema("The shell command to execute"),
         cmd=StringSchema("Compatibility alias for command"),
         summary=StringSchema(
-            "Command summary, 2–6 words.",
+            "Name the task in 2–6 words, such as “Check mobile layout”. Omit shell syntax and setup steps.",
             nullable=True,
         ),
         working_dir=StringSchema("Optional working directory for the command"),
@@ -803,7 +847,7 @@ class ExecTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Execute a shell command. Pass a 2-6 word summary. "
+            "Execute a shell command. Use summary to describe the task’s purpose in 2–6 words. "
             "Use yield_time_ms for async shells, notify_on_exit to wake on exit."
         )
 
@@ -1003,7 +1047,7 @@ class ExecTool(Tool):
                 yield_time_ms,
                 max_output_chars,
                 display_command=command,
-                summary=summary,
+                summary=_terminal_summary(command, summary),
                 timeout=min(timeout, self._MAX_TIMEOUT) if timeout else self.background_timeout,
                 notify_on_exit=notify_on_exit,
                 native_admission=native_admission,
@@ -1023,7 +1067,7 @@ class ExecTool(Tool):
                 prepared,
                 max_output_chars,
                 display_command=command,
-                summary=summary,
+                summary=_terminal_summary(command, summary),
                 owner_session_key=owner_session_key,
                 native_admission=native_admission,
             )
