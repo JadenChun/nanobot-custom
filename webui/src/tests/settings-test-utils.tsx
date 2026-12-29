@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { SettingsView } from "@/components/settings/SettingsView";
 import { ClientProvider } from "@/providers/ClientProvider";
+import type { SettingsSectionKey } from "@/components/settings/contracts";
 import type { SettingsPayload } from "@/lib/types";
 
 export const requestMutationMock = vi.fn();
@@ -134,18 +135,7 @@ export function settingsPayload(): SettingsPayload {
 
 export function renderSettingsView(
   options: {
-    initialSection?:
-      | "overview"
-      | "appearance"
-      | "apps"
-      | "channels"
-      | "automations"
-      | "advanced"
-      | "models"
-      | "image"
-      | "browser"
-      | "voice"
-      | "runtime";
+    initialSection?: SettingsSectionKey;
     initialSettings?: SettingsPayload;
     showSidebar?: boolean;
     onBackToChat?: () => void;

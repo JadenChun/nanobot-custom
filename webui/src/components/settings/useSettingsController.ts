@@ -13,11 +13,12 @@ import {
 import { useCapabilitySettingsActions } from "@/components/settings/capabilities/useCapabilitySettingsActions";
 import { useCapabilitySettingsState } from "@/components/settings/capabilities/useCapabilitySettingsState";
 import { webSearchFormFromPayload } from "@/components/settings/capabilities/WebSettings";
-import type {
-  ApplySettingsPayload,
-  PendingRestartSections,
-  RestartAwarePayload,
-  SettingsSectionKey,
+import {
+  canonicalSettingsSection,
+  type ApplySettingsPayload,
+  type PendingRestartSections,
+  type RestartAwarePayload,
+  type SettingsSectionKey,
 } from "@/components/settings/contracts";
 import { agentDraftFromPayload } from "@/components/settings/models/ModelsSettings";
 import { useModelSettingsActions } from "@/components/settings/models/useModelSettingsActions";
@@ -85,10 +86,12 @@ export function useSettingsController({
   const [hostEngineApplying, setHostEngineApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<SettingsSectionKey>(initialSection);
+  const [developerOpen, setDeveloperOpen] = useState<boolean>(() => initialSection === "runtime");
   const [syncedInitialSection, setSyncedInitialSection] = useState<SettingsSectionKey>(initialSection);
   if (initialSection !== syncedInitialSection) {
     setSyncedInitialSection(initialSection);
     setActiveSection(initialSection);
+    if (initialSection === "runtime") setDeveloperOpen(true);
   }
   const [pendingRestartSections, setPendingRestartSections] = useState<PendingRestartSections>(
     EMPTY_PENDING_RESTART_SECTIONS,
@@ -138,6 +141,7 @@ export function useSettingsController({
   const selectSection = useCallback(
     (section: SettingsSectionKey) => {
       setActiveSection(section);
+      if (section === "runtime") setDeveloperOpen(true);
       onSectionChange?.(section);
     },
     [onSectionChange],
@@ -224,7 +228,7 @@ export function useSettingsController({
 
   const hasSettings = settings !== null;
   useEffect(() => {
-    if (activeSection !== "overview" || !hasSettings || !pageVisible) return;
+    if (canonicalSettingsSection(activeSection) !== "about" || !hasSettings || !pageVisible) return;
     let cancelled = false;
     let refreshing = false;
     const refresh = async () => {
@@ -254,6 +258,7 @@ export function useSettingsController({
   const { refreshAutomations } = useSystemSettingsEffects({
     state: systemState,
     activeSection,
+    developerOpen,
     getToken,
     pageVisible,
   });
@@ -509,6 +514,7 @@ export function useSettingsController({
     completeProviderOAuthResponse,
     createCustomProvider,
     customMcpForm,
+    developerOpen,
     editingProviderKeys,
     error,
     expandedProvider,
@@ -601,6 +607,7 @@ export function useSettingsController({
     setCliAppsError,
     setCliAppsMessage,
     setCustomMcpForm,
+    setDeveloperOpen,
     setForm,
     setImageGenerationForm,
     setLocalPrefs,

@@ -33,7 +33,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   theme,
-  initialSection = "overview",
+  initialSection = "general",
   initialSettings = null,
   showSidebar = true,
   onToggleTheme,

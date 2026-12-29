@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, Loader2 } from "lucide-react";
 
 import { RemoteAccessSettings } from "@/components/settings/RemoteAccessSettings";
@@ -9,6 +9,13 @@ import { ImageGenerationSettings } from "@/components/settings/capabilities/Imag
 import { AdvancedSettings } from "@/components/settings/capabilities/SecuritySettings";
 import { TranscriptionSettings } from "@/components/settings/capabilities/TranscriptionSettings";
 import { WebSettings } from "@/components/settings/capabilities/WebSettings";
+import {
+  canonicalSettingsSection,
+  capabilitiesTabForSection,
+  modelsTabForSection,
+  type CapabilitiesTabKey,
+  type ModelsTabKey,
+} from "@/components/settings/contracts";
 import { ModelsSettings } from "@/components/settings/models/ModelsSettings";
 import { ProviderModelsCatalog } from "@/components/settings/models/ProviderModelsCatalog";
 import {
@@ -16,7 +23,7 @@ import {
   ProvidersSettings,
   providerFormFromRow,
 } from "@/components/settings/models/ProviderSettings";
-import { AppearanceSettings, OverviewSettings } from "@/components/settings/overview/OverviewSettings";
+import { AboutSettings, GeneralSettings } from "@/components/settings/overview/OverviewSettings";
 import { SettingsSidebar, standaloneSectionTitle } from "@/components/settings/SettingsSidebar";
 import {
   KohakuFeatureInstallDialog,
@@ -30,8 +37,8 @@ import {
   AutomationsSettings,
 } from "@/components/settings/system/AutomationsSettings";
 import { ChannelsSettings } from "@/components/settings/system/ChannelsSettings";
-import { RuntimeSettings } from "@/components/settings/system/RuntimeSettings";
 import { FoldersProjectsManager } from "@/components/settings/folders/FoldersProjectsManager";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { SettingsController } from "@/components/settings/useSettingsController";
 import type { SkillSummary, WorkspacesPayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -109,6 +116,7 @@ export function SettingsPage({
     completeProviderOAuthResponse,
     createCustomProvider,
     customMcpForm,
+    developerOpen,
     editingProviderKeys,
     error,
     expandedProvider,
@@ -201,6 +209,7 @@ export function SettingsPage({
     setCliAppsError,
     setCliAppsMessage,
     setCustomMcpForm,
+    setDeveloperOpen,
     setForm,
     setImageGenerationForm,
     setLocalPrefs,
@@ -241,29 +250,34 @@ export function SettingsPage({
     webSearchSaving,
   } = controller;
 
+  const canonicalSection = canonicalSettingsSection(activeSection);
+  const [explicitModelsTab, setExplicitModelsTab] = useState<ModelsTabKey | null>(null);
+  const [lastCanonicalSection, setLastCanonicalSection] = useState(canonicalSection);
+  if (canonicalSection !== lastCanonicalSection) {
+    setLastCanonicalSection(canonicalSection);
+    if (canonicalSection !== "models") setExplicitModelsTab(null);
+  }
+  const hasConfiguredProvider = Boolean(settings?.providers.some((provider) => provider.configured));
+  const hasNamedPresets = Boolean(settings?.model_presets.some((preset) => !preset.is_default));
+  const needsLegacyMigration = settings?.model_configuration_migratable === true;
+  const resolvedModelsTab: ModelsTabKey =
+    modelsTabForSection(activeSection)
+    ?? explicitModelsTab
+    ?? (hasConfiguredProvider || hasNamedPresets || needsLegacyMigration ? "presets" : "providers");
+  const activeCapabilitiesTab: CapabilitiesTabKey = capabilitiesTabForSection(activeSection) ?? "web";
+
   useLayoutEffect(() => {
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [activeSection]);
+  }, [canonicalSection, activeCapabilitiesTab, resolvedModelsTab]);
 
   const renderSection = () => {
     if (!settings) return null;
-    switch (activeSection) {
-      case "overview":
+    switch (canonicalSection) {
+      case "general":
         return (
-          <OverviewSettings
-            settings={settings}
-            requiresRestart={hasPendingRestart}
-            showBrandLogos={localPrefs.brandLogos}
-            localPrefs={localPrefs}
-            onChangeLocalPrefs={setLocalPrefs}
-            onSelectSection={selectSection}
-          />
-        );
-      case "appearance":
-        return (
-          <AppearanceSettings
+          <GeneralSettings
             theme={theme}
             onToggleTheme={onToggleTheme}
             localPrefs={localPrefs}
@@ -272,154 +286,189 @@ export function SettingsPage({
         );
       case "models":
         return (
-          <div className="space-y-8">
-            <ProviderModelsCatalog
-              token={token}
-              settings={settings}
-              modelCallOrder={modelCallOrder}
-              providerCatalogRefreshKey={providerCatalogRefreshKey}
-              showBrandLogos={localPrefs.brandLogos}
-              pendingToggles={pendingProviderModelToggles}
-              orderSaving={modelCallOrderSaving || modelConfigurationSaving}
-              onToggleProviderModel={toggleProviderModel}
-            >
-              {(presetLabels) => (
-                <ModelsSettings
-                  presetLabels={presetLabels}
-                  token={token}
-                  form={form}
-                  setForm={setForm}
-                  editingPresetName={modelPresetEditingName}
-                  presetNameError={modelPresetNameError}
-                  settings={settings}
-                  dirty={modelDirty}
-                  creating={modelPresetCreating}
-                  creatingSaving={modelConfigurationSaving}
-                  callOrder={modelCallOrder}
-                  saving={saving}
-                  orderSaving={modelCallOrderSaving || modelConfigurationSaving || pendingProviderModelToggles.size > 0}
-                  autoFallbackSaving={autoFallbackSaving}
-                  migrationSaving={modelMigrationSaving}
-                  showBrandLogos={localPrefs.brandLogos}
-                  providerSaving={providerSaving}
-                  onChangeCallOrder={changeModelCallOrder}
-                  onToggleAutoFallback={toggleAutoFallback}
-                  onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
-                  onSave={saveModelSettings}
-                  onMigrate={handleMigrateModelConfigurations}
-                  onBeginCreate={beginModelPresetCreation}
-                  onCancelCreate={cancelModelPresetCreation}
-                  onClearPresetNameError={() => setModelPresetNameError(null)}
-                  onSelectConfiguration={(name) => {
-                    setModelPresetCreating(false);
-                    setModelPresetEditingName(name);
-                    setModelPresetNameError(null);
-                    modelPresetBeforeCreateRef.current = null;
-                  }}
-                />
-              )}
-            </ProviderModelsCatalog>
-            <ProvidersSettings
-              settings={settings}
-              nanobotFeatures={nanobotFeatures}
-              featureAction={nanobotFeatureAction}
-              capabilityError={nanobotFeaturesError}
-              expandedProvider={expandedProvider}
-              providerForms={providerForms}
-              visibleProviderKeys={visibleProviderKeys}
-              editingProviderKeys={editingProviderKeys}
-              providerSaving={providerSaving}
-              showBrandLogos={localPrefs.brandLogos}
-              remoteBrowserAccess={remoteBrowserAccess}
-              onToggleProvider={handleToggleProvider}
-              onToggleProviderKey={toggleProviderKeyVisibility}
-              onToggleProviderKeyEditing={toggleProviderKeyEditing}
-              onChangeProviderForm={(provider, value) =>
-                setProviderForms((prev) => ({
-                  ...prev,
-                  [provider]: {
-                    ...(prev[provider] ?? providerFormFromRow(
-                      settings.providers.find((row) => row.name === provider) ?? {
-                        name: provider,
-                        label: provider,
-                        configured: false,
-                      },
-                    )),
-                    ...value,
-                  },
-                }))
-              }
-              onSaveProvider={saveProvider}
-              onCreateCustomProvider={createCustomProvider}
-              onRemoveProvider={removeProvider}
-              onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
-              onProviderOAuthLogout={(provider) => runProviderOAuth(provider, "logout")}
-              onRefreshProviderStatus={refreshSettings}
-              imageProviderRestartPending={pendingRestartSections.image || pendingRestartSections.runtime}
-              onRestart={restartViaSettingsSurface}
-              isRestarting={isRestarting || hostEngineApplying}
+          <div className="space-y-6">
+            <SegmentedControl
+              value={resolvedModelsTab}
+              ariaLabel={t("settings.nav.models", { defaultValue: "Models" })}
+              options={[
+                { value: "presets", label: t("settings.models.tabs.presets", { defaultValue: "Models & presets" }) },
+                { value: "providers", label: t("settings.nav.providers", { defaultValue: "Providers" }) },
+              ]}
+              onChange={(next) => {
+                const tab = next as ModelsTabKey;
+                setExplicitModelsTab(tab);
+                selectSection(tab === "providers" ? "providers" : "models");
+              }}
             />
+            {resolvedModelsTab === "presets" ? (
+              <ProviderModelsCatalog
+                token={token}
+                settings={settings}
+                modelCallOrder={modelCallOrder}
+                providerCatalogRefreshKey={providerCatalogRefreshKey}
+                showBrandLogos={localPrefs.brandLogos}
+                pendingToggles={pendingProviderModelToggles}
+                orderSaving={modelCallOrderSaving || modelConfigurationSaving}
+                onToggleProviderModel={toggleProviderModel}
+              >
+                {(presetLabels) => (
+                  <ModelsSettings
+                    presetLabels={presetLabels}
+                    token={token}
+                    form={form}
+                    setForm={setForm}
+                    editingPresetName={modelPresetEditingName}
+                    presetNameError={modelPresetNameError}
+                    settings={settings}
+                    dirty={modelDirty}
+                    creating={modelPresetCreating}
+                    creatingSaving={modelConfigurationSaving}
+                    callOrder={modelCallOrder}
+                    saving={saving}
+                    orderSaving={modelCallOrderSaving || modelConfigurationSaving || pendingProviderModelToggles.size > 0}
+                    autoFallbackSaving={autoFallbackSaving}
+                    migrationSaving={modelMigrationSaving}
+                    showBrandLogos={localPrefs.brandLogos}
+                    providerSaving={providerSaving}
+                    onChangeCallOrder={changeModelCallOrder}
+                    onToggleAutoFallback={toggleAutoFallback}
+                    onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
+                    onSave={saveModelSettings}
+                    onMigrate={handleMigrateModelConfigurations}
+                    onBeginCreate={beginModelPresetCreation}
+                    onCancelCreate={cancelModelPresetCreation}
+                    onClearPresetNameError={() => setModelPresetNameError(null)}
+                    onSelectConfiguration={(name) => {
+                      setModelPresetCreating(false);
+                      setModelPresetEditingName(name);
+                      setModelPresetNameError(null);
+                      modelPresetBeforeCreateRef.current = null;
+                    }}
+                  />
+                )}
+              </ProviderModelsCatalog>
+            ) : (
+              <ProvidersSettings
+                settings={settings}
+                nanobotFeatures={nanobotFeatures}
+                featureAction={nanobotFeatureAction}
+                capabilityError={nanobotFeaturesError}
+                expandedProvider={expandedProvider}
+                providerForms={providerForms}
+                visibleProviderKeys={visibleProviderKeys}
+                editingProviderKeys={editingProviderKeys}
+                providerSaving={providerSaving}
+                showBrandLogos={localPrefs.brandLogos}
+                remoteBrowserAccess={remoteBrowserAccess}
+                onToggleProvider={handleToggleProvider}
+                onToggleProviderKey={toggleProviderKeyVisibility}
+                onToggleProviderKeyEditing={toggleProviderKeyEditing}
+                onChangeProviderForm={(provider, value) =>
+                  setProviderForms((prev) => ({
+                    ...prev,
+                    [provider]: {
+                      ...(prev[provider] ?? providerFormFromRow(
+                        settings.providers.find((row) => row.name === provider) ?? {
+                          name: provider,
+                          label: provider,
+                          configured: false,
+                        },
+                      )),
+                      ...value,
+                    },
+                  }))
+                }
+                onSaveProvider={saveProvider}
+                onCreateCustomProvider={createCustomProvider}
+                onRemoveProvider={removeProvider}
+                onProviderOAuthLogin={(provider) => runProviderOAuth(provider, "login")}
+                onProviderOAuthLogout={(provider) => runProviderOAuth(provider, "logout")}
+                onRefreshProviderStatus={refreshSettings}
+                imageProviderRestartPending={pendingRestartSections.image || pendingRestartSections.runtime}
+                onRestart={restartViaSettingsSurface}
+                isRestarting={isRestarting || hostEngineApplying}
+              />
+            )}
           </div>
         );
-      case "image":
+      case "capabilities":
         return (
-          <ImageGenerationSettings
-            token={token}
-            settings={settings}
-            form={imageGenerationForm}
-            dirty={imageGenerationDirty}
-            saving={imageGenerationSaving}
-            onChangeForm={setImageGenerationForm}
-            onSave={saveImageGenerationSettings}
-            onOpenProviders={() => selectSection("models")}
-            showBrandLogos={localPrefs.brandLogos}
-            onRestart={restartViaSettingsSurface}
-            isRestarting={isRestarting || hostEngineApplying}
-            requiresRestartPending={pendingRestartSections.image}
-          />
-        );
-      case "voice":
-        return (
-          <TranscriptionSettings
-            settings={settings}
-            form={transcriptionForm}
-            dirty={transcriptionDirty}
-            saving={transcriptionSaving}
-            onChangeForm={setTranscriptionForm}
-            onSave={saveTranscriptionSettings}
-            onOpenProviders={() => selectSection("models")}
-            showBrandLogos={localPrefs.brandLogos}
-            onRestart={restartViaSettingsSurface}
-            isRestarting={isRestarting || hostEngineApplying}
-            requiresRestartPending={pendingRestartSections.browser}
-          />
-        );
-      case "browser":
-        return (
-          <WebSettings
-            settings={settings}
-            form={webSearchForm}
-            keyVisible={webSearchKeyVisible}
-            keyEditing={webSearchKeyEditing}
-            saving={webSearchSaving}
-            onChangeForm={setWebSearchForm}
-            onChangeProvider={handleWebSearchProviderChange}
-            onToggleKey={() => setWebSearchKeyVisible((visible) => !visible)}
-            onToggleKeyEditing={() => {
-              setWebSearchKeyEditing((editing) => !editing);
-              setWebSearchKeyVisible(false);
-              setWebSearchForm((prev) => ({ ...prev, apiKey: "" }));
-            }}
-            onReset={resetWebSearchDraft}
-            onSave={saveWebSearch}
-            showBrandLogos={localPrefs.brandLogos}
-            onRestart={restartViaSettingsSurface}
-            isRestarting={isRestarting || hostEngineApplying}
-            requiresRestartPending={pendingRestartSections.browser}
-            olostepFeature={featureCatalog.find((feature) => feature.name === "olostep")}
-            olostepInstalling={nanobotFeatureAction === "enable:olostep"}
-            capabilityError={nanobotFeaturesError}
-          />
+          <div className="space-y-6">
+            <SegmentedControl
+              value={activeCapabilitiesTab}
+              ariaLabel={t("settings.sections.capabilities", { defaultValue: "Capabilities" })}
+              options={[
+                { value: "web", label: t("settings.nav.browser", { defaultValue: "Web" }) },
+                { value: "image", label: t("settings.nav.image", { defaultValue: "Image" }) },
+                { value: "voice", label: t("settings.nav.voice", { defaultValue: "Voice" }) },
+              ]}
+              onChange={(next) => {
+                const tab = next as CapabilitiesTabKey;
+                selectSection(tab === "web" ? "browser" : tab);
+              }}
+            />
+            {activeCapabilitiesTab === "web" ? (
+              <WebSettings
+                settings={settings}
+                form={webSearchForm}
+                keyVisible={webSearchKeyVisible}
+                keyEditing={webSearchKeyEditing}
+                saving={webSearchSaving}
+                onChangeForm={setWebSearchForm}
+                onChangeProvider={handleWebSearchProviderChange}
+                onToggleKey={() => setWebSearchKeyVisible((visible) => !visible)}
+                onToggleKeyEditing={() => {
+                  setWebSearchKeyEditing((editing) => !editing);
+                  setWebSearchKeyVisible(false);
+                  setWebSearchForm((prev) => ({ ...prev, apiKey: "" }));
+                }}
+                onReset={resetWebSearchDraft}
+                onSave={saveWebSearch}
+                showBrandLogos={localPrefs.brandLogos}
+                onRestart={restartViaSettingsSurface}
+                isRestarting={isRestarting || hostEngineApplying}
+                requiresRestartPending={pendingRestartSections.browser}
+                olostepFeature={featureCatalog.find((feature) => feature.name === "olostep")}
+                olostepInstalling={nanobotFeatureAction === "enable:olostep"}
+                capabilityError={nanobotFeaturesError}
+              />
+            ) : activeCapabilitiesTab === "image" ? (
+              <ImageGenerationSettings
+                token={token}
+                settings={settings}
+                form={imageGenerationForm}
+                dirty={imageGenerationDirty}
+                saving={imageGenerationSaving}
+                onChangeForm={setImageGenerationForm}
+                onSave={saveImageGenerationSettings}
+                onOpenProviders={() => {
+                  setExplicitModelsTab("providers");
+                  selectSection("providers");
+                }}
+                showBrandLogos={localPrefs.brandLogos}
+                onRestart={restartViaSettingsSurface}
+                isRestarting={isRestarting || hostEngineApplying}
+                requiresRestartPending={pendingRestartSections.image}
+              />
+            ) : (
+              <TranscriptionSettings
+                settings={settings}
+                form={transcriptionForm}
+                dirty={transcriptionDirty}
+                saving={transcriptionSaving}
+                onChangeForm={setTranscriptionForm}
+                onSave={saveTranscriptionSettings}
+                onOpenProviders={() => {
+                  setExplicitModelsTab("providers");
+                  selectSection("providers");
+                }}
+                showBrandLogos={localPrefs.brandLogos}
+                onRestart={restartViaSettingsSurface}
+                isRestarting={isRestarting || hostEngineApplying}
+                requiresRestartPending={pendingRestartSections.browser}
+              />
+            )}
+          </div>
         );
       case "channels":
         return (
@@ -538,31 +587,51 @@ export function SettingsPage({
         );
       case "folders":
         return (
-          <FoldersProjectsManager
-            workspaces={workspaces}
-            onRefreshWorkspaces={onRefreshWorkspaces}
-            onPickFolder={onPickWorkspaceFolder}
-            className="max-w-3xl"
-          />
+          <div className="space-y-8">
+            <FoldersProjectsManager
+              workspaces={workspaces}
+              onRefreshWorkspaces={onRefreshWorkspaces}
+              onPickFolder={onPickWorkspaceFolder}
+            />
+            <AdvancedSettings
+              form={networkSafetyForm}
+              dirty={networkSafetyDirty}
+              saving={networkSafetySaving}
+              managedAccess={workspaces?.managed_access === true}
+              isNativeHostSurface={(settings.surface ?? settings.runtime_surface) === "native"}
+              onChangeForm={setNetworkSafetyForm}
+              onSave={saveNetworkSafetySettings}
+              onRestart={restartViaSettingsSurface}
+              isRestarting={isRestarting || hostEngineApplying}
+              requiresRestartPending={pendingRestartSections.runtime}
+            />
+          </div>
         );
-      case "runtime":
+      case "about":
         return (
-          <RuntimeSettings
-            form={form}
+          <AboutSettings
             settings={settings}
+            form={form}
+            requiresRestartPending={pendingRestartSections.runtime || hasPendingRestart}
             onRestart={restartViaSettingsSurface}
             isRestarting={isRestarting || hostEngineApplying}
-            requiresRestartPending={pendingRestartSections.runtime}
-            apiService={apiService}
-            apiServiceLoading={apiServiceLoading}
-            apiServiceAction={apiServiceAction}
-            apiServiceError={apiServiceError}
-            langfuseFeature={featureCatalog.find((feature) => feature.name === "langfuse")}
-            capabilitiesLoading={nanobotFeaturesLoading}
-            capabilityAction={nanobotFeatureAction}
-            capabilityError={nanobotFeaturesError}
-            onApiServiceAction={handleApiServiceAction}
-            onInstallCapability={(name) => void installCapabilities([name])}
+            showBrandLogos={localPrefs.brandLogos}
+            onSelectSection={selectSection}
+            developerOpen={developerOpen}
+            onToggleDeveloper={() => setDeveloperOpen((open) => !open)}
+            developerProps={{
+              settings,
+              apiService,
+              apiServiceLoading,
+              apiServiceAction,
+              apiServiceError,
+              langfuseFeature: featureCatalog.find((feature) => feature.name === "langfuse"),
+              capabilitiesLoading: nanobotFeaturesLoading,
+              capabilityAction: nanobotFeatureAction,
+              capabilityError: nanobotFeaturesError,
+              onApiServiceAction: handleApiServiceAction,
+              onInstallCapability: (name) => void installCapabilities([name]),
+            }}
           />
         );
       case "remote_access":
@@ -571,21 +640,6 @@ export function SettingsPage({
             token={token}
             mutate={client}
             localSetupAvailable={!isMobileRuntimeActive()}
-          />
-        );
-      case "advanced":
-        return (
-          <AdvancedSettings
-            form={networkSafetyForm}
-            dirty={networkSafetyDirty}
-            saving={networkSafetySaving}
-            managedAccess={workspaces?.managed_access === true}
-            isNativeHostSurface={(settings.surface ?? settings.runtime_surface) === "native"}
-            onChangeForm={setNetworkSafetyForm}
-            onSave={saveNetworkSafetySettings}
-            onRestart={restartViaSettingsSurface}
-            isRestarting={isRestarting || hostEngineApplying}
-            requiresRestartPending={pendingRestartSections.runtime}
           />
         );
       default:
@@ -667,14 +721,14 @@ export function SettingsPage({
         className="min-w-0 flex-1 overflow-y-auto bg-settings-canvas [scrollbar-gutter:stable]"
       >
         <div
-          key={activeSection}
+          key={canonicalSection}
           data-testid="settings-section-transition"
-          data-settings-section={activeSection}
+          data-settings-section={canonicalSection}
           className={cn(
             "mx-auto w-full animate-in fade-in-0 px-4 py-6 duration-150 ease-out",
             "motion-reduce:animate-none sm:px-8 sm:py-8 lg:py-12",
-            activeSection === "channels" ? "max-w-[1240px] xl:px-10" : "max-w-[920px]",
-            activeSection === "channels" && "flex min-h-full flex-col xl:h-full xl:min-h-0",
+            canonicalSection === "channels" ? "max-w-[1240px] xl:px-10" : "max-w-[920px]",
+            canonicalSection === "channels" && "flex min-h-full flex-col xl:h-full xl:min-h-0",
             hostChromeInset && "pt-[4.25rem] sm:pt-[4.25rem] lg:pt-[4.75rem]",
           )}
         >
@@ -711,7 +765,7 @@ export function SettingsPage({
             <div
               className={cn(
                 "space-y-5",
-                activeSection === "channels" &&
+                canonicalSection === "channels" &&
                   "flex min-h-0 flex-1 flex-col xl:overflow-hidden",
               )}
             >

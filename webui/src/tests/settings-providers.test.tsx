@@ -31,7 +31,7 @@ describe("Settings providers", () => {
       return { ok: false, status: 404, json: async () => ({}) } as Response;
     }));
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
     fireEvent.click(await screen.findByRole("button", { name: /Company Gateway https:/ }));
     const remove = screen.getByRole("button", { name: "Remove provider" });
     fireEvent.click(remove);
@@ -104,7 +104,7 @@ describe("Settings providers", () => {
     };
     vi.stubGlobal("open", vi.fn(() => popup));
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     await chooseProviderToConfigure("xAI Grok");
 
@@ -199,7 +199,7 @@ describe("Settings providers", () => {
       const openMock = vi.fn(() => popup);
       vi.stubGlobal("open", openMock);
 
-      renderSettingsView({ initialSection: "models", initialSettings: payload });
+      renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
       await chooseProviderToConfigure("xAI Grok");
       expect(
@@ -286,7 +286,7 @@ describe("Settings providers", () => {
     const openMock = vi.fn();
     vi.stubGlobal("open", openMock);
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     await chooseProviderToConfigure("OpenAI Codex");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -383,7 +383,7 @@ describe("Settings providers", () => {
       const openMock = vi.fn(() => popup);
       vi.stubGlobal("open", openMock);
 
-      renderSettingsView({ initialSection: "models", initialSettings: payload });
+      renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
       await chooseProviderToConfigure("OpenAI Codex");
       expect(
@@ -508,7 +508,7 @@ describe("Settings providers", () => {
       return payload;
     });
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     await chooseProviderToConfigure("xAI Grok");
     fireEvent.click(screen.getByRole("button", { name: "Advanced options" }));
@@ -618,7 +618,7 @@ describe("Settings providers", () => {
     vi.stubGlobal("fetch", fetchMock);
     requestMutationMock.mockResolvedValue(payload);
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     fireEvent.click(screen.getByRole("button", { name: "xAI Grok" }));
     const xSearch = screen.getByRole("switch", { name: "X Search" });
@@ -727,7 +727,7 @@ describe("Settings providers", () => {
     vi.stubGlobal("fetch", fetchMock);
     requestMutationMock.mockResolvedValueOnce(payload);
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     fireEvent.click(await screen.findByRole("button", { name: /^OpenAI https:/ }));
     const searchSwitch = screen.getByRole("switch", { name: "OpenAI web search" });
@@ -820,7 +820,7 @@ describe("Settings providers", () => {
         return payload;
     });
 
-    renderSettingsView({ initialSection: "models", initialSettings: payload });
+    renderSettingsView({ initialSection: "providers", initialSettings: payload });
 
     fireEvent.pointerDown(
       screen.getByRole("button", { name: "Add your own model provider" }),

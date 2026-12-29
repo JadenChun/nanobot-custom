@@ -18,28 +18,16 @@ import { isLoopbackHost } from "@/lib/network";
 import { getRuntimeHost, isNativeRuntime } from "@/lib/runtime";
 import type { ApiServicePayload, KohakuFeatureInfo, SettingsPayload } from "@/lib/types";
 
-export function RuntimeSettings({
-  form,
-  settings,
-  onRestart,
-  isRestarting,
-  requiresRestartPending,
-  apiService,
-  apiServiceLoading,
-  apiServiceAction,
-  apiServiceError,
-  langfuseFeature,
-  capabilitiesLoading,
-  capabilityAction,
-  capabilityError,
-  onApiServiceAction,
-  onInstallCapability,
-}: {
+export interface RuntimeSystemSectionsProps {
   form: AgentSettingsDraft;
   settings: SettingsPayload;
   onRestart?: () => void;
   isRestarting?: boolean;
   requiresRestartPending: boolean;
+}
+
+export interface DeveloperRuntimeSectionsProps {
+  settings: SettingsPayload;
   apiService: ApiServicePayload | null;
   apiServiceLoading: boolean;
   apiServiceAction: "start" | "stop" | null;
@@ -53,7 +41,15 @@ export function RuntimeSettings({
     values?: { host: string; port: number; timeout: number; apiKey?: string },
   ) => void;
   onInstallCapability: (name: string) => void;
-}) {
+}
+
+export function RuntimeSystemSections({
+  form,
+  settings,
+  onRestart,
+  isRestarting,
+  requiresRestartPending,
+}: RuntimeSystemSectionsProps) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
   const runtimeSurface = settings.surface ?? settings.runtime_surface;
@@ -74,30 +70,6 @@ export function RuntimeSettings({
   } | null>(null);
   const [hostActionBusy, setHostActionBusy] =
     useState<"logs" | "diagnostics" | null>(null);
-  const apiDefaults = apiService ?? {
-    installed: false,
-    running: false,
-    managed: false,
-    host: settings.api?.host ?? "127.0.0.1",
-    port: settings.api?.port ?? 8900,
-    timeout: settings.api?.timeout ?? 120,
-    api_key_hint: settings.api?.api_key_hint,
-    endpoint: `http://127.0.0.1:${settings.api?.port ?? 8900}/v1`,
-    command: "kohaku serve",
-  };
-  const [apiHost, setApiHost] = useState(apiDefaults.host);
-  const [apiPort, setApiPort] = useState(apiDefaults.port);
-  const [apiKey, setApiKey] = useState("");
-  const [apiKeyVisible, setApiKeyVisible] = useState(false);
-  useEffect(() => {
-    if (!apiService) return;
-    setApiHost(apiService.host);
-    setApiPort(apiService.port);
-    setApiKey("");
-    setApiKeyVisible(false);
-  }, [apiService]);
-  const apiNetworkAccess = !isLoopbackHost(apiHost);
-  const apiMissingNetworkKey = apiNetworkAccess && !apiKey.trim() && !apiDefaults.api_key_hint;
   const engineState = isRestarting
     ? tx("settings.values.restartingEngine", "Restarting")
     : settings.apply_state?.status === "pending"
@@ -131,7 +103,7 @@ export function RuntimeSettings({
     }
   };
   return (
-    <div className="space-y-7">
+    <>
       {isNativeHost ? (
         <section>
           <SettingsSectionTitle>{tx("settings.sections.nativeHost", "Native host")}</SettingsSectionTitle>
@@ -205,6 +177,120 @@ export function RuntimeSettings({
         </section>
       ) : null}
 
+      <section>
+        <SettingsSectionTitle>{t("settings.sections.system")}</SettingsSectionTitle>
+        <SettingsGroup>
+          {!isNativeHost ? (
+            <ReadOnlyRow
+              title={tx("settings.rows.gateway", "Gateway")}
+              value={`${settings.runtime.gateway_host}:${settings.runtime.gateway_port}`}
+            />
+          ) : null}
+          <ReadOnlyRow title={t("settings.rows.configPath")} value={settings.runtime.config_path} />
+          <SettingsRow
+            title="Periodic Heartbeat"
+            description={settings.runtime.heartbeat.unavailable_reason}
+          >
+            <span className="text-sm text-muted-foreground">
+              {settings.runtime.heartbeat.effective_enabled === true ? "Active" : "Inactive"}
+              {settings.runtime.heartbeat.configured_enabled ? " · Enabled in config" : ""}
+            </span>
+          </SettingsRow>
+          <SettingsRow title="Periodic Dream" description={settings.runtime.dream.unavailable_reason}>
+            <span className="text-sm text-muted-foreground">
+              {settings.runtime.dream.effective_enabled === true ? "Active" : "Inactive"}
+              {settings.runtime.dream.configured_enabled ? " · Enabled in config" : ""}
+            </span>
+          </SettingsRow>
+          <SettingsRow
+            title={tx("settings.agentHome.title", "Agent home")}
+            description={tx("settings.agentHome.description", "Stores agent instructions, memory, skills, and default outputs.")}
+          >
+            <div className="space-y-2 text-[13px] text-muted-foreground sm:max-w-[320px] sm:text-right">
+              <code className="block break-all">{settings.runtime.workspace_path}</code>
+              <details>
+                <summary className="cursor-pointer text-[12px] font-medium text-foreground">
+                  {tx("settings.agentHome.change", "Change agent home")}
+                </summary>
+                <p className="mt-2 text-left text-[12px] leading-5">
+                  {tx("settings.agentHome.changeHint", "Update agents.defaults.workspace in the configuration file shown above, then restart Kohaku. Existing agent files are not moved automatically.")}
+                </p>
+              </details>
+            </div>
+          </SettingsRow>
+          <ReadOnlyRow title={tx("settings.rows.timezone", "Timezone")} value={form.timezone} />
+          {onRestart ? (
+            <SettingsRow
+              title={t("settings.rows.restart")}
+              description={
+                requiresRestartPending
+                  ? tx("settings.status.savedRestartApply", "Saved. Restart when ready.")
+                  : undefined
+              }
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onRestart}
+                disabled={isRestarting}
+                className="rounded-full"
+              >
+                {isRestarting ? (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
+                ) : (
+                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+                )}
+                {isRestarting ? restartingActionLabel : restartActionLabel}
+              </Button>
+            </SettingsRow>
+          ) : null}
+        </SettingsGroup>
+      </section>
+    </>
+  );
+}
+
+export function DeveloperRuntimeSections({
+  settings,
+  apiService,
+  apiServiceLoading,
+  apiServiceAction,
+  apiServiceError,
+  langfuseFeature,
+  capabilitiesLoading,
+  capabilityAction,
+  capabilityError,
+  onApiServiceAction,
+  onInstallCapability,
+}: DeveloperRuntimeSectionsProps) {
+  const { t } = useTranslation();
+  const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
+  const apiDefaults = apiService ?? {
+    installed: false,
+    running: false,
+    managed: false,
+    host: settings.api?.host ?? "127.0.0.1",
+    port: settings.api?.port ?? 8900,
+    timeout: settings.api?.timeout ?? 120,
+    api_key_hint: settings.api?.api_key_hint,
+    endpoint: `http://127.0.0.1:${settings.api?.port ?? 8900}/v1`,
+    command: "kohaku serve",
+  };
+  const [apiHost, setApiHost] = useState(apiDefaults.host);
+  const [apiPort, setApiPort] = useState(apiDefaults.port);
+  const [apiKey, setApiKey] = useState("");
+  const [apiKeyVisible, setApiKeyVisible] = useState(false);
+  useEffect(() => {
+    if (!apiService) return;
+    setApiHost(apiService.host);
+    setApiPort(apiService.port);
+    setApiKey("");
+    setApiKeyVisible(false);
+  }, [apiService]);
+  const apiNetworkAccess = !isLoopbackHost(apiHost);
+  const apiMissingNetworkKey = apiNetworkAccess && !apiKey.trim() && !apiDefaults.api_key_hint;
+  return (
+    <>
       <section>
         <SettingsSectionTitle>{tx("settings.api.title", "API server")}</SettingsSectionTitle>
         <SettingsGroup>
@@ -361,76 +447,33 @@ export function RuntimeSettings({
         </SettingsGroup>
         {capabilityError ? <p className="mt-2 text-[12px] text-destructive">{capabilityError}</p> : null}
       </section>
+    </>
+  );
+}
 
-      <section>
-        <SettingsSectionTitle>{t("settings.sections.system")}</SettingsSectionTitle>
-        <SettingsGroup>
-          {!isNativeHost ? (
-            <ReadOnlyRow
-              title={tx("settings.rows.gateway", "Gateway")}
-              value={`${settings.runtime.gateway_host}:${settings.runtime.gateway_port}`}
-            />
-          ) : null}
-          <ReadOnlyRow title={t("settings.rows.configPath")} value={settings.runtime.config_path} />
-          <SettingsRow
-            title="Periodic Heartbeat"
-            description={settings.runtime.heartbeat.unavailable_reason}
-          >
-            <span className="text-sm text-muted-foreground">
-              {settings.runtime.heartbeat.effective_enabled === true ? "Active" : "Inactive"}
-              {settings.runtime.heartbeat.configured_enabled ? " · Enabled in config" : ""}
-            </span>
-          </SettingsRow>
-          <SettingsRow title="Periodic Dream" description={settings.runtime.dream.unavailable_reason}>
-            <span className="text-sm text-muted-foreground">
-              {settings.runtime.dream.effective_enabled === true ? "Active" : "Inactive"}
-              {settings.runtime.dream.configured_enabled ? " · Enabled in config" : ""}
-            </span>
-          </SettingsRow>
-          <SettingsRow
-            title={tx("settings.agentHome.title", "Agent home")}
-            description={tx("settings.agentHome.description", "Stores agent instructions, memory, skills, and default outputs.")}
-          >
-            <div className="space-y-2 text-[13px] text-muted-foreground sm:max-w-[320px] sm:text-right">
-              <code className="block break-all">{settings.runtime.workspace_path}</code>
-              <details>
-                <summary className="cursor-pointer text-[12px] font-medium text-foreground">
-                  {tx("settings.agentHome.change", "Change agent home")}
-                </summary>
-                <p className="mt-2 text-left text-[12px] leading-5">
-                  {tx("settings.agentHome.changeHint", "Update agents.defaults.workspace in the configuration file shown above, then restart Kohaku. Existing agent files are not moved automatically.")}
-                </p>
-              </details>
-            </div>
-          </SettingsRow>
-          <ReadOnlyRow title={tx("settings.rows.timezone", "Timezone")} value={form.timezone} />
-          {onRestart ? (
-            <SettingsRow
-              title={t("settings.rows.restart")}
-              description={
-                requiresRestartPending
-                  ? tx("settings.status.savedRestartApply", "Saved. Restart when ready.")
-                  : undefined
-              }
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={onRestart}
-                disabled={isRestarting}
-                className="rounded-full"
-              >
-                {isRestarting ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />
-                ) : (
-                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                )}
-                {isRestarting ? restartingActionLabel : restartActionLabel}
-              </Button>
-            </SettingsRow>
-          ) : null}
-        </SettingsGroup>
-      </section>
+export function RuntimeSettings(props: RuntimeSystemSectionsProps & DeveloperRuntimeSectionsProps) {
+  return (
+    <div className="space-y-7">
+      <RuntimeSystemSections
+        form={props.form}
+        settings={props.settings}
+        onRestart={props.onRestart}
+        isRestarting={props.isRestarting}
+        requiresRestartPending={props.requiresRestartPending}
+      />
+      <DeveloperRuntimeSections
+        settings={props.settings}
+        apiService={props.apiService}
+        apiServiceLoading={props.apiServiceLoading}
+        apiServiceAction={props.apiServiceAction}
+        apiServiceError={props.apiServiceError}
+        langfuseFeature={props.langfuseFeature}
+        capabilitiesLoading={props.capabilitiesLoading}
+        capabilityAction={props.capabilityAction}
+        capabilityError={props.capabilityError}
+        onApiServiceAction={props.onApiServiceAction}
+        onInstallCapability={props.onInstallCapability}
+      />
     </div>
   );
 }

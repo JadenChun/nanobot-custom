@@ -205,20 +205,24 @@ function SurfaceLoadingFallback() {
 }
 
 const SETTINGS_SECTION_KEYS: SettingsSectionKey[] = [
+  "general",
+  "models",
+  "providers",
+  "capabilities",
+  "apps",
+  "skills",
+  "channels",
+  "folders",
+  "remote_access",
+  "about",
+  "automations",
   "overview",
   "appearance",
-  "models",
   "image",
   "voice",
   "browser",
-  "channels",
-  "folders",
-  "apps",
-  "automations",
-  "skills",
   "runtime",
   "advanced",
-  "remote_access",
 ];
 
 function isSettingsSectionKey(value: string | null): value is SettingsSectionKey {
@@ -226,7 +230,7 @@ function isSettingsSectionKey(value: string | null): value is SettingsSectionKey
 }
 
 function defaultShellRoute(): ShellRoute {
-  return { view: "chat", activeKey: null, settingsSection: "overview" };
+  return { view: "chat", activeKey: null, settingsSection: "general" };
 }
 
 function shellViewForSettingsSection(section: SettingsSectionKey): ShellView {
@@ -282,11 +286,11 @@ function readShellRoute(): ShellRoute {
   const rawSettingsSection = params.get("section");
   const settingsSection = isSettingsSectionKey(rawSettingsSection)
     ? rawSettingsSection
-    : "overview";
+    : "general";
   const activeKey = params.get("chat")?.trim() || null;
 
   if (path === "/projects") {
-    return { view: "projects", activeKey, settingsSection: "overview" };
+    return { view: "projects", activeKey, settingsSection: "general" };
   }
   if (path === "/settings") {
     return {
@@ -309,7 +313,7 @@ function readShellRoute(): ShellRoute {
     try {
       const key = decodeURIComponent(encoded).trim();
       return key
-        ? { view: "chat", activeKey: key, settingsSection: "overview" }
+        ? { view: "chat", activeKey: key, settingsSection: "general" }
         : defaultShellRoute();
     } catch {
       return defaultShellRoute();
@@ -326,7 +330,7 @@ function shellRouteHash(route: ShellRoute): string {
   }
   const params = new URLSearchParams();
   if (route.activeKey) params.set("chat", route.activeKey);
-  if (route.view === "settings" && route.settingsSection !== "overview") {
+  if (route.view === "settings" && route.settingsSection !== "general") {
     params.set("section", route.settingsSection);
   }
   const query = params.toString();
@@ -2202,7 +2206,7 @@ function Shell({
     [onSelectChat],
   );
 
-  const onOpenSettings = useCallback((section: SettingsSectionKey = "overview") => {
+  const onOpenSettings = useCallback((section: SettingsSectionKey = "general") => {
     setSessionSearchOpen(false);
     navigate({ view: "settings", activeKey, settingsSection: section });
     setMobileSidebarOpen(false);

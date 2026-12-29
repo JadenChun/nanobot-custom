@@ -2726,50 +2726,57 @@ describe("App layout", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Overview" })).not.toBeInTheDocument();
     expect(document.title).toBe("Settings · Kohaku");
-    expect(screen.getByTestId("overview-logo-openai")).toBeInTheDocument();
-    expect(screen.getByTestId("overview-logo-brave")).toBeInTheDocument();
-    expect(screen.getByTestId("overview-logo-openrouter")).toBeInTheDocument();
-    expect(screen.queryByTestId("overview-logo-kohaku-gateway")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("overview-logo-nanobot-workspace")).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Sidebar navigation" })).not.toBeInTheDocument();
     const settingsNav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(settingsNav.className).not.toContain("overflow-x-auto");
-    expect(within(settingsNav).getByRole("button", { name: "Settings: Overview" })).toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Overview" })).toHaveAttribute(
+    expect(within(settingsNav).getByRole("button", { name: "Settings: General" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "General" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(within(settingsNav).getByRole("button", { name: "Models" })).toBeInTheDocument();
-    expect(within(settingsNav).queryByRole("button", { name: "Providers" })).not.toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Image" })).toBeInTheDocument();
-    expect(within(settingsNav).queryByRole("button", { name: "Files" })).not.toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Web" })).toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Apps" })).toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Skills" })).toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Security" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
-    fireEvent.pointerDown(within(settingsNav).getByRole("button", { name: "Settings: Overview" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Appearance" }));
     expect(screen.getByText("Brand logos")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Brand logos" })).toBeInTheDocument();
+    expect(screen.getByText("Task notifications")).toBeInTheDocument();
     expect(
       screen.queryByText("Switch between light and dark appearance."),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Choose the language used by the WebUI.")).not.toBeInTheDocument();
     expect(screen.queryByText("Stored only in this browser.")).not.toBeInTheDocument();
-    expect(within(settingsNav).getByRole("button", { name: "Settings: Appearance" })).toBeInTheDocument();
-    fireEvent.pointerDown(within(settingsNav).getByRole("button", { name: "Settings: Appearance" }));
+    expect(within(settingsNav).getByRole("button", { name: "Models" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Capabilities" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Apps" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Skills" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Channels" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Folders & Safety" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "Remote access" })).toBeInTheDocument();
+    expect(within(settingsNav).getByRole("button", { name: "About" })).toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "Providers" })).not.toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "Image" })).not.toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "Files" })).not.toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "Web" })).not.toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "System" })).not.toBeInTheDocument();
+    expect(within(settingsNav).queryByRole("button", { name: "Security" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(within(settingsNav).getByRole("button", { name: "Settings: General" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "About" }));
+    expect(screen.getByTestId("overview-logo-openai")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-logo-brave")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-logo-openrouter")).toBeInTheDocument();
+    expect(screen.queryByTestId("overview-logo-kohaku-gateway")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overview-logo-nanobot-workspace")).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(within(settingsNav).getByRole("button", { name: "Settings: About" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Models" }));
-    expect(screen.queryByText("AI")).not.toBeInTheDocument();
     expect(screen.getByText("Model presets")).toBeInTheDocument();
     expect(screen.queryByText("Model call order")).not.toBeInTheDocument();
-    // Presets are enabled from the available-models list and edited inline;
-    // settings-models.test.tsx covers that flow. Here, only check the page
-    // lists the configured presets in call order.
     expect(screen.queryByRole("button", { name: "New model preset" })).not.toBeInTheDocument();
     expect(screen.getByTestId("model-call-order-row-primary")).toBeInTheDocument();
     expect(screen.getByTestId("model-call-order-row-deep")).toBeInTheDocument();
     expect(screen.queryByText("Unsaved changes.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Product names, logos, and brands/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Providers", exact: true }));
     expect(screen.getByText("Model providers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add your own model provider" })).toBeInTheDocument();
     expect(screen.queryByText("OpenRouter")).not.toBeInTheDocument();
@@ -2781,7 +2788,6 @@ describe("App layout", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("azure_openai")).not.toBeInTheDocument();
     expect(screen.getByTestId("provider-logo-openai")).toBeInTheDocument();
-    expect(screen.queryByText(/Product names, logos, and brands/)).not.toBeInTheDocument();
     expect(screen.queryByText("Not configured")).not.toBeInTheDocument();
     const clickProviderRow = async (label: string) => {
       const providerLabel = (await screen.findAllByText(label))
@@ -2814,23 +2820,8 @@ describe("App layout", () => {
     expect(screen.getByDisplayValue("http://localhost:1337/v1")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save provider" })).toBeEnabled();
 
-    fireEvent.click(within(settingsNav).getByRole("button", { name: "Image" }));
-    expect(screen.queryByRole("heading", { name: "Image" })).not.toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Image generation" })).toBeInTheDocument();
-    expect(screen.getByText("Provider status")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "openai/gpt-5.4-image-2" })).toBeInTheDocument();
-    expect(screen.getByText("Save directory")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(
-      screen.queryByText(
-        "Expose generate_image in chats when a configured image provider is available.",
-      ),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText("Choose a model supported by the selected image provider."),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(within(settingsNav).getByRole("button", { name: "Web" }));
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "Capabilities" }));
+    expect(screen.getByRole("button", { name: "Web" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Search provider")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Jina reader" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Brave Search/ })).toBeInTheDocument();
@@ -2853,7 +2844,23 @@ describe("App layout", () => {
     expect(screen.getByText("BSAo••••ew20")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("unsaved-brave-key")).not.toBeInTheDocument();
 
-    fireEvent.click(within(settingsNav).getByRole("button", { name: "System" }));
+    fireEvent.click(screen.getByRole("button", { name: "Image" }));
+    expect(screen.queryByRole("heading", { name: "Image" })).not.toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Image generation" })).toBeInTheDocument();
+    expect(screen.getByText("Provider status")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "openai/gpt-5.4-image-2" })).toBeInTheDocument();
+    expect(screen.getByText("Save directory")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByText(
+        "Expose generate_image in chats when a configured image provider is available.",
+      ),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Choose a model supported by the selected image provider."),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(settingsNav).getByRole("button", { name: "About" }));
     expect(screen.queryByText("Regional")).not.toBeInTheDocument();
     expect(screen.getByText("Timezone")).toBeInTheDocument();
     expect(
@@ -2957,8 +2964,8 @@ describe("App layout", () => {
     expect(window.location.hash).toBe("#/settings");
 
     const settingsNav = screen.getByRole("navigation", { name: "Settings sections" });
-    const overviewButton = within(settingsNav).getByRole("button", {
-      name: "Overview",
+    const generalButton = within(settingsNav).getByRole("button", {
+      name: "General",
       exact: true,
     });
     const modelsButton = within(settingsNav).getByRole("button", {
@@ -2969,29 +2976,33 @@ describe("App layout", () => {
       "settings-selection-highlight",
     );
 
-    expect(overviewButton).toHaveAttribute("aria-current", "page");
-    expect(overviewButton).not.toHaveClass("bg-sidebar-accent");
-    expect(overviewButton).toHaveClass("transition-[color]");
-    expect(settingsHighlight).toHaveAttribute("data-active-id", "overview");
+    expect(generalButton).toHaveAttribute("aria-current", "page");
+    expect(generalButton).not.toHaveClass("bg-sidebar-accent");
+    expect(generalButton).toHaveClass("transition-[color,background-color]");
+    expect(settingsHighlight).toHaveAttribute("data-active-id", "general");
 
     fireEvent.click(modelsButton);
 
-    expect(await screen.findByText("Model presets")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Models & presets" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Models" })).not.toBeInTheDocument();
     expect(window.location.hash).toBe("#/settings?section=models");
     expect(modelsButton).toHaveAttribute("aria-current", "page");
     expect(settingsHighlight).toHaveAttribute("data-active-id", "models");
 
-    const voiceButton = within(settingsNav).getByRole("button", {
-      name: "Voice",
+    const capabilitiesButton = within(settingsNav).getByRole("button", {
+      name: "Capabilities",
       exact: true,
     });
-    fireEvent.click(voiceButton);
+    fireEvent.click(capabilitiesButton);
+    expect(capabilitiesButton).toHaveAttribute("aria-current", "page");
+    expect(settingsHighlight).toHaveAttribute("data-active-id", "capabilities");
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice", exact: true }));
 
     expect(await screen.findByRole("heading", { name: "Voice input" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/settings?section=voice");
-    expect(voiceButton).toHaveAttribute("aria-current", "page");
-    expect(settingsHighlight).toHaveAttribute("data-active-id", "voice");
+    expect(capabilitiesButton).toHaveAttribute("aria-current", "page");
+    expect(settingsHighlight).toHaveAttribute("data-active-id", "capabilities");
   });
 
   it("transitions between Apps and Skills inside Settings", async () => {

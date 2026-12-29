@@ -2,12 +2,11 @@ import { useClient } from "@/providers/ClientProvider";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   Bot,
+  ChevronDown,
   ChevronRight,
   Globe2,
-  HardDrive,
   ImageIcon,
   Mic,
-  Server,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -15,12 +14,18 @@ import { useTranslation } from "react-i18next";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { DEFAULT_TRANSCRIPTION_SETTINGS } from "@/components/settings/capabilities/TranscriptionSettings";
 import type { SettingsSectionKey } from "@/components/settings/contracts";
+import type { AgentSettingsDraft } from "@/components/settings/models/ModelsSettings";
 import { settingsProviderConfigured } from "@/components/settings/shared/ModelControls";
 import {
   SettingsGroup,
   SettingsRow,
   SettingsSectionTitle,
 } from "@/components/settings/shared/SettingsControls";
+import {
+  DeveloperRuntimeSections,
+  RuntimeSystemSections,
+  type DeveloperRuntimeSectionsProps,
+} from "@/components/settings/system/RuntimeSettings";
 import { TokenUsageHeatmap } from "@/components/settings/TokenUsageHeatmap";
 import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
@@ -41,59 +46,32 @@ import {
 } from "@/lib/task-notifications";
 import type { SettingsPayload } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { shortWorkspacePath } from "@/lib/workspace";
 
-export function OverviewSettings({
+export function AboutSettings({
   settings,
-  requiresRestart,
+  form,
+  requiresRestartPending,
+  onRestart,
+  isRestarting,
   onSelectSection,
   showBrandLogos,
-  localPrefs,
-  onChangeLocalPrefs,
+  developerOpen,
+  onToggleDeveloper,
+  developerProps,
 }: {
   settings: SettingsPayload;
-  requiresRestart: boolean;
+  form?: AgentSettingsDraft;
+  requiresRestartPending?: boolean;
+  onRestart?: () => void;
+  isRestarting?: boolean;
   onSelectSection: (section: SettingsSectionKey) => void;
   showBrandLogos: boolean;
-  localPrefs: LocalPreferences;
-  onChangeLocalPrefs: Dispatch<SetStateAction<LocalPreferences>>;
+  developerOpen?: boolean;
+  onToggleDeveloper?: () => void;
+  developerProps?: DeveloperRuntimeSectionsProps;
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
-  const { client } = useClient();
-  const [feedback, setFeedback] = useState("");
-  const [sendingTest, setSendingTest] = useState(false);
-  const mobile = window.nanobotMobileNotifications;
-  const [push, setPush] = useState(Boolean(mobile?.pushActive));
-  useEffect(() => {
-    const update = () => setPush(Boolean(mobile?.pushActive));
-    window.addEventListener("kohaku-push-status", update);
-    return () => window.removeEventListener("kohaku-push-status", update);
-  }, [mobile]);
-
-  async function sendTestNotification() {
-    if (sendingTest) return;
-    setSendingTest(true);
-    setFeedback("");
-    try {
-      if (push) {
-        const result = await client.requestMutation<{ queued?: boolean }>("mobile.push", { test: true });
-        setFeedback(result.queued ? tx("settings.rows.pushQueued", "The gateway queued the test alert.")
-          : t("settings.rows.notifierUnavailable"));
-        return;
-      }
-      const sent = await showTaskNotification({
-        t,
-        sound: localPrefs.notificationSound,
-        requestMutation: (action, payload) => client.requestMutation(action, payload),
-      });
-      setFeedback(t(sent ? "settings.rows.notificationSent" : "settings.rows.notifierUnavailable"));
-    } catch {
-      setFeedback(t("settings.rows.notifierUnavailable"));
-    } finally {
-      setSendingTest(false);
-    }
-  }
 
   const activePresetName = settings.agent.model_preset;
   const activePreset =
@@ -154,27 +132,22 @@ export function OverviewSettings({
       ? tx("settings.values.configured", "Configured")
       : tx("settings.values.notConfigured", "Not configured")
   }`;
-  const isNativeHost = (settings.surface ?? settings.runtime_surface) === "native";
-  const workspaceCaption = shortWorkspacePath(settings.runtime.workspace_path);
-  const runtimeTitle = isNativeHost
-    ? tx("settings.rows.engine", "Engine")
-    : tx("settings.rows.gateway", "Gateway");
-  const runtimeValue = isNativeHost
-    ? tx("settings.values.privateEngine", "Private engine")
-    : `${settings.runtime.gateway_host}:${settings.runtime.gateway_port}`;
-  const runtimeCaption = isNativeHost
-    ? tx("settings.values.unixSocket", "Unix socket")
-    : requiresRestart
-      ? tx("settings.values.restartPending", "Restart pending")
-      : tx("settings.values.ready", "Ready");
+
   return (
     <div className="space-y-7">
+      <section>
+        <SettingsSectionTitle>{tx("settings.sections.about", "About")}</SettingsSectionTitle>
+        <SettingsGroup>
+          <VersionRow currentVersion={settings.version?.current} />
+        </SettingsGroup>
+      </section>
+
       <section className="rounded-panel bg-settings-surface px-4 py-4 sm:px-5">
         <TokenUsageHeatmap usage={settings.usage} timeZone={settings.agent.timezone} />
       </section>
 
       <section>
-        <SettingsSectionTitle>{tx("settings.sections.ai", "AI")}</SettingsSectionTitle>
+        <SettingsSectionTitle>{tx("settings.sections.status", "Status")}</SettingsSectionTitle>
         <SettingsGroup>
           <OverviewListRow
             icon={Bot}
@@ -185,12 +158,6 @@ export function OverviewSettings({
             showBrandLogos={showBrandLogos}
             onClick={() => onSelectSection("models")}
           />
-        </SettingsGroup>
-      </section>
-
-      <section>
-        <SettingsSectionTitle>{tx("settings.sections.capabilities", "Capabilities")}</SettingsSectionTitle>
-        <SettingsGroup>
           <OverviewListRow
             icon={Globe2}
             valueLogoProvider={settings.web_search.provider}
@@ -221,109 +188,54 @@ export function OverviewSettings({
         </SettingsGroup>
       </section>
 
-      <section>
-        <SettingsSectionTitle>{tx("settings.sections.system", "System")}</SettingsSectionTitle>
-        <SettingsGroup>
-          <OverviewListRow
-            icon={Server}
-            title={runtimeTitle}
-            value={runtimeValue}
-            caption={runtimeCaption}
-            onClick={() => onSelectSection("runtime")}
-          />
-          <OverviewListRow
-            icon={HardDrive}
-            title={tx("settings.agentHome.title", "Agent home")}
-            value={tx("settings.agentHome.summary", "Instructions, memory & skills")}
-            caption={workspaceCaption}
-            onClick={() => onSelectSection("runtime")}
-          />
-        </SettingsGroup>
-      </section>
+      {form ? (
+        <RuntimeSystemSections
+          form={form}
+          settings={settings}
+          onRestart={onRestart}
+          isRestarting={isRestarting}
+          requiresRestartPending={Boolean(requiresRestartPending)}
+        />
+      ) : null}
 
-      <section>
-        <SettingsSectionTitle>{tx("settings.sections.notifications", "Notifications")}</SettingsSectionTitle>
-        <SettingsGroup>
-          <SettingsRow
-            title={tx("settings.rows.browserNotifications", "Task notifications")}
-            description={tx(
-              "settings.help.browserNotifications",
-              "Notify when a request finishes while the app is not focused. Off by default.",
-            )}
-          >
-            <ToggleButton
-              checked={localPrefs.browserNotifications}
-              disabled={!taskNotificationsSupported()}
-              onChange={(enabled) => {
-                setFeedback("");
-                if (!enabled) {
-                  onChangeLocalPrefs((prev) => ({ ...prev, browserNotifications: false }));
-                  return;
-                }
-                void (async () => {
-                  if (isDesktopShell()) {
-                    const probe = await client.requestMutation<{ available: boolean }>("desktop.notify", { checkOnly: true });
-                    if (!probe.available) { setFeedback(t("settings.rows.notifierUnavailable")); return; }
-                  }
-                  const granted = await requestTaskNotificationPermission();
-                  if (granted) {
-                    onChangeLocalPrefs((prev) => ({ ...prev, browserNotifications: true }));
-                  } else setFeedback(t("settings.rows.permissionDenied"));
-                })().catch(() => setFeedback(t("settings.rows.notifierUnavailable")));
-              }}
-              ariaLabel={tx("settings.rows.browserNotifications", "Task notifications")}
-              label={localPrefs.browserNotifications
-                ? tx("settings.values.on", "On")
-                : tx("settings.values.off", "Off")}
-            />
-          </SettingsRow>
-          {localPrefs.browserNotifications && <>
-            {mobile?.syncPush && <>
-              <SettingsRow title={tx("settings.rows.pushDelivery", "Android delivery")}>
-                <span className="text-sm text-muted-foreground">
-                  {push ? tx("settings.rows.pushReady", "Push registered") : tx("settings.rows.pushLocal", "Local only")}
+      {developerProps && onToggleDeveloper ? (
+        <section className="space-y-4">
+          <SettingsGroup>
+            <button
+              type="button"
+              aria-expanded={Boolean(developerOpen)}
+              onClick={onToggleDeveloper}
+              className="flex min-h-[60px] w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors hover:bg-muted/30 sm:px-5"
+            >
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium leading-5 text-foreground">
+                  {tx("settings.developer.title", "Developer")}
                 </span>
-              </SettingsRow>
-              {push && ([
-                ["pushCompleted", "Task completed"],
-                ["pushFailed", "Task failed"],
-                ["pushAttention", "Action required"],
-                ["pushOtherDevices", "Tasks from other devices"],
-              ] as const).map(([key, label]) => (
-                <SettingsRow key={key} title={tx(`settings.rows.${key}`, label)}>
-                  <ToggleButton checked={localPrefs[key] !== false}
-                    onChange={enabled => onChangeLocalPrefs(prev => ({ ...prev, [key]: enabled }))}
-                    ariaLabel={tx(`settings.rows.${key}`, label)}
-                    label={t(localPrefs[key] !== false ? "settings.values.on" : "settings.values.off")} />
-                </SettingsRow>
-              ))}
-            </>}
-            <SettingsRow title={t("settings.rows.notificationSound")}>
-              <ToggleButton checked={localPrefs.notificationSound}
-                onChange={(notificationSound) => onChangeLocalPrefs((prev) => ({ ...prev, notificationSound }))}
-                ariaLabel={t("settings.rows.notificationSound")}
-                label={t(localPrefs.notificationSound ? "settings.values.on" : "settings.values.off")} />
-            </SettingsRow>
-            <SettingsRow title={t("settings.rows.notificationTest")}>
-              <Button type="button" variant="outline" size="sm" disabled={sendingTest} onClick={sendTestNotification}>
-                {t("settings.rows.testNotification")}
-              </Button>
-            </SettingsRow>
-
-          </>}
-          {feedback && <p role="status" className="px-4 pb-3 text-sm">{feedback}</p>}
-        </SettingsGroup>
-      </section>
-
-      <section>
-        <SettingsSectionTitle>{tx("settings.sections.about", "About")}</SettingsSectionTitle>
-        <SettingsGroup>
-          <VersionRow currentVersion={settings.version?.current} />
-        </SettingsGroup>
-      </section>
+                <span className="mt-0.5 block text-[12px] leading-5 text-muted-foreground">
+                  {tx("settings.developer.description", "OpenAI-compatible API server and Langfuse tracing.")}
+                </span>
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-150",
+                  developerOpen && "rotate-180",
+                )}
+                aria-hidden
+              />
+            </button>
+          </SettingsGroup>
+          {developerOpen ? (
+            <div className="space-y-7">
+              <DeveloperRuntimeSections {...developerProps} />
+            </div>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }
+
+export const OverviewSettings = AboutSettings;
 
 function VersionRow({ currentVersion }: { currentVersion?: string }) {
   const { t } = useTranslation();
@@ -343,7 +255,7 @@ function VersionRow({ currentVersion }: { currentVersion?: string }) {
   );
 }
 
-export function AppearanceSettings({
+export function GeneralSettings({
   theme,
   onToggleTheme,
   localPrefs,
@@ -356,6 +268,41 @@ export function AppearanceSettings({
 }) {
   const { t } = useTranslation();
   const tx = (key: string, fallback: string) => t(key, { defaultValue: fallback });
+  const { client } = useClient();
+  const [feedback, setFeedback] = useState("");
+  const [sendingTest, setSendingTest] = useState(false);
+  const mobile = window.nanobotMobileNotifications;
+  const [push, setPush] = useState(Boolean(mobile?.pushActive));
+  useEffect(() => {
+    const update = () => setPush(Boolean(mobile?.pushActive));
+    window.addEventListener("kohaku-push-status", update);
+    return () => window.removeEventListener("kohaku-push-status", update);
+  }, [mobile]);
+
+  async function sendTestNotification() {
+    if (sendingTest) return;
+    setSendingTest(true);
+    setFeedback("");
+    try {
+      if (push) {
+        const result = await client.requestMutation<{ queued?: boolean }>("mobile.push", { test: true });
+        setFeedback(result.queued ? tx("settings.rows.pushQueued", "The gateway queued the test alert.")
+          : t("settings.rows.notifierUnavailable"));
+        return;
+      }
+      const sent = await showTaskNotification({
+        t,
+        sound: localPrefs.notificationSound,
+        requestMutation: (action, payload) => client.requestMutation(action, payload),
+      });
+      setFeedback(t(sent ? "settings.rows.notificationSent" : "settings.rows.notifierUnavailable"));
+    } catch {
+      setFeedback(t("settings.rows.notifierUnavailable"));
+    } finally {
+      setSendingTest(false);
+    }
+  }
+
   return (
     <div className="space-y-7">
       <section>
@@ -487,9 +434,85 @@ export function AppearanceSettings({
           </SettingsRow>
         </SettingsGroup>
       </section>
+
+      <section>
+        <SettingsSectionTitle>{tx("settings.sections.notifications", "Notifications")}</SettingsSectionTitle>
+        <SettingsGroup>
+          <SettingsRow
+            title={tx("settings.rows.browserNotifications", "Task notifications")}
+            description={tx(
+              "settings.help.browserNotifications",
+              "Notify when a request finishes while the app is not focused. Off by default.",
+            )}
+          >
+            <ToggleButton
+              checked={localPrefs.browserNotifications}
+              disabled={!taskNotificationsSupported()}
+              onChange={(enabled) => {
+                setFeedback("");
+                if (!enabled) {
+                  onChangeLocalPrefs((prev) => ({ ...prev, browserNotifications: false }));
+                  return;
+                }
+                void (async () => {
+                  if (isDesktopShell()) {
+                    const probe = await client.requestMutation<{ available: boolean }>("desktop.notify", { checkOnly: true });
+                    if (!probe.available) { setFeedback(t("settings.rows.notifierUnavailable")); return; }
+                  }
+                  const granted = await requestTaskNotificationPermission();
+                  if (granted) {
+                    onChangeLocalPrefs((prev) => ({ ...prev, browserNotifications: true }));
+                  } else setFeedback(t("settings.rows.permissionDenied"));
+                })().catch(() => setFeedback(t("settings.rows.notifierUnavailable")));
+              }}
+              ariaLabel={tx("settings.rows.browserNotifications", "Task notifications")}
+              label={localPrefs.browserNotifications
+                ? tx("settings.values.on", "On")
+                : tx("settings.values.off", "Off")}
+            />
+          </SettingsRow>
+          {localPrefs.browserNotifications && <>
+            {mobile?.syncPush && <>
+              <SettingsRow title={tx("settings.rows.pushDelivery", "Android delivery")}>
+                <span className="text-sm text-muted-foreground">
+                  {push ? tx("settings.rows.pushReady", "Push registered") : tx("settings.rows.pushLocal", "Local only")}
+                </span>
+              </SettingsRow>
+              {push && ([
+                ["pushCompleted", "Task completed"],
+                ["pushFailed", "Task failed"],
+                ["pushAttention", "Action required"],
+                ["pushOtherDevices", "Tasks from other devices"],
+              ] as const).map(([key, label]) => (
+                <SettingsRow key={key} title={tx(`settings.rows.${key}`, label)}>
+                  <ToggleButton checked={localPrefs[key] !== false}
+                    onChange={enabled => onChangeLocalPrefs(prev => ({ ...prev, [key]: enabled }))}
+                    ariaLabel={tx(`settings.rows.${key}`, label)}
+                    label={t(localPrefs[key] !== false ? "settings.values.on" : "settings.values.off")} />
+                </SettingsRow>
+              ))}
+            </>}
+            <SettingsRow title={t("settings.rows.notificationSound")}>
+              <ToggleButton checked={localPrefs.notificationSound}
+                onChange={(notificationSound) => onChangeLocalPrefs((prev) => ({ ...prev, notificationSound }))}
+                ariaLabel={t("settings.rows.notificationSound")}
+                label={t(localPrefs.notificationSound ? "settings.values.on" : "settings.values.off")} />
+            </SettingsRow>
+            <SettingsRow title={t("settings.rows.notificationTest")}>
+              <Button type="button" variant="outline" size="sm" disabled={sendingTest} onClick={sendTestNotification}>
+                {t("settings.rows.testNotification")}
+              </Button>
+            </SettingsRow>
+
+          </>}
+          {feedback && <p role="status" className="px-4 pb-3 text-sm">{feedback}</p>}
+        </SettingsGroup>
+      </section>
     </div>
   );
 }
+
+export const AppearanceSettings = GeneralSettings;
 
 function OverviewRowIcon({
   icon: Icon,

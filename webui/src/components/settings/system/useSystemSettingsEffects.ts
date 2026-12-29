@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
 
-import type { SettingsSectionKey } from "@/components/settings/contracts";
+import {
+  canonicalSettingsSection,
+  type SettingsSectionKey,
+} from "@/components/settings/contracts";
 import {
   CLI_APPS_REFRESH_MAX_RETRIES,
   CLI_APPS_REFRESH_RETRY_MS,
@@ -18,6 +21,7 @@ import {
 interface SystemSettingsEffectsOptions {
   state: SystemSettingsState;
   activeSection: SettingsSectionKey;
+  developerOpen: boolean;
   getToken: () => string;
   pageVisible: boolean;
 }
@@ -27,9 +31,11 @@ const MCP_RUNTIME_STATUS_REFRESH_MS = 1_000;
 export function useSystemSettingsEffects({
   state,
   activeSection,
+  developerOpen,
   getToken,
   pageVisible,
 }: SystemSettingsEffectsOptions) {
+  const canonicalSection = canonicalSettingsSection(activeSection);
   const {
     appsKindFilter,
     setApiService,
@@ -104,7 +110,12 @@ export function useSystemSettingsEffects({
   useEffect(() => {
     if (
       !pageVisible
-      || !["channels", "models", "browser", "runtime"].includes(activeSection)
+      || !(
+        canonicalSection === "channels"
+        || canonicalSection === "models"
+        || canonicalSection === "capabilities"
+        || (canonicalSection === "about" && developerOpen)
+      )
     ) {
       return;
     }
@@ -129,11 +140,11 @@ export function useSystemSettingsEffects({
       }
     };
     void refresh(!hasFeaturesRef.current);
-    const interval = activeSection === "channels"
+    const interval = canonicalSection === "channels"
       ? window.setInterval(() => void refresh(false), 5000)
       : null;
     const refreshOnFocus = () => {
-      if (activeSection === "channels" && document.visibilityState !== "hidden") {
+      if (canonicalSection === "channels" && document.visibilityState !== "hidden") {
         void refresh(false);
       }
     };
@@ -145,10 +156,10 @@ export function useSystemSettingsEffects({
       window.removeEventListener("focus", refreshOnFocus);
       document.removeEventListener("visibilitychange", refreshOnFocus);
     };
-  }, [activeSection, getToken, pageVisible]);
+  }, [canonicalSection, developerOpen, getToken, pageVisible]);
 
   useEffect(() => {
-    if (activeSection !== "runtime") return;
+    if (canonicalSection !== "about" || !developerOpen) return;
     let cancelled = false;
     const showLoading = !hasApiServiceRef.current;
     if (showLoading) setApiServiceLoading(true);
@@ -168,7 +179,7 @@ export function useSystemSettingsEffects({
     return () => {
       cancelled = true;
     };
-  }, [activeSection, getToken]);
+  }, [canonicalSection, developerOpen, getToken]);
 
   useEffect(() => {
     if (activeSection !== "apps" || !pageVisible) return;

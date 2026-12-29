@@ -891,6 +891,7 @@ describe("Settings models", () => {
 
     renderSettingsView({ initialSection: "models", initialSettings: freshPayload });
 
+    fireEvent.click(await screen.findByRole("button", { name: "Models & presets" }));
     expect(await screen.findByText("No models enabled yet")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "New model preset" }),

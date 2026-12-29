@@ -23,7 +23,7 @@ describe("Settings overview and appearance", () => {
     const notify = vi.fn().mockResolvedValue(true);
     window.nanobotMobileNotifications = { requestPermission, notify };
     try {
-      renderSettingsView({ initialSection: "overview", initialSettings: settingsPayload() });
+      renderSettingsView({ initialSection: "general", initialSettings: settingsPayload() });
       const toggle = screen.getByRole("switch", { name: "Task notifications" });
       expect(screen.queryByRole("button", { name: "Send test notification" })).toBeNull();
       fireEvent.click(toggle);
@@ -315,8 +315,42 @@ describe("Settings overview and appearance", () => {
     };
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 
-    renderSettingsView({ initialSection: "overview", initialSettings: payload });
+    renderSettingsView({ initialSection: "about", initialSettings: payload });
 
     expect(screen.getByLabelText("2026-06-03: 1.5K tokens, 2 requests")).toBeInTheDocument();
+  });
+
+  it("keeps Developer controls collapsed on About until expanded", async () => {
+    const payload = settingsPayload();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") return jsonResponse(payload);
+      if (url === "/api/settings/api-service") {
+        return jsonResponse({
+          installed: true,
+          running: false,
+          managed: false,
+          host: "127.0.0.1",
+          port: 8900,
+          timeout: 120,
+          endpoint: "http://127.0.0.1:8900/v1",
+          command: "kohaku serve",
+        });
+      }
+      if (url === "/api/settings/nanobot-features") {
+        return jsonResponse({ features: [], enabled_count: 0 });
+      }
+      return jsonResponse({});
+    }));
+
+    renderSettingsView({ initialSection: "about", initialSettings: payload, showSidebar: true });
+
+    const developerToggle = screen.getByRole("button", { name: /Developer/ });
+    expect(developerToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Start API server" })).not.toBeInTheDocument();
+
+    fireEvent.click(developerToggle);
+    expect(developerToggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByRole("button", { name: "Start API server" })).toBeInTheDocument();
   });
 });

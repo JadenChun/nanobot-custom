@@ -1,22 +1,18 @@
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import {
-  Activity,
   Blocks,
+  Bot,
   Brain,
   Check,
   ChevronDown,
   ChevronLeft,
-  Globe2,
   Folder,
-  ImageIcon,
-  Smartphone,
+  Info,
   LogOut,
   MessageCircle,
-  Mic,
-  Palette,
-  Server,
-  ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
+  Sparkles,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -25,36 +21,83 @@ import {
   SIDEBAR_SELECTION_ITEM_CLASS,
   SidebarSelectionHighlight,
 } from "@/components/SidebarSelectionHighlight";
-import type { SettingsSectionKey } from "@/components/settings/contracts";
+import {
+  canonicalSettingsSection,
+  type SettingsNavSectionKey,
+  type SettingsSectionKey,
+} from "@/components/settings/contracts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
 
-const SETTINGS_NAV_ITEMS: Array<{ key: SettingsSectionKey; icon: LucideIcon; fallback: string }> = [
-  { key: "overview", icon: Activity, fallback: "Overview" },
-  { key: "appearance", icon: Palette, fallback: "Appearance" },
-  { key: "models", icon: SlidersHorizontal, fallback: "Models" },
-  { key: "image", icon: ImageIcon, fallback: "Image" },
-  { key: "voice", icon: Mic, fallback: "Voice" },
-  { key: "browser", icon: Globe2, fallback: "Web" },
-  { key: "channels", icon: MessageCircle, fallback: "Channels" },
-  { key: "folders", icon: Folder, fallback: "Folders & Workspaces" },
-  { key: "apps", icon: Blocks, fallback: "Apps" },
-  { key: "skills", icon: Brain, fallback: "Skills" },
-  { key: "runtime", icon: Server, fallback: "System" },
-  { key: "advanced", icon: ShieldCheck, fallback: "Security" },
-  { key: "remote_access", icon: Smartphone, fallback: "Remote access" },
+interface SettingsNavItem {
+  key: SettingsNavSectionKey;
+  icon: LucideIcon;
+  labelKey: string;
+  fallback: string;
+}
+
+interface SettingsNavGroup {
+  id: string;
+  labelKey: string;
+  fallback: string;
+  items: SettingsNavItem[];
+}
+
+const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
+  {
+    id: "general",
+    labelKey: "settings.groups.general",
+    fallback: "General",
+    items: [
+      { key: "general", icon: SlidersHorizontal, labelKey: "settings.nav.general", fallback: "General" },
+    ],
+  },
+  {
+    id: "ai",
+    labelKey: "settings.sections.ai",
+    fallback: "AI",
+    items: [
+      { key: "models", icon: Bot, labelKey: "settings.nav.models", fallback: "Models" },
+      { key: "capabilities", icon: Sparkles, labelKey: "settings.sections.capabilities", fallback: "Capabilities" },
+    ],
+  },
+  {
+    id: "extensions",
+    labelKey: "settings.groups.extensions",
+    fallback: "Extensions",
+    items: [
+      { key: "apps", icon: Blocks, labelKey: "settings.nav.apps", fallback: "Apps" },
+      { key: "skills", icon: Brain, labelKey: "settings.nav.skills", fallback: "Skills" },
+      { key: "channels", icon: MessageCircle, labelKey: "settings.nav.channels", fallback: "Channels" },
+    ],
+  },
+  {
+    id: "workspace_access",
+    labelKey: "settings.groups.workspaceAccess",
+    fallback: "Workspace & Access",
+    items: [
+      { key: "folders", icon: Folder, labelKey: "settings.nav.foldersSafety", fallback: "Folders & Safety" },
+      { key: "remote_access", icon: Smartphone, labelKey: "settings.nav.remote_access", fallback: "Remote access" },
+      { key: "about", icon: Info, labelKey: "settings.sections.about", fallback: "About" },
+    ],
+  },
 ];
 
+const SETTINGS_NAV_ITEMS: SettingsNavItem[] = SETTINGS_NAV_GROUPS.flatMap((group) => group.items);
+
 export function standaloneSectionTitle(section: SettingsSectionKey): string {
-  if (section === "automations") return "Automations";
-  return SETTINGS_NAV_ITEMS.find((item) => item.key === section)?.fallback ?? "Settings";
+  const canonical = canonicalSettingsSection(section);
+  if (canonical === "automations") return "Automations";
+  return SETTINGS_NAV_ITEMS.find((item) => item.key === canonical)?.fallback ?? "Settings";
 }
 
 export function SettingsSidebar({
@@ -72,10 +115,11 @@ export function SettingsSidebar({
 }) {
   const { t } = useTranslation();
   const activeNavItemRef = useRef<HTMLButtonElement>(null);
-  const activeItem = SETTINGS_NAV_ITEMS.find((item) => item.key === activeSection)
+  const canonicalActive = canonicalSettingsSection(activeSection);
+  const activeItem = SETTINGS_NAV_ITEMS.find((item) => item.key === canonicalActive)
     ?? SETTINGS_NAV_ITEMS[0];
   const ActiveIcon = activeItem.icon;
-  const activeLabel = t(`settings.nav.${activeItem.key}`, {
+  const activeLabel = t(activeItem.labelKey, {
     defaultValue: activeItem.fallback,
   });
 
@@ -124,59 +168,74 @@ export function SettingsSidebar({
             sideOffset={6}
             className="w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-1.5rem)]"
           >
-            {SETTINGS_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
-              const active = key === activeSection;
-              return (
-                <DropdownMenuItem
-                  key={key}
-                  aria-current={active ? "page" : undefined}
-                  onSelect={() => onSelectSection(key)}
-                  className={cn(
-                    "flex h-10 cursor-default items-center gap-2.5 px-2.5 text-[13px] font-medium",
-                    active && "bg-sidebar-accent text-foreground focus:bg-sidebar-accent",
-                  )}
-                >
-                  <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">
-                    {t(`settings.nav.${key}`, { defaultValue: fallback })}
-                  </span>
-                  {active ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
-                </DropdownMenuItem>
-              );
-            })}
+            {SETTINGS_NAV_GROUPS.map((group, groupIndex) => (
+              <Fragment key={group.id}>
+                {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground/70">
+                  {t(group.labelKey, { defaultValue: group.fallback })}
+                </DropdownMenuLabel>
+                {group.items.map(({ key, icon: Icon, labelKey, fallback }) => {
+                  const active = key === canonicalActive;
+                  return (
+                    <DropdownMenuItem
+                      key={key}
+                      aria-current={active ? "page" : undefined}
+                      onSelect={() => onSelectSection(key)}
+                      className={cn(
+                        "flex h-10 cursor-default items-center gap-2.5 px-2.5 text-[13px] font-medium",
+                        active && "bg-sidebar-accent text-foreground focus:bg-sidebar-accent",
+                      )}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate">
+                        {t(labelKey, { defaultValue: fallback })}
+                      </span>
+                      {active ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </Fragment>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
 
         <SidebarSelectionHighlight
           targetRef={activeNavItemRef}
-          activeId={activeSection}
+          activeId={canonicalActive}
           scope="settings"
-          className="relative hidden space-y-1 lg:block"
+          className="relative hidden lg:block"
         >
-          {SETTINGS_NAV_ITEMS.map(({ key, icon: Icon, fallback }) => {
-            const active = key === activeSection;
-            return (
-              <button
-                ref={active ? activeNavItemRef : undefined}
-                key={key}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => onSelectSection(key)}
-                className={cn(
-                  "touch-target flex h-9 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13px] font-medium",
-                  SIDEBAR_SELECTION_ITEM_CLASS,
-                  active
-                    ? "text-sidebar-accent-foreground"
-                    : "text-muted-foreground/78 hover:bg-muted/45 hover:text-foreground",
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
-                <span className="truncate">
-                  {t(`settings.nav.${key}`, { defaultValue: fallback })}
-                </span>
-              </button>
-            );
-          })}
+          {SETTINGS_NAV_GROUPS.map((group, groupIndex) => (
+            <div key={group.id} className={cn("space-y-0.5", groupIndex > 0 && "pt-4")}>
+              <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground/65">
+                {t(group.labelKey, { defaultValue: group.fallback })}
+              </div>
+              {group.items.map(({ key, icon: Icon, labelKey, fallback }) => {
+                const active = key === canonicalActive;
+                return (
+                  <button
+                    ref={active ? activeNavItemRef : undefined}
+                    key={key}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => onSelectSection(key)}
+                    className={cn(
+                      "touch-target flex h-9 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[13px] font-medium",
+                      SIDEBAR_SELECTION_ITEM_CLASS,
+                      active
+                        ? "text-sidebar-accent-foreground"
+                        : "text-muted-foreground/78 hover:bg-muted/45 hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+                    <span className="truncate">
+                      {t(labelKey, { defaultValue: fallback })}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </SidebarSelectionHighlight>
       </nav>
 
