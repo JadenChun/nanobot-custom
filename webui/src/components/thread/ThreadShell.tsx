@@ -2108,32 +2108,6 @@ export function ThreadShell({
   const browserView = browserAvailable && historyKey
     ? browserViews.find((candidate) => candidate.session_key === historyKey) ?? null
     : null;
-  // Open the tab when a page appears while the chat is on screen, not for pages that were
-  // already there when the chat was opened.
-  const browserSeenRef = useRef<{ key: string | null; ids: Set<string> | null }>({ key: null, ids: null });
-  const browserViewId = browserView?.view_id ?? null;
-  // In a narrow window the panel is a full-screen modal; a new page must not pop that open.
-  const browserDockableRef = useRef(false);
-  browserDockableRef.current = shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
-  useEffect(() => {
-    const seen = browserSeenRef.current;
-    if (seen.key !== historyKey) {
-      browserSeenRef.current = { key: historyKey, ids: null };
-    }
-    if (!browserAvailable) return;
-    const known = browserSeenRef.current.ids;
-    if (known === null) {
-      // The first report for this chat only records what already exists.
-      browserSeenRef.current.ids = new Set(browserViewId ? [browserViewId] : []);
-      return;
-    }
-    if (browserViewId && !known.has(browserViewId)) {
-      known.add(browserViewId);
-      if (!browserDockableRef.current) return;
-      openInspectorTab("browser");
-      setInspectorCollapsed(false);
-    }
-  }, [browserAvailable, browserViewId, historyKey, openInspectorTab]);
   const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
     if (key === "browser") return browserView !== null;
     if (key === "subagent") return activeChildHistoryInspection !== null;
@@ -2153,6 +2127,28 @@ export function ThreadShell({
   const standaloneModal = !inspectorDocked && !sessionDrawer;
   const inspectorVisible = !inspectorCollapsed && (inspectorDocked || composerActive);
   const inspectorOpen = inspectorVisible && inspectorTab !== null;
+  // A new page uses Live View unless the user already has a docked panel open.
+  const browserSeenRef = useRef<{ key: string | null; ids: Set<string> | null }>({ key: null, ids: null });
+  const browserViewId = browserView?.view_id ?? null;
+  const [interactiveView, setInteractiveView] = useState<string | null>(null);
+  useEffect(() => {
+    const seen = browserSeenRef.current;
+    if (seen.key !== historyKey) {
+      browserSeenRef.current = { key: historyKey, ids: null };
+    }
+    if (!browserAvailable) return;
+    const known = browserSeenRef.current.ids;
+    if (known === null) {
+      // The first report for this chat only records what already exists.
+      browserSeenRef.current.ids = new Set(browserViewId ? [browserViewId] : []);
+      return;
+    }
+    if (browserViewId && !known.has(browserViewId)) {
+      known.add(browserViewId);
+      if (!inspectorDocked || !inspectorOpen) return;
+      openInspectorTab("browser");
+    }
+  }, [browserAvailable, browserViewId, historyKey, inspectorDocked, inspectorOpen, openInspectorTab]);
   const inspectorModal = inspectorVisible && inspectorTab !== null && !inspectorDocked;
   const childHistoryModal = inspectorModal && inspectorTab === "subagent";
   const delegatedStatusAvailable = connectionOpen && !delegatedChildrenLoading && !delegatedChildrenError;
@@ -4674,6 +4670,8 @@ export function ThreadShell({
             sessionKey={historyKey}
             view={browserView}
             docked={inspectorDocked}
+            preview={interactiveView !== browserView.view_id}
+            onPreviewChange={(preview) => setInteractiveView(preview ? null : browserView.view_id)}
             embedded={sessionDrawer}
             visible={inspectorVisible && isSelected}
             onClose={() => closeInspectorTab(key)}
@@ -4873,7 +4871,10 @@ export function ThreadShell({
   ) : null;
 
   return (
-    <ComputerUseProvider sessionKey={historyKey ?? processSessionKey}>
+    <ComputerUseProvider
+      sessionKey={historyKey ?? processSessionKey}
+      displayedBrowserId={inspectorOpen && inspectorTab === "browser" ? browserView?.view_id : undefined}
+    >
     <section ref={shellRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
         ref={chatPaneRef}
@@ -5008,6 +5009,12 @@ export function ThreadShell({
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
+              onBrowserTakeOver={(id) => {
+                if (id !== browserViewId) return;
+                setInteractiveView(id);
+                openInspectorTab("browser");
+                setInspectorCollapsed(false);
+              }}
               dock={rightRailReserved ? computerUseDock : null}
               rightInset={rightRailReserved ? sessionSummaryGutterWidth : 0}
             />

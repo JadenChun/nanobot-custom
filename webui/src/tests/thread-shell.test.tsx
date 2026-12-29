@@ -8482,7 +8482,7 @@ describe("ThreadShell", () => {
       }
     });
 
-    it("opens the Browser tab when a page appears for the chat", async () => {
+    it("opens the Browser tab when a page appears with the side panel open", async () => {
       installBridge(true);
       const client = makeClient();
       const resizeObserver = await renderWide(client);
@@ -8490,6 +8490,7 @@ describe("ThreadShell", () => {
         await act(async () => {
           client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
         });
+        fireEvent.click(screen.getByRole("button", { name: "Toggle side panel" }));
         expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
         await act(async () => {
           client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });

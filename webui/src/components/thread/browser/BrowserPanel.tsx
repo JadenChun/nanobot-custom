@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowRight, Hand, Loader2, RotateCw, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useBrowserFrame } from "@/components/thread/ComputerUseLiveView";
 import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { Button } from "@/components/ui/button";
 import { desktopBrowserApi, type DesktopBrowserEvent } from "@/lib/desktop-host";
@@ -17,13 +18,17 @@ interface BrowserPanelProps {
   /** The panel is docked beside the chat (not the narrow-window modal). */
   docked: boolean;
   embedded?: boolean;
+  preview?: boolean;
+  onPreviewChange?: (preview: boolean) => void;
   /** This tab is the selected one and the panel is open. */
   visible: boolean;
   onClose: () => void;
 }
 
 /** The page the agent browses, shown by the desktop app in a native view over this panel. */
-export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onClose }: BrowserPanelProps) {
+export function BrowserPanel({
+  sessionKey, view, docked, embedded, visible, preview, onPreviewChange, onClose,
+}: BrowserPanelProps) {
   const { t } = useTranslation();
   const api = useMemo(() => desktopBrowserApi(), []);
   const [live, setLive] = useState<DesktopBrowserEvent | null>(null);
@@ -50,10 +55,10 @@ export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onCl
   const crashed = current?.crashed ?? view.crashed;
   const closed = live?.closed === true;
 
-  const placed = docked && visible && !crashed && !closed;
-  // Controls act on a page the user can see: none while the view cannot show (narrow window),
-  // crashed or is gone. The desktop app refuses to navigate a crashed page; the agent reopens it.
-  const usable = docked && !closed && !crashed;
+  // In preview the page stays at the agent's size, even when the panel fills the window.
+  const usable = (docked || !!onPreviewChange) && !closed && !crashed;
+  const placed = !preview && visible && usable;
+  const frame = useBrowserFrame(view.view_id, sessionKey, !!preview && visible && usable);
   const { covered } = useBrowserPlacement(placeholderRef, api, sessionKey, placed);
 
   const navigate = (action: "back" | "forward" | "reload" | "stop") => {
@@ -119,6 +124,20 @@ export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onCl
             />
           </form>
           {loading ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : null}
+          {onPreviewChange ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 rounded-md px-2 text-[12px]"
+              disabled={!usable}
+              onClick={() => onPreviewChange(!preview)}
+            >
+              {preview
+                ? t("thread.browser.use", "Use browser")
+                : t("thread.browser.preview", "Preview")}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant={userControl ? "default" : "ghost"}
@@ -126,7 +145,10 @@ export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onCl
             className="h-7 shrink-0 gap-1.5 rounded-md px-2 text-[12px]"
             aria-pressed={userControl}
             disabled={!usable && !userControl}
-            onClick={() => api?.takeControl({ session_key: sessionKey, held: !userControl })}
+            onClick={() => {
+              if (preview && !userControl) onPreviewChange?.(false);
+              api?.takeControl({ session_key: sessionKey, held: !userControl });
+            }}
           >
             <Hand className="size-3.5" aria-hidden />
             {userControl
@@ -148,9 +170,15 @@ export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onCl
           className="relative min-h-0 flex-1 bg-muted/20"
         >
           {covered && still ? (
-            <img src={still} alt="" className="absolute inset-0 size-full object-cover object-top" />
+            <img src={still} alt="" className="absolute inset-0 size-full object-contain" />
           ) : null}
-          {!docked || crashed || closed ? (
+          {preview && usable ? (
+            <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
+              {frame ? (
+                <img src={frame} alt={title || url} draggable={false} className="size-full object-contain" />
+              ) : t("thread.computerUse.noFrame")}
+            </div>
+          ) : !usable ? (
             <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
               {closed
                 ? t("thread.browser.closed", "This page was closed.")

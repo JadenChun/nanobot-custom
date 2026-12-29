@@ -785,8 +785,12 @@ describe("built app", () => {
     expect(await heldNow()).toBe(true);
     expect((await control(false)).status).toBe(204);
     expect(await heldNow()).toBe(false);
-    // The park window is shown so views render, but it cannot take focus: the chat window is the
-    // only one the user could be in.
+    // Only the chat window can take focus. Linux must never map the preview host.
+    if (process.platform === "linux") {
+      expect(await app.main(
+        `require("electron").BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length`,
+      )).toBe(1);
+    }
     expect(
       await app.main(
         `require("electron").BrowserWindow.getAllWindows().filter((w) => w.isVisible() && w.isFocusable()).length`,
@@ -804,10 +808,18 @@ describe("built app", () => {
   }, 180_000);
 
   // The one thing no unit test can show: the native view sits exactly on the panel's placeholder.
-  it("shows the page in the Browser tab and moves it with the panel", async () => {
+  it("shows a desktop preview in the Browser tab and expands the same page", async () => {
     const page = createHttpServer((_request, response) => {
       response.setHeader("content-type", "text/html");
-      response.end("<title>panel page</title><p>panel</p>");
+      response.end(`<button style="position:fixed;top:50px;left:20px;width:100px;height:60px"
+        onclick="this.textContent='1';document.title='clicked'">0</button>
+        <input oninput="reportSize()"><script>
+        function reportSize() {
+          document.title = innerWidth + "x" + innerHeight + ":" + document.querySelector("input").value;
+        }
+        window.onresize = reportSize;
+        reportSize();
+      </script>`);
     });
     await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
     const pageUrl = `http://127.0.0.1:${(page.address() as { port: number }).port}/`;
@@ -836,8 +848,14 @@ describe("built app", () => {
       }, "the message to be sent");
       const sessionKey = await until(chatKey, "the new chat");
 
-      // The agent opens a page: the tab opens by itself and the view covers its placeholder.
+      // The agent opens a page while the side panel is closed.
       const { view_id: viewId } = await openView(sessionKey);
+      await until(
+        () => app.page(`!!document.querySelector('[data-testid="computer-use-pip"][data-placement="tr"] img')`),
+        "the floating browser preview",
+      );
+      expect(await app.page(`!!document.querySelector('[data-testid="browser-panel"]')`)).toBe(false);
+      await app.page(`document.querySelector('button[aria-label="Browser"]').click()`);
       await until(
         () => app.page(`document.querySelector('[data-testid="browser-view-placeholder"]') !== null`),
         "the Browser tab (is kohaku/web/dist up to date?)",
@@ -865,10 +883,6 @@ describe("built app", () => {
       };
       const hidden = async () => (await native())?.visible !== true;
       const describeBoth = async () => JSON.stringify([await placeholder(), await native()]);
-      await until(aligned, "the view to cover the placeholder", 10_000).catch(async (error) => {
-        throw new Error(`${error.message}: ${await describeBoth()}`);
-      });
-
       // The user's address bar drives the same page.
       await app.page(
         `(() => {
@@ -883,7 +897,79 @@ describe("built app", () => {
           title: string;
           user_control: boolean;
         };
-      await until(async () => (await state()).title === "panel page", "the page to load");
+      const press = (label: string) =>
+        until(
+          () =>
+            app.page(
+              `(() => {
+                 const button = [...document.querySelectorAll('[data-testid="browser-panel"] button')]
+                   .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)});
+                 if (!button || button.disabled) return false;
+                 button.click();
+                 return true;
+               })()`,
+            ),
+          `the ${label} button`,
+          10_000,
+        );
+      const resize = (width: number, height: number) =>
+        fetch(`${descriptor.url}/views/${viewId}/viewport`, {
+          method: "POST", headers: auth, body: JSON.stringify({ width, height }),
+        });
+      const preview = () => app.page<boolean>(`(() => {
+        const image = document.querySelector('[data-testid="browser-view-placeholder"] img');
+        return image?.naturalWidth === 1280 && image.naturalHeight === 800;
+      })()`);
+      await until(async () => (await state()).title === "1280x800:", "the desktop page to load");
+      await until(preview, "the desktop stream");
+      if (process.platform === "linux") {
+        const oldFrame = await app.page(`document.querySelector('[data-testid="browser-view-placeholder"] img').src`);
+        await app.main(`(async () => {
+          const wc = require("electron").webContents.getAllWebContents()
+            .find(c => c.getURL() === ${JSON.stringify(pageUrl)});
+          for (const type of ["mousePressed", "mouseReleased"]) {
+            await wc.debugger.sendCommand("Input.dispatchMouseEvent", {
+              type, x: 50, y: 70, button: "left", clickCount: 1,
+            });
+          }
+        })()`);
+        await until(async () => (await state()).title === "clicked", "the parked page to accept a click");
+        await until(async () => await app.page(
+          `document.querySelector('[data-testid="browser-view-placeholder"] img').src`,
+        ) !== oldFrame, "the preview to update after the click");
+      }
+      const result = await promisify(execFile)(INTERPRETER, [
+        "-I", "-c", `
+import asyncio, sys
+from pathlib import Path
+from types import SimpleNamespace
+from kohaku.agent.browser_host import configure_state_path
+from kohaku.agent.tools.agent_browser import AgentBrowserTool
+
+configure_state_path(Path.home() / ".kohaku/run/gateway.json")
+print(asyncio.run(AgentBrowserTool(target="desktop").execute_with_context(
+    SimpleNamespace(session_key=sys.argv[1]), args=["set", "viewport", "1440", "900"],
+)))
+`, sessionKey,
+      ], { env, cwd: root });
+      expect(JSON.parse(result.stdout).viewport).toEqual({ width: 1440, height: 900 });
+      await until(async () => (await state()).title === "1440x900:", "the agent viewport");
+      await app.window(`w.setContentSize(1350, 820)`);
+      await until(preview, "the resized preview");
+      expect((await state()).title).toBe("1440x900:");
+      await press("Use browser");
+      await until(aligned, "the view to cover the placeholder", 10_000).catch(async (error) => {
+        throw new Error(`${error.message}: ${await describeBoth()}`);
+      });
+
+      expect((await resize(800, 600)).status).toBe(409);
+      await app.window(`w.contentView.children.find((child) =>
+        child.webContents && child.webContents !== w.webContents
+      ).webContents.executeJavaScript('document.querySelector("input").focus()')`);
+      await app.window(`w.contentView.children.find((child) =>
+        child.webContents && child.webContents !== w.webContents
+      ).webContents.insertText("kept")`);
+      await until(async () => (await state()).title.endsWith(":kept"), "the page to accept text");
 
       // It follows a resize, and steps aside for a dialog.
       const before = await placeholder();
@@ -901,25 +987,15 @@ describe("built app", () => {
       await until(aligned, "the view to return after the dialog", 10_000);
 
       // Take over and hand back, with the panel's own button.
-      const press = (label: string) =>
-        until(
-          () =>
-            app.page(
-              `(() => {
-                 const button = [...document.querySelectorAll('[data-testid="browser-panel"] button')]
-                   .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)});
-                 if (!button || button.disabled) return false;
-                 button.click();
-                 return true;
-               })()`,
-            ),
-          `the ${label} button`,
-          10_000,
-        );
       await press("Take over");
       await until(async () => (await state()).user_control, "the user to have control", 10_000);
       await press("Hand back");
       await until(async () => !(await state()).user_control, "the agent to have control", 10_000);
+
+      await press("Preview");
+      await until(hidden, "the preview to return");
+      await until(async () => (await state()).title === "1440x900:kept", "the desktop viewport and input");
+      await until(preview, "the restored desktop stream");
 
       // Leaving the chat puts the view away.
       await app.page(`void (location.hash = "#/new")`);

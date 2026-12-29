@@ -312,7 +312,7 @@ describe("BrowserHost placement", () => {
     expect(host.parkView(viewId)).toBe(true);
     expect(main.children.has(view)).toBe(false);
     expect(parks[0]!.children.has(view)).toBe(true);
-    expect(view.bounds).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+    expect(view.bounds).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
     expect(host.onScreen(viewId)).toBe(false);
   });
 

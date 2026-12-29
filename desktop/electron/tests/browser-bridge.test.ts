@@ -85,6 +85,10 @@ class FakeBackend implements BridgeBackend {
     return true;
   }
 
+  setViewport(viewId: string): boolean {
+    return this.#views.has(viewId) && !this.controlled.has(viewId);
+  }
+
   async setUserControl(viewId: string, held: boolean): Promise<boolean> {
     if (!this.#views.has(viewId)) return false;
     if (held) this.controlled.add(viewId);

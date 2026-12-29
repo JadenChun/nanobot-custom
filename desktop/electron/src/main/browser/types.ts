@@ -47,6 +47,7 @@ export interface BridgeBackend {
   /** Creates the session's view or returns the existing one. */
   openView(sessionKey: string): Promise<{ viewId: string; pageToken: string }>;
   closeView(viewId: string): boolean;
+  setViewport(viewId: string, width: number, height: number): boolean;
   /** Takes the view for the user, or hands it back to the agent. False when there is no such view. */
   setUserControl(viewId: string, held: boolean): Promise<boolean>;
   getView(viewId: string): ViewState | undefined;

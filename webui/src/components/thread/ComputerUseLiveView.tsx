@@ -138,6 +138,7 @@ export interface PipPrefs {
 
 const PIP_STORAGE_KEY = "kohaku.computerUse.pip.v1";
 const DEFAULT_PIP_PREFS: PipPrefs = { placement: "dock", size: "compact", collapsed: false };
+const BROWSER_PIP_PREFS: PipPrefs = { ...DEFAULT_PIP_PREFS, placement: "tr" };
 const CORNER_ORDER: readonly PipCorner[] = ["tr", "br", "bl", "tl"];
 /** Order the move button cycles through; the dock is skipped where there is none. */
 const PLACEMENT_ORDER: readonly PipPlacement[] = ["dock", ...CORNER_ORDER];
@@ -223,6 +224,7 @@ interface ComputerUseContextValue {
   selectTile: (windowId: string) => void;
   /** Preview card is on screen (a window exists and the user has not dismissed it). */
   shown: boolean;
+  previewAvailable: boolean;
   prefs: PipPrefs;
   setPrefs: (update: (prev: PipPrefs) => PipPrefs) => void;
   dismiss: () => void;
@@ -240,15 +242,17 @@ const ComputerUseContext = createContext<ComputerUseContextValue | null>(null);
 export function ComputerUseProvider({
   children,
   sessionKey = null,
+  displayedBrowserId,
 }: {
   children: ReactNode;
   sessionKey?: string | null;
+  displayedBrowserId?: string;
 }) {
   const { client } = useClient();
   const tiles = useComputerUseTiles(client);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [prefs, setPrefsState] = useState<PipPrefs>(readPipPrefs);
+  const [storedPrefs, setPrefsState] = useState<PipPrefs>(readPipPrefs);
   const list = useMemo(
     () => Object.values(tiles).sort((a, b) => a.windowId.localeCompare(b.windowId)),
     [tiles],
@@ -265,19 +269,26 @@ export function ComputerUseProvider({
     knownIds.current = ids;
   }, [list]);
 
+  // Apply the floating default before size and collapse updates save the placement.
+  const defaults = tile && isBrowserTile(tile) ? BROWSER_PIP_PREFS : DEFAULT_PIP_PREFS;
+  const prefs = storedPrefs === DEFAULT_PIP_PREFS ? defaults : storedPrefs;
   const setPrefs = useCallback((update: (prev: PipPrefs) => PipPrefs) => {
     setPrefsState((prev) => {
-      const next = update(prev);
+      const next = update(prev === DEFAULT_PIP_PREFS ? defaults : prev);
       writePipPrefs(next);
       return next;
     });
-  }, []);
+  }, [defaults]);
 
-  const shown = list.length > 0 && !dismissed;
+  // Keep the frame available to the Browser tab, but avoid a second preview and its toggle.
+  const duplicate = displayedBrowserId && list.length === 1 && tile?.windowId === `browser:${displayedBrowserId}`;
+  const previewAvailable = list.length > 0 && !duplicate;
+  const shown = previewAvailable && !dismissed;
   const value = useMemo<ComputerUseContextValue>(
     () => ({
       client,
       list,
+      previewAvailable,
       tile,
       selectTile: setSelectedId,
       shown,
@@ -293,7 +304,7 @@ export function ComputerUseProvider({
         setPrefs((prev) => ({ ...prev, collapsed: false }));
       },
     }),
-    [client, list, tile, shown, prefs, setPrefs],
+    [client, previewAvailable, list, tile, shown, prefs, setPrefs],
   );
   return <ComputerUseContext.Provider value={value}>{children}</ComputerUseContext.Provider>;
 }
@@ -305,6 +316,19 @@ function useComputerUse(): ComputerUseContextValue | null {
 /* ------------------------------------------------------------------ */
 /* Presentation                                                        */
 /* ------------------------------------------------------------------ */
+
+/** Share the Live View subscription with the Browser tab. */
+export function useBrowserFrame(viewId: string, sessionKey: string, active: boolean) {
+  const live = useComputerUse();
+  const client = live?.client;
+  const visible = usePageVisibility();
+  useEffect(() => {
+    if (client && active && visible) return client.subscribeComputerUse(true);
+  }, [client, active, visible]);
+  const tile = live?.list.find((item) =>
+    item.windowId === `browser:${viewId}` && item.session === sessionKey);
+  return active && tile?.frame ? frameSrc(tile.frame) : null;
+}
 
 const BADGE_CLASS: Record<ComputerUseTile["state"], string> = {
   working: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
@@ -337,7 +361,7 @@ function tileLabel(tile: ComputerUseTile): string {
 export function ComputerUseHeaderButton() {
   const { t } = useTranslation();
   const live = useComputerUse();
-  if (!live || live.list.length === 0) return null;
+  if (!live?.previewAvailable) return null;
   return (
     <Button
       type="button"
@@ -544,10 +568,16 @@ interface PipDragSession {
  * right corners keep clear of.
  */
 export function ComputerUsePip({
+  onBrowserTakeOver,
   dock = null,
   rightInset = 0,
   bottomInset = PIP_BOTTOM_INSET_PX,
-}: { dock?: HTMLElement | null; rightInset?: number; bottomInset?: number } = {}) {
+}: {
+  onBrowserTakeOver?: (id: string) => void;
+  dock?: HTMLElement | null;
+  rightInset?: number;
+  bottomInset?: number;
+} = {}) {
   const { t } = useTranslation();
   const live = useComputerUse();
   const pageVisible = usePageVisibility();
@@ -1070,8 +1100,10 @@ export function ComputerUsePip({
             onClick={() => {
               const held = tile.state !== "paused";
               // Desktop holds the page itself; any other client asks the gateway to.
-              if (browserApi) browserApi.takeControl({ session_key: tile.session, held });
-              else live.client.takeBrowserControl(tile.session, held);
+              if (browserApi) {
+                if (held) onBrowserTakeOver?.(tile.windowId.slice("browser:".length));
+                browserApi.takeControl({ session_key: tile.session, held });
+              } else live.client.takeBrowserControl(tile.session, held);
             }}
           >
             <Hand className="mr-1 h-3 w-3" aria-hidden />

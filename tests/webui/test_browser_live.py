@@ -158,7 +158,7 @@ async def test_frames_flow_only_to_viewers_and_only_while_someone_views() -> Non
     source = make_source(host)
     await source.subscribe("watcher", sink_for(sent, "watcher"), frames=False)
     await source.subscribe("viewer", sink_for(sent, "viewer"), frames=True)
-    await until(lambda: host.opened == [("v1", 640, 2.5)], "stream open")
+    await until(lambda: host.opened == [("v1", 1280, 2.5)], "stream open")
     host.queues["v1"].put_nowait(b"\xff\xd8jpeg")
     await until(lambda: len(sent.of("viewer", "computer_use_frame")) == 1, "frame")
     assert sent.of("viewer", "computer_use_frame") == [{

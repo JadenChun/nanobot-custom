@@ -3,6 +3,7 @@
 //   POST   /views                  {session_key} -> {view_id, ws_url}     host token
 //   GET    /views/<id>             view state                             host token
 //   DELETE /views/<id>             close the view                         host token
+//   POST   /views/<id>/viewport    {width, height} preview size           host token
 //   POST   /views/<id>/control     {held} take over or hand back          host token
 //   WS     /events                 snapshot, then view events             host token
 //   WS     /views/<id>/frames      JPEG pictures of one view (binary)     host token
@@ -27,6 +28,7 @@ const MAX_EVENT_BACKLOG = 1024 * 1024;
 const PAGE_PATH = /^\/devtools\/page\/([A-Za-z0-9_-]{16,128})$/;
 const VIEW_PATH = /^\/views\/([A-Za-z0-9_-]{1,64})$/;
 const FRAMES_PATH = /^\/views\/([A-Za-z0-9_-]{1,64})\/frames$/;
+const VIEWPORT_PATH = /^\/views\/([A-Za-z0-9_-]{1,64})\/viewport$/;
 const CONTROL_PATH = /^\/views\/([A-Za-z0-9_-]{1,64})\/control$/;
 /** A picture is dropped, not queued, while this much is still waiting to be sent. */
 const MAX_FRAME_BACKLOG = 2 * 1024 * 1024;
@@ -168,7 +170,7 @@ export class Bridge {
     };
     try {
       const path = pathOf(req);
-      const known = path === "/views" || VIEW_PATH.test(path) || CONTROL_PATH.test(path);
+      const known = path === "/views" || VIEW_PATH.test(path) || CONTROL_PATH.test(path) || VIEWPORT_PATH.test(path);
       if (!known) return reply(404, { error: "not_found" });
       if (!this.#hostAllowed(req.headers.host) || req.headers.origin !== undefined) {
         return reply(403, { error: "forbidden" });
@@ -186,6 +188,21 @@ export class Bridge {
           view_id: viewId,
           ws_url: `ws://127.0.0.1:${this.#port}/devtools/page/${pageToken}`,
         });
+      }
+
+      const viewport = VIEWPORT_PATH.exec(path)?.[1];
+      if (viewport !== undefined) {
+        if (req.method !== "POST") return reply(405, { error: "method_not_allowed" });
+        const body = await readJson(req);
+        if (!body.ok) return reply(body.status, { error: body.error });
+        const { width, height } = (body.value ?? {}) as { width?: unknown; height?: unknown };
+        const valid = (n: unknown): n is number =>
+          typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 4096;
+        if (!valid(width) || !valid(height)) return reply(400, { error: "invalid_viewport" });
+        if (!this.#backend.getView(viewport)) return reply(404, { error: "not_found" });
+        return this.#backend.setViewport(viewport, width, height)
+          ? reply(204)
+          : reply(409, { error: "viewport_unavailable" });
       }
 
       const controlled = CONTROL_PATH.exec(path)?.[1];

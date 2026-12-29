@@ -636,7 +636,8 @@ class AgentBrowserTool(Tool):
         desktop_hint = (
             " When Kohaku Desktop is running, the browser is one page per chat that the user "
             "watches live and can click in. It keeps Kohaku's own sign-ins, not the user's Chrome "
-            "profile; tabs, cookies, saved state, viewport/device emulation, traces, dashboard, "
+            "profile. Use ['set', 'viewport', '1440', '900'] to size the preview. "
+            "Tabs, cookies, saved state, device emulation, traces, dashboard, "
             "and recording are unavailable (use single-page open, click, fill, snapshot, "
             "screenshot, console, errors, and network requests). If the user has "
             "taken control, wait or ask them to hand it back."
@@ -834,6 +835,23 @@ class AgentBrowserTool(Tool):
         desktop: ViewHandle | None = None
         daemon = ""
         if host is not None:
+            # Resize only this chat's parked page. Never forward arbitrary 'set' commands to CDP.
+            if needs_session and args[:2] == ["set", "viewport"]:
+                if len(args) != 4 or not all(
+                    n.isascii() and n.isdecimal() and 1 <= int(n) <= 4096 for n in args[2:]
+                ):
+                    return "Error: Use integer viewport dimensions from 1 to 4096 pixels."
+                if host.user_controlled(session_key):
+                    return _USER_CONTROL_MESSAGE
+                width, height = int(args[2]), int(args[3])
+                try:
+                    desktop = await host.view_for(session_key)
+                    await host.set_viewport(desktop.view_id, width, height)
+                except BrowserHostError as exc:
+                    if str(exc) == "viewport_unavailable":
+                        return "Error: The user must return to Preview and hand back control first."
+                    return self._desktop_error(str(exc), desktop)
+                return json.dumps({"exitCode": 0, "viewport": {"width": width, "height": height}})
             first = next(
                 (arg.strip().lower() for arg in args if arg.strip() and not arg.strip().startswith("-")),
                 "",

@@ -122,6 +122,9 @@ class DesktopBrowserHost:
             await self._request("DELETE", f"/views/{view_id}")
         self._forget(view_id)
 
+    async def set_viewport(self, view_id: str, width: int, height: int) -> None:
+        await self._request("POST", f"/views/{view_id}/viewport", {"width": width, "height": height})
+
     async def set_user_control(self, view_id: str, held: bool) -> bool:
         """Takes the view for the user, or hands it back. False when the host has no such view."""
         try:
@@ -189,6 +192,8 @@ class DesktopBrowserHost:
             # The host restarted with a new token, or this is not Kohaku's host.
             self._closed = True
             raise BrowserHostError("host_refused")
+        if response.status_code == 409 and path.endswith("/viewport"):
+            raise BrowserHostError("viewport_unavailable")
         if response.status_code == 503:
             raise BrowserHostError("view_limit")
         if response.status_code >= 400:

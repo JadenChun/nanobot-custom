@@ -1,7 +1,7 @@
 // Builds the real browser runtime from Electron objects. host.ts holds the logic and is tested
 // with fakes; this file only creates the views, the park window and the browser session.
 
-import { BrowserWindow, Menu, session, WebContentsView, type Session } from "electron";
+import { BrowserWindow, Menu, session, View, WebContentsView, type Session } from "electron";
 import { installEditContextMenu } from "../context-menu";
 import { installQuitShortcut, installZoomShortcuts } from "../lifecycle";
 import type { GatewayOrigin } from "../navigation";
@@ -93,10 +93,31 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
     return view as unknown as ViewLike;
   };
 
-  // A view in a window that was never shown renders nothing and ignores input, so the park
-  // window is shown, but cannot be seen, focused or clicked: transparent, frameless and
-  // click-through, and (where the platform allows) fully transparent and off screen.
+  // A never-shown window can stall capture and page input. Wayland can also place a
+  // shown helper anywhere. Keep Linux previews under a cover in the chat window
+  // in a child view, which has no taskbar or window-switcher entry of its own.
   const createParkWindow = (): WindowLike => {
+    if (process.platform === "linux") {
+      const main = getWindow();
+      if (!main || main.isDestroyed()) throw new Error("The chat window is unavailable.");
+      const container = new View();
+      const cover = new View();
+      const corner = { x: 0, y: 0, width: 1, height: 1 };
+      container.setBounds(corner);
+      cover.setBounds(corner);
+      cover.setBackgroundColor(main.getBackgroundColor());
+      container.addChildView(cover);
+      main.contentView.addChildView(container);
+      return {
+        contentView: {
+          addChildView: (view) => container.addChildView(view as unknown as WebContentsView, 0),
+          removeChildView: (view) => container.removeChildView(view as unknown as WebContentsView),
+        },
+        getContentBounds: () => container.getBounds(),
+        isDestroyed: () => main.isDestroyed(),
+        destroy: () => main.contentView.removeChildView(container),
+      };
+    }
     const park = new BrowserWindow({
       show: false,
       frame: false,
@@ -107,11 +128,11 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
       resizable: false,
       width: DEFAULT_VIEW_SIZE.width,
       height: DEFAULT_VIEW_SIZE.height,
-      ...(process.platform === "darwin" ? {} : { x: -20_000, y: -20_000 }),
+      ...(process.platform === "win32" ? { x: -20_000, y: -20_000 } : {}),
       webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true },
     });
     park.setIgnoreMouseEvents(true);
-    if (process.platform !== "linux") park.setOpacity(0);
+    park.setOpacity(0);
     park.showInactive();
     return park as unknown as WindowLike;
   };
@@ -120,6 +141,7 @@ export function createBrowserRuntime(options: BrowserRuntimeOptions): BrowserRun
     policy,
     createView,
     createParkWindow,
+    parkInChat: process.platform === "linux",
     mainWindow: () => getWindow() as unknown as WindowLike | null,
   });
   bridge = new Bridge(host);

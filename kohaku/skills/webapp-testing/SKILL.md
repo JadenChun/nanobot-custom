@@ -64,7 +64,8 @@ When Kohaku Desktop is running with browser target `auto` or `desktop`, `agent_b
 
 - Start directly with `agent_browser(args=["open", "http://127.0.0.1:3000"])` and `agent_browser(args=["wait", "--load", "networkidle"])`.
 - Supported desktop actions: `open`/`navigate`/`goto`, `back`, `forward`, `reload`, `snapshot`, `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `check`, `uncheck`, `select`, `scroll`, `scrollintoview`, `wait`, `get` (except `get cdp-url`), `is`, `find`, `eval`, `screenshot`, `dialog`, `console`, `errors`, `network requests`, `url`, `title`, and `close`.
-- Unavailable in Kohaku Desktop's single-page browser: `dashboard`, `install`, `tab`, `set viewport`, `set device`, `record`, `trace`, `inspect`, `cookies`, `storage`, and `state`. Skip them and use screenshots (`agent_browser(args=["screenshot"])` or `agent_browser(args=["screenshot", "<path>", "--annotate"])`) for visual evidence. If the user needs mobile device emulation, video recording, or traces, switch the browser target to External or Isolated in Settings, or run Playwright tests.
+- In Kohaku Desktop, use `["set", "viewport", "1440", "900"]` to set the preview width and height. Use integers from 1 to 4096 pixels. Omit the device scale factor. In interactive mode, the page fits the browser panel.
+- Unavailable in Kohaku Desktop's single-page browser: `dashboard`, `install`, `tab`, `set device`, `record`, `trace`, `inspect`, `cookies`, `storage`, and `state`. Skip them and use screenshots (`agent_browser(args=["screenshot"])` or `agent_browser(args=["screenshot", "<path>", "--annotate"])`) for visual evidence. If the user needs mobile device emulation, video recording, or traces, switch the browser target to External or Isolated in Settings, or run Playwright tests.
 
 ### External or Isolated Chrome Target
 

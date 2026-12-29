@@ -85,6 +85,8 @@ export type HostDeps = {
   policy: BrowserUrlPolicy;
   createView: () => ViewLike;
   createParkWindow: () => WindowLike;
+  /** Linux hosts parked pages in a clipped child of the chat window. */
+  parkInChat?: boolean;
   /** The chat window, or null while there is none. */
   mainWindow: () => WindowLike | null;
   now?: () => number;
@@ -102,7 +104,7 @@ type Entry = {
   lastUsed: number;
   inflight: number;
   location: "park" | "main";
-  size: { width: number; height: number };
+  viewport: { width: number; height: number };
   cleanup: () => void;
 };
 
@@ -209,7 +211,7 @@ export class BrowserHost implements BridgeBackend {
     const contents = view.webContents;
     const park = this.#parkWindow();
     park.contentView.addChildView(view);
-    view.setBounds({ x: 0, y: 0, ...DEFAULT_VIEW_SIZE });
+    this.#sizeParked(view, DEFAULT_VIEW_SIZE);
 
     let ownTargetId: string;
     try {
@@ -242,7 +244,7 @@ export class BrowserHost implements BridgeBackend {
       lastUsed: this.#now(),
       inflight: 0,
       location: "park",
-      size: { ...DEFAULT_VIEW_SIZE },
+      viewport: DEFAULT_VIEW_SIZE,
       cleanup: () => {},
     };
     entry.target = {
@@ -448,6 +450,22 @@ export class BrowserHost implements BridgeBackend {
 
   // ---- placement
 
+  #sizeParked(view: ViewLike, size: { width: number; height: number }): void {
+    // Chromium stops rendering a fully clipped page. Leave one pixel under the cover.
+    const { width, height } = size;
+    const origin = this.#deps.parkInChat ? { x: 1 - width, y: 1 - height } : { x: 0, y: 0 };
+    view.setBounds({ ...origin, width, height });
+  }
+
+  setViewport(viewId: string, width: number, height: number): boolean {
+    const entry = this.#entries.get(viewId);
+    if (!entry || entry.crashed || entry.userControl || entry.location !== "park") return false;
+    entry.viewport = { width, height };
+    this.#sizeParked(entry.view, entry.viewport);
+    entry.lastUsed = this.#now();
+    return true;
+  }
+
   /** Moves a session's view into the chat window at `rect` (chat page coordinates). */
   showInMain(viewId: string, rect: Rect): boolean {
     const entry = this.#entries.get(viewId);
@@ -462,7 +480,6 @@ export class BrowserHost implements BridgeBackend {
       entry.location = "main";
     }
     entry.view.setBounds(bounds);
-    entry.size = { width: bounds.width, height: bounds.height };
     entry.lastUsed = this.#now();
     return true;
   }
@@ -484,7 +501,7 @@ export class BrowserHost implements BridgeBackend {
     const main = this.#deps.mainWindow();
     if (main !== null && !main.isDestroyed()) main.contentView.removeChildView(entry.view);
     this.#parkWindow().contentView.addChildView(entry.view);
-    entry.view.setBounds({ x: 0, y: 0, ...entry.size });
+    this.#sizeParked(entry.view, entry.viewport);
     entry.location = "park";
   }
 
