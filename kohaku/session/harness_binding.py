@@ -13,6 +13,7 @@ HARNESS_BINDING_KEY = "harness_binding"
 EXTERNAL_ACTIVE_RUN_KEY = "_external_active_run"
 EXTERNAL_RECOVERY_KEY = "_external_recovery"
 EXTERNAL_RESUME_KEY = "external_resume"
+EXTERNAL_LAST_SLOT_KEY = "_external_last_slot"
 
 
 def is_external_harness(harness: object) -> bool:

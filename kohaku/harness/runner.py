@@ -5,18 +5,18 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+from collections import deque
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
 from kohaku.agent.hook import AgentHookContext, AgentRunHookContext
 from kohaku.agent.tools.execution import KnownToolResult
 from kohaku.bus.outbound_events import FileEditEvent
-from kohaku.harness.antigravity_acp import ANTIGRAVITY_TOOL_NAMES
 from kohaku.harness.backend import (
     ExternalApprovalAction,
     ExternalApprovalRegistry,
@@ -38,13 +38,22 @@ from kohaku.harness.backend import (
     SessionHarnessBackend,
     StreamingSteerProcess,
 )
+from kohaku.harness.registry import (
+    CLAUDE_SDK_SPEC,
+    get_harness_spec,
+    normalize_external_tool_call,
+)
+from kohaku.harness.registry import (
+    KOHAKU_MCP_TOOL_PREFIX as KOHAKU_MCP_TOOL_PREFIX,
+)
 
-CLAUDE_TOOL_NAMES = {
-    "Read": "read_file", "Write": "write_file", "Edit": "edit_file",
-    "NotebookEdit": "edit_file", "Bash": "exec", "Glob": "find_files", "Grep": "grep",
-}
-_ALL_EXTERNAL_TOOL_NAMES = {**CLAUDE_TOOL_NAMES, **ANTIGRAVITY_TOOL_NAMES}
-KOHAKU_MCP_TOOL_PREFIX = "mcp__kohaku__"
+if TYPE_CHECKING:
+    from kohaku.session.turn_writer import (
+        SourceToolExecutionIdentity,
+        SourceToolIntentBinding,
+    )
+
+CLAUDE_TOOL_NAMES: dict[str, str] = dict(CLAUDE_SDK_SPEC.native_to_canonical)
 _CONTINUATION_PROMPT = (
     "[Internal continuation {round}/{limit}] Your previous turn reached its turn budget. "
     "Continue the same assignment from where you stopped. Do not restart or repeat "
@@ -57,26 +66,8 @@ _HANDOFF_PROMPT = (
 )
 
 
-def normalize_tool_call(call: ExternalToolCall) -> ExternalToolCall:
-    arguments = dict(call.arguments)
-    for old, new in (
-        ("file_path", "path"),
-        ("notebook_path", "path"),
-        ("TargetFile", "path"),
-        ("AbsolutePath", "path"),
-        ("Path", "path"),
-        ("CommandLine", "command"),
-        ("old_string", "old_text"),
-        ("new_string", "new_text"),
-    ):
-        if old in arguments and new not in arguments:
-            arguments[new] = arguments.pop(old)
-    name = (
-        call.name.removeprefix(KOHAKU_MCP_TOOL_PREFIX)
-        if call.name.startswith(KOHAKU_MCP_TOOL_PREFIX)
-        else _ALL_EXTERNAL_TOOL_NAMES.get(call.name, call.name)
-    )
-    return ExternalToolCall(call.id, name, arguments)
+def normalize_tool_call(call: ExternalToolCall, harness: str | None = None) -> ExternalToolCall:
+    return normalize_external_tool_call(call, harness)
 
 
 @dataclass(slots=True)
@@ -196,13 +187,15 @@ class ExternalHarnessRunner:
         done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         session.done = done
         turn = _Turn(request)
+        if request.on_bridged_hooks_ready is not None:
+            request.on_bridged_hooks_ready(turn)
         reusable = False
 
         async def approve(
             call: ExternalToolCall, reason: str, allow_save: bool,
         ) -> ExternalApprovalAction:
             try:
-                normalized = normalize_tool_call(call)
+                normalized = normalize_tool_call(call, binding.harness)
                 if request.auto_review is not None:
                     if not request.is_authorized():
                         return "deny"
@@ -256,6 +249,7 @@ class ExternalHarnessRunner:
             launch_key = (
                 workspace, request.runtime, request.usage_source, request.policy,
                 binding.harness, binding.runtime_generation,
+                request.model_transport,
                 tuple(tool.name for tool in request.bridged_tools),
             )
             if session.launch_key != launch_key:
@@ -422,6 +416,10 @@ class ExternalHarnessRunner:
         turn.status = "exhausted"
         turn.error = reason
 
+    def has_active_session(self, session_key: str) -> bool:
+        session = self._sessions.get(session_key)
+        return session is not None and session.active is not None
+
     def notify_steer(self, session_key: str) -> None:
         session = self._sessions.get(session_key)
         if session is not None and not session.stopping and isinstance(session.process, StreamingSteerProcess):
@@ -472,9 +470,90 @@ class _Turn:
     slice_progress: bool = False
     continuation_rounds: int = 0
     handoff: str | None = None
+    batch_identities: dict[str, SourceToolExecutionIdentity] = field(default_factory=dict)
+    batch_intents: dict[str, SourceToolIntentBinding] = field(default_factory=dict)
+    claimed_bridged_calls: set[str] = field(default_factory=set)
+    bridged_artifacts: dict[
+        str, tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]
+    ] = field(default_factory=dict)
+    unmatched_bridged_artifacts: dict[
+        str, deque[tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]]
+    ] = field(default_factory=dict)
+    intent_arrived: asyncio.Event = field(default_factory=asyncio.Event)
 
     def __post_init__(self) -> None:
         self.context = AgentHookContext(1, [], session_key=self.request.session_key)
+
+    @property
+    def _display_name(self) -> str:
+        spec = get_harness_spec(self.request.binding.harness)
+        return spec.display_name if spec is not None else "External harness"
+
+    def _find_unclaimed_call(
+        self,
+        candidates: Mapping[str, ExternalToolCall],
+        tool_name: str,
+        arguments: dict[str, object],
+    ) -> str | None:
+        fallback: str | None = None
+        for call_id, call in candidates.items():
+            if call_id in self.claimed_bridged_calls or call.name != tool_name:
+                continue
+            if call.arguments == arguments:
+                return call_id
+            if fallback is None:
+                fallback = call_id
+        return fallback
+
+    async def prepare_bridged_call(
+        self,
+        tool_name: str,
+        arguments: dict[str, object],
+    ) -> tuple[str | None, SourceToolExecutionIdentity | None, SourceToolIntentBinding | None]:
+        active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
+        matched = self._find_unclaimed_call(active_map, tool_name, arguments)
+        if matched is not None:
+            self.claimed_bridged_calls.add(matched)
+            return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
+        if not self.active_calls:
+            matched_queued = self._find_unclaimed_call(self.queued_calls, tool_name, arguments)
+            if matched_queued is None:
+                deadline = asyncio.get_running_loop().time() + 0.2
+                while not self.active_calls and matched_queued is None:
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    if remaining <= 0:
+                        break
+                    self.intent_arrived.clear()
+                    try:
+                        await asyncio.wait_for(self.intent_arrived.wait(), timeout=remaining)
+                    except asyncio.TimeoutError:
+                        break
+                    matched_queued = self._find_unclaimed_call(
+                        self.queued_calls, tool_name, arguments,
+                    )
+            if matched_queued is not None and not self.active_calls:
+                await self.write_batch()
+            active_map = {call_id: call for call_id, (_ord, call) in self.active_calls.items()}
+            matched = self._find_unclaimed_call(active_map, tool_name, arguments)
+            if matched is not None:
+                self.claimed_bridged_calls.add(matched)
+                return matched, self.batch_identities.get(matched), self.batch_intents.get(matched)
+        return None, self.request.writer.mint_bridged_execution_identity(tool_name), None
+
+    def record_bridged_artifacts(
+        self,
+        call_id: str | None,
+        tool_name: str,
+        media_artifacts: tuple[dict[str, object], ...],
+        session_artifacts: tuple[dict[str, object], ...],
+    ) -> None:
+        if not media_artifacts and not session_artifacts:
+            return
+        payload = (media_artifacts, session_artifacts)
+        if call_id is not None:
+            self.bridged_artifacts[call_id] = payload
+        else:
+            self.unmatched_bridged_artifacts.setdefault(tool_name, deque()).append(payload)
 
     def persist_binding(self, session_id: str | None) -> None:
         if not self.request.persist_session_binding:
@@ -548,7 +627,7 @@ class _Turn:
                     elif event.error is None and not (self.active_calls or self.queued_calls):
                         self.status = "completed"
                     else:
-                        self.error = event.error or "Claude Code did not report every tool result."
+                        self.error = event.error or f"{self._display_name} did not report every tool result."
                     return
                 if (
                     isinstance(event, (ExternalSessionStarted, ExternalToolResult, ExternalSteerAvailable))
@@ -562,7 +641,7 @@ class _Turn:
             self.status = "cancelled"
             self.error = None
         else:
-            self.error = "Claude Code closed the stream before the turn finished."
+            self.error = f"{self._display_name} closed the stream before the turn finished."
 
     async def add_text(self, text: str) -> None:
         await self.end_reasoning()
@@ -578,8 +657,9 @@ class _Turn:
 
     async def tool_intent(self, intent: ExternalToolCall) -> None:
         await self.end_reasoning()
-        call = normalize_tool_call(intent)
+        call = normalize_tool_call(intent, self.request.binding.harness)
         self.queued_calls[call.id] = call
+        self.intent_arrived.set()
         if call.name not in self.run_context.tools_used:
             self.run_context.tools_used.append(call.name)
         await self.request.hook.on_provider_tool_event(self.context, {
@@ -590,6 +670,8 @@ class _Turn:
         calls = list(self.queued_calls.values())
         self.active_calls = {call.id: (index, call) for index, call in enumerate(calls)}
         self.queued_calls.clear()
+        self.batch_identities.clear()
+        self.batch_intents.clear()
         entry = self.request.writer.begin_tool_batch({
             "role": "assistant",
             "content": "".join(self.segment) or None,
@@ -600,7 +682,14 @@ class _Turn:
                 for call in calls
             ],
         })
-        await self.end_segment(entry["_event_id"], resuming=True)
+        event_id = str(entry["_event_id"])
+        for ident in self.request.writer.bind_tool_executions(event_id) or ():
+            if ident is not None:
+                self.batch_identities[ident.tool_call_id] = ident
+        for intent in self.request.writer.bind_tool_intents(event_id) or ():
+            if intent is not None:
+                self.batch_intents[intent.tool_call_id] = intent
+        await self.end_segment(event_id, resuming=True)
 
     def record_unapproved_call(self, call_id: str) -> None:
         if call_id in self.active_calls or call_id in self.queued_calls:
@@ -628,16 +717,34 @@ class _Turn:
                 command = call.arguments.get("command")
                 if call.name == "exec" and isinstance(command, str):
                     self.commands.append((command, status if result.dispatched else "not_run"))
+                captured = self.bridged_artifacts.pop(call.id, None)
+                if captured is None and (pending := self.unmatched_bridged_artifacts.get(call.name)):
+                    captured = pending.popleft()
+                media_items: list[dict[str, object]] = list(result.media_artifacts)
+                session_items: list[dict[str, object]] = list(result.session_artifacts)
+                if captured is not None:
+                    media_items.extend(captured[0])
+                    session_items.extend(captured[1])
+                result_event: dict[str, Any] = {"status": status}
+                if media_items:
+                    result_event["media_artifacts"] = media_items
+                if status == "ok" and session_items:
+                    result_event["session_artifacts"] = session_items
                 await self.request.writer.record_tool_result(KnownToolResult(
                     ordinal, call.id, call.name, result.content, result.content,
-                    {"status": status}, result.dispatched,
+                    result_event, result.dispatched,
                 ))
                 phase = "error" if result.is_error else "end"
-                await self.request.hook.on_provider_tool_event(self.context, {
+                tool_event: dict[str, Any] = {
                     "phase": phase, "call_id": call_id, "name": call.name,
                     "arguments": call.arguments,
                     "error" if result.is_error else "result": result.content,
-                })
+                }
+                if media_items:
+                    tool_event["media_artifacts"] = media_items
+                if status == "ok" and session_items:
+                    tool_event["session_artifacts"] = session_items
+                await self.request.hook.on_provider_tool_event(self.context, tool_event)
                 if result.file_edit is not None:
                     self.edits.append(result.file_edit)
                     if self.request.events.accepts(FileEditEvent):

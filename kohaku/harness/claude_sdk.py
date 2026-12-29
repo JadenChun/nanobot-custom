@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextvars
 import json
 import os
 import shutil
 import signal
 import sys
+import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import suppress
@@ -17,13 +19,12 @@ from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from loguru import logger
 
 from kohaku.agent.permission_rules import (
     extract_saveable_sandbox_command,
-    matches_sandbox_excluded_command,
     sandbox_exec_risk_reason,
 )
 from kohaku.agent.tools.sandbox import managed_bwrap_available
@@ -45,22 +46,44 @@ from kohaku.harness.backend import (
     HarnessCapabilityError,
     LoopbackBridgeHandle,
     RequestApproval,
+    format_runtime_context_blocks,
 )
+from kohaku.harness.policy import ExternalPathPolicy, build_private_roots
+from kohaku.harness.registry import (
+    CLAUDE_SDK_SPEC,
+)
+from kohaku.harness.registry import (
+    KOHAKU_MCP_SERVER_NAME as KOHAKU_MCP_SERVER_NAME,
+)
+from kohaku.harness.registry import (
+    KOHAKU_MCP_TOOL_PREFIX as KOHAKU_MCP_TOOL_PREFIX,
+)
+from kohaku.harness.registry import (
+    child_harness_parameter as _registry_child_harness_parameter,
+)
+from kohaku.harness.registry import (
+    harness_capabilities as _registry_harness_capabilities,
+)
+from kohaku.llm_usage import LLMCallRecord, record_llm_call
+from kohaku.providers.base import LLMUsage
 from kohaku.utils.file_edit_events import (
     FileEditTracker,
     build_file_edit_end_event,
     display_file_edit_path,
     read_file_snapshot,
 )
+from kohaku.utils.helpers import detect_image_mime
 
 _READ_TOOLS = ("Read", "Glob", "Grep")
 _EDIT_TOOLS = {"Write": "write_file", "Edit": "edit_file", "NotebookEdit": "edit_file"}
-KOHAKU_MCP_SERVER_NAME = "kohaku"
-KOHAKU_MCP_TOOL_PREFIX = f"mcp__{KOHAKU_MCP_SERVER_NAME}__"
 _SAFE_ENV = {
     "HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
     "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR",
     "PATHEXT", "COMSPEC", "TEMP", "TMP", "TMPDIR",
+}
+_NATIVE_AUTH_EXTRA_ENV = {
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL",
 }
 
 
@@ -111,30 +134,82 @@ def claude_sdk_available() -> bool:
 
 
 def harness_capabilities() -> dict[str, dict[str, bool | str]]:
-    available = claude_sdk_available()
-    return {"claude_sdk": {
-        "available": available,
-        **({} if available else {"reason": "sdk_missing"}),
-    }}
+    return _registry_harness_capabilities()
 
 
 def child_harness_parameter() -> dict[str, object]:
-    from kohaku.harness.antigravity_acp import antigravity_acp_available
+    return _registry_child_harness_parameter()
 
-    hints: list[str] = []
-    if claude_sdk_available():
-        hints.append('"claude_sdk" for Claude Code')
-    if antigravity_acp_available():
-        hints.append('"antigravity_acp" for Google Antigravity')
-    guidance = (
-        f' Use "native" (default) for Kohaku execution or {", ".join(hints)} as the child harness.'
-        if hints else ""
+
+def _as_non_neg_int(value: object) -> int:
+    return value if type(value) is int and value >= 0 else 0
+
+
+def _strip_provider_prefix(model: str) -> str:
+    cleaned = model.strip()
+    for prefix in ("claude_code/", "claude_subscription/", "anthropic/"):
+        if cleaned.startswith(prefix):
+            return cleaned[len(prefix) :]
+    return cleaned
+
+
+def _record_native_auth_usage(
+    request: ExternalTurnRequest,
+    message: object,
+    *,
+    started_at_ms: int,
+    duration_ms: int,
+    model: str,
+    finish_reason: str,
+) -> None:
+    raw_usage = _object(getattr(message, "usage", None))
+    input_tokens = _as_non_neg_int(raw_usage.get("input_tokens"))
+    output_tokens = _as_non_neg_int(raw_usage.get("output_tokens"))
+    cache_read = _as_non_neg_int(raw_usage.get("cache_read_input_tokens"))
+    cache_write = _as_non_neg_int(raw_usage.get("cache_creation_input_tokens"))
+    if not raw_usage:
+        model_usage = _object(getattr(message, "model_usage", None))
+        for raw_entry in model_usage.values():
+            entry = _object(raw_entry)
+            input_tokens += _as_non_neg_int(entry.get("inputTokens") or entry.get("input_tokens"))
+            output_tokens += _as_non_neg_int(entry.get("outputTokens") or entry.get("output_tokens"))
+            cache_read += _as_non_neg_int(
+                entry.get("cacheReadInputTokens") or entry.get("cache_read_input_tokens")
+            )
+            cache_write += _as_non_neg_int(
+                entry.get("cacheCreationInputTokens") or entry.get("cache_creation_input_tokens")
+            )
+    logical_input = input_tokens + cache_read + cache_write
+    if logical_input == 0 and output_tokens == 0:
+        return
+    usage = LLMUsage.reported(
+        input_tokens=logical_input,
+        output_tokens=output_tokens,
+        total_tokens=logical_input + output_tokens,
+        cache_read_tokens=cache_read or None,
+        cache_write_tokens=cache_write or None,
     )
-    return {
-        "type": "string",
-        "enum": ["native", "claude_sdk", "antigravity_acp"],
-        "default": "native",
-        "description": "Execution harness for this role." + guidance,
+    record_llm_call(
+        LLMCallRecord(
+            started_at_ms=started_at_ms,
+            duration_ms=max(0, duration_ms),
+            provider=request.runtime.provider.provider_name or "claude_code",
+            model=model,
+            source=request.usage_source or "user",
+            stream=True,
+            finish_reason=finish_reason,
+            usage=usage,
+        )
+    )
+
+
+async def _single_multimodal_prompt(
+    content_blocks: list[dict[str, object]],
+) -> AsyncIterator[dict[str, Any]]:
+    yield {
+        "type": "user",
+        "message": {"role": "user", "content": content_blocks},
+        "parent_tool_use_id": None,
     }
 
 
@@ -148,18 +223,29 @@ def _load_sdk() -> ModuleType:
 
 
 class ClaudeSDKBackend:
-    """Start Claude Code with the current admission and an injected model bridge."""
+    """Start Claude Code with either the loopback bridge or isolated native auth."""
 
-    def __init__(self, bridge_factory: BridgeFactory, *, state_dir: Path) -> None:
+    def __init__(
+        self,
+        bridge_factory: BridgeFactory,
+        *,
+        state_dir: Path,
+        native_auth_dir: Path | None = None,
+    ) -> None:
         self._bridge_factory = bridge_factory
         self._state_dir = state_dir.resolve()
+        self._native_auth_dir = (
+            native_auth_dir.resolve()
+            if native_auth_dir is not None
+            else (self._state_dir.parent / ".claude-native-auth").resolve()
+        )
 
     async def start(
         self, request: ExternalTurnRequest, *, resume: str | None, fork_session: bool,
     ) -> _ClaudeProcess:
         sdk = _load_sdk()
         sandboxed = request.policy.sandboxed
-        allowed = request.policy.allowed_tools
+        allowed = CLAUDE_SDK_SPEC.normalize_allowed_tools(request.policy.allowed_tools)
         if sandboxed and request.policy.write_scope != () and (allowed is None or "Bash" in allowed):
             if sys.platform.startswith("linux"):
                 if not await asyncio.to_thread(managed_bwrap_available) or shutil.which("socat") is None:
@@ -168,92 +254,36 @@ class ClaudeSDKBackend:
                     )
             elif sys.platform != "darwin":
                 raise HarnessCapabilityError("Claude Code Sandbox requires Linux or macOS.")
-        self._state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        bridge = await self._bridge_factory(request.runtime, request.usage_source)
+        use_native_auth = request.model_transport == "harness_native_auth"
+        active_state_dir = self._native_auth_dir if use_native_auth else self._state_dir
+        active_state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        bridge: LoopbackBridgeHandle | None = (
+            None
+            if use_native_auth
+            else await self._bridge_factory(request.runtime, request.usage_source)
+        )
         process: _ClaudeProcess | None = None
         try:
-            process = _ClaudeProcess(sdk, bridge, request, self._state_dir, resume, fork_session)
+            process = _ClaudeProcess(
+                sdk, bridge, request, active_state_dir, resume, fork_session,
+                native_auth=use_native_auth,
+                other_state_dir=self._state_dir if use_native_auth else self._native_auth_dir,
+            )
             await process.connect()
         except BaseException:
             if process is None:
-                try:
-                    await bridge.close()
-                except BaseException as cleanup_error:
-                    logger.warning(
-                        "Claude SDK bridge cleanup failed after connect stopped: {}",
-                        type(cleanup_error).__name__,
-                    )
+                if bridge is not None:
+                    try:
+                        await bridge.close()
+                    except BaseException as cleanup_error:
+                        logger.warning(
+                            "Claude SDK bridge cleanup failed after connect stopped: {}",
+                            type(cleanup_error).__name__,
+                        )
             else:
                 await process.close()
             raise
         return process
-
-
-@dataclass(slots=True)
-class _Policy:
-    workspace: Path
-    private: tuple[Path, ...]
-    scope: tuple[Path, ...] | None
-    sandboxed: bool
-    exclusions: tuple[str, ...]
-    exact_write_paths: frozenset[Path]
-    allowed_tools: frozenset[str] | None
-    bridged_tools: frozenset[str] = frozenset()
-
-    def path(self, value: object) -> Path | None:
-        if not isinstance(value, str) or not value or "\0" in value:
-            return None
-        try:
-            lexical = self.workspace / Path(value).expanduser()
-            target = lexical.resolve()
-        except (OSError, ValueError, RuntimeError):
-            return None
-        if (self.sandboxed and not target.is_relative_to(self.workspace)) or any(
-            lexical.is_relative_to(root) or target.is_relative_to(root) for root in self.private
-        ):
-            return None
-        return target
-
-    def check(
-        self, name: str, arguments: dict[str, object],
-    ) -> tuple[Literal["allow", "deny", "ask"], str, dict[str, object]]:
-        if self.allowed_tools is not None and name not in self.allowed_tools:
-            return "deny", "This tool is outside the admitted scope.", arguments
-        if name in self.bridged_tools:
-            return "allow", "", arguments
-        if name in _READ_TOOLS or name in _EDIT_TOOLS:
-            search = name in {"Glob", "Grep"}
-            path_key = "path" if search else "notebook_path" if name == "NotebookEdit" else "file_path"
-            target = self.path(arguments.get(path_key, str(self.workspace) if search else None))
-            if target is None or (search and any(root.is_relative_to(target) for root in self.private)):
-                return "deny", "The tool path is outside the admitted read scope.", arguments
-            if name in _EDIT_TOOLS and self.scope is not None and not any(
-                target == root or (root not in self.exact_write_paths and target.is_relative_to(root))
-                for root in self.scope
-            ):
-                return "deny", "The file is outside the admitted write scope.", arguments
-            if name == "Glob":
-                pattern = Path(_string(arguments.get("pattern")))
-                if pattern.is_absolute() or ".." in pattern.parts:
-                    return "deny", "The search pattern is outside the admitted read scope.", arguments
-            return "allow", "", {**arguments, path_key: str(target)}
-        if name != "Bash" or self.scope == ():
-            return "deny", "This tool is outside the admitted scope.", arguments
-        command = _string(arguments.get("command"))
-        if not command:
-            return "deny", "The shell command is missing.", arguments
-        unsandboxed = arguments.get("dangerouslyDisableSandbox", False)
-        if not isinstance(unsandboxed, bool):
-            return "deny", "The sandbox override must be a boolean.", arguments
-        if self.sandboxed and unsandboxed and self.scope is not None:
-            return "deny", "This assignment requires sandboxed shell commands.", arguments
-        if risk := sandbox_exec_risk_reason(command):
-            return "ask", f"Allow the command to {risk}?", arguments
-        if self.sandboxed and matches_sandbox_excluded_command(command, self.exclusions):
-            return "allow", "", {**arguments, "dangerouslyDisableSandbox": True}
-        if self.sandboxed and unsandboxed:
-            return "ask", "Allow this command to run outside the sandbox?", arguments
-        return "allow", "", arguments
 
 
 @dataclass(slots=True)
@@ -283,58 +313,91 @@ _SDK_END = object()
 
 class _ClaudeProcess:
     def __init__(
-        self, sdk: ModuleType, bridge: LoopbackBridgeHandle, request: ExternalTurnRequest,
-        state_dir: Path, resume: str | None, fork_session: bool,
+        self,
+        sdk: ModuleType,
+        bridge: LoopbackBridgeHandle | None,
+        request: ExternalTurnRequest,
+        state_dir: Path,
+        resume: str | None,
+        fork_session: bool,
+        *,
+        native_auth: bool = False,
+        other_state_dir: Path | None = None,
     ) -> None:
         self._sdk = sdk
         self._fork_parent_id = resume if fork_session else None
         self._bridge = bridge
+        self._native_auth = native_auth
         self._active: _SDKTurn | None = None
         self._workspace = request.workspace.resolve()
         scope = request.policy.write_scope
-        private = (
-            *(Path.home() / name for name in (".kohaku", ".ssh", ".aws")),
-            state_dir, *request.private_roots,
+        extra_private: tuple[Path, ...] = (
+            (*request.private_roots, other_state_dir)
+            if other_state_dir is not None
+            else request.private_roots
         )
-        private = tuple(dict.fromkeys((*private, *(root.resolve() for root in private))))
+        private = build_private_roots(state_dir, extra_private)
         bridged: tuple[ExternalBridgedTool, ...] = (
             request.bridged_tools
-            if scope is None and request.bridged_tools and request.execute_bridged_tool is not None
+            if request.policy.allow_bridged_tools
+            and request.bridged_tools
+            and request.execute_bridged_tool is not None
             else ()
         )
         bridged_mcp_names = frozenset(f"{KOHAKU_MCP_TOOL_PREFIX}{tool.name}" for tool in bridged)
-        if request.policy.allowed_tools is not None:
+        normalized_allowed = CLAUDE_SDK_SPEC.normalize_allowed_tools(request.policy.allowed_tools)
+        if normalized_allowed is not None:
             bridged_mcp_names = frozenset(
-                name for name in bridged_mcp_names if name in request.policy.allowed_tools
+                name for name in bridged_mcp_names
+                if name in normalized_allowed
+                or name.removeprefix(KOHAKU_MCP_TOOL_PREFIX) in normalized_allowed
             )
             bridged = tuple(
                 tool for tool in bridged
                 if f"{KOHAKU_MCP_TOOL_PREFIX}{tool.name}" in bridged_mcp_names
             )
-        self._policy = _Policy(
-            self._workspace, private,
-            None if scope is None else tuple(
-                root if root.is_absolute() else (self._workspace / root).resolve()
-                for root in scope
+        extra_dirs: list[str] = []
+        extra_dir_paths: list[Path] = []
+        if request.policy.sandboxed and scope is None:
+            for root in request.policy.sandbox_command_dirs:
+                if root.is_relative_to(self._workspace):
+                    continue
+                if not root.is_dir() or root.resolve(strict=True) != root:
+                    raise HarnessCapabilityError("The approved folder changed before launch.")
+                extra_dirs.append(str(root))
+                extra_dir_paths.append(root)
+        self._policy = ExternalPathPolicy(
+            spec=CLAUDE_SDK_SPEC,
+            workspace=self._workspace,
+            private_roots=private,
+            write_scope=(
+                None if scope is None else tuple(
+                    root if root.is_absolute() else (self._workspace / root).resolve()
+                    for root in scope
+                )
             ),
-            request.policy.sandboxed,
-            request.policy.sandbox_excluded_commands if scope is None else (),
-            request.policy.exact_write_paths,
-            request.policy.allowed_tools,
-            bridged_mcp_names,
+            sandboxed=request.policy.sandboxed,
+            sandbox_excluded_commands=(
+                request.policy.sandbox_excluded_commands if scope is None else ()
+            ),
+            exact_write_paths=request.policy.exact_write_paths,
+            allowed_tools=normalized_allowed,
+            bridged_tools=bridged_mcp_names,
+            allow_bridged_tools=request.policy.allow_bridged_tools,
+            extra_read_dirs=tuple(extra_dir_paths),
         )
         tools: list[str] = list(_READ_TOOLS)
         if scope != ():
             tools.extend((*_EDIT_TOOLS, "Bash"))
         if self._policy.allowed_tools is not None:
             tools = [name for name in tools if name in self._policy.allowed_tools]
-        env = {key: value for key, value in os.environ.items() if key.upper() in _SAFE_ENV}
+        allowed_env_keys = _SAFE_ENV | _NATIVE_AUTH_EXTRA_ENV if native_auth else _SAFE_ENV
+        env = {
+            key: value for key, value in os.environ.items()
+            if key.upper() in allowed_env_keys
+            or (native_auth and (key.startswith("XDG_") or key.startswith("LC_")))
+        }
         env.update({
-            "ANTHROPIC_BASE_URL": bridge.base_url,
-            "ANTHROPIC_AUTH_TOKEN": bridge.auth_token,
-            "ANTHROPIC_API_KEY": bridge.auth_token,
-            "ANTHROPIC_MODEL": request.runtime.model,
-            "ANTHROPIC_SMALL_FAST_MODEL": request.runtime.model,
             "CLAUDE_CONFIG_DIR": str(state_dir),
             "CLAUDE_CODE_ENTRYPOINT": "sdk-py",
             "CLAUDE_CODE_SDK_READS_SESSION_STATE": "1",
@@ -342,6 +405,19 @@ class _ClaudeProcess:
             "DISABLE_ERROR_REPORTING": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         })
+        effective_model = (
+            _strip_provider_prefix(request.runtime.model)
+            if native_auth
+            else request.runtime.model
+        )
+        if bridge is not None:
+            env.update({
+                "ANTHROPIC_BASE_URL": bridge.base_url,
+                "ANTHROPIC_AUTH_TOKEN": bridge.auth_token,
+                "ANTHROPIC_API_KEY": bridge.auth_token,
+                "ANTHROPIC_MODEL": effective_model,
+                "ANTHROPIC_SMALL_FAST_MODEL": effective_model,
+            })
         network: dict[str, Any] = {
             "allowLocalBinding": request.policy.sandbox_allow_local_binding,
             "allowUnixSockets": list(request.policy.sandbox_allow_unix_sockets) if scope is None else [],
@@ -377,7 +453,7 @@ class _ClaudeProcess:
         # The CLI's exclusion matcher has different semantics from Stage 1B.
         # Apply saved exclusions in PreToolUse after the complete command matches.
         option_kwargs: dict[str, Any] = {
-            "cwd": self._workspace, "model": request.runtime.model, "env": env, "resume": resume,
+            "cwd": self._workspace, "model": effective_model, "env": env, "resume": resume,
             "max_turns": request.max_turns,
             "fork_session": fork_session, "setting_sources": [], "strict_mcp_config": True,
             "include_partial_messages": True, "tools": tools, "verbatim_prompts": True,
@@ -389,8 +465,11 @@ class _ClaudeProcess:
                 "PostToolUse": [sdk.HookMatcher(matcher=None, hooks=[self._post_tool])],
             },
         }
+        if extra_dirs:
+            option_kwargs["add_dirs"] = extra_dirs
         if mcp_servers:
             option_kwargs["mcp_servers"] = mcp_servers
+        self._effective_model = effective_model
         options: Any = sdk.ClaudeAgentOptions(**option_kwargs)
         self._transport = _RestrictedTransport(options, env, self._workspace)
         self._client: Any = sdk.ClaudeSDKClient(options=options, transport=self._transport)
@@ -474,13 +553,14 @@ class _ClaudeProcess:
                     "Claude SDK transport failed during lifecycle cleanup: {}",
                     type(cleanup_error).__name__,
                 )
-            try:
-                await self._bridge.close()
-            except BaseException as cleanup_error:
-                logger.warning(
-                    "Claude SDK bridge failed during lifecycle cleanup: {}",
-                    type(cleanup_error).__name__,
-                )
+            if self._bridge is not None:
+                try:
+                    await self._bridge.close()
+                except BaseException as cleanup_error:
+                    logger.warning(
+                        "Claude SDK bridge failed during lifecycle cleanup: {}",
+                        type(cleanup_error).__name__,
+                    )
 
     async def _pre_tool(
         self, hook_input: object, _tool_use_id: object, _context: object,
@@ -492,7 +572,7 @@ class _ClaudeProcess:
         if not call_id or active is None or not active.request.is_authorized():
             decision, reason, arguments = "deny", "The turn has no current permission to run.", {}
         else:
-            decision, reason, arguments = self._policy.check(name, _object(input_data.get("tool_input")))
+            decision, reason, arguments = self._policy.check_tool(name, _object(input_data.get("tool_input")))
             authorize = active.request.authorize_tool
             if decision != "deny" and authorize is not None and not authorize(name, arguments):
                 decision, reason = "deny", "The child tool no longer has access."
@@ -519,7 +599,7 @@ class _ClaudeProcess:
     ) -> dict[str, object]:
         call_id = _string(_object(hook_input).get("tool_use_id"))
         if self._active is not None and (tracker := self._active.trackers.pop(call_id, None)):
-            if self._policy.path(str(tracker.path)) == tracker.path:
+            if self._policy.resolve_path(str(tracker.path), allow_extra_dirs=True) == tracker.path:
                 after = read_file_snapshot(tracker.path)
                 if after.exists != tracker.before.exists or (
                     after.countable and tracker.before.countable and after.text != tracker.before.text
@@ -533,13 +613,13 @@ class _ClaudeProcess:
         if not call_id or active is None or not active.request.is_authorized():
             return self._sdk.PermissionResultDeny(message="The turn has no current permission to run.")
         arguments = _object(raw)
-        decision, reason, args = self._policy.check(name, arguments)
+        decision, reason, args = self._policy.check_tool(name, arguments)
         authorize = active.request.authorize_tool
         if decision != "deny" and authorize is not None and not authorize(name, args):
             decision, reason = "deny", "The child tool no longer has access."
         if decision == "ask":
             allow_save = (
-                self._policy.sandboxed and self._policy.scope is None
+                self._policy.sandboxed and self._policy.write_scope is None
                 and arguments.get("dangerouslyDisableSandbox") is True
                 and sandbox_exec_risk_reason(_string(arguments.get("command"))) is None
             )
@@ -548,8 +628,8 @@ class _ClaudeProcess:
                 decision = "allow"
             if action == "approve_and_save" and allow_save:
                 saved = extract_saveable_sandbox_command(_string(arguments.get("command")))
-                if saved and saved not in self._policy.exclusions:
-                    self._policy.exclusions += (saved,)
+                if saved and saved not in self._policy.sandbox_excluded_commands:
+                    self._policy.sandbox_excluded_commands += (saved,)
         if (
             decision == "allow" and self._active is active and active.request.is_authorized()
             and (authorize is None or authorize(name, args))
@@ -633,8 +713,8 @@ class _ClaudeProcess:
             raise RuntimeError("The Claude Code process already has an active turn.")
         # A saved exclusion is live for this turn. The next admission supplies
         # the current exclusions, including any that the owner has removed.
-        self._policy.exclusions = (
-            request.policy.sandbox_excluded_commands if self._policy.scope is None else ()
+        self._policy.sandbox_excluded_commands = (
+            request.policy.sandbox_excluded_commands if self._policy.write_scope is None else ()
         )
         active = _SDKTurn(request, approve)
         self._active = active
@@ -642,8 +722,38 @@ class _ClaudeProcess:
         partial: dict[str, deque[list[str]]] = {"text": deque(), "thinking": deque()}
         current_blocks: dict[int, tuple[str, list[str]]] = {}
         session_id = None
+        started_ms = int(time.time() * 1000)
+        start_mono = time.monotonic()
         try:
-            await self._client.query(request.prompt)
+            runtime_preamble = format_runtime_context_blocks(request.runtime_context)
+            turn_prompt = (
+                f"{runtime_preamble}\n\n{request.prompt}"
+                if runtime_preamble
+                else request.prompt
+            )
+            if request.image_paths:
+                content_blocks: list[dict[str, object]] = [{"type": "text", "text": turn_prompt}]
+                for path in request.image_paths:
+                    try:
+                        raw_bytes = await asyncio.to_thread(Path(path).read_bytes)
+                    except OSError:
+                        yield ExternalTurnFinished(error="Kohaku cannot read the attached image.")
+                        return
+                    mime = detect_image_mime(raw_bytes)
+                    if mime is None:
+                        yield ExternalTurnFinished(error="Kohaku cannot identify the attached image format.")
+                        return
+                    content_blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime,
+                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                        },
+                    })
+                await self._client.query(_single_multimodal_prompt(content_blocks))
+            else:
+                await self._client.query(turn_prompt)
             async for message in self._client.receive_response():
                 if getattr(message, "parent_tool_use_id", None) is not None:
                     continue
@@ -658,8 +768,6 @@ class _ClaudeProcess:
                     yield ExternalSessionStarted(observed_id)
                 if isinstance(message, sdk.StreamEvent):
                     raw = _object(message.event)
-                    if raw.get("type") == "message_stop":
-                        yield ExternalToolBatchReady()
                     index = raw.get("index")
                     if not isinstance(index, int):
                         continue
@@ -684,6 +792,7 @@ class _ClaudeProcess:
                             if kind == "thinking" and parts:
                                 yield ExternalReasoning(None)
                 elif isinstance(message, sdk.AssistantMessage):
+                    emitted_tool_intent = False
                     for block in message.content:
                         if isinstance(block, sdk.TextBlock):
                             text = _remaining(_string(block.text), partial["text"])
@@ -695,9 +804,12 @@ class _ClaudeProcess:
                                 yield ExternalReasoning(thinking)
                                 yield ExternalReasoning(None)
                         elif isinstance(block, sdk.ToolUseBlock):
+                            emitted_tool_intent = True
                             yield ExternalToolIntent(ExternalToolCall(
                                 _string(block.id), _string(block.name), _object(block.input),
                             ))
+                    if emitted_tool_intent:
+                        yield ExternalToolBatchReady()
                 elif isinstance(message, sdk.UserMessage):
                     content: object = message.content
                     if isinstance(content, list):
@@ -713,6 +825,15 @@ class _ClaudeProcess:
                     active.accepting_steer = False
                     subtype = _string(getattr(message, "subtype", None))
                     exhausted = subtype == "error_max_turns"
+                    if self._bridge is None:
+                        _record_native_auth_usage(
+                            request,
+                            message,
+                            started_at_ms=started_ms,
+                            duration_ms=int((time.monotonic() - start_mono) * 1000),
+                            model=self._effective_model,
+                            finish_reason=subtype or "end_turn",
+                        )
                     yield ExternalTurnFinished(
                         error=_result_error(message, subtype) if message.is_error or exhausted else None,
                         cancelled=message.terminal_reason in {"aborted_streaming", "aborted_tools"},

@@ -184,7 +184,8 @@ from kohaku.harness.backend import (
 )
 from kohaku.harness.claude_sdk import ClaudeSDKBackend
 from kohaku.harness.direct import run_direct_turn, start_bridge
-from kohaku.harness.runner import CLAUDE_TOOL_NAMES, ExternalHarnessRunner
+from kohaku.harness.registry import get_harness_spec, resolve_turn_execution
+from kohaku.harness.runner import ExternalHarnessRunner
 from kohaku.llm_usage.context import source_from_request
 from kohaku.providers.base import LLMProvider, LLMUsage, ToolCallRequest
 from kohaku.providers.factory import ProviderSnapshot
@@ -198,6 +199,7 @@ from kohaku.runtime_context import (
     append_runtime_context,
     detach_runtime_context,
     merge_runtime_history_markers,
+    public_history_message,
     resolve_runtime_context,
     routing_runtime_context,
     runtime_context_blocks_from_metadata,
@@ -237,9 +239,11 @@ from kohaku.session.goal_state import (
     sustained_goal_turn,
 )
 from kohaku.session.harness_binding import (
+    EXTERNAL_LAST_SLOT_KEY,
     EXTERNAL_RESUME_KEY,
     SessionHarnessBinding,
     external_binding,
+    is_external_harness,
     read_external_resume,
     updated_external_resume,
 )
@@ -794,6 +798,75 @@ def _build_cross_backend_handoff(
     selected.reverse()
     context_block = "\n\n".join(selected)
     return f"## Prior conversation context\n\n{context_block}\n\n## Current request\n\n{current_message}"
+
+
+def _build_cross_backend_delta_handoff(
+    source_history: Any,
+    *,
+    since_event_id: str,
+    current_message: str,
+    max_chars: int = 12000,
+) -> str | None:
+    """Compile only canonical turns added since ``since_event_id`` for slot resume.
+
+    Returns ``None`` when ``since_event_id`` is no longer present in ``source_history``
+    so callers fall back cleanly to a fresh session with full handoff.
+    """
+    nodes = getattr(source_history, "nodes", None)
+    if not isinstance(nodes, tuple):
+        return None
+    node_list = cast(tuple[object, ...], nodes)
+    anchor_index: int | None = None
+    for idx, node in enumerate(node_list):
+        if getattr(node, "event_id", None) == since_event_id:
+            anchor_index = idx
+    if anchor_index is None:
+        return None
+    turns: list[str] = []
+    for node in node_list[anchor_index + 1 :]:
+        raw = getattr(node, "message", None)
+        if not isinstance(raw, dict):
+            continue
+        cleaned = public_history_message(cast(dict[str, Any], raw))
+        msg = cast(dict[object, object], cleaned)
+        role = msg.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            parts: list[str] = []
+            for block in cast(list[object], content):
+                if isinstance(block, dict):
+                    b_text = cast(dict[object, object], block).get("text")
+                    if isinstance(b_text, str):
+                        parts.append(b_text)
+            text = "\n".join(parts).strip()
+        else:
+            continue
+        if not text:
+            continue
+        label = "User" if role == "user" else "Assistant"
+        turns.append(f"{label}: {text}")
+    if turns and current_message.strip() and turns[-1] == f"User: {current_message.strip()}":
+        turns.pop()
+    if not turns:
+        return current_message
+    selected: list[str] = []
+    used = 0
+    for entry in reversed(turns):
+        size = len(entry) + 2
+        if selected and used + size > max_chars:
+            break
+        selected.append(entry[:max_chars] if not selected and len(entry) > max_chars else entry)
+        used += size
+    selected.reverse()
+    context_block = "\n\n".join(selected)
+    return (
+        "## Intervening conversation context (since last turn in this harness)\n\n"
+        f"{context_block}\n\n## Current request\n\n{current_message}"
+    )
 
 
 def _last_history_event_id(source_history: Any) -> str | None:
@@ -1885,13 +1958,15 @@ class AgentLoop:
         )
         child_workspace_scope = None
         child_project: Path | None = None
-        if admission.harness == "claude_sdk":
+        if is_external_harness(admission.harness):
             project = admission.policy_facts.get("workspace")
             if (
                 not isinstance(project, str) or request.external_policy is None
                 or request.external_authority is None or approval_resume is not None
             ):
-                raise RuntimeError("The Claude Code child has no current execution authority.")
+                spec = get_harness_spec(admission.harness)
+                label = spec.display_name if spec is not None else "External harness"
+                raise RuntimeError(f"The {label} child has no current execution authority.")
             child_project = Path(project)
         elif request.workspace is not None:
             child_project = request.workspace
@@ -2005,7 +2080,7 @@ class AgentLoop:
                     internal_tool_policy=request.policy,
                     internal_max_iterations=request.max_iterations,
                     internal_max_continuations=request.max_continuations,
-                    external_child=request if admission.harness == "claude_sdk" else None,
+                    external_child=request if is_external_harness(admission.harness) else None,
                     managed_webui_origin=request.managed_webui_origin,
                     persistent_root_session=request.persistent_root_session,
                     live_events=self._delegated_child_live_events(request),
@@ -2069,11 +2144,17 @@ class AgentLoop:
             policy.validate_path(
                 path, "read", permission_owner=permissions, permission_reference=permission_ref,
             )
-            if child.external_policy.write_scope and "Bash" in (child.external_policy.allowed_tools or ()):
+            child_spec = get_harness_spec(child.admission.harness)
+            allows_exec = (
+                child_spec.allows_exec(child.external_policy.allowed_tools)
+                if child_spec is not None
+                else "exec" in (child.external_policy.allowed_tools or ())
+            )
+            if child.external_policy.write_scope and allows_exec:
                 policy.validate_path(
                     path, "exec", permission_owner=permissions, permission_reference=permission_ref,
                 )
-                # The SDK shell sandbox can write inside the workspace.
+                # The harness shell sandbox can write inside the workspace.
                 policy.validate_path(
                     path, "write", permission_owner=permissions, permission_reference=permission_ref,
                 )
@@ -2088,9 +2169,18 @@ class AgentLoop:
     def _authorize_claude_child_tool(
         self, child: ChildTurnRequest, workspace: Path, name: str, arguments: dict[str, object],
     ) -> bool:
-        native_name = CLAUDE_TOOL_NAMES.get(name)
+        spec = get_harness_spec(child.admission.harness)
+        if spec is None:
+            return False
+        if name not in spec.native_to_canonical and name not in spec.non_path_read_tools:
+            return False
+        native_name = spec.canonical_tool_name(name)
         validate_capability = child.external_tool_is_current
-        if native_name is None or validate_capability is None or not validate_capability(native_name):
+        if validate_capability is None:
+            return False
+        if name in spec.non_path_read_tools:
+            return validate_capability(native_name)
+        if not validate_capability(native_name):
             return False
         permissions = self.sessions.desktop_permissions
         full = child.workspace_full_reference
@@ -2098,13 +2188,13 @@ class AgentLoop:
             return False
         permission_ref = full if full is not None else child.workspace_task_reference
         policy = self._fork_dependencies.resource_policy
-        if name == "Bash":
-            command = arguments.get("command")
-            return isinstance(command, str) and policy.validate_exec(
+        if native_name == "exec":
+            command = spec.extract_command_arg(arguments)
+            return bool(command) and policy.validate_exec(
                 command, workspace, extra_private_path_checks=[],
             ) is None
-        path = arguments.get(
-            "path" if name in {"Glob", "Grep"} else "notebook_path" if name == "NotebookEdit" else "file_path",
+        _path_key, path = spec.extract_path_arg(
+            name, arguments, default_workspace=workspace,
         )
         if not isinstance(path, str):
             return False
@@ -2112,7 +2202,7 @@ class AgentLoop:
             target = workspace / path
             policy.validate_path(
                 target,
-                "write" if name in {"Write", "Edit", "NotebookEdit"} else "read",
+                "write" if native_name in {"write_file", "edit_file"} else "read",
                 permission_owner=permissions,
                 permission_reference=permission_ref,
             )
@@ -5335,199 +5425,249 @@ class AgentLoop:
                     authorize_tool=partial(self._authorize_claude_child_tool, child, effective_scope.project_path),
                     tool_permissions=self.tools_config.permissions,
                 )
-            if binding is not None:
-                if ephemeral or fresh_history or run_context.request is None or (
-                    run_context.request.source not in {TurnSource.GATEWAY, TurnSource.DIRECT, TurnSource.SDK}
-                ):
-                    raise HarnessCapabilityError("Send a message in the Claude Code chat to start a turn.")
-                permissions = self.sessions.desktop_permissions
-                full = (
-                    effective_scope.access_mode == "full"
-                    and permissions.is_current_full_reference(run_context.workspace_full_reference)
+            plan = resolve_turn_execution(binding, runtime)
+            if plan is not None:
+                eligible_source = (
+                    run_context.request is not None
+                    and run_context.request.source in {TurnSource.GATEWAY, TurnSource.DIRECT, TurnSource.SDK}
                 )
-                policy = self._fork_dependencies.resource_policy
-                grants = policy.folder_grants
-                project = effective_scope.project_path
-                full_reference = run_context.workspace_full_reference if full else None
-
-                def workspace_is_authorized() -> bool:
-                    try:
-                        policy.validate_path(
-                            project, "write", permission_owner=permissions,
-                            permission_reference=full_reference,
-                        )
-                        policy.validate_path(project, "exec")
-                    except (OSError, ValueError):
-                        return False
-                    return True
-
-                if not workspace_is_authorized():
-                    error = "Claude Code requires write and command access to the working folder."
-                    return AgentRunResult(
-                        error, [], stop_reason="error", error=error,
-                        failure_error_kind="harness_unavailable",
-                    )
-                return await run_direct_turn(
-                    self.external_harness, context=run_context, binding=binding,
-                    scope=effective_scope,
-                    prompt=external_prompt(transcript_input.current_message or "", request_metadata),
-                    image_paths=tuple(transcript_input.media or ()),
-                    runtime=runtime, hook=hook, events=events, permissions=permissions,
-                    policy=ExternalToolPolicy(
-                        mode="full_access" if full else "sandbox",
-                        sandbox_command_dirs=(
-                            policy.sandbox_command_directories()
-                            if binding.harness == "antigravity_acp" and not full else ()
-                        ),
-                        sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
-                        sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
-                        sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
-                        sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
-                    ),
-                    usage_source=source_from_request(
-                        active_session_key, channel=request_ctx.channel, metadata=request_metadata,
-                    ),
-                    private_roots=grants.sandbox_private_roots if grants is not None else (),
-                    is_closing=self._lifecycle_is_closing,
-                    workspace_is_authorized=workspace_is_authorized,
-                    on_approval_state=partial(
-                        self._update_run_approval_state, active_session_key, run_context.run_id,
-                    ) if active_session_key is not None else None,
-                    drain_steer=_drain_external_steer if pending_queue is not None else None,
-                    tool_permissions=self.tools_config.permissions,
-                    tools=effective_tools,
-                    disabled_tools=frozenset(session.policy.disabled_tools) if session is not None else frozenset(),
-                )
-            dynamic_harness = getattr(runtime.provider, "external_harness", None)
-            if (
-                binding is None
-                and dynamic_harness == "antigravity_acp"
-                and not ephemeral
-                and not fresh_history
-                and source_writer is not None
-                and run_context.request is not None
-                and run_context.request.source in {TurnSource.GATEWAY, TurnSource.DIRECT, TurnSource.SDK}
-            ):
-                candidate_ws = effective_scope.project_path.resolve(strict=False)
-                workspace_path = (
-                    candidate_ws if candidate_ws.is_dir() else self.workspace.resolve(strict=False)
-                )
-                dynamic_scope = replace(effective_scope, project_path=workspace_path)
-                permissions = self.sessions.desktop_permissions
-                full = (
-                    effective_scope.access_mode == "full"
-                    and permissions.is_current_full_reference(run_context.workspace_full_reference)
-                )
-                policy_obj = self._fork_dependencies.resource_policy
-                grants = policy_obj.folder_grants
-                full_reference = run_context.workspace_full_reference if full else None
-
-                def _dynamic_ws_writable() -> bool:
-                    try:
-                        policy_obj.validate_path(
-                            workspace_path, "write", permission_owner=permissions,
-                            permission_reference=full_reference,
-                        )
-                        policy_obj.validate_path(workspace_path, "exec")
-                    except (OSError, ValueError):
-                        return False
-                    return True
-
-                writable = _dynamic_ws_writable()
-                external_policy = (
-                    ExternalToolPolicy(
-                        mode="full_access" if full else "sandbox",
-                        sandbox_command_dirs=(
-                            policy_obj.sandbox_command_directories() if not full else ()
-                        ),
-                        sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
-                        sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
-                        sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
-                        sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
-                    )
-                    if writable
-                    else ExternalToolPolicy(mode="sandbox", write_scope=())
-                )
-                pre_last_event_id = _last_history_event_id(run_context.source_history)
-                resume_entry = (
-                    read_external_resume(session.metadata, "antigravity_acp")
-                    if session is not None
-                    else None
-                )
-                current_message = transcript_input.current_message or ""
+                if binding is not None and (ephemeral or fresh_history or not eligible_source):
+                    spec = get_harness_spec(binding.harness)
+                    label = spec.display_name if spec is not None else "External harness"
+                    raise HarnessCapabilityError(f"Send a message in the {label} chat to start a turn.")
                 if (
-                    resume_entry is not None
-                    and pre_last_event_id is not None
-                    and resume_entry["workspace"] == str(workspace_path)
-                    and resume_entry["last_event_id"] == pre_last_event_id
+                    not ephemeral
+                    and not fresh_history
+                    and source_writer is not None
+                    and eligible_source
                 ):
-                    resume_sid: str | None = resume_entry["session_id"]
-                    turn_prompt = current_message
-                else:
-                    resume_sid = None
-                    turn_prompt = _build_cross_backend_handoff(
-                        run_context.source_history, current_message,
+                    permissions = self.sessions.desktop_permissions
+                    full = (
+                        effective_scope.access_mode == "full"
+                        and permissions.is_current_full_reference(run_context.workspace_full_reference)
                     )
-                observed_sid: list[str] = [resume_sid] if resume_sid is not None else []
-
-                def _remember_sid(sid: str) -> bool:
-                    if sid:
-                        observed_sid.append(sid)
-                    return True
-
-                dynamic_result = await run_direct_turn(
-                    self.external_harness,
-                    context=run_context,
-                    binding=SessionHarnessBinding("external", "antigravity_acp", resume_sid, None, 0),
-                    scope=dynamic_scope,
-                    prompt=external_prompt(turn_prompt, request_metadata),
-                    image_paths=tuple(transcript_input.media or ()),
-                    runtime=runtime,
-                    hook=hook,
-                    events=events,
-                    permissions=permissions,
-                    policy=external_policy,
-                    usage_source=source_from_request(
-                        active_session_key, channel=request_ctx.channel, metadata=request_metadata,
-                    ),
-                    private_roots=grants.sandbox_private_roots if grants is not None else (),
-                    is_closing=self._lifecycle_is_closing,
-                    workspace_is_authorized=_dynamic_ws_writable if writable else (lambda: True),
-                    on_approval_state=partial(
-                        self._update_run_approval_state, active_session_key, run_context.run_id,
-                    ) if active_session_key is not None else None,
-                    drain_steer=_drain_external_steer if pending_queue is not None else None,
-                    tool_permissions=self.tools_config.permissions,
-                    tools=effective_tools,
-                    disabled_tools=frozenset(session.policy.disabled_tools) if session is not None else frozenset(),
-                    persist_session_binding=False,
-                    on_session_id=_remember_sid,
-                )
-                if (
-                    observed_sid
-                    and session is not None
-                    and session.policy.persist
-                    and active_session_key is not None
-                    and not source_writer.failed
-                ):
-                    post_event_id = _last_snapshot_event_id(
-                        source_writer.owner.read_snapshot().events,
-                    )
-                    if post_event_id is not None:
-                        next_resume = updated_external_resume(
-                            session.metadata,
-                            "antigravity_acp",
-                            {
-                                "session_id": observed_sid[-1],
-                                "last_event_id": post_event_id,
-                                "workspace": str(workspace_path),
-                            },
+                    policy_obj = self._fork_dependencies.resource_policy
+                    grants = policy_obj.folder_grants
+                    full_reference = run_context.workspace_full_reference if full else None
+                    if plan.persist_session_binding:
+                        workspace_path = effective_scope.project_path
+                    else:
+                        candidate_ws = effective_scope.project_path.resolve(strict=False)
+                        workspace_path = (
+                            candidate_ws if candidate_ws.is_dir() else self.workspace.resolve(strict=False)
                         )
+                    turn_scope = (
+                        effective_scope
+                        if plan.persist_session_binding
+                        else replace(effective_scope, project_path=workspace_path)
+                    )
+
+                    def _workspace_is_authorized() -> bool:
+                        try:
+                            policy_obj.validate_path(
+                                workspace_path, "write", permission_owner=permissions,
+                                permission_reference=full_reference,
+                            )
+                            policy_obj.validate_path(workspace_path, "exec")
+                        except (OSError, ValueError):
+                            return False
+                        return True
+
+                    writable = _workspace_is_authorized()
+                    if plan.persist_session_binding and not writable:
+                        spec = get_harness_spec(plan.harness)
+                        label = spec.display_name if spec is not None else "External harness"
+                        error = f"{label} requires write and command access to the working folder."
+                        return AgentRunResult(
+                            error, [], stop_reason="error", error=error,
+                            failure_error_kind="harness_unavailable",
+                        )
+                    external_policy = (
+                        ExternalToolPolicy(
+                            mode="full_access" if full else "sandbox",
+                            sandbox_command_dirs=(
+                                policy_obj.sandbox_command_directories() if not full else ()
+                            ),
+                            sandbox_excluded_commands=tuple(self.exec_config.sandbox_excluded_commands),
+                            sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
+                            sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets),
+                            sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
+                            allow_bridged_tools=True,
+                        )
+                        if writable
+                        else ExternalToolPolicy(
+                            mode="sandbox",
+                            write_scope=(),
+                            allow_bridged_tools=True,
+                        )
+                    )
+                    runtime_blocks = tuple(await self._resolve_runtime_context_for_request(
+                        request_ctx,
+                        effective_tools,
+                        include_skill_context=run_context.internal_include_skill_context,
+                        include_routing_context=True,
+                    ))
+                    pre_last_event_id = _last_history_event_id(run_context.source_history)
+                    resume_entry = (
+                        read_external_resume(session.metadata, plan.resume_slot)
+                        if session is not None
+                        else None
+                    )
+                    current_message = transcript_input.current_message or ""
+                    resolved_ws = str(workspace_path.resolve(strict=False))
+                    last_slot = (
+                        session.metadata.get(EXTERNAL_LAST_SLOT_KEY)
+                        if session is not None
+                        else None
+                    )
+                    resume_sid: str | None = None
+                    if (
+                        plan.persist_session_binding
+                        and binding is not None
+                        and resume_entry is None
+                        and binding.external_session_id is not None
+                    ):
+                        # Legacy session-locked chats without a per-slot resume entry.
+                        resume_sid = binding.external_session_id
+                        turn_prompt = current_message
+                    elif resume_entry is not None and resume_entry["workspace"] in {
+                        str(workspace_path), resolved_ws,
+                    }:
+                        if (
+                            pre_last_event_id is not None
+                            and resume_entry["last_event_id"] == pre_last_event_id
+                        ) or last_slot == plan.resume_slot:
+                            resume_sid = resume_entry["session_id"]
+                            turn_prompt = current_message
+                        else:
+                            delta_prompt = _build_cross_backend_delta_handoff(
+                                run_context.source_history,
+                                since_event_id=resume_entry["last_event_id"],
+                                current_message=current_message,
+                            )
+                            if delta_prompt is not None:
+                                resume_sid = resume_entry["session_id"]
+                                turn_prompt = delta_prompt
+                            else:
+                                turn_prompt = _build_cross_backend_handoff(
+                                    run_context.source_history, current_message,
+                                )
+                    else:
+                        turn_prompt = _build_cross_backend_handoff(
+                            run_context.source_history, current_message,
+                        )
+                    turn_binding = (
+                        replace(binding, external_session_id=resume_sid)
+                        if plan.persist_session_binding and binding is not None
+                        else SessionHarnessBinding("external", plan.harness, resume_sid, None, 0)
+                    )
+                    observed_sid: list[str] = [resume_sid] if resume_sid is not None else []
+
+                    def _remember_sid(sid: str) -> bool:
+                        if sid:
+                            observed_sid.append(sid)
+                        return True
+
+                    if active_handle is not None and active_handle.run_id == run_context.run_id:
+                        active_handle.harness_kind = plan.harness
+                        if (
+                            active_session_key is not None
+                            and not isinstance(active_handle.adapter, ExternalTaskRunControlAdapter)
+                        ):
+                            prior_admit_steer = getattr(active_handle.adapter, "admit_steer", None)
+                            active_handle.adapter = ExternalTaskRunControlAdapter(
+                                self.external_harness,
+                                active_session_key,
+                                admit_steer=prior_admit_steer,
+                                fallback_task=active_handle.active_task,
+                            )
+
+                    if (
+                        session is not None
+                        and session.policy.persist
+                        and active_session_key is not None
+                        and not source_writer.failed
+                    ):
                         source_writer.store.update_metadata(
-                            active_session_key, {EXTERNAL_RESUME_KEY: next_resume},
+                            active_session_key, {EXTERNAL_LAST_SLOT_KEY: plan.resume_slot},
                         )
-                        session.metadata[EXTERNAL_RESUME_KEY] = next_resume
-                return dynamic_result
+                        session.metadata[EXTERNAL_LAST_SLOT_KEY] = plan.resume_slot
+
+                    turn_result = await run_direct_turn(
+                        self.external_harness,
+                        context=run_context,
+                        binding=turn_binding,
+                        scope=turn_scope,
+                        prompt=external_prompt(turn_prompt, request_metadata),
+                        image_paths=tuple(transcript_input.media or ()),
+                        runtime=runtime,
+                        hook=hook,
+                        events=events,
+                        permissions=permissions,
+                        policy=external_policy,
+                        usage_source=source_from_request(
+                            active_session_key, channel=request_ctx.channel, metadata=request_metadata,
+                        ),
+                        private_roots=grants.sandbox_private_roots if grants is not None else (),
+                        is_closing=self._lifecycle_is_closing,
+                        workspace_is_authorized=_workspace_is_authorized if writable else (lambda: True),
+                        on_approval_state=partial(
+                            self._update_run_approval_state, active_session_key, run_context.run_id,
+                        ) if active_session_key is not None else None,
+                        drain_steer=_drain_external_steer if pending_queue is not None else None,
+                        tool_permissions=self.tools_config.permissions,
+                        tools=effective_tools,
+                        disabled_tools=(
+                            frozenset(session.policy.disabled_tools)
+                            if session is not None else frozenset()
+                        ),
+                        persist_session_binding=plan.persist_session_binding,
+                        on_session_id=_remember_sid,
+                        model_transport=plan.transport_mode,
+                        runtime_context=runtime_blocks,
+                        artifact_reader_factory=self._artifact_reader_factory,
+                    )
+                    saved_sid = observed_sid[-1] if observed_sid else (
+                        turn_binding.external_session_id if plan.persist_session_binding else None
+                    )
+                    if (
+                        saved_sid
+                        and session is not None
+                        and session.policy.persist
+                        and active_session_key is not None
+                        and not source_writer.failed
+                    ):
+                        post_event_id = _last_snapshot_event_id(
+                            source_writer.owner.read_snapshot().events,
+                        )
+                        if post_event_id is not None:
+                            next_resume = updated_external_resume(
+                                session.metadata,
+                                plan.resume_slot,
+                                {
+                                    "session_id": saved_sid,
+                                    "last_event_id": post_event_id,
+                                    "workspace": str(workspace_path),
+                                },
+                            )
+                            source_writer.store.update_metadata(
+                                active_session_key, {EXTERNAL_RESUME_KEY: next_resume},
+                            )
+                            session.metadata[EXTERNAL_RESUME_KEY] = next_resume
+                    return turn_result
+            if (
+                source_writer is not None
+                and session is not None
+                and session.policy.persist
+                and active_session_key is not None
+                and not source_writer.failed
+                and EXTERNAL_RESUME_KEY in session.metadata
+                and session.metadata.get(EXTERNAL_LAST_SLOT_KEY) != "native"
+            ):
+                source_writer.store.update_metadata(
+                    active_session_key, {EXTERNAL_LAST_SLOT_KEY: "native"},
+                )
+                session.metadata[EXTERNAL_LAST_SLOT_KEY] = "native"
             def build_source_transcript(tools: ToolRegistry) -> SourceTranscript:
                 if run_context.source_history is None:
                     raise ValueError("Source run requires explicitly bound history")

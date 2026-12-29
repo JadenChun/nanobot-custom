@@ -126,7 +126,8 @@ def _parse_int(value: object) -> int:
 class AntigravityACPProvider(LLMProvider):
     """Provider marker for ACP turns plus single-shot ``agy -p`` fallback for internal calls."""
 
-    external_harness: str = "antigravity_acp"
+    external_harness: str | None = "antigravity_acp"
+    model_transport: str | None = "provider_coupled"
 
     def __init__(
         self,

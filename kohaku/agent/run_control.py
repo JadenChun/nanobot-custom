@@ -115,8 +115,18 @@ class ExternalTaskRunControlAdapter:
     session_key: str
     stop_task: asyncio.Task[None] | None = None
     admit_steer: Callable[[InboundMessage], Awaitable[bool]] | None = None
+    fallback_task: asyncio.Task[object] | None = None
 
     async def request_stop(self) -> None:
+        has_active: object = getattr(self.runner, "has_active_session", None)
+        runner_active = has_active(self.session_key) if callable(has_active) else True
+        if (
+            not runner_active
+            and self.fallback_task is not None
+            and not self.fallback_task.done()
+            and not self.fallback_task.cancelling()
+        ):
+            self.fallback_task.cancel()
         if self.stop_task is None or self.stop_task.done():
             self.stop_task = asyncio.create_task(self.runner.stop(self.session_key))
             self.stop_task.add_done_callback(self._consume_stop_result)

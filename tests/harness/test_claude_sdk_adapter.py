@@ -567,11 +567,26 @@ async def test_bridged_kohaku_tools_exposed_via_sdk_mcp_and_enforced_by_policy(
     finally:
         await process.close()
 
-    # Read-only scoped roles must not receive bridged Kohaku tools.
+    # Read-only Home turns (allow_bridged_tools=True) keep bridged Kohaku tools.
+    readonly_home_req = replace(
+        request,
+        is_authorized=lambda: True,
+        policy=ExternalToolPolicy(write_scope=(), allow_bridged_tools=True),
+    )
+    ro_home_process = await backend.start(readonly_home_req, resume=None, fork_session=False)
+    try:
+        ro_home_options = sdk.clients[-1].options
+        assert KOHAKU_MCP_SERVER_NAME in ro_home_options.mcp_servers
+        assert "Write" not in ro_home_options.tools
+        assert "Bash" not in ro_home_options.tools
+    finally:
+        await ro_home_process.close()
+
+    # Scoped roles with allow_bridged_tools=False must not receive bridged Kohaku tools.
     readonly_req = replace(
         request,
         is_authorized=lambda: True,
-        policy=ExternalToolPolicy(write_scope=()),
+        policy=ExternalToolPolicy(write_scope=(), allow_bridged_tools=False),
     )
     ro_process = await backend.start(readonly_req, resume=None, fork_session=False)
     try:

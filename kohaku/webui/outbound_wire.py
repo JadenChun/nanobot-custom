@@ -26,6 +26,7 @@ from kohaku.bus.outbound_events import (
 )
 from kohaku.events import AgentEvent
 from kohaku.providers.base import ContextUsagePayload, ContextUsageSnapshot
+from kohaku.session.harness_binding import is_external_harness
 from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
 
 
@@ -340,7 +341,7 @@ def encode_delegated_child(
             payload["duration_ms"] = duration_ms
         if (step_count := delegated_child_run_total(event.step_count)) is not None:
             payload["step_count"] = step_count
-    if event.harness == "claude_sdk":
+    if is_external_harness(event.harness) and event.harness is not None:
         payload["harness"] = event.harness
     display = delegated_child_display_fields(
         {"model": event.model, "reasoning_effort": event.reasoning_effort},

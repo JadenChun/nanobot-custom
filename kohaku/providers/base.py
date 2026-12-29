@@ -670,6 +670,8 @@ class LLMProvider(ABC):
     """Base class for LLM providers."""
 
     supports_native_tool_search: bool = False
+    external_harness: str | None = None
+    model_transport: str | None = None
 
     def native_tool_search_for_model(self, model: str | None) -> bool:
         return self.supports_native_tool_search

@@ -152,6 +152,7 @@ class SourceTurnWriter:
         self._active_batch_dispatched: set[int] = set()
         self._active_batch_safe_to_settle: set[int] = set()
         self._active_batch_completed: set[int] = set()
+        self._next_bridged_ordinal = 0
 
     def fail(self) -> None:
         """Stop every stream after a mandatory runner or recording failure."""
@@ -678,6 +679,31 @@ class SourceTurnWriter:
         if identities is None or not any(identity is not None for identity in identities):
             return None
         return identities
+
+    def mint_bridged_execution_identity(
+        self,
+        tool_name: str,
+        *,
+        tool_call_id: str | None = None,
+    ) -> SourceToolExecutionIdentity:
+        """Mint a trusted identity for an out-of-band bridged external tool call."""
+        if self.failed:
+            raise SourceValidationError(
+                "Tool execution identity is unavailable after source failure"
+            )
+        self.owner.validate_dispatch()
+        execution_id = uuid.uuid4().hex
+        ordinal = self._next_bridged_ordinal
+        self._next_bridged_ordinal += 1
+        return SourceToolExecutionIdentity(
+            event_id=f"bridged-{execution_id}",
+            execution_id=execution_id,
+            ordinal=ordinal,
+            run_id=self.run_id,
+            stream_id=self.stream_id,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id or f"bridged-{execution_id[:12]}",
+        )
 
     def owns_tool_intent(self, binding: object) -> bool:
         """Confirm this writer minted the exact binding for the current stream."""

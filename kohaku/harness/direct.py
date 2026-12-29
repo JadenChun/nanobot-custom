@@ -1,8 +1,9 @@
-"""Gateway admission for direct Claude Code turns."""
+"""Gateway admission for external harness turns."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 from dataclasses import replace
@@ -16,11 +17,18 @@ from kohaku.agent.auto_review import (
 )
 from kohaku.agent.runner import AgentRunResult
 from kohaku.agent.tools.base import ToolResult
+from kohaku.agent.tools.context import (
+    ContextAware,
+    ToolExecutionIdentity,
+    current_request_context,
+    request_context,
+)
 from kohaku.agent.turn import ToolOutcome
 from kohaku.bus.outbound_events import ExternalApprovalEvent, SessionUpdatedEvent
 from kohaku.events import NO_EVENTS
 from kohaku.harness.anthropic_bridge import LoopbackAnthropicBridge
 from kohaku.harness.backend import (
+    BridgedToolCallHooks,
     ExternalBridgedTool,
     ExternalToolCall,
     ExternalToolPolicy,
@@ -29,6 +37,7 @@ from kohaku.harness.backend import (
     HarnessCapabilityError,
     PendingExternalApproval,
 )
+from kohaku.harness.registry import ModelTransportMode, get_harness_spec
 from kohaku.providers.base import ToolCallRequest
 from kohaku.session.harness_binding import (
     EXTERNAL_ACTIVE_RUN_KEY,
@@ -44,18 +53,22 @@ if TYPE_CHECKING:
 
     from kohaku.agent.child_backend import ChildTurnRequest
     from kohaku.agent.hook import AgentHook
-    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.tools.filesystem import ReadFileTool
+    from kohaku.agent.tools.registry import CapturedToolBindings, ToolRegistry
     from kohaku.agent.turn import TurnContext
     from kohaku.config.schema import ToolPermissionsConfig
     from kohaku.events import EventSink
     from kohaku.harness.runner import ExternalHarnessRunner
     from kohaku.llm_usage.context import LLMUsageSource
+    from kohaku.runtime_context import RuntimeContextBlock
     from kohaku.security.desktop_permissions import DesktopPermissionOwner
     from kohaku.security.workspace_access import WorkspaceScope
+    from kohaku.session.artifact_reader import ArtifactReader
+    from kohaku.session.turn_writer import SourceTurnWriter
     from kohaku.utils.llm_runtime import LLMRuntime
 
 
-# File/shell tools that Claude Code already provides natively under its own
+# File/shell tools that external harnesses already provide natively under their own
 # sandbox and edit-tracking hooks, plus native-runner internal plumbing.
 _CLAUDE_NATIVE_OVERLAP_TOOLS = frozenset({
     "read_file", "write_file", "edit_file", "list_dir", "find_files", "grep",
@@ -67,13 +80,16 @@ _CLAUDE_NATIVE_OVERLAP_TOOLS = frozenset({
 def _collect_bridged_tools(
     tools: ToolRegistry | None,
     *,
+    harness: str | None = None,
     disabled_tools: frozenset[str] = frozenset(),
 ) -> tuple[ExternalBridgedTool, ...]:
     if tools is None:
         return ()
+    spec = get_harness_spec(harness) if harness is not None else None
+    overlap = spec.native_overlap_tools if spec is not None else _CLAUDE_NATIVE_OVERLAP_TOOLS
     bridged: list[ExternalBridgedTool] = []
     for tool in tools.iter_tools():
-        if tool.name in _CLAUDE_NATIVE_OVERLAP_TOOLS or tool.name in disabled_tools:
+        if tool.name in overlap or tool.name in disabled_tools:
             continue
         check_available: object = getattr(tool, "available_for_request", None)
         if callable(check_available) and not check_available():
@@ -160,6 +176,11 @@ async def run_direct_turn(
     disabled_tools: frozenset[str] = frozenset(),
     persist_session_binding: bool = True,
     on_session_id: Callable[[str], bool | None] | None = None,
+    model_transport: ModelTransportMode = "kohaku_bridge",
+    runtime_context: tuple[RuntimeContextBlock, ...] = (),
+    artifact_reader_factory: Callable[
+        [SourceTurnWriter, bool, ReadFileTool], ArtifactReader | None
+    ] | None = None,
 ) -> AgentRunResult:
     writer = context.source_writer
     if writer is None or context.session_key is None:
@@ -211,6 +232,12 @@ async def run_direct_turn(
             EXTERNAL_ACTIVE_RUN_KEY: writer.run_id,
         }, removals=(EXTERNAL_RECOVERY_KEY,))
     launched = False
+    spec = get_harness_spec(binding.harness)
+    display_name = spec.display_name if spec is not None else "External harness"
+    prior_active_bindings = context.active_tool_bindings
+    prior_artifact_reader = context.artifact_reader
+    prior_artifact_grants = context.artifact_grants
+    captured_bindings: CapturedToolBindings | None = None
 
     def revoke_full() -> bool:
         task.get_loop().call_soon_threadsafe(task.cancel)
@@ -220,7 +247,7 @@ async def run_direct_turn(
         if child is None and persist_session_binding:
             await events.emit(SessionUpdatedEvent(scope="metadata", harness_binding=binding.payload()))
         if not is_authorized():
-            raise HarnessCapabilityError("The Claude Code turn no longer has working folder access.")
+            raise HarnessCapabilityError(f"The {display_name} turn no longer has working folder access.")
         if full is not None:
             launched = permissions.register_native_stdin(
                 full, task, revoke_full, lambda: (int(active), 0),
@@ -261,10 +288,31 @@ async def run_direct_turn(
             else None
         )
         bridged_tools = (
-            _collect_bridged_tools(tools, disabled_tools=disabled_tools)
-            if child is None and (policy.write_scope is None or binding.harness == "antigravity_acp")
+            _collect_bridged_tools(tools, harness=binding.harness, disabled_tools=disabled_tools)
+            if child is None and policy.allow_bridged_tools
             else ()
         )
+        if child is None and bridged_tools and tools is not None:
+            capture_fn: object = getattr(tools, "capture_request_tools", None)
+            if callable(capture_fn):
+                captured_bindings = cast("CapturedToolBindings", capture_fn())
+                context.active_tool_bindings = captured_bindings
+            if artifact_reader_factory is not None and context.artifact_reader is None:
+                from kohaku.agent.tools.filesystem import ReadFileTool as ReadFileToolCls
+                from kohaku.session.artifact_grants import ArtifactGrantSet
+
+                read_file_tool = tools.get("read_file")
+                if type(read_file_tool) is ReadFileToolCls:
+                    reader = artifact_reader_factory(writer, False, read_file_tool)
+                    if reader is not None:
+                        grants = ArtifactGrantSet.for_reader(reader)
+                        context.artifact_reader = replace(reader, grants=grants)
+                        context.artifact_grants = grants
+        turn_hooks_slot: list[BridgedToolCallHooks] = []
+
+        def _on_bridged_hooks_ready(hooks: BridgedToolCallHooks) -> None:
+            turn_hooks_slot[:] = [hooks]
+
         turn_contextvars = contextvars.copy_context()
 
         def _turn_is_authorized() -> bool:
@@ -276,10 +324,62 @@ async def run_direct_turn(
 
         async def _execute_bridged_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
             assert tools is not None
-            raw = await asyncio.create_task(
-                tools.execute(name, arguments, context=context),
-                context=turn_contextvars.copy(),
+            bound_tools = tools
+            hooks = turn_hooks_slot[0] if turn_hooks_slot else None
+            if hooks is not None:
+                call_id, source_exec, intent_binding = await hooks.prepare_bridged_call(
+                    name, arguments,
+                )
+            else:
+                call_id = None
+                source_exec = writer.mint_bridged_execution_identity(name)
+                intent_binding = None
+            tool_execution = (
+                ToolExecutionIdentity(
+                    execution_id=source_exec.execution_id,
+                    event_id=source_exec.event_id,
+                    ordinal=source_exec.ordinal,
+                    run_id=source_exec.run_id,
+                    stream_id=source_exec.stream_id,
+                    tool_call_id=source_exec.tool_call_id,
+                    tool_name=source_exec.tool_name,
+                )
+                if source_exec is not None
+                else None
             )
+
+            async def _invoke() -> object:
+                outer_ctx = current_request_context()
+                bound_ctx = (
+                    replace(outer_ctx, tool_execution=tool_execution)
+                    if outer_ctx is not None and tool_execution is not None
+                    else outer_ctx
+                )
+                tool = bound_tools.get(name)
+                ctx_aware = tool if isinstance(tool, ContextAware) else None
+                if ctx_aware is not None and bound_ctx is not None and bound_ctx is not outer_ctx:
+                    ctx_aware.set_context(bound_ctx)
+                try:
+                    with (
+                        request_context(bound_ctx)
+                        if bound_ctx is not None and bound_ctx is not outer_ctx
+                        else contextlib.nullcontext()
+                    ), context.bind_tool_intent(intent_binding):
+                        return await bound_tools.execute(name, arguments, context=context)
+                finally:
+                    if ctx_aware is not None and outer_ctx is not None and bound_ctx is not outer_ctx:
+                        ctx_aware.set_context(outer_ctx)
+
+            raw = await asyncio.create_task(_invoke(), context=turn_contextvars.copy())
+            if isinstance(raw, ToolOutcome) and hooks is not None and (
+                raw.media_artifacts or raw.session_artifacts
+            ):
+                hooks.record_bridged_artifacts(
+                    call_id,
+                    name,
+                    tuple(dict(item) for item in raw.media_artifacts),
+                    tuple(dict(item) for item in raw.session_artifacts),
+                )
             return _to_mcp_tool_result(raw)
 
         outcome = await runner.run(ExternalTurnRequest(
@@ -299,6 +399,9 @@ async def run_direct_turn(
             persist_session_binding=persist_session_binding,
             image_paths=image_paths,
             on_session_id=on_session_id,
+            model_transport=model_transport,
+            runtime_context=runtime_context,
+            on_bridged_hooks_ready=_on_bridged_hooks_ready if bridged_tools else None,
         ))
         acknowledge = context.followup_request_acknowledged
         if child is not None and outcome.status == "completed" and acknowledge is not None:
@@ -331,6 +434,11 @@ async def run_direct_turn(
         )
     finally:
         active = False
+        context.active_tool_bindings = prior_active_bindings
+        context.artifact_reader = prior_artifact_reader
+        context.artifact_grants = prior_artifact_grants
+        if captured_bindings is not None:
+            captured_bindings.release()
         if launched:
             permissions.unregister_native_stdin(full, task)
         # Keep the marker if source recording failed. Startup classifies the

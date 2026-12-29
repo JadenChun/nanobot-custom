@@ -233,7 +233,9 @@ export function parseDelegatedChildPayload(value: unknown): DelegatedChildPayloa
     profile,
     ...childCreatedAt(value),
     ...runTotals,
-    ...(value.harness === "claude_sdk" ? { harness: "claude_sdk" } : {}),
+    ...(value.harness === "claude_sdk" || value.harness === "antigravity_acp"
+      ? { harness: value.harness }
+      : {}),
     ...childDisplayFacts(value),
     task_label: taskLabel,
     task_label_truncated: taskLabelTruncated,
@@ -360,7 +362,9 @@ export function parseDelegatedChildSummaryPayload(
     profile,
     ...childCreatedAt(value),
     ...runTotals,
-    ...(value.harness === "claude_sdk" ? { harness: "claude_sdk" } : {}),
+    ...(value.harness === "claude_sdk" || value.harness === "antigravity_acp"
+      ? { harness: value.harness }
+      : {}),
     ...childDisplayFacts(value),
     state,
     task_label: taskLabel,

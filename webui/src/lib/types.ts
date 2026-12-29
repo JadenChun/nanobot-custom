@@ -716,10 +716,11 @@ export interface UIFileEdit {
   diff?: UIFileDiff;
 }
 
-export type ChatHarness = "native" | "claude_sdk";
+export type ChatHarness = "native" | "claude_sdk" | "antigravity_acp";
 
 export interface HarnessCapabilities {
   claude_sdk?: { available: boolean; reason?: string };
+  antigravity_acp?: { available: boolean; reason?: string };
 }
 
 export interface HarnessBinding {

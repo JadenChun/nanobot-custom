@@ -50,7 +50,7 @@ from kohaku.cron.service import (
 )
 from kohaku.cron.session_turns import is_bound_cron_job
 from kohaku.cron.types import CronJob, CronSchedule, cron_model_preset_unavailable
-from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.harness.registry import harness_capabilities
 from kohaku.projects.dispatcher import DispatchError, WorkspaceConflictError
 from kohaku.projects.export import ProjectExportTooLargeError
 from kohaku.projects.lifecycle import LaunchHeldError
@@ -88,7 +88,7 @@ from kohaku.security.folder_grants import (
 )
 from kohaku.security.folder_locations import FolderEditIncompleteError
 from kohaku.security.workspace_access import WorkspaceScope
-from kohaku.session.harness_binding import external_binding
+from kohaku.session.harness_binding import external_binding, is_external_harness
 from kohaku.session.manager import JsonlSessionStore, SessionManager, SessionWriteConflict
 from kohaku.session.recovery import RecoveryActionError, recovery_state_from_metadata
 from kohaku.session.source_store import SavedSourceMetadata, SourceSnapshot, SourceState
@@ -6163,7 +6163,7 @@ def _hydrated_child_payload(
         "child_id": child_id,
         "child_session_key": child_key,
         "profile": profile,
-        **({"harness": "claude_sdk"} if payload.get("harness") == "claude_sdk" else {}),
+        **({"harness": payload["harness"]} if is_external_harness(payload.get("harness")) else {}),
         **delegated_child_display_fields(payload),
         "state": state,
         "runtime_generation": generation,
@@ -6413,7 +6413,7 @@ def _child_history_response(
                 "active_turn_id": None,
                 "read_only": True,
                 "history_kind": "canonical",
-                **({"harness": "claude_sdk"} if payload.get("harness") == "claude_sdk" else {}),
+                **({"harness": payload["harness"]} if is_external_harness(payload.get("harness")) else {}),
                 "parent_session_key": ancestry.parent_key,
                 "root_key": ancestry.root_key,
                 "source": _source_origin_payload(child_state),
@@ -6468,7 +6468,7 @@ def _child_history_response(
         "active_turn_id": None,
         "read_only": True,
         "history_kind": "summary",
-        **({"harness": "claude_sdk"} if payload.get("harness") == "claude_sdk" else {}),
+        **({"harness": payload["harness"]} if is_external_harness(payload.get("harness")) else {}),
         "parent_session_key": ancestry.parent_key,
         "root_key": ancestry.root_key,
         "source": None,

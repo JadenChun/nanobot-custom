@@ -1,4 +1,4 @@
-import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
+import { HarnessBadge } from "@/components/thread/HarnessBadge";
 import {
   useCallback,
   useEffect,
@@ -140,7 +140,7 @@ export function DelegatedChildRow({
           <Bot aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-medium" title={taskLabel.full}>{taskLabel.short}</span>
           <span id={statusId} className="flex min-w-0 items-center gap-x-1 whitespace-nowrap sm:gap-x-2">
-            {child.harness === "claude_sdk" ? <ClaudeBadge /> : null}
+            <HarnessBadge harness={child.harness} />
             <SubagentStatus child={child} available={statusAvailable} compact />
             {settled && child.duration_ms !== undefined ? (
               <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{formatWorkDuration(child.duration_ms)}</span>

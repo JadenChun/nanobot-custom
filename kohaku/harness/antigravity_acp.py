@@ -26,8 +26,14 @@ from kohaku.harness.backend import (
     ExternalTurnRequest,
     HarnessCapabilityError,
     RequestApproval,
+    format_runtime_context_blocks,
 )
 from kohaku.harness.mcp_bridge import LoopbackMCPBridge
+from kohaku.harness.policy import ExternalPathPolicy, build_private_roots
+from kohaku.harness.registry import (
+    ANTIGRAVITY_ACP_SPEC,
+    KOHAKU_MCP_TOOL_PREFIX,
+)
 from kohaku.llm_usage import LLMCallRecord, record_llm_call
 from kohaku.providers.antigravity_auth import (
     INSTALL_HINT,
@@ -43,28 +49,8 @@ from kohaku.utils.file_edit_events import (
 )
 from kohaku.utils.helpers import detect_image_mime
 
-ANTIGRAVITY_TOOL_NAMES: dict[str, str] = {
-    "view_file": "read_file",
-    "read_file": "read_file",
-    "write_to_file": "write_file",
-    "write_file": "write_file",
-    "replace_file_content": "edit_file",
-    "multi_replace_file_content": "edit_file",
-    "notebook_edit": "edit_file",
-    "run_command": "exec",
-    "find_by_name": "find_files",
-    "grep_search": "grep",
-    "list_dir": "list_dir",
-}
-
-_EDIT_TOOL_NAMES = frozenset({
-    "write_to_file", "write_file", "replace_file_content",
-    "multi_replace_file_content", "notebook_edit",
-})
-_READ_ONLY_TOOL_NAMES = frozenset({
-    "view_file", "read_file", "find_by_name", "grep_search", "list_dir",
-    "read_url_content", "search_web", "read_resource", "list_resources",
-})
+ANTIGRAVITY_TOOL_NAMES: dict[str, str] = dict(ANTIGRAVITY_ACP_SPEC.native_to_canonical)
+_EDIT_TOOL_NAMES = frozenset(ANTIGRAVITY_ACP_SPEC.edit_tools)
 _SUPPORTED_THOUGHT_LEVELS = frozenset({"low", "medium", "high", "xhigh"})
 
 
@@ -85,13 +71,24 @@ def _as_int(value: object) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def _unwrap_tool_call(raw_name: str, raw_args: dict[str, object]) -> tuple[str, dict[str, object], bool]:
-    """Unwrap ``call_mcp_tool`` calls targeting Kohaku's bridged MCP server."""
+def _unwrap_tool_call(
+    raw_name: str,
+    raw_args: dict[str, object],
+    *,
+    bridged_names: frozenset[str] = frozenset(),
+) -> tuple[str, dict[str, object], bool]:
+    """Unwrap calls targeting Kohaku's bridged MCP server."""
     if raw_name == "call_mcp_tool" and raw_args.get("ServerName") == "kohaku":
         tool_name = raw_args.get("ToolName")
         if isinstance(tool_name, str) and tool_name:
             inner_args = _as_str_dict(raw_args.get("Arguments"))
             return tool_name, inner_args, True
+    if raw_name.startswith(KOHAKU_MCP_TOOL_PREFIX):
+        tool_name = raw_name.removeprefix(KOHAKU_MCP_TOOL_PREFIX)
+        if tool_name and (not bridged_names or tool_name in bridged_names):
+            return tool_name, raw_args, True
+    if bridged_names and raw_name in bridged_names and raw_name not in ANTIGRAVITY_TOOL_NAMES:
+        return raw_name, raw_args, True
     return raw_name, raw_args, False
 
 
@@ -271,11 +268,46 @@ class _AntigravityACPProcess:
         self._fork_session = fork_session
         self._session_id: str | None = None
         self._active_request: ExternalTurnRequest | None = None
+        self._active_policy: ExternalPathPolicy | None = None
         self._active_approve: RequestApproval | None = None
         self._client = ACPClient(
             cmd,
             cwd=str(workspace),
             request_handler=self._handle_inbound,
+        )
+
+    def _build_policy(self, request: ExternalTurnRequest) -> ExternalPathPolicy:
+        workspace = request.workspace.resolve(strict=False)
+        scope = request.policy.write_scope
+        resolved_scope = (
+            None
+            if scope is None
+            else tuple(
+                root if root.is_absolute() else (workspace / root).resolve(strict=False)
+                for root in scope
+            )
+        )
+        bridged_names: frozenset[str] = (
+            frozenset(tool.name for tool in request.bridged_tools)
+            if request.policy.allow_bridged_tools
+            else frozenset()
+        )
+        return ExternalPathPolicy(
+            spec=ANTIGRAVITY_ACP_SPEC,
+            workspace=workspace,
+            private_roots=build_private_roots(None, request.private_roots),
+            write_scope=resolved_scope,
+            sandboxed=request.policy.sandboxed,
+            sandbox_excluded_commands=(
+                request.policy.sandbox_excluded_commands if scope is None else ()
+            ),
+            exact_write_paths=request.policy.exact_write_paths,
+            allowed_tools=ANTIGRAVITY_ACP_SPEC.normalize_allowed_tools(
+                request.policy.allowed_tools,
+            ),
+            bridged_tools=bridged_names,
+            allow_bridged_tools=request.policy.allow_bridged_tools,
+            extra_read_dirs=request.policy.sandbox_command_dirs,
         )
 
     async def start(self) -> None:
@@ -286,6 +318,7 @@ class _AntigravityACPProcess:
         if method != "session/request_permission":
             return {}
         request = self._active_request
+        policy = self._active_policy
         approve = self._active_approve
         options = params.get("options")
         if request is None or not request.is_authorized():
@@ -293,13 +326,22 @@ class _AntigravityACPProcess:
         tool_call = _as_str_dict(params.get("toolCall"))
         raw_name = str(tool_call.get("name") or "")
         raw_args = _as_str_dict(tool_call.get("args") or tool_call.get("rawInput"))
-        name, args, is_kohaku_mcp = _unwrap_tool_call(raw_name, raw_args)
+        bridged_names: frozenset[str] = policy.bridged_tools if policy is not None else frozenset()
+        name, args, is_kohaku_mcp = _unwrap_tool_call(
+            raw_name, raw_args, bridged_names=bridged_names,
+        )
         # Kohaku's own tools.execute() enforces permissions & approvals on bridged tools.
         if is_kohaku_mcp:
+            if policy is not None and not policy.allow_bridged_tools:
+                return _select_permission_option(options, allow=False)
+            if request.authorize_tool is not None and not request.authorize_tool(name, args):
+                return _select_permission_option(options, allow=False)
             return _select_permission_option(options, allow=True)
-        # Read-only roles (e.g. planner/explorer/Home without repo) deny non-read built-ins.
-        if request.policy.write_scope == () and raw_name not in _READ_ONLY_TOOL_NAMES:
-            return _select_permission_option(options, allow=False)
+        # Shared ExternalPathPolicy guard (private_roots, write_scope, allowed_tools).
+        if policy is not None:
+            decision, _reason, _updated = policy.check_tool(raw_name, raw_args)
+            if decision == "deny":
+                return _select_permission_option(options, allow=False)
         if request.authorize_tool is not None and not request.authorize_tool(raw_name, raw_args):
             return _select_permission_option(options, allow=False)
         if approve is None:
@@ -349,7 +391,11 @@ class _AntigravityACPProcess:
         if effort in _SUPPORTED_THOUGHT_LEVELS:
             with contextlib.suppress(ACPError):
                 await self._client.set_config_option(sid, "thought_level", effort)
-        mode = "auto" if request.policy.mode == "full_access" else "default"
+        mode = (
+            "auto"
+            if request.policy.mode == "full_access" and request.policy.write_scope is None
+            else "default"
+        )
         with contextlib.suppress(ACPError):
             await self._client.set_config_option(sid, "mode", mode)
         return base_model
@@ -360,17 +406,22 @@ class _AntigravityACPProcess:
         approve: RequestApproval,
     ) -> AsyncGenerator[ExternalEvent, None]:
         self._active_request = request
+        self._active_policy = self._build_policy(request)
         self._active_approve = approve
         started_ms = int(time.time() * 1000)
         start_mono = time.monotonic()
         active_calls: dict[str, tuple[str, dict[str, object], FileEditTracker | None]] = {}
         last_usage: dict[str, object] = {}
         configured_model = split_antigravity_model(request.runtime.model)[0]
+        bridged_names = self._active_policy.bridged_tools
         try:
             sid = await self._ensure_session(request)
             yield ExternalSessionStarted(sid)
             configured_model = await self._configure_session(sid, request)
             prompt_blocks: list[dict[str, object]] = [{"type": "text", "text": request.prompt}]
+            runtime_preamble = format_runtime_context_blocks(request.runtime_context)
+            if runtime_preamble:
+                prompt_blocks.insert(0, {"type": "text", "text": runtime_preamble})
             # ACP only accepts the system prompt append on session/new.
             if self._resume and any(tool.name == "manage_chats" for tool in request.bridged_tools):
                 prompt_blocks.insert(0, {"type": "text", "text": HOME_DISPATCH_GUIDANCE})
@@ -417,7 +468,9 @@ class _AntigravityACPProcess:
                     call_id = str(update.get("toolCallId") or "")
                     raw_name = str(update.get("name") or "")
                     raw_args = _as_str_dict(update.get("args") or update.get("rawInput"))
-                    name, args, is_kohaku_mcp = _unwrap_tool_call(raw_name, raw_args)
+                    name, args, is_kohaku_mcp = _unwrap_tool_call(
+                        raw_name, raw_args, bridged_names=bridged_names,
+                    )
                     tracker: FileEditTracker | None = None
                     if not is_kohaku_mcp and raw_name in _EDIT_TOOL_NAMES:
                         target = _extract_target_path(raw_args)
@@ -464,6 +517,7 @@ class _AntigravityACPProcess:
             yield ExternalTurnFinished(error=str(exc))
         finally:
             self._active_request = None
+            self._active_policy = None
             self._active_approve = None
 
     async def close(self) -> None:

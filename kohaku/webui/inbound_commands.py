@@ -29,7 +29,11 @@ from kohaku.bus.events import (
 )
 from kohaku.bus.outbound_events import process_payload
 from kohaku.command.builtin import USER_SHELL_COMMAND, builtin_command_starts_agent_turn
-from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.harness.registry import (
+    direct_session_harnesses,
+    get_harness_spec,
+    harness_capabilities,
+)
 from kohaku.projects.request_limits import mutation_payload_error
 from kohaku.runtime_context import (
     RUNTIME_CONTEXT_INPUT_META,
@@ -855,12 +859,16 @@ class WebUICommandRouter:
             return
         if command_type == "new_chat":
             harness: object = envelope.get("harness")
-            if harness not in (None, "native", "claude_sdk"):
+            allowed_direct = direct_session_harnesses()
+            if harness not in (None, "native") and (
+                not isinstance(harness, str) or harness not in allowed_direct
+            ):
                 await self._transport.webui_send_event(connection, "error", detail="invalid_harness")
                 return
-            if harness == "claude_sdk":
+            if isinstance(harness, str) and harness in allowed_direct:
+                caps = harness_capabilities()
                 if (
-                    not harness_capabilities()["claude_sdk"]["available"]
+                    not caps.get(harness, {}).get("available")
                     or self.gateway.session_manager is None
                     or not self._owner_chat_controls_available(connection)
                 ):
@@ -879,15 +887,21 @@ class WebUICommandRouter:
             )
             if scope is None:
                 return
-            if envelope.get("harness") == "claude_sdk":
+            requested_harness = envelope.get("harness")
+            if isinstance(requested_harness, str) and requested_harness in direct_session_harnesses():
                 sessions = self.gateway.session_manager
                 assert sessions is not None
+                spec = get_harness_spec(requested_harness)
+                label = spec.display_name if spec is not None else requested_harness
                 try:
                     await asyncio.to_thread(
-                        sessions.create_external_chat, webui_session_key(new_id), scope.metadata(),
+                        sessions.create_external_chat,
+                        webui_session_key(new_id),
+                        scope.metadata(),
+                        harness=requested_harness,
                     )
                 except Exception:
-                    logger.exception("Could not create a Claude Code session")
+                    logger.exception("Could not create a {} session", label)
                     await self._transport.webui_send_event(
                         connection, "error", detail="harness_session_create_failed",
                     )

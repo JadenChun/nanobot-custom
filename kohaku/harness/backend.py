@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
@@ -18,8 +18,14 @@ from kohaku.session.harness_binding import SessionHarnessBinding as SessionHarne
 if TYPE_CHECKING:
     from kohaku.agent.auto_review import AutoReviewResult
     from kohaku.agent.hook import AgentHook
+    from kohaku.harness.registry import ModelTransportMode
     from kohaku.llm_usage.context import LLMUsageSource
-    from kohaku.session.turn_writer import SourceTurnWriter
+    from kohaku.runtime_context import RuntimeContextBlock
+    from kohaku.session.turn_writer import (
+        SourceToolExecutionIdentity,
+        SourceToolIntentBinding,
+        SourceTurnWriter,
+    )
     from kohaku.utils.llm_runtime import LLMRuntime
 
 
@@ -70,6 +76,8 @@ class ExternalToolPolicy:
     exact_write_paths: frozenset[Path] = frozenset()
     allowed_tools: frozenset[str] | None = None
     sandbox_command_dirs: tuple[Path, ...] = ()
+    # Decoupled from write_scope so read-only / Home turns can still invoke Kohaku tools.
+    allow_bridged_tools: bool = True
 
     @property
     def sandboxed(self) -> bool:
@@ -81,6 +89,30 @@ class ExternalBridgedTool:
     name: str
     description: str
     parameters: dict[str, object]
+
+
+class BridgedToolCallHooks(Protocol):
+    """Per-turn host bridge hooks owned by ``ExternalHarnessRunner``."""
+
+    async def prepare_bridged_call(
+        self,
+        tool_name: str,
+        arguments: dict[str, object],
+    ) -> tuple[str | None, SourceToolExecutionIdentity | None, SourceToolIntentBinding | None]: ...
+
+    def record_bridged_artifacts(
+        self,
+        call_id: str | None,
+        tool_name: str,
+        media_artifacts: tuple[dict[str, object], ...],
+        session_artifacts: tuple[dict[str, object], ...],
+    ) -> None: ...
+
+
+def format_runtime_context_blocks(blocks: Sequence[RuntimeContextBlock]) -> str:
+    """Render Kohaku runtime context blocks as one turn-local metadata preamble."""
+    parts = [block.content.strip() for block in blocks if block.content and block.content.strip()]
+    return "\n\n".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +148,9 @@ class ExternalTurnRequest:
     execute_bridged_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]] | None = None
     persist_session_binding: bool = True
     image_paths: tuple[str, ...] = ()
+    model_transport: ModelTransportMode = "kohaku_bridge"
+    runtime_context: tuple[RuntimeContextBlock, ...] = ()
+    on_bridged_hooks_ready: Callable[[BridgedToolCallHooks], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +204,8 @@ class ExternalToolResult:
     is_error: bool = False
     dispatched: bool = True
     file_edit: dict[str, object] | None = None
+    media_artifacts: tuple[dict[str, object], ...] = ()
+    session_artifacts: tuple[dict[str, object], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

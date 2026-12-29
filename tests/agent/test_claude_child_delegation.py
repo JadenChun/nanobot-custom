@@ -201,7 +201,7 @@ async def test_context_carryover_refuses_stale_authority_before_launch(role_gate
         "contract": "Implement the bounded fixture task.",
         "harness": "claude_sdk", "write_scope": ["out.txt"], "continue_from_child_id": prior_id,
     }, workspace=alternate if mismatch == "workspace" else None)
-    assert "Choose a completed Claude Code child from this chat and working folder." in report
+    assert "Choose a completed child from this chat, harness, and working folder." in report
     assert len(sdk.clients) == calls and _saved_children(loop) == before
 
 

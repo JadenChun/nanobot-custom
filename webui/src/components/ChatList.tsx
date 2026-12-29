@@ -1,4 +1,4 @@
-import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
+import { HarnessBadge } from "@/components/thread/HarnessBadge";
 import {
   memo,
   useCallback,
@@ -612,7 +612,7 @@ export const ChatList = memo(function ChatList({
                                       <span className="min-w-0 flex-1 truncate font-medium leading-5">
                                         {title}
                                       </span>
-                                      {s.harnessBinding?.harness === "claude_sdk" ? <ClaudeBadge /> : null}
+                                      <HarnessBadge harness={s.harnessBinding?.harness} />
                                     {isPinned ? <PinnedChatIndicator /> : null}
                                     {timestamp ? (
                                       <span className="shrink-0 text-[11.5px] font-medium tabular-nums text-muted-foreground/58">
@@ -627,7 +627,7 @@ export const ChatList = memo(function ChatList({
                                     <span className="min-w-0 flex-1 truncate font-medium leading-5">
                                       {title}
                                     </span>
-                                    {s.harnessBinding?.harness === "claude_sdk" ? <ClaudeBadge /> : null}
+                                    <HarnessBadge harness={s.harnessBinding?.harness} />
                                     {isPinned ? <PinnedChatIndicator /> : null}
                                     <SidebarSelectionTrack active={topicActive} handle={s.handle} />
                                   </span>

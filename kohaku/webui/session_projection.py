@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from loguru import logger as default_logger
 
 from kohaku.bus.outbound_events import RunState
-from kohaku.harness.claude_sdk import harness_capabilities
+from kohaku.harness.registry import harness_capabilities
 from kohaku.providers.base import LLMUsage
 from kohaku.session.goal_state import goal_state_ws_blob
 from kohaku.session.harness_binding import external_binding

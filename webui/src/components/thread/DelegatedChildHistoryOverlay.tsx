@@ -1,4 +1,4 @@
-import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
+import { HarnessBadge } from "@/components/thread/HarnessBadge";
 import { ChildModelBadge } from "@/components/thread/ChildModelBadge";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -880,7 +880,7 @@ export function DelegatedChildHistoryOverlay({
             {taskLabel.short}
           </Title>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {displayedChild.harness === "claude_sdk" ? <ClaudeBadge /> : null}
+            <HarnessBadge harness={displayedChild.harness} />
             {childModel ? (
               <ChildModelBadge model={childModel} reasoningEffort={childReasoningEffort} />
             ) : null}

@@ -102,7 +102,7 @@ from kohaku.context_repo import ContextRepoManager, ResourceAccessPolicy
 from kohaku.harness.antigravity_acp import antigravity_acp_available
 from kohaku.harness.backend import ExternalToolPolicy
 from kohaku.harness.claude_sdk import claude_sdk_available
-from kohaku.harness.runner import CLAUDE_TOOL_NAMES
+from kohaku.harness.registry import get_harness_spec
 from kohaku.providers.base import LLMProvider, ToolCallRequest
 from kohaku.security.folder_grants import FolderGrantView
 from kohaku.security.workspace_access import current_tool_workspace, current_workspace_scope
@@ -1599,6 +1599,25 @@ class ForegroundAgentManager:
             return None
         return candidate
 
+    @staticmethod
+    def _harness_available(harness: str) -> bool:
+        if harness == "claude_sdk":
+            return claude_sdk_available()
+        if harness == "antigravity_acp":
+            return antigravity_acp_available()
+        spec = get_harness_spec(harness)
+        return spec is not None and spec.is_available().available
+
+    @staticmethod
+    def _harness_unavailable_message(harness: str) -> str:
+        if harness == "claude_sdk":
+            return "Claude Code requires the Claude Agent SDK."
+        if harness == "antigravity_acp":
+            return "Google Antigravity requires the agy CLI."
+        spec = get_harness_spec(harness)
+        label = spec.display_name if spec is not None else str(harness)
+        return f"{label} is unavailable in this installation."
+
     def _claude_policy(
         self,
         scopes: tuple[WriteScope, ...], parent_bindings: CapturedToolBindings,
@@ -1606,16 +1625,18 @@ class ForegroundAgentManager:
         *,
         full_access: bool = False,
     ) -> ExternalToolPolicy:
+        read_candidates = ("read_file", "find_files", "grep")
+        write_candidates = ("write_file", "edit_file", "exec")
+        candidates = (*read_candidates, *write_candidates) if scopes else read_candidates
         allowed = {
-            tool for tool, native in CLAUDE_TOOL_NAMES.items()
+            native for native in candidates
             if parent_bindings.get(native) is not None
             and parent_bindings.dispatch_error(native) is None
-            and (scopes or tool in {"Read", "Glob", "Grep"})
         }
         if not full_access and task_reference is not None:
             applicable = [root for root in task_reference.roots if workspace.is_relative_to(root.path)]
             if applicable and not max(applicable, key=lambda root: len(Path(root.path).parts)).commands:
-                allowed.discard("Bash")
+                allowed.discard("exec")
         return ExternalToolPolicy(
             mode="full_access" if full_access else "sandbox",
             allowed_tools=frozenset(allowed),
@@ -1624,6 +1645,7 @@ class ForegroundAgentManager:
             sandbox_allow_local_binding=self.exec_config.sandbox_allow_local_binding,
             sandbox_allow_unix_sockets=tuple(self.exec_config.sandbox_allow_unix_sockets) if not scopes else (),
             sandbox_allowed_domains=tuple(self.exec_config.sandbox_allowed_domains),
+            allow_bridged_tools=False,
             exact_write_paths=(
                 frozenset(scope.path for scope in scopes if not scope.recursive)
                 - frozenset(scope.path for scope in scopes if scope.recursive)
@@ -1706,10 +1728,8 @@ class ForegroundAgentManager:
             return refuse("Choose native, claude_sdk, or antigravity_acp for the child harness.")
         if continue_from_child_id is not None and (not is_external_harness(harness) or role != "worker"):
             return refuse("Context carryover requires an external harness implementation child.")
-        if harness == "claude_sdk" and not claude_sdk_available():
-            return refuse("Claude Code requires the Claude Agent SDK.")
-        if harness == "antigravity_acp" and not antigravity_acp_available():
-            return refuse("Google Antigravity requires the agy CLI.")
+        if is_external_harness(harness) and not self._harness_available(harness):
+            return refuse(self._harness_unavailable_message(harness))
 
         call_id = str(uuid.uuid4())[:8]
         logger.info("Foreground {} [{}] started", role, call_id)
@@ -2031,6 +2051,7 @@ class ForegroundAgentManager:
                 )
                 if claude_workspace is not None else None
             )
+            harness_spec = get_harness_spec(harness)
             tools, child_authority_bindings = self._scope_child_tools(
                 parent_bindings,
                 tools,
@@ -2038,7 +2059,8 @@ class ForegroundAgentManager:
                 owned_names=role_profile.owned_tools,
                 read_only_mcp_names=read_only_mcp_names,
                 additional_borrowed_names={
-                    CLAUDE_TOOL_NAMES[name] for name in (external_policy.allowed_tools or ())
+                    harness_spec.canonical_tool_name(name) if harness_spec is not None else name
+                    for name in (external_policy.allowed_tools or ())
                 } if external_policy is not None else None,
             )
             await self._emit_child(admission)
@@ -3013,7 +3035,8 @@ class ForegroundAgentManager:
         if isinstance(child, dict):
             facts = cast(dict[str, object], child)
             if is_external_harness(facts.get("harness")) and isinstance(child_id := facts.get("child_id"), str):
-                label = "Antigravity" if facts.get("harness") == "antigravity_acp" else "Claude Code"
+                spec = get_harness_spec(facts.get("harness"))
+                label = spec.display_name if spec is not None else "External harness"
                 content = f"{label} child {child_id}\n\n{content}"
         if turn_context is not None and result.stop_reason == "approval_required":
             approval_id = result.policy_metadata.get("approval_id")
@@ -3135,10 +3158,8 @@ class ForegroundAgentManager:
             return self._followup_disposition("refused")
         child_state = child_snapshot.state
         if is_external_harness(child.harness):
-            if child.harness == "claude_sdk" and not claude_sdk_available():
-                return "Error: Claude Code requires the Claude Agent SDK."
-            if child.harness == "antigravity_acp" and not antigravity_acp_available():
-                return "Error: Google Antigravity requires the agy CLI."
+            if not self._harness_available(child.harness):
+                return f"Error: {self._harness_unavailable_message(child.harness)}"
             try:
                 sdk_binding = external_binding(child_snapshot.header["metadata"])
                 if (
@@ -3539,6 +3560,7 @@ class ForegroundAgentManager:
                     full_access=followup_full_reference is not None,
                 ) if is_external_harness(child.harness) else None
             )
+            child_spec = get_harness_spec(child.harness)
             role_tools, child_bindings = self._scope_child_tools(
                 parent_bindings,
                 role_tools,
@@ -3546,7 +3568,8 @@ class ForegroundAgentManager:
                 owned_names=role_profile.owned_tools,
                 read_only_mcp_names=read_only_mcp_names,
                 additional_borrowed_names={
-                    CLAUDE_TOOL_NAMES[name] for name in (external_policy.allowed_tools or ())
+                    child_spec.canonical_tool_name(name) if child_spec is not None else name
+                    for name in (external_policy.allowed_tools or ())
                 } if external_policy is not None else None,
             )
             if role == "worker":

@@ -4153,17 +4153,28 @@ class SessionManager:
             )
             self.invalidate(chat.key)
 
-    def create_external_chat(self, key: str, workspace_metadata: dict[str, str]) -> None:
+    def create_external_chat(
+        self,
+        key: str,
+        workspace_metadata: dict[str, str],
+        *,
+        harness: str = "claude_sdk",
+    ) -> None:
         """Create the durable source before acknowledging an external chat."""
+        from kohaku.harness.registry import direct_session_harnesses, get_harness_spec
         from kohaku.session.harness_binding import HARNESS_BINDING_KEY, SessionHarnessBinding
 
+        if harness not in direct_session_harnesses():
+            raise ValueError(f"Harness {harness!r} does not support direct session binding.")
+        spec = get_harness_spec(harness)
+        label = spec.display_name if spec is not None else "External harness"
         if self._store is not self._jsonl_store:
-            raise RuntimeError("Claude Code requires a durable session store.")
+            raise RuntimeError(f"{label} requires a durable session store.")
         updates = {
             "webui": True,
             "workspace_scope": workspace_metadata,
             HARNESS_BINDING_KEY: SessionHarnessBinding(
-                "external", "claude_sdk", None, None, 0,
+                "external", harness, None, None, 0,
             ).payload(),
         }
         with self.locked_session_files():

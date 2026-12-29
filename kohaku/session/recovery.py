@@ -492,11 +492,14 @@ class RecoveryCoordinator:
             try:
                 binding = external_binding(metadata)
             except ValueError:
-                logger.warning("Invalid Claude Code binding for {}", key)
+                logger.warning("Invalid external harness binding for {}", key)
                 continue
-            if binding is not None:
-                if isinstance(run_id := metadata.get(EXTERNAL_ACTIVE_RUN_KEY), str):
-                    await self._recover_external_run(key, route[1], run_id)
+            external_run_id = metadata.get(EXTERNAL_ACTIVE_RUN_KEY)
+            if isinstance(external_run_id, str):
+                await self._recover_external_run(key, route[1], external_run_id)
+                if binding is not None:
+                    continue
+            elif binding is not None:
                 continue
             if not self._needs_recovery(metadata) and not self._has_unfinished_webui_transcript(key):
                 continue

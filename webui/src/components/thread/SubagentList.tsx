@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Bot, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
+import { HarnessBadge } from "@/components/thread/HarnessBadge";
 import { SubagentStatus, subagentTaskLabel } from "@/components/thread/SubagentStatus";
 import { formatWorkDuration } from "@/components/thread/working-status";
 import { PreviewHeading } from "@/components/thread/summary/PreviewHeading";
@@ -99,7 +99,9 @@ export function SubagentList({
                     </span>
                   ) : (
                     <div className="flex shrink-0 items-center gap-1">
-                      {child.harness === "claude_sdk" ? <ClaudeBadge /> : (
+                      {child.harness === "claude_sdk" || child.harness === "antigravity_acp" ? (
+                        <HarnessBadge harness={child.harness} />
+                      ) : (
                         <span className="shrink-0 rounded-md border border-border/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">
                           Kohaku
                         </span>

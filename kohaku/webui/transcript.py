@@ -27,6 +27,7 @@ from kohaku.config.paths import get_webui_dir
 from kohaku.providers.base import ContextUsageSnapshot
 from kohaku.runtime_context import public_history_message
 from kohaku.session.automation_turns import is_automation_kind
+from kohaku.session.harness_binding import is_external_harness
 from kohaku.session.history_visibility import is_hidden_history_message
 from kohaku.session.manager import SessionManager
 from kohaku.session.mode_storage import SessionModeError
@@ -4137,7 +4138,7 @@ def replay_transcript_to_ui_messages(
                     else None
                 ),
                 "profile": profile,
-                **({"harness": "claude_sdk"} if rec.get("harness") == "claude_sdk" else {}),
+                **({"harness": rec["harness"]} if is_external_harness(rec.get("harness")) else {}),
                 **delegated_child_display_fields(rec),
                 "state": state,
                 "runtime_generation": generation,
