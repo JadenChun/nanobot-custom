@@ -855,7 +855,7 @@ describe("built app", () => {
         "the floating browser preview",
       );
       expect(await app.page(`!!document.querySelector('[data-testid="browser-panel"]')`)).toBe(false);
-      await app.page(`document.querySelector('button[aria-label="Browser"]').click()`);
+      await app.page(`document.querySelector('[data-testid="computer-use-tile"]').click()`);
       await until(
         () => app.page(`document.querySelector('[data-testid="browser-view-placeholder"]') !== null`),
         "the Browser tab (is kohaku/web/dist up to date?)",

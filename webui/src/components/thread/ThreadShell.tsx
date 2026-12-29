@@ -5009,9 +5009,9 @@ export function ThreadShell({
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
             <ComputerUsePip
-              onBrowserTakeOver={(id) => {
-                if (id !== browserViewId) return;
-                setInteractiveView(id);
+              browserView={browserView}
+              onOpenBrowser={() => {
+                setInteractiveView(null);
                 openInspectorTab("browser");
                 setInspectorCollapsed(false);
               }}

@@ -667,16 +667,25 @@ describe("Computer use preview with browser tiles", () => {
     client.connect();
     const socket = lastSocket();
     socket.fakeOpen();
+    const openPanel = vi.fn();
     render(
       <ClientProvider client={client} token="t">
         <ComputerUseProvider sessionKey={null}>
           <div className="relative">
-            <ComputerUsePip />
+            <ComputerUsePip
+              browserView={{
+                view_id: "view-1", session_key: "websocket:chat-a",
+                title: "Sign in", url: "https://example.com/",
+                loading: false, can_go_back: false, can_go_forward: false,
+                user_control: false, crashed: false,
+              }}
+              onOpenBrowser={openPanel}
+            />
           </div>
         </ComputerUseProvider>
       </ClientProvider>,
     );
-    return { socket };
+    return { socket, openPanel };
   }
 
   const takeControl = vi.fn();
@@ -693,34 +702,27 @@ describe("Computer use preview with browser tiles", () => {
     delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
   });
 
-  it("turns Stop into Take over, which holds the page through the desktop app", () => {
-    const { socket } = setup();
+  it("opens the side panel from the preview without taking control", () => {
+    const { socket, openPanel } = setup();
     act(() => socket.fakeMessage(browser()));
     act(() => socket.fakeMessage(frame({ window_id: "browser:view-1", ts: 1 })));
-    expect(screen.getByText("Browser · Sign in")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(screen.queryByTestId("computer-use-stop-all")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Take over|Preview options|Stop/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in side panel" }));
+    expect(openPanel).toHaveBeenCalledOnce();
+    expect(takeControl).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getByTestId("computer-use-take-over"));
-    expect(takeControl).toHaveBeenCalledWith({ session_key: "websocket:chat-a", held: true });
+  it("resizes and hides just the preview", () => {
+    const { socket, openPanel } = setup();
+    act(() => socket.fakeMessage(browser()));
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge preview" }));
+    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-size", "large");
+    fireEvent.click(screen.getByRole("button", { name: "Shrink preview" }));
+    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-size", "compact");
+    fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+    expect(screen.queryByTestId("computer-use-pip")).toBeNull();
+    expect(openPanel).not.toHaveBeenCalled();
     expect(socket.frames().some((f) => f.type === "computer_use_stop")).toBe(false);
-  });
-
-  it("hands the page back while the user is in control", () => {
-    const { socket } = setup();
-    act(() => socket.fakeMessage(browser({ state: "paused" })));
-    const button = screen.getByTestId("computer-use-take-over");
-    expect(button).toHaveTextContent("Hand back");
-    fireEvent.click(button);
-    expect(takeControl).toHaveBeenCalledWith({ session_key: "websocket:chat-a", held: false });
-  });
-
-  it("is disabled once the page has gone", () => {
-    const { socket } = setup();
-    act(() => socket.fakeMessage(browser({ state: "stopped" })));
-    expect(screen.getByTestId("computer-use-take-over")).toBeDisabled();
-    act(() => socket.fakeMessage(browser({ state: "working" })));
-    expect(screen.getByTestId("computer-use-take-over")).toBeEnabled();
   });
 
   it("asks the gateway when there is no desktop bridge, as Mobile does", () => {
