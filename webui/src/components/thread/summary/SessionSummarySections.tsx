@@ -43,6 +43,7 @@ export interface SessionSummarySectionsProps {
   token: string;
   /** Automations are only fetched while the surface showing the sections is open. */
   active: boolean;
+  touchLayout?: boolean;
   artifacts?: Omit<SessionArtifactsListProps, "onViewAll">;
   subagents?: SessionSubagents;
   processes?: SessionProcessControls;
@@ -67,6 +68,7 @@ export function SessionSummarySections({
   sessionKey,
   token,
   active,
+  touchLayout = false,
   artifacts,
   subagents,
   processes,
@@ -149,9 +151,7 @@ export function SessionSummarySections({
                     onClick={() => onRevealFileChange(file.previewPath)}
                     className="flex w-full min-w-0 items-center gap-2 rounded-lg py-1 ps-7 pe-1.5 text-start text-[12px] transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
-                    <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", file.removed && "line-through opacity-70")}>
-                      {splitFilePath(file.path).name}
-                    </span>
+                    <FileLabel path={file.path} removed={file.removed} touchLayout={touchLayout} />
                     {file.removed || file.binary ? null : (
                       <span className="shrink-0 text-[11px]">
                         <DiffPair added={file.added} deleted={file.deleted} />
@@ -227,11 +227,27 @@ export function SessionSummarySections({
         </section>
       ) : null}
       {empty ? (
-        <p className="px-1.5 py-0.5 text-[12px] leading-relaxed text-muted-foreground" data-testid="session-summary-empty">
+        <p className={cn("px-1.5 leading-relaxed text-muted-foreground", touchLayout ? "py-4 text-sm" : "py-0.5 text-[12px]")} data-testid="session-summary-empty">
           {t("thread.sessionInfo.nothingYet")}
         </p>
       ) : null}
     </div>
+  );
+}
+
+function FileLabel({ path, removed, touchLayout }: {
+  path: string;
+  removed: boolean;
+  touchLayout: boolean;
+}) {
+  const { name, directory } = splitFilePath(path);
+  return (
+    <span className={cn("min-w-0 flex-1", !touchLayout && "text-muted-foreground")}>
+      <span className={cn("block truncate", removed && "line-through opacity-70")}>{name}</span>
+      {touchLayout && directory && (
+        <span className="block truncate text-xs leading-4 text-muted-foreground">{directory}</span>
+      )}
+    </span>
   );
 }
 

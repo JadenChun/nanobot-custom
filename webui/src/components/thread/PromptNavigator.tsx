@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ListTree, Search } from "lucide-react";
+import { ListTree } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { formControlFocusClassName } from "@/components/ui/form-control";
 import {
   Sheet,
   SheetContent,
@@ -63,7 +62,6 @@ export function PromptNavigator({
   const { i18n, t } = useTranslation();
   const localAnchors = useMemo(() => userPromptAnchors(messages), [messages]);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
 
   useEffect(() => {
     if (!open || !onNeedSessionPrompts) return;
@@ -178,14 +176,6 @@ export function PromptNavigator({
     }));
   }, [localAnchors, sessionPrompts, sessionTurns]);
 
-  const filteredPrompts = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return prompts;
-    return prompts.filter((prompt) =>
-      `${prompt.label}\n${prompt.preview}`.toLocaleLowerCase().includes(needle),
-    );
-  }, [prompts, query]);
-
   if (prompts.length === 0 && totalPromptCount <= 0 && !hasMoreBefore) return null;
 
   const jump = (item: NavigatorPromptItem) => {
@@ -204,6 +194,38 @@ export function PromptNavigator({
     }
     onJumpToPrompt(item.promptId);
   };
+
+  const list = (
+    <div className="space-y-1">
+      {hasMorePromptsBefore && onLoadMorePrompts ? (
+        <div className="mb-2 px-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={loadingMorePrompts}
+            data-testid="prompt-navigator-load-older"
+            className="w-full justify-center text-xs text-muted-foreground"
+            onClick={onLoadMorePrompts}
+          >
+            {loadingMorePrompts
+              ? t("thread.generatedAssets.loadingMore")
+              : t("thread.promptNavigator.loadOlder", {
+                  defaultValue: "Load older prompts",
+                })}
+          </Button>
+        </div>
+      ) : null}
+      {prompts.map((prompt) => (
+        <PromptNavigatorRow
+          key={prompt.key}
+          locale={i18n.resolvedLanguage || i18n.language}
+          prompt={prompt}
+          onJump={jump}
+        />
+      ))}
+    </div>
+  );
 
   return (
     <>
@@ -231,61 +253,10 @@ export function PromptNavigator({
             <SheetTitle className="text-base font-medium">
               {t("thread.promptNavigator.title")}
             </SheetTitle>
-            <div className="relative mt-4">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                aria-label={t("thread.promptNavigator.search")}
-                placeholder={t("thread.promptNavigator.search")}
-                className={cn(
-                  "h-10 w-full rounded-full border border-border bg-background pl-9 pr-3 text-sm",
-                  "transition-colors",
-                  formControlFocusClassName,
-                )}
-              />
-            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {hasMorePromptsBefore && onLoadMorePrompts ? (
-              <div className="mb-2 px-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={loadingMorePrompts}
-                  data-testid="prompt-navigator-load-older"
-                  className="w-full justify-center text-xs text-muted-foreground"
-                  onClick={onLoadMorePrompts}
-                >
-                  {loadingMorePrompts
-                    ? t("thread.generatedAssets.loadingMore")
-                    : t("thread.promptNavigator.loadOlder", {
-                        defaultValue: "Load older prompts",
-                      })}
-                </Button>
-              </div>
-            ) : null}
-            {filteredPrompts.length > 0 ? (
-              <div className="space-y-1">
-                {filteredPrompts.map((prompt) => (
-                  <PromptNavigatorRow
-                    key={prompt.key}
-                    locale={i18n.resolvedLanguage || i18n.language}
-                    prompt={prompt}
-                    onJump={jump}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="px-3 py-10 text-center text-sm text-muted-foreground">
-                {t("thread.promptNavigator.noResults")}
-              </div>
-            )}
+            {list}
           </div>
         </SheetContent>
       </Sheet>

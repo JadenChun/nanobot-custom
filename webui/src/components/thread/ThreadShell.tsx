@@ -1267,7 +1267,7 @@ export function ThreadShell({
   // The card and the right panel both use the deferred delegated inventory.
   const [sessionSummaryShown, setSessionSummaryShown] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
-  const summaryReturnRef = useRef<"idle" | "armed" | "showing">("idle");
+  const [resumePreview, setResumePreview] = useState(false);
   // Every opened item (a file, a process, a summary view) is its own side-panel tab.
   const {
     tabs: openInspectorEntries,
@@ -2171,9 +2171,13 @@ export function ThreadShell({
     availableInspectorEntries.find(({ key }) => key === selectedInspectorKey)?.key
     ?? availableInspectorEntries[0]?.key
     ?? null;
+  const sessionDrawer = Boolean(
+    historyKey && (isMobileRuntimeActive() || (shellWidth > 0 && shellWidth < 640)),
+  );
   const processSheet = (inspectorTab === "processes" || inspectorTab?.startsWith("process:") === true)
     && isMobileRuntimeActive();
-  const inspectorDocked = !processSheet && shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
+  const inspectorDocked = !sessionDrawer && !processSheet && shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
+  const standaloneModal = !inspectorDocked && !sessionDrawer;
   const inspectorVisible = !inspectorCollapsed && (inspectorDocked || composerActive);
   const inspectorOpen = inspectorVisible && inspectorTab !== null;
   const inspectorModal = inspectorVisible && inspectorTab !== null && !inspectorDocked;
@@ -4478,7 +4482,8 @@ export function ThreadShell({
       </Button>
     </>
   ) : undefined;
-  const sessionSummaryMenuOpen = sessionMenuOpen && sessionSummaryAvailable && !sessionSummaryGutterAvailable;
+  const sessionSummaryMenuOpen = sessionMenuOpen && sessionSummaryAvailable
+    && !sessionSummaryGutterAvailable && (!sessionDrawer || (composerActive && !inspectorOpen));
   const setSessionSummaryChoice = (shown: boolean) => {
     const value = shown ? "shown" : "hidden";
     writeSessionSummaryPreference(value);
@@ -4487,29 +4492,30 @@ export function ThreadShell({
   useLayoutEffect(() => {
     setSessionSummaryShown(sessionSummaryVisible || sessionSummaryMenuOpen);
   }, [sessionSummaryMenuOpen, sessionSummaryVisible]);
-  // A menu left open must not carry over to another chat.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSessionMenuOpen(false);
-    summaryReturnRef.current = "idle";
+    setResumePreview(false);
   }, [historyKey]);
-  // Mobile back stack (plan 4.1): summary -> item -> Back. Opening an item from the summary
-  // arms the return; when the full-screen panel is dismissed, the summary comes back.
-  // Items opened elsewhere (a chat file reference) never arm it. The state lives in this
-  // ref, so it is untouched by the app going to the background and resuming.
-  const armSummaryReturn = useCallback(() => {
-    summaryReturnRef.current = "armed";
-  }, []);
-  useEffect(() => {
-    const state = summaryReturnRef.current;
-    if (state === "armed") {
-      // The first render after the tap already shows the item; if it did not open (access
-      // denied, no history), drop the return instead of leaving it for a later item.
-      summaryReturnRef.current = inspectorOpen ? "showing" : "idle";
-    } else if (state === "showing" && !inspectorOpen) {
-      summaryReturnRef.current = "idle";
-      setSessionMenuOpen(true);
+
+  const showOverview = () => {
+    setInspectorCollapsed(true);
+    setSessionMenuOpen(true);
+  };
+  const toggleWorkspace = (open: boolean) => {
+    if (!open) {
+      setResumePreview(inspectorOpen);
+      setInspectorCollapsed(true);
+      setSessionMenuOpen(false);
+    } else if (resumePreview && inspectorTab) {
+      setInspectorCollapsed(false);
+    } else {
+      showOverview();
     }
-  });
+  };
+  const backFromWorkspace = () => {
+    if (inspectorOpen && sessionMenuOpen) showOverview();
+    else toggleWorkspace(false);
+  };
   // Keep the card mounted while it animates closed. A session switch replaces
   // it outright instead, so it never shows one chat's data under another's key.
   const sessionSummaryPresence = useExitPresence(
@@ -4570,7 +4576,11 @@ export function ThreadShell({
     if (!historyKey) return null;
     const leavePanel = () => {
       // A modal panel covers the transcript; step out of it to show the turn.
-      if (!inspectorDocked) setInspectorCollapsed(true);
+      if (!inspectorDocked) {
+        setInspectorCollapsed(true);
+        setSessionMenuOpen(false);
+        setResumePreview(true);
+      }
     };
     if (edit.turnId) {
       const prompt = viewportMessages.find((message) => message.role === "user" && message.turnId === edit.turnId);
@@ -4639,22 +4649,7 @@ export function ThreadShell({
     )
   ) : null;
 
-  const sessionInfoAction = historyKey ? (
-    <SessionSummaryMenu
-      triggerRef={sessionInfoTriggerRef}
-      mode={sessionSummaryGutterAvailable ? "card" : "menu"}
-      cardVisible={sessionSummaryVisible}
-      onToggleCard={() => setSessionSummaryChoice(!sessionSummaryVisible)}
-      open={sessionSummaryMenuOpen}
-      onOpenChange={setSessionMenuOpen}
-      sheet={isMobileRuntimeActive()}
-      onOpenItem={isMobileRuntimeActive() ? armSummaryReturn : undefined}
-      sections={{ sessionKey: historyKey, token, ...sessionSummarySectionProps }}
-    />
-  ) : undefined;
-  // `shellWidth` starts at 0 before the resize observer measures the shell.
-  // Both cases keep the navigator, which matches the hidden left rail.
-  const promptNavigatorAction = historyKey && shellWidth < PROMPT_RAIL_MIN_WIDTH ? (
+  const promptNavigatorAction = historyKey && !sessionDrawer && shellWidth < PROMPT_RAIL_MIN_WIDTH ? (
     <PromptNavigator
       messages={viewportMessages}
       onJumpToPrompt={(promptId) => viewportRef.current?.jumpToUserPrompt(promptId)}
@@ -4683,11 +4678,11 @@ export function ThreadShell({
         provenanceComplete={childHistoryProvenanceComplete}
         currentChild={childHistoryProvenanceComplete ? inspectedCurrentChild : null}
         statusAvailable={delegatedStatusAvailable}
-        modal={!inspectorDocked}
+        modal={standaloneModal}
         visible={inspectorVisible && inspectorTab === "subagent"}
-        active={composerActive && inspectorTab === "subagent"}
+        active={composerActive && inspectorVisible && inspectorTab === "subagent"}
         token={token}
-        onClose={handleCloseChildHistory}
+        onClose={sessionDrawer ? backFromWorkspace : handleCloseChildHistory}
         onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
         onQuoteSelection={session ? handleQuoteSelection : undefined}
         subscribeLiveOutput={subscribeDelegatedChildOutput}
@@ -4720,6 +4715,7 @@ export function ThreadShell({
             sessionKey={historyKey}
             view={browserView}
             docked={inspectorDocked}
+            embedded={sessionDrawer}
             visible={inspectorVisible && isSelected}
             onClose={() => closeInspectorTab(key)}
           />
@@ -4730,7 +4726,7 @@ export function ThreadShell({
       inspectorTabs.push({
         key,
         icon: Images,
-        label: t("thread.generatedAssets.title"),
+        label: t(sessionDrawer ? "thread.generatedAssets.tab" : "thread.generatedAssets.title"),
         closeLabel: t("thread.generatedAssets.close", { defaultValue: "Close generated assets" }),
         content: (
           <GeneratedAssetsPanel
@@ -4738,9 +4734,9 @@ export function ThreadShell({
             sessionKey={historyKey}
             token={token}
             refreshKey={turnActive ? "running" : "idle"}
-            modal={!inspectorDocked}
+            modal={standaloneModal}
             visible={inspectorVisible && isSelected}
-            active={composerActive && isSelected}
+            active={composerActive && (sessionDrawer || (inspectorVisible && isSelected))}
             onClose={() => closeInspectorTab(key)}
           />
         ),
@@ -4764,10 +4760,13 @@ export function ThreadShell({
             token={token}
             transport={client}
             refreshKey={filePreviewRefreshKeys[filePath] ?? 0}
-            modal={!inspectorDocked}
+            modal={standaloneModal}
             visible={inspectorVisible && isSelected}
-            active={composerActive && isSelected}
-            onReference={previewedArtifact ? () => handleReferenceArtifact(previewedArtifact) : undefined}
+            active={composerActive && inspectorVisible && isSelected}
+            onReference={previewedArtifact ? () => {
+              handleReferenceArtifact(previewedArtifact);
+              if (sessionDrawer) toggleWorkspace(false);
+            } : undefined}
             artifactNavigator={previewedArtifact ? {
               artifacts: sessionArtifactsState.artifacts,
               hasMore: Boolean(sessionArtifactsState.next),
@@ -4776,7 +4775,7 @@ export function ThreadShell({
               // Stepping through artifacts reuses this tab instead of opening one per file.
               onSelectArtifact: (artifact) => replaceInspectorTab(key, `file:${artifact.previewPath}`),
             } : undefined}
-            onClose={() => closeInspectorTab(key)}
+            onClose={sessionDrawer ? backFromWorkspace : () => closeInspectorTab(key)}
           />
         ),
       });
@@ -4791,12 +4790,12 @@ export function ThreadShell({
           <InspectorTabFrame
             title={changesLabel}
             closeLabel={t("thread.sessionInfo.closeActivity")}
-            modal={!inspectorDocked}
+            modal={standaloneModal}
             visible={inspectorVisible && isSelected}
             onClose={() => closeInspectorTab(key)}
           >
             <SessionChangesPanel
-              key={entry.openNonce}
+              key={sessionDrawer ? key : entry.openNonce}
               summary={summaryData?.files ?? EMPTY_FILE_CHANGES}
               partial={summaryHistoryPartial}
               reveal={entry.openNonce === entry.revealNonce && entry.reveal?.file ? { file: entry.reveal.file, nonce: entry.revealNonce } : null}
@@ -4827,7 +4826,7 @@ export function ThreadShell({
           <InspectorTabFrame
             title={processLabel}
             closeLabel={t("thread.sessionInfo.closeActivity")}
-            modal={!inspectorDocked}
+            modal={standaloneModal}
             visible={inspectorVisible && isSelected}
             onClose={() => closeInspectorTab(key)}
           >
@@ -4866,7 +4865,7 @@ export function ThreadShell({
             artifacts={sessionArtifacts}
             subagents={sessionSubagents}
             processes={processControls}
-            modal={!inspectorDocked}
+            modal={standaloneModal}
             visible={inspectorVisible && isSelected}
             onOpenProcess={(processId) => handleOpenSessionActivity("processes", processId)}
             onClose={() => closeInspectorTab(key)}
@@ -4876,6 +4875,44 @@ export function ThreadShell({
     }
   }
 
+  const closePreview = (key: InspectorTabKey) => {
+    if (key === "subagent") handleCloseChildHistory();
+    else closeInspectorTab(key);
+    if (sessionDrawer && inspectorTabs.length === 1) showOverview();
+  };
+  const drawerShortcuts = sessionDrawer ? [
+    { key: "assets", icon: Images, label: t("thread.generatedAssets.title"), onOpen: handleToggleAssetsInspector },
+    ...(browserView ? [{
+      key: "browser", icon: Globe, label: t("thread.browser.title", "Browser"), onOpen: handleToggleBrowserInspector,
+    }] : []),
+  ] : undefined;
+
+  const sessionInfoAction = historyKey ? (
+    <SessionSummaryMenu
+      triggerRef={sessionInfoTriggerRef}
+      mode={sessionSummaryGutterAvailable ? "card" : "menu"}
+      cardVisible={sessionSummaryVisible}
+      onToggleCard={() => setSessionSummaryChoice(!sessionSummaryVisible)}
+      open={sessionSummaryMenuOpen || (sessionDrawer && inspectorOpen)}
+      onOpenChange={sessionDrawer ? toggleWorkspace : setSessionMenuOpen}
+      sheet={sessionDrawer}
+      chatTitle={title}
+      homeWork={homeMode ? homeWorkRail : undefined}
+      shortcuts={drawerShortcuts}
+      workspace={sessionDrawer ? {
+        tabs: inspectorTabs,
+        selected: inspectorOpen || (!sessionMenuOpen && resumePreview) ? inspectorTab : null,
+        onSelect: key => {
+          if (!key) return showOverview();
+          selectInspectorTab(key);
+          setInspectorCollapsed(false);
+        },
+        onClose: closePreview,
+        onBack: backFromWorkspace,
+      } : undefined}
+      sections={{ sessionKey: historyKey, token, ...sessionSummarySectionProps }}
+    />
+  ) : undefined;
   const rightPanelActionsInInspector =
     inspectorOpen && inspectorDocked && headerPortalTarget === undefined;
 
@@ -4895,7 +4932,7 @@ export function ThreadShell({
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}
-      generatedAssetsAction={rightPanelActionsInInspector ? undefined : generatedAssetsAction}
+      generatedAssetsAction={sessionDrawer || rightPanelActionsInInspector ? undefined : generatedAssetsAction}
       temporaryChatEnabled={temporaryChatEnabled}
       temporaryChatDisabled={booting || turnActive}
       onTemporaryChatEnabledChange={
@@ -5085,7 +5122,7 @@ export function ThreadShell({
       {headerPortalTarget && headerActive
         ? createPortal(threadHeader, headerPortalTarget)
         : null}
-      <ThreadInspector
+      {!sessionDrawer && <ThreadInspector
         tabs={inspectorTabs}
         selected={inspectorTab}
         containerWidth={shellWidth}
@@ -5097,11 +5134,8 @@ export function ThreadShell({
         onToggleFullView={fullViewAvailable ? () => setFullViewRequested(!fullView) : undefined}
         fullViewTitle={title}
         onSelect={selectInspectorTab}
-        onClose={(key) => {
-          if (key === "subagent") handleCloseChildHistory();
-          else closeInspectorTab(key);
-        }}
-      />
+        onClose={closePreview}
+      />}
     </section>
     </ComputerUseProvider>
   );

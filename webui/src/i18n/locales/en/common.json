@@ -1702,6 +1702,7 @@
     "loadEarlier": "Load earlier messages",
     "forkedFromHistory": "Forked from history",
     "generatedAssets": {
+      "tab": "Assets",
       "open": "Open generated assets",
       "close": "Close generated assets",
       "title": "Generated assets",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "Open prompt navigator",
       "title": "Prompts",
-      "search": "Search prompts",
-      "noResults": "No matching prompts.",
       "jumpTo": "Jump to prompt: {{label}}",
       "railAria": "User prompt navigation",
       "sessionRailAria": "Session turn navigation"

@@ -216,7 +216,7 @@ export function GeneratedAssetsPanel({
               aria-label={t("thread.generatedAssets.refresh")}
               disabled={activeLoading}
               onClick={refreshAssets}
-              className="h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+              className="touch-target h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/40 hover:text-foreground"
             >
               <RefreshCcw className={cn("h-4 w-4", activeLoading && "animate-spin")} />
             </Button>
@@ -228,7 +228,7 @@ export function GeneratedAssetsPanel({
                 size="icon"
                 aria-label={t("thread.generatedAssets.close")}
                 onClick={onClose}
-                className="h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                className="touch-target h-8 w-8 rounded-full text-muted-foreground hover:bg-accent/40 hover:text-foreground"
               >
                 <X className="h-4 w-4" aria-hidden />
               </Button>

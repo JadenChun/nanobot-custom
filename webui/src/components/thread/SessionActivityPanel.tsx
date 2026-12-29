@@ -1,6 +1,3 @@
-import { useRef } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -13,9 +10,7 @@ import {
 } from "@/components/thread/SessionProcessList";
 import { SubagentList, type SessionSubagents } from "@/components/thread/SubagentList";
 import type { SessionActivityView } from "@/components/thread/summary/SessionSummarySections";
-import { ThreadInspectorDialog } from "@/components/thread/ThreadInspector";
-import { Button } from "@/components/ui/button";
-import { useMobileBack } from "@/hooks/useMobileBack";
+import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 
 /** List views hosted by this panel; the Changes view has its own tab (SessionChangesPanel). */
 export type SessionActivityPanelView = Exclude<SessionActivityView, "changes">;
@@ -42,12 +37,6 @@ export function SessionActivityPanel({
   onClose: () => void;
 }) {
   const { t } = useTranslation("common");
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
-  // Android Back closes the full-screen list, like its close button.
-  useMobileBack(() => {
-    onClose();
-    return true;
-  }, modal && visible);
   const hasArtifacts = !!artifacts?.artifacts.length;
   const hasSubagents = !!subagents.entries.length;
   const hasProcesses = !!processes?.processes.length;
@@ -56,25 +45,15 @@ export function SessionActivityPanel({
     subagents: t("thread.sessionInfo.subagents"),
     processes: t("thread.sessionInfo.processes"),
   };
-  const content = (
-    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-      {modal ? (
-        <div className="flex items-center justify-between border-b border-border/60 px-4 py-2">
-          <Dialog.Title className="text-sm font-medium">{t("thread.sessionInfo.title")}</Dialog.Title>
-          <Dialog.Description className="sr-only">{viewLabels[view]}</Dialog.Description>
-          <Button
-            ref={closeButtonRef}
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label={t("thread.sessionInfo.closeActivity")}
-            onClick={onClose}
-          >
-            <X className="size-4" aria-hidden />
-          </Button>
-        </div>
-      ) : null}
+  return (
+    <InspectorTabFrame
+      title={viewLabels[view]}
+      description={t("thread.sessionInfo.title")}
+      closeLabel={t("thread.sessionInfo.closeActivity")}
+      modal={modal}
+      visible={visible}
+      onClose={onClose}
+    >
       <div className="scrollbar-thin scrollbar-track-transparent flex-1 overflow-auto overscroll-contain px-4 py-3">
         {view === "artifacts" && hasArtifacts && artifacts ? (
           <SessionArtifactList {...artifacts} />
@@ -86,13 +65,6 @@ export function SessionActivityPanel({
           <p className="text-xs text-muted-foreground">{t("thread.sessionInfo.nothingYet")}</p>
         )}
       </div>
-    </div>
-  );
-  if (!modal) return content;
-  if (!visible) return null;
-  return (
-    <ThreadInspectorDialog focusRef={closeButtonRef} onClose={onClose}>
-      {content}
-    </ThreadInspectorDialog>
+    </InspectorTabFrame>
   );
 }

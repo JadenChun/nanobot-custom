@@ -8777,7 +8777,7 @@ describe("ThreadShell", () => {
     }
   });
 
-  it("shows the prompt navigator only where the prompt rail is hidden", async () => {
+  it("keeps prompt navigation out of the mobile header and session drawer", async () => {
     const resizeObserver = stubThreadResizeObserver();
     const client = makeClient();
     vi.stubGlobal(
@@ -8822,10 +8822,18 @@ describe("ThreadShell", () => {
       });
       expect(screen.getByRole("button", { name: "Open generated assets" })).toBeInTheDocument();
 
-      // Narrow and mobile widths hide the rail, so the header navigator returns.
+      // Narrow desktop windows retain their header navigator.
       resize(700);
       expect(await screen.findByRole("button", { name: "Open prompt navigator" }))
         .toBeInTheDocument();
+
+      resize(390);
+      expect(screen.queryByRole("button", { name: "Open prompt navigator" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+      const drawer = within(await screen.findByTestId("session-summary-menu"));
+      expect(drawer.queryByText("Prompts")).toBeNull();
+      expect(drawer.queryByText("first question")).toBeNull();
+      expect(drawer.getByRole("button", { name: "Generated assets" })).toBeVisible();
     } finally {
       resizeObserver.restore();
     }
@@ -9722,6 +9730,54 @@ describe("ThreadShell mobile side panel back stack", () => {
     return { client, fileReference, resize, restore: () => resizeObserver.restore() };
   }
 
+  it("resumes the selected preview and closes tabs independently on a narrow screen", async () => {
+    const { resize, restore, fileReference } = await renderShell("workspace-tabs");
+    try {
+      resize(390);
+      fireEvent.click(fileReference);
+      const selected = (name: string) => screen.getByRole("tab", { name, selected: true });
+      expect(await screen.findByRole("tabpanel", { name: "one.txt" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Session details" }));
+      expect(selected("one.txt")).toBeVisible();
+      fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+      fireEvent.click(screen.getByRole("button", { name: "Generated assets" }));
+      expect(selected("Assets")).toBeVisible();
+      fireEvent.keyDown(selected("Assets"), { key: "ArrowLeft" });
+      expect(selected("one.txt")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close one.txt" }));
+      expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull();
+      expect(selected("Assets")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close Assets" }));
+      expect(selected("Overview")).toBeVisible();
+    } finally {
+      restore();
+    }
+  });
+
+  it("groups mobile previews in Session details and returns from generated assets", async () => {
+    const { resize, restore } = await renderShell("drawer-assets");
+    try {
+      installMobileRuntime(fakeMobileRuntime);
+      resize(390);
+      const header = within(screen.getByTestId("thread-header"));
+      expect(header.queryByRole("button", { name: "Toggle side panel" })).toBeNull();
+      expect(header.queryByRole("button", { name: "Open generated assets" })).toBeNull();
+      fireEvent.click(header.getByRole("button", { name: "Session details" }));
+      const drawer = within(await screen.findByTestId("session-summary-menu"));
+      expect(drawer.getByText("Back stack chat")).toBeVisible();
+      fireEvent.click(drawer.getByRole("button", { name: "Generated assets" }));
+      expect(await screen.findByTestId("generated-assets-panel")).toBeVisible();
+      act(() => { expect(handleAppBack()).toBe(true); });
+      expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Assets" })).toBeVisible();
+    } finally {
+      resetMobileRuntime();
+      restore();
+    }
+  });
+
   it("returns to the summary when an item opened from it is dismissed, also after the app resumes", async () => {
     const chatId = "back-stack-summary";
     const { client, resize, restore } = await renderShell(chatId);
@@ -9742,8 +9798,8 @@ describe("ThreadShell mobile side panel back stack", () => {
       const menu = within(await screen.findByTestId("session-summary-menu"));
       fireEvent.click(menu.getByRole("button", { name: "Changes" }));
 
-      await waitFor(() => expect(screen.queryByTestId("session-summary-menu")).not.toBeInTheDocument());
-      expect(await screen.findByRole("dialog")).toHaveTextContent("Changes");
+      expect(screen.getByRole("tab", { name: "Changes", selected: true })).toBeVisible();
+      expect(screen.getAllByRole("dialog")).toHaveLength(1);
 
       // The app goes to the background and comes back: the stack is still there.
       const setVisibility = (state: "hidden" | "visible") => {
@@ -9759,7 +9815,8 @@ describe("ThreadShell mobile side panel back stack", () => {
       });
 
       expect(await screen.findByTestId("session-summary-menu")).toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Changes" })).not.toBeInTheDocument());
+      expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Changes" })).toBeVisible();
 
       // Back from the summary itself just closes it; nothing is left to return to.
       act(() => {
@@ -9789,11 +9846,10 @@ describe("ThreadShell mobile side panel back stack", () => {
       resize(500);
       fireEvent.click(screen.getByRole("button", { name: "Session details" }));
       fireEvent.click(within(await screen.findByTestId("session-summary-menu")).getByRole("button", { name: "Changes" }));
-      const dialog = await screen.findByRole("dialog", { name: "Changes" });
-
-      fireEvent.click(within(dialog).getByRole("button", { name: "Close Session details" }));
-
-      expect(await screen.findByTestId("session-summary-menu")).toBeInTheDocument();
+      const dialog = await screen.findByRole("dialog", { name: "Session" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close Changes" }));
+      expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
     } finally {
       resetMobileRuntime();
       restore();

@@ -470,7 +470,7 @@ describe("SessionSummaryMenu and shared sections", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("opens a bottom sheet on the mobile runtime and closes it after a row action", async () => {
+  it("shows file locations on mobile and closes the session view after a row action", async () => {
     const user = userEvent.setup();
     const onRevealFileChange = vi.fn();
     render(
@@ -481,6 +481,7 @@ describe("SessionSummaryMenu and shared sections", () => {
     await user.click(toggle);
     const sheet = await screen.findByRole("dialog", { name: "Session" });
     expect(sheet).toHaveAttribute("data-testid", "session-summary-menu");
+    expect(await within(sheet).findByText("src/")).toBeVisible();
     expect(await within(sheet).findByText("Morning check")).toBeInTheDocument();
 
     await user.click(within(sheet).getByRole("button", { name: "Review changes in src/f1.py" }));

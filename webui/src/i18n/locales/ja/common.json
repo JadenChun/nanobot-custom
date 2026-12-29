@@ -1702,6 +1702,7 @@
     "loadEarlier": "以前のメッセージを読み込む",
     "forkedFromHistory": "履歴から分岐",
     "generatedAssets": {
+      "tab": "アセット",
       "open": "生成されたアセットを開く",
       "close": "生成されたアセットを閉じる",
       "title": "生成されたアセット",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "プロンプトナビゲーターを開く",
       "title": "プロンプト",
-      "search": "プロンプトを検索",
-      "noResults": "一致するプロンプトがありません。",
       "jumpTo": "プロンプトへ移動: {{label}}",
       "railAria": "ユーザープロンプトのナビゲーション",
       "sessionRailAria": "Session turn navigation"

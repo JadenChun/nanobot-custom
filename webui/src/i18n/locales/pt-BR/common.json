@@ -1702,6 +1702,7 @@
     "loadEarlier": "Carregar mensagens anteriores",
     "forkedFromHistory": "Bifurcado a partir do histórico",
     "generatedAssets": {
+      "tab": "Recursos",
       "open": "Abrir recursos gerados",
       "close": "Fechar recursos gerados",
       "title": "Recursos gerados",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "Abrir navegador de instruções",
       "title": "Instruções",
-      "search": "Buscar instruções",
-      "noResults": "Nenhuma instrução correspondente.",
       "jumpTo": "Ir para a instrução: {{label}}",
       "railAria": "Navegação pelas instruções do usuário",
       "sessionRailAria": "Session turn navigation"

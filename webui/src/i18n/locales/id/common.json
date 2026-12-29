@@ -1702,6 +1702,7 @@
     "loadEarlier": "Muat pesan sebelumnya",
     "forkedFromHistory": "Cabang dari riwayat",
     "generatedAssets": {
+      "tab": "Aset",
       "open": "Buka aset yang dihasilkan",
       "close": "Tutup aset yang dihasilkan",
       "title": "Aset yang dihasilkan",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "Buka navigasi instruksi",
       "title": "Instruksi",
-      "search": "Cari instruksi",
-      "noResults": "Tidak ada instruksi yang cocok.",
       "jumpTo": "Lompat ke instruksi: {{label}}",
       "railAria": "Navigasi instruksi pengguna",
       "sessionRailAria": "Session turn navigation"

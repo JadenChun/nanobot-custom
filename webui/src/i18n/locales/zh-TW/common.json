@@ -1702,6 +1702,7 @@
     "loadEarlier": "載入更早訊息",
     "forkedFromHistory": "從歷史訊息建立分支",
     "generatedAssets": {
+      "tab": "素材",
       "open": "開啟生成的素材",
       "close": "關閉生成的素材",
       "title": "生成的素材",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "開啟提示詞導覽",
       "title": "提示詞",
-      "search": "搜尋提示詞",
-      "noResults": "找不到符合的提示詞。",
       "jumpTo": "跳到提示詞：{{label}}",
       "railAria": "使用者提示詞導覽",
       "sessionRailAria": "Session turn navigation"

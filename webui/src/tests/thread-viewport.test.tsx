@@ -2263,10 +2263,8 @@ describe("ThreadViewport", () => {
     expect(within(dialog).getByText("Prompts")).toBeInTheDocument();
     expect(within(dialog).getByText("message 4")).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Search prompts" }), {
-      target: { value: "message 4" },
-    });
-    expect(within(dialog).queryByText("message 1")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("message 1")).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Jump to prompt: message 4" }));
 

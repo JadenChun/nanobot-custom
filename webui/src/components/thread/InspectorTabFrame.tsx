@@ -38,19 +38,19 @@ export function InspectorTabFrame({
   const content = (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
       {modal ? (
-        <div className="flex items-center justify-between border-b border-border/60 px-4 py-2">
-          <Dialog.Title className="text-sm font-medium">{title}</Dialog.Title>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 py-2 pe-2 ps-5">
+          <Dialog.Title className="min-w-0 truncate text-base font-semibold">{title}</Dialog.Title>
           <Dialog.Description className="sr-only">{description ?? title}</Dialog.Description>
           <Button
             ref={closeButtonRef}
             type="button"
             variant="ghost"
             size="icon"
-            className="size-8"
+            className="size-11 shrink-0 text-muted-foreground"
             aria-label={closeLabel}
             onClick={onClose}
           >
-            <X className="size-4" aria-hidden />
+            <X className="size-5" aria-hidden />
           </Button>
         </div>
       ) : null}

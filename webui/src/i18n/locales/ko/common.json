@@ -1702,6 +1702,7 @@
     "loadEarlier": "이전 메시지 불러오기",
     "forkedFromHistory": "기록에서 분기됨",
     "generatedAssets": {
+      "tab": "에셋",
       "open": "생성된 에셋 열기",
       "close": "생성된 에셋 닫기",
       "title": "생성된 에셋",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "프롬프트 탐색기 열기",
       "title": "프롬프트",
-      "search": "프롬프트 검색",
-      "noResults": "일치하는 프롬프트가 없습니다.",
       "jumpTo": "프롬프트로 이동: {{label}}",
       "railAria": "사용자 프롬프트 탐색",
       "sessionRailAria": "Session turn navigation"

@@ -162,7 +162,7 @@ describe("session processes", () => {
     expect(titleEl.compareDocumentPosition(pillEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(pillEl);
-    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    const dialog = within(screen.getByRole("tabpanel", { name: "Processes" }));
     expect(dialog.getByText("Build package")).toBeVisible();
     expect(dialog.queryByText("Other chat")).not.toBeInTheDocument();
 
@@ -211,7 +211,7 @@ describe("session processes", () => {
     await act(async () => sockets[0].attach());
     expectAuthenticatedRead(fetch, processPath);
     fireEvent.click(screen.getByRole("button", { name: livePill }));
-    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    const dialog = within(screen.getByRole("tabpanel", { name: "Processes" }));
     expect(dialog.getByText("Running")).toBeVisible();
 
     await act(async () => {
@@ -246,7 +246,7 @@ describe("session processes", () => {
       sockets[0].process(runningProcess());
     });
     fireEvent.click(screen.getByRole("button", { name: livePill }));
-    const dialog = within(screen.getByRole("dialog", { name: "Session" }));
+    const dialog = within(screen.getByRole("tabpanel", { name: "Processes" }));
 
     await act(async () => {
       sockets[0].process(exitedProcess());
@@ -290,8 +290,8 @@ describe("session processes", () => {
     renderChat(client, 320);
     await act(async () => sockets[0].attach());
     fireEvent.click(screen.getByRole("button", { name: livePill }));
-    const sheet = screen.getByRole("dialog", { name: "Session" });
-    expect(sheet).toHaveClass("fixed", "inset-0");
+    const sheet = screen.getByRole("tabpanel", { name: "Processes" });
+    expect(screen.getByRole("dialog", { name: "Session" })).toHaveClass("fixed", "w-full");
     const dialog = within(sheet);
     expect(dialog.getByText(summary)).toBeVisible();
     expect(dialog.getByRole("button", { name: "Stop" })).toBeEnabled();
@@ -299,7 +299,7 @@ describe("session processes", () => {
 
     // A row opens that process's own terminal view; the sheet gets a way back to the list.
     fireEvent.click(dialog.getByRole("button", { name: "Open output for " + summary }));
-    const terminalSheet = screen.getByRole("dialog", { name: summary });
+    const terminalSheet = screen.getByRole("tabpanel", { name: summary });
     const terminal = within(terminalSheet);
     expect(await terminal.findByText(/artifact ready/)).toBeVisible();
     expect(terminal.getByRole("button", { name: "All processes" })).toBeVisible();
@@ -328,7 +328,7 @@ describe("session processes", () => {
     await waitFor(() => expect(terminal.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument());
 
     fireEvent.click(terminal.getByRole("button", { name: "All processes" }));
-    expect(within(await screen.findByRole("dialog", { name: "Session" })).getByText(summary)).toBeVisible();
+    expect(within(await screen.findByRole("tabpanel", { name: "Processes" })).getByText(summary)).toBeVisible();
   });
 
   it("previews completed processes and keeps full history in the inspector", async () => {

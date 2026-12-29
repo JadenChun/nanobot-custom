@@ -1702,6 +1702,7 @@
     "loadEarlier": "Tải tin nhắn trước đó",
     "forkedFromHistory": "Tách nhánh từ lịch sử",
     "generatedAssets": {
+      "tab": "Tài sản",
       "open": "Mở nội dung đã tạo",
       "close": "Đóng nội dung đã tạo",
       "title": "Nội dung đã tạo",
@@ -1752,8 +1753,6 @@
     "promptNavigator": {
       "open": "Mở trình điều hướng lời nhắc",
       "title": "Lời nhắc",
-      "search": "Tìm lời nhắc",
-      "noResults": "Không có lời nhắc phù hợp.",
       "jumpTo": "Nhảy tới lời nhắc: {{label}}",
       "railAria": "Điều hướng lời nhắc của người dùng",
       "sessionRailAria": "Session turn navigation"

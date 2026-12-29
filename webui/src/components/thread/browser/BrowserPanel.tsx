@@ -16,13 +16,14 @@ interface BrowserPanelProps {
   view: BrowserViewState;
   /** The panel is docked beside the chat (not the narrow-window modal). */
   docked: boolean;
+  embedded?: boolean;
   /** This tab is the selected one and the panel is open. */
   visible: boolean;
   onClose: () => void;
 }
 
 /** The page the agent browses, shown by the desktop app in a native view over this panel. */
-export function BrowserPanel({ sessionKey, view, docked, visible, onClose }: BrowserPanelProps) {
+export function BrowserPanel({ sessionKey, view, docked, embedded, visible, onClose }: BrowserPanelProps) {
   const { t } = useTranslation();
   const api = useMemo(() => desktopBrowserApi(), []);
   const [live, setLive] = useState<DesktopBrowserEvent | null>(null);
@@ -71,7 +72,7 @@ export function BrowserPanel({ sessionKey, view, docked, visible, onClose }: Bro
     <InspectorTabFrame
       title={heading}
       closeLabel={t("thread.browser.close", "Close browser")}
-      modal={!docked}
+      modal={!docked && !embedded}
       visible={visible}
       onClose={onClose}
     >
