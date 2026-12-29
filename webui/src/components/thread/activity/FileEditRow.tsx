@@ -1,11 +1,9 @@
-import { AlertCircle, CheckCircle2, CircleDashed } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FileReferenceChip } from "@/components/FileReferenceChip";
 import { hasRenderableFileDiff } from "@/lib/file-diff";
 import type { FileEditDisplayMode } from "@/lib/local-preferences";
 import type { UIFileDiff, UIFileEdit } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 import { ActivityStep } from "./ActivityStep";
 import { DiffPair } from "./DiffPair";
@@ -65,32 +63,12 @@ function FileEditRow({
   const action = fileEditAction(edit, editing, failed);
   const hasCountedDiff = !failed && !edit.binary && hasVisibleDiffStats(edit);
   const showDiff = canRenderDiff(edit, displayMode);
-  const statusIcon = failed ? (
-    <AlertCircle className="h-3 w-3" aria-hidden />
-  ) : editing ? (
-    <CircleDashed className="h-3 w-3 animate-spin" aria-hidden />
-  ) : (
-    <CheckCircle2 className="h-3 w-3" aria-hidden />
-  );
 
   return (
     <div className="min-w-0">
       <ActivityStep
-        marker={(
-          <span
-            className={cn(
-              "grid h-3.5 w-3.5 place-items-center rounded-full border bg-background transition-colors",
-              failed && "border-destructive/30 text-destructive/78",
-              editing && "border-muted-foreground/24 text-muted-foreground/65",
-              !failed && !editing && "border-emerald-500/28 text-emerald-500/78",
-            )}
-          >
-            {statusIcon}
-          </span>
-        )}
         active={editing}
         tone={failed ? "error" : editing ? "active" : "success"}
-        className="text-xs"
         ariaLabel={edit.path ? `${action} ${edit.path}` : action}
         label={edit.pending && !edit.path
           ? t("message.fileEditPreparing", { defaultValue: "Preparing file edit…" })
@@ -101,10 +79,10 @@ function FileEditRow({
                 path={edit.path}
                 previewPath={edit.absolute_path || edit.path}
                 onOpen={onOpenFilePreview}
-                display="path"
+                display="name"
                 active={editing}
                 className="min-w-0"
-                textClassName="truncate text-[12px]"
+                textClassName="truncate text-[13px]"
                 testId="activity-file-reference"
               />
               {hasCountedDiff ? <DiffPair added={edit.added} deleted={edit.deleted} /> : null}
@@ -112,7 +90,7 @@ function FileEditRow({
           )}
       />
       {showDiff ? (
-        <div className="ml-[2.125rem] min-w-0">
+        <div className="ml-2 min-w-0">
           <FileUnifiedDiff
             diff={edit.diff!}
             collapsed={displayMode === "collapsed_diff"}

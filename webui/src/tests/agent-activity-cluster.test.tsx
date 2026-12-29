@@ -672,7 +672,7 @@ describe("AgentActivityCluster", () => {
 
       expect(screen.queryByText("Edited files")).not.toBeInTheDocument();
       const fileRef = screen.getByTestId("activity-file-reference");
-      expect(fileRef).toHaveTextContent("src/app.tsx");
+      expect(fileRef).toHaveTextContent("app.tsx");
       expect(fileRef).toHaveAttribute("aria-label", "src/app.tsx");
       expect(screen.queryByTestId("activity-header-file-reference")).not.toBeInTheDocument();
       expect(screen.queryByTestId("file-edit-diff")).not.toBeInTheDocument();
@@ -797,7 +797,7 @@ describe("AgentActivityCluster", () => {
       expect(screen.getByTestId("file-edit-diff")).toBeInTheDocument();
       expect(screen.getByText("return <Old />;")).toBeInTheDocument();
       expect(screen.getByText("return <New />;")).toBeInTheDocument();
-      expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("src/app.tsx");
+      expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("app.tsx");
       expect(screen.getAllByTestId("activity-diff-pair")).toHaveLength(1);
 
       act(() => {
@@ -865,7 +865,8 @@ describe("AgentActivityCluster", () => {
       );
       expect(screen.queryByText("@@ -25,3 +25,3 @@")).not.toBeInTheDocument();
       expect(screen.getByText("return newSecond;")).toBeInTheDocument();
-      expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("src/app.tsx");
+      expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("app.tsx");
+      expect(screen.getByTestId("activity-file-reference")).toHaveAttribute("aria-label", "src/app.tsx");
     } finally {
       localStorage.removeItem("nanobot-webui.settings-preferences");
     }
@@ -1125,7 +1126,8 @@ describe("AgentActivityCluster", () => {
     expect(screen.queryByTestId("agent-activity-scroll")).not.toBeInTheDocument();
     expect(screen.getByText("Edited")).toBeInTheDocument();
     expect(screen.queryByTestId("activity-header-file-reference")).not.toBeInTheDocument();
-    expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("src/app.tsx");
+    expect(screen.getByTestId("activity-file-reference")).toHaveTextContent("app.tsx");
+    expect(screen.getByTestId("activity-file-reference")).toHaveAttribute("aria-label", "src/app.tsx");
     expect(screen.getByText("+12")).toBeInTheDocument();
     expect(screen.getByText("-3")).toBeInTheDocument();
   });
@@ -2124,7 +2126,8 @@ describe("AgentActivityCluster", () => {
 
       const fileRefs = screen.getAllByTestId("activity-file-reference");
       expect(fileRefs).toHaveLength(3);
-      expect(fileRefs.every((ref) => ref.textContent?.includes("minecraft-fps/index.html"))).toBe(true);
+      expect(fileRefs.every((ref) => ref.textContent?.includes("index.html"))).toBe(true);
+      expect(fileRefs.every((ref) => ref.getAttribute("aria-label") === "minecraft-fps/index.html")).toBe(true);
       const failedRow = screen.getByText("Could not edit").closest(
         '[data-testid="activity-step"]',
       );
@@ -2364,8 +2367,8 @@ describe("AgentActivityCluster", () => {
     const steps = screen.getAllByTestId("activity-step");
     expect(steps.length).toBeGreaterThanOrEqual(3);
     for (const step of steps) {
-      expect(step).toHaveClass("grid-cols-[1.125rem_minmax(0,1fr)]");
-      const line = step.children[1]?.firstElementChild;
+      const line = step.querySelector('[data-testid="activity-line"]');
+      expect(line).not.toBeNull();
       expect(line).toHaveClass("overflow-hidden");
       expect(line).toHaveClass("whitespace-nowrap");
       expect(step.querySelector("br")).not.toBeInTheDocument();
@@ -2483,7 +2486,7 @@ describe("AgentActivityCluster", () => {
     expect(mcpBody).toHaveTextContent("720");
 
     // Expand grouped read_file row -> both individual paths
-    const readToggle = screen.getByRole("button", { name: /Reading file · 2 files/i });
+    const readToggle = screen.getByRole("button", { name: /Analyzing · 2 files/i });
     fireEvent.click(readToggle);
     const readBody = document.getElementById(readToggle.getAttribute("aria-controls")!)!;
     expect(readBody).toHaveTextContent("~/project/a.ts");
@@ -2542,9 +2545,9 @@ describe("AgentActivityCluster", () => {
           startedAtMs={startedAt}
         />,
       );
-      const initialToggle = screen.getByRole("button", { name: /Reading file/i });
-      fireEvent.click(initialToggle);
-      expect(initialToggle).toHaveAttribute("aria-expanded", "true");
+      const initialRead = screen.getByTestId("activity-read-file-reference");
+      expect(initialRead).toHaveTextContent("a.ts");
+      expect(initialRead).toHaveAttribute("aria-label", "/Users/test/project/a.ts");
 
       rerender(
         <AgentActivityCluster
@@ -2561,10 +2564,105 @@ describe("AgentActivityCluster", () => {
           startedAtMs={startedAt}
         />,
       );
-      expect(screen.getByRole("button", { name: /Reading file · 2 files/i }))
-        .toHaveAttribute("aria-expanded", "true");
+      const groupedToggle = screen.getByRole("button", { name: /Analyzing · 2 files/i });
+      fireEvent.click(groupedToggle);
+      expect(groupedToggle).toHaveAttribute("aria-expanded", "true");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("renders single read_file as Analyzed basename with line range, inline exit code, and background completion", () => {
+    const readLine = 'read_file({"path":"webui/src/components/MobileInspectorWorkspace.tsx","offset":45,"limit":46})';
+    const failExecLine = 'exec({"command":"bun test","summary":"Run affected webui vitest suites"})';
+    const bgStartLine = 'exec({"command":"pytest tests/","summary":"Re-run test_edge.py with short TMPDIR"})';
+    const bgPollLine = 'exec_session({"session_id":"sess-42","until_exit":true})';
+
+    render(
+      <AgentActivityCluster
+        messages={[
+          {
+            id: "t-rich",
+            role: "tool",
+            kind: "trace",
+            content: [readLine, failExecLine, bgStartLine, bgPollLine].join("\n"),
+            traces: [readLine, failExecLine, bgStartLine, bgPollLine],
+            toolEvents: [
+              {
+                phase: "end",
+                call_id: "c-read",
+                name: "read_file",
+                arguments: {
+                  path: "webui/src/components/MobileInspectorWorkspace.tsx",
+                  offset: 45,
+                  limit: 46,
+                },
+              },
+              {
+                phase: "error",
+                call_id: "c-fail",
+                name: "exec",
+                arguments: { command: "bun test", summary: "Run affected webui vitest suites" },
+                result: "1 failed\nExit code: 1",
+              },
+              {
+                phase: "end",
+                call_id: "c-bg-start",
+                name: "exec",
+                arguments: { command: "pytest tests/", summary: "Re-run test_edge.py with short TMPDIR" },
+                result: "Process running. session_id: sess-42",
+              },
+              {
+                phase: "end",
+                call_id: "c-bg-poll",
+                name: "exec_session",
+                arguments: { session_id: "sess-42", until_exit: true },
+                result: "ok\nExit code: 0",
+              },
+            ],
+            createdAt: 1,
+          },
+        ]}
+        isTurnStreaming={false}
+        defaultExpanded
+        hasBodyBelow={false}
+      />,
+    );
+
+    const readRef = screen.getByTestId("activity-read-file-reference");
+    expect(readRef).toHaveTextContent("MobileInspectorWorkspace.tsx");
+    expect(readRef).toHaveAttribute("aria-label", "webui/src/components/MobileInspectorWorkspace.tsx");
+    expect(screen.getByText("#L45-90")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Ran run affected webui vitest suites · Exited with code 1/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Re-run test_edge\.py with short TMPDIR finished/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses contextual summaries for earlier collapsed activity folds", () => {
+    render(
+      <AgentActivityCluster
+        messages={[{
+          id: "t-summary",
+          role: "tool",
+          kind: "trace",
+          content: 'read_file({"path":"a.ts"})\nexec({"command":"npm test"})\nedit_file({"path":"a.ts"})',
+          traces: [
+            'read_file({"path":"a.ts"})',
+            'exec({"command":"npm test"})',
+            'edit_file({"path":"a.ts"})',
+          ],
+          createdAt: 1,
+        }]}
+        isTurnStreaming={false}
+        showTurnDuration={false}
+        hasBodyBelow
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Explored file, ran command, edited file" }))
+      .toHaveAttribute("aria-expanded", "false");
   });
 });

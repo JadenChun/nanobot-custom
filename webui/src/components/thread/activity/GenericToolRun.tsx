@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 
+import { FileReferenceChip } from "@/components/FileReferenceChip";
 import {
   ActivityDetailPanel,
   ActivityDisclosureStep,
@@ -17,6 +18,7 @@ import {
   type ActivityDetailField,
   type ActivityDetailItem,
 } from "@/components/thread/activity/ActivityDisclosureStep";
+import { ActivityStep } from "@/components/thread/activity/ActivityStep";
 import { compactActivityPath, redactActivityText } from "@/components/thread/activity/activity-text";
 import {
   describeGenericToolRun,
@@ -33,12 +35,55 @@ interface GenericToolRunModel {
   icon: LucideIcon;
 }
 
-export function GenericToolRun({ items }: { items: GenericToolRunItem[] }) {
+export function GenericToolRun({
+  items,
+  onOpenFilePreview,
+}: {
+  items: GenericToolRunItem[];
+  onOpenFilePreview?: (path: string) => void;
+}) {
   const model = useMemo(() => buildModel(items), [items]);
-  const action = [model.label, model.detail].filter(Boolean).join(" ");
-  const label = model.aside ? `${action} · ${model.aside}` : action;
   const detail = useMemo(() => buildGenericToolDetail(items), [items]);
   const hasDetails = hasActivityDetailContent(detail);
+
+  const single = items.length === 1 ? items[0] : undefined;
+  const singleReadPath = single?.trace.family === "read" && !single.trace.collectedSource
+    ? single.trace.fields.find((field) => field.key === "path" || field.key === "file_path")?.value
+    : undefined;
+  if (single && singleReadPath) {
+    const lineRange = single.trace.lineRange;
+    const aria = [model.label, singleReadPath, lineRange].filter(Boolean).join(" ");
+    return (
+      <ActivityStep
+        active={model.status === "running"}
+        tone={model.status === "error" ? "error" : model.status === "done" ? "success" : "active"}
+        ariaLabel={aria}
+        label={(
+          <span className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
+            <span className="shrink-0">{model.label}</span>
+            <FileReferenceChip
+              path={singleReadPath}
+              previewPath={singleReadPath}
+              display="name"
+              onOpen={onOpenFilePreview}
+              active={model.status === "running"}
+              className="min-w-0"
+              textClassName="truncate text-[13px]"
+              testId="activity-read-file-reference"
+            />
+            {lineRange ? (
+              <span className="shrink-0 text-[12.5px] font-normal tabular-nums text-muted-foreground/60">
+                {lineRange}
+              </span>
+            ) : null}
+          </span>
+        )}
+      />
+    );
+  }
+
+  const action = [model.label, model.detail].filter(Boolean).join(" ");
+  const label = model.aside ? `${action} · ${model.aside}` : action;
 
   return (
     <ActivityDisclosureStep
@@ -72,9 +117,12 @@ function buildGenericToolDetail(items: GenericToolRunItem[]): ActivityDetailCont
         .slice(1)
         .map((field) => `${field.key.replace(/_/g, " ")}: ${compactActivityPath(redactActivityText(field.value))}`)
         .join(" · ");
+      const meta = [item.trace.lineRange, extra || (item.status === "error" ? "failed" : undefined)]
+        .filter(Boolean)
+        .join(" · ");
       return {
         title: primary,
-        meta: extra || (item.status === "error" ? "failed" : undefined),
+        meta: meta || undefined,
         error: item.error,
       };
     });

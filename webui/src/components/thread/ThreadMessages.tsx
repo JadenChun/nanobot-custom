@@ -340,12 +340,19 @@ export const ThreadMessages = memo(function ThreadMessages({
       && next?.type === "message"
       && next.message.kind === "run_stopped"
       && next.message.turnId === unit.turnId;
+    const unitTurnId = unit.type === "message" ? unit.message.turnId : unit.turnId;
+    const nextTurnId = next?.type === "activity" ? next.turnId : next?.message.turnId;
+    const sameTurnAsNext =
+      !unitTurnId || !nextTurnId || unitTurnId === nextTurnId;
     const isIntermediateAssistant =
       unit.type === "message"
       && unit.message.role === "assistant"
       && next !== undefined
+      && sameTurnAsNext
       && (next.type === "activity"
-        || (next.message.role !== "user" && next.message.kind !== "run_stopped"));
+        || (next.message.role !== "user"
+          && next.message.kind !== "run_stopped"
+          && next.message.kind !== "compaction"));
     const userPromptId =
       unit.type === "message" && unit.message.role === "user"
         ? unit.message.id
@@ -430,6 +437,7 @@ export const ThreadMessages = memo(function ThreadMessages({
             : isUnitInActiveTurn
         }
         suppressReservedFooter={isIntermediateAssistant}
+        hideFooter={isIntermediateAssistant}
         showTurnDuration={showTurnDuration}
         retryStatus={
           isActivityLive
@@ -522,6 +530,7 @@ interface ThreadDisplayUnitProps {
   stoppedActivity: boolean;
   isTurnStreaming: boolean;
   suppressReservedFooter: boolean;
+  hideFooter: boolean;
   showTurnDuration: boolean;
   retryStatus: RetryStatus | null;
   activeStartedAtMs?: number;
@@ -555,6 +564,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   stoppedActivity,
   isTurnStreaming,
   suppressReservedFooter,
+  hideFooter,
   showTurnDuration,
   retryStatus,
   activeStartedAtMs,
@@ -621,6 +631,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             message={unit.message}
             isTurnStreaming={isTurnStreaming}
             suppressReservedFooter={suppressReservedFooter}
+            hideFooter={hideFooter}
             revealOnHistoryEntry={revealOnHistoryEntry}
             cliApps={cliApps}
             mcpPresets={mcpPresets}
@@ -659,6 +670,7 @@ function threadDisplayUnitPropsEqual(
     && previous.stoppedActivity === next.stoppedActivity
     && previous.isTurnStreaming === next.isTurnStreaming
     && previous.suppressReservedFooter === next.suppressReservedFooter
+    && previous.hideFooter === next.hideFooter
     && previous.showTurnDuration === next.showTurnDuration
     && previous.retryStatus === next.retryStatus
     && previous.activeStartedAtMs === next.activeStartedAtMs
@@ -824,7 +836,7 @@ function marginAfterPrevUnit(prev: RenderDisplayUnit, current: RenderDisplayUnit
       : "mt-5";
   }
   if (prev.type === "activity") {
-    return "mt-4";
+    return "mt-3";
   }
   const p = prev.message;
   const denseP =
@@ -853,7 +865,7 @@ function paddingAfterPrevUnit(prev: RenderDisplayUnit, current: RenderDisplayUni
       : "pt-5";
   }
   if (prev.type === "activity") {
-    return "pt-4";
+    return "pt-3";
   }
   const p = prev.message;
   const denseP =

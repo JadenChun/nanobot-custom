@@ -2424,9 +2424,9 @@ describe("ThreadComposer", () => {
       expect(items[1]).toHaveAttribute("aria-current", "step");
       expect(items[2]).toHaveTextContent("Pending: Run the suite");
       expect(items[0]).not.toHaveAttribute("aria-current");
-      expect(items[0].querySelector("span.line-through")).not.toBeNull();
+      expect(items[0].querySelector("span.text-muted-foreground\\/65")).not.toBeNull();
       expect(items[1].querySelector("span.font-medium")).not.toBeNull();
-      expect(items[2].querySelector("span.line-through")).toBeNull();
+      expect(items[2].querySelector("span.text-muted-foreground\\/65")).toBeNull();
       expect(dialog).toHaveTextContent("Fix the parser");
     });
 

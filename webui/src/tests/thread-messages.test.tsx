@@ -99,16 +99,19 @@ describe("ThreadMessages", () => {
     live.set("Planning");
     rerender(<ThreadMessages messages={messages.slice(0, 3)} isStreaming activeTurnId={turnId} />);
     // The server's direction for the progress note shows beside the timer.
-    expect(screen.getByRole("button", { name: /^Planning · \d+s$/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: /^Planning · \d+s$/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Planning", { selector: "p" })).toBeVisible();
 
     act(() => { vi.advanceTimersByTime(10_000); });
     live.set("Checking");
     rerender(<ThreadMessages messages={messages.slice(0, 5)} isStreaming activeTurnId={turnId} />);
     expect(screen.getAllByRole("button", { name: /^Checking · \d+s$/ })).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /^Planning/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Searched the web" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("Planning", { selector: "p" })).toBeVisible();
+    expect(screen.getByText("Checking", { selector: "p" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Checking · \d+s$/ }));
     const work = screen.getByTestId("agent-activity-scroll");
-    expect(work).toHaveTextContent(/Planning.*Checking.*frame.png/);
-    expect(within(work).getByText("frame.png", { exact: false })).toBeVisible();
+    expect(within(work).getByTestId("activity-read-file-reference")).toHaveTextContent("frame.png");
 
     act(() => { vi.advanceTimersByTime(10_000); });
     rerender(<ThreadMessages messages={messages} isStreaming activeTurnId={turnId} />);
@@ -438,12 +441,11 @@ describe("ThreadMessages", () => {
 
     const note = screen.getByText("I will check that.");
     expect(note.tagName).toBe("STRONG");
-    expect(note.closest("[data-testid='activity-model-message']")).toBeInTheDocument();
-    expect(note.closest(".markdown-content")).toHaveClass("text-muted-foreground");
-    expect(within(screen.getByTestId("agent-activity-scroll")).getByText("I will check that.")).toBeVisible();
+    expect(note.closest("[data-testid='activity-model-message']")).toBeNull();
     expect(screen.getAllByText("I will check that.")).toHaveLength(1);
-    expect(within(screen.getByTestId("agent-activity-scroll")).queryByRole("button", { name: "Copy" }))
-      .not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Working/ })).toHaveAttribute("aria-expanded", "false");
+    expect(note.closest("[data-thread-display-unit]")?.querySelector("[data-assistant-footer]"))
+      .toBeNull();
   });
 
   it("projects a turn in causal order independently of streaming state", () => {
@@ -508,7 +510,8 @@ describe("ThreadMessages", () => {
 
     expect(order(units)).toEqual([
       "u1",
-      "activity:a1,t1,r1",
+      "a1",
+      "activity:t1,r1",
       "a2",
     ]);
 
@@ -517,10 +520,10 @@ describe("ThreadMessages", () => {
     );
     const firstAnswer = screen.getByText("I will inspect it.");
     const finalAnswer = screen.getByText("Inspection complete.");
-    const earlierActivity = screen.getByRole("button", { name: "Activity" });
+    const earlierActivity = screen.getByRole("button", { name: "Ran command" });
     const tailWorking = screen.getByRole("status", { name: /^Working(?: · |$)/ });
-    expect(firstAnswer.closest("[data-testid='activity-model-message']")).toBeInTheDocument();
-    expect(earlierActivity.compareDocumentPosition(firstAnswer) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(firstAnswer.closest("[data-testid='activity-model-message']")).toBeNull();
+    expect(firstAnswer.compareDocumentPosition(earlierActivity) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
     expect(earlierActivity.compareDocumentPosition(finalAnswer) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
@@ -529,7 +532,7 @@ describe("ThreadMessages", () => {
 
     rerender(<ThreadMessages messages={messages} isStreaming={false} activeTurnId={null} />);
     const completedActivity = screen.getByRole("button", { name: /worked/i });
-    expect(completedActivity.compareDocumentPosition(firstAnswer) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(firstAnswer.compareDocumentPosition(completedActivity) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
     expect(completedActivity.compareDocumentPosition(finalAnswer) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
@@ -625,16 +628,17 @@ describe("ThreadMessages", () => {
         : unit.message.id
     ))).toEqual([
       "user",
-      "activity:reasoning-before,ok-reasoning,ok,first-tool,second-tool,final-reasoning",
+      "activity:reasoning-before,ok-reasoning",
+      "ok",
+      "activity:first-tool,second-tool,final-reasoning",
       "final",
     ]);
-    expect(units.map((unit) => unit.sourceMessageCount)).toEqual([1, 5, 1]);
+    expect(units.map((unit) => unit.sourceMessageCount)).toEqual([1, 1, 1, 3, 1]);
 
     render(<ThreadMessages messages={messages} isStreaming={false} />);
     const activity = screen.getByRole("button", { name: /^Worked/ });
     expect(activity).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(activity);
-    expect(within(screen.getByTestId("agent-activity-scroll")).getByText("ok")).toBeVisible();
+    expect(screen.getByText("ok")).toBeVisible();
     expect(activity.compareDocumentPosition(screen.getByText("finished")) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
   });
@@ -770,8 +774,8 @@ describe("ThreadMessages", () => {
     const rows = Array.from(container.firstElementChild?.children ?? []);
 
     expect(rows).toHaveLength(2);
-    expect(rows[0]).not.toHaveClass("mt-2", "mt-4", "mt-5");
-    expect(rows[1]).toHaveClass("mt-4");
+    expect(rows[0]).not.toHaveClass("mt-2", "mt-3", "mt-4", "mt-5");
+    expect(rows[1]).toHaveClass("mt-3");
   });
 
   it("renders a fork boundary divider after the copied history", () => {
@@ -1128,14 +1132,14 @@ describe("ThreadMessages", () => {
     );
     const { rerender } = render(renderRun(messages.slice(0, 3)));
     expect(screen.getByRole("status", { name: /^Working(?: · |$)/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Searched the web" })).toBeInTheDocument();
 
     act(() => { vi.advanceTimersByTime(20_000); });
     rerender(renderRun(messages));
     // Guidance and later work move the live fold to the bottom; the state is
     // named once, so the transcript cannot show two progress claims at once.
     expect(screen.getAllByRole("button", { name: /^Working(?: · |$)/ })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Searched the web" })).toBeInTheDocument();
   });
 
   it("folds final answer reasoning into the preceding activity timeline", () => {
@@ -1577,13 +1581,18 @@ describe("ThreadMessages", () => {
     ];
 
     const units = buildDisplayUnits(messages);
-    expect(units).toHaveLength(2);
+    expect(units).toHaveLength(3);
     expect(units[0]).toMatchObject({
-      type: "activity",
-      messages: [{ id: "early", activityKind: "model" }, { id: "t1" }],
-      sourceMessageCount: 2,
+      type: "message",
+      message: { id: "early", content: "starting…", isStreaming: false },
+      sourceMessageCount: 1,
     });
     expect(units[1]).toMatchObject({
+      type: "activity",
+      messages: [{ id: "t1" }],
+      sourceMessageCount: 1,
+    });
+    expect(units[2]).toMatchObject({
       type: "message",
       message: { id: "late", content: "final reply" },
       sourceMessageCount: 1,
@@ -1599,10 +1608,10 @@ describe("ThreadMessages", () => {
 
     expect(screen.getAllByRole("button", { name: "Copy" })).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: "Fork" })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
-    const note = screen.getByText("starting…").closest("[data-testid='activity-model-message']");
+    const note = screen.getByText("starting…");
     expect(note).toBeVisible();
-    expect(note?.querySelector("[data-assistant-footer]")).toBeNull();
+    expect(note.closest("[data-testid='activity-model-message']")).toBeNull();
+    expect(note.closest("[data-thread-display-unit]")?.querySelector("[data-assistant-footer]")).toBeNull();
     expect(screen.getByText("final reply").closest("[data-testid='activity-model-message']")).toBeNull();
   });
 
@@ -1637,12 +1646,16 @@ describe("ThreadMessages", () => {
 
     const units = buildDisplayUnits(messages);
 
-    expect(units).toHaveLength(2);
+    expect(units).toHaveLength(3);
     expect(units[0]).toMatchObject({
-      type: "activity",
-      messages: [{ id: "early", activityKind: "model" }, { id: "t1" }],
+      type: "message",
+      message: { id: "early", content: "generated the file", isStreaming: false },
     });
     expect(units[1]).toMatchObject({
+      type: "activity",
+      messages: [{ id: "t1" }],
+    });
+    expect(units[2]).toMatchObject({
       type: "message",
       message: {
         id: "attachment",
@@ -1883,6 +1896,7 @@ describe("ThreadMessages", () => {
       .filter(Boolean);
 
     expect(assistantFlags).toEqual([
+      ["a1", false],
       ["a2", true],
       ["a3", true],
     ]);
@@ -2039,8 +2053,8 @@ describe("ThreadMessages", () => {
     );
 
     // Phase 2: after intermediate commentary and before the ComfyUI tool trace
-    // arrives, earlier inspection folds above the text and Working stays at the bottom.
-    const earlierFold = screen.getByRole("button", { name: "Activity" });
+    // arrives, earlier inspection shows its contextual summary above the text and Working stays at the bottom.
+    const earlierFold = screen.getByRole("button", { name: "Explored file" });
     const commentary = screen.getByText("Checked the project state first. Rendering style probes now.");
     const pendingBottom = screen.getByRole("status", { name: "Working · 45s" });
     expect(earlierFold.compareDocumentPosition(commentary) & Node.DOCUMENT_POSITION_FOLLOWING)
@@ -2048,7 +2062,7 @@ describe("ThreadMessages", () => {
     expect(commentary.compareDocumentPosition(pendingBottom) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
 
-    // Phase 3: the tool starts, moving the note into the fold above its progress.
+    // Phase 3: the tool starts, keeping the progress note visible inline above the live fold.
     act(() => { vi.advanceTimersByTime(143_000); });
     live.set("Rendering style probes now");
     rerender(
@@ -2061,15 +2075,15 @@ describe("ThreadMessages", () => {
       />,
     );
 
-    // The server's direction (the note's last sentence) heads the fold; the running step stays below.
     const liveComfyFold = screen.getByRole("button", { name: "Rendering style probes now · 3m 8s" });
-    expect(liveComfyFold).toHaveAttribute("aria-expanded", "true");
+    expect(liveComfyFold).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Explored file" })).toBeInTheDocument();
+    expect(commentary.compareDocumentPosition(liveComfyFold) & Node.DOCUMENT_POSITION_FOLLOWING)
+      .toBeTruthy();
+    fireEvent.click(liveComfyFold);
     const work = within(screen.getByTestId("agent-activity-scroll"));
-    const note = work.getByText("Checked the project state first. Rendering style probes now.");
     const progress = work.getByText(/Sampling step 9\/20/);
-    expect(note.compareDocumentPosition(progress) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(progress).toBeVisible();
     expect(screen.getByTestId("activity-progress-bar")).toHaveAttribute("aria-valuenow", "45");
 
@@ -2102,10 +2116,10 @@ describe("ThreadMessages", () => {
 
     expect(screen.queryByRole("button", { name: /^Working(?: · |$)/ })).toBeNull();
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Explored file" })).toBeInTheDocument();
     const completedComfy = screen.getByRole("button", { name: "Worked for 3m 8s" });
     const doneText = screen.getByText("All three style probes are ready.");
-    expect(completedComfy.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(commentary.compareDocumentPosition(completedComfy) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
     expect(completedComfy.compareDocumentPosition(doneText) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
@@ -2247,10 +2261,9 @@ describe("ThreadMessages", () => {
     );
 
     const units = Array.from(container.querySelectorAll("[data-thread-display-unit]"));
-    expect(units).toHaveLength(2);
-    expect(units[1]).toHaveClass("mt-5");
-    expect(units[1].querySelector("[data-assistant-footer]")).not.toBeInTheDocument();
-    expect(within(units[1]).getByText("First intermediate update.")).toBeVisible();
+    expect(units).toHaveLength(4);
+    expect(units[2].querySelector("[data-assistant-footer]")).not.toBeInTheDocument();
+    expect(within(units[2]).getByText("First intermediate update.")).toBeVisible();
   });
 
   it("keeps the Working shell mounted without remounting when the first activity step arrives", () => {

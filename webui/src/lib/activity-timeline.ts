@@ -325,9 +325,12 @@ function projectOrderedTurn(
         appendActivity(reasoningOnlyMessageFromAnswer(message), 0);
       }
       if (interim.has(message)) {
-        appendActivity({
-          ...stripInlineReasoning(message), activityKind: "model", isStreaming: false,
-        }, 1);
+        flushActivity();
+        flushAnswers();
+        answerSourceMessageCount += claimLeadingNoops();
+        answers.push({ ...stripInlineReasoning(message), isStreaming: false });
+        answerSourceMessageCount += 1;
+        flushAnswers();
         continue;
       }
       flushActivity();

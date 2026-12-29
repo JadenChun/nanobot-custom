@@ -79,6 +79,8 @@ interface MessageBubbleProps {
   isTurnStreaming?: boolean;
   /** Avoid reserving an empty footer slot under intermediate assistant updates while streaming. */
   suppressReservedFooter?: boolean;
+  /** Completely hide the assistant footer (Copy, Fork, timestamp, and reserved space). */
+  hideFooter?: boolean;
   /** Reveal this completed assistant body when its conversation enters history. */
   revealOnHistoryEntry?: boolean;
   /** When false, hide this message's copy button. Default true. */
@@ -528,6 +530,7 @@ export function MessageBubble({
   message,
   isTurnStreaming = false,
   suppressReservedFooter = false,
+  hideFooter = false,
   revealOnHistoryEntry = false,
   showCopyAction = true,
   cliApps = [],
@@ -726,7 +729,8 @@ export function MessageBubble({
   const showAssistantFooterRow =
     showCopyButton || showForkButton || showAssistantTimestamp;
   const showAssistantFooterSlot =
-    message.role === "assistant"
+    !hideFooter
+    && message.role === "assistant"
     && (!empty || hasReasoning || media.length > 0)
     && (showAssistantFooterRow || !suppressReservedFooter);
   return (

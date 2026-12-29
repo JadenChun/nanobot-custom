@@ -128,7 +128,8 @@ export function ActivityDisclosureStep({
           aria-hidden={!expanded}
           hidden={!expanded}
           className={cn(
-            "relative ml-[1.125rem] mt-1.5 mb-1 min-w-0 border-l border-border/45 pl-3.5 [overflow-wrap:anywhere]",
+            "relative mt-1.5 mb-1 min-w-0 border-l border-border/45 [overflow-wrap:anywhere]",
+            marker !== undefined && marker !== null ? "ml-[1.125rem] pl-3.5" : "ml-1.5 pl-3",
             bodyClassName,
           )}
         >

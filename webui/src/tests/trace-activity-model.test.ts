@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   describeTraceLine,
+  extractExitCode,
   traceLinesForMessage,
 } from "@/components/thread/activity/trace-activity-model";
 import type { GenericToolStatus } from "@/components/thread/activity/generic-tool-model";
@@ -108,6 +109,78 @@ describe("trace activity semantics", () => {
     expect(
       describeTrace('exec({"command":"git status --short"})', "done"),
     ).toMatchObject({ label: "Checked git status", detail: "" });
+  });
+
+  it("extracts non-zero shell exit codes inline without switching to failure copy", () => {
+    expect(extractExitCode("stdout\nExit code: 1\n")).toBe(1);
+    expect(extractExitCode("Exit code: 0")).toBe(0);
+    expect(extractExitCode("no code")).toBeNull();
+
+    expect(
+      describeTraceLine(
+        'exec({"command":"bun test","summary":"Run affected webui vitest suites"})',
+        "error",
+        "1 test failed\nExit code: 1",
+      ),
+    ).toMatchObject({
+      label: "Ran",
+      detail: "run affected webui vitest suites",
+      aside: "Exited with code 1",
+    });
+
+    expect(
+      describeTraceLine(
+        'exec({"command":"bun test"})',
+        "done",
+        "ok\nExit code: 0",
+      ),
+    ).toMatchObject({ label: "Ran tests", detail: "" });
+  });
+
+  it("formats background exec_session completions using the original command summary", () => {
+    const summaries = new Map([["sess-123", "run affected webui vitest suites"]]);
+    expect(
+      describeTraceLine(
+        'exec_session({"session_id":"sess-123","until_exit":true})',
+        "done",
+        "All passed\nExit code: 0",
+        undefined,
+        undefined,
+        summaries,
+      ),
+    ).toMatchObject({
+      label: "Run affected webui vitest suites finished",
+      detail: "",
+    });
+
+    expect(
+      describeTraceLine(
+        'exec_session({"session_id":"sess-123","until_exit":true})',
+        "error",
+        "Failed\nExit code: 2",
+        undefined,
+        undefined,
+        summaries,
+      ),
+    ).toMatchObject({
+      label: "Run affected webui vitest suites finished",
+      detail: "",
+      aside: "Exited with code 2",
+    });
+
+    expect(
+      describeTraceLine(
+        'exec_session({"session_id":"sess-123"})',
+        "running",
+        "Process running. session_id: sess-123",
+        undefined,
+        undefined,
+        summaries,
+      ),
+    ).toMatchObject({
+      label: "Waiting for",
+      detail: "run affected webui vitest suites",
+    });
   });
 });
 

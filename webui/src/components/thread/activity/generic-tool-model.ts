@@ -28,6 +28,7 @@ export interface GenericToolTrace {
   groupKey: string;
   fields: ToolField[];
   collectedSource: boolean;
+  lineRange?: string;
 }
 
 export interface GenericToolRunItem {
@@ -69,6 +70,7 @@ const EXCLUDED_TOOLS = new Set([
   "edit_file",
   "exec",
   "exec_command",
+  "exec_session",
   "execute_command",
   "run_cli_app",
   "run_command",
@@ -77,6 +79,7 @@ const EXCLUDED_TOOLS = new Set([
   "terminal",
   "web_fetch",
   "web_search",
+  "write_stdin",
   "x_search",
   "write_file",
 ]);
@@ -87,6 +90,7 @@ export function parseGenericToolTrace(line: string): GenericToolTrace | null {
   const family = toolFamily(call.name);
   const fields = safeFields(call.args);
   const collectedSource = fields.some((field) => isCollectedSourcePath(field.value));
+  const lineRange = family === "read" ? parseReadLineRange(call.args) : undefined;
   return {
     name: call.name,
     family,
@@ -95,6 +99,7 @@ export function parseGenericToolTrace(line: string): GenericToolTrace | null {
       : `${family}:${collectedSource ? "collected" : "workspace"}`,
     fields,
     collectedSource,
+    ...(lineRange ? { lineRange } : {}),
   };
 }
 
@@ -211,9 +216,9 @@ function activityLabel(
   if (family === "read") {
     return statusCopy(
       status,
-      collected ? "Reading source" : "Reading file",
-      collected ? "Read source" : "Read file",
-      collected ? "Could not read source" : "Could not read file",
+      collected ? "Reading source" : "Analyzing",
+      collected ? "Read source" : "Analyzed",
+      collected ? "Could not read source" : "Could not read",
     );
   }
   if (family === "memory") {
@@ -357,6 +362,34 @@ function humanizeToolName(name: string): string {
     .trim()
     .toLowerCase();
   return words ? `${words[0].toUpperCase()}${words.slice(1)}` : "tool action";
+}
+
+function parseReadLineRange(args: unknown): string | undefined {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  const pages = typeof record.pages === "string" ? record.pages.trim() : "";
+  if (pages) return `p.${pages}`;
+  const startLine = positiveInt(record.start_line);
+  const endLine = positiveInt(record.end_line);
+  if (startLine !== null) {
+    return endLine !== null && endLine >= startLine
+      ? `#L${startLine}-${endLine}`
+      : `#L${startLine}+`;
+  }
+  const offset = positiveInt(record.offset);
+  const limit = positiveInt(record.limit);
+  if (offset === null && limit === null) return undefined;
+  const start = offset ?? 1;
+  if (limit !== null) {
+    return `#L${start}-${start + limit - 1}`;
+  }
+  return `#L${start}+`;
+}
+
+function positiveInt(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const int = Math.floor(value);
+  return int >= 1 ? int : null;
 }
 
 function isCollectedSourcePath(value: string): boolean {

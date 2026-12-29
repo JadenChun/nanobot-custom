@@ -15,6 +15,7 @@ const DIRECTION_MAX_CHARS = 96;
 export function describeWorkingDirection(
   messages: UIMessage[],
   plan?: readonly GoalPlanStep[] | null,
+  fallbackNote?: string,
 ): string | undefined {
   const planStep = plan?.find((item) => item.status === "in_progress")?.step;
   if (planStep) return safeActivityDetail(planStep, DIRECTION_MAX_CHARS);
@@ -22,6 +23,10 @@ export function describeWorkingDirection(
     const message = messages[index];
     if (message.activityKind !== "model" || message.isStreaming) continue;
     const sentence = lastSentence(message.content);
+    if (sentence) return sentence;
+  }
+  if (fallbackNote) {
+    const sentence = lastSentence(fallbackNote);
     if (sentence) return sentence;
   }
   return undefined;

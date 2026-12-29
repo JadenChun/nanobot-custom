@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
@@ -161,6 +161,48 @@ describe("live plan card", () => {
     expect(items[1]).toHaveAttribute("aria-current", "step");
     expect(card.compareDocumentPosition(screen.getByRole("button", { name: /^Build the status line/ }))
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps the live header label stable when toggling expanded and collapsed", () => {
+    render(
+      <AgentActivityCluster
+        messages={[toolRow("t1", [{
+          phase: "start",
+          call_id: "c-mcp",
+          name: "mcp_comfy_generate_video",
+          arguments: { workflow: "wan" },
+        }])]}
+        isTurnStreaming
+        hasBodyBelow={false}
+        mcpPresets={[{
+          name: "comfy",
+          display_name: "ComfyUI",
+          category: "media",
+          description: "",
+          docs_url: "",
+          transport: "stdio",
+          requires: "",
+          note: "",
+          install_supported: true,
+          installed: true,
+          configured: true,
+          available: true,
+          status: "configured",
+          logo_url: null,
+          brand_color: null,
+          required_fields: [],
+          connection_summary: "",
+        }]}
+      />,
+    );
+
+    const toggle = screen.getByRole("button", { name: /Running ComfyUI · Generating video · wan/i });
+    const initialText = toggle.textContent;
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle.textContent).toBe(initialText);
   });
 
   it("stays out of settled folds and threads without a plan", () => {

@@ -9,14 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import {
-  CheckCircle2,
-  Clock3,
-  Layers,
-  Search,
   Server,
   Terminal,
-  Wrench,
-  type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -32,9 +26,12 @@ import {
   type ActivityDetailContent,
 } from "@/components/thread/activity/ActivityDisclosureStep";
 import { coalesceActivityMessages } from "@/components/thread/activity/activity-message-model";
+import { summarizeActivityCluster } from "@/components/thread/activity/activity-summary";
 import {
   compactActivityPath,
   redactShellCommand,
+  safeActivityDetail,
+  summarizeShellCommand,
 } from "@/components/thread/activity/activity-text";
 import { FileEditGroup, type FileEditSummary } from "@/components/thread/activity/FileEditRow";
 import { GenericToolRun } from "@/components/thread/activity/GenericToolRun";
@@ -199,6 +196,8 @@ interface AgentActivityClusterProps {
   defaultExpanded?: boolean;
   /** Optional alignment class for the Working / Worked header row. */
   headerClassName?: string;
+  /** Latest finished assistant note from earlier in the active turn (client-only fallback). */
+  fallbackDirectionNote?: string;
   /** Optional server-authoritative run state (overrides LiveRunStateContext when supplied). */
   runState?: RunState | null;
 }
@@ -224,6 +223,7 @@ export function AgentActivityCluster({
   childJump = null,
   defaultExpanded = false,
   headerClassName,
+  fallbackDirectionNote,
   runState: runStateProp,
 }: AgentActivityClusterProps) {
   const { t } = useTranslation();
@@ -266,17 +266,38 @@ export function AgentActivityCluster({
   const plan = isTurnStreaming && showTurnDuration && livePlan && livePlan.length > 0
     ? livePlan
     : null;
+  const hasServerWorkingDirection = Boolean(
+    effectiveRunState && "working_direction" in effectiveRunState,
+  );
   // A SuperAgent gateway sends its sanitized `working_direction` (null when it
   // withholds unsafe text); the header then shows only that, never raw notes.
   // A gateway without SuperAgent sends no such field, and the header keeps the
   // ordinary chat behaviour of summarizing the turn's own notes and plan.
   const liveDirection = useMemo(() => {
     if (!isTurnStreaming || !showTurnDuration) return undefined;
-    if (effectiveRunState && "working_direction" in effectiveRunState) {
-      return effectiveRunState.working_direction ?? undefined;
+    if (hasServerWorkingDirection) {
+      return effectiveRunState?.working_direction ?? undefined;
     }
-    return describeWorkingDirection(activityMessages, plan);
-  }, [activityMessages, effectiveRunState, isTurnStreaming, plan, showTurnDuration]);
+    return describeWorkingDirection(activityMessages, plan, fallbackDirectionNote);
+  }, [
+    activityMessages,
+    effectiveRunState,
+    fallbackDirectionNote,
+    hasServerWorkingDirection,
+    isTurnStreaming,
+    plan,
+    showTurnDuration,
+  ]);
+  const clusterSummary = useMemo(
+    () => (showTurnDuration ? null : summarizeActivityCluster({
+      messages: activityMessages,
+      fileEditsCount: fileCount,
+      cliRunsCount: cliCount,
+      mcpRuns,
+      reasoningSteps,
+    })),
+    [activityMessages, cliCount, fileCount, mcpRuns, reasoningSteps, showTurnDuration],
+  );
 
   const [userToggledOuter, setUserToggledOuter] = useState(false);
   const [outerOpenLocal, setOuterOpenLocal] = useState(false);
@@ -331,21 +352,25 @@ export function AgentActivityCluster({
     ? 0
     : Math.max(0, Math.ceil(retryStatus.next_retry_at - now / 1000));
   const liveRunningWork = useMemo(() => {
-    if (!isTurnStreaming || !showTurnDuration || outerExpanded) return null;
+    if (!isTurnStreaming || !showTurnDuration || hasServerWorkingDirection) return null;
     return describeRunningWork(activityMessages, mcpPresets);
-  }, [activityMessages, isTurnStreaming, mcpPresets, outerExpanded, showTurnDuration]);
-  // Live work names the agent's direction; when folded under a live plan (or
-  // with no direction yet), surface the active tool + elapsed time on one line.
-  const liveLabel = liveRunningWork && (!liveDirection || plan !== null)
-    ? (
-        /^running\b/i.test(liveRunningWork.label)
-          ? liveRunningWork.label
-          : t("message.activityRunning", {
-              label: liveRunningWork.label,
-              defaultValue: "Running {{label}}",
-            })
-      )
-    : liveDirection || t("message.activityWorking", { defaultValue: "Working" });
+  }, [activityMessages, hasServerWorkingDirection, isTurnStreaming, mcpPresets, showTurnDuration]);
+  // Live work names the agent's direction; never swap text when toggling open/closed.
+  // When a SuperAgent gateway supplies working_direction (even null), strictly honor it.
+  const liveLabel = hasServerWorkingDirection
+    ? (liveDirection || t("message.activityWorking", { defaultValue: "Working" }))
+    : liveDirection
+      ? liveDirection
+      : liveRunningWork
+        ? (
+            /^running\b/i.test(liveRunningWork.label)
+              ? liveRunningWork.label
+              : t("message.activityRunning", {
+                  label: liveRunningWork.label,
+                  defaultValue: "Running {{label}}",
+                })
+          )
+        : t("message.activityWorking", { defaultValue: "Working" });
   const elapsedLabel = isTurnStreaming
     ? liveLabel
     : durationMs <= 0
@@ -355,7 +380,7 @@ export function AgentActivityCluster({
           defaultValue: "Worked for {{duration}}",
         });
   const activityLabel = !showTurnDuration
-    ? t("message.activityGroup", { defaultValue: "Activity" })
+    ? (clusterSummary || t("message.activityGroup", { defaultValue: "Activity" }))
     : retryStatus?.state === "exhausted"
       ? t("message.retryExhausted", {
           error: retryError,
@@ -626,6 +651,7 @@ function ActivityMessageTimeline({
   delegatedStatusAvailable: boolean;
 }) {
   const items: ReactNode[] = [];
+  const sessionSummaryById = useMemo(() => collectExecSessionSummaries(messages), [messages]);
   // A trailing child row does not end the parent's current step.
   const lastStepIndex = messages.reduce(
     (last, message, index) => message.kind === "delegated_child" ? last : index,
@@ -678,6 +704,8 @@ function ActivityMessageTimeline({
             active={active && (index === lastStepIndex || hasRunningToolEvent(message))}
             cliAppsByName={cliAppsByName}
             mcpPresetsByName={mcpPresetsByName}
+            sessionSummaryById={sessionSummaryById}
+            onOpenFilePreview={onOpenFilePreview}
           />
           <FileEditGroup
             edits={fileEdits}
@@ -733,10 +761,14 @@ function ActivityTraceList({
   lines,
   active,
   stateByLine,
+  sessionSummaryById,
+  onOpenFilePreview,
 }: {
   lines: string[];
   active: boolean;
   stateByLine?: Map<string, GenericToolState>;
+  sessionSummaryById?: Map<string, string>;
+  onOpenFilePreview?: (path: string) => void;
 }) {
   const items: ReactNode[] = [];
   let genericItems: GenericToolRunItem[] = [];
@@ -748,6 +780,7 @@ function ActivityTraceList({
       <GenericToolRun
         key={`generic-tool:${genericItems[0].trace.groupKey}:${genericStartIndex}`}
         items={genericItems}
+        onOpenFilePreview={onOpenFilePreview}
       />,
     );
     genericItems = [];
@@ -778,6 +811,7 @@ function ActivityTraceList({
         line={line}
         active={active && index === lines.length - 1}
         state={stateByLine?.get(canonicalToolTrace(line))}
+        sessionSummaryById={sessionSummaryById}
       />,
     );
   });
@@ -795,11 +829,15 @@ function ActivityTraceTimeline({
   active,
   cliAppsByName,
   mcpPresetsByName,
+  sessionSummaryById,
+  onOpenFilePreview,
 }: {
   message: UIMessage;
   active: boolean;
   cliAppsByName: Map<string, CliAppInfo>;
   mcpPresetsByName: Map<string, McpPresetInfo>;
+  sessionSummaryById?: Map<string, string>;
+  onOpenFilePreview?: (path: string) => void;
 }) {
   const lines = traceLines(message);
   const cliRunsByLine = cliRunMapByTraceLine(message);
@@ -819,6 +857,8 @@ function ActivityTraceTimeline({
         lines={normalLines}
         active={active}
         stateByLine={genericStateByLine}
+        sessionSummaryById={sessionSummaryById}
+        onOpenFilePreview={onOpenFilePreview}
       />,
     );
     normalLines = [];
@@ -921,21 +961,23 @@ function ActivityTraceRow({
   line,
   active,
   state,
+  sessionSummaryById,
 }: {
   line: string;
   active: boolean;
   state?: GenericToolState;
+  sessionSummaryById?: Map<string, string>;
 }) {
   const status = state?.status ?? (active ? "running" : "done");
-  const trace = describeTraceLine(line, status, state?.result, state?.args);
+  const trace = describeTraceLine(
+    line,
+    status,
+    state?.result,
+    state?.args,
+    state?.error,
+    sessionSummaryById,
+  );
   const rowActive = status === "running" && active;
-  const Icon = trace.icon === "clock" ? Clock3 : (trace.kind === "search"
-    ? Search
-    : trace.kind === "done"
-      ? CheckCircle2
-      : trace.kind === "tool"
-        ? Wrench
-        : Layers);
   if (trace.url && trace.host) {
     return (
       <WebActivityRow
@@ -950,12 +992,20 @@ function ActivityTraceRow({
   }
   const detail = buildTraceDetail(line, trace, state);
   const hasDetails = hasActivityDetailContent(detail);
-  const label = [trace.label, trace.detail].filter(Boolean).join(" ");
+  const baseLabel = [trace.label, trace.detail].filter(Boolean).join(" ");
+  const label = trace.aside ? `${baseLabel} · ${trace.aside}` : baseLabel;
+  const calmExitCode = Boolean(trace.aside?.startsWith("Exited with code"));
+  const tone = calmExitCode
+    ? "neutral"
+    : status === "error"
+      ? "error"
+      : status === "done"
+        ? "success"
+        : "active";
   return (
     <ActivityDisclosureStep
-      marker={<TraceIconMark trace={trace} fallbackIcon={Icon} active={rowActive} />}
       active={rowActive && trace.kind !== "done"}
-      tone={status === "error" ? "error" : status === "done" ? "success" : "active"}
+      tone={tone}
       label={label}
       hasDetails={hasDetails}
     >
@@ -1063,28 +1113,54 @@ function toolProgressError(error: unknown): string | undefined {
   return undefined;
 }
 
-function TraceIconMark({
-  trace,
-  fallbackIcon: FallbackIcon,
-  active,
-}: {
-  trace: TraceDescription;
-  fallbackIcon: LucideIcon;
-  active: boolean;
-}) {
-  return (
-    <FallbackIcon
-      className={cn(
-        "h-3.5 w-3.5 shrink-0",
-        trace.kind === "done"
-          ? "text-emerald-500/75"
-          : active
-            ? "text-muted-foreground/75"
-            : "text-muted-foreground/45",
-      )}
-      aria-hidden
-    />
-  );
+function collectExecSessionSummaries(messages: UIMessage[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const message of messages) {
+    if (message.kind !== "trace") continue;
+    const argsByCallId = new Map<string, Record<string, unknown>>();
+    for (const event of message.toolEvents ?? []) {
+      const name = toolEventName(event).toLowerCase().split(".").pop() || "";
+      if (!/^(exec|exec_command|execute_command|run_command|run_shell|shell|terminal|bash|sh)$/.test(name)) {
+        continue;
+      }
+      if (event.call_id && event.arguments !== undefined) {
+        const parsed = parseToolEventArguments(event);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          argsByCallId.set(event.call_id, parsed as Record<string, unknown>);
+        }
+      }
+      if (typeof event.result !== "string") continue;
+      const match = /\bsession_id:\s*([a-zA-Z0-9_-]+)/.exec(event.result);
+      if (!match) continue;
+      const sessionId = match[1]!;
+      const directArgs = event.arguments !== undefined ? parseToolEventArguments(event) : undefined;
+      const record = (
+        directArgs && typeof directArgs === "object" && !Array.isArray(directArgs)
+          ? directArgs as Record<string, unknown>
+          : event.call_id
+            ? argsByCallId.get(event.call_id)
+            : undefined
+      );
+      if (!record) continue;
+      const rawSummary =
+        (typeof record.description === "string" && record.description.trim())
+        || (typeof record.summary === "string" && record.summary.trim())
+        || "";
+      if (rawSummary) {
+        const cleaned = safeActivityDetail(rawSummary, 84).trim().replace(/\.+$/, "");
+        if (cleaned) map.set(sessionId, cleaned);
+        continue;
+      }
+      const rawCmd =
+        (typeof record.command === "string" && record.command.trim())
+        || (typeof record.cmd === "string" && record.cmd.trim())
+        || "";
+      if (rawCmd) {
+        map.set(sessionId, summarizeShellCommand(rawCmd));
+      }
+    }
+  }
+  return map;
 }
 
 const CLI_RUN_TOOL_NAMES = new Set(["run_cli_app", "cli_anything_run"]);

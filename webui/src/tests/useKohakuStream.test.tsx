@@ -4518,13 +4518,16 @@ describe("useKohakuStream", () => {
       ...turn, event: "message", kind: "tool_hint", text: "", turn_seq: 3,
       tool_events: [{ ...call, phase: "start" }],
     }));
-    const interimUnits = [{
-      type: "activity",
-      messages: [
-        { content: "I'll read that", activityKind: "model", isStreaming: false },
-        { role: "tool", kind: "trace" },
-      ],
-    }];
+    const interimUnits = [
+      {
+        type: "message",
+        message: { content: "I'll read that", isStreaming: false },
+      },
+      {
+        type: "activity",
+        messages: [{ role: "tool", kind: "trace" }],
+      },
+    ];
     expect(result.current.isStreaming).toBe(true);
     expect(normalizeActivityTimeline(result.current.messages)).toMatchObject(interimUnits);
 
@@ -4547,10 +4550,11 @@ describe("useKohakuStream", () => {
     expect(result.current.messages.every((message) => !message.isStreaming)).toBe(true);
     expect(onTurnEnd).toHaveBeenCalledTimes(1);
     expect(normalizeActivityTimeline(result.current.messages)).toMatchObject([
+      interimUnits[0],
       {
         type: "activity",
         messages: [
-          ...interimUnits[0].messages,
+          { role: "tool", kind: "trace" },
           { role: "tool", kind: "trace", toolEvents: [{ call_id: "read-1", phase: "end" }] },
         ],
       },

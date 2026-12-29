@@ -152,7 +152,7 @@ export function ThinkingReasoningShell({
                   active ? "max-h-[min(42vh,360px)]" : "max-h-[min(60vh,520px)]",
                 )}
               >
-                <div ref={contentRef} className="flex flex-col gap-1 pl-1.5">
+                <div ref={contentRef} className="flex flex-col gap-1.5 pl-0">
                   {children}
                 </div>
               </div>

@@ -1489,7 +1489,8 @@ describe("ThreadShell", () => {
     // Child activity opens unfolded, like a live turn in the main chat.
     expect(await within(dialog).findByRole("button", { name: /^Worked(?: for .+)?$/ }))
       .toHaveAttribute("aria-expanded", "true");
-    expect(await within(dialog).findByText("Read file README.md")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Analyzed")).toBeInTheDocument();
+    expect(within(dialog).getByTestId("activity-read-file-reference")).toHaveTextContent("README.md");
     fireEvent.keyDown(window, { key: "Escape" });
 
     await waitFor(() => expect(screen.getByRole("button", {

@@ -140,10 +140,5 @@ export function describeRunningWork(
       ...(percent !== null ? { percent } : {}),
     };
   }
-  if (!name) return null;
-  return {
-    label: titleFromPresetName(name),
-    ...(message ? { message } : {}),
-    ...(percent !== null ? { percent } : {}),
-  };
+  return null;
 }

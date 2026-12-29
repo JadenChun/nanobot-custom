@@ -529,7 +529,7 @@ describe("DelegatedChildHistoryOverlay child history", () => {
       expandActivity();
       const text = screen.getByRole("dialog").textContent ?? "";
       expect(text).toContain("Searched files");
-      expect(text).toContain("Read file");
+      expect(text).toContain("Analyzed");
       expect(text).toContain("Found files");
       expect(text).toMatch(/Ran |Searched/);
       expect(text).not.toContain("Completed step");

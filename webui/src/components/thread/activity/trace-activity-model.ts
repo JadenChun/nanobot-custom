@@ -10,6 +10,7 @@ export interface TraceDescription {
   kind: "search" | "tool" | "done" | "trace";
   label: string;
   detail: string;
+  aside?: string;
   icon?: "clock";
   url?: string;
   host?: string;
@@ -39,6 +40,8 @@ export function describeTraceLine(
   status: GenericToolStatus,
   result?: unknown,
   toolArgs?: unknown,
+  error?: unknown,
+  sessionSummaryById?: Map<string, string>,
 ): TraceDescription {
   const trimmed = line.trim();
   const functionMatch = /^([a-zA-Z0-9_.-]+)\((.*)\)$/.exec(trimmed);
@@ -70,7 +73,10 @@ export function describeTraceLine(
       host: parsedUrl ? displayWebHost(parsedUrl.hostname) : undefined,
     };
   }
-  if (isShellTraceName(name)) return describeShellTrace(args, trimmed, status, toolArgs);
+  if (isShellTraceName(name)) return describeShellTrace(args, trimmed, status, toolArgs, result, error);
+  if (name === "exec_session" || name === "write_stdin") {
+    return describeExecSessionTrace(args, status, toolArgs, result, error, sessionSummaryById);
+  }
   if (name === "write_file") {
     return describeFileMutationTrace(args, status, "Writing file", "Wrote file", "Could not write file");
   }
@@ -110,12 +116,30 @@ function webPageTitle(result: unknown): string {
   return heading ? safeActivityDetail(heading) : "";
 }
 
+export function extractExitCode(result?: unknown, error?: unknown): number | null {
+  for (const candidate of [result, error]) {
+    if (typeof candidate !== "string") continue;
+    const match = /(?:^|\n)Exit code:\s*(-?\d+)\b/i.exec(candidate);
+    if (match) {
+      const code = Number.parseInt(match[1]!, 10);
+      if (Number.isFinite(code)) return code;
+    }
+  }
+  return null;
+}
+
 function describeShellTrace(
   args: string,
   fallback: string,
   status: GenericToolStatus,
   toolArgs?: unknown,
+  result?: unknown,
+  error?: unknown,
 ): TraceDescription {
+  const exitCode = status === "running" ? null : extractExitCode(result, error);
+  const effectiveStatus: GenericToolStatus =
+    exitCode !== null && exitCode !== 0 ? "done" : status;
+  const aside = exitCode !== null && exitCode !== 0 ? `Exited with code ${exitCode}` : undefined;
   const description =
     shellFieldFromToolArgs(toolArgs, ["description", "summary"])
     || traceFieldFromArgs(args, ["description", "summary"]);
@@ -124,8 +148,9 @@ function describeShellTrace(
     if (cleaned) {
       return {
         kind: "tool",
-        label: statusCopy(status, "Running", "Ran", "Failed"),
+        label: statusCopy(effectiveStatus, "Running", "Ran", "Failed"),
         detail: cleaned,
+        ...(aside ? { aside } : {}),
       };
     }
   }
@@ -137,22 +162,71 @@ function describeShellTrace(
     return {
       kind: "tool",
       label: statusCopy(
-        status,
+        effectiveStatus,
         "Checking current time",
         "Checked current time",
         "Could not check current time",
       ),
       detail: "",
       icon: "clock",
+      ...(aside ? { aside } : {}),
     };
   }
-  const inferred = inferShellIntent(command, status);
-  if (inferred) return inferred;
+  const inferred = inferShellIntent(command, effectiveStatus);
+  if (inferred) {
+    return aside ? { ...inferred, aside } : inferred;
+  }
   return {
     kind: "tool",
-    label: statusCopy(status, "Running command", "Ran command", "Command failed"),
+    label: statusCopy(effectiveStatus, "Running command", "Ran command", "Command failed"),
     detail: summarizeShellCommand(command),
+    ...(aside ? { aside } : {}),
   };
+}
+
+function describeExecSessionTrace(
+  args: string,
+  status: GenericToolStatus,
+  toolArgs?: unknown,
+  result?: unknown,
+  error?: unknown,
+  sessionSummaryById?: Map<string, string>,
+): TraceDescription {
+  const sessionId =
+    shellFieldFromToolArgs(toolArgs, ["session_id"])
+    || traceFieldFromArgs(args, ["session_id"]);
+  const resolved = sessionId ? sessionSummaryById?.get(sessionId) : undefined;
+  const exitCode = status === "running" ? null : extractExitCode(result, error);
+  if (exitCode !== null) {
+    const title = resolved ? capitalizeSentence(resolved) : "Command";
+    return {
+      kind: "tool",
+      label: `${title} finished`,
+      detail: "",
+      ...(exitCode !== 0 ? { aside: `Exited with code ${exitCode}` } : {}),
+    };
+  }
+  if (resolved) {
+    return {
+      kind: "tool",
+      label: statusCopy(status, "Waiting for", "Checked", "Could not check"),
+      detail: resolved,
+    };
+  }
+  const shortId = sessionId && sessionId.length > 16
+    ? `${sessionId.slice(0, 7)}…${sessionId.slice(-5)}`
+    : sessionId;
+  return {
+    kind: "tool",
+    label: statusCopy(status, "Continuing command", "Continued command", "Could not continue command"),
+    detail: shortId,
+  };
+}
+
+function capitalizeSentence(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return trimmed[0]!.toUpperCase() + trimmed.slice(1);
 }
 
 function shellFieldFromToolArgs(toolArgs: unknown, keys: string[]): string {

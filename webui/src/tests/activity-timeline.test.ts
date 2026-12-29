@@ -13,19 +13,27 @@ const tool = (id: string, turnSeq: number, overrides: Partial<UIMessage> = {}): 
 });
 
 describe("interim assistant text", () => {
-  it("uses the tool's causal order and preserves one final answer and the source count", () => {
+  it("uses the tool's causal order and keeps interim prose inline with accurate source counts", () => {
     const note = reply("Checking the result", 1, { reasoning: "Find supporting records" });
     const work = tool("tool", 2);
     const answer = reply("Final answer", 3);
     expect(normalizeActivityTimeline([note, answer, work])).toEqual([
       expect.objectContaining({
         type: "activity",
-        sourceMessageCount: 2,
+        sourceMessageCount: 0,
         messages: [
           expect.objectContaining({ reasoning: "Find supporting records", content: "" }),
-          expect.objectContaining({ id: note.id, content: note.content, activityKind: "model" }),
-          work,
         ],
+      }),
+      expect.objectContaining({
+        type: "message",
+        sourceMessageCount: 1,
+        message: expect.objectContaining({ id: note.id, content: note.content, isStreaming: false }),
+      }),
+      expect.objectContaining({
+        type: "activity",
+        sourceMessageCount: 1,
+        messages: [work],
       }),
       expect.objectContaining({
         type: "message", sourceMessageCount: 1, message: expect.objectContaining({ id: answer.id }),
@@ -34,7 +42,7 @@ describe("interim assistant text", () => {
     expect(note.activityKind).toBeUndefined();
   });
 
-  it("reclassifies the live answer when work starts and keeps it in activity on completion", () => {
+  it("splits the live answer inline when work starts and keeps it visible on completion", () => {
     const streaming = reply("I'll read it now", 1, { isStreaming: true });
     const call = { call_id: "read-1", name: "read_file" };
     expect(normalizeActivityTimeline([streaming])[0]).toMatchObject({
@@ -43,10 +51,10 @@ describe("interim assistant text", () => {
     for (const phase of ["start", "progress", "end"]) {
       expect(normalizeActivityTimeline([
         streaming, tool("tool", 2, { toolEvents: [{ ...call, phase }] }),
-      ])).toMatchObject([{
-        type: "activity",
-        messages: [{ id: streaming.id, activityKind: "model", isStreaming: false }, { id: "tool" }],
-      }]);
+      ])).toMatchObject([
+        { type: "message", message: { id: streaming.id, isStreaming: false } },
+        { type: "activity", messages: [{ id: "tool" }] },
+      ]);
     }
   });
 
@@ -81,7 +89,8 @@ describe("interim assistant text", () => {
     const trace = tool("trace", 2, legacy);
     const answer = reply("Done", 3, legacy);
     expect(normalizeActivityTimeline([note, trace, answer])).toMatchObject([
-      { type: "activity", messages: [{ id: note.id, activityKind: "model" }, { id: trace.id }] },
+      { type: "message", message: { id: note.id } },
+      { type: "activity", messages: [{ id: trace.id }] },
       { type: "message", message: { id: answer.id } },
     ]);
     expect(normalizeActivityTimeline([answer, trace])[0]).toMatchObject({
