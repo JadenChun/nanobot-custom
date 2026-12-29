@@ -20,11 +20,12 @@ from kohaku.agent.tools.exec_session import (
     ExecSessionTool,
     ListExecSessionsTool,
     _BoundedOutputBuffer,
+    _ExecSession,
     _SessionPoll,
     _truncate_output,
 )
 from kohaku.agent.tools.registry import is_tool_error_result
-from kohaku.agent.tools.shell import ExecTool
+from kohaku.agent.tools.shell import ExecProcessStopped, ExecTool
 
 
 def _python_command(code: str) -> str:
@@ -1422,4 +1423,54 @@ async def test_stopping_waits_for_a_launch_and_ends_it(tmp_path, monkeypatch, st
         assert manager._sessions == {}
     finally:
         release.set()
+        await manager.close_all()
+
+
+@pytest.mark.asyncio
+async def test_exec_yield_time_ms_cancellation_raises_exec_process_stopped_when_quiescent(tmp_path):
+    manager = ExecSessionManager()
+    exec_tool = ExecTool(working_dir=str(tmp_path), timeout=5, session_manager=manager)
+    task = asyncio.create_task(
+        exec_tool.execute(
+            command=_python_command("import time; time.sleep(5)"),
+            yield_time_ms=5000,
+        )
+    )
+    try:
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(ExecProcessStopped):
+            await task
+        assert manager._sessions == {}
+    finally:
+        await manager.close_all()
+
+
+@pytest.mark.asyncio
+async def test_exec_yield_time_ms_cancellation_stays_plain_cancelled_when_kill_unsettled(
+    tmp_path, monkeypatch,
+):
+    manager = ExecSessionManager()
+    exec_tool = ExecTool(working_dir=str(tmp_path), timeout=5, session_manager=manager)
+    real_kill = _ExecSession.kill
+
+    async def failing_kill(self):
+        raise RuntimeError("owned process tree did not settle")
+
+    monkeypatch.setattr(_ExecSession, "kill", failing_kill)
+    task = asyncio.create_task(
+        exec_tool.execute(
+            command=_python_command("import time; time.sleep(5)"),
+            yield_time_ms=5000,
+        )
+    )
+    try:
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError) as exc_info:
+            await task
+        assert not isinstance(exc_info.value, ExecProcessStopped)
+        assert len(manager._sessions) == 1
+    finally:
+        monkeypatch.setattr(_ExecSession, "kill", real_kill)
         await manager.close_all()

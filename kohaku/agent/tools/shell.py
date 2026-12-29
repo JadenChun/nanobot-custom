@@ -1218,8 +1218,6 @@ class ExecTool(Tool):
                 grant_snapshot=prepared.grant_snapshot,
                 max_output_chars=max_len,
             )
-        except asyncio.CancelledError as exc:
-            raise ExecProcessStopped() from exc
         except Exception as exc:
             return ToolResult.error(f"Error executing command: {_error_text(exc)}")
 

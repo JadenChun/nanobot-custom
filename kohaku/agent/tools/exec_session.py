@@ -689,6 +689,7 @@ class ExecSessionManager:
         stdin_devnull: bool = False,
     ) -> tuple[str, _SessionPoll]:
         ownership_transferred = False
+        spawn_attempted = False
         effective_logical_cwd = logical_cwd or cwd
         shown_command = display_command or command
         try:
@@ -723,6 +724,7 @@ class ExecSessionManager:
                         self._spawn if confinement is None
                         else functools.partial(self._spawn, confinement=confinement)
                     )
+                    spawn_attempted = True
                     process = await spawn(
                         command,
                         cwd,
@@ -762,9 +764,13 @@ class ExecSessionManager:
                 monitor = asyncio.create_task(self._watch_completion(session, sink, initial))
                 self._monitors[session_id] = monitor
                 monitor.add_done_callback(self._monitor_done)
-        except BaseException:
+        except BaseException as exc:
             if native_admission is not None and not ownership_transferred:
                 native_admission.cancel_if_unlaunched()
+            if isinstance(exc, asyncio.CancelledError) and not spawn_attempted:
+                from kohaku.agent.tools.shell import ExecProcessStopped
+
+                raise ExecProcessStopped() from exc
             raise
 
         session.begin_foreground_poll()
@@ -775,14 +781,25 @@ class ExecSessionManager:
                 max_output_chars,
                 wait_seconds=foreground_wait_s,
             )
-        except BaseException:
+        except BaseException as exc:
             session.end_foreground_poll(consumed=False)
             initial.set_result(None)
             session.request_stop("initial_turn_interrupted")
-            await session.kill()
-            await asyncio.shield(monitor)
+            try:
+                await session.kill()
+                await asyncio.shield(monitor)
+            except BaseException as cleanup_exc:
+                if isinstance(exc, asyncio.CancelledError):
+                    raise asyncio.CancelledError(
+                        "process tree did not settle"
+                    ) from cleanup_exc
+                raise
             async with self._lock:
                 self._sessions.pop(session_id, None)
+            if isinstance(exc, asyncio.CancelledError):
+                from kohaku.agent.tools.shell import ExecProcessStopped
+
+                raise ExecProcessStopped() from exc
             raise
         session.end_foreground_poll(consumed=poll.done)
         if not poll.done:
