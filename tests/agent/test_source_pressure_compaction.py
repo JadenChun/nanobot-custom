@@ -1278,6 +1278,8 @@ async def test_proactive_compaction_transient_520_fails_open_while_validation_er
         assert messages == before_msgs(state)
         assert state.source_compaction.attempts[-1].status == 'failed'
         assert state.source_compaction.attempts[-1].failure_reason == 'summary_provider_error'
+        assert state.source_compaction.attempts[-1].failure_status_code == 520
+        assert state.source_compaction.attempts[-1].failure_error_category == 'server_error'
         assert owner.read_snapshot() == before
 
         # Genuine SourceValidationError must never be swallowed by fail-open.
@@ -1290,6 +1292,149 @@ async def test_proactive_compaction_transient_520_fails_open_while_validation_er
                 transcript=state.source_compaction.raw_messages,
                 tool_definitions=None,
             )
+
+
+async def test_proactive_compaction_404_surfaces_provider_error_instead_of_context_exceeded(store):
+    from loguru import logger
+
+    logs: list[str] = []
+    sink_id = logger.add(lambda msg: logs.append(str(msg)), level='DEBUG')
+    try:
+        async with acquire_execution(store, 'test:compact', run_id='run-404') as owner:
+            writer = SourceTurnWriter(store.source, owner, run_id='run-404')
+            state = pressure_state(writer, chunks=8)
+            secret_marker = 'sk-secret-do-not-log'
+            state.config.provider.response = LLMResponse(
+                content=f'model not found: {secret_marker}',
+                finish_reason='error',
+                error_status_code=404,
+            )
+            before = owner.read_snapshot()
+            with pytest.raises(SourceCompactionUnavailableError) as exc_info:
+                await prepare(state)
+            err = exc_info.value
+            assert err.reason == 'summary_provider_error'
+            assert err.error_status_code == 404
+            assert err.error_category == 'invalid_request'
+            assert err.is_provider_failure
+            assert 'HTTP 404' in err.user_message()
+            assert secret_marker not in err.user_message()
+            metrics = state.source_compaction.attempts[-1]
+            assert metrics.status == 'failed'
+            assert metrics.failure_reason == 'summary_provider_error'
+            assert metrics.failure_status_code == 404
+            assert metrics.failure_error_category == 'invalid_request'
+            assert owner.read_snapshot() == before
+    finally:
+        logger.remove(sink_id)
+
+    joined = '\n'.join(logs)
+    assert 'failure_status_code=404' in joined
+    assert 'failure_error_category=invalid_request' in joined
+    assert 'sk-secret-do-not-log' not in joined
+
+
+async def test_estimated_compat_borderline_soft_admission_preserves_flag_with_selected_route(store):
+    async with acquire_execution(store, 'test:compact', run_id='run-soft-route') as owner:
+        writer = SourceTurnWriter(store.source, owner, run_id='run-soft-route')
+        state = pressure_state(writer, chunks=1)
+        provider = OpenAICompatProvider(
+            api_key='fixture-credential',
+            api_base='http://manager.test/v1',
+            default_model='muse-test',
+            provider_name='local_manager',
+            spec=find_by_name('local_manager'),
+            timeout=60.0,
+        )
+        generation = GenerationSettings(max_tokens=128, temperature=0.0)
+        provider.generation = generation
+        state.config.provider = provider
+        state.config.model = 'muse-test'
+        state.config.max_tokens = generation.max_tokens
+        state.config.generation = generation
+
+        # Measure exact estimated_compat token count with a large window first.
+        probe_ctx = ProviderCallContext(
+            request_limits=derive_provider_request_limits(50_000, generation.max_tokens),
+            context_window_tokens=50_000,
+        )
+        # Add enough text to eligible history (before the last user message) so
+        # fixed prefix fits while total input exceeds input_limit (window - 128 - 1024)
+        # and stays within 1.15 * window.
+        writer.append_message({'role': 'assistant', 'content': 'borderline token text ' * 600})
+        writer.append_message({'role': 'user', 'content': 'continue'})
+        nodes = source_nodes(writer.owner.read_snapshot().events)
+        active = SourceTranscript((RuntimeNode('policy', {'role': 'system', 'content': 'policy'}), *nodes))
+        state.source = SourceRequestLedger(active, initial_eligible_ids=frozenset(n.event_id for n in nodes[:-1]))
+        state.source_compaction.raw_messages[:] = active.messages()
+
+        preview = provider.preview_request_budget(
+            messages=active.messages(),
+            tools=None,
+            model='muse-test',
+            generation=generation,
+            provider_context=probe_ctx,
+            stream=False,
+        )
+        assert preview is not None
+        assert preview.measurement.source == 'estimated_compat'
+        # Set window so input_tokens exceeds input_limit (window - 128 - 1024)
+        # while staying within 1.15 * window.
+        measured = preview.measurement.input_tokens
+        borderline_window = measured + 500
+        state.config.context_window_tokens = borderline_window
+        state.source_compaction.runtime = replace(
+            state.source_compaction.runtime,
+            provider=provider,
+            model='muse-test',
+            generation=generation,
+            context_window_tokens=borderline_window,
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                404,
+                json={'error': {'message': 'model not found'}},
+                request=request,
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            provider._client = AsyncOpenAI(
+                api_key='fixture-credential',
+                base_url='http://manager.test/v1',
+                http_client=http_client,
+                max_retries=0,
+            )
+            prepared, final_context = await prepare(state)
+
+        assert prepared == active.messages()
+        assert final_context is not None
+        assert final_context.selected_route is not None
+        assert final_context.request_limits is not None
+        assert final_context.request_limits.soft_token_admission is True
+        assert state.source_compaction.attempts[-1].failure_status_code == 404
+        assert state.source_compaction.attempts[-1].failure_error_category == 'invalid_request'
+
+        _sdk_kwargs, body = provider._prepare_chat_request(
+            prepared,
+            None,
+            'muse-test',
+            generation.max_tokens,
+            generation.temperature,
+            generation.reasoning_effort,
+            None,
+            stream=False,
+            provider_context=final_context,
+        )
+        admitted = provider.validate_finalized_request(
+            body,
+            transport='openai_chat_completions',
+            model='muse-test',
+            provider_context=final_context,
+            completion_reserve_tokens=generation.max_tokens,
+            policy='estimated_compat',
+        )
+        assert admitted is not None and not admitted.fits
 
 
 def before_msgs(state):

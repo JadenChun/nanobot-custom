@@ -786,6 +786,8 @@ class CompactionEngine(ContextGovernor):
         raise SourceCompactionUnavailableError(
             'Bounded source summary failed: ' + result.status,
             reason=failure_reason,
+            error_status_code=result.error_status_code,
+            error_category=result.error_category,
         )
 
     async def compact_now(
@@ -1357,6 +1359,8 @@ class CompactionEngine(ContextGovernor):
             metrics.status = 'cancelled' if isinstance(exc, asyncio.CancelledError) else 'failed'
             if isinstance(exc, SourceCompactionUnavailableError):
                 metrics.failure_reason = exc.reason
+                metrics.failure_status_code = exc.error_status_code
+                metrics.failure_error_category = exc.error_category
             elif isinstance(exc, ProviderRequestRejected):
                 metrics.failure_reason = exc.reason
             elif isinstance(exc, SourceValidationError):
@@ -1383,7 +1387,8 @@ class CompactionEngine(ContextGovernor):
                 'prefix_fallback_reason={} prefix_source_nodes={} prefix_estimated_tokens={} '
                 'converted_prefix_match={} summary_generation_allowance={} '
                 'summary_retained_tokens={} summary_reserve_tokens={} '
-                'flatten_level={} nudge_used={}',
+                'flatten_level={} nudge_used={} '
+                'failure_status_code={} failure_error_category={}',
                 summary_runtime.provider.provider_name,
                 summary_runtime.model,
                 metrics.scope,
@@ -1416,6 +1421,8 @@ class CompactionEngine(ContextGovernor):
                 metrics.summary_reserve_tokens,
                 metrics.flatten_level,
                 metrics.nudge_used,
+                metrics.failure_status_code,
+                metrics.failure_error_category,
             )
         if started_emitted:
             await emit_terminal('succeeded')

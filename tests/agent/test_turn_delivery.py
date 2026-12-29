@@ -481,3 +481,58 @@ async def test_silent_and_no_lifecycle_delivery_do_not_own_context_snapshot_slot
     await delivery._publish_event(ContextCompactionEvent("c", "succeeded"))
     await factory.runtime_event_publisher.turn_completed(channel="cli", chat_id="t", session_key="t", metadata={})
     assert seen[-1].context_usage is None
+
+
+async def test_fail_reports_compaction_provider_404_and_timeout_distinctly() -> None:
+    from kohaku.agent.context_governance import SourceCompactionUnavailableError
+
+    factory = TurnDeliveryFactory(MessageBus())
+    completed: list[TurnCompleted] = []
+    factory.bus.subscribe(completed.append, TurnCompleted)
+    msg = InboundMessage(channel="websocket", sender_id="u", chat_id="t", content="hello")
+
+    delivery_404 = factory.create(msg, "websocket:t")
+    await delivery_404.fail(
+        publish_completion=True,
+        error=SourceCompactionUnavailableError(
+            "Bounded source summary failed: provider_error",
+            reason="summary_provider_error",
+            error_status_code=404,
+            error_category="invalid_request",
+        ),
+    )
+    out_404 = await factory.bus.consume_outbound()
+    assert "HTTP 404" in out_404.content
+    assert "model or endpoint not found" in out_404.content
+    assert completed[-1].outcome == "failed"
+    assert completed[-1].failure_kind == "model"
+    assert completed[-1].failure_error_kind == "unknown"
+    assert completed[-1].failure_message == out_404.content
+
+    delivery_timeout = factory.create(msg, "websocket:t")
+    await delivery_timeout.fail(
+        publish_completion=True,
+        error=SourceCompactionUnavailableError(
+            "Bounded source summary failed: timeout",
+            reason="summary_idle_timeout",
+        ),
+    )
+    out_timeout = await factory.bus.consume_outbound()
+    assert "timed out" in out_timeout.content
+    assert completed[-1].failure_kind == "model"
+    assert completed[-1].failure_error_kind == "timeout"
+    assert completed[-1].failure_message == out_timeout.content
+
+    delivery_fit = factory.create(msg, "websocket:t")
+    await delivery_fit.fail(
+        publish_completion=True,
+        error=SourceCompactionUnavailableError(
+            "No source compaction progress",
+            reason="no_progress",
+        ),
+    )
+    out_fit = await factory.bus.consume_outbound()
+    assert out_fit.content == "Sorry, I encountered an error."
+    assert completed[-1].failure_kind == "internal"
+    assert completed[-1].failure_error_kind is None
+    assert completed[-1].failure_message is None

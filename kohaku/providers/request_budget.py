@@ -1338,7 +1338,7 @@ _SOFT_ADMISSION_UNCERTAIN_SOURCES = (
     "heuristic",
     "strict_cl100k_calibrated",
     "canonical_json_utf8_bytes",
-    "estimated_compat_unavailable_utf8_byte_ceiling",
+    "estimated_compat",
     "tiktoken",
 )
 

@@ -119,9 +119,80 @@ class ContextWindowExceededError(RuntimeError):
 class SourceCompactionUnavailableError(RuntimeError):
     """A bounded summary cannot be prepared or completed for this request."""
 
-    def __init__(self, message: str, *, reason: str = 'no_progress') -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = 'no_progress',
+        error_status_code: int | None = None,
+        error_category: str | None = None,
+    ) -> None:
         self.reason = reason
+        self.error_status_code = error_status_code
+        self.error_category = error_category
         super().__init__(message)
+
+    @property
+    def is_provider_failure(self) -> bool:
+        return self.reason in {
+            'summary_provider_error',
+            'summary_idle_timeout',
+            'summary_overall_timeout',
+        }
+
+    def public_error_kind(self) -> str:
+        if (
+            self.reason in {'summary_idle_timeout', 'summary_overall_timeout'}
+            or self.error_category == 'timeout'
+        ):
+            return 'timeout'
+        if self.error_category == 'quota_billing':
+            return 'billing'
+        if self.error_category == 'connection':
+            return 'connection'
+        if self.error_category == 'rate_limit' or self.error_status_code == 429:
+            return 'rate_limit'
+        if (
+            self.error_category in {'server_error', 'overloaded'}
+            or (self.error_status_code is not None and self.error_status_code >= 500)
+        ):
+            return 'server'
+        return 'unknown'
+
+    def user_message(self) -> str:
+        if self.reason in {'summary_idle_timeout', 'summary_overall_timeout'}:
+            return (
+                'Context compaction timed out while waiting for the model provider. '
+                'Try again or switch to a faster model.'
+            )
+        if self.reason == 'summary_provider_error':
+            if self.error_status_code == 404:
+                return (
+                    'Context compaction failed because the model provider returned HTTP 404 '
+                    '(model or endpoint not found). Check the configured model name and provider '
+                    'status, then try again.'
+                )
+            if self.error_status_code in {401, 403} or self.error_category == 'auth':
+                status_detail = (
+                    f' (HTTP {self.error_status_code})'
+                    if self.error_status_code is not None
+                    else ''
+                )
+                return (
+                    f'Context compaction failed due to an authentication error{status_detail}. '
+                    'Check the provider credentials, then try again.'
+                )
+            if self.error_status_code is not None:
+                return (
+                    f'Context compaction failed because the model provider returned HTTP '
+                    f'{self.error_status_code}. Check the provider configuration or service '
+                    'status, then try again.'
+                )
+            return (
+                'Context compaction failed because the model provider returned an error. '
+                'Check the provider configuration or service status, then try again.'
+            )
+        return 'Compaction could not fit the session history.'
 
 
 def _tool_call_name_is_valid(tool_call: Any) -> bool:
@@ -251,6 +322,8 @@ class SourceCompactionMetrics:
     summary_reserve_tokens: int | None = None
     flatten_level: int | None = None
     nudge_used: bool = False
+    failure_status_code: int | None = None
+    failure_error_category: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1341,20 +1414,23 @@ class ContextGovernor:
         estimated: int,
         budget: int,
         source: str,
+        *,
+        window: int | None = None,
     ) -> bool:
-        if budget <= 0 or estimated <= budget or not config.context_window_tokens:
+        effective_window = window if window is not None else config.context_window_tokens
+        if budget <= 0 or estimated <= budget or not effective_window:
             return False
         uncertain_prefixes = (
             "tiktoken_compatibility",
             "heuristic",
             "strict_cl100k_calibrated",
             "canonical_json_utf8_bytes",
-            "estimated_compat_unavailable_utf8_byte_ceiling",
+            "estimated_compat",
             "tiktoken",
         )
         if not source.startswith(uncertain_prefixes):
             return False
-        return estimated <= int(config.context_window_tokens * 1.15)
+        return estimated <= int(effective_window * 1.15)
 
     def ensure_request_fits(
         self,
@@ -1402,10 +1478,17 @@ class ContextGovernor:
             tool_choice=tool_choice,
             provider_context=provider_context,
         )
+        effective_window: int | None = config.context_window_tokens
         if preview is not None:
             measured = preview.measurement
             budget = measured.input_limit_tokens or 0
             estimated, source = measured.input_tokens, measured.source
+            if measured.total_limit_tokens:
+                effective_window = (
+                    min(effective_window, measured.total_limit_tokens)
+                    if effective_window
+                    else measured.total_limit_tokens
+                )
             if measured.fits:
                 return messages, False
         else:
@@ -1425,7 +1508,7 @@ class ContextGovernor:
         if budget > 0 and estimated <= budget:
             return messages, False
         if allow_soft_admission and self._is_soft_admissible_estimate(
-            config, estimated, budget, source,
+            config, estimated, budget, source, window=effective_window,
         ):
             logger.warning(
                 "Allowing borderline estimated request through soft admission "
@@ -1725,6 +1808,7 @@ class ContextGovernor:
                     local_usage_anchor=state.local_usage_anchor,
                     prompt_usage_anchor=state.prompt_usage_anchor,
                 )
+                proactive_compaction_error: SourceCompactionUnavailableError | None = None
                 try:
                     source_view = await self.compact_source_request(
                         state,
@@ -1740,10 +1824,14 @@ class ContextGovernor:
                 except SourceCompactionUnavailableError as exc:
                     if force_source_compaction:
                         raise
+                    proactive_compaction_error = exc
                     logger.warning(
-                        'Proactive source compaction skipped after error (reason={}); '
+                        'Proactive source compaction skipped after error '
+                        '(reason={} status_code={} category={}); '
                         'continuing with uncompacted request',
                         exc.reason,
+                        exc.error_status_code,
+                        exc.error_category,
                     )
                 request_context = replace(
                     request_context,
@@ -1752,23 +1840,32 @@ class ContextGovernor:
                 )
                 messages = source_view.messages()
             else:
+                proactive_compaction_error = None
                 messages = recent_image_messages(messages)
             allow_soft = (
                 state.source_compaction is not None
                 and not force_source_compaction
             )
-            prepared, used_soft_admission = self._check_request_fits(
-                state.config,
-                deepcopy(messages),
-                tool_definitions=tool_definitions,
-                stream=stream,
-                tool_choice=tool_choice,
-                provider_context=request_context,
-                projection_epoch=(
-                    state.source.projection_epoch if state.source is not None else None
-                ),
-                allow_soft_admission=allow_soft,
-            )
+            try:
+                prepared, used_soft_admission = self._check_request_fits(
+                    state.config,
+                    deepcopy(messages),
+                    tool_definitions=tool_definitions,
+                    stream=stream,
+                    tool_choice=tool_choice,
+                    provider_context=request_context,
+                    projection_epoch=(
+                        state.source.projection_epoch if state.source is not None else None
+                    ),
+                    allow_soft_admission=allow_soft,
+                )
+            except ContextWindowExceededError:
+                if (
+                    proactive_compaction_error is not None
+                    and proactive_compaction_error.is_provider_failure
+                ):
+                    raise proactive_compaction_error from None
+                raise
             if state.source_compaction is not None:
                 state.source_compaction.writer.owner.validate_dispatch()
             state.source_view = deepcopy(source_view)
@@ -1798,7 +1895,6 @@ class ContextGovernor:
             )
             if (
                 used_soft_admission
-                and final_context.selected_route is None
                 and final_context.request_limits is not None
             ):
                 final_context = replace(

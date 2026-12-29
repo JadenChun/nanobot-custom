@@ -32,7 +32,7 @@ from kohaku.providers.base import (
     LLMUsage,
     ProviderCallContext,
 )
-from kohaku.providers.error_classification import classify_provider_error
+from kohaku.providers.error_classification import ErrorCategory, classify_provider_error
 from kohaku.providers.native_compaction import NativeCompaction
 from kohaku.providers.request_budget import (
     DEFAULT_FINALIZED_REQUEST_SAFETY_BUFFER,
@@ -1280,6 +1280,7 @@ class SourceSummaryResult:
     error_status_code: int | None = None
     error_should_retry: bool | None = None
     error_retry_after_s: float | None = None
+    error_category: ErrorCategory | None = None
 
 
 class Consolidator:
@@ -1486,6 +1487,7 @@ class Consolidator:
                    error_status_code: int | None = None,
                    error_should_retry: bool | None = None,
                    error_retry_after_s: float | None = None,
+                   error_category: ErrorCategory | None = None,
                    ) -> SourceSummaryResult:
             return SourceSummaryResult(
                 summary,
@@ -1498,6 +1500,7 @@ class Consolidator:
                 error_status_code=error_status_code,
                 error_should_retry=error_should_retry,
                 error_retry_after_s=error_retry_after_s,
+                error_category=error_category,
             )
 
         backoff_delays = (1.0, 2.0, 4.0)
@@ -1652,6 +1655,7 @@ class Consolidator:
                     error_status_code=response.error_status_code,
                     error_should_retry=response.error_should_retry,
                     error_retry_after_s=response.error_retry_after_s,
+                    error_category=classification.category,
                 )
             if classification.payload_too_large:
                 return result(
@@ -1662,6 +1666,7 @@ class Consolidator:
                     error_status_code=response.error_status_code,
                     error_should_retry=response.error_should_retry,
                     error_retry_after_s=response.error_retry_after_s,
+                    error_category=classification.category,
                 )
             return result(
                 'provider_error',
@@ -1671,6 +1676,7 @@ class Consolidator:
                 error_status_code=response.error_status_code,
                 error_should_retry=response.error_should_retry,
                 error_retry_after_s=response.error_retry_after_s,
+                error_category=classification.category,
             )
         if response.finish_reason != 'stop':
             reason = (

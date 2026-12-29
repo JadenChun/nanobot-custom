@@ -506,16 +506,39 @@ class TurnDelivery:
         )
 
     async def fail(self, *, publish_completion: bool, error: Exception | None = None) -> None:
-        from kohaku.agent.context_governance import ContextWindowExceededError
+        from kohaku.agent.context_governance import (
+            ContextWindowExceededError,
+            SourceCompactionUnavailableError,
+        )
         from kohaku.providers.request_budget import FinalizedRequestBudgetExceeded
 
         if self._pending_injection_receipts:
             await self.abort_stream()
         context_error = isinstance(error, (ContextWindowExceededError, FinalizedRequestBudgetExceeded))
+        compaction_provider_error = (
+            error
+            if isinstance(error, SourceCompactionUnavailableError) and error.is_provider_failure
+            else None
+        )
+        if compaction_provider_error is not None:
+            content = compaction_provider_error.user_message()
+            failure_kind = "model"
+            failure_error_kind: str | None = compaction_provider_error.public_error_kind()
+            failure_message: str | None = content
+        elif context_error:
+            content = CONTEXT_BUDGET_ERROR_MESSAGE
+            failure_kind = "model"
+            failure_error_kind = "context_length"
+            failure_message = None
+        else:
+            content = "Sorry, I encountered an error."
+            failure_kind = "internal"
+            failure_error_kind = None
+            failure_message = None
         response = OutboundMessage(
             channel=self.lifecycle_message.channel,
             chat_id=self.lifecycle_message.chat_id,
-            content=CONTEXT_BUDGET_ERROR_MESSAGE if context_error else "Sorry, I encountered an error.",
+            content=content,
             metadata=dict(self.lifecycle_message.metadata or {}),
         )
         if self.trusted_output_hook is not None:
@@ -529,8 +552,9 @@ class TurnDelivery:
                 session_key=self.session_key,
                 metadata=self.lifecycle_message.metadata,
                 outcome="failed",
-                failure_kind="model" if context_error else "internal",
-                failure_error_kind="context_length" if context_error else None,
+                failure_kind=failure_kind,
+                failure_error_kind=failure_error_kind,
+                failure_message=failure_message,
             )
 
     async def idle(self) -> None:

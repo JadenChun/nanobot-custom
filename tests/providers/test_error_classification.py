@@ -230,6 +230,100 @@ def test_soft_token_admission_skips_token_limit_but_still_enforces_payload_bytes
         validate_finalized_request(identity, borderline_body, soft_limits, max_request_bytes=100)
 
 
+def test_estimated_compat_soft_admission_allows_borderline_but_blocks_excess_and_aux() -> None:
+    from kohaku.providers.registry import find_by_name
+
+    spec = find_by_name("local_manager")
+    assert spec is not None
+    provider = OpenAICompatProvider(
+        api_key="fixture-key",
+        api_base="http://manager.test/v1",
+        default_model="muse-test",
+        provider_name="local_manager",
+        spec=spec,
+    )
+    identity = TransportIdentity("local_manager", "openai_chat_completions", "muse-test")
+    # Measure exact estimated_compat token count first so the window bounds are deterministic.
+    borderline_body = {
+        "model": "muse-test",
+        "messages": [{"role": "user", "content": "alpha beta gamma " * 40}],
+    }
+    probe = validate_finalized_request(
+        identity,
+        borderline_body,
+        ProviderRequestLimits(total_tokens=10_000, completion_reserve_tokens=0, safety_buffer_tokens=0),
+        policy="estimated_compat",
+    )
+    assert probe.source == "estimated_compat"
+    # Window slightly below measured input tokens (~1.05x window).
+    borderline_window = probe.input_tokens - max(1, probe.input_tokens // 20)
+    gross_window = max(1, probe.input_tokens // 2)
+
+    strict_limits = ProviderRequestLimits(
+        total_tokens=borderline_window,
+        completion_reserve_tokens=0,
+        safety_buffer_tokens=0,
+    )
+    soft_limits = ProviderRequestLimits(
+        total_tokens=borderline_window,
+        completion_reserve_tokens=0,
+        safety_buffer_tokens=0,
+        soft_token_admission=True,
+    )
+    gross_soft_limits = ProviderRequestLimits(
+        total_tokens=gross_window,
+        completion_reserve_tokens=0,
+        safety_buffer_tokens=0,
+        soft_token_admission=True,
+    )
+
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        validate_finalized_request(identity, borderline_body, strict_limits, policy="estimated_compat")
+    admitted = validate_finalized_request(identity, borderline_body, soft_limits, policy="estimated_compat")
+    assert not admitted.fits
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        validate_finalized_request(identity, borderline_body, gross_soft_limits, policy="estimated_compat")
+
+    # OpenAICompatProvider honors soft admission for main requests, not auxiliary summaries.
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        provider.validate_finalized_request(
+            borderline_body,
+            transport="openai_chat_completions",
+            model="muse-test",
+            provider_context=ProviderCallContext(request_limits=strict_limits),
+            policy="estimated_compat",
+        )
+    provider_admitted = provider.validate_finalized_request(
+        borderline_body,
+        transport="openai_chat_completions",
+        model="muse-test",
+        provider_context=ProviderCallContext(request_limits=soft_limits),
+        policy="estimated_compat",
+    )
+    assert provider_admitted is not None and not provider_admitted.fits
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        provider.validate_finalized_request(
+            borderline_body,
+            transport="openai_chat_completions",
+            model="muse-test",
+            provider_context=ProviderCallContext(request_limits=gross_soft_limits),
+            policy="estimated_compat",
+        )
+    aux_body = {**borderline_body, "max_tokens": 0}
+    with pytest.raises(FinalizedRequestBudgetExceeded):
+        provider.validate_finalized_request(
+            aux_body,
+            transport="openai_chat_completions",
+            model="muse-test",
+            provider_context=ProviderCallContext(
+                request_limits=soft_limits,
+                source_summary_mode="canonical",
+            ),
+            completion_reserve_tokens=0,
+            policy="estimated_compat",
+        )
+
+
 @pytest.mark.asyncio
 async def test_run_with_retry_clamps_sleep_to_request_deadline(monkeypatch) -> None:
     delays: list[float] = []
