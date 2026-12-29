@@ -28,9 +28,11 @@ export function useSessionArtifacts(
   token: string,
   sessionKey: string | null,
   refreshKey: string | number = 0,
+  kind?: SessionArtifactKind,
 ): SessionArtifactsState {
   const [artifacts, setArtifacts] = useState<SessionArtifact[]>([]);
-  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
+  const scope = JSON.stringify([sessionKey, kind]);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState<Record<SessionArtifactKind, number>>(EMPTY_COUNTS);
   const [next, setNext] = useState<string | null>(null);
@@ -52,11 +54,11 @@ export function useSessionArtifacts(
       setLoadingMore(false);
       setLoadFailed(false);
       try {
-        const payload = await fetchSessionArtifacts(authToken, key, "", { limit: PAGE_LIMIT });
+        const payload = await fetchSessionArtifacts(authToken, key, "", { kind, limit: PAGE_LIMIT });
         if (generationRef.current !== gen || sessionKeyRef.current !== key) return;
         const nextCursor = payload.next ?? null;
         nextRef.current = nextCursor;
-        setLoadedSessionKey(key);
+        setLoadedScope(scope);
         setArtifacts(payload.artifacts ?? []);
         setTotal(typeof payload.total === "number" ? payload.total : (payload.artifacts?.length ?? 0));
         setCounts({
@@ -84,7 +86,7 @@ export function useSessionArtifacts(
         }
       }
     },
-    [],
+    [kind, scope],
   );
 
   // Reset immediately when switching sessions so the previous chat's artifacts never flash.
@@ -93,7 +95,7 @@ export function useSessionArtifacts(
     sessionKeyRef.current = sessionKey;
     nextRef.current = null;
     loadingMoreRef.current = false;
-    setLoadedSessionKey(null);
+    setLoadedScope(null);
     setArtifacts([]);
     setTotal(0);
     setCounts(EMPTY_COUNTS);
@@ -101,7 +103,7 @@ export function useSessionArtifacts(
     setLoading(false);
     setLoadingMore(false);
     setLoadFailed(false);
-  }, [sessionKey]);
+  }, [sessionKey, kind]);
 
   useEffect(() => {
     if (!active || !sessionKey || !token) return;
@@ -121,7 +123,7 @@ export function useSessionArtifacts(
     const key = sessionKey;
     loadingMoreRef.current = true;
     setLoadingMore(true);
-    void fetchSessionArtifacts(token, key, "", { limit: PAGE_LIMIT, cursor })
+    void fetchSessionArtifacts(token, key, "", { kind, limit: PAGE_LIMIT, cursor })
       .then((payload) => {
         if (generationRef.current !== gen || sessionKeyRef.current !== key) return;
         const nextCursor = payload.next ?? null;
@@ -148,9 +150,9 @@ export function useSessionArtifacts(
           setLoadingMore(false);
         }
       });
-  }, [active, sessionKey, token]);
+  }, [active, sessionKey, token, kind]);
 
-  const readyForSession = loadedSessionKey === sessionKey;
+  const readyForSession = loadedScope === scope;
   return {
     artifacts: readyForSession ? artifacts : EMPTY_ARTIFACTS,
     total: readyForSession ? total : 0,
@@ -161,5 +163,39 @@ export function useSessionArtifacts(
     loadFailed,
     refresh,
     loadMore,
+  };
+}
+
+// Keep the summary and composer on the complete list. A filtered page has its
+// own cursor because matching files may start beyond the first mixed page.
+export function useArtifactBrowser(
+  active: boolean,
+  token: string,
+  sessionKey: string | null,
+  refreshKey: string | number,
+  tabOpen: boolean,
+) {
+  const all = useSessionArtifacts(active, token, sessionKey, refreshKey);
+  const [filter, setFilter] = useState<"all" | SessionArtifactKind>("all");
+  useEffect(() => { setFilter("all"); }, [sessionKey]);
+  const kind = filter !== "all" && all.counts[filter] > 0 ? filter : undefined;
+  const queryKind = kind && all.next && all.counts[kind] < all.total ? kind : undefined;
+  const scoped = useSessionArtifacts(
+    active && tabOpen && Boolean(queryKind), token, sessionKey, refreshKey, queryKind,
+  );
+  const localItems = kind ? all.artifacts.filter(item => item.kind === kind) : all.artifacts;
+  const page = queryKind ? scoped : all;
+  return {
+    all,
+    panel: {
+      filter: kind ?? "all" as const,
+      onFilterChange: setFilter,
+      artifacts: queryKind && scoped.loading ? [] : queryKind && scoped.artifacts.length ? scoped.artifacts : localItems,
+      filterLoading: Boolean(queryKind && scoped.loading),
+      onRetryFilter: queryKind && scoped.loadFailed ? scoped.refresh : undefined,
+      hasMore: Boolean(page.next),
+      loadingMore: page.loadingMore,
+      onLoadMore: page.loadMore,
+    },
   };
 }

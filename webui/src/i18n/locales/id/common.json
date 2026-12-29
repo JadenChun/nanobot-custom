@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "Proyek",
     "chatsHeading": "Obrolan",
-    "newManualChat": "Obrolan baru"
+    "newManualChat": "Obrolan baru",
+    "media": "Media"
   },
   "settings": {
     "backToChat": "Kembali ke chat",
@@ -2483,5 +2484,33 @@
       "change": "Simpan perubahan",
       "remove": "Hapus server"
     }
+  },
+  "mediaLibrary": {
+    "title": "Media",
+    "refresh": "Muat ulang media",
+    "filterLabel": "Filter media",
+    "filterAll": "Semua",
+    "filterImages": "Gambar",
+    "filterVideos": "Video",
+    "total": "{{count}} item",
+    "loaded": "{{count}} dimuat",
+    "today": "Hari ini",
+    "yesterday": "Kemarin",
+    "earlier": "Sebelumnya",
+    "openChat": "Buka chat",
+    "openAsset": "Buka {{name}}",
+    "actions": "Tindakan media: {{name}}",
+    "loading": "Memuat media…",
+    "loadFailed": "Gagal memuat media.",
+    "retry": "Coba lagi",
+    "empty": "Belum ada media yang dibuat di semua chat.",
+    "emptyFiltered": "Belum ada media yang cocok yang dimuat.",
+    "moreSessions": "Belum ada media ditemukan. Muat lebih banyak untuk memeriksa chat lama.",
+    "loadMore": "Muat lebih banyak",
+    "loadingMore": "Memuat…",
+    "copyLink": "Salin tautan media",
+    "copyPath": "Salin jalur",
+    "linkCopied": "Tautan disalin",
+    "pathCopied": "Jalur disalin"
   }
 }

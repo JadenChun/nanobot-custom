@@ -234,6 +234,21 @@ def _artifact_item(value: Any) -> dict[str, Any]:
     }
 
 
+def generated_media_mime(
+    path: Path, raw_mime: object, *, sidecar: Mapping[str, Any] | None = None,
+) -> str:
+    """Recover the type of a validated media file from older tool records."""
+    if isinstance(raw_mime, str) and raw_mime and raw_mime != "application/octet-stream":
+        return raw_mime
+    if sidecar is None:
+        sidecar = _read_sidecar(path)
+    return (
+        _optional_text(sidecar.get("mime"))
+        or mimetypes.guess_type(path.name)[0]
+        or "application/octet-stream"
+    )
+
+
 def _resolve_artifact(
     raw: dict[str, Any],
     media_root: Path,
@@ -245,10 +260,7 @@ def _resolve_artifact(
     if path is None:
         return None
     sidecar = _read_sidecar(path)
-    mime = raw.get("mime") if isinstance(raw.get("mime"), str) else None
-    if not mime or mime == "application/octet-stream":
-        mime = _optional_text(sidecar.get("mime")) or mimetypes.guess_type(path.name)[0]
-    mime = mime or "application/octet-stream"
+    mime = generated_media_mime(path, raw.get("mime"), sidecar=sidecar)
     kind = raw.get("kind") if isinstance(raw.get("kind"), str) else None
     if not kind or kind == "file":
         kind = _kind_for_mime(mime)
@@ -300,7 +312,11 @@ def _safe_media_file(raw: Any, media_root: Path) -> Path | None:
 def _read_sidecar(path: Path) -> dict[str, Any]:
     sidecar_path = path.with_suffix(".json")
     try:
-        if not sidecar_path.is_file() or sidecar_path.stat().st_size > _MAX_SIDECAR_BYTES:
+        if (
+            sidecar_path.is_symlink()
+            or not sidecar_path.is_file()
+            or sidecar_path.stat().st_size > _MAX_SIDECAR_BYTES
+        ):
             return {}
         data = json.loads(sidecar_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

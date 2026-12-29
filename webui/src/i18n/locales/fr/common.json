@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "Projets",
     "chatsHeading": "Discussions",
-    "newManualChat": "Nouvelle discussion"
+    "newManualChat": "Nouvelle discussion",
+    "media": "Médias"
   },
   "settings": {
     "backToChat": "Retour au chat",
@@ -2483,5 +2484,33 @@
       "change": "Enregistrer la modification",
       "remove": "Supprimer le serveur"
     }
+  },
+  "mediaLibrary": {
+    "title": "Médias",
+    "refresh": "Actualiser les médias",
+    "filterLabel": "Filtrer les médias",
+    "filterAll": "Tout",
+    "filterImages": "Images",
+    "filterVideos": "Vidéos",
+    "total": "{{count}} éléments",
+    "loaded": "{{count}} chargés",
+    "today": "Aujourd'hui",
+    "yesterday": "Hier",
+    "earlier": "Plus tôt",
+    "openChat": "Ouvrir la discussion",
+    "openAsset": "Ouvrir {{name}}",
+    "actions": "Actions sur le média : {{name}}",
+    "loading": "Chargement des médias…",
+    "loadFailed": "Impossible de charger les médias.",
+    "retry": "Réessayer",
+    "empty": "Aucun média généré dans les discussions pour le moment.",
+    "emptyFiltered": "Aucun média correspondant chargé pour le moment.",
+    "moreSessions": "Aucun média trouvé pour l'instant. Chargez plus pour vérifier les anciennes discussions.",
+    "loadMore": "Charger plus",
+    "loadingMore": "Chargement…",
+    "copyLink": "Copier le lien du média",
+    "copyPath": "Copier le chemin",
+    "linkCopied": "Lien copié",
+    "pathCopied": "Chemin copié"
   }
 }

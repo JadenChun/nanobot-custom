@@ -3933,4 +3933,75 @@ describe("App layout", () => {
       expect(projectsRequests().length).toBeGreaterThan(0);
     });
   });
+
+  it("navigates to Media from the sidebar and jumps back to the originating chat", async () => {
+    const user = userEvent.setup();
+    mockSessions = [
+      {
+        key: "websocket:media-chat",
+        channel: "websocket",
+        chatId: "media-chat",
+        createdAt: "2026-04-16T10:00:00Z",
+        updatedAt: "2026-04-16T10:00:00Z",
+        title: "Lighthouse sketches",
+        messageCount: 2,
+      },
+    ];
+    const mediaPayload = {
+      schemaVersion: 1,
+      sessionKey: "",
+      total: 1,
+      next: null,
+      groups: [{
+        id: "g-1",
+        sessionKey: "websocket:media-chat",
+        turnId: "t1",
+        toolCallId: "c1",
+        toolName: "mcp_comfy_generate_image",
+        sequence: 1,
+        startedAt: Date.now(),
+        arguments: {},
+        artifacts: [{
+          id: "media-1",
+          kind: "image",
+          mime: "image/png",
+          name: "lighthouse.png",
+          url: "/api/media/sig/media-1",
+          path: "/home/test/media/lighthouse.png",
+          bytes: 123,
+          createdAt: Date.now(),
+        }],
+      }],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("/api/generated-assets")) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => mediaPayload,
+          } as Response;
+        }
+        return { ok: false, status: 404, headers: new Headers(), json: async () => ({}) } as Response;
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
+
+    const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
+    await user.click(within(sidebar).getByRole("button", { name: "Media" }));
+
+    await waitFor(() => expect(window.location.hash).toBe("#/media"));
+    expect(within(sidebar).getByRole("button", { name: "Media" })).toHaveAttribute("aria-current", "page");
+    const mediaView = await screen.findByTestId("media-library-view");
+    expect(await within(mediaView).findByText("Lighthouse sketches")).toBeInTheDocument();
+
+    await user.click(await within(mediaView).findByRole("button", { name: "Media actions: lighthouse.png" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open chat" }));
+
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Amedia-chat"));
+  });
 });

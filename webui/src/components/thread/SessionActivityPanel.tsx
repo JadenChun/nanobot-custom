@@ -37,7 +37,7 @@ export function SessionActivityPanel({
   onClose: () => void;
 }) {
   const { t } = useTranslation("common");
-  const hasArtifacts = !!artifacts?.artifacts.length;
+  const hasArtifacts = Boolean(artifacts?.total || artifacts?.artifacts.length);
   const hasSubagents = !!subagents.entries.length;
   const hasProcesses = !!processes?.processes.length;
   const viewLabels: Record<SessionActivityPanelView, string> = {

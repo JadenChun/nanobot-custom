@@ -27,6 +27,7 @@ from kohaku.utils.artifacts import (
     session_artifact_id,
     session_artifact_path_allowed,
 )
+from kohaku.webui.generated_assets import generated_media_mime
 from kohaku.webui.transcript_index import transcript_index_dir
 
 SCHEMA_VERSION = 1
@@ -670,7 +671,10 @@ def build_session_artifacts_payload(
             continue
 
         url: str | None = None
-        if entry["kind"] == "media" and entry["mime"].startswith(_THUMBNAIL_MIMES_PREFIXES):
+        mime = entry["mime"]
+        if entry["source"] == "media_tool":
+            mime = generated_media_mime(file_path, mime)
+        if entry["kind"] == "media" and mime.startswith(_THUMBNAIL_MIMES_PREFIXES):
             if _is_under_root(file_path, resolved_media_root):
                 signed = sign_path(file_path)
                 if signed is not None:
@@ -695,7 +699,7 @@ def build_session_artifacts_payload(
                 "title": entry["title"],
                 "path": display_path,
                 "previewPath": str(file_path),
-                "mime": entry["mime"],
+                "mime": mime,
                 "sizeBytes": size_bytes,
                 "url": url,
                 "turnId": entry["turnId"],

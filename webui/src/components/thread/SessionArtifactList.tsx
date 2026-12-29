@@ -4,8 +4,8 @@ import {
   ChevronRight,
   Copy,
   CornerDownLeft,
+  Ellipsis,
   Film,
-  Image as ImageIcon,
   Layers,
   LocateFixed,
   Music,
@@ -13,6 +13,9 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { PreviewHeading } from "@/components/thread/summary/PreviewHeading";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { relativeTime } from "@/lib/format";
@@ -37,6 +40,10 @@ export interface SessionArtifactsListProps {
   artifacts: readonly SessionArtifact[];
   total: number;
   counts?: Partial<Record<SessionArtifactKind, number>>;
+  filter?: KindFilter;
+  onFilterChange?: (filter: KindFilter) => void;
+  filterLoading?: boolean;
+  onRetryFilter?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -119,13 +126,24 @@ function ArtifactThumbButton({
   );
 }
 
-function CopyPathButton({ artifact }: { artifact: SessionArtifact }) {
-  const { t } = useTranslation("common");
+function useCopyPath(artifact: SessionArtifact) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
   useEffect(() => () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
   }, []);
+  const copy = async () => {
+    if (!await copyTextToClipboard(artifact.path || artifact.previewPath)) return;
+    setCopied(true);
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), COPIED_RESET_MS);
+  };
+  return { copied, copy };
+}
+
+function CopyPathButton({ artifact }: { artifact: SessionArtifact }) {
+  const { t } = useTranslation("common");
+  const { copied, copy } = useCopyPath(artifact);
   const label = t("thread.sessionInfo.copyArtifactPath", {
     title: artifact.title,
     defaultValue: "Copy path of {{title}}",
@@ -135,14 +153,7 @@ function CopyPathButton({ artifact }: { artifact: SessionArtifact }) {
       type="button"
       aria-label={copied ? t("thread.sessionInfo.artifactPathCopied", { defaultValue: "Path copied" }) : label}
       title={copied ? t("thread.sessionInfo.artifactPathCopied", { defaultValue: "Path copied" }) : label}
-      onClick={() => {
-        void copyTextToClipboard(artifact.path || artifact.previewPath).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timer.current !== null) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), COPIED_RESET_MS);
-        });
-      }}
+      onClick={copy}
       className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/75 hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
       {copied ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
@@ -150,7 +161,7 @@ function CopyPathButton({ artifact }: { artifact: SessionArtifact }) {
   );
 }
 
-function MediaKindBadge({ artifact }: { artifact: SessionArtifact }) {
+function MediaKindLabel({ artifact }: { artifact: SessionArtifact }) {
   const { t } = useTranslation("common");
   const media = artifactMediaKind(artifact);
   const label = media === "video"
@@ -158,7 +169,10 @@ function MediaKindBadge({ artifact }: { artifact: SessionArtifact }) {
     : media === "audio"
       ? t("thread.sessionInfo.artifactKindAudio", { defaultValue: "Audio" })
       : t("thread.sessionInfo.artifactKindImage", { defaultValue: "Image" });
-  const Icon = media === "video" ? Film : media === "audio" ? Music : ImageIcon;
+  if (media === "image") {
+    return <span className="sr-only">{label}</span>;
+  }
+  const Icon = media === "video" ? Film : Music;
   return (
     <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white">
       <Icon className="size-2.5" aria-hidden />
@@ -182,13 +196,10 @@ function ArtifactMediaTile({
   const { t } = useTranslation("common");
   const when = relativeTime(artifact.updatedAt || artifact.createdAt);
   const openLabel = t("thread.sessionInfo.openArtifact", { title: artifact.title, defaultValue: "Open {{title}}" });
-  const referenceLabel = t("thread.sessionInfo.referenceArtifact", {
-    title: artifact.title,
-    defaultValue: "Reference {{title}} in chat",
-  });
+  const { copied, copy } = useCopyPath(artifact);
   const jumpLabel = t("thread.changes.jumpToTurn");
   return (
-    <li className="group/tile min-w-0" title={artifact.path || artifact.previewPath}>
+    <li className="min-w-0" title={artifact.path || artifact.previewPath}>
       <div className="relative">
         <button
           type="button"
@@ -197,45 +208,46 @@ function ArtifactMediaTile({
           className="relative block aspect-[4/3] w-full overflow-hidden rounded-lg bg-muted/45 ring-1 ring-border/45 transition-shadow hover:ring-2 hover:ring-ring/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
         >
           <ArtifactThumbnail artifact={artifact} iconClassName="size-6" />
-          <MediaKindBadge artifact={artifact} />
+          <MediaKindLabel artifact={artifact} />
         </button>
-        {onReference ? (
-          <button
-            type="button"
-            aria-label={referenceLabel}
-            title={referenceLabel}
-            onClick={() => onReference(artifact)}
-            className={cn(
-              "absolute right-1 top-1 grid size-6 place-items-center rounded-full bg-black/55 text-white/90 transition-opacity",
-              "hover:bg-black/75 hover:text-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80",
-              "opacity-0 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100 [@media(hover:none)]:opacity-100",
+      </div>
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0 flex-1 py-1">
+          <div className="truncate text-xs font-medium">{artifact.title}</div>
+          <div className="truncate text-[11px] text-muted-foreground">
+            {copied ? <span role="status">{t("thread.sessionInfo.artifactPathCopied")}</span> : when}
+          </div>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t("projects.card.more", { name: artifact.title })}
+              className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted data-[state=open]:bg-muted [@media(pointer:coarse)]:size-11"
+            >
+              <Ellipsis className="size-4" aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="[@media(pointer:coarse)]:[&_[role=menuitem]]:min-h-11">
+            {onReference && (
+              <DropdownMenuItem onSelect={() => onReference(artifact)}>
+                <CornerDownLeft className="size-4" aria-hidden />
+                {t("thread.sessionInfo.referenceInChat")}
+              </DropdownMenuItem>
             )}
-          >
-            <CornerDownLeft className="size-3" aria-hidden />
-          </button>
-        ) : null}
+            {jump && (
+              <DropdownMenuItem onSelect={jump}>
+                <LocateFixed className="size-4" aria-hidden />
+                {jumpLabel}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => void copy()}>
+              <Copy className="size-4" aria-hidden />
+              {t("thread.generatedAssets.copyPath")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-      <div className="mt-1 flex min-w-0 items-center gap-0.5">
-        <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium leading-snug text-foreground">
-          {artifact.title}
-        </span>
-        {jump ? (
-          <button
-            type="button"
-            data-testid="artifact-jump"
-            aria-label={jumpLabel}
-            title={jumpLabel}
-            onClick={jump}
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground/75 hover:bg-accent/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <LocateFixed className="size-3" aria-hidden />
-          </button>
-        ) : null}
-        <CopyPathButton artifact={artifact} />
-      </div>
-      {when ? (
-        <div className="truncate text-[10.5px] leading-tight text-muted-foreground/80">{when}</div>
-      ) : null}
     </li>
   );
 }
@@ -244,6 +256,10 @@ export function SessionArtifactList({
   artifacts,
   total,
   counts,
+  filter: controlledFilter,
+  onFilterChange,
+  filterLoading,
+  onRetryFilter,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -254,7 +270,13 @@ export function SessionArtifactList({
 }: SessionArtifactsListProps) {
   const { t } = useTranslation("common");
   const compact = Boolean(onViewAll);
-  const [filter, setFilter] = useState<KindFilter>("all");
+  const [localFilter, setLocalFilter] = useState<KindFilter>("all");
+  const filter = controlledFilter ?? localFilter;
+  const setFilter = onFilterChange ?? setLocalFilter;
+  const viewMedia = () => {
+    setFilter("media");
+    onViewAll?.();
+  };
 
   const effectiveCounts = useMemo<Record<SessionArtifactKind, number>>(() => {
     if (counts) {
@@ -294,7 +316,7 @@ export function SessionArtifactList({
   );
 
   const [expanded, setExpanded] = useState(true);
-  if (!artifacts.length) return null;
+  if (!artifacts.length && !total) return null;
 
   const presentKinds = (["plan", "document", "media"] as const).filter(
     (kind) => effectiveCounts[kind] > 0,
@@ -333,7 +355,7 @@ export function SessionArtifactList({
       />
       {!compact || expanded ? <>
       {showFilterPills ? (
-        <div className="flex flex-wrap items-center gap-1 pt-0.5" role="group" aria-label={t("thread.sessionInfo.filterArtifacts", { defaultValue: "Filter artifacts" })}>
+        <div className="scrollbar-none flex items-center gap-1 overflow-x-auto pt-0.5" role="group" aria-label={t("thread.sessionInfo.filterArtifacts", { defaultValue: "Filter artifacts" })}>
           {(["all", ...presentKinds] as const).map((option) => {
             const label = option === "all"
               ? t("thread.sessionInfo.filterAll", { defaultValue: "All" })
@@ -350,17 +372,32 @@ export function SessionArtifactList({
                 aria-pressed={selected}
                 onClick={() => setFilter(option)}
                 className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                  "min-h-8 shrink-0 rounded-lg px-2 text-xs font-medium transition-colors [@media(pointer:coarse)]:min-h-11",
                   selected
                     ? "bg-accent text-foreground"
-                    : "bg-muted/45 text-muted-foreground hover:bg-muted/75 hover:text-foreground",
+                    : "text-muted-foreground hover:bg-muted/75 hover:text-foreground",
                 )}
               >
                 {label}
+                <span aria-hidden className="ms-1.5 text-[11px] tabular-nums text-muted-foreground">
+                  {option === "all" ? effectiveTotal : effectiveCounts[option]}
+                </span>
               </button>
             );
           })}
         </div>
+      ) : null}
+
+      {compact && effectiveCounts.media > 0 ? (
+        <button
+          type="button"
+          className="flex min-h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground [@media(pointer:coarse)]:min-h-11"
+          onClick={viewMedia}
+        >
+          {t("thread.sessionInfo.filterMedia", { defaultValue: "Media" })}
+          <span className="tabular-nums">{effectiveCounts.media}</span>
+          <ChevronRight className="ms-auto size-3.5 rtl:rotate-180" aria-hidden />
+        </button>
       ) : null}
 
       {stripItems.length ? (
@@ -375,7 +412,7 @@ export function SessionArtifactList({
                 count: hiddenMedia,
                 defaultValue: "View {{count}} more media",
               })}
-              onClick={onViewAll}
+              onClick={viewMedia}
               className="grid size-12 shrink-0 place-items-center rounded-md bg-muted/55 text-[11.5px] font-medium tabular-nums text-muted-foreground ring-1 ring-border/45 hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
             >
               +{hiddenMedia}
@@ -384,7 +421,13 @@ export function SessionArtifactList({
         </div>
       ) : null}
 
-      {galleryItems.length ? (
+      {filterLoading ? (
+        <p role="status" className="py-4 text-center text-xs text-muted-foreground">{t("common.loading")}</p>
+      ) : onRetryFilter ? (
+        <Button type="button" variant="ghost" onClick={onRetryFilter}>{t("common.retry")}</Button>
+      ) : null}
+
+      {!filterLoading && galleryItems.length ? (
         <div className="space-y-1.5 pt-0.5">
           {rowItems.length ? (
             <h4 className="px-0.5 text-[11px] font-medium text-muted-foreground">
@@ -413,6 +456,7 @@ export function SessionArtifactList({
         </div>
       ) : null}
 
+      {!filterLoading ? (
       <ul className="space-y-0.5 empty:hidden">
         {rowItems.map((artifact) => {
           const jump = !compact ? resolveJumpToTurn?.(artifact) ?? null : null;
@@ -504,6 +548,7 @@ export function SessionArtifactList({
           );
         })}
       </ul>
+      ) : null}
 
       {hasMoreInCard && onViewAll ? (
         <Button
@@ -511,14 +556,14 @@ export function SessionArtifactList({
           variant="ghost"
           size="sm"
           className="h-7 w-full justify-between px-1.5 text-[11.5px] text-muted-foreground"
-          onClick={onViewAll}
+          onClick={() => { setFilter("all"); onViewAll(); }}
         >
           {t("thread.sessionInfo.viewAllArtifacts", { defaultValue: "View all artifacts" })}
           <ChevronRight className="size-3 shrink-0 rtl:rotate-180" aria-hidden />
         </Button>
       ) : null}
 
-      {!compact && hasMore && onLoadMore ? (
+      {!compact && !filterLoading && hasMore && onLoadMore ? (
         <Button
           type="button"
           variant="ghost"

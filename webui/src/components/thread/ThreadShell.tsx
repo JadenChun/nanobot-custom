@@ -2,7 +2,7 @@ import { BoardNotices } from "@/components/board/Board";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FilePen, FileText, Globe, Images, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
+import { Bot, FilePen, FileText, Globe, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -28,7 +28,6 @@ import {
   ComputerUseProvider,
 } from "@/components/thread/ComputerUseLiveView";
 import { BrowserPanel } from "@/components/thread/browser/BrowserPanel";
-import { GeneratedAssetsPanel } from "@/components/thread/GeneratedAssetsSheet";
 import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
@@ -77,7 +76,7 @@ import {
 import { useKohakuStream, type SendAttachment, type SendOptions } from "@/hooks/useKohakuStream";
 import { releaseFocusWithin, useExitPresence } from "@/hooks/useExitPresence";
 import { useMobileBack } from "@/hooks/useMobileBack";
-import { useSessionArtifacts } from "@/hooks/useSessionArtifacts";
+import { useArtifactBrowser } from "@/hooks/useSessionArtifacts";
 import { useSessionHistory, type RevealPromptTarget } from "@/hooks/useSessions";
 import { NextTurnSettingsTracker, type NextTurnSettingKind } from "@/lib/next-turn-settings";
 import {
@@ -2137,7 +2136,6 @@ export function ThreadShell({
   }, [browserAvailable, browserViewId, historyKey, openInspectorTab]);
   const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
     if (key === "browser") return browserView !== null;
-    if (key === "assets") return Boolean(historyKey);
     if (key === "subagent") return activeChildHistoryInspection !== null;
     if (key.startsWith("file:")) return Boolean(historyKey);
     return !historyAccessDenied;
@@ -3863,12 +3861,6 @@ export function ThreadShell({
     void loadTurnAt(cursor);
   }, [historyKey, loadTurnAt]);
 
-  // The assets tab only exists inside a saved session. Drop it when the shell
-  // moves to a new chat so it cannot reappear later.
-  useEffect(() => {
-    if (!historyKey) closeInspectorTab("assets");
-  }, [closeInspectorTab, historyKey]);
-
   const openFilePaths = useMemo(
     () => openInspectorEntries
       .filter(({ key }) => key.startsWith("file:"))
@@ -3913,16 +3905,6 @@ export function ThreadShell({
     });
   }, [messages, openFilePaths]);
 
-  const handleToggleAssetsInspector = useCallback(() => {
-    if (!historyKey) return;
-    if (inspectorTab === "assets" && !inspectorCollapsed) {
-      closeInspectorTab("assets");
-      return;
-    }
-    openInspectorTab("assets");
-    setInspectorCollapsed(false);
-  }, [closeInspectorTab, historyKey, inspectorCollapsed, inspectorTab, openInspectorTab]);
-
   const handleToggleBrowserInspector = useCallback(() => {
     if (inspectorTab === "browser" && !inspectorCollapsed) {
       closeInspectorTab("browser");
@@ -3933,6 +3915,28 @@ export function ThreadShell({
   }, [closeInspectorTab, inspectorCollapsed, inspectorTab, openInspectorTab]);
 
   const hasSessionProcesses = !!processControls?.processes.length;
+
+  const handleForkFromMessage = useCallback(
+    async (beforeUserIndex: number) => {
+      if (!chatId || !onForkChat) return;
+      const forkedChatId = await onForkChat(chatId, beforeUserIndex);
+      if (!forkedChatId) return;
+      messageCacheRef.current.delete(forkedChatId);
+      pendingCanonicalHydrateRef.current.delete(forkedChatId);
+    },
+    [chatId, onForkChat],
+  );
+
+  const { all: sessionArtifactsState, panel: artifactPanel } = useArtifactBrowser(
+    Boolean(historyKey) && !historyAccessDenied,
+    token,
+    historyKey ?? null,
+    turnActive ? "running" : "idle",
+    openInspectorEntries.some(entry => entry.key === "artifacts"),
+  );
+  const hasSessionArtifacts = sessionArtifactsState.total > 0 || sessionArtifactsState.artifacts.length > 0;
+  const hasSessionSubagents = Boolean(summaryData?.subagents?.length);
+  const hasSessionFiles = Boolean(summaryData?.files?.records.size);
   const handleToggleInspectorPanel = useCallback(() => {
     if (inspectorOpen) {
       setInspectorCollapsed(true);
@@ -3946,28 +3950,30 @@ export function ThreadShell({
       handleOpenSessionActivity("processes");
       return;
     }
+    if (hasSessionArtifacts) {
+      handleOpenSessionActivity("artifacts");
+      return;
+    }
+    if (hasSessionSubagents) {
+      handleOpenSessionActivity("subagents");
+      return;
+    }
+    if (hasSessionFiles) {
+      handleOpenSessionActivity("changes");
+      return;
+    }
     if (!historyKey) return;
-    openInspectorTab("assets");
-    setInspectorCollapsed(false);
-  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, openInspectorTab]);
-
-  const handleForkFromMessage = useCallback(
-    async (beforeUserIndex: number) => {
-      if (!chatId || !onForkChat) return;
-      const forkedChatId = await onForkChat(chatId, beforeUserIndex);
-      if (!forkedChatId) return;
-      messageCacheRef.current.delete(forkedChatId);
-      pendingCanonicalHydrateRef.current.delete(forkedChatId);
-    },
-    [chatId, onForkChat],
-  );
-
-  const sessionArtifactsState = useSessionArtifacts(
-    Boolean(historyKey) && !historyAccessDenied,
-    token,
-    historyKey ?? null,
-    turnActive ? "running" : "idle",
-  );
+    handleOpenSessionActivity("artifacts");
+  }, [
+    handleOpenSessionActivity,
+    hasSessionArtifacts,
+    hasSessionFiles,
+    hasSessionProcesses,
+    hasSessionSubagents,
+    historyKey,
+    inspectorOpen,
+    inspectorTab,
+  ]);
   const awaitingFirstMessage = Boolean(
     pendingFirstRef.current && (booting || (chatId && pendingFirstTargetChatId === chatId)),
   );
@@ -4421,19 +4427,6 @@ export function ThreadShell({
           <Globe className="h-4 w-4" aria-hidden />
         </Button>
       ) : null}
-      {historyKey ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("thread.generatedAssets.open")}
-          aria-pressed={inspectorOpen && inspectorTab === "assets"}
-          onClick={handleToggleAssetsInspector}
-          className="host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85 hover:bg-accent/40 hover:text-foreground"
-        >
-          <Images className="h-4 w-4" aria-hidden />
-        </Button>
-      ) : null}
       <Button
         type="button"
         variant="ghost"
@@ -4569,6 +4562,7 @@ export function ThreadShell({
   }, [handleJumpToTurn, historyKey, inspectorDocked, sessionTurns, viewportMessages]);
 
   const sessionArtifacts = {
+    onFilterChange: artifactPanel.onFilterChange,
     artifacts: sessionArtifactsState.artifacts,
     total: sessionArtifactsState.total,
     counts: sessionArtifactsState.counts,
@@ -4686,32 +4680,12 @@ export function ThreadShell({
           />
         ),
       });
-    } else if (key === "assets") {
-      if (!historyKey) continue;
-      inspectorTabs.push({
-        key,
-        icon: Images,
-        label: t(sessionDrawer ? "thread.generatedAssets.tab" : "thread.generatedAssets.title"),
-        closeLabel: t("thread.generatedAssets.close", { defaultValue: "Close generated assets" }),
-        content: (
-          <GeneratedAssetsPanel
-            key={historyKey}
-            sessionKey={historyKey}
-            token={token}
-            refreshKey={turnActive ? "running" : "idle"}
-            modal={standaloneModal}
-            visible={inspectorVisible && isSelected}
-            active={composerActive && (sessionDrawer || (inspectorVisible && isSelected))}
-            onClose={() => closeInspectorTab(key)}
-          />
-        ),
-      });
     } else if (key.startsWith("file:")) {
       if (!historyKey) continue;
       const filePath = key.slice("file:".length);
-      const previewedArtifact = sessionArtifactsState.artifacts.find(
-        (item) => item.previewPath === filePath || item.path === filePath,
-      ) ?? null;
+      const matchesFile = (item: SessionArtifact) => item.previewPath === filePath || item.path === filePath;
+      const navigation = artifactPanel.artifacts.some(matchesFile) ? artifactPanel : sessionArtifacts;
+      const previewedArtifact = navigation.artifacts.find(matchesFile);
       inspectorTabs.push({
         key,
         icon: FileText,
@@ -4733,10 +4707,10 @@ export function ThreadShell({
               if (sessionDrawer) toggleWorkspace(false);
             } : undefined}
             artifactNavigator={previewedArtifact ? {
-              artifacts: sessionArtifactsState.artifacts,
-              hasMore: Boolean(sessionArtifactsState.next),
-              loadingMore: sessionArtifactsState.loadingMore,
-              onLoadMore: sessionArtifactsState.loadMore,
+              artifacts: navigation.artifacts,
+              hasMore: navigation.hasMore,
+              loadingMore: navigation.loadingMore,
+              onLoadMore: navigation.onLoadMore,
               // Stepping through artifacts reuses this tab instead of opening one per file.
               onSelectArtifact: (artifact) => replaceInspectorTab(key, `file:${artifact.previewPath}`),
             } : undefined}
@@ -4827,7 +4801,7 @@ export function ThreadShell({
         content: (
           <SessionActivityPanel
             view={view}
-            artifacts={sessionArtifacts}
+            artifacts={{ ...sessionArtifacts, ...artifactPanel }}
             subagents={sessionSubagents}
             processes={processControls}
             modal={standaloneModal}
@@ -4845,12 +4819,9 @@ export function ThreadShell({
     else closeInspectorTab(key);
     if (sessionDrawer && inspectorTabs.length === 1) showOverview();
   };
-  const drawerShortcuts = sessionDrawer ? [
-    { key: "assets", icon: Images, label: t("thread.generatedAssets.title"), onOpen: handleToggleAssetsInspector },
-    ...(browserView ? [{
-      key: "browser", icon: Globe, label: t("thread.browser.title", "Browser"), onOpen: handleToggleBrowserInspector,
-    }] : []),
-  ] : undefined;
+  const drawerShortcuts = sessionDrawer && browserView ? [{
+    key: "browser", icon: Globe, label: t("thread.browser.title", "Browser"), onOpen: handleToggleBrowserInspector,
+  }] : undefined;
 
   const sessionInfoAction = historyKey ? (
     <SessionSummaryMenu

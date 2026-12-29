@@ -16,7 +16,6 @@ export type InspectorTabKey =
   | "artifacts"
   | "subagents"
   | "subagent"
-  | "assets"
   | "browser"
   | `process:${string}`
   | `file:${string}`;
@@ -53,7 +52,7 @@ export type InspectorTabsAction =
   | { type: "replace"; ownerKey: string | null; from: InspectorTabKey; to: InspectorTabKey }
   | { type: "reset"; ownerKey: string | null };
 
-/** Tabs that render the session-activity viewers (as opposed to a file, assets or subagent). */
+/** Tabs that render the session-activity viewers (as opposed to a file, browser or subagent). */
 export function isActivityTabKey(key: InspectorTabKey): boolean {
   return key === "changes"
     || key === "processes"

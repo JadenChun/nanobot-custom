@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useSessionGeneratedAssets } from "@/hooks/useSessionGeneratedAssets";
+import { usePagedGeneratedAssets } from "@/hooks/usePagedGeneratedAssets";
 
 const fetchSessionGeneratedAssetsMock = vi.hoisted(() => vi.fn());
 
@@ -27,7 +27,13 @@ function deferred<T>() {
 }
 
 function AssetProbe({ sessionKey }: { sessionKey: string }) {
-  const { groups, next, loadMore } = useSessionGeneratedAssets(true, "token", sessionKey);
+  const { groups, next, loadMore } = usePagedGeneratedAssets(
+    true,
+    "token",
+    sessionKey,
+    0,
+    (tok, opts) => fetchSessionGeneratedAssetsMock(tok, sessionKey, "", opts),
+  );
   return (
     <div>
       <div data-testid="groups">
@@ -54,7 +60,7 @@ function requestedPage(sessionKey: string, cursor?: string): boolean {
   );
 }
 
-describe("useSessionGeneratedAssets asset-page fence", () => {
+describe("usePagedGeneratedAssets asset-page fence", () => {
   beforeEach(() => {
     fetchSessionGeneratedAssetsMock.mockReset();
   });

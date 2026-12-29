@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "Dự án",
     "chatsHeading": "Trò chuyện",
-    "newManualChat": "Cuộc trò chuyện mới"
+    "newManualChat": "Cuộc trò chuyện mới",
+    "media": "Đa phương tiện"
   },
   "settings": {
     "backToChat": "Quay lại chat",
@@ -2483,5 +2484,33 @@
       "change": "Lưu thay đổi",
       "remove": "Xóa máy chủ"
     }
+  },
+  "mediaLibrary": {
+    "title": "Đa phương tiện",
+    "refresh": "Làm mới đa phương tiện",
+    "filterLabel": "Lọc đa phương tiện",
+    "filterAll": "Tất cả",
+    "filterImages": "Hình ảnh",
+    "filterVideos": "Video",
+    "total": "{{count}} mục",
+    "loaded": "Đã tải {{count}}",
+    "today": "Hôm nay",
+    "yesterday": "Hôm qua",
+    "earlier": "Trước đó",
+    "openChat": "Mở đoạn chat",
+    "openAsset": "Mở {{name}}",
+    "actions": "Thao tác: {{name}}",
+    "loading": "Đang tải đa phương tiện…",
+    "loadFailed": "Không thể tải đa phương tiện.",
+    "retry": "Thử lại",
+    "empty": "Chưa có tệp đa phương tiện nào được tạo trong các đoạn chat.",
+    "emptyFiltered": "Chưa tải được tệp đa phương tiện phù hợp.",
+    "moreSessions": "Chưa tìm thấy tệp nào. Tải thêm để kiểm tra các đoạn chat cũ hơn.",
+    "loadMore": "Tải thêm",
+    "loadingMore": "Đang tải thêm…",
+    "copyLink": "Sao chép liên kết",
+    "copyPath": "Sao chép đường dẫn",
+    "linkCopied": "Đã sao chép liên kết",
+    "pathCopied": "Đã sao chép đường dẫn"
   }
 }

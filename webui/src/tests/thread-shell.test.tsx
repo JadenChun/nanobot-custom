@@ -8310,7 +8310,7 @@ describe("ThreadShell", () => {
     expect(screen.getByRole("button", { name: "Context 40%. Open context usage" })).toBeInTheDocument();
   });
 
-  it("docks generated assets in the inspector from the header button", async () => {
+  it("docks artifacts in the inspector from the side panel toggle and removes the duplicate assets button", async () => {
     const resizeObserver = stubThreadResizeObserver();
     const client = makeClient();
     vi.stubGlobal(
@@ -8323,33 +8323,27 @@ describe("ThreadShell", () => {
             { role: "assistant", content: "Here are the candidates." },
           ])));
         }
-        if (url.includes("/generated-assets?")) {
-          return Promise.resolve({
-            ok: true,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: async () => ({
-              schemaVersion: 1,
-              sessionKey: "websocket:assets-dock",
-              total: 1,
-              groups: [{
-                id: "turn-1|call-1",
-                turnId: "turn-1",
-                toolCallId: "call-1",
-                toolName: "mcp_comfy_generate_image",
-                sequence: 1,
-                startedAt: 1_793_438_338_000,
-                arguments: { prompt: "lighthouse at dusk" },
-                artifacts: [{
-                  id: "a1",
-                  kind: "image",
-                  mime: "image/png",
-                  name: "a1.png",
-                  url: "/api/media/sig/a1",
-                  bytes: 10,
-                }],
-              }],
-            }),
-          } as Response);
+        if (url.includes("/artifacts?")) {
+          return Promise.resolve(httpJson({
+            schemaVersion: 1,
+            sessionKey: "websocket:assets-dock",
+            total: 1,
+            counts: { plan: 0, document: 0, media: 1 },
+            artifacts: [{
+              id: "a1",
+              kind: "media",
+              title: "a1.png",
+              path: "media/a1.png",
+              previewPath: "/media/a1.png",
+              mime: "image/png",
+              sizeBytes: 10,
+              url: "/api/media/sig/a1",
+              turnId: "turn-1",
+              createdAt: 1_793_438_338_000,
+              updatedAt: 1_793_438_338_000,
+              source: "media_tool",
+            }],
+          }));
         }
         return Promise.resolve(new Response(null, { status: 404 }));
       }),
@@ -8374,42 +8368,40 @@ describe("ThreadShell", () => {
         observer!.callback([], observer as unknown as ResizeObserver);
       });
 
-      const assetsButton = screen.getByRole("button", { name: "Open generated assets" });
-      expect(assetsButton).toHaveAttribute("aria-pressed", "false");
+      expect(screen.queryByRole("button", { name: "Open generated assets" })).not.toBeInTheDocument();
+      const panelToggle = screen.getByRole("button", { name: "Toggle side panel" });
+      expect(panelToggle).toHaveAttribute("aria-pressed", "false");
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-      fireEvent.click(assetsButton);
+      fireEvent.click(panelToggle);
 
-      // Docked pane: a tab, not a dialog, and the thumbnails load in the pane.
-      expect(await screen.findByRole("tab", { name: "Generated assets" })).toHaveAttribute(
+      // Docked pane: Artifacts opens as a tab, not a dialog, and the media tile loads.
+      expect(await screen.findByRole("tab", { name: "Artifacts" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      expect(await screen.findByTestId("generated-assets-flat")).toBeInTheDocument();
-      expect(await screen.findByRole("button", { name: "Open a1.png" })).toBeInTheDocument();
+      const mediaGrid = await screen.findByTestId("artifact-media-grid");
+      expect(within(mediaGrid).getByRole("button", { name: "Open a1.png" })).toBeInTheDocument();
 
-      // Assets and side-panel toggle stay on the right side in the inspector header,
+      // Side-panel toggle stays on the right side in the inspector header,
       // while Session summary stays in the chat toolbar.
       const inspectorActions = screen.getByTestId("inspector-header-actions");
-      const dockedAssetsButton = within(inspectorActions).getByRole("button", { name: "Open generated assets" });
       const dockedPanelToggle = within(inspectorActions).getByRole("button", { name: "Toggle side panel" });
-      expect(dockedAssetsButton).toHaveAttribute("aria-pressed", "true");
-      expect(dockedAssetsButton.className).not.toContain("bg-accent/45");
       expect(dockedPanelToggle).toHaveAttribute("aria-pressed", "true");
       expect(dockedPanelToggle.className).not.toContain("bg-accent/45");
       expect(
         within(screen.getByTestId("thread-header")).getByRole("button", { name: "Session details" }),
       ).toBeInTheDocument();
 
-      fireEvent.click(dockedAssetsButton);
+      fireEvent.click(dockedPanelToggle);
 
       await waitFor(() => {
-        expect(screen.queryByRole("tab", { name: "Generated assets" })).not.toBeInTheDocument();
+        expect(
+          within(screen.getByTestId("thread-header")).getByRole("button", { name: "Toggle side panel" }),
+        ).toHaveAttribute("aria-pressed", "false");
+        expect(screen.getByTestId("artifact-media-grid")).not.toBeVisible();
       });
-      expect(
-        within(screen.getByTestId("thread-header")).getByRole("button", { name: "Open generated assets" }),
-      ).toHaveAttribute("aria-pressed", "false");
     } finally {
       resizeObserver.restore();
     }
@@ -8554,7 +8546,7 @@ describe("ThreadShell", () => {
     });
   });
 
-  it("keeps the assets and file tabs open side by side in the inspector", async () => {
+  it("keeps the artifacts and file tabs open side by side in the inspector", async () => {
     await preloadMarkdownText();
     const resizeObserver = stubThreadResizeObserver();
     const client = makeClient();
@@ -8581,33 +8573,27 @@ describe("ThreadShell", () => {
             truncated: false,
           }));
         }
-        if (url.includes("/generated-assets?")) {
-          return Promise.resolve({
-            ok: true,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: async () => ({
-              schemaVersion: 1,
-              sessionKey: "websocket:assets-tabs",
-              total: 1,
-              groups: [{
-                id: "turn-1|call-1",
-                turnId: "turn-1",
-                toolCallId: "call-1",
-                toolName: "mcp_comfy_generate_image",
-                sequence: 1,
-                startedAt: 1_793_438_338_000,
-                arguments: { prompt: "harbour at dawn" },
-                artifacts: [{
-                  id: "tab-a1",
-                  kind: "image",
-                  mime: "image/png",
-                  name: "tab-a1.png",
-                  url: "/api/media/sig/tab-a1",
-                  bytes: 10,
-                }],
-              }],
-            }),
-          } as Response);
+        if (url.includes("/artifacts?")) {
+          return Promise.resolve(httpJson({
+            schemaVersion: 1,
+            sessionKey: "websocket:assets-tabs",
+            total: 1,
+            counts: { plan: 0, document: 0, media: 1 },
+            artifacts: [{
+              id: "tab-a1",
+              kind: "media",
+              title: "tab-a1.png",
+              path: "media/tab-a1.png",
+              previewPath: "/media/tab-a1.png",
+              mime: "image/png",
+              sizeBytes: 10,
+              url: "/api/media/sig/tab-a1",
+              turnId: "turn-1",
+              createdAt: 1_793_438_338_000,
+              updatedAt: 1_793_438_338_000,
+              source: "media_tool",
+            }],
+          }));
         }
         return Promise.resolve(new Response(null, { status: 404 }));
       }),
@@ -8635,23 +8621,24 @@ describe("ThreadShell", () => {
       fireEvent.click(fileReference);
       expect(await screen.findByTestId("file-preview-panel")).toHaveTextContent("stream-marker");
 
-      fireEvent.click(screen.getByRole("button", { name: "Open generated assets" }));
+      const summaryCard = await screen.findByTestId("session-summary-card");
+      fireEvent.click(within(summaryCard).getByRole("button", { name: "Media 1" }));
 
       // Both tabs stay mounted; only the selected one is visible.
-      const assetsTab = screen.getByRole("tab", { name: "Generated assets" });
+      const artifactsTab = screen.getByRole("tab", { name: "Artifacts" });
       const fileTab = screen.getByRole("tab", { name: "stream.txt" });
-      expect(assetsTab).toHaveAttribute("aria-selected", "true");
+      expect(artifactsTab).toHaveAttribute("aria-selected", "true");
       expect(fileTab).toHaveAttribute("aria-selected", "false");
-      expect(await screen.findByTestId("generated-assets-flat")).toBeInTheDocument();
+      expect(await screen.findByTestId("artifact-media-grid")).toBeInTheDocument();
 
       fireEvent.click(fileTab);
 
-      expect(screen.getByRole("tab", { name: "Generated assets" })).toHaveAttribute(
+      expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute(
         "aria-selected",
         "false",
       );
       expect(screen.getByTestId("file-preview-panel")).toHaveTextContent("stream-marker");
-      expect(screen.queryByTestId("generated-assets-flat")).not.toBeInTheDocument();
+      expect(screen.getByTestId("artifact-media-grid")).not.toBeVisible();
     } finally {
       resizeObserver.restore();
     }
@@ -8778,7 +8765,7 @@ describe("ThreadShell", () => {
         expect(screen.queryByRole("button", { name: "Open prompt navigator" }))
           .not.toBeInTheDocument();
       });
-      expect(screen.getByRole("button", { name: "Open generated assets" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Open generated assets" })).not.toBeInTheDocument();
 
       // Narrow desktop windows retain their header navigator.
       resize(700);
@@ -8791,7 +8778,7 @@ describe("ThreadShell", () => {
       const drawer = within(await screen.findByTestId("session-summary-menu"));
       expect(drawer.queryByText("Prompts")).toBeNull();
       expect(drawer.queryByText("first question")).toBeNull();
-      expect(drawer.getByRole("button", { name: "Generated assets" })).toBeVisible();
+      expect(drawer.queryByRole("button", { name: "Generated assets" })).toBeNull();
     } finally {
       resizeObserver.restore();
     }
@@ -9666,6 +9653,28 @@ describe("ThreadShell mobile side panel back stack", () => {
             truncated: false,
           }));
         }
+        if (url.includes("/artifacts?")) {
+          return Promise.resolve(httpJson({
+            schemaVersion: 1,
+            sessionKey: "websocket:" + chatId,
+            total: 1,
+            counts: { plan: 0, document: 0, media: 1 },
+            artifacts: [{
+              id: "mob-a1",
+              kind: "media",
+              title: "hero.png",
+              path: "media/hero.png",
+              previewPath: "/media/hero.png",
+              mime: "image/png",
+              sizeBytes: 10,
+              url: "/api/media/sig/mob-a1",
+              turnId: "turn-1",
+              createdAt: 1_793_438_338_000,
+              updatedAt: 1_793_438_338_000,
+              source: "media_tool",
+            }],
+          }));
+        }
         if (url.includes("/automations")) return Promise.resolve(httpJson({ jobs: [] }));
         return Promise.resolve(new Response(null, { status: 404 }));
       }),
@@ -9700,21 +9709,21 @@ describe("ThreadShell mobile side panel back stack", () => {
       fireEvent.click(screen.getByRole("button", { name: "Session details" }));
       expect(selected("one.txt")).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
-      fireEvent.click(screen.getByRole("button", { name: "Generated assets" }));
-      expect(selected("Assets")).toBeVisible();
-      fireEvent.keyDown(selected("Assets"), { key: "ArrowLeft" });
+      fireEvent.click(screen.getByRole("button", { name: "Media 1" }));
+      expect(selected("Artifacts")).toBeVisible();
+      fireEvent.keyDown(selected("Artifacts"), { key: "ArrowLeft" });
       expect(selected("one.txt")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Close one.txt" }));
       expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull();
-      expect(selected("Assets")).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "Close Assets" }));
+      expect(selected("Artifacts")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Close Artifacts" }));
       expect(selected("Overview")).toBeVisible();
     } finally {
       restore();
     }
   });
 
-  it("groups mobile previews in Session details and returns from generated assets", async () => {
+  it("groups mobile previews in Session details and returns from artifacts", async () => {
     const { resize, restore } = await renderShell("drawer-assets");
     try {
       installMobileRuntime(fakeMobileRuntime);
@@ -9725,11 +9734,12 @@ describe("ThreadShell mobile side panel back stack", () => {
       fireEvent.click(header.getByRole("button", { name: "Session details" }));
       const drawer = within(await screen.findByTestId("session-summary-menu"));
       expect(drawer.getByText("Back stack chat")).toBeVisible();
-      fireEvent.click(drawer.getByRole("button", { name: "Generated assets" }));
-      expect(await screen.findByTestId("generated-assets-panel")).toBeVisible();
+      expect(drawer.queryByRole("button", { name: "Generated assets" })).toBeNull();
+      fireEvent.click(drawer.getByRole("button", { name: "Media 1" }));
+      expect(await screen.findByTestId("artifact-media-grid")).toBeVisible();
       act(() => { expect(handleAppBack()).toBe(true); });
       expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeVisible();
-      expect(screen.getByRole("tab", { name: "Assets" })).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Artifacts" })).toBeVisible();
     } finally {
       resetMobileRuntime();
       restore();

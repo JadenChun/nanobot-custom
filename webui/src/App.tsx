@@ -141,7 +141,7 @@ const TOKEN_REFRESH_MIN_DELAY_MS = 5_000;
 const PAIRING_POLL_INTERVAL_MS = 5_000;
 const PAIRING_IDLE_POLL_INTERVAL_MS = 15_000;
 const PAIRING_DISMISS_SNOOZE_MS = 30_000;
-type ShellView = "chat" | "projects" | "settings" | "automations";
+type ShellView = "chat" | "projects" | "media" | "settings" | "automations";
 type ShellRoute = {
   view: ShellView;
   activeKey: string | null;
@@ -151,6 +151,10 @@ const loadSettingsView = () => import("@/components/settings/SettingsView");
 const SettingsView = lazy(async () => {
   const module = await loadSettingsView();
   return { default: module.SettingsView };
+});
+const MediaLibraryView = lazy(async () => {
+  const module = await import("@/components/media/MediaLibraryView");
+  return { default: module.MediaLibraryView };
 });
 const SessionSearchDialog = lazy(async () => {
   const module = await import("@/components/SessionSearchDialog");
@@ -291,6 +295,9 @@ function readShellRoute(): ShellRoute {
 
   if (path === "/projects") {
     return { view: "projects", activeKey, settingsSection: "general" };
+  }
+  if (path === "/media") {
+    return { view: "media", activeKey, settingsSection: "general" };
   }
   if (path === "/settings") {
     return {
@@ -1099,7 +1106,7 @@ function Shell({
   onNativeEngineRestart: () => Promise<string>;
 }) {
   const { t, i18n } = useTranslation();
-  const { client, getToken } = useClient();
+  const { client, token, getToken } = useClient();
   const superAgent = useSuperAgentEnabled();
   const projectsOwnerAllowed = !isMobileRuntimeActive() || mobileOwnerCapability();
   const board = useClient().board === true && projectsOwnerAllowed;
@@ -1140,6 +1147,9 @@ function Shell({
   const homeAllocatingRef = useRef(false);
   const [hasVisitedProjects, setHasVisitedProjects] = useState(
     () => initialRouteRef.current!.view === "projects",
+  );
+  const [hasVisitedMedia, setHasVisitedMedia] = useState(
+    () => initialRouteRef.current!.view === "media",
   );
   const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(() => new Set());
   const projectsScrollTopRef = useRef(0);
@@ -1248,6 +1258,12 @@ function Shell({
       }
     }
   }, [canOpenProjects, view]);
+
+  useEffect(() => {
+    if (view === "media") {
+      setHasVisitedMedia(true);
+    }
+  }, [view]);
 
   useEffect(() => {
     const applyRoute = () => {
@@ -2226,6 +2242,12 @@ function Shell({
     setMobileSidebarOpen(false);
   }, [activeKey, navigate]);
 
+  const onOpenMedia = useCallback(() => {
+    setSessionSearchOpen(false);
+    setMobileSidebarOpen(false);
+    navigate({ view: "media", activeKey, settingsSection: "general" });
+  }, [activeKey, navigate]);
+
   const onOpenProjects = useCallback(() => {
     if (view !== "projects") {
       projectsOriginRouteRef.current = {
@@ -2679,6 +2701,12 @@ function Shell({
       });
       return;
     }
+    if (view === "media") {
+      document.title = t("app.documentTitle.chat", {
+        title: t("sidebar.media", { defaultValue: "Media" }),
+      });
+      return;
+    }
     if (view === "projects") {
       document.title = t("app.documentTitle.chat", {
         title: boardTitle,
@@ -2724,8 +2752,13 @@ function Shell({
     onOpenSettings,
     settingsAvailable: !isMobileRuntimeActive() || mobileOwnerCapability(),
     onOpenAutomations,
+    onOpenMedia,
     onSettingsIntent,
-    activeUtility: view === "automations" ? ("automations" as const) : null,
+    activeUtility: view === "automations"
+      ? ("automations" as const)
+      : view === "media"
+        ? ("media" as const)
+        : null,
     onToggleArchived,
     pinnedKeys: sidebarPinnedKeys,
     archivedKeys: sidebarArchivedKeys,
@@ -3087,7 +3120,35 @@ function Shell({
                 />
               </div>
             ) : null}
-            {view !== "chat" && view !== "projects" && (
+            {hasVisitedMedia ? (
+              <div
+                className={cn(
+                  "absolute inset-0 flex flex-col",
+                  view !== "media" && "hidden",
+                )}
+              >
+                <ErrorBoundary
+                  resetKeys={[view]}
+                  onBack={onBackToChat}
+                  backLabel={t("settings.backToChat")}
+                >
+                  <Suspense fallback={<SurfaceLoadingFallback />}>
+                    <MediaLibraryView
+                      active={view === "media"}
+                      token={token}
+                      sessions={sessions}
+                      titleOverrides={sidebarState.title_overrides}
+                      onOpenChat={onSelectChat}
+                      onToggleSidebar={toggleSidebar}
+                      hideSidebarToggleForHostChrome
+                      hideSidebarToggle={Boolean(desktopTitleBar)}
+                      hostChromeInset={showHostChrome}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+            ) : null}
+            {(view === "settings" || view === "automations") && (
               <div className="absolute inset-0 flex flex-col animate-in fade-in-0 duration-200 ease-out motion-reduce:animate-none">
                 <ErrorBoundary
                   resetKeys={[view, settingsInitialSection]}

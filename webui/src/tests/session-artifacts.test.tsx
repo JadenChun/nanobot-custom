@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SessionActivityPanel } from "@/components/thread/SessionActivityPanel";
 import { SessionSummaryCard } from "@/components/thread/summary/SessionSummaryCard";
 import { ThreadComposer } from "@/components/thread/ThreadComposer";
+import { useArtifactBrowser } from "@/hooks/useSessionArtifacts";
 import { setAppLanguage } from "@/i18n";
 import { formatArtifactReferencesMessage } from "@/lib/artifact-reference";
 import type { SessionArtifact } from "@/lib/types";
@@ -105,6 +106,7 @@ describe("session artifacts", () => {
   it("caps the strip at four thumbnails, counts the rest as +N, and opens the full list", async () => {
     const user = userEvent.setup();
     const onOpenActivity = vi.fn();
+    const onFilterChange = vi.fn();
     const media = Array.from({ length: 6 }, (_, index) => makeArtifact({
       id: "m" + index,
       kind: "media",
@@ -124,6 +126,7 @@ describe("session artifacts", () => {
         artifacts={{
           artifacts: [...media, ...docs],
           total: 10,
+          onFilterChange,
           counts: { plan: 0, document: 4, media: 6 },
           onOpenArtifact: vi.fn(),
         }}
@@ -137,6 +140,57 @@ describe("session artifacts", () => {
     expect(section.getAllByRole("listitem")).toHaveLength(3);
     await user.click(strip.getByRole("button", { name: "View 2 more media items" }));
     expect(onOpenActivity).toHaveBeenCalledWith("artifacts");
+    expect(onFilterChange).toHaveBeenLastCalledWith("media");
+    await user.click(section.getByRole("button", { name: "View all artifacts" }));
+    expect(onFilterChange).toHaveBeenLastCalledWith("all");
+  });
+
+  it("opens Media even when the first page contains only documents", async () => {
+    const onFilterChange = vi.fn();
+    const onOpenActivity = vi.fn();
+    render(
+      <SessionSummaryCard
+        sessionKey="websocket:chat-1" token="tok" active
+        artifacts={{
+          artifacts: [makeArtifact()], total: 52, counts: { document: 50, media: 2 },
+          onFilterChange, onOpenArtifact: vi.fn(),
+        }}
+        onOpenActivity={onOpenActivity}
+      />,
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: /Media 2/ }));
+    expect(onFilterChange).toHaveBeenCalledWith("media");
+    expect(onOpenActivity).toHaveBeenCalledWith("artifacts");
+  });
+
+  it("pages by media kind without replacing the mixed summary or reusing its cursor", async () => {
+    const doc = makeArtifact();
+    const media = makeArtifact({ id: "hero", kind: "media", mime: "image/png" });
+    const requests: URLSearchParams[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const query = new URL(String(input), "http://localhost").searchParams;
+      requests.push(query);
+      const filtered = query.get("kind") === "media";
+      const more = !!query.get("cursor");
+      return Response.json({
+        artifacts: filtered ? [{ ...media, id: more ? "second" : "hero" }] : [doc],
+        total: filtered ? 2 : 52, counts: { media: 2, document: 50 },
+        next: more ? null : filtered ? "one" : "fifty",
+      });
+    }));
+    const { result } = renderHook(() => useArtifactBrowser(true, "tok", "chat", 0, true));
+    await waitFor(() => expect(result.current.all.next).toBe("fifty"));
+    act(() => result.current.panel.onFilterChange("media"));
+    await waitFor(() => expect(result.current.panel.artifacts[0]?.id).toBe("hero"));
+    act(() => result.current.panel.onLoadMore());
+    await waitFor(() => expect(result.current.panel.artifacts).toHaveLength(2));
+    expect(requests.at(-1)?.get("kind")).toBe("media");
+    expect(requests.at(-1)?.get("cursor")).toBe("one");
+    expect(result.current.panel.hasMore).toBe(false);
+    expect(result.current.all.artifacts).toEqual([doc]);
+    act(() => result.current.panel.onFilterChange("all"));
+    expect(result.current.panel.artifacts).toEqual([doc]);
+    expect(result.current.all.next).toBe("fifty");
   });
 
   describe("Artifacts tab rows", () => {

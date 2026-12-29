@@ -152,7 +152,8 @@
     "automations": "Automations",
     "skills": {
       "title": "Skills"
-    }
+    },
+    "media": "Media"
   },
   "settings": {
     "backToChat": "Back to chat",
@@ -2483,5 +2484,33 @@
       "change": "Save change",
       "remove": "Remove server"
     }
+  },
+  "mediaLibrary": {
+    "title": "Media",
+    "refresh": "Refresh media",
+    "filterLabel": "Filter media",
+    "filterAll": "All",
+    "filterImages": "Images",
+    "filterVideos": "Videos",
+    "total": "{{count}} items",
+    "loaded": "{{count}} loaded",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "earlier": "Earlier",
+    "openChat": "Open chat",
+    "openAsset": "Open {{name}}",
+    "actions": "Media actions: {{name}}",
+    "loading": "Loading media…",
+    "loadFailed": "Could not load media.",
+    "retry": "Retry",
+    "empty": "No generated media across chats yet.",
+    "emptyFiltered": "No matching media loaded yet.",
+    "moreSessions": "No media found yet. Load more to check older chats.",
+    "loadMore": "Load more",
+    "loadingMore": "Loading more…",
+    "copyLink": "Copy media link",
+    "copyPath": "Copy path",
+    "linkCopied": "Link copied",
+    "pathCopied": "Path copied"
   }
 }

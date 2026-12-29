@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "專案",
     "chatsHeading": "對話",
-    "newManualChat": "新對話"
+    "newManualChat": "新對話",
+    "media": "媒體"
   },
   "settings": {
     "backToChat": "返回聊天",
@@ -2483,5 +2484,33 @@
       "change": "儲存變更",
       "remove": "移除伺服器"
     }
+  },
+  "mediaLibrary": {
+    "title": "媒體",
+    "refresh": "重新整理媒體",
+    "filterLabel": "篩選媒體",
+    "filterAll": "全部",
+    "filterImages": "圖片",
+    "filterVideos": "影片",
+    "total": "{{count}} 項",
+    "loaded": "已載入 {{count}} 項",
+    "today": "今天",
+    "yesterday": "昨天",
+    "earlier": "更早",
+    "openChat": "開啟對話",
+    "openAsset": "開啟 {{name}}",
+    "actions": "媒體操作：{{name}}",
+    "loading": "正在載入媒體…",
+    "loadFailed": "無法載入媒體。",
+    "retry": "重試",
+    "empty": "所有對話中還沒有產生的媒體。",
+    "emptyFiltered": "暫未載入符合的媒體。",
+    "moreSessions": "暫未找到媒體，載入更多以檢查較早的對話。",
+    "loadMore": "載入更多",
+    "loadingMore": "正在載入…",
+    "copyLink": "複製媒體連結",
+    "copyPath": "複製路徑",
+    "linkCopied": "已複製連結",
+    "pathCopied": "已複製路徑"
   }
 }

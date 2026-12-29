@@ -217,6 +217,7 @@ export function ThreadInspector({
     <InspectorPresenceContext.Provider value={!exiting}>
       <aside
         ref={asideRef}
+        hidden={!shown}
         aria-label={docked ? t("thread.inspector.label", "Chat side panel") : undefined}
         data-state={exiting ? "closed" : "open"}
         className={!shown ? "hidden" : docked

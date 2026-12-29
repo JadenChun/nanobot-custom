@@ -7,6 +7,7 @@ import {
 import {
   Archive,
   CalendarClock,
+  Images,
   LayoutDashboard,
   Menu,
   MessageSquarePlus,
@@ -52,6 +53,7 @@ interface SidebarProps {
   onGoHome?: () => void;
   onNewManualChat?: () => void;
   onOpenProjects?: () => void;
+  onOpenMedia?: () => void;
   onSelect: (key: string) => void;
   onRequestDelete: (key: string, label: string) => void;
   onRequestDeleteMany?: (items: SidebarDeleteItem[]) => void;
@@ -67,7 +69,7 @@ interface SidebarProps {
   /** Server administration is local-only; mobile hides these entry points. */
   settingsAvailable?: boolean;
   onSettingsIntent?: () => void;
-  activeUtility?: "automations" | null;
+  activeUtility?: "automations" | "media" | null;
   onToggleArchived: () => void;
   onCollapse?: () => void;
   onExpand?: () => void;
@@ -289,6 +291,16 @@ export function Sidebar(props: SidebarProps) {
                 ? String(props.projectsBadgeCount)
                 : undefined
             }
+          />
+        ) : null}
+        {props.onOpenMedia ? (
+          <SidebarActionButton
+            collapsed={collapsed}
+            label={t("sidebar.media", { defaultValue: "Media" })}
+            onClick={props.onOpenMedia}
+            active={props.activeUtility === "media"}
+            selectionRef={activeActionRef}
+            icon={<Images className="h-4 w-4" />}
           />
         ) : null}
         {props.settingsAvailable !== false ? (

@@ -2,9 +2,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGeneratedAssetLibrary } from "@/hooks/useGeneratedAssetLibrary";
-import { useSessionGeneratedAssets } from "@/hooks/useSessionGeneratedAssets";
+import { usePagedGeneratedAssets } from "@/hooks/usePagedGeneratedAssets";
 import { fetchAllGeneratedAssets, fetchSessionGeneratedAssets } from "@/lib/api";
 import type { SessionGeneratedAssetsPayload } from "@/lib/types";
+
+const fetchSessionPage = (token: string, options: { cursor?: string; limit: number }, sessionKey: string) =>
+  fetchSessionGeneratedAssets(token, sessionKey, "", options);
 
 vi.mock("@/lib/api", () => ({
   fetchAllGeneratedAssets: vi.fn(),
@@ -48,7 +51,13 @@ for (const surface of ["session", "library"] as const) {
         .mockReturnValueOnce(more.promise);
       const hook = renderHook(
         ({ active, token, refreshKey }) => surface === "session"
-          ? useSessionGeneratedAssets(active, token, "websocket:a", refreshKey)
+          ? usePagedGeneratedAssets(
+              active,
+              token,
+              "websocket:a",
+              refreshKey,
+              (tok, opts) => fetchSessionPage(tok, opts, "websocket:a"),
+            )
           : useGeneratedAssetLibrary(active, token, refreshKey),
         { initialProps: { active: true, token: "token", refreshKey: 0 } },
       );
@@ -151,7 +160,13 @@ it("keeps a page from chat A out of chat B", async () => {
     .mockReturnValueOnce(oldPage.promise)
     .mockResolvedValueOnce(page("b-first"));
   const { result, rerender } = renderHook(
-    ({ session }) => useSessionGeneratedAssets(true, "token", session),
+    ({ session }) => usePagedGeneratedAssets(
+      true,
+      "token",
+      session,
+      0,
+      (tok, opts) => fetchSessionPage(tok, opts, session),
+    ),
     { initialProps: { session: "websocket:a" } },
   );
   await waitFor(() => expect(result.current.next).toBe("cursor"));

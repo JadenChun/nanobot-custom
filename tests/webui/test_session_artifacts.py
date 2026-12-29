@@ -421,3 +421,47 @@ async def test_session_artifacts_http_endpoint(tmp_path: Path) -> None:
         assert bad_resp.status_code == 400
     finally:
         set_config_path(prev_config)
+
+
+@pytest.mark.parametrize("encoding", ["structured", "json", "mapping"])
+def test_generated_media_is_browsable_in_artifacts(tmp_path: Path, encoding: str) -> None:
+    from kohaku.webui.generated_assets import build_generated_assets_payload
+
+    media = tmp_path / "media"
+    media.mkdir()
+    image = media / "frame.png"
+    video = media / "movie"
+    image.write_bytes(b"image")
+    video.write_bytes(b"video")
+    video.with_suffix(".json").write_text(json.dumps({"mime": "video/mp4"}))
+    items = [
+        {"path": str(image), "mime": "application/octet-stream"},
+        {"path": str(video)},
+        {"path": str(media / "missing.png")},
+    ]
+    event: dict[str, object] = {"phase": "end", "name": "generate", "call_id": "one"}
+    if encoding == "structured":
+        event["media_artifacts"] = items
+    else:
+        result = {"artifacts": items}
+        event["result"] = json.dumps(result) if encoding == "json" else result
+    records = [{"event": "message", "tool_events": [event]}]
+
+    def sign(path: Path) -> dict[str, str]:
+        return {"url": "/media/" + path.name}
+
+    assets = build_generated_assets_payload(
+        records, session_key="chat", media_root=media, sign_path=sign,
+    )
+    artifacts = build_session_artifacts_payload(
+        collect_session_artifacts(records), session_key="chat", media_root=media,
+        sign_path=sign, kind="media",
+    )
+    expected = {
+        (item["path"], item["mime"], item["url"])
+        for group in assets["groups"] for item in group["artifacts"]
+    }
+    assert len(expected) == 2
+    assert {
+        (item["previewPath"], item["mime"], item["url"]) for item in artifacts["artifacts"]
+    } == expected

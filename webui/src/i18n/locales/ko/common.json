@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "프로젝트",
     "chatsHeading": "채팅",
-    "newManualChat": "새 채팅"
+    "newManualChat": "새 채팅",
+    "media": "미디어"
   },
   "settings": {
     "backToChat": "채팅으로 돌아가기",
@@ -2483,5 +2484,33 @@
       "change": "변경 저장",
       "remove": "서버 제거"
     }
+  },
+  "mediaLibrary": {
+    "title": "미디어",
+    "refresh": "미디어 새로고침",
+    "filterLabel": "미디어 필터",
+    "filterAll": "전체",
+    "filterImages": "이미지",
+    "filterVideos": "동영상",
+    "total": "{{count}}개",
+    "loaded": "{{count}}개 로드됨",
+    "today": "오늘",
+    "yesterday": "어제",
+    "earlier": "이전",
+    "openChat": "채팅 열기",
+    "openAsset": "{{name}} 열기",
+    "actions": "미디어 작업: {{name}}",
+    "loading": "미디어 불러오는 중…",
+    "loadFailed": "미디어를 불러오지 못했습니다.",
+    "retry": "다시 시도",
+    "empty": "아직 채팅에서 생성된 미디어가 없습니다.",
+    "emptyFiltered": "일치하는 미디어가 아직 로드되지 않았습니다.",
+    "moreSessions": "아직 미디어를 찾지 못했습니다. 이전 채팅을 확인하려면 더 불러오세요.",
+    "loadMore": "더 불러오기",
+    "loadingMore": "불러오는 중…",
+    "copyLink": "미디어 링크 복사",
+    "copyPath": "경로 복사",
+    "linkCopied": "링크 복사됨",
+    "pathCopied": "경로 복사됨"
   }
 }

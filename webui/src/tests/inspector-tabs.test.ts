@@ -84,13 +84,13 @@ describe("inspectorTabsReducer", () => {
     let state = emptyInspectorTabsState(OWNER);
     state = open(state, "changes");
     state = open(state, "artifacts");
-    state = open(state, "assets");
+    state = open(state, "browser");
 
     state = inspectorTabsReducer(state, { type: "select", ownerKey: OWNER, key: "artifacts" });
     state = inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "artifacts" });
-    expect(state.selected).toBe("assets");
+    expect(state.selected).toBe("browser");
 
-    state = inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "assets" });
+    state = inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "browser" });
     expect(state.selected).toBe("changes");
 
     state = inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "changes" });
@@ -108,8 +108,8 @@ describe("inspectorTabsReducer", () => {
 
   it("ignores select and close for tabs that are not open", () => {
     const state = open(emptyInspectorTabsState(OWNER), "changes");
-    expect(inspectorTabsReducer(state, { type: "select", ownerKey: OWNER, key: "assets" })).toBe(state);
-    expect(inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "assets" })).toBe(state);
+    expect(inspectorTabsReducer(state, { type: "select", ownerKey: OWNER, key: "browser" })).toBe(state);
+    expect(inspectorTabsReducer(state, { type: "close", ownerKey: OWNER, key: "browser" })).toBe(state);
   });
 
   it("drops every tab when the owner session changes", () => {
@@ -124,9 +124,9 @@ describe("inspectorTabsReducer", () => {
     stale = inspectorTabsReducer(stale, {
       type: "open",
       ownerKey: "websocket:chat-b",
-      key: "assets",
+      key: "browser",
     });
-    expect(keys(stale)).toEqual(["assets"]);
+    expect(keys(stale)).toEqual(["browser"]);
   });
 
   it("returns the same state for a reset that changes nothing", () => {
@@ -140,7 +140,7 @@ describe("isActivityTabKey", () => {
     for (const key of ["changes", "processes", "artifacts", "subagents", "process:abc"] as const) {
       expect(isActivityTabKey(key)).toBe(true);
     }
-    for (const key of ["assets", "subagent", "file:/a.ts"] as const) {
+    for (const key of ["browser", "subagent", "file:/a.ts"] as const) {
       expect(isActivityTabKey(key)).toBe(false);
     }
   });

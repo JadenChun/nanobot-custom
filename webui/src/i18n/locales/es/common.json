@@ -152,7 +152,8 @@
     "kohakuHome": "Kohaku",
     "projects": "Proyectos",
     "chatsHeading": "Chats",
-    "newManualChat": "Nuevo chat"
+    "newManualChat": "Nuevo chat",
+    "media": "Multimedia"
   },
   "settings": {
     "backToChat": "Volver al chat",
@@ -2483,5 +2484,33 @@
       "change": "Guardar cambio",
       "remove": "Quitar servidor"
     }
+  },
+  "mediaLibrary": {
+    "title": "Multimedia",
+    "refresh": "Actualizar multimedia",
+    "filterLabel": "Filtrar multimedia",
+    "filterAll": "Todo",
+    "filterImages": "Imágenes",
+    "filterVideos": "Videos",
+    "total": "{{count}} elementos",
+    "loaded": "{{count}} cargados",
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "earlier": "Anteriores",
+    "openChat": "Abrir chat",
+    "openAsset": "Abrir {{name}}",
+    "actions": "Acciones multimedia: {{name}}",
+    "loading": "Cargando multimedia…",
+    "loadFailed": "No se pudo cargar el contenido multimedia.",
+    "retry": "Reintentar",
+    "empty": "Aún no hay contenido multimedia generado en los chats.",
+    "emptyFiltered": "Aún no se cargó multimedia coincidente.",
+    "moreSessions": "No se encontró multimedia todavía. Carga más para revisar chats anteriores.",
+    "loadMore": "Cargar más",
+    "loadingMore": "Cargando más…",
+    "copyLink": "Copiar enlace multimedia",
+    "copyPath": "Copiar ruta",
+    "linkCopied": "Enlace copiado",
+    "pathCopied": "Ruta copiada"
   }
 }
