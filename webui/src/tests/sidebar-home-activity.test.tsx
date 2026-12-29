@@ -33,7 +33,6 @@ function renderSidebar(homeActivity: SidebarActivityState) {
         onNewChatInProject={vi.fn()}
         onOpenSettings={vi.fn()}
         onOpenAutomations={vi.fn()}
-        onOpenSearch={vi.fn()}
         onToggleArchived={vi.fn()}
       />
     </ClientProvider>,

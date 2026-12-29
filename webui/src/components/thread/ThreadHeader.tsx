@@ -1,4 +1,4 @@
-import { Menu, MessageCircleDashed, Moon, Sun } from "lucide-react";
+import { Menu, Moon, Sun } from "lucide-react";
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,12 +6,6 @@ import { SessionProcessPill } from "@/components/thread/SessionProcessList";
 import { ClaudeBadge } from "@/components/thread/ClaudeBadge";
 import { Button } from "@/components/ui/button";
 import { SessionHandleLabel } from "@/components/SessionHandleLabel";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { SessionHandle, SessionProcess } from "@/lib/types";
 
@@ -33,9 +27,6 @@ interface ThreadHeaderProps {
   processes?: SessionProcess[];
   onOpenProcesses?: () => void;
   generatedAssetsAction?: ReactNode;
-  temporaryChatEnabled?: boolean;
-  temporaryChatDisabled?: boolean;
-  onTemporaryChatEnabledChange?: (enabled: boolean) => void;
 }
 
 export function ThreadHeader({
@@ -58,9 +49,6 @@ export function ThreadHeader({
   processes,
   onOpenProcesses,
   generatedAssetsAction,
-  temporaryChatEnabled = false,
-  temporaryChatDisabled = false,
-  onTemporaryChatEnabledChange,
 }: ThreadHeaderProps) {
   const { t } = useTranslation();
 
@@ -113,54 +101,6 @@ export function ThreadHeader({
         {promptNavigatorAction}
         {actions}
         {generatedAssetsAction}
-        {onTemporaryChatEnabledChange ? (
-          <TooltipProvider delayDuration={700} skipDelayDuration={0}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  disabled={temporaryChatDisabled}
-                  aria-label={t("temporaryChat.title")}
-                  aria-pressed={temporaryChatEnabled}
-                  onClick={() => onTemporaryChatEnabledChange(!temporaryChatEnabled)}
-                  className={cn(
-                    "host-no-drag h-8 w-8 shrink-0 rounded-full bg-transparent text-muted-foreground shadow-none transition-none hover:text-foreground",
-                    temporaryChatEnabled ? "hover:bg-transparent" : "hover:bg-accent/45",
-                  )}
-                >
-                  <MessageCircleDashed
-                    data-testid="temporary-chat-icon"
-                    className={cn(
-                      "h-4 w-4 motion-safe:transition-colors",
-                      temporaryChatEnabled
-                        ? "text-[var(--temporary-control-active)] motion-safe:duration-150"
-                        : "text-current motion-safe:duration-75",
-                    )}
-                    aria-hidden
-                  />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent
-                side="bottom"
-                align="end"
-                className="max-w-72 rounded-xl border border-border/70 bg-popover px-3 py-2 text-[12px]/[1.4] text-popover-foreground shadow-[0_8px_24px_rgba(15,23,42,0.13)] dark:border-white/10"
-              >
-                <div className="font-medium">{t("temporaryChat.title")}</div>
-                <div className="mt-1 text-muted-foreground">
-                  {t("temporaryChat.retention")}
-                </div>
-                <div className="mt-1 font-medium">
-                  {t("temporaryChat.expiration")}
-                </div>
-                <div className="mt-1 text-muted-foreground">
-                  {t("temporaryChat.externalEffects")}
-                </div>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        ) : null}
         {!hideThemeButton ? (
           <ThemeButton
             theme={theme}

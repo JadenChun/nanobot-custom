@@ -81,8 +81,6 @@ interface MessageBubbleProps {
   suppressReservedFooter?: boolean;
   /** Reveal this completed assistant body when its conversation enters history. */
   revealOnHistoryEntry?: boolean;
-  /** Give temporary-chat user turns the dashed private-mode treatment. */
-  temporary?: boolean;
   /** When false, hide this message's copy button. Default true. */
   showCopyAction?: boolean;
   cliApps?: CliAppInfo[];
@@ -531,7 +529,6 @@ export function MessageBubble({
   isTurnStreaming = false,
   suppressReservedFooter = false,
   revealOnHistoryEntry = false,
-  temporary = false,
   showCopyAction = true,
   cliApps = [],
   mcpPresets = [],
@@ -642,13 +639,10 @@ export function MessageBubble({
         ) : null}
         {hasText ? (
           <p
-            data-temporary-message={temporary ? "true" : undefined}
             className={cn(
               "ml-auto w-fit max-w-full min-w-0 rounded-floating px-4 py-2",
               "text-left text-[14px]/[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]",
-              temporary
-                ? "border border-dashed border-muted-foreground/40 bg-transparent"
-                : "bg-secondary/70",
+              "bg-secondary/70",
             )}
           >
             {messageText}

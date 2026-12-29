@@ -179,9 +179,7 @@
           return;
         }
         if (typeof extra?.chatId !== "string" || !extra.chatId) return;
-        window.location.hash = extra.temporary
-          ? "#/temporary/" + encodeURIComponent(extra.chatId)
-          : "#/chat/" + encodeURIComponent("websocket:" + extra.chatId);
+        window.location.hash = "#/chat/" + encodeURIComponent("websocket:" + extra.chatId);
         // A tap on the current thread does not fire hashchange.
         window.dispatchEvent(new CustomEvent("kohaku-task-open", { detail: extra.chatId }));
       },
@@ -294,10 +292,7 @@
             channelId: audible ? alertChannel : silentChannel,
             // Android 7 ignores channel sound settings.
             sound: audible ? undefined : "kohaku_silent.wav",
-            extra: options.chatId ? {
-              chatId: options.chatId,
-              ...(options.temporary ? { temporary: true } : {}),
-            } : {},
+            extra: options.chatId ? { chatId: options.chatId } : {},
             isExactNotification: false,
             foreground: true,
             smallIcon: "ic_stat_kohaku",

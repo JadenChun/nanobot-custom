@@ -34,7 +34,7 @@ export interface DraftScope {
   namespace: string;
   key: string;
   incarnation?: string | null;
-  /** Only saved chats persist across relaunch; temporary / new-chat do not. */
+  /** Only saved chats persist across relaunch; new-chat does not. */
   persist: boolean;
 }
 

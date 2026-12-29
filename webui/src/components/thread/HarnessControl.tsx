@@ -42,7 +42,6 @@ function ClaudeIcon({ className }: { className?: string }) {
 export interface HarnessControlProps {
   value: ChatHarness;
   claudeAvailable: boolean;
-  temporary?: boolean;
   disabled?: boolean;
   onChange: (harness: ChatHarness) => void;
 }
@@ -50,22 +49,19 @@ export interface HarnessControlProps {
 export function HarnessControl({
   value,
   claudeAvailable,
-  temporary = false,
   disabled = false,
   onChange,
 }: HarnessControlProps) {
   const { t } = useTranslation();
   const reasonId = useId();
   const isClaude = value === "claude_sdk";
-  const claudeDisabled = temporary || !claudeAvailable;
+  const claudeDisabled = !claudeAvailable;
   const label = isClaude
     ? t("thread.harness.claude", { defaultValue: "Claude" })
     : t("thread.harness.kohaku", { defaultValue: "Kohaku" });
-  const unavailableReason = temporary
-    ? t("thread.harness.temporary", { defaultValue: "Claude requires a saved chat." })
-    : !claudeAvailable
-      ? t("thread.harness.unavailable", { defaultValue: "Claude requires the Claude Agent SDK." })
-      : null;
+  const unavailableReason = !claudeAvailable
+    ? t("thread.harness.unavailable", { defaultValue: "Claude requires the Claude Agent SDK." })
+    : null;
   const ariaLabel = `${t("thread.harness.label", { defaultValue: "Harness" })}: ${label}`;
   const title = unavailableReason && !isClaude ? `${label}. ${unavailableReason}` : label;
 

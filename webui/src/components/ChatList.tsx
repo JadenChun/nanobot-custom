@@ -17,7 +17,6 @@ import {
   ClipboardCopy,
   Folder,
   ListChecks,
-  MessageCircleDashed,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -55,7 +54,6 @@ import {
   visibleSessionsForGroup,
   type ChatGroupLabels,
 } from "@/lib/chat-groups";
-import { deriveTemporaryChatTitle } from "@/lib/temporary-chat";
 import { sessionHandleColor } from "@/lib/session-handle";
 import {
   clearDraggedSession,
@@ -143,10 +141,8 @@ export interface SidebarDeleteItem {
 
 interface ChatListProps {
   sessions: ChatSummary[];
-  temporarySessions?: ChatSummary[];
   activeKey: string | null;
   onSelect: (key: string) => void;
-  onCloseTemporaryChat?: (key: string) => void;
   onRequestDelete: (key: string, label: string) => void;
   onRequestDeleteMany?: (items: SidebarDeleteItem[]) => void;
   onTogglePin: (key: string) => void;
@@ -179,10 +175,8 @@ interface ChatListProps {
 
 export const ChatList = memo(function ChatList({
   sessions,
-  temporarySessions = [],
   activeKey,
   onSelect,
-  onCloseTemporaryChat,
   onRequestDelete,
   onRequestDeleteMany,
   onTogglePin,
@@ -382,7 +376,7 @@ export const ChatList = memo(function ChatList({
     for (const animation of layoutAnimationsRef.current.values()) animation.cancel();
   }, []);
 
-  if (loading && sessions.length === 0 && temporarySessions.length === 0) {
+  if (loading && sessions.length === 0) {
     return (
       <div className="px-3 py-6 text-[12px] text-muted-foreground">
         {t("chat.loading")}
@@ -390,7 +384,7 @@ export const ChatList = memo(function ChatList({
     );
   }
 
-  if (sessions.length === 0 && temporarySessions.length === 0) {
+  if (sessions.length === 0) {
     return (
       <div className="px-3 py-6 text-[12px] leading-5 text-muted-foreground/80">
         {emptyLabel ?? t("chat.noSessions")}
@@ -468,15 +462,6 @@ export const ChatList = memo(function ChatList({
           "transition-[background-color,box-shadow]",
         )}
       >
-        {temporarySessions.length > 0 ? (
-          <TemporaryChatSection
-            sessions={temporarySessions}
-            activeKey={activeKey}
-            running={running}
-            onSelect={onSelect}
-            onClose={onCloseTemporaryChat}
-          />
-        ) : null}
         {limitedGroups.map((group, index) => {
           const foldableChatsGroup = isFoldableChatsGroup(group);
           const foldedChatsGroup = isFoldedChatsGroup(group, collapsedGroups);
@@ -824,74 +809,6 @@ function SelectionIndicator({ checked }: { checked: boolean }) {
         checked ? "text-primary" : "text-muted-foreground/55",
       )}
     />
-  );
-}
-
-function TemporaryChatSection({
-  sessions,
-  activeKey,
-  running,
-  onSelect,
-  onClose,
-}: {
-  sessions: ChatSummary[];
-  activeKey: string | null;
-  running: ReadonlySet<string>;
-  onSelect: (key: string) => void;
-  onClose?: (key: string) => void;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <section aria-label={t("temporaryChat.sectionTitle")} className="relative z-[1]">
-      <ChatsGroupHeader label={t("temporaryChat.sectionTitle")} />
-      <ul className="space-y-0.5">
-        {sessions.map((session) => {
-          const active = session.key === activeKey;
-          const title = deriveTemporaryChatTitle(session.preview, t("temporaryChat.title"));
-          return (
-            <li key={session.key} className="min-w-0">
-              <div
-                data-temporary-chat-row={session.key}
-                className={cn(
-                  "group flex min-h-8 min-w-0 max-w-full items-center gap-2 rounded-xl px-2 text-[13px]",
-                  SIDEBAR_SELECTION_ITEM_CLASS,
-                  active
-                    ? "bg-sidebar-selected text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground/82 hover:bg-sidebar-foreground/[0.035] hover:text-sidebar-foreground dark:hover:bg-white/[0.05]",
-                )}
-              >
-                <button
-                    type="button"
-                    onClick={() => onSelect(session.key)}
-                    aria-current={active ? "page" : undefined}
-                    className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden py-1.5 text-left"
-                  >
-                    <MessageCircleDashed
-                      className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--temporary-foreground))]"
-                      aria-hidden
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium leading-5">
-                      {title}
-                    </span>
-                </button>
-                <SessionActivityIndicator state={running.has(session.chatId) ? "running" : null} />
-                {onClose ? (
-                  <button
-                    type="button"
-                    aria-label={t("temporaryChat.closeAction", { title })}
-                    onClick={() => onClose(session.key)}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden />
-                  </button>
-                ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }
 

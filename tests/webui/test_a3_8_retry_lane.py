@@ -4,21 +4,16 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime
-from types import SimpleNamespace
 
 import pytest
 
 from kohaku.agent.tools.context import RequestContext
 from kohaku.agent.tools.exec_session import ExecCompletion
-from kohaku.bus.queue import MessageBus
 from kohaku.config.loader import set_config_path
 from kohaku.process_completion import ProcessCompletionRuntime
-from kohaku.security.folder_grants import FolderGrantStore
 from kohaku.security.workspace_access import build_workspace_scope
 from kohaku.session.manager import SessionManager
 from kohaku.webui.media_maintenance import garbage_collect_generated_media
-from kohaku.webui.temporary_chats import WebUITemporaryChats
-from kohaku.webui.workspaces import WebUIWorkspaceController
 
 
 class Assistant:
@@ -158,60 +153,3 @@ def test_partial_generated_media_deletion_retains_failed_ownership(tmp_path, mon
     assert str(failed_path) in {item["path"] for item in result["failed"]}
     assert not (root / "a.png").exists()
     assert (root / "b.png").exists()
-
-
-@pytest.mark.asyncio
-async def test_temporary_chat_retains_failed_cleanup_until_retry(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    instance = tmp_path / "instance"
-    sessions = SessionManager(home, sessions_root=tmp_path / "sessions")
-    controller = WebUIWorkspaceController(
-        session_manager=sessions,
-        default_workspace=home,
-        default_restrict_to_workspace=True,
-        grant_store=FolderGrantStore(
-            agent_home=home,
-            instance_root=instance,
-            path=instance / "webui" / "folder-grants.json",
-        ),
-        native_supervisor_available=True,
-    )
-    chats = WebUITemporaryChats(
-        bus=MessageBus(),
-        session_manager=sessions,
-        workspaces=controller,
-        logger=SimpleNamespace(warning=lambda *args, **kwargs: None),
-    )
-    controller.set_temporary_owners(
-        binding=lambda chat_id: chats.binding(None, chat_id),
-        set_mode=lambda chat_id, mode: chats.set_access_mode(chat_id, mode),
-    )
-
-    owner = object()
-    chat_id = chats.create(owner, trusted_webui=True)
-    media = chats._media_store.media_root / "websocket" / "attachment.txt"
-    media.parent.mkdir(parents=True, exist_ok=True)
-    media.write_text("attachment\n", encoding="utf-8")
-    chats.register_media(owner, chat_id, [str(media)])
-
-    import kohaku.attachments._media as media_storage
-    original_unlink = media_storage.os.unlink
-
-    def failing_unlink(self, *args, **kwargs):
-        if str(self) == media.name:
-            raise OSError("busy")
-        return original_unlink(self, *args, **kwargs)
-
-    monkeypatch.setattr(media_storage.os, "unlink", failing_unlink)
-    try:
-        await chats.discard(owner, chat_id)
-        assert str(media) in chats.pending_cleanup(chat_id)
-        assert media.exists()
-    finally:
-        monkeypatch.setattr(media_storage.os, "unlink", original_unlink)
-
-    remaining = chats.retry_cleanup(chat_id)
-    assert remaining == ()
-    assert chats.pending_cleanup(chat_id) == ()
-    assert not media.exists()

@@ -61,7 +61,6 @@ export interface ThreadViewportState {
 
 interface ThreadViewportProps {
   messages: UIMessage[];
-  temporary?: boolean;
   isStreaming: boolean;
   /** Optimistic or canonical start time for the active turn, in unix seconds. */
   runStartedAt?: number | null;
@@ -445,7 +444,6 @@ function readSoftKeyboardInsetBottom(container: HTMLElement | null): number {
 
 export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportProps>(function ThreadViewport({
   messages,
-  temporary = false,
   isStreaming,
   runStartedAt = null,
   retryStatus = null,
@@ -1691,7 +1689,6 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                   >
                     <ThreadMessages
                       messages={visibleMessages}
-                      temporary={temporary}
                       isStreaming={isStreaming}
                       revealLatestHistoryMessage={revealLatestHistoryMessage}
                       activeTurnId={activeTurnId}

@@ -24,8 +24,6 @@ const attachSpy = vi.fn();
 const setSidebarStateSpy = vi.fn();
 const requestMutationSpy = vi.fn();
 const setWorkspaceScopeSpy = vi.fn();
-const discardTemporaryChatSpy = vi.fn();
-const newTemporaryChatSpy = vi.fn<() => Promise<string>>();
 const sendMessageSpy = vi.fn();
 const statusHandlers = new Set<(status: ConnectionStatus) => void>();
 const projectsInvalidatedHandlers = new Set<(event: ProjectsInvalidatedEvent) => void>();
@@ -296,12 +294,10 @@ vi.mock("@/lib/kohaku-client", async (importOriginal) => {
     getGoalState = () => undefined;
     sendMessage = sendMessageSpy;
     newChat = vi.fn();
-    newTemporaryChat = newTemporaryChatSpy;
     attach = attachSpy;
     setSidebarState = setSidebarStateSpy;
     setWorkspaceScope = setWorkspaceScopeSpy;
     requestMutation = requestMutationSpy;
-    discardTemporaryChat = discardTemporaryChatSpy;
     close = vi.fn();
     updateUrl = updateUrlSpy;
     updateMaxFrameBytes = vi.fn();
@@ -337,11 +333,6 @@ describe("App layout", () => {
     );
     requestMutationSpy.mockReset();
     setWorkspaceScopeSpy.mockReset();
-    discardTemporaryChatSpy.mockReset();
-    let temporaryChatCounter = 0;
-    newTemporaryChatSpy.mockImplementation(async () => (
-      `00000000-0000-4000-8000-${String(++temporaryChatCounter).padStart(12, "0")}`
-    ));
     sendMessageSpy.mockReset();
     statusHandlers.clear();
     projectsInvalidatedHandlers.clear();
@@ -583,15 +574,12 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const searchButton = within(sidebar).getByRole("button", { name: "Search" });
     const automationsButton = within(sidebar).getByRole("button", { name: "Automations" });
 
+    expect(within(sidebar).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("button", { name: "Apps" })).not.toBeInTheDocument();
     expect(within(sidebar).queryByRole("button", { name: "Skills" })).not.toBeInTheDocument();
-    expect(
-      searchButton.compareDocumentPosition(automationsButton) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(automationsButton).toBeInTheDocument();
   });
 
   it("highlights the blank new-topic destination immediately", async () => {
@@ -696,199 +684,6 @@ describe("App layout", () => {
       ),
     );
     expect(await screen.findByText(firstMessage)).toBeInTheDocument();
-  });
-
-  it("creates a new temporary chat from the hero each time", async () => {
-    const { unmount } = render(<App />);
-
-    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    expect(within(sidebar).queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-    const firstToggle = screen.getByRole("button", { name: "Temporary chat" });
-    expect(firstToggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(firstToggle);
-    expect(firstToggle).toHaveAttribute("aria-pressed", "true");
-    expect(window.location.hash).toBe("");
-
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "first private message" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-
-    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
-    const firstHash = window.location.hash;
-    expect(firstHash).toMatch(/^#\/temporary\/[0-9a-f-]+$/);
-    expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-    expect(createChatSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
-    expect(discardTemporaryChatSpy).not.toHaveBeenCalled();
-    const secondToggle = screen.getByRole("button", { name: "Temporary chat" });
-    expect(secondToggle).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(secondToggle);
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "second private message" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
-    const secondHash = window.location.hash;
-    expect(secondHash).toMatch(/^#\/temporary\/[0-9a-f-]+$/);
-    expect(secondHash).not.toBe(firstHash);
-    expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-    expect(discardTemporaryChatSpy).not.toHaveBeenCalled();
-
-    expect(within(sidebar).getByText("Temporary chats")).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", {
-      name: "first private message",
-    })).toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", {
-      name: "second private message",
-    })).toBeInTheDocument();
-
-    fireEvent.click(within(sidebar).getByRole("button", {
-      name: "first private message",
-    }));
-    await waitFor(() => expect(window.location.hash).toBe(firstHash));
-    expect(within(screen.getByTestId("thread-header")).getByText(
-      "first private message",
-    )).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe("first private message · Kohaku"));
-    expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-
-    fireEvent.click(within(sidebar).getByRole("button", {
-      name: "Close temporary chat: first private message",
-    }));
-    await waitFor(() => expect(window.location.hash).toBe(secondHash));
-    expect(within(sidebar).queryByRole("button", {
-      name: "first private message",
-    })).not.toBeInTheDocument();
-    expect(within(sidebar).getByRole("button", {
-      name: "second private message",
-    })).toBeInTheDocument();
-    expect(discardTemporaryChatSpy).toHaveBeenCalledTimes(1);
-
-    unmount();
-    await waitFor(() => expect(discardTemporaryChatSpy).toHaveBeenCalledTimes(2));
-    const discardedChatIds = discardTemporaryChatSpy.mock.calls.map(([chatId]) => chatId);
-    expect(new Set(discardedChatIds).size).toBe(2);
-    expect(discardedChatIds).toEqual([
-      "00000000-0000-4000-8000-000000000001",
-      "00000000-0000-4000-8000-000000000002",
-    ]);
-  });
-
-  it("shows the temporary-chat control only on the new-topic hero", async () => {
-    mockSessions = [{
-      key: "websocket:existing-chat",
-      channel: "websocket",
-      chatId: "existing-chat",
-      createdAt: "2026-08-06T10:00:00Z",
-      updatedAt: "2026-08-06T10:00:00Z",
-      preview: "Existing topic",
-    }];
-    render(<App />);
-
-    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const heroHeader = screen.getByTestId("thread-header");
-    const heroTemporaryToggle = within(heroHeader).getByRole("button", {
-      name: "Temporary chat",
-    });
-    // Theme switching moved to Settings → Appearance; the chat header omits it.
-    expect(screen.queryByRole("button", {
-      name: "Toggle theme from header",
-    })).not.toBeInTheDocument();
-    expect(within(sidebar).queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-    expect(within(screen.getByTestId("thread-composer-motion")).queryByRole("button", {
-      name: "Temporary chat",
-    })).not.toBeInTheDocument();
-
-    const user = userEvent.setup();
-    await user.hover(heroTemporaryToggle);
-    const temporaryTooltip = await screen.findByRole("tooltip");
-    expect(temporaryTooltip).toHaveTextContent("Temporary chat");
-    expect(temporaryTooltip).toHaveTextContent("Not saved to history or memory");
-    expect(within(temporaryTooltip).getByText(
-      "Reloading, closing, or losing the connection ends these chats.",
-    )).toHaveClass("font-medium");
-    await user.unhover(heroTemporaryToggle);
-
-    fireEvent.click(within(sidebar).getByText("Existing topic"));
-    expect(window.location.hash).toBe("#/chat/websocket%3Aexisting-chat");
-    expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-
-    fireEvent.click(within(sidebar).getByRole("button", { name: "New topic" }));
-    const temporaryToggle = screen.getByRole("button", { name: "Temporary chat" });
-    expect(temporaryToggle).toHaveClass("h-8", "w-8", "rounded-full");
-    expect(within(temporaryToggle).queryByText("Temporary chat")).not.toBeInTheDocument();
-    fireEvent.click(temporaryToggle);
-    expect(temporaryToggle).toHaveAttribute("aria-pressed", "true");
-    expect(temporaryToggle).toHaveClass("bg-transparent", "shadow-none", "hover:bg-transparent");
-    expect(within(temporaryToggle).getByTestId("temporary-chat-icon")).toHaveClass(
-      "motion-safe:duration-150",
-      "text-[var(--temporary-control-active)]",
-    );
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("temporary-chat-outline")).not.toBeInTheDocument();
-    fireEvent.click(temporaryToggle);
-    expect(temporaryToggle).toHaveAttribute("aria-pressed", "false");
-    expect(within(temporaryToggle).getByTestId("temporary-chat-icon")).toHaveClass(
-      "motion-safe:duration-75",
-      "text-current",
-    );
-    fireEvent.click(temporaryToggle);
-    expect(window.location.hash).toBe("#/new");
-    expect(temporaryToggle).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "start temporary chat" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
-
-    expect(screen.queryByText("Not saved")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Clear temporary chat" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Temporary chat" })).not.toBeInTheDocument();
-  });
-
-  it("allows leaving a page with temporary chats without blocking", async () => {
-    render(<App />);
-
-    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "do not lose this" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
-
-    const beforeUnload = new Event("beforeunload", { cancelable: true });
-    act(() => window.dispatchEvent(beforeUnload));
-    expect(beforeUnload.defaultPrevented).toBe(false);
-  });
-
-  it("ends temporary chats quietly after a connection interruption", async () => {
-    render(<App />);
-
-    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    act(() => {
-      statusHandlers.forEach((handler) => handler("open"));
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "connection-sensitive message" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(window.location.hash).toMatch(/^#\/temporary\/[0-9a-f-]+$/));
-
-    act(() => {
-      statusHandlers.forEach((handler) => handler("reconnecting"));
-    });
-
-    await waitFor(() => expect(window.location.hash).toBe("#/new"));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText("connection-sensitive message")).not.toBeInTheDocument();
   });
 
   it("changes folder focus on the current chat and reflects server scope updates", async () => {
@@ -1062,45 +857,6 @@ describe("App layout", () => {
     expect(await screen.findByRole("button", { name: "Working in: alpha" })).toBeInTheDocument();
     expect(createChatSpy).not.toHaveBeenCalled();
     expect(setWorkspaceScopeSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("uses the restricted default scope without offering project selection", async () => {
-    mockFetchRoutes({
-      "/api/workspaces": {
-        schema_version: 1,
-        default_access_mode: "full",
-        default_scope: {
-          project_path: "/tmp/workspace",
-          project_name: "workspace",
-          access_mode: "full",
-          restrict_to_workspace: false,
-        },
-        controls: { can_change_project: true, can_use_full_access: true },
-      },
-    });
-    render(<App />);
-
-    await waitFor(() => expect(connectSpy).toHaveBeenCalled());
-    expect(await screen.findByRole("button", { name: "Choose project folder" })).toBeInTheDocument();
-    act(() => {
-      sessionUpdateHandlers.forEach((handler) => handler("selected-chat", "metadata", {
-        project_path: "/tmp/selected-project",
-        project_name: "selected-project",
-        access_mode: "full",
-        restrict_to_workspace: false,
-      }));
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Temporary chat" }));
-
-    expect(screen.queryByRole("button", { name: "Choose project folder" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Full access")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Message input"), {
-      target: { value: "temporary project check" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(sendMessageSpy).toHaveBeenCalled());
-    const options = sendMessageSpy.mock.calls.at(-1)?.[3];
-    expect(options?.workspaceScope).toBeUndefined();
   });
 
   it("preserves the first message when the gateway rejects a project", async () => {
@@ -2961,11 +2717,8 @@ describe("App layout", () => {
 
     await waitFor(() => expect(connectSpy).toHaveBeenCalled());
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
-    const searchButton = within(sidebar).getByRole("button", { name: "Search" });
-    const automationsButton = within(sidebar).getByRole("button", { name: "Automations" });
-    expect(
-      searchButton.compareDocumentPosition(automationsButton) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(within(sidebar).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "Automations" })).toBeInTheDocument();
     await user.click(within(sidebar).getByRole("button", { name: "Settings" }));
 
     expect(
@@ -3478,14 +3231,10 @@ describe("App layout", () => {
     const sidebar = screen.getByRole("navigation", { name: "Sidebar navigation" });
     expect(within(sidebar).getByText("Q2 roadmap")).toBeInTheDocument();
     expect(within(sidebar).getByText("Travel ideas")).toBeInTheDocument();
-    const newChatButton = within(sidebar).getByRole("button", { name: "New topic" });
-    const searchButton = within(sidebar).getByRole("button", { name: "Search" });
-    expect(
-      newChatButton.compareDocumentPosition(searchButton) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(within(sidebar).getByRole("button", { name: "New topic" })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
 
-    fireEvent.click(searchButton);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search" });
     expect(dialog).toHaveClass("origin-center");
     expect(dialog.className).not.toContain("translate-x");
@@ -3656,7 +3405,7 @@ describe("App layout", () => {
     expect(within(sidebar).queryByText("Hidden target")).not.toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Show 10 more" })).toBeInTheDocument();
 
-    fireEvent.click(within(sidebar).getByRole("button", { name: "Search" }));
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Search" }), {
       target: { value: "hidden" },
@@ -3699,7 +3448,7 @@ describe("App layout", () => {
     expect(screen.queryByRole("button", { name: "Start a new topic" })).not.toBeInTheDocument();
     const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
     expect(within(rail).getByRole("button", { name: "New topic" })).toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: "Search" })).toBeInTheDocument();
+    expect(within(rail).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
     expect(within(rail).queryByRole("button", { name: "View" })).not.toBeInTheDocument();
     expect(within(rail).queryByText("Existing chat")).not.toBeInTheDocument();
 
@@ -4039,8 +3788,7 @@ describe("App layout", () => {
       expect(within(rail).queryByRole("status")).not.toBeInTheDocument();
       expect(within(rail).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
       expect(within(rail).getByRole("button", { name: "Projects" })).toBeInTheDocument();
-      const railSearch = within(rail).getByRole("button", { name: "Search" });
-      expect(railSearch).toHaveClass("touch-target", "h-8", "w-9");
+      expect(within(rail).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
     });
 
     it("shows the Kohaku conversation only on the Kohaku button and can start a fresh one", async () => {

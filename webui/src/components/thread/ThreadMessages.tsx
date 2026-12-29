@@ -17,7 +17,6 @@ import type {
 
 interface ThreadMessagesProps {
   messages: UIMessage[];
-  temporary?: boolean;
   /** When true, agent turn still in flight — keeps activity timeline expanded. */
   isStreaming?: boolean;
   /** Keep settled activity timelines unfolded until the user folds them. */
@@ -87,7 +86,6 @@ export function assistantForkFlags(units: DisplayUnit[]): boolean[] {
 
 export const ThreadMessages = memo(function ThreadMessages({
   messages,
-  temporary = false,
   isStreaming = false,
   expandActivity = false,
   revealLatestHistoryMessage = false,
@@ -448,7 +446,6 @@ export const ThreadMessages = memo(function ThreadMessages({
         forkIndex={forkIndex}
         showForkBoundary={index === forkBoundaryAfterUnitIndex}
         forkBoundaryLabel={t("thread.forkedFromHistory")}
-        temporary={temporary}
         cliApps={cliApps}
         mcpPresets={mcpPresets}
         slashCommands={slashCommands}
@@ -531,7 +528,6 @@ interface ThreadDisplayUnitProps {
   forkIndex?: number;
   showForkBoundary: boolean;
   forkBoundaryLabel: string;
-  temporary: boolean;
   cliApps: CliAppInfo[];
   mcpPresets: McpPresetInfo[];
   slashCommands: SlashCommand[];
@@ -565,7 +561,6 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   forkIndex,
   showForkBoundary,
   forkBoundaryLabel,
-  temporary,
   cliApps,
   mcpPresets,
   slashCommands,
@@ -627,7 +622,6 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             isTurnStreaming={isTurnStreaming}
             suppressReservedFooter={suppressReservedFooter}
             revealOnHistoryEntry={revealOnHistoryEntry}
-            temporary={temporary}
             cliApps={cliApps}
             mcpPresets={mcpPresets}
             slashCommands={slashCommands}
@@ -671,7 +665,6 @@ function threadDisplayUnitPropsEqual(
     && previous.forkIndex === next.forkIndex
     && previous.showForkBoundary === next.showForkBoundary
     && previous.forkBoundaryLabel === next.forkBoundaryLabel
-    && previous.temporary === next.temporary
     && previous.cliApps === next.cliApps
     && previous.mcpPresets === next.mcpPresets
     && previous.slashCommands === next.slashCommands

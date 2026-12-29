@@ -887,46 +887,6 @@
       }
     },
     {
-      "id": "chat.temporary.discard",
-      "inventory_row": "chat.temporary.discard",
-      "category": "chat",
-      "kind": "ws_frame",
-      "method": null,
-      "path": null,
-      "action": null,
-      "ws_type": "discard_temporary_chat",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
-      "id": "chat.temporary.new",
-      "inventory_row": "chat.temporary.new",
-      "category": "chat",
-      "kind": "ws_frame",
-      "method": null,
-      "path": null,
-      "action": null,
-      "ws_type": "new_temporary_chat",
-      "scope": "owner",
-      "enabled": true,
-      "planned_task": null,
-      "replay": "submit",
-      "bounds": {
-        "max_request_bytes": 65536,
-        "max_response_bytes": null,
-        "timeout_s": 30,
-        "range_requests": false
-      }
-    },
-    {
       "id": "chat.transcribe",
       "inventory_row": "chat.transcribe",
       "category": "chat",

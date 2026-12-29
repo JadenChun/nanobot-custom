@@ -855,10 +855,6 @@ interface ThreadShellProps {
   openingConversation?: boolean;
   sessions?: ChatSummary[];
   title: string;
-  temporary?: boolean;
-  temporaryChatIds?: readonly string[];
-  temporaryChatEnabled?: boolean;
-  onTemporaryChatEnabledChange?: (enabled: boolean) => void;
   onToggleSidebar: () => void;
   onGoHome?: () => void;
   onNewChat?: () => void;
@@ -1203,10 +1199,6 @@ export function ThreadShell({
   openingConversation = false,
   sessions = [],
   title,
-  temporary = false,
-  temporaryChatIds = [],
-  temporaryChatEnabled = false,
-  onTemporaryChatEnabledChange,
   onToggleSidebar,
   onCreateChat,
   onForkChat,
@@ -1257,9 +1249,8 @@ export function ThreadShell({
   const workspaceLocked = claudeChat && !!session?.harnessBinding?.locked_workspace;
   // A route can select a read before the sidebar supplies the chat summary.
   // Only the verified/optimistically created session can own a live composer.
-  const historyKey = temporary ? null : session?.key ?? routeSessionKey;
-  const processSessionKey = chatId && temporary ? `websocket:${chatId}`
-    : chatId && historyKey?.startsWith("websocket:") ? historyKey : null;
+  const historyKey = session?.key ?? routeSessionKey;
+  const processSessionKey = chatId && historyKey?.startsWith("websocket:") ? historyKey : null;
   const activityParentKey = historyKey ?? processSessionKey;
   // Explicit device-local choice; `null` follows the available space.
   const [sessionSummaryPreference, setSessionSummaryPreference] =
@@ -1414,7 +1405,7 @@ export function ThreadShell({
   }, [liveNextWorkspaceScope]);
   const lastSyncedLiveScopeRef = useRef<{ chatId: string; scope: WorkspaceScopePayload } | null>(null);
   useEffect(() => {
-    if (!liveWorkspaceScope || !chatId || temporary || !onWorkspaceScopeAcknowledged) return;
+    if (!liveWorkspaceScope || !chatId || !onWorkspaceScopeAcknowledged) return;
     if (
       lastSyncedLiveScopeRef.current?.chatId === chatId
       && lastSyncedLiveScopeRef.current.scope === liveWorkspaceScope
@@ -1429,7 +1420,7 @@ export function ThreadShell({
     ) {
       onWorkspaceScopeAcknowledged(liveWorkspaceScope);
     }
-  }, [chatId, liveWorkspaceScope, onWorkspaceScopeAcknowledged, temporary, workspaceScope]);
+  }, [chatId, liveWorkspaceScope, onWorkspaceScopeAcknowledged, workspaceScope]);
   const [appliedHistoryVersion, setAppliedHistoryVersion] = useState(0);
   const pendingRecoveryInvalidationRef = useRef<PendingRecoveryInvalidation | null>(null);
   const pendingRecoveryResolveRef = useRef<PendingRecoveryResolve | null>(null);
@@ -1607,7 +1598,7 @@ export function ThreadShell({
   const [claudeAvailable, setClaudeAvailable] = useState(false);
   const [draftHarness, setDraftHarness] = useState<ChatHarness>("native");
   const [externalApprovals, setExternalApprovals] = useState<Record<string, LiveExternalApproval & { childId?: string }>>({});
-  const activeHarness = !temporaryChatEnabled && !temporary && claudeAvailable ? draftHarness : "native";
+  const activeHarness = claudeAvailable ? draftHarness : "native";
 
   useEffect(() => client.onHarnessAvailability?.(setClaudeAvailable), [client]);
   const pickWorkspaceFolder = useCallback(async (): Promise<string | null> => {
@@ -1720,7 +1711,6 @@ export function ThreadShell({
   }, []);
   const activeViewportTurnByChatIdRef = useRef<Map<string, string>>(new Map());
   const messageCacheRef = useRef<Map<string, UIMessage[]>>(new Map());
-  const knownTemporaryChatIdsRef = useRef(new Set<string>());
   /** Last chatId we associated with the in-memory thread (for cache-on-switch). */
   const prevChatIdForCacheRef = useRef<string | null>(null);
   /** Skip one message-cache write right after chatId changes (messages may not match yet). */
@@ -1734,8 +1724,6 @@ export function ThreadShell({
   const sessionKeyByChatIdRef = useRef<Map<string, string>>(new Map());
   const currentUiMessagesRef = useRef<UIMessage[] | null>(null);
   const uiRevisionRef = useRef(0);
-  const showTemporaryChatControl =
-    !hideHeader && !session && !openingConversation && !!onTemporaryChatEnabledChange;
 
   const clearPendingChildApproval = useCallback((approvalId: string): void => {
     pendingChildApprovalTurnsRef.current.delete(approvalId);
@@ -1827,7 +1815,7 @@ export function ThreadShell({
 
   useEffect(() => {
     setExternalApprovals({});
-    if (!chatId || temporary) return;
+    if (!chatId) return;
     return client.onChat(chatId, (event) => {
       if (event.event === "attached") {
         setExternalApprovals({});
@@ -1846,7 +1834,7 @@ export function ThreadShell({
         });
       }
     });
-  }, [chatId, client, temporary]);
+  }, [chatId, client]);
 
   const admissionRejectedTurn = useMemo(() => {
     if (streamError?.kind !== "turn_rejected" || streamError.detail !== "not_admitted") {
@@ -1888,18 +1876,6 @@ export function ThreadShell({
     // The composer owns quote save/restore per chat; it resets or restores it.
     setSubmittedViewportTurnId(null);
   }, [historyKey]);
-
-  useEffect(() => {
-    const retained = new Set(temporaryChatIds);
-    for (const chatId of retained) knownTemporaryChatIdsRef.current.add(chatId);
-    for (const cachedChatId of knownTemporaryChatIdsRef.current) {
-      if (!retained.has(cachedChatId)) {
-        messageCacheRef.current.delete(cachedChatId);
-        activeViewportTurnByChatIdRef.current.delete(cachedChatId);
-        knownTemporaryChatIdsRef.current.delete(cachedChatId);
-      }
-    }
-  }, [temporaryChatIds]);
 
   const handleQuoteSelection = useCallback((text: string) => {
     setQuotedContext(text);
@@ -1967,7 +1943,7 @@ export function ThreadShell({
     )
   ), [childHistoryReferences]);
   const childApprovalCandidates = useMemo(() => {
-    if (!historyKey || temporary) return [];
+    if (!historyKey) return [];
     const expectedRoot = stopTarget?.source ?? historyStopTarget?.source ?? null;
     if (!expectedRoot) return [];
     return currentDelegatedChildren.filter((child) => (
@@ -1989,7 +1965,6 @@ export function ThreadShell({
     historyKey,
     historyStopTarget?.source,
     stopTarget?.source,
-    temporary,
   ]);
   const childApprovalCandidateSignature = JSON.stringify(
     childApprovalCandidates.map(childApprovalCandidateKey),
@@ -2131,7 +2106,7 @@ export function ThreadShell({
   // The agent's browser, when this is the desktop app and the gateway has a page for the chat.
   const { gatewayAvailable: browserGatewayAvailable, views: browserViews } = useBrowserViews();
   const browserAvailable = useDesktopBrowserAvailable(browserGatewayAvailable);
-  const browserView = browserAvailable && historyKey && !temporary
+  const browserView = browserAvailable && historyKey
     ? browserViews.find((candidate) => candidate.session_key === historyKey) ?? null
     : null;
   // Open the tab when a page appears while the chat is on screen, not for pages that were
@@ -2162,7 +2137,7 @@ export function ThreadShell({
   }, [browserAvailable, browserViewId, historyKey, openInspectorTab]);
   const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
     if (key === "browser") return browserView !== null;
-    if (key === "assets") return Boolean(historyKey) && !temporary;
+    if (key === "assets") return Boolean(historyKey);
     if (key === "subagent") return activeChildHistoryInspection !== null;
     if (key.startsWith("file:")) return Boolean(historyKey);
     return !historyAccessDenied;
@@ -2221,7 +2196,7 @@ export function ThreadShell({
     childValue: DelegatedChildReference,
     trigger: HTMLButtonElement,
   ) => {
-    if (!historyKey || temporary) {
+    if (!historyKey) {
       setChildHistoryError("Delegated history is only available inside its original parent chat.");
       return;
     }
@@ -2282,7 +2257,6 @@ export function ThreadShell({
     inspectorDocked,
     openInspectorTab,
     stopTarget?.source,
-    temporary,
   ]);
   const handleCloseChildHistory = useCallback(() => {
     setChildHistoryInspection(null);
@@ -2359,8 +2333,8 @@ export function ThreadShell({
   // it, and it gives way whenever the composer area holds a decision the agent is waiting on.
   const composerNeedsAttention = Boolean(riskyApproval)
     || (Boolean(chatId) && Object.keys(externalApprovals).some((id) => !dismissedRootApprovalIds.includes(id)))
-    || (!temporary && childApprovalPrompts.length > 0)
-    || (!temporary && (workspaceAccessRequest?.status === "pending" || workspaceAccessRequest?.status === "ready"));
+    || childApprovalPrompts.length > 0
+    || (workspaceAccessRequest?.status === "pending" || workspaceAccessRequest?.status === "ready");
   const [fullViewRequested, setFullViewRequested] = useState(false);
   const fullViewAvailable = inspectorOpen
     && inspectorDocked
@@ -2639,12 +2613,12 @@ export function ThreadShell({
     setLocalModelPreset(null);
   }, [session?.key, sessionModelPreset]);
   useEffect(() => {
-    if (!temporary && localReasoning && localReasoning.chatId === chatId
+    if (localReasoning && localReasoning.chatId === chatId
       && localReasoning.preset === sessionModelPreset
       && localReasoning.effort === (session?.reasoningEffort ?? null)) {
       setLocalReasoning(null);
     }
-  }, [chatId, localReasoning, session?.reasoningEffort, sessionModelPreset, temporary]);
+  }, [chatId, localReasoning, session?.reasoningEffort, sessionModelPreset]);
   const configuredPresetNames = useMemo(
     () => new Set(settings?.model_presets.map((preset) => preset.name) ?? []),
     [settings],
@@ -2760,12 +2734,7 @@ export function ThreadShell({
     () => modelPresetOptionsFromSettings(settings),
     [settings],
   );
-  const availableSlashCommands = useMemo(
-    () => temporary
-      ? slashCommands.filter(({ command }) => command === "/model" || command === "/stop")
-      : slashCommands,
-    [slashCommands, temporary],
-  );
+  const availableSlashCommands = slashCommands;
   const modelBadge = useMemo(
     () => toModelBadgeInfo(modelName, settings, activeModelPreset),
     [activeModelPreset, modelName, settings],
@@ -3554,8 +3523,6 @@ export function ThreadShell({
       setPendingFirstTargetChatId(null);
       setFullSetupError(null);
       const startFull = draftAccessMode === "full"
-        && !temporaryChatEnabled
-        && !temporary
         && (!isMobileRuntimeActive() || mobileOwnerCapability());
       const effectiveHarness = homeMode ? "native" : activeHarness;
       const createOptions = effectiveHarness === "claude_sdk" || reasoningEffort || startFull
@@ -3618,7 +3585,7 @@ export function ThreadShell({
       setPendingFirstTargetChatId(newId);
       return true;
     },
-    [activeHarness, activeModelPreset, booting, client, draftAccessMode, draftNamespace, emptyDraftKey, homeMode, localModelPreset, onCreateChat, reasoningEffort, t, temporary, temporaryChatEnabled, workspaceScope],
+    [activeHarness, activeModelPreset, booting, client, draftAccessMode, draftNamespace, emptyDraftKey, homeMode, localModelPreset, onCreateChat, reasoningEffort, t, workspaceScope],
   );
 
   const awaitNextTurnSettings = useCallback(async (): Promise<void> => {
@@ -3716,7 +3683,7 @@ export function ThreadShell({
   }, [dismissStreamError, setMessages]);
 
   const handleWorkspaceScopeChange = useCallback((scope: WorkspaceScopePayload) => {
-    if (turnActive && chatId && !temporary) {
+    if (turnActive && chatId) {
       const ownerChatId = chatId;
       // The running turn keeps folder A. Persist B for the next turn through
       // the detached preference owner; do not touch A's recovery card, Stop,
@@ -3763,18 +3730,18 @@ export function ThreadShell({
     }
     onWorkspaceScopeChange?.(scope);
   }, [chatId, client, markWorkspaceAccessRequestStale, nextTurnSettings, onWorkspaceScopeChange,
-    pendingRecoveryInvalidationRef, pendingRecoveryResolveRef, temporary, trackNextTurnSetting,
+    pendingRecoveryInvalidationRef, pendingRecoveryResolveRef, trackNextTurnSetting,
     turnActive, workspaceAccessRequest]);
 
   const mutateWorkspaceAccessMode = useCallback(async (mode: WorkspaceAccessMode, retryRetirement = false) => {
     const ownerChatId = chatId;
-    if (!ownerChatId || temporary) throw new Error("session_required");
+    if (!ownerChatId) throw new Error("session_required");
     // Reuse the live projection when it already describes this chat. The
     // pre-read exists only to obtain the runtime id, revision and source
     // token, and the server re-validates all three before any effect.
     const current = workspacePermissions ?? await refreshWorkspacePermissions();
     if (!workspacePermissions) markWorkspacePermissionsStale();
-    if (permissionOwnerChatIdRef.current !== ownerChatId || temporary) return;
+    if (permissionOwnerChatIdRef.current !== ownerChatId) return;
     if (!current) throw new Error("permission_state_unavailable");
     if (retryRetirement && (current.mode !== "full" || current.state !== "retiring")) {
       updateWorkspacePermissions(current);
@@ -3803,13 +3770,13 @@ export function ThreadShell({
           ? { full_confirmation_id: prepared.full_confirmation_id }
           : {}),
       });
-      if (permissionOwnerChatIdRef.current !== ownerChatId || temporary) return;
+      if (permissionOwnerChatIdRef.current !== ownerChatId) return;
       updateWorkspacePermissions(result.workspace_permissions);
       onWorkspaceScopeAcknowledged?.(result.workspace_scope);
       void refreshWorkspaceAccessRequest().catch(() => null);
     } catch (reason) {
       if (reason instanceof WorkspaceModeConflictError) {
-        if (permissionOwnerChatIdRef.current === ownerChatId && !temporary) {
+        if (permissionOwnerChatIdRef.current === ownerChatId) {
           updateWorkspacePermissions(reason.conflict.workspace_permissions);
           onWorkspaceScopeAcknowledged?.(reason.conflict.workspace_scope);
           void refreshWorkspaceAccessRequest().catch(() => null);
@@ -3825,7 +3792,6 @@ export function ThreadShell({
     onWorkspaceScopeAcknowledged,
     refreshWorkspaceAccessRequest,
     refreshWorkspacePermissions,
-    temporary,
     updateWorkspacePermissions,
     workspacePermissions,
   ]);
@@ -3898,10 +3864,10 @@ export function ThreadShell({
   }, [historyKey, loadTurnAt]);
 
   // The assets tab only exists inside a saved session. Drop it when the shell
-  // moves to a new or temporary chat so it cannot reappear later.
+  // moves to a new chat so it cannot reappear later.
   useEffect(() => {
-    if (!historyKey || temporary) closeInspectorTab("assets");
-  }, [closeInspectorTab, historyKey, temporary]);
+    if (!historyKey) closeInspectorTab("assets");
+  }, [closeInspectorTab, historyKey]);
 
   const openFilePaths = useMemo(
     () => openInspectorEntries
@@ -3948,14 +3914,14 @@ export function ThreadShell({
   }, [messages, openFilePaths]);
 
   const handleToggleAssetsInspector = useCallback(() => {
-    if (!historyKey || temporary) return;
+    if (!historyKey) return;
     if (inspectorTab === "assets" && !inspectorCollapsed) {
       closeInspectorTab("assets");
       return;
     }
     openInspectorTab("assets");
     setInspectorCollapsed(false);
-  }, [closeInspectorTab, historyKey, inspectorCollapsed, inspectorTab, openInspectorTab, temporary]);
+  }, [closeInspectorTab, historyKey, inspectorCollapsed, inspectorTab, openInspectorTab]);
 
   const handleToggleBrowserInspector = useCallback(() => {
     if (inspectorTab === "browser" && !inspectorCollapsed) {
@@ -3980,10 +3946,10 @@ export function ThreadShell({
       handleOpenSessionActivity("processes");
       return;
     }
-    if (!historyKey || temporary) return;
+    if (!historyKey) return;
     openInspectorTab("assets");
     setInspectorCollapsed(false);
-  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, openInspectorTab, temporary]);
+  }, [handleOpenSessionActivity, hasSessionProcesses, historyKey, inspectorOpen, inspectorTab, openInspectorTab]);
 
   const handleForkFromMessage = useCallback(
     async (beforeUserIndex: number) => {
@@ -3997,7 +3963,7 @@ export function ThreadShell({
   );
 
   const sessionArtifactsState = useSessionArtifacts(
-    Boolean(historyKey) && !temporary && !historyAccessDenied,
+    Boolean(historyKey) && !historyAccessDenied,
     token,
     historyKey ?? null,
     turnActive ? "running" : "idle",
@@ -4137,7 +4103,7 @@ export function ThreadShell({
             onCancel={() => submitRootApprovalDecision("deny")}
           />
         ) : null}
-        {!temporary ? childApprovalPrompts.map((prompt) => {
+        {childApprovalPrompts.map((prompt) => {
           const taskLabel = prompt.child.task_label?.trim() || prompt.child.profile || "Delegated task";
           const requestLabel = t("thread.delegatedChild.approvalFor", {
             defaultValue: "Approval for {{task}}",
@@ -4181,8 +4147,8 @@ export function ThreadShell({
               onCancel={() => submitChildApprovalDecision(prompt, "deny")}
             />
           );
-        }) : null}
-        {!temporary && workspaceAccessRequest ? (
+        })}
+        {workspaceAccessRequest ? (
           <FolderAccessRequestCard
             chatId={chatId}
             request={workspaceAccessRequest}
@@ -4237,7 +4203,7 @@ export function ThreadShell({
         ) : null}
         </>
       )}
-      {!temporary ? sessionQuestions : null}
+      {sessionQuestions}
       {processControls?.processes.length ? (
         <SessionProcessStrip
           processes={processControls.processes}
@@ -4253,7 +4219,6 @@ export function ThreadShell({
           <HarnessControl
             value={activeHarness}
             claudeAvailable={claudeAvailable}
-            temporary={temporaryChatEnabled || temporary}
             disabled={booting}
             onChange={setDraftHarness}
           />
@@ -4290,7 +4255,7 @@ export function ThreadShell({
         stopPending={session || historyKey ? stopPending : false}
         draftAccessMode={draftAccessMode}
         onDraftAccessModeChange={
-          session || historyKey || temporary || (isMobileRuntimeActive() && !mobileOwnerCapability())
+          session || historyKey || (isMobileRuntimeActive() && !mobileOwnerCapability())
             ? undefined
             : (mode) => {
                 setFullSetupError(null);
@@ -4345,7 +4310,7 @@ export function ThreadShell({
         goalState={currentGoalState}
         workspaceScope={workspaceScope}
         workspaceControlsHidden={
-          session || historyKey ? (temporary || !chatId) : (temporary || openingConversation)
+          session || historyKey ? !chatId : openingConversation
         }
         workspaceDefaultScope={workspaceDefaultScope}
         workspaceControls={workspaceControls}
@@ -4370,7 +4335,7 @@ export function ThreadShell({
           session || historyKey ? (workspacePermissionsLoading || awaitingFirstMessage) : false
         }
         workspacePermissionsError={session || historyKey ? workspacePermissionsError : false}
-        persistentWorkspaceChat={Boolean((session || historyKey) && !temporary && chatId)}
+        persistentWorkspaceChat={Boolean((session || historyKey) && chatId)}
         onWorkspaceAccessModeChange={
           session || historyKey ? handleWorkspaceAccessModeChange : undefined
         }
@@ -4392,7 +4357,7 @@ export function ThreadShell({
               }
             : undefined
         }
-        pendingQueueKey={(session || historyKey) && !temporary ? chatId : null}
+        pendingQueueKey={session || historyKey ? chatId : null}
         draftKey={session || historyKey ? (historyKey ?? chatId) : emptyDraftKey}
         draftNamespace={draftNamespace}
         draftRevoked={Boolean((session || historyKey) && historyAccessDenied)}
@@ -4440,7 +4405,7 @@ export function ThreadShell({
       <HeroGreeting text={t(heroGreetingKey)} />
     </div>
   );
-  const canToggleInspector = Boolean(historyKey && !temporary) || hasSessionProcesses || inspectorTab !== null;
+  const canToggleInspector = Boolean(historyKey) || hasSessionProcesses || inspectorTab !== null;
   const generatedAssetsAction = canToggleInspector ? (
     <>
       {browserView ? (
@@ -4456,7 +4421,7 @@ export function ThreadShell({
           <Globe className="h-4 w-4" aria-hidden />
         </Button>
       ) : null}
-      {historyKey && !temporary ? (
+      {historyKey ? (
         <Button
           type="button"
           variant="ghost"
@@ -4920,7 +4885,7 @@ export function ThreadShell({
     <ThreadHeader
       title={title}
       claude={claudeChat}
-      handle={hideHeaderIdentity || temporary || (hideHeaderTitle && inlineHandle) ? null : session?.handle}
+      handle={hideHeaderIdentity || (hideHeaderTitle && inlineHandle) ? null : session?.handle}
       onToggleSidebar={onToggleSidebar}
       theme={theme}
       onToggleTheme={onToggleTheme}
@@ -4933,11 +4898,6 @@ export function ThreadShell({
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}
       generatedAssetsAction={sessionDrawer || rightPanelActionsInInspector ? undefined : generatedAssetsAction}
-      temporaryChatEnabled={temporaryChatEnabled}
-      temporaryChatDisabled={booting || turnActive}
-      onTemporaryChatEnabledChange={
-        showTemporaryChatControl ? onTemporaryChatEnabledChange : undefined
-      }
     />
   ) : null;
 
@@ -4954,7 +4914,7 @@ export function ThreadShell({
         )}
         {...(fullView ? { inert: "" } : {})}
       >
-        {hideHeaderTitle && inlineHandle && !temporary && session?.handle ? (
+        {hideHeaderTitle && inlineHandle && session?.handle ? (
           <div
             aria-label={`Session @${session.handle.name}`}
             className="flex h-8 shrink-0 items-center px-3 text-[12px]"
@@ -4969,7 +4929,7 @@ export function ThreadShell({
           </div>
         ) : null}
         {headerPortalTarget === undefined ? threadHeader : null}
-        {!temporary && !homeMode && linkedAssignmentReconnect ? (
+        {!homeMode && linkedAssignmentReconnect ? (
           <div
             data-testid="linked-chat-reconnect-banner"
             className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
@@ -5008,7 +4968,7 @@ export function ThreadShell({
             </div>
           </div>
         ) : null}
-        {board && historyKey && !temporary && <BoardNotices key={historyKey} session={historyKey} />}
+        {board && historyKey && <BoardNotices key={historyKey} session={historyKey} />}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <FilePreviewAvailabilityProvider
             resolve={historyKey ? resolveFilePreviewAvailability : undefined}
@@ -5018,7 +4978,6 @@ export function ThreadShell({
               <ThreadViewport
                 ref={viewportRef}
                 messages={viewportMessages}
-                temporary={temporary}
                 obscured={inspectorModal}
                 isStreaming={viewingHistoricalWindow ? false : turnActive}
                 runStartedAt={viewingHistoricalWindow ? null : currentRunStartedAt}

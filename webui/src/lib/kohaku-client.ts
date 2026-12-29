@@ -300,10 +300,6 @@ class WebUIMutationError extends Error {
   }
 }
 
-interface PendingChatRequest extends PendingRequest<string> {
-  temporary: boolean;
-}
-
 const SYSTEM_COMMAND_TURN_PREFIX = "webui-system:";
 const PROJECTS_INVALIDATION_REASONS = new Set<ProjectsInvalidationReason>([
   "run_state",
@@ -459,8 +455,6 @@ export class KohakuClient {
   private attachedSockets = new Map<string, WebSocket>();
   /** Chats whose source incarnation changed; they need a fresh attach. */
   private sourceReplacedChats = new Set<string>();
-  /** Temporary chats are connection-owned and intentionally not reattached. */
-  private temporaryChatIds = new Set<string>();
   /** Wall-clock run strip: updated from ``goal_status`` even with no ``onChat`` subscriber. */
   private runStartedAtByChatId = new Map<string, number>();
   /** Per-turn clocks let a rejected newer turn fall back without borrowing its timer. */
@@ -486,7 +480,7 @@ export class KohakuClient {
   private static readonly COMPLETED_TURN_FENCE_MAX = 256;
   /** Latest ``goal_state`` snapshot per ``chat_id`` (multi-session isolation). */
   private goalStateByChatId = new Map<string, GoalStateWsPayload>();
-  private pendingNewChat: PendingChatRequest | null = null;
+  private pendingNewChat: PendingRequest<string> | null = null;
   private pendingTranscriptions = new Map<string, PendingRequest<string>>();
   private liveTranscriptions = new Map<string, LiveTranscriptionState>();
   private pendingAttachmentUploads = new Map<string, PendingRequest<string>>();
@@ -1618,19 +1612,10 @@ export class KohakuClient {
     } catch {
       // ignore
     }
-    this.clearTemporaryChats();
     this.ownedRunTurnIdsByChatId.clear();
     this.sideChannelTurnIdsByChatId.clear();
     stopMobileRunKeepAlive();
     this.setStatus("closed");
-  }
-
-  discardTemporaryChat(chatId: string): void {
-    if (!this.temporaryChatIds.has(chatId)) return;
-    if (this.socket?.readyState === WS_OPEN) {
-      this.rawSend({ type: "discard_temporary_chat", chat_id: chatId });
-    }
-    this.forgetTemporaryChat(chatId);
   }
 
   /** Ask the server to provision a new chat_id; resolves with the assigned id. */
@@ -1648,7 +1633,7 @@ export class KohakuClient {
         this.pendingNewChat = null;
         reject(new Error("newChat timed out"));
       }, timeoutMs);
-      this.pendingNewChat = { resolve, reject, timer, temporary: false };
+      this.pendingNewChat = { resolve, reject, timer };
       this.queueSend({
         type: "new_chat",
         ...(harness === "claude_sdk" ? { harness } : {}),
@@ -1656,21 +1641,6 @@ export class KohakuClient {
         ...(selection?.modelPreset ? { model_preset: selection.modelPreset } : {}),
         ...(selection?.reasoningEffort ? { reasoning_effort: selection.reasoningEffort } : {}),
       });
-    });
-  }
-
-  /** Ask the WebUI gateway to create a connection-owned non-persistent chat. */
-  newTemporaryChat(timeoutMs: number = 5_000): Promise<string> {
-    if (this.pendingNewChat) {
-      return Promise.reject(new Error("newChat already in flight"));
-    }
-    return new Promise<string>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingNewChat = null;
-        reject(new Error("newTemporaryChat timed out"));
-      }, timeoutMs);
-      this.pendingNewChat = { resolve, reject, timer, temporary: true };
-      this.queueSend({ type: "new_temporary_chat" });
     });
   }
 
@@ -1857,7 +1827,7 @@ export class KohakuClient {
         this.pendingNewChat = null;
         reject(new Error("forkChat timed out"));
       }, timeoutMs);
-      this.pendingNewChat = { resolve, reject, timer, temporary: false };
+      this.pendingNewChat = { resolve, reject, timer };
       this.queueSend({
         type: "fork_chat",
         source_chat_id: sourceChatId,
@@ -1868,7 +1838,6 @@ export class KohakuClient {
   }
 
   attach(chatId: string): void {
-    if (this.temporaryChatIds.has(chatId)) return;
     this.knownChats.add(chatId);
     if (this.socket?.readyState !== WS_OPEN) return;
     const socket = this.socket;
@@ -1956,9 +1925,8 @@ export class KohakuClient {
       sideChannel?: boolean;
     },
   ): void {
-    const temporary = this.temporaryChatIds.has(chatId);
-    const capability = temporary ? undefined : this.inputAttemptSources.get(chatId);
-    if (!temporary) this.knownChats.add(chatId);
+    const capability = this.inputAttemptSources.get(chatId);
+    this.knownChats.add(chatId);
     const systemCommand = options?.turnId
       ? isSystemCommandTurnId(options.turnId)
       : false;
@@ -2123,7 +2091,6 @@ export class KohakuClient {
   }
 
   setWorkspaceScope(chatId: string, workspaceScope: WorkspaceScopePayload): void {
-    if (this.temporaryChatIds.has(chatId)) return;
     this.knownChats.add(chatId);
     this.queueSend({
       type: "set_workspace_scope",
@@ -2145,9 +2112,6 @@ export class KohakuClient {
     workspaceScope: WorkspaceScopePayload,
     timeoutMs = 10_000,
   ): Promise<NextTurnSettingsAcknowledgement> {
-    if (this.temporaryChatIds.has(chatId)) {
-      return Promise.reject(new Error("temporary_chat_scope_is_connection_owned"));
-    }
     this.knownChats.add(chatId);
     const socket = this.socket;
     if (!socket || socket.readyState !== WS_OPEN) {
@@ -2603,15 +2567,10 @@ export class KohakuClient {
         this.attachedReasoningEfforts.set(parsed.chat_id, parsed.reasoning_effort ?? null);
       }
       const capability = parseAttemptCapability(parsed.input_attempt_source, parsed.chat_id);
-      if (capability && parsed.temporary !== true) this.inputAttemptSources.set(parsed.chat_id, capability);
+      if (capability) this.inputAttemptSources.set(parsed.chat_id, capability);
       else this.inputAttemptSources.delete(parsed.chat_id);
-      if (parsed.temporary === true) {
-        this.attachedSockets.delete(parsed.chat_id);
-        this.sourceReplacedChats.delete(parsed.chat_id);
-      } else {
-        this.attachedSockets.set(parsed.chat_id, sock);
-        this.sourceReplacedChats.delete(parsed.chat_id);
-      }
+      this.attachedSockets.set(parsed.chat_id, sock);
+      this.sourceReplacedChats.delete(parsed.chat_id);
       this.applyAttachedNextTurn(parsed);
       const query = this.inputAttemptQueries.get(parsed.chat_id);
       this.inputAttemptQueries.delete(parsed.chat_id);
@@ -2625,15 +2584,8 @@ export class KohakuClient {
         && query.pending.recovery && !query.pending.recovery.proven) {
         admission = { turnId: query.pending.turnId, disposition: "unresolved" };
       }
-      if (parsed.temporary === true) {
-        this.temporaryChatIds.add(parsed.chat_id);
-      } else {
-        this.knownChats.add(parsed.chat_id);
-      }
-      if (
-        this.pendingNewChat
-        && this.pendingNewChat.temporary === (parsed.temporary === true)
-      ) {
+      this.knownChats.add(parsed.chat_id);
+      if (this.pendingNewChat) {
         clearTimeout(this.pendingNewChat.timer);
         this.pendingNewChat.resolve(parsed.chat_id);
         this.pendingNewChat = null;
@@ -2847,7 +2799,6 @@ export class KohakuClient {
     parsed: Extract<InboundEvent, { event: "attached" }>,
   ): void {
     const chatId = parsed.chat_id;
-    if (parsed.temporary === true) return;
     const revision = typeof parsed.next_turn_revision === "number"
       ? parsed.next_turn_revision
       : null;
@@ -2997,7 +2948,6 @@ export class KohakuClient {
     this.inputAttemptQueries.clear();
     // A reconnect gap always needs a fresh attach for every known chat.
     this.attachedSockets.clear();
-    this.clearTemporaryChats();
     const willReconnect = !this.intentionallyClosed && this.shouldReconnect;
     if (this.pendingNewChat) {
       clearTimeout(this.pendingNewChat.timer);
@@ -3206,59 +3156,6 @@ export class KohakuClient {
     } else {
       this.sendQueue.push(frame);
     }
-  }
-
-  private clearTemporaryChats(): void {
-    for (const chatId of [...this.temporaryChatIds]) {
-      this.forgetTemporaryChat(chatId);
-    }
-  }
-
-  private forgetTemporaryChat(chatId: string): void {
-    this.temporaryChatIds.delete(chatId);
-    this.knownChats.delete(chatId);
-    this.chatHandlers.delete(chatId);
-    this.externalApprovals.delete(chatId);
-    this.harnessBindings.delete(chatId);
-    this.attachedModelPresets.delete(chatId);
-    this.attachedReasoningEfforts.delete(chatId);
-    this.pendingInboundByChat.delete(chatId);
-    const wasRunning = this.runStartedAtByChatId.delete(chatId);
-    const hadOwnedRun = this.hasOwnedRun(chatId);
-    this.clearOwnedRuns(chatId);
-    this.clearSideChannelTurns(chatId);
-    if (wasRunning || hadOwnedRun) stopMobileRunKeepAlive(chatId);
-    this.runGenerationByChatId.delete(chatId);
-    this.latestRunTurnIdByChatId.delete(chatId);
-    this.latestLiveRunStateByChatId.delete(chatId);
-    this.unsettledRunTurnIdsByChatId.delete(chatId);
-    this.canonicalCompletedTurnIdsByChatId.delete(chatId);
-    this.goalStateByChatId.delete(chatId);
-    this.nextTurnWorkspaceByChatId.delete(chatId);
-    this.nextModelPresetByChatId.delete(chatId);
-    this.nextReasoningEffortByChatId.delete(chatId);
-    this.nextTurnRevisionByChatId.delete(chatId);
-    const pendingScope = this.pendingNextTurnScopes.get(chatId);
-    if (pendingScope) {
-      this.pendingNextTurnScopes.delete(chatId);
-      clearTimeout(pendingScope.timer);
-      pendingScope.reject(new Error("temporary chat discarded"));
-    }
-    for (const key of [...this.runStartedAtByTurnKey.keys()]) {
-      if (key.startsWith(`${chatId}\u0000`)) this.runStartedAtByTurnKey.delete(key);
-    }
-    for (const [key, pending] of [...this.pendingMessageSends]) {
-      if (pending.chatId !== chatId) continue;
-      this.pendingMessageSends.delete(key);
-      this.socketPendingMessageSendKeys.delete(key);
-    }
-    this.sendQueue = this.sendQueue.filter((frame) => (
-      !("chat_id" in frame) || frame.chat_id !== chatId
-    ));
-    if (this.lastSocketMessageSendKey?.startsWith(`${chatId}\u0000`)) {
-      this.lastSocketMessageSendKey = null;
-    }
-    if (wasRunning) this.emitRunStatus(chatId, null);
   }
 
   private frameFitsTransport(frame: Outbound): boolean {

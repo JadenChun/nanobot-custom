@@ -922,7 +922,6 @@ async def test_real_mode_conflict_is_serialized_and_cached_as_typed_websocket_fr
             ingress=None,
             transcripts=None,
             workspaces=controller,
-            temporary_chats=None,
             session_projection=None,
             session_manager=sessions,
         ),

@@ -20,7 +20,6 @@ from kohaku.webui.ingress_policy import DEFAULT_WEBUI_INGRESS_POLICY, WebUIIngre
 from kohaku.webui.media_gateway import WebUIMediaGateway
 from kohaku.webui.session_projection import WebUISessionProjection
 from kohaku.webui.settings_services import WebUISettingsServices
-from kohaku.webui.temporary_chats import WebUITemporaryChats
 from kohaku.webui.transcript import WebUITranscriptRecorder
 from kohaku.webui.workspaces import WebUIWorkspaceController
 from kohaku.webui.ws_http import GatewayHTTPHandler
@@ -54,7 +53,6 @@ class GatewayServices:
     ingress: WebUIIngressPolicy
     transcripts: WebUITranscriptRecorder
     workspaces: WebUIWorkspaceController
-    temporary_chats: WebUITemporaryChats
     session_projection: WebUISessionProjection
     session_manager: SessionManager | None
     child_control: Callable[[str, str, str, str | None], Awaitable[dict[str, Any]]] | None
@@ -174,16 +172,6 @@ def build_gateway_services(
         sandbox_default=True,
     )
     media.set_resource_policy(focus_owner.policy if focus_owner is not None else None)
-    temporary_chats = WebUITemporaryChats(
-        bus=bus,
-        session_manager=session_manager,
-        workspaces=workspaces,
-        logger=logger,
-    )
-    workspaces.set_temporary_owners(
-        binding=lambda chat_id: temporary_chats.binding(None, chat_id),
-        set_mode=lambda chat_id, mode: temporary_chats.set_access_mode(chat_id, mode),
-    )
     session_projection = WebUISessionProjection(
         session_manager,
         stop_target_for_key=stop_target_for_key,
@@ -274,7 +262,6 @@ def build_gateway_services(
         ingress=ingress,
         transcripts=transcripts,
         workspaces=workspaces,
-        temporary_chats=temporary_chats,
         session_projection=session_projection,
         session_manager=session_manager,
         child_control=child_control,

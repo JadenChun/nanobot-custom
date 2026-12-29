@@ -116,11 +116,10 @@ class MobileDataServer:
             kind = frame.get("type")
             if not isinstance(kind, str):
                 continue
-            if kind in {"new_chat", "new_temporary_chat"}:
+            if kind == "new_chat":
                 await websocket.send(json.dumps({
                     "event": "attached",
                     "chat_id": chat_id,
-                    "temporary": kind == "new_temporary_chat",
                 }))
             elif kind == "attach":
                 await websocket.send(json.dumps({

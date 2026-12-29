@@ -804,38 +804,6 @@ def test_replaced_inventory_generation_cannot_be_deleted(tmp_path: Path, monkeyp
         assert path.is_file()
 
 
-async def test_temporary_cleanup_preserves_shared_then_reclaims_exact_exclusive_custody(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from kohaku.bus.queue import MessageBus
-    from kohaku.security.folder_grants import FolderGrantStore
-    from kohaku.session.manager import SessionManager
-    from kohaku.webui.temporary_chats import WebUITemporaryChats
-    from kohaku.webui.workspaces import WebUIWorkspaceController
-
-    backend, store = backend_store(tmp_path)
-    manager = SessionManager(backend.workspace, sessions_root=backend.sessions_root)
-    controller = WebUIWorkspaceController(session_manager=manager, default_workspace=backend.workspace,
-        default_restrict_to_workspace=True, grant_store=FolderGrantStore(agent_home=backend.workspace,
-            instance_root=tmp_path, path=tmp_path / "grants.json"), native_supervisor_available=True)
-    chats = WebUITemporaryChats(bus=MessageBus(), session_manager=manager, workspaces=controller,
-        logger=SimpleNamespace(warning=lambda *_args, **_kwargs: None))
-    owner = object()
-    chat_id = chats.create(owner, trusted_webui=True)
-    permanent = store.commit(store.stage_bytes(b"shared temporary", mime="text/plain", name="shared.txt", source="telegram"))
-    snapshot = publish(backend, "telegram:shared", [{"role": "user", "content": "permanent", "attachments": [permanent.to_dict()]}])
-    temporary = store.commit(store.stage_bytes(b"shared temporary", mime="text/plain", name="shared.txt", source="websocket"))
-    path = store.path_for(temporary)
-    chats.register_media(owner, chat_id, [str(path)], records=(temporary,))
-    await chats.discard(owner, chat_id)
-    assert path.is_file() and chats.pending_cleanup(chat_id) == (str(path),)
-    backend.source.delete_source_session(snapshot.state.session_key, snapshot.state)
-    assert chats.retry_cleanup(chat_id) == ()
-    assert not path.exists() and not path.with_suffix(".json").exists()
-    assert store.custody.records("pending") == []
-    assert store.custody.records("deletions") == []
-
-
 def test_normal_delegated_child_activity_allows_positive_reclamation(tmp_path: Path) -> None:
     from kohaku.webui.transcript import append_transcript_object
 

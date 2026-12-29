@@ -27,7 +27,6 @@ interface MobileTaskNotificationBridge {
     tag?: string;
     chatId?: string;
     sound?: boolean;
-    temporary?: boolean;
   }) => Promise<boolean | void> | void;
 }
 
@@ -152,12 +151,11 @@ async function chime(): Promise<void> {
 }
 
 export async function showTaskNotification({
-  event, t, requestMutation, threadTitle, temporary, sound = true,
+  event, t, requestMutation, threadTitle, sound = true,
 }: {
   event?: TaskNotificationEvent;
   t: TFunction;
   threadTitle?: string;
-  temporary?: boolean;
   sound?: boolean;
   requestMutation?: (action: string, payload: Record<string, unknown>) => Promise<unknown>;
 }): Promise<boolean> {
@@ -176,12 +174,11 @@ export async function showTaskNotification({
       return true;
     }
     const bridge = mobileBridge();
-    if (bridge?.notify) return await bridge.notify({ title, body, tag, chatId, sound, temporary }) !== false;
+    if (bridge?.notify) return await bridge.notify({ title, body, tag, chatId, sound }) !== false;
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return false;
-    const hash = !chatId ? "" : temporary ? "#/temporary/" + encodeURIComponent(chatId)
-      : "#/chat/" + encodeURIComponent("websocket:" + chatId);
+    const hash = !chatId ? "" : "#/chat/" + encodeURIComponent("websocket:" + chatId);
     const options = { body, tag, silent: true, icon: DEFAULT_NOTIFICATION_ICON,
-      badge: "/brand/kohaku_notification_badge.png", data: { chatId, temporary } };
+      badge: "/brand/kohaku_notification_badge.png", data: { chatId } };
     try {
       const notification = new Notification(title, options);
       notification.onclick = () => {

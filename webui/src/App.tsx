@@ -111,10 +111,6 @@ import {
   saveDismissedWorkProposals,
 } from "@/lib/workProposals";
 import { sessionMarkdownLink } from "@/lib/session-link";
-import {
-  createTemporaryChatSession,
-  deriveTemporaryChatTitle,
-} from "@/lib/temporary-chat";
 
 type BootState =
   | { status: "loading" }
@@ -150,7 +146,6 @@ type ShellRoute = {
   view: ShellView;
   activeKey: string | null;
   settingsSection: SettingsSectionKey;
-  temporary?: boolean;
 };
 const loadSettingsView = () => import("@/components/settings/SettingsView");
 const SettingsView = lazy(async () => {
@@ -309,22 +304,6 @@ function readShellRoute(): ShellRoute {
   if (path === "/skills") {
     return { view: "settings", activeKey, settingsSection: "skills" };
   }
-  if (path.startsWith("/temporary/")) {
-    const encoded = path.slice("/temporary/".length);
-    try {
-      const chatId = decodeURIComponent(encoded).trim();
-      return chatId
-        ? {
-            view: "chat",
-            activeKey: `websocket:${chatId}`,
-            settingsSection: "overview",
-            temporary: true,
-          }
-        : defaultShellRoute();
-    } catch {
-      return defaultShellRoute();
-    }
-  }
   if (path.startsWith("/chat/")) {
     const encoded = path.slice("/chat/".length);
     try {
@@ -341,10 +320,6 @@ function readShellRoute(): ShellRoute {
 
 function shellRouteHash(route: ShellRoute): string {
   if (route.view === "chat") {
-    if (route.temporary && route.activeKey?.startsWith("websocket:")) {
-      const chatId = route.activeKey.slice("websocket:".length);
-      return `#/temporary/${encodeURIComponent(chatId)}`;
-    }
     return route.activeKey
       ? `#/chat/${encodeURIComponent(route.activeKey)}`
       : "#/new";
@@ -1167,15 +1142,12 @@ function Shell({
   const projectsRestoreFocusIdRef = useRef<string | null>(null);
   const [projectsRestoreFocusId, setProjectsRestoreFocusId] = useState<string | null>(null);
   const projectsOriginRouteRef = useRef<ShellRoute | null>(null);
-  const [temporarySessions, setTemporarySessions] = useState<Record<string, ChatSummary>>({});
   useTaskNotifications(useCallback((chatId: string) => {
     const key = `websocket:${chatId}`;
     return {
-      temporary: !!temporarySessions[key],
       threadTitle: sidebarState.title_overrides[key] || sessions.find((s) => s.key === key)?.title,
     };
-  }, [sessions, sidebarState.title_overrides, temporarySessions]));
-  const [temporaryChatEnabled, setTemporaryChatEnabled] = useState(false);
+  }, [sessions, sidebarState.title_overrides]));
   const [settingsInitialSection, setSettingsInitialSection] =
     useState<SettingsSectionKey>(initialRouteRef.current.settingsSection);
   const [hostSidebarOpen, setHostSidebarOpen] =
@@ -1239,7 +1211,6 @@ function Shell({
   const runningChatIdsRef = useRef<Set<string>>(new Set());
   const activeChatIdRef = useRef<string | null>(null);
   const pendingCreatedSessionKeyRef = useRef<string | null>(null);
-  const temporarySessionsRef = useRef<Record<string, ChatSummary>>({});
   const effectiveRuntimeSurface =
     settingsSnapshot?.surface ?? settingsSnapshot?.runtime_surface ?? runtimeSurface;
   const desktopTitleBar = document.querySelector<HTMLElement>(
@@ -1248,20 +1219,6 @@ function Shell({
   const showHostChrome = !desktopTitleBar
     && !isMobileRuntimeActive() && isNativeRuntime(effectiveRuntimeSurface);
   const showMainSidebar = view !== "settings";
-  const activeTemporarySession = activeKey ? temporarySessions[activeKey] ?? null : null;
-  const temporaryChatId = activeTemporarySession?.chatId ?? null;
-  const temporaryChatActive = view === "chat" && temporaryChatId !== null;
-  const temporaryChatRequested = temporaryChatActive || temporaryChatEnabled;
-  const temporarySessionList = useMemo(
-    () => Object.values(temporarySessions).sort((a, b) => (
-      Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? "")
-    )),
-    [temporarySessions],
-  );
-  const temporaryChatIds = useMemo(
-    () => temporarySessionList.map((session) => session.chatId),
-    [temporarySessionList],
-  );
 
   const navigate = useCallback(
     (route: ShellRoute, options?: { replace?: boolean }) => {
@@ -1309,21 +1266,6 @@ function Shell({
       window.removeEventListener("popstate", applyRoute);
     };
   }, [sidebarState.home_session_key]);
-
-  useEffect(() => {
-    temporarySessionsRef.current = temporarySessions;
-  }, [temporarySessions]);
-
-  useEffect(() => {
-    if (view === "chat" && !activeKey) return;
-    setTemporaryChatEnabled(false);
-  }, [activeKey, view]);
-
-  useEffect(() => () => {
-    for (const session of Object.values(temporarySessionsRef.current)) {
-      client.discardTemporaryChat(session.chatId);
-    }
-  }, [client]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1426,9 +1368,8 @@ function Shell({
 
   const activeSession = useMemo<ChatSummary | null>(() => {
     if (!activeKey) return null;
-    if (temporarySessions[activeKey]) return temporarySessions[activeKey];
     return sessions.find((s) => s.key === activeKey) ?? null;
-  }, [sessions, activeKey, temporarySessions]);
+  }, [sessions, activeKey]);
   const runningChatIdList = useMemo(() => Array.from(runningChatIds), [runningChatIds]);
   const updatedChatIdList = useMemo(() => Array.from(updatedChatIds), [updatedChatIds]);
   const recoveryChatIdList = useMemo(
@@ -1445,7 +1386,6 @@ function Shell({
   const homeSessionKey = superAgent ? sidebarState.home_session_key ?? null : null;
   const isHome = superAgent
     && view === "chat"
-    && !temporaryChatRequested
     && (
       (activeKey === null && landingMode === "home")
       || (homeSessionKey !== null && activeKey === homeSessionKey)
@@ -1509,7 +1449,7 @@ function Shell({
   const projectsOverview = useProjectsOverview({
     expandedIds: view === "projects" ? expandedProjectIds : undefined,
     enabled: superAgent
-      && (view === "projects" || isHome || (view === "chat" && activeKey !== null && !temporaryChatActive)),
+      && (view === "projects" || isHome || (view === "chat" && activeKey !== null)),
     polling: (overview) => (
       view === "projects" || isHome
       || findLinkedProjectChat(overview?.projects ?? [], activeKey, activeChatId) !== null
@@ -1524,7 +1464,6 @@ function Shell({
       view !== "chat"
       || landingMode !== "home"
       || activeKey !== null
-      || temporaryChatEnabled
       || sidebarStateLoading
       || homeAllocatingRef.current
       || !homeSessionKey
@@ -1544,7 +1483,6 @@ function Shell({
     navigate,
     sessions,
     sidebarStateLoading,
-    temporaryChatEnabled,
     view,
   ]);
   useEffect(() => {
@@ -1558,11 +1496,6 @@ function Shell({
     });
   }, [activeChatId]);
   const activeWorkspaceScope = useMemo<WorkspaceScopePayload | null>(() => {
-    if (temporaryChatRequested) {
-      return workspaces?.default_scope
-        ? normalizeWorkspaceScope(scopeWithAccessMode(workspaces.default_scope, "restricted"))
-        : null;
-    }
     if (isHome) {
       if (activeChatId) {
         const raw = workspaceOverrides[activeChatId]
@@ -1591,7 +1524,6 @@ function Shell({
     draftWorkspaceScope,
     homeDraftWorkspaceScope,
     isHome,
-    temporaryChatRequested,
     workspaceOverrides,
     workspaces?.default_scope,
   ]);
@@ -1649,11 +1581,6 @@ function Shell({
     }
     if (!activeKey) return;
     const currentRoute = readShellRoute();
-    if (currentRoute.temporary) {
-      if (temporarySessions[activeKey]) return;
-      navigate(defaultShellRoute(), { replace: true });
-      return;
-    }
     if (sessions.some((session) => session.key === activeKey)) return;
     // WebKit can commit the route before useSessions' optimistic insert.
     // Keep that just-created destination valid until the session list catches up.
@@ -1672,7 +1599,7 @@ function Shell({
           },
       { replace: true },
     );
-  }, [activeKey, homeSessionKey, loading, navigate, sessions, sessionsError, temporarySessions]);
+  }, [activeKey, homeSessionKey, loading, navigate, sessions, sessionsError]);
 
   useEffect(() => {
     return client.onSessionUpdate((chatId, scope, workspaceScope) => {
@@ -1803,20 +1730,10 @@ function Shell({
       const next = normalizeWorkspaceScope(scope);
       setWorkspaceError(null);
       if (activeChatId) {
-        if (temporaryChatActive) {
-          setTemporarySessions((current) => {
-            if (!activeKey || !current[activeKey]) return current;
-            return {
-              ...current,
-              [activeKey]: { ...current[activeKey], workspaceScope: next },
-            };
-          });
-        } else {
-          // The server owns the session scope. Reflect the selection and apply
-          // it as an explicit control mutation before the next message.
-          setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: next }));
-          client.setWorkspaceScope(activeChatId, next);
-        }
+        // The server owns the session scope. Reflect the selection and apply
+        // it as an explicit control mutation before the next message.
+        setWorkspaceOverrides((current) => ({ ...current, [activeChatId]: next }));
+        client.setWorkspaceScope(activeChatId, next);
         return;
       }
       if (isHome) {
@@ -1827,7 +1744,7 @@ function Shell({
       }
       setDraftWorkspaceScope(next);
     },
-    [activeChatId, activeKey, client, isHome, temporaryChatActive],
+    [activeChatId, client, isHome],
   );
 
   const acknowledgeWorkspaceScope = useCallback((chatId: string, scope: WorkspaceScopePayload) => {
@@ -1948,47 +1865,6 @@ function Shell({
     }
   }, [onCreateChat, updateSidebarState, workspaces?.default_scope]);
 
-  const onCreateTemporaryChat = useCallback(
-    async (
-      workspaceScope?: WorkspaceScopePayload | null,
-      initialMessage?: string,
-      modelPreset?: string | null,
-    ) => {
-      try {
-        const chatId = await client.newTemporaryChat();
-        const session = createTemporaryChatSession(chatId);
-        const restrictedScope = workspaceScope
-          ? normalizeWorkspaceScope(scopeWithAccessMode(workspaceScope, "restricted"))
-          : null;
-        const nextSession: ChatSummary = {
-          ...session,
-          preview: initialMessage ?? "",
-          modelPreset: modelPreset ?? null,
-          ...(restrictedScope ? { workspaceScope: restrictedScope } : {}),
-        };
-        setTemporarySessions((current) => ({
-          ...current,
-          [nextSession.key]: nextSession,
-        }));
-        setTemporaryChatEnabled(false);
-        setWorkspaceError(null);
-        setSessionSearchOpen(false);
-        navigate({
-          view: "chat",
-          activeKey: nextSession.key,
-          settingsSection: "overview",
-          temporary: true,
-        });
-        setMobileSidebarOpen(false);
-        return nextSession.chatId;
-      } catch (error) {
-        console.error("Failed to create temporary chat", error);
-        return null;
-      }
-    },
-    [client, navigate],
-  );
-
   const onForkChat = useCallback(async (
     sourceChatId: string,
     beforeUserIndex: number,
@@ -2018,7 +1894,6 @@ function Shell({
 
   const onGoHome = useCallback(() => {
     setLandingMode("home");
-    setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(null);
     setWorkspaceError(null);
     setSessionSearchOpen(false);
@@ -2035,7 +1910,6 @@ function Shell({
 
   const onNewManualChat = useCallback(() => {
     setLandingMode("manual");
-    setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(null);
     setWorkspaceError(null);
     setSessionSearchOpen(false);
@@ -2052,20 +1926,12 @@ function Shell({
       current.home_session_key ? { ...current, home_session_key: null } : current
     ));
     setLandingMode("home");
-    setTemporaryChatEnabled(false);
     setDraftWorkspaceScope(null);
     setWorkspaceError(null);
     setSessionSearchOpen(false);
     setMobileSidebarOpen(false);
     navigate({ view: "chat", activeKey: null, settingsSection: "overview" });
   }, [navigate, updateSidebarState]);
-
-  const onTemporaryChatEnabledChange = useCallback((enabled: boolean) => {
-    if (view !== "chat" || activeKey) return;
-    setTemporaryChatEnabled(enabled);
-    setDraftWorkspaceScope(null);
-    setWorkspaceError(null);
-  }, [activeKey, view]);
 
   const onNewChatInProject = useCallback(
     (projectPath: string, projectName: string) => {
@@ -2076,7 +1942,6 @@ function Shell({
         return;
       }
       setLandingMode("manual");
-      setTemporaryChatEnabled(false);
       navigate(defaultShellRoute());
       setDraftWorkspaceScope(normalizeWorkspaceScope({
         project_path: trimmed,
@@ -2092,9 +1957,7 @@ function Shell({
 
   const onSelectChat = useCallback(
     (key: string) => {
-      const selectedTemporary = temporarySessionsRef.current[key];
-      const selected = selectedTemporary
-        ?? sessions.find((session) => session.key === key);
+      const selected = sessions.find((session) => session.key === key);
       const selectedChatId = selected?.chatId;
       if (selectedChatId) {
         setUpdatedChatIds((current) => {
@@ -2109,7 +1972,7 @@ function Shell({
       } else {
         setLandingMode("manual");
       }
-      if (!selected && !selectedTemporary) {
+      if (!selected) {
         // Keep a newly launched session (e.g. start_fresh from Home) open while
         // the sidebar session list catches up instead of bouncing to an empty chat.
         pendingCreatedSessionKeyRef.current = key;
@@ -2125,34 +1988,11 @@ function Shell({
         view: "chat",
         activeKey: key,
         settingsSection: "overview",
-        ...(selectedTemporary ? { temporary: true } : {}),
       });
       setMobileSidebarOpen(false);
     },
     [homeSessionKey, navigate, refresh, sessions],
   );
-
-
-  const onCloseTemporaryChat = useCallback((key: string) => {
-    const session = temporarySessionsRef.current[key];
-    if (!session) return;
-    const remaining = temporarySessionList.filter((item) => item.key !== key);
-    const nextSessions = Object.fromEntries(remaining.map((item) => [item.key, item]));
-    temporarySessionsRef.current = nextSessions;
-    setTemporarySessions(nextSessions);
-    client.discardTemporaryChat(session.chatId);
-    if (activeKey === key) {
-      if (remaining.length === 0) setDraftWorkspaceScope(null);
-      setWorkspaceError(null);
-      navigate({
-        view: "chat",
-        activeKey: remaining[0]?.key ?? null,
-        settingsSection: "overview",
-        ...(remaining[0] ? { temporary: true } : {}),
-      }, { replace: true });
-    }
-    setMobileSidebarOpen(false);
-  }, [activeKey, client, navigate, temporarySessionList]);
 
   const onTogglePin = useCallback(
     (key: string) => {
@@ -2474,7 +2314,7 @@ function Shell({
     role: string;
     newOrigin: SourceOriginPayload;
   } | null>(() => {
-    if (!superAgent || isHome || temporaryChatActive || !activeKey || !projectsOverview.overview) {
+    if (!superAgent || isHome || !activeKey || !projectsOverview.overview) {
       return null;
     }
     const linked = findLinkedProjectChat(projectsOverview.overview.projects, activeKey, activeChatId);
@@ -2490,7 +2330,7 @@ function Shell({
           newOrigin: row.current_live_origin,
         }
       : null;
-  }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent, temporaryChatActive]);
+  }, [activeChatId, activeKey, isHome, projectsOverview.overview, superAgent]);
 
   const onSettingsSectionChange = useCallback(
     (section: SettingsSectionKey) => {
@@ -2552,11 +2392,6 @@ function Shell({
       nextRunning.delete(chatId);
       runningChatIdsRef.current = nextRunning;
       setRunningChatIds(nextRunning);
-      if (
-        Object.values(temporarySessionsRef.current).some(
-          (session) => session.chatId === chatId,
-        )
-      ) return;
       setUpdatedChatIds((current) => {
         const next = new Set(current);
         if (activeChatIdRef.current === chatId) {
@@ -2617,24 +2452,6 @@ function Shell({
   }, [client]);
 
   useEffect(() => {
-    let wasOpen = client.status === "open";
-    return client.onStatus((status) => {
-      if (status === "open") {
-        wasOpen = true;
-        return;
-      }
-      if (!wasOpen) return;
-      wasOpen = false;
-      if (Object.keys(temporarySessionsRef.current).length === 0) return;
-      temporarySessionsRef.current = {};
-      setTemporarySessions({});
-      if (readShellRoute().temporary) {
-        navigate(defaultShellRoute(), { replace: true });
-      }
-    });
-  }, [client, navigate]);
-
-  useEffect(() => {
     return client.onStatus((status) => {
       const startedAt = (() => {
         try {
@@ -2662,10 +2479,7 @@ function Shell({
     });
   }, [client, t]);
 
-  const onTurnEnd = useDeferredTitleRefresh(
-    temporaryChatActive ? null : activePaneSession,
-    refresh,
-  );
+  const onTurnEnd = useDeferredTitleRefresh(activePaneSession, refresh);
 
   const onConfirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -2841,9 +2655,7 @@ function Shell({
           ? "updated"
           : null;
 
-  const headerTitle = temporaryChatActive
-    ? deriveTemporaryChatTitle(activeSession?.preview, t("temporaryChat.title"))
-    : activeSession
+  const headerTitle = activeSession
     ? titleForSession(activeSession)
     : t("app.brand");
   const onSelectSidebarItem = useCallback((key: string) => {
@@ -2874,15 +2686,12 @@ function Shell({
       : t("app.documentTitle.base");
   }, [activeSession, boardTitle, headerTitle, i18n.resolvedLanguage, isHome, t, view]);
 
-  const sidebarPinnedKeys = sidebarState.pinned_keys.filter(
-    (key) => temporarySessions[key] === undefined,
-  );
+  const sidebarPinnedKeys = sidebarState.pinned_keys;
   const sidebarArchivedKeys = sidebarState.archived_keys;
 
   const sidebarProps = {
     hideBrand: Boolean(desktopTitleBar),
     sessions: sidebarTopicSessions,
-    temporarySessions: temporarySessionList,
     activeKey: view === "chat" ? activeKey : null,
     loading,
     newChatActive: view === "chat" && activeKey === null && !isHome,
@@ -2899,7 +2708,6 @@ function Shell({
       : {}),
     ...(canOpenProjects ? { projectsActive: view === "projects", projectsLabel: boardTitle, onOpenProjects } : {}),
     onSelect: onSelectSidebarItem,
-    onCloseTemporaryChat,
     onRequestDelete,
     onRequestDeleteMany,
     onTogglePin,
@@ -2913,7 +2721,6 @@ function Shell({
     settingsAvailable: !isMobileRuntimeActive() || mobileOwnerCapability(),
     onOpenAutomations,
     onSettingsIntent,
-    onOpenSearch: onOpenSessionSearch,
     activeUtility: view === "automations" ? ("automations" as const) : null,
     onToggleArchived,
     pinnedKeys: sidebarPinnedKeys,
@@ -3121,26 +2928,14 @@ function Shell({
                 session={activeSession}
                 routeSessionKey={
                   activeKey && /^websocket:[A-Za-z0-9_:-]{1,64}$/.test(activeKey)
-                    && !readShellRoute().temporary ? activeKey : null
+                    ? activeKey : null
                 }
                 openingConversation={activeKey !== null && activeSession === null}
                 sessions={sessions}
                 title={headerTitle}
-                temporary={temporaryChatRequested}
-                temporaryChatIds={temporaryChatIds}
-                temporaryChatEnabled={temporaryChatEnabled}
-                onTemporaryChatEnabledChange={
-                  !activeKey && !isMobileRuntimeActive() ? onTemporaryChatEnabledChange : undefined
-                }
                 onToggleSidebar={toggleSidebar}
                 onNewChat={onNewChat}
-                onCreateChat={
-                  temporaryChatEnabled
-                    ? onCreateTemporaryChat
-                    : isHome
-                      ? onCreateHomeChat
-                      : onCreateChat
-                }
+                onCreateChat={isHome ? onCreateHomeChat : onCreateChat}
                 homeMode={isHome}
                 onHomeProposals={superAgent ? onHomeProposals : undefined}
                 emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
@@ -3201,14 +2996,14 @@ function Shell({
                 onProjectsMutated={() => onProjectsMutated()}
                 projectsStale={projectsOverview.isStale}
                 projectsMutationsEnabled={projectsOwnerAllowed}
-                onForkChat={temporaryChatActive ? undefined : onForkChat}
+                onForkChat={onForkChat}
                 onTurnEnd={onTurnEnd}
                 theme={theme}
                 onToggleTheme={toggle}
                 hideSidebarToggleForHostChrome
                 hideSidebarToggle={Boolean(desktopTitleBar)}
                 hideHeader={false}
-                hideHeaderIdentity={!temporaryChatActive}
+                hideHeaderIdentity
                 hidePromptRail
                 composerInputAriaLabel={activeSession
                   ? t("thread.composer.inputAriaFor", { title: headerTitle })

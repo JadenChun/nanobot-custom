@@ -75,7 +75,7 @@ async def test_current_scope_reduction_blocks_attach_and_all_mutations(boundary)
     async def hydrate(chat_id):
         hydrated.append(chat_id)
     transport = SimpleNamespace(revalidate_mobile_connection=endpoint.revalidate_mobile_connection, webui_send_event=send, webui_attach=lambda *_: None, webui_hydrate=hydrate)
-    gateway = SimpleNamespace(http=handler, media=None, ingress=None, transcripts=None, workspaces=None, temporary_chats=SimpleNamespace(validate_attach=lambda _: None), session_projection=SimpleNamespace(attach_fields=lambda _: {}), endpoint=endpoint, session_manager=None)
+    gateway = SimpleNamespace(http=handler, media=None, ingress=None, transcripts=None, workspaces=None, session_projection=SimpleNamespace(attach_fields=lambda _: {}), endpoint=endpoint, session_manager=None)
     router = WebUICommandRouter(transport, gateway)
     await router.dispatch(connection, "client", {"type": "attach", "chat_id": "audit-chat"})
     assert not hydrated
@@ -93,7 +93,7 @@ async def test_read_only_cannot_dispatch_effects(boundary, envelope):
     async def send(_connection, event, **payload):
         frames.append((event, payload))
     transport = SimpleNamespace(revalidate_mobile_connection=endpoint.revalidate_mobile_connection, webui_send_event=send)
-    gateway = SimpleNamespace(http=handler, media=None, ingress=None, transcripts=None, workspaces=None, temporary_chats=None, session_projection=None, endpoint=endpoint, session_manager=None)
+    gateway = SimpleNamespace(http=handler, media=None, ingress=None, transcripts=None, workspaces=None, session_projection=None, endpoint=endpoint, session_manager=None)
     router = WebUICommandRouter(transport, gateway)
     await router.dispatch(connection, "client", envelope)
     assert frames[-1][1]["detail"] == "scope_denied"
@@ -124,7 +124,7 @@ async def test_typed_stop_keeps_message_write_scope_and_live_revocation(boundary
     )
     gateway = SimpleNamespace(
         http=handler, media=None, ingress=None, transcripts=None, workspaces=None,
-        temporary_chats=None, session_projection=None, endpoint=endpoint, session_manager=None,
+        session_projection=None, endpoint=endpoint, session_manager=None,
     )
     router = WebUICommandRouter(transport, gateway)
     dispatch = AsyncMock()

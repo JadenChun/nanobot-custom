@@ -13,7 +13,7 @@ import { useClient } from "@/providers/ClientProvider";
  * its thread or navigates elsewhere in the app. Focus and preference checks
  * keep the existing "notify only while the app is not focused" contract.
  */
-export function useTaskNotifications(thread?: (id: string) => { threadTitle?: string; temporary?: boolean }): void {
+export function useTaskNotifications(thread?: (id: string) => { threadTitle?: string }): void {
   const { client } = useClient();
   const { t } = useTranslation();
 
@@ -70,7 +70,7 @@ export function useTaskNotifications(thread?: (id: string) => { threadTitle?: st
         || (kind === "failed" && prefs.pushFailed === false)
         || (kind === "attention" && prefs.pushAttention === false)
         || !["completed", "failed", "attention"].includes(kind)) return;
-      if (mobile.pushActive && !threadRef.current?.(event.chatId)?.temporary) {
+      if (mobile.pushActive) {
         if (event.kind === "recovery") return;
         if (event.turnId && mobile.livePush
           && await mobile.livePush(event.chatId, event.turnId, kind).catch(() => false)) return;

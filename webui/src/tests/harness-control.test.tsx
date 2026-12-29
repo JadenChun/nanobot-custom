@@ -24,16 +24,4 @@ describe("HarnessControl", () => {
     expect(claudeTrigger).toHaveTextContent("Claude");
     expect(claudeTrigger).not.toHaveTextContent("Claude Code");
   });
-
-  it("disables Claude with an explanation for temporary chats", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<HarnessControl value="native" claudeAvailable temporary onChange={onChange} />);
-
-    await user.click(screen.getByRole("button", { name: "Harness: Kohaku" }));
-    const claudeItem = await screen.findByRole("menuitem", { name: "Claude" });
-    expect(claudeItem).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getAllByText("Claude requires a saved chat.").length).toBeGreaterThan(0);
-    expect(onChange).not.toHaveBeenCalled();
-  });
 });

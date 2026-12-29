@@ -439,7 +439,6 @@ class WebSocketChannel(BaseChannel):
         self.gateway = gateway
         self._media = gateway.media
         self._transcripts = gateway.transcripts
-        self._temporary_chats = gateway.temporary_chats
         self._session_projection = gateway.session_projection
         self._commands = WebUICommandRouter(self, gateway)
         self._webui_request_tasks = self._commands.request_tasks
@@ -1337,8 +1336,6 @@ class WebSocketChannel(BaseChannel):
         transcript_overrides: dict[str, Any] | None = None,
     ) -> bool:
         """Persist one canonical turn event and retain unsafe owners on failure."""
-        if not self._temporary_chats.should_persist_transcript(chat_id):
-            return True
         persisted = self._transcripts.prepare_and_append(
             chat_id,
             event,
@@ -1381,8 +1378,6 @@ class WebSocketChannel(BaseChannel):
         include_source: bool = False,
     ) -> bool:
         """Persist the canonical end of a live stream, never its wire chunks."""
-        if not self._temporary_chats.should_persist_transcript(chat_id):
-            return True
         persisted = self._transcripts.prepare_and_append_stream_event(
             chat_id,
             event,
@@ -1407,19 +1402,15 @@ class WebSocketChannel(BaseChannel):
         user_input: CommittedUserInput,
         metadata: dict[str, Any],
     ) -> None:
-        if self._temporary_chats.should_persist_transcript(chat_id):
-            self._retain_turn_on_transcript_failure(
-                chat_id,
-                persisted=self._transcripts.append_committed_user_message(chat_id, user_input, metadata),
-                metadata=metadata,
-                phase="user",
-            )
+        self._retain_turn_on_transcript_failure(
+            chat_id,
+            persisted=self._transcripts.append_committed_user_message(chat_id, user_input, metadata),
+            metadata=metadata,
+            phase="user",
+        )
 
     def _media_workspace(self, chat_id: str) -> tuple[Path, bool]:
-        """Resolve acknowledged chat focus and its temporary-chat grant ceiling."""
-        if not self._temporary_chats.should_persist_transcript(chat_id):
-            scope = self.gateway.workspaces.restricted_default_scope()
-            return scope.project_path, False
+        """Resolve acknowledged chat focus and its grant ceiling."""
         session_key = webui_session_key(chat_id)
         scope = self.gateway.workspaces.scope_for_session_key(session_key)
         return scope.project_path, self.gateway.workspaces.folder_grants_allowed_for_session(
@@ -1733,7 +1724,7 @@ class WebSocketChannel(BaseChannel):
                 clear_websocket_turn_if_current(chat_id, turn_owner)
             self._clear_stream_buffers(chat_id)
         push = self._android_push()
-        if push is not None and persisted and self._temporary_chats.should_persist_transcript(chat_id):
+        if push is not None and persisted:
             from kohaku.webui.metadata import WEBUI_INSTALLATION_METADATA_KEY
 
             source = (metadata or {}).get(WEBUI_INSTALLATION_METADATA_KEY)

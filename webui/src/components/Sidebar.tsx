@@ -11,7 +11,6 @@ import {
   Menu,
   MessageSquarePlus,
   Plus,
-  Search,
   Settings,
   SquarePen,
 } from "lucide-react";
@@ -38,7 +37,6 @@ import { cn } from "@/lib/utils";
 
 interface SidebarProps {
   sessions: ChatSummary[];
-  temporarySessions?: ChatSummary[];
   activeKey: string | null;
   loading: boolean;
   newChatActive: boolean;
@@ -55,7 +53,6 @@ interface SidebarProps {
   onNewManualChat?: () => void;
   onOpenProjects?: () => void;
   onSelect: (key: string) => void;
-  onCloseTemporaryChat?: (key: string) => void;
   onRequestDelete: (key: string, label: string) => void;
   onRequestDeleteMany?: (items: SidebarDeleteItem[]) => void;
   onTogglePin: (key: string) => void;
@@ -70,7 +67,6 @@ interface SidebarProps {
   /** Server administration is local-only; mobile hides these entry points. */
   settingsAvailable?: boolean;
   onSettingsIntent?: () => void;
-  onOpenSearch: () => void;
   activeUtility?: "automations" | null;
   onToggleArchived: () => void;
   onCollapse?: () => void;
@@ -295,12 +291,6 @@ export function Sidebar(props: SidebarProps) {
             }
           />
         ) : null}
-        <SidebarActionButton
-          collapsed={collapsed}
-          label={t("sidebar.searchAria")}
-          onClick={props.onOpenSearch}
-          icon={<Search className="h-4 w-4" />}
-        />
         {props.settingsAvailable !== false ? (
           <SidebarActionButton
             collapsed={collapsed}
@@ -348,12 +338,10 @@ export function Sidebar(props: SidebarProps) {
         {!collapsed && (
           <ChatList
             sessions={props.sessions}
-            temporarySessions={props.temporarySessions}
             activeKey={props.activeKey}
             loading={props.loading}
             emptyLabel={t("chat.noSessions")}
             onSelect={props.onSelect}
-            onCloseTemporaryChat={props.onCloseTemporaryChat}
             onRequestDelete={props.onRequestDelete}
             onRequestDeleteMany={props.onRequestDeleteMany}
             onTogglePin={props.onTogglePin}

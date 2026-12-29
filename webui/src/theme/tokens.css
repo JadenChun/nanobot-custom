@@ -35,10 +35,6 @@
   --usage-token: 29 86% 56%;
   --session-handle-lightness: 0.5;
   --session-handle-chroma: 0.12;
-  --temporary-control-active: #ef8e30;
-  --temporary-accent: 24 95% 53%;
-  --temporary-foreground: 17 88% 32%;
-  --temporary-border: 17 88% 40%;
   --radius: 0.4375rem;
   /* Shared shape scale: marks, compact content, controls, and progressively larger surfaces. */
   --radius-mark: 0.25rem;
@@ -86,10 +82,6 @@
   --inline-token-highlight: #ef8e30;
   --session-handle-lightness: 0.75;
   --session-handle-chroma: 0.11;
-  --temporary-control-active: #ef8e30;
-  --temporary-accent: 24 95% 53%;
-  --temporary-foreground: 32 98% 73%;
-  --temporary-border: 27 96% 61%;
   --sidebar: var(--card);
   --sidebar-foreground: 0 0% 98%;
   --sidebar-selected: 0 0% 21%;

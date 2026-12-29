@@ -289,34 +289,29 @@ async def test_identity_and_subscription_changes_during_read_cannot_receive_proo
         await loop.aclose()
 
 
-@pytest.mark.parametrize('case', ['missing', 'legacy', 'transient', 'temporary'])
+@pytest.mark.parametrize('case', ['missing', 'legacy', 'transient'])
 async def test_advertisement_never_creates_or_upgrades_an_ineligible_source(engine_config, case):
     loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=ScriptedProvider([]))
     channel, conn = channel_for(loop, engine_config)
     key = 'websocket:ineligible'
     try:
-        if case == 'temporary':
-            await channel._dispatch_envelope(conn, 'local', {'type': 'new_temporary_chat'})
-            attached = [item for item in _sent_ws_payloads(conn) if item['event'] == 'attached'][-1]
-            chat_id = attached['chat_id']
+        chat_id = 'ineligible'
+        if case == 'legacy':
+            loop.sessions.save(loop.sessions.get_or_create(key))
+        elif case == 'transient':
+            loop.sessions.get_or_create_transient(key, retain=True)
+        source = loop.sessions._jsonl_store.get_session_path(key)
+        before = source.read_bytes() if source.exists() else None
+        await channel._dispatch_envelope(conn, 'local', {'type': 'attach', 'chat_id': chat_id})
+        replies = _sent_ws_payloads(conn)
+        attachments = [item for item in replies if item['event'] == 'attached']
+        if attachments:
+            attached = attachments[-1]
         else:
-            chat_id = 'ineligible'
-            if case == 'legacy':
-                loop.sessions.save(loop.sessions.get_or_create(key))
-            elif case == 'transient':
-                loop.sessions.get_or_create_transient(key, retain=True)
-            source = loop.sessions._jsonl_store.get_session_path(key)
-            before = source.read_bytes() if source.exists() else None
-            await channel._dispatch_envelope(conn, 'local', {'type': 'attach', 'chat_id': chat_id})
-            replies = _sent_ws_payloads(conn)
-            attachments = [item for item in replies if item['event'] == 'attached']
-            if attachments:
-                attached = attachments[-1]
-            else:
-                # Retained unowned transient sessions already refuse ordinary attach.
-                assert case == 'transient' and any(item['event'] == 'error' for item in replies)
-                attached = replies[-1]
-            assert (source.read_bytes() if source.exists() else None) == before
+            # Retained unowned transient sessions already refuse ordinary attach.
+            assert case == 'transient' and any(item['event'] == 'error' for item in replies)
+            attached = replies[-1]
+        assert (source.read_bytes() if source.exists() else None) == before
         assert 'input_attempt_source' not in attached and 'input_attempt_result' not in attached
     finally:
         await channel.stop()

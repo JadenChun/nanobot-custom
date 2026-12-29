@@ -73,9 +73,9 @@
   "categories": [
     {
       "id": "chat",
-      "label": "Chat, history, sessions, temporary chats, media",
+      "label": "Chat, history, sessions, media",
       "required": true,
-      "row_count": 63,
+      "row_count": 60,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -1982,7 +1982,7 @@
             "path": "/api/generated-assets"
           },
           "ui": {
-            "entry": "Session header generated-assets button → All sessions"
+            "entry": "Session header generated-assets button \u2192 All sessions"
           },
           "auth": {
             "owner": "read",
@@ -2192,124 +2192,6 @@
             "mobile_implementation": "present",
             "evidence": [
               "shared WebUI runtime on mobile"
-            ]
-          },
-          "exception": null,
-          "notes": ""
-        },
-        {
-          "id": "chat.temporary.new",
-          "category": "chat",
-          "feature": "Chat",
-          "action": "Create temporary chat",
-          "desktop": {
-            "source": [
-              "kohaku/webui/inbound_commands.py:dispatch",
-              "kohaku/webui/temporary_chats.py"
-            ],
-            "tests": [
-              "tests/webui/test_websocket_channel.py"
-            ],
-            "implementation": "present"
-          },
-          "api": {
-            "kind": "ws",
-            "ws_type": "new_temporary_chat"
-          },
-          "ui": {
-            "entry": "New temporary chat toggle"
-          },
-          "auth": {
-            "owner": "write",
-            "legacy": "chat.write",
-            "local_only": false,
-            "current_local_only": false
-          },
-          "native": {
-            "operation": "chat.temporary.new",
-            "bounds": {
-              "max_request_bytes": 65536,
-              "timeout_s": 30
-            },
-            "replay": "submit"
-          },
-          "dependency": [
-            "M11",
-            "M12",
-            "M17"
-          ],
-          "checks": {
-            "positive": [
-              "temporary chat is connection-owned and absent from durable history"
-            ],
-            "negative": [
-              "temporary chat is disposed on disconnect",
-              "cannot be reopened by another connection"
-            ]
-          },
-          "status": {
-            "desktop_implementation": "present",
-            "mobile_implementation": "partial",
-            "evidence": [
-              "shared UI supports; no durable mobile proof"
-            ]
-          },
-          "exception": null,
-          "notes": ""
-        },
-        {
-          "id": "chat.temporary.discard",
-          "category": "chat",
-          "feature": "Chat",
-          "action": "Discard temporary chat",
-          "desktop": {
-            "source": [
-              "kohaku/webui/inbound_commands.py:dispatch"
-            ],
-            "tests": [
-              "tests/webui/test_temporary_chats.py"
-            ],
-            "implementation": "present"
-          },
-          "api": {
-            "kind": "ws",
-            "ws_type": "discard_temporary_chat"
-          },
-          "ui": {
-            "entry": "Close temporary chat"
-          },
-          "auth": {
-            "owner": "write",
-            "legacy": "chat.write",
-            "local_only": false,
-            "current_local_only": false
-          },
-          "native": {
-            "operation": "chat.temporary.discard",
-            "bounds": {
-              "max_request_bytes": 65536,
-              "timeout_s": 30
-            },
-            "replay": "submit"
-          },
-          "dependency": [
-            "M11",
-            "M12"
-          ],
-          "checks": {
-            "positive": [
-              "owning connection discards its temporary chat"
-            ],
-            "negative": [
-              "non-owner discard denied",
-              "disconnected chat cannot be resurrected"
-            ]
-          },
-          "status": {
-            "desktop_implementation": "present",
-            "mobile_implementation": "partial",
-            "evidence": [
-              "shared UI supports; no durable mobile proof"
             ]
           },
           "exception": null,
@@ -3026,56 +2908,6 @@
             "mobile_implementation": "present",
             "evidence": [
               "AttachmentPolicy + NativeMediaFetcher"
-            ]
-          },
-          "exception": null,
-          "notes": ""
-        },
-        {
-          "id": "chat.temporary.dispose",
-          "category": "chat",
-          "feature": "Chat",
-          "action": "Dispose temporary chats on disconnect",
-          "desktop": {
-            "source": [
-              "kohaku/webui/temporary_chats.py"
-            ],
-            "tests": [
-              "tests/webui/test_temporary_chats.py"
-            ],
-            "implementation": "present"
-          },
-          "api": {
-            "kind": "local",
-            "entry": "connection lifecycle"
-          },
-          "ui": {
-            "entry": "Automatic on disconnect"
-          },
-          "auth": {
-            "owner": "write",
-            "legacy": "chat.write",
-            "local_only": false,
-            "current_local_only": false
-          },
-          "native": null,
-          "dependency": [
-            "M11",
-            "M17"
-          ],
-          "checks": {
-            "positive": [
-              "temporary chat is disposed when its owning connection closes"
-            ],
-            "negative": [
-              "disconnect leaves no durable history/write queue"
-            ]
-          },
-          "status": {
-            "desktop_implementation": "present",
-            "mobile_implementation": "partial",
-            "evidence": [
-              "server semantics; physical recovery proof pending"
             ]
           },
           "exception": null,

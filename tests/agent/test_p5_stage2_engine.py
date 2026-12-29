@@ -11,14 +11,16 @@ import pytest
 from kohaku.agent.loop import AgentLoop, _TurnExecutionOptions
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.turn import TurnRequest
-from kohaku.bus.events import InboundMessage
+from kohaku.bus.events import (
+    INBOUND_META_RUNTIME_CONTROL,
+    RUNTIME_CONTROL_SESSION_DISCARD,
+    InboundMessage,
+)
 from kohaku.bus.queue import MessageBus
 from kohaku.config.schema import Config
 from kohaku.providers.base import LLMResponse, ToolCallRequest
 from kohaku.session.model_selection import SESSION_MODEL_PRESET_METADATA_KEY
 from kohaku.session.runtime_authority import DurableSessionAuthority
-from kohaku.webui.temporary_chats import WebUITemporaryChats
-from kohaku.webui.workspaces import WebUIWorkspaceController
 
 
 class ScriptedProvider:
@@ -293,10 +295,50 @@ async def test_source_new_command_delegates_to_manager_reset(engine_config: Conf
         await lease.close()
 
 
+class _TransientChatHelper:
+    """Minimal local helper preserving core SessionPolicy(persist=False) coverage."""
+
+    def __init__(self, manager, bus) -> None:
+        self._manager = manager
+        self._bus = bus
+        self._active_sessions: dict[str, object] = {}
+        self._counter = 0
+
+    def create(self, _owner: object, *, trusted_webui: bool = False) -> str:
+        assert trusted_webui
+        self._counter += 1
+        chat_id = f"transient-{self._counter}"
+        key = f"websocket:{chat_id}"
+        session = self._manager.get_or_create_transient(
+            key,
+            retain=True,
+            disabled_tools=("create_goal", "update_goal", "spawn", "cron"),
+        )
+        self._active_sessions[chat_id] = session
+        return chat_id
+
+    async def discard(self, _owner: object, chat_id: str) -> None:
+        self._active_sessions.pop(chat_id, None)
+        key = f"websocket:{chat_id}"
+        self._manager.invalidate(key)
+        await self._bus.publish_inbound(
+            InboundMessage(
+                channel="websocket",
+                sender_id="webui",
+                chat_id=chat_id,
+                content="",
+                metadata={INBOUND_META_RUNTIME_CONTROL: RUNTIME_CONTROL_SESSION_DISCARD},
+            )
+        )
+
+    def close(self) -> None:
+        for chat_id in list(self._active_sessions):
+            self._active_sessions.pop(chat_id, None)
+            self._manager.invalidate(f"websocket:{chat_id}")
+
+
 def _temporary_chats(manager, bus):
-    return WebUITemporaryChats(bus=bus, session_manager=manager,
-        workspaces=WebUIWorkspaceController(session_manager=manager,
-            default_workspace=manager.workspace, default_restrict_to_workspace=True), logger=Mock())
+    return _TransientChatHelper(manager, bus)
 
 
 async def test_live_temporary_engine_turns_share_identity_history_and_exclude_durable_effects(

@@ -85,7 +85,6 @@ async def test_creation_reconnect_and_temporary_rejection(tmp_path, sdk_availabl
 
             before = {row["key"] for row in _session_rows(base, bootstrap)}
             for frame in (
-                {"type": "new_temporary_chat", "harness": "claude_sdk"},
                 {"type": "new_chat", "harness": "claude_sdk", "ephemeral": True},
             ):
                 await ws.send(json.dumps(frame))

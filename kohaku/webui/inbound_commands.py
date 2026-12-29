@@ -57,7 +57,6 @@ from kohaku.session.webui_turns import (
     activate_queued_websocket_turn,
     bind_queued_websocket_turn_scope,
     clear_websocket_turn_if_current,
-    clear_websocket_turns,
     register_queued_websocket_turn_if_idle,
     upgrade_websocket_turn_scope_to_full,
     websocket_turn_id,
@@ -97,7 +96,6 @@ from kohaku.webui.session_identity import (
 )
 from kohaku.webui.session_processes import is_process_id
 from kohaku.webui.sidebar_state import write_webui_sidebar_state
-from kohaku.webui.temporary_chats import TemporaryChatError, TemporaryChatMessagePolicy
 from kohaku.webui.transcription_stream_ws import LiveTranscriptionWire
 from kohaku.webui.transcription_ws import webui_transcription_event
 from kohaku.workspace_access_recovery import FolderAccessRequest, WorkspaceScopePayload
@@ -394,7 +392,6 @@ class WebUICommandRouter:
         self._ingress = gateway.ingress
         self._transcripts = gateway.transcripts
         self._workspaces = gateway.workspaces
-        self._temporary_chats = gateway.temporary_chats
         self._session_projection = gateway.session_projection
         self._webui_connections = gateway.endpoint.webui_connections
         self._session_access = (
@@ -490,26 +487,11 @@ class WebUICommandRouter:
         )
         await self._transport.webui_hydrate(fork_id)
 
-    async def discard_owned_chat(
-        self,
-        connection: ServerConnection,
-        chat_id: str,
-    ) -> None:
-        await self._temporary_chats.discard(connection, chat_id)
-        self._transport.webui_detach(connection, chat_id)
-        clear_websocket_turns(chat_id)
-        self._transport.webui_clear_stream_buffers(chat_id)
-
     async def cleanup_connection(self, connection: ServerConnection) -> None:
         """Release command-owned state associated with one transport connection."""
         chat_ids = self._transport.webui_connection_chats(connection)
         for chat_id in chat_ids:
-            if self._temporary_chats.owns(connection, chat_id):
-                await self.discard_owned_chat(connection, chat_id)
-            else:
-                self._transport.webui_detach(connection, chat_id)
-        for chat_id in self._temporary_chats.chat_ids_for_owner(connection):
-            await self.discard_owned_chat(connection, chat_id)
+            self._transport.webui_detach(connection, chat_id)
         self._transport.webui_clear_connection_default(connection)
         self.gateway.endpoint.discard_connection(connection)
         self.discard_request_lock_if_idle(connection)
@@ -871,17 +853,12 @@ class WebUICommandRouter:
         if command_type == "webui_request":
             await self.start_webui_request(connection, envelope)
             return
-        if command_type in {"new_chat", "new_temporary_chat"}:
+        if command_type == "new_chat":
             harness: object = envelope.get("harness")
             if harness not in (None, "native", "claude_sdk"):
                 await self._transport.webui_send_event(connection, "error", detail="invalid_harness")
                 return
             if harness == "claude_sdk":
-                if command_type == "new_temporary_chat" or envelope.get("ephemeral") is True:
-                    await self._transport.webui_send_event(
-                        connection, "error", detail="harness_requires_persistent_session",
-                    )
-                    return
                 if (
                     not harness_capabilities()["claude_sdk"]["available"]
                     or self.gateway.session_manager is None
@@ -891,11 +868,6 @@ class WebUICommandRouter:
                         connection, "error", detail="harness_unavailable",
                     )
                     return
-            elif envelope.get("ephemeral") is True and _typed_mobile_identity(connection) is not None:
-                await self._transport.webui_send_event(
-                    connection, "error", detail="temporary_chat_unavailable",
-                )
-                return
         if command_type == "new_chat":
             new_id = str(uuid.uuid4())
             scope = await self.workspace_scope_or_error(
@@ -965,44 +937,8 @@ class WebUICommandRouter:
             )
             await self._transport.webui_hydrate(new_id)
             return
-        if command_type == "new_temporary_chat":
-            try:
-                new_id = self._temporary_chats.create(
-                    connection,
-                    trusted_webui=connection in self._webui_connections,
-                )
-            except TemporaryChatError as exc:
-                await self._transport.webui_send_event(connection, "error", detail=exc.detail)
-                return
-            self._transport.webui_attach(connection, new_id)
-            await self._transport.webui_send_event(
-                connection,
-                "attached",
-                chat_id=new_id,
-                temporary=True,
-            )
-            return
         if command_type == "fork_chat":
             await handle_webui_fork_chat(self, connection, envelope)
-            return
-        if command_type == "discard_temporary_chat":
-            chat_id = envelope.get("chat_id")
-            if not is_valid_webui_chat_id(chat_id):
-                await self._transport.webui_send_event(
-                    connection,
-                    "error",
-                    detail="invalid temporary chat_id",
-                )
-                return
-            try:
-                await self.discard_owned_chat(connection, chat_id)
-            except TemporaryChatError as exc:
-                await self._transport.webui_send_event(
-                    connection,
-                    "error",
-                    detail=exc.detail,
-                    chat_id=chat_id,
-                )
             return
         if command_type == "attach":
             chat_id = envelope.get("chat_id")
@@ -1013,16 +949,6 @@ class WebUICommandRouter:
                     detail="invalid chat_id",
                 )
                 return
-            try:
-                self._temporary_chats.validate_attach(chat_id)
-            except TemporaryChatError as exc:
-                await self._transport.webui_send_event(
-                    connection,
-                    "error",
-                    detail=exc.detail,
-                    chat_id=chat_id,
-                )
-                return
             if "input_attempt_query" in envelope and (
                 set(envelope) - {"type", "chat_id", "input_attempt_query"}
                 or getattr(envelope, "duplicate_keys", ())
@@ -1031,10 +957,7 @@ class WebUICommandRouter:
                 return
             self._transport.webui_attach(connection, chat_id)
             principal_before_read = self._input_attempt_principal(connection)
-            attempt_fields: dict[str, object] = {}
-            source: SourceSnapshot | None = None
-            if not self._temporary_chats.owns(connection, chat_id):
-                attempt_fields, source = await self._read_input_attempt_attach(connection, chat_id, envelope)
+            attempt_fields, source = await self._read_input_attempt_attach(connection, chat_id, envelope)
             # Authorization/subscription may change while the pure read awaits.
             if _typed_mobile_identity(connection) is not None:
                 if not await self._transport.revalidate_mobile_connection(connection):
@@ -1090,16 +1013,6 @@ class WebUICommandRouter:
                     connection,
                     "error",
                     detail="invalid chat_id",
-                )
-                return
-            try:
-                self._temporary_chats.validate_workspace_update(chat_id)
-            except TemporaryChatError as exc:
-                await self._transport.webui_send_event(
-                    connection,
-                    "error",
-                    detail=exc.detail,
-                    chat_id=chat_id,
                 )
                 return
             is_next_turn = (
@@ -1273,7 +1186,6 @@ class WebUICommandRouter:
         turn_id: str | None,
         target_turn_id: str | None,
         stop_expectation: StopExpectation | None,
-        temporary_policy: TemporaryChatMessagePolicy | None,
     ) -> None:
         """Send an authenticated legacy Stop without new-turn workspace authority."""
         rejection_fields = {"chat_id": chat_id, **({"turn_id": turn_id} if turn_id else {})}
@@ -1299,21 +1211,10 @@ class WebUICommandRouter:
                 )
                 return
 
-        session_key = (
-            temporary_policy.session_key
-            if temporary_policy is not None
-            else webui_session_key(chat_id)
-        )
+        session_key = webui_session_key(chat_id)
 
         try:
-            scope = (
-                self._workspaces.scope_for_temporary_message(
-                    envelope,
-                    temporary_policy.workspace_scope,
-                )
-                if temporary_policy is not None
-                else self._workspaces.scope_for_session_key(session_key)
-            )
+            scope = self._workspaces.scope_for_session_key(session_key)
         except Exception:
             await self._transport.webui_send_event(
                 connection,
@@ -1346,17 +1247,12 @@ class WebUICommandRouter:
             is_dm=False,
             session_key=(
                 session_key
-                if temporary_policy is not None
-                or self._workspaces.has_external_harness(session_key)
+                if self._workspaces.has_external_harness(session_key)
                 else None
             ),
             # A canonical parent can have live children after its cache entry expires.
             # Stop verifies the current source and child owners at the command boundary.
-            require_existing_session=(
-                temporary_policy.require_existing_session
-                if temporary_policy is not None
-                else False
-            ),
+            require_existing_session=False,
             workspace_scope=scope,
             permission_reference=None,
         )
@@ -1445,7 +1341,6 @@ class WebUICommandRouter:
             await self._transport.webui_send_event(connection, "error", detail="access_denied", **rejection_fields)
             return
         request_intent = envelope.get("request_intent")
-        temporary_owned = self._temporary_chats.owns(connection, chat_id)
         settings_error = request_settings_error(
             envelope,
             active_turn_id=websocket_turn_id(chat_id),
@@ -1486,21 +1381,6 @@ class WebUICommandRouter:
                     **rejection_fields,
                 )
                 return
-            temporary_policy = None
-            try:
-                temporary_policy = self._temporary_chats.message_policy(
-                    connection,
-                    chat_id,
-                    content,
-                )
-            except TemporaryChatError as exc:
-                await self._transport.webui_send_event(
-                    connection,
-                    "error",
-                    detail=exc.detail,
-                    **rejection_fields,
-                )
-                return
             await self._dispatch_legacy_stop(
                 connection,
                 client_id,
@@ -1513,18 +1393,15 @@ class WebUICommandRouter:
                     else None
                 ),
                 stop_expectation=stop_expectation,
-                temporary_policy=temporary_policy,
             )
             return
-        current_source_token = (
-            None if temporary_owned else self._workspaces.source_token(chat_id)
-        )
+        current_source_token = self._workspaces.source_token(chat_id)
         if negotiated:
             try:
                 permitted = {"type", "chat_id", "content", "turn_id", "webui", "request_settings_version",
                              "request_intent", "input_attempt", "media", "attachments", "cli_apps",
                              "mcp_presets", "session_mentions", "quoted_context", "live_turn_controls"}
-                if (set(envelope) - permitted or duplicate_keys or temporary_owned
+                if (set(envelope) - permitted or duplicate_keys
                     or envelope.get("webui") is not True
                     or envelope.get("request_settings_version") != 1 or request_intent != "new"
                     or not isinstance(content, str) or not content.strip()
@@ -1579,7 +1456,6 @@ class WebUICommandRouter:
                     or not turn_id
                     or turn_id == websocket_turn_id(chat_id)
                     or request_intent == "steer"
-                    or temporary_owned
                 ):
                     raise ValueError("invalid approval control context")
             except (TypeError, ValueError):
@@ -1703,28 +1579,9 @@ class WebUICommandRouter:
             )
             return
 
-        try:
-            temporary_policy = self._temporary_chats.message_policy(
-                connection,
-                chat_id,
-                content,
-            )
-        except TemporaryChatError as exc:
-            await self._transport.webui_send_event(
-                connection,
-                "error",
-                detail=exc.detail,
-                **rejection_fields,
-            )
-            return
-
         self._transport.webui_attach(connection, chat_id)
-        if temporary_policy is None or temporary_policy.hydrate_transcript:
-            await self._transport.webui_hydrate(chat_id)
-        if (
-            temporary_policy is None
-            and self._workspaces.source_token(chat_id) != current_source_token
-        ):
+        await self._transport.webui_hydrate(chat_id)
+        if self._workspaces.source_token(chat_id) != current_source_token:
             await self._transport.webui_send_event(
                 connection,
                 "error",
@@ -1860,18 +1717,11 @@ class WebUICommandRouter:
             was_chat_running = websocket_turn_wall_started_at(chat_id) is not None
             scope = await self.workspace_scope_or_error(
                 connection,
-                lambda: (
-                    self._workspaces.scope_for_temporary_message(
-                        envelope,
-                        temporary_policy.workspace_scope,
-                    )
-                    if temporary_policy is not None
-                    else self._workspaces.scope_for_message(
-                        envelope,
-                        chat_id=chat_id,
-                        chat_running=was_chat_running,
-                        controls_available=controls_available,
-                    )
+                lambda: self._workspaces.scope_for_message(
+                    envelope,
+                    chat_id=chat_id,
+                    chat_running=was_chat_running,
+                    controls_available=controls_available,
                 ),
                 chat_id=chat_id,
                 turn_id=turn_id,
@@ -1898,23 +1748,16 @@ class WebUICommandRouter:
             if scope.access_mode == "full":
                 mobile_identity = getattr(connection, "mobile_identity", None)
                 mobile_installation = getattr(mobile_identity, "installation_id", None)
-                if temporary_policy is not None:
-                    permission_reference = self._workspaces.temporary_full_reference(
-                        chat_id,
-                        temporary_policy.source_binding,
-                        request_turn_id=turn_id,
-                    )
-                else:
-                    permission_reference = self._workspaces.ingress_full_reference(
-                        chat_id,
-                        local_ui=local_controls,
-                        installation_id=(
-                            mobile_installation
-                            if isinstance(mobile_installation, str) and mobile_installation
-                            else None
-                        ),
-                        request_turn_id=turn_id,
-                    )
+                permission_reference = self._workspaces.ingress_full_reference(
+                    chat_id,
+                    local_ui=local_controls,
+                    installation_id=(
+                        mobile_installation
+                        if isinstance(mobile_installation, str) and mobile_installation
+                        else None
+                    ),
+                    request_turn_id=turn_id,
+                )
                 if permission_reference is None:
                     await self._transport.webui_send_event(
                         connection,
@@ -1925,8 +1768,7 @@ class WebUICommandRouter:
                     )
                     discard_staged()
                     return
-                if temporary_policy is None:
-                    self._workspaces.mark_full_request_admitted(chat_id)
+                self._workspaces.mark_full_request_admitted(chat_id)
 
             if queued_owner is not None:
                 activate_queued_websocket_turn(chat_id, queued_owner)
@@ -1944,7 +1786,7 @@ class WebUICommandRouter:
             metadata: dict[str, Any] = {
                 "remote": getattr(connection, "remote_address", None)
             }
-            if temporary_policy is None and current_source_token is not None:
+            if current_source_token is not None:
                 metadata[WEBUI_SOURCE_TOKEN_METADATA_KEY] = current_source_token
             if attempt is not None:
                 metadata[INPUT_ATTEMPT_METADATA_KEY] = attempt
@@ -2019,10 +1861,7 @@ class WebUICommandRouter:
                     discard_staged()
                     return
 
-            if (
-                temporary_policy is None
-                and self._workspaces.source_token(chat_id) != current_source_token
-            ):
+            if self._workspaces.source_token(chat_id) != current_source_token:
                 await self._transport.webui_send_event(
                     connection,
                     "error",
@@ -2061,13 +1900,9 @@ class WebUICommandRouter:
                 staged.clear()
             else:
                 media_records = tuple(bound_records)
-            if temporary_policy is not None and media_paths:
-                self._temporary_chats.register_media(connection, chat_id, media_paths, records=media_records)
 
             try:
-                if is_webui and (
-                    temporary_policy is None or temporary_policy.persist_transcript
-                ):
+                if is_webui:
                     sessions = self.gateway.session_manager
                     if sessions is not None and sessions.has_managed_authority:
                         # Managed WebUI inputs (including !shell and /commands)
@@ -2103,7 +1938,7 @@ class WebUICommandRouter:
                         return
                     if self._input_attempt_principal(connection) != attempt.principal:
                         return
-                if (queued_owner and temporary_policy is None
+                if (queued_owner
                         and getattr(self._http_router, "board", None) is not None
                         and self._owner_chat_controls_available(connection)):
                     import weakref
@@ -2135,16 +1970,11 @@ class WebUICommandRouter:
                     metadata=metadata,
                     is_dm=False,
                     session_key=(
-                        temporary_policy.session_key if temporary_policy is not None else
                         webui_session_key(chat_id) if self._workspaces.has_external_harness(
                             webui_session_key(chat_id),
                         ) else None
                     ),
-                    require_existing_session=(
-                        temporary_policy.require_existing_session
-                        if temporary_policy is not None
-                        else False
-                    ),
+                    require_existing_session=False,
                     workspace_scope=scope,
                     permission_reference=permission_reference,
                 )
@@ -2189,37 +2019,36 @@ class WebUICommandRouter:
                     ),
                 )
 
-            if temporary_policy is None:
-                stripped_content = content.strip()
-                is_model_cmd = (
-                    bool(stripped_content)
-                    and stripped_content.lower().split(maxsplit=1)[0] == "/model"
-                )
-                if (
-                    not was_chat_running
-                    and not is_stop
-                    and request_intent != "steer"
-                ):
-                    def _persist_scope_and_defaults() -> None:
-                        if (
-                            is_model_cmd
-                            and self.gateway.session_manager is not None
-                            and self.gateway.session_manager.read_session_metadata(
-                                webui_session_key(chat_id)
-                            )
-                            is not None
-                        ):
-                            return
-                        self._workspaces.persist_scope(chat_id, scope)
-                        self._workspaces.remember_request_defaults(
-                            chat_id, scope, skip_if_unchanged=True,
+            stripped_content = content.strip()
+            is_model_cmd = (
+                bool(stripped_content)
+                and stripped_content.lower().split(maxsplit=1)[0] == "/model"
+            )
+            if (
+                not was_chat_running
+                and not is_stop
+                and request_intent != "steer"
+            ):
+                def _persist_scope_and_defaults() -> None:
+                    if (
+                        is_model_cmd
+                        and self.gateway.session_manager is not None
+                        and self.gateway.session_manager.read_session_metadata(
+                            webui_session_key(chat_id)
                         )
+                        is not None
+                    ):
+                        return
+                    self._workspaces.persist_scope(chat_id, scope)
+                    self._workspaces.remember_request_defaults(
+                        chat_id, scope, skip_if_unchanged=True,
+                    )
 
-                    try:
-                        await asyncio.to_thread(_persist_scope_and_defaults)
-                    except ExecutionBusyError:
-                        # The admitted turn now owns the source and persists its scope.
-                        logger.debug("The accepted turn owns the workspace scope for {}", chat_id)
+                try:
+                    await asyncio.to_thread(_persist_scope_and_defaults)
+                except ExecutionBusyError:
+                    # The admitted turn now owns the source and persists its scope.
+                    logger.debug("The accepted turn owns the workspace scope for {}", chat_id)
 
         finally:
             if not accepted and queued_owner is not None:
@@ -2950,9 +2779,7 @@ class WebUICommandRouter:
             return WebUIRequestResult(status=403, message="scope_denied", outcome="not_applied")
         sessions = self.gateway.session_manager
         cached = sessions.get_cached(webui_session_key(target.chat_id)) if sessions else None
-        if cached is not None and not cached.policy.persist and not self._temporary_chats.owns(
-            connection, target.chat_id,
-        ):
+        if cached is not None and not cached.policy.persist:
             return WebUIRequestResult(
                 status=403, message="temporary_chat_unavailable", outcome="not_applied",
             )
@@ -2974,7 +2801,7 @@ class WebUICommandRouter:
             return "chat_not_attached"
         sessions = self.gateway.session_manager
         session = sessions.get_cached(webui_session_key(chat_id)) if sessions is not None else None
-        if session is not None and not session.policy.persist and not self._temporary_chats.owns(connection, chat_id):
+        if session is not None and not session.policy.persist:
             return "temporary_chat_unavailable"
         return None
 
@@ -3048,7 +2875,6 @@ class WebUICommandRouter:
             if (
                 transient_session is not None
                 and not transient_session.policy.persist
-                and not self._temporary_chats.owns(connection, target.chat_id)
             ):
                 return WebUIRequestResult(
                     status=403,
@@ -3336,4 +3162,3 @@ class WebUICommandRouter:
         self.request_operations.clear()
         self.gateway.tokens.clear()
         self.gateway.endpoint.clear()
-        self._temporary_chats.close()

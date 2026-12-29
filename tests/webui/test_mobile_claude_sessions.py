@@ -110,15 +110,12 @@ async def test_mobile_direct_chat_lock_and_recovery(mobile_gateway):
                 before = await read()
                 assert before["harness_capabilities"] == capabilities
                 for rejected in (
-                    {"type": "new_temporary_chat"},
-                    {"type": "new_temporary_chat", "harness": "claude_sdk"},
                     {"type": "new_chat", "harness": "claude_sdk", "ephemeral": True},
                     {"type": "new_chat", "ephemeral": True},
                 ):
                     await client.send_json(rejected)
                     assert (await event(client, "error"))["detail"] in {
                         "harness_requires_persistent_session", "access_denied",
-                        "temporary_chat_unavailable",
                     }
                 assert {row["key"] for row in (await read())["sessions"]} == {
                     row["key"] for row in before["sessions"]

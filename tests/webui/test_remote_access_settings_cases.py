@@ -141,7 +141,6 @@ def harness(tmp_path: Path) -> Iterator[_Harness]:
             ingress=None,
             transcripts=None,
             workspaces=None,
-            temporary_chats=None,
             session_projection=None,
             session_manager=None,
         ),

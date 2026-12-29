@@ -2145,7 +2145,6 @@ export type InboundEvent =
       harness_capabilities?: HarnessCapabilities;
       input_attempt_source?: InputAttemptCapability;
       input_attempt_result?: InputAttemptResult;
-      temporary?: boolean;
       recovery_state?: RecoveryState;
       usage?: TurnUsage;
       stop_target?: StopExpectation | null;
@@ -2693,7 +2692,6 @@ export type Outbound =
       model_preset?: string;
       reasoning_effort?: string;
     }
-  | { type: "new_temporary_chat" }
   | {
       type: "webui_request";
       request_id: string;
@@ -2703,7 +2701,6 @@ export type Outbound =
   | { type: "fork_chat"; source_chat_id: string; before_user_index: number; title?: string }
   | { type: "attach"; chat_id: string; input_attempt_query?: InputAttemptQuery }
   | { type: "set_sidebar_state"; state: SidebarStatePayload }
-  | { type: "discard_temporary_chat"; chat_id: string }
   | { type: "set_workspace_scope"; chat_id: string; workspace_scope: WorkspaceScopePayload }
   | {
       /** Persist the choice for the next turn without changing the active turn. */
