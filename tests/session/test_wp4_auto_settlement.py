@@ -609,4 +609,65 @@ async def test_unauthorized_workspace_full_reference_does_not_clear_recovery_fen
     assert after.header["metadata"].get("execution_recovery_required") is True
 
 
+async def test_unauthorized_persistent_workspace_full_reference_does_not_clear_recovery_fence(
+    tmp_path: Path,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from kohaku.agent.loop import AgentLoop, WorkspaceScopeError
+    from kohaku.agent.turn import TurnRequest, TurnSource
+    from kohaku.security.desktop_permissions import WorkspaceFullAccessReference
+    from tests.session.test_execution_auto_recovery import add_unresolved_call
+
+    backend, key = _store(tmp_path)
+    add_unresolved_call(backend, key, tool="exec")
+    snap = backend.source.load_source_snapshot(key)
+    header = dict(snap.header)
+    header["metadata"] = dict(header["metadata"])
+    header["metadata"]["execution_recovery_required"] = True
+    header["revision"] += 1
+    backend.source._write(header, snap.events)
+
+    fake_sessions = MagicMock()
+    fake_sessions.has_managed_authority = False
+    fake_sessions.source_backend.return_value = backend
+    fake_sessions.desktop_permissions.is_temporary_full_reference.return_value = False
+    fake_sessions.desktop_permissions.authorizes_full.return_value = False
+    loop = AgentLoop.__new__(AgentLoop)
+    loop.sessions = fake_sessions
+    loop._source_root_binding_scope = lambda _k: _noop_ctx()
+
+    ref = WorkspaceFullAccessReference(
+        session_key=key,
+        source_binding={
+            "store_identity": snap.state.store_identity,
+            "incarnation": snap.state.incarnation,
+            "generation": snap.state.generation,
+        },
+        epoch=1,
+        _token=object(),
+    )
+    req = TurnRequest(
+        prompt="hello",
+        content="hello",
+        source=TurnSource.DIRECT,
+        session_key=key,
+    )
+    ctx = TurnContext(session_key=key, run_id="run-unauth-persistent", request=req)
+
+    with pytest.raises(WorkspaceScopeError) as exc_info:
+        async with loop._source_execution(
+            key,
+            ctx,
+            workspace_access_continuation=None,
+            workspace_full_reference=ref,
+        ):
+            pass
+    assert exc_info.value.status == 409
+    assert exc_info.value.message == "full_access_unavailable"
+    after = backend.source.load_source_snapshot(key)
+    assert after.header["metadata"].get("execution_recovery_required") is True
+    assert not [ev for ev in after.events if ev.get("role") == "tool"]
+
+
 from contextlib import nullcontext as _noop_ctx  # noqa: E402

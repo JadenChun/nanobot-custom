@@ -26,12 +26,13 @@ from kohaku.channels.websocket.tests.test_websocket_channel import (
 )
 from kohaku.command.builtin import USER_SHELL_COMMAND
 from kohaku.providers.base import LLMResponse
+from kohaku.session.input_attempt import fingerprint
 from kohaku.session.manager import SessionManager, SessionPolicy
 from kohaku.session.webui_turns import WebuiTurnCoordinator
 from tests.agent import test_migration_engine as engine_fixtures
 from tests.agent.test_migration_engine import ScriptedProvider
 from tests.agent.test_migration_source_engine import upgrade
-from tests.session.test_execution_auto_recovery import add_unresolved_call
+from tests.session.test_execution_auto_recovery import add_unresolved_call, fence
 
 engine_config = engine_fixtures.engine_config
 
@@ -160,6 +161,174 @@ async def test_interrupted_tool_call_settles_cleanly_on_explicit_browser_send(
         assert reloaded.events[-1]["role"] == "assistant"
         assert reloaded.events[-1]["content"] == "Checked and continuing."
     finally:
+        try:
+            await channel.stop()
+        finally:
+            await loop.aclose()
+
+
+async def test_interrupted_tool_call_settles_cleanly_on_negotiated_input_attempt_send(
+    engine_config, monkeypatch,
+):
+    monkeypatch.setattr("kohaku.agent.tools.sandbox.managed_bwrap_available", lambda: False)
+    chat_id = "chat-recovery-input-attempt"
+    key = f"websocket:{chat_id}"
+    provider = ScriptedProvider([LLMResponse(content="Settled and continuing.")])
+    loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
+    backend = upgrade(loop, key)
+    add_unresolved_call(backend, key, tool="exec")
+    fence(backend, key)
+    snap = backend.source.load_source_snapshot(key)
+    snap.header["metadata"]["last_settled_turn"] = {
+        "schema_version": 1,
+        "store_identity": snap.state.store_identity,
+        "session_key": key,
+        "incarnation": snap.state.incarnation,
+        "generation": snap.state.generation,
+        "turn_id": "turn-interrupted-1",
+        "run_id": "run-interrupted-1",
+        "source_revision": snap.state.revision,
+        "event_count": len(snap.events),
+        "settled_at": "2026-12-28T15:13:19.883400+00:00",
+        "disposition": "interrupted",
+    }
+    backend.source._write(snap.header, snap.events)
+    channel = WebSocketChannel(
+        {"enabled": True, "allowFrom": ["*"], "host": "127.0.0.1"},
+        loop.bus,
+        gateway=_basic_handler(
+            loop.bus, session_manager=loop.sessions, workspace_path=engine_config.workspace_path,
+        ),
+    )
+    conn = AsyncMock()
+    _authenticate_local_webui_connection(channel, conn)
+    try:
+        await channel._dispatch_envelope(conn, "webui-client", {
+            "type": "attach", "chat_id": chat_id,
+        })
+        attached = next(
+            frame for frame in _sent_ws_payloads(conn) if frame["event"] == "attached"
+        )
+        cap = attached["input_attempt_source"]
+        text = "Continue after stopping the test."
+        await channel._dispatch_envelope(conn, "webui-client", {
+            "type": "message",
+            "chat_id": chat_id,
+            "turn_id": "attempt-continue-negotiated-1",
+            "content": text,
+            "webui": True,
+            "request_settings_version": 1,
+            "request_intent": "new",
+            "input_attempt": {
+                "version": 1,
+                "source": cap["source"],
+                "source_token": cap["source_token"],
+                "fingerprint": fingerprint(text),
+            },
+        })
+        assert loop.bus.inbound_size == 1
+        await loop._dispatch(await loop.bus.consume_inbound())
+        while loop.bus.outbound_size:
+            await channel.send(await loop.bus.consume_outbound())
+
+        frames = _sent_ws_payloads(conn)
+        assert [frame for frame in frames if frame["event"] == "error"] == []
+        recovered = [
+            frame for frame in frames
+            if frame["event"] == "recovery_state" and frame.get("status") == "recovered"
+        ]
+        assert len(recovered) == 1
+        assert recovered[0]["recovery_id"] == "canonical:run-interrupted-1"
+        assert len(provider.calls) == 1
+        reloaded = backend.source.load_source_snapshot(key)
+        assert "execution_recovery_required" not in reloaded.header["metadata"]
+        tool_events = [ev for ev in reloaded.events if ev.get("role") == "tool"]
+        assert len(tool_events) == 1
+        assert tool_events[0]["name"] == "exec"
+        assert tool_events[0]["_outcome_status"] == "interrupted"
+        assert reloaded.events[-1]["role"] == "assistant"
+        assert reloaded.events[-1]["content"] == "Settled and continuing."
+    finally:
+        try:
+            await channel.stop()
+        finally:
+            await loop.aclose()
+
+
+async def test_negotiated_input_attempt_retry_joins_without_settling_interrupted_turn(
+    engine_config, monkeypatch,
+):
+    monkeypatch.setattr("kohaku.agent.tools.sandbox.managed_bwrap_available", lambda: False)
+    chat_id = "chat-recovery-retry-join"
+    key = f"websocket:{chat_id}"
+    provider = ScriptedProvider([LLMResponse(content="Initial reply.")])
+    loop = AgentLoop.from_config(engine_config, tool_registry=ToolRegistry(), provider=provider)
+    backend = upgrade(loop, key)
+    coordinator = WebuiTurnCoordinator(
+        bus=loop.bus,
+        sessions=loop.sessions,
+        schedule_background=lambda coro: coro.close(),
+    )
+    disconnect = coordinator.subscribe()
+    channel = WebSocketChannel(
+        {"enabled": True, "allowFrom": ["*"], "host": "127.0.0.1"},
+        loop.bus,
+        gateway=_basic_handler(
+            loop.bus, session_manager=loop.sessions, workspace_path=engine_config.workspace_path,
+        ),
+    )
+    conn = AsyncMock()
+    _authenticate_local_webui_connection(channel, conn)
+    try:
+        await channel._dispatch_envelope(conn, "webui-client", {
+            "type": "attach", "chat_id": chat_id,
+        })
+        attached = next(
+            frame for frame in _sent_ws_payloads(conn) if frame["event"] == "attached"
+        )
+        cap = attached["input_attempt_source"]
+        text = "Run the first message."
+        envelope = {
+            "type": "message",
+            "chat_id": chat_id,
+            "turn_id": "attempt-retry-1",
+            "content": text,
+            "webui": True,
+            "request_settings_version": 1,
+            "request_intent": "new",
+            "input_attempt": {
+                "version": 1,
+                "source": cap["source"],
+                "source_token": cap["source_token"],
+                "fingerprint": fingerprint(text),
+            },
+        }
+        await channel._dispatch_envelope(conn, "webui-client", envelope)
+        assert loop.bus.inbound_size == 1
+        await loop._dispatch(await loop.bus.consume_inbound())
+        while loop.bus.outbound_size:
+            await channel.send(await loop.bus.consume_outbound())
+        assert len(provider.calls) == 1
+        provider.calls.clear()
+
+        add_unresolved_call(backend, key, tool="exec")
+        fence(backend, key)
+        before_events = backend.source.load_source_snapshot(key).events
+
+        await channel._dispatch_envelope(conn, "webui-client", envelope)
+        assert loop.bus.inbound_size == 1
+        await loop._dispatch(await loop.bus.consume_inbound())
+        while loop.bus.outbound_size:
+            await channel.send(await loop.bus.consume_outbound())
+
+        frames = _sent_ws_payloads(conn)
+        assert [frame for frame in frames if frame["event"] == "error"] == []
+        assert provider.calls == []
+        reloaded = backend.source.load_source_snapshot(key)
+        assert reloaded.header["metadata"].get("execution_recovery_required") is True
+        assert reloaded.events == before_events
+    finally:
+        disconnect()
         try:
             await channel.stop()
         finally:

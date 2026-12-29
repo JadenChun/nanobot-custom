@@ -7041,6 +7041,12 @@ class AgentLoop:
         self,
         backend: JsonlSessionStore,
         key: str,
+        *,
+        expected_source_state: SourceState | None = None,
+        expected_source_token: str | None = None,
+        expected_source_binding: PermissionSourceBinding | None = None,
+        input_attempt: InputAttempt | None = None,
+        validate_extra: Callable[[SourceSnapshot], None] | None = None,
     ) -> None:
         """Settle dangling tool calls when an interactive owner explicitly continues.
 
@@ -7065,22 +7071,52 @@ class AgentLoop:
         )
         if not needs_settle:
             return
+        if (
+            expected_source_state is not None
+            and not snapshot.state.same_origin(expected_source_state)
+        ):
+            return
+        current_binding: PermissionSourceBinding = {
+            "store_identity": snapshot.state.store_identity,
+            "incarnation": snapshot.state.incarnation,
+            "generation": snapshot.state.generation,
+        }
+        if expected_source_binding is not None and (
+            snapshot.state.session_key != key or current_binding != expected_source_binding
+        ):
+            return
+        if expected_source_token:
+            from kohaku.security.desktop_permissions import permission_source_token
+
+            if permission_source_token(current_binding) != expected_source_token:
+                return
+        if validate_extra is not None:
+            try:
+                validate_extra(snapshot)
+            except Exception:
+                return
+        if input_attempt is not None:
+            if input_attempt.source != InputAttemptSource.from_state(snapshot.state):
+                return
+            if find_input_attempt(snapshot.events, input_attempt) is not None:
+                return
         prior_state = recovery_state_from_metadata(metadata)
         try:
-            backend.source.acknowledge_interrupted_execution(key)
+            backend.source.acknowledge_interrupted_execution(key, expected=snapshot.state)
         except (SourceValidationError, ExecutionBusyError):
             return
         self.sessions.invalidate(key)
         RecoveryCoordinator._close_orphaned_canonical_webui_tail(key, metadata)
         chat_id = webui_chat_id(key)
-        if chat_id and self.bus is not None and prior_state is not None:
+        bus = cast(MessageBus | None, getattr(self, "bus", None))
+        if chat_id and bus is not None and prior_state is not None:
             recovery_id = prior_state.get("recovery_id")
             if isinstance(recovery_id, str) and recovery_id:
-                await self.bus.publish_outbound(
+                await bus.publish_outbound(
                     outbound_message_for_event(
-                        "websocket",
-                        chat_id,
-                        RecoveryStateEvent(
+                        channel="websocket",
+                        chat_id=chat_id,
+                        event=RecoveryStateEvent(
                             status="recovered",
                             recovery_id=recovery_id,
                             reason="superseded",
@@ -7261,14 +7297,40 @@ class AgentLoop:
             ):
                 raise WorkspaceScopeError("full_access_unavailable", status=409)
 
+        raw_attempt = request.metadata.get(INPUT_ATTEMPT_METADATA_KEY) if request else None
+        input_attempt = raw_attempt if type(raw_attempt) is InputAttempt else None
         reconcile_stale = (
             request is not None
             and request.source in {TurnSource.DIRECT, TurnSource.GATEWAY, TurnSource.SDK, TurnSource.API}
             and not reset
             and workspace_access_continuation is None
         )
-        if reconcile_stale and expected_source_state is None:
-            await self._settle_interrupted_canonical_if_safe(backend, key)
+        can_settle_interrupted = (
+            reconcile_stale
+            and request is not None
+            and request.approval_decision is None
+            and (
+                expected_source_state is None
+                or (
+                    input_attempt is not None
+                    and expected_source_state == input_attempt.source.expected_state()
+                )
+            )
+        )
+        if can_settle_interrupted:
+            await self._settle_interrupted_canonical_if_safe(
+                backend,
+                key,
+                expected_source_state=expected_source_state,
+                expected_source_token=source_token if isinstance(source_token, str) else None,
+                expected_source_binding=(
+                    workspace_full_reference.source_binding
+                    if workspace_full_reference is not None and delegated_full_root_key is None
+                    else None
+                ),
+                input_attempt=input_attempt,
+                validate_extra=_validate_full_access if workspace_full_reference is not None else None,
+            )
 
         async with self._source_root_binding_scope(key), self._acquire_source_execution_owner(
             backend,
@@ -8946,8 +9008,8 @@ class AgentLoop:
                     compacted = await self.compact_owned_source(
                         writer, ctx.require_session(), tools=ctx.tools or self.tools, events=ctx.events,
                     )
-                except SourceCompactionUnavailableError:
-                    text = "Compaction could not fit the session history."
+                except SourceCompactionUnavailableError as exc:
+                    text = exc.user_message()
                 else:
                     text = "Session compacted." if compacted else "No complete history to compact."
             else:

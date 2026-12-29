@@ -17,7 +17,7 @@ import pytest
 from kohaku.agent.stop_target import parse_stop_expectation
 from kohaku.agent.tools.base import Tool
 from kohaku.agent.tools.mcp import MCPToolWrapper
-from kohaku.agent.turn import TurnRequest
+from kohaku.agent.turn import TurnRequest, TurnSource
 from kohaku.bus.events import (
     INBOUND_META_STOP_CLIENT,
     INBOUND_META_STOP_EXPECTATION,
@@ -1570,11 +1570,27 @@ async def test_kohaku_stop_without_matching_original_proof_stays_guarded(
         snapshot = backend.source.load_source_snapshot(key)
         assert snapshot.header["metadata"]["execution_recovery_required"] is True
         assert tail.calls == 0
-        followup = await handle.agent.execute_turn(TurnRequest(
-            content="Do not replay the unsettled turn", session_key=key,
+        followup_cron = await handle.agent.execute_turn(TurnRequest(
+            content="Background wake", session_key=key, source=TurnSource.CRON,
         ))
-        assert followup.error == "Source session requires recovery before execution"
+        assert followup_cron.error == "Source session requires recovery before execution"
         assert len(provider.requests) == 2
+        assert backend.source.load_source_snapshot(key).header["metadata"]["execution_recovery_required"] is True
+
+        followup = await handle.agent.execute_turn(TurnRequest(
+            content="Continue after checking", session_key=key,
+        ))
+        assert followup.content == "This must not be requested."
+        assert len(provider.requests) == 3
+        assert tail.calls == 0
+        reloaded = backend.source.load_source_snapshot(key)
+        assert "execution_recovery_required" not in reloaded.header["metadata"]
+        video_rows = [
+            ev for ev in reloaded.events
+            if ev.get("role") == "tool" and ev.get("name") == "mcp_comfy_generate_video"
+        ]
+        assert len(video_rows) == 1
+        assert video_rows[0]["_outcome_status"] == "interrupted"
 
 
 @pytest.mark.parametrize("raise_where", ["provider", "turn_teardown"])

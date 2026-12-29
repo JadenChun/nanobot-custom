@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from loguru import logger
 
@@ -94,7 +94,7 @@ class GatewayDispatch:
             return False
         header_meta = self.agent.sessions.read_session_metadata(session_key)
         raw_meta = header_meta.get("metadata") if header_meta else None
-        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        meta: dict[str, Any] = cast(dict[str, Any], raw_meta) if isinstance(raw_meta, dict) else {}
         prior_state = recovery_state_from_metadata(meta)
         try:
             await asyncio.to_thread(
@@ -105,14 +105,15 @@ class GatewayDispatch:
         self.agent.sessions.invalidate(session_key)
         RecoveryCoordinator._close_orphaned_canonical_webui_tail(session_key, meta)
         chat_id = webui_chat_id(session_key)
-        if chat_id and self.agent.bus is not None and prior_state is not None:
+        bus = cast(Any, getattr(self.agent, "bus", None))
+        if chat_id and bus is not None and prior_state is not None:
             recovery_id = prior_state.get("recovery_id")
             if isinstance(recovery_id, str) and recovery_id:
-                await self.agent.bus.publish_outbound(
+                await bus.publish_outbound(
                     outbound_message_for_event(
-                        "websocket",
-                        chat_id,
-                        RecoveryStateEvent(
+                        channel="websocket",
+                        chat_id=chat_id,
+                        event=RecoveryStateEvent(
                             status="recovered",
                             recovery_id=recovery_id,
                             reason="acknowledged",

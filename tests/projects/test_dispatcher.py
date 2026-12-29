@@ -626,3 +626,51 @@ async def test_consumed_delivery_across_upgrade(
         assert delivery["status"] == expected
         assert queue.calls == 0 and queue.read().status == "consumed"
         backup.unlink(missing_ok=True)
+
+
+async def test_gateway_settle_interrupted_publishes_recovered_event(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from kohaku.bus.outbound_events import RecoveryStateEvent
+    from kohaku.bus.queue import MessageBus
+    from kohaku.projects.gateway_dispatch import GatewayDispatch
+    from kohaku.session.manager import SessionManager
+    from tests.session.test_execution_auto_recovery import add_unresolved_call, fence
+
+    chat_id = "proj-settle-1"
+    key = f"websocket:{chat_id}"
+    sessions = SessionManager(tmp_path / "ws", sessions_root=tmp_path / "sessions")
+    session = sessions.get_or_create(key)
+    sessions.save(session)
+    backend = sessions.source_backend(key)
+    assert backend is None
+    store = sessions._store
+    store.source.upgrade_source_session(
+        key,
+        expected_revision=session.revision,
+        expected_generation=session.generation,
+        expected_incarnation=session.incarnation,
+    )
+    sessions.invalidate(key)
+    backend = sessions.source_backend(key)
+    assert backend is not None
+    add_unresolved_call(backend, key, tool="exec")
+    fence(backend, key)
+    snap = backend.source.load_source_snapshot(key)
+    bus = MessageBus()
+    runtime = GatewayDispatch.__new__(GatewayDispatch)
+    runtime.agent = SimpleNamespace(sessions=sessions, bus=bus)  # type: ignore[assignment]
+
+    settled = await runtime.settle_interrupted(snap.state)
+
+    assert settled is True
+    reloaded = backend.source.load_source_snapshot(key)
+    assert "execution_recovery_required" not in reloaded.header["metadata"]
+    assert bus.outbound_size == 1
+    msg = await bus.consume_outbound()
+    assert msg.channel == "websocket"
+    assert msg.chat_id == chat_id
+    assert isinstance(msg.event, RecoveryStateEvent)
+    assert msg.event.status == "recovered"
+    assert msg.event.reason == "acknowledged"
+    assert msg.event.recovery_id == "canonical:canonical"
