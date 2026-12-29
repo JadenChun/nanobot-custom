@@ -1,3 +1,4 @@
+import { BoardTabs, panelProps, useBoardTabs } from "@/components/board/BoardTabs";
 import { BoardSections } from "@/components/board/Board";
 import type { TFunction } from "i18next";
 import { formatProjectReason } from "./project-reasons";
@@ -10,9 +11,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
-  Bell,
-  StickyNote,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   CircleHelp,
   Folder,
@@ -26,7 +26,10 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ApprovalRequestCard } from "@/components/thread/ApprovalRequestCard";
 import { isProjectDetailStale, type ProjectsStaleReason } from "@/hooks/useProjectsOverview";
 import {
@@ -175,6 +178,7 @@ export function ProjectsView(props: ProjectsViewProps) {
   const { t } = useTranslation();
   const title = board ? t("board.title", { defaultValue: "Board" }) : t("projects.title");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const { tab, setSelected } = useBoardTabs(scrollContainerRef, board, showProjects);
   useLayoutEffect(() => {
     if (!active) return;
     const el = scrollContainerRef.current;
@@ -196,7 +200,8 @@ export function ProjectsView(props: ProjectsViewProps) {
     }
   }, [active, onFocusRestored, restoreFocusId]);
 
-  const controls = (
+  // The Board refreshes automatically. Keep a manual retry when data is unavailable.
+  const controls = board && !isStale && !props.error && !props.unavailable ? null : (
     <div className="flex shrink-0 items-center gap-2">
       {isStale ? (
         <span
@@ -230,7 +235,8 @@ export function ProjectsView(props: ProjectsViewProps) {
     >
       <header
         className={cn(
-          "flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-6",
+          "flex shrink-0 items-center justify-between gap-2 px-3 py-2 sm:px-6",
+          tab ? "pb-0" : "border-b border-border/70",
           hostChromeInset && "pt-8",
         )}
       >
@@ -248,7 +254,7 @@ export function ProjectsView(props: ProjectsViewProps) {
               <Menu className="h-4 w-4" aria-hidden />
             </button>
           ) : null}
-          {onBack ? (
+          {!board && onBack ? (
             <button
               type="button"
               onClick={onBack}
@@ -261,6 +267,13 @@ export function ProjectsView(props: ProjectsViewProps) {
         </div>
         {board ? <h1 className="mr-auto text-[15px] font-semibold">{title}</h1> : controls}
       </header>
+      {tab && (
+        <BoardTabs tab={tab} showProjects={showProjects} onChange={(next) => {
+          if (next === tab) return;
+          if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+          setSelected(next);
+        }} />
+      )}
 
       <div
         ref={scrollContainerRef}
@@ -270,35 +283,19 @@ export function ProjectsView(props: ProjectsViewProps) {
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [container-type:inline-size]"
       >
-        {board && showProjects && (
-          <nav aria-label={title} className="board-jump sticky top-0 z-10 flex flex-wrap justify-evenly border-b border-border bg-background">
-            {[
-              { id: "board-projects", label: t("projects.title"), Icon: Folder },
-              { id: "board-reminders", label: t("board.reminders"), Icon: Bell },
-              { id: "board-notes", label: t("board.notes"), Icon: StickyNote },
-            ].map(({ id, label, Icon }) => (
-              <button key={id} type="button"
-                className="inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  const heading = document.getElementById(id);
-                  heading?.scrollIntoView({ block: "start" });
-                  heading?.focus({ preventScroll: true });
-                }}>
-                <Icon className="size-4" aria-hidden />{label}
-              </button>
-            ))}
-          </nav>
-        )}
-        <div className={cn("mx-auto w-full px-4 py-5 sm:px-6 sm:py-7",
-          board && showProjects ? "board-layout grid max-w-[1280px] items-start gap-6" : "max-w-[960px]",
+        <div className={cn("mx-auto w-full",
+          tab ? "max-w-[760px] px-3 py-3 sm:px-6" : "px-4 py-5 sm:px-6 sm:py-7",
+          !tab && (board && showProjects
+            ? "grid max-w-[1280px] grid-cols-[minmax(0,1fr)_minmax(20rem,30%)] items-start gap-6"
+            : "max-w-[960px]"),
         )}>
           {showProjects && (
-            <div className="min-w-0">
-              <ProjectsSection {...props} controls={board ? controls : null} />
+            <div className="min-w-0" {...panelProps(tab, "projects")}>
+              <ProjectsSection {...props} tabbed={Boolean(tab)} controls={board ? controls : null} />
               {!props.accessRevoked && props.overview && <OtherChats {...props} />}
             </div>
           )}
-          {board && <BoardSections active={active} />}
+          {board && <BoardSections active={active} tab={tab} sideColumn={showProjects} />}
         </div>
       </div>
     </section>
@@ -345,6 +342,8 @@ function OtherChats({ overview, transport, isStale, mutationsEnabled, onOpenChat
 }
 
 function ProjectsSection({
+  board,
+  tabbed,
   controls,
   proposals,
   onDismissProposal,
@@ -373,7 +372,7 @@ function ProjectsSection({
   onMutated,
   onStartNewChat,
   onApproveRuntimeApproval,
-}: ProjectsViewProps & { controls: React.ReactNode }) {
+}: ProjectsViewProps & { controls: React.ReactNode; tabbed: boolean }) {
   const { t } = useTranslation();
   const clientCtx = useOptionalClient();
   const transport = propTransport ?? clientCtx?.client ?? null;
@@ -457,8 +456,12 @@ function ProjectsSection({
     }
   };
 
-  const Heading = controls ? "h2" : "h1";
+  const Heading = board ? "h2" : "h1";
   const [sort, setSort] = useState("recent");
+  const sortOptions = [
+    { value: "recent", label: t("projects.sort.recent", "Recent activity") },
+    { value: "name", label: t("projects.sort.name", "Name (A–Z)") },
+  ];
   const [heldOrder, setHeldOrder] = useState<string[]>([]);
   const projects = [...(overview?.projects ?? [])];
   if (sort === "name") {
@@ -484,16 +487,19 @@ function ProjectsSection({
 
   return (
     <>
-      <div className={cn("mb-6 flex flex-wrap items-center gap-2", !controls && "justify-between")}>
-        <div className={controls ? "contents" : undefined}>
-          <Heading id="board-projects" tabIndex={-1} className="mr-auto scroll-mt-24 text-lg font-semibold tracking-tight text-foreground">
+      <div className={cn("flex flex-wrap items-center gap-2", board ? "mb-3 sm:mb-6" : "mb-6 justify-between")}>
+        <div className={board ? "contents" : undefined}>
+          <Heading id="board-projects" tabIndex={-1} className={cn(
+            "mr-auto scroll-mt-24 text-lg font-semibold tracking-tight text-foreground",
+            tabbed && projects.length > 1 && "sr-only",
+          )}>
             {t("projects.title")}
           </Heading>
           {overview ? (
             <p
               data-testid="projects-totals"
               className={cn(
-                controls ? "order-last w-full text-[13px]" : "mt-1 text-[13px]",
+                board ? "order-last w-full text-[13px]" : "mt-1 text-[13px]",
                 isStale ? "text-muted-foreground" : "text-muted-foreground",
               )}
             >
@@ -507,12 +513,34 @@ function ProjectsSection({
           ) : null}
         </div>
         {projects.length > 1 && (
-          <select aria-label={t("projects.sort.label", "Sort projects")} value={sort}
-            onChange={event => { setSort(event.target.value); setHeldOrder([]); }}
-            className="touch-target min-h-11 max-w-full rounded-md border border-border/80 bg-background px-2 text-xs text-foreground sm:min-h-8">
-            <option value="recent">{t("projects.sort.recent", "Recent activity")}</option>
-            <option value="name">{t("projects.sort.name", "Name (A–Z)")}</option>
-          </select>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button"
+                aria-label={t("projects.sort.label", "Sort projects")}
+                aria-describedby="project-sort-value"
+                className={cn(
+                  "touch-target inline-flex min-h-11 min-w-0 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent/60 sm:min-h-8",
+                  tabbed && "-ml-2 mr-auto",
+                )}>
+                <span id="project-sort-value" className="truncate">
+                  {sortOptions.find(option => option.value === sort)?.label}
+                </span>
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={sort} onValueChange={(value) => {
+                setSort(value);
+                setHeldOrder([]);
+              }}>
+                {sortOptions.map(({ value, label }) => (
+                  <DropdownMenuRadioItem key={value} value={value} className="touch-target">
+                    {label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {controls}
         {effectiveMutationsEnabled && !accessRevoked ? (
@@ -524,10 +552,10 @@ function ProjectsSection({
               setCreateProjectError(null);
             }}
             disabled={isStale}
-            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/50 disabled:opacity-50 sm:min-h-8"
+            className="touch-target inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground transition-colors hover:bg-accent/60 aria-expanded:bg-accent/60 disabled:opacity-50 sm:min-h-8"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden />
-            <span className="sr-only sm:not-sr-only">{t("projects.create.toggle", { defaultValue: "New project" })}</span>
+            <span>{t("projects.create.toggle", { defaultValue: "New project" })}</span>
           </button>
         ) : null}
       </div>
@@ -854,8 +882,11 @@ function ProjectRow({
   const latestTime = latest && sessionActivity(latest);
   const stamp = latestTime ? new Date(latestTime).toISOString() : null;
   const latestState = latest && sessionState(latest);
-  const { Icon, color } = stateStyle(latestState ?? "none");
+  const { Icon } = stateStyle(latestState ?? "none");
+  const color = latestState === "failed" ? "text-destructive" : "text-muted-foreground";
   const delivery = latest && pendingDeliveries(latest)[0];
+  const showAttentionCount = project.counts.needs_attention > project.attention_items.length
+    && (expanded || activeSessions.length !== 1 || (latestState !== "question" && latestState !== "approval"));
   const description = project.purpose || (!activeSessions.length ? project.summary : null);
   const purposePreview = (description ?? "").trim().split(/(?<=[.!?])\s+|(?<=[。！？])|\n/, 1)[0];
   const linkedKeys = new Set([...activeSessions, ...archivedSessions].map((row) => row.session_key));
@@ -1019,12 +1050,12 @@ function ProjectRow({
   return (
     <article
       data-testid={`project-row-${project.id}`}
-      className="min-w-0 rounded-xl border border-border/75 bg-card/35 transition-colors hover:border-border [overflow-wrap:anywhere]"
+      className="min-w-0 rounded-xl border border-border/80 bg-card/30 transition-colors hover:border-border [overflow-wrap:anywhere]"
     >
-      <div className="relative px-4 py-3">
+      <div className="relative px-4 pb-2 pt-3.5">
         <div className="flex items-start gap-2">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-            <h2 className="min-w-0 text-sm font-medium text-foreground">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1">
+            <h2 className={cn("min-w-0 text-[15px] font-semibold leading-5 text-foreground", expanded && "py-2 sm:py-0.5")}>
               {/* The overlay makes the whole header open the card. */}
               <button
                 type="button"
@@ -1032,12 +1063,7 @@ function ProjectRow({
                 onClick={onToggle}
                 className="flex min-w-0 items-start gap-2 text-left after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
               >
-                <ChevronRight
-                  aria-hidden
-                  className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-                    expanded && "rotate-90")}
-                />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
+                <span className={cn("min-w-0 [overflow-wrap:anywhere]", !expanded && "line-clamp-2")}>{project.name}</span>
               </button>
             </h2>
             {expanded && project.workspace_refs.length > 0 && (
@@ -1051,35 +1077,35 @@ function ProjectRow({
                   {project.workspace_refs.length}
                   <ChevronRight aria-hidden className="size-3 transition-transform group-open/folders:rotate-90 motion-reduce:transition-none" />
                 </summary>
-                <ul className="space-y-1 pl-6 text-left select-text [overflow-wrap:anywhere]">
+                <ul className="space-y-1 text-left select-text [overflow-wrap:anywhere]">
                   {project.workspace_refs.map((ref) => <li key={ref}>{ref}</li>)}
                 </ul>
               </details>
             )}
-            {project.counts.needs_attention > 0 && (expanded || activeSessions.length !== 1 || (latestState !== "question" && latestState !== "approval")) ? (
-              <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            {showAttentionCount ? (
+              <span className="text-xs font-medium text-foreground/80">
                 {t("projects.counts.needsYou", { count: project.counts.needs_attention })}
               </span>
             ) : null}
             {running > 0 && (expanded || activeSessions.length !== 1 || latestState !== "running") ? (
-              <span className="inline-flex items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+              <span className="text-xs text-muted-foreground">
                 {t("projects.counts.running", { count: running })}
               </span>
             ) : null}
             {project.archived ? (
-              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("projects.archived")}
               </span>
             ) : null}
             {overviewIsStale ? (
-              <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("projects.stale.badge")}
               </span>
             ) : null}
           </div>
           {!expanded && stamp && (
             <time dateTime={stamp} title={new Date(stamp).toLocaleString()}
-              className="mt-1 shrink-0 text-xs tabular-nums text-muted-foreground">{shortStamp(stamp, i18n.language)}</time>
+              className="mt-0.5 shrink-0 text-xs tabular-nums text-muted-foreground">{shortStamp(stamp, i18n.language)}</time>
           )}
           {expanded && mutationsEnabled && transport && (!detail || detail.creation) ? (
             <NewSessionButton project={project} options={detail?.creation} transport={transport}
@@ -1111,9 +1137,13 @@ function ProjectRow({
                 })} />
             </CardMenu>
           ) : null}
+          <ChevronDown aria-hidden className={cn(
+            "pointer-events-none size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+            expanded ? "mt-2.5 rotate-180 sm:mt-1" : "mt-0.5",
+          )} />
         </div>
         {!expanded && !latest && (
-          <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1 pl-6 text-[13px] leading-5 text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1 text-[13px] leading-5 text-muted-foreground">
             <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{purposePreview || t("chat.noSessions")}</span>
             {!running && !project.counts.needs_attention && !project.archived && (
@@ -1123,36 +1153,38 @@ function ProjectRow({
         )}
         {!expanded && latest && latestState && (
           <div data-testid={`session-row-${latest.assignment_id}`} data-state={latestState}
-            className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs">
+            className="mt-1 flex min-w-0 items-center gap-2 text-[13px] leading-5">
             <button type="button" data-focus-id={`session:${latest.assignment_id}`}
               title={sessionTitle(latest)}
               onClick={() => onOpenChat(latest.session_key, `session:${latest.assignment_id}`)}
-              className="relative flex min-h-10 min-w-0 max-w-full items-center gap-2 rounded text-left text-[13px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6">
+              className="touch-target relative flex min-h-8 min-w-0 items-center gap-2 rounded text-left font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">
               <Icon aria-hidden className={cn("size-3.5 shrink-0", color,
                 latestState === "running" && "animate-spin motion-reduce:animate-none")} />
-              <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere] hover:underline">{sessionTitle(latest)}</span>
+              <span className="min-w-0 truncate hover:underline">{sessionTitle(latest)}</span>
             </button>
-            <span className={cn("max-w-full font-medium [overflow-wrap:anywhere]", color)}>
+            <span className={cn("max-w-[45%] shrink-0 [overflow-wrap:anywhere]", color)}>
               {delivery ? dispatchStatusLabel(delivery, t) : latestState === "unconfirmed"
                 ? t("projects.result.noReport", "No report") : sessionStateLabel(latestState, t)}
             </span>
             {activeSessions.length > 1 && (
               <button type="button" onClick={onToggle}
-                className="relative ml-auto min-h-10 rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6">
-                {t("projects.monitor.showEarlier", { count: activeSessions.length - 1 })}
+                aria-label={t("projects.monitor.showEarlier", { count: activeSessions.length - 1 })}
+                className="touch-target relative ml-auto flex min-h-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                <span className="font-medium sm:hidden">+{activeSessions.length - 1}</span>
+                <span className="hidden sm:inline">{t("projects.monitor.showEarlier", { count: activeSessions.length - 1 })}</span>
               </button>
             )}
           </div>
         )}
         {expanded && description ? (
-          <p className="mt-1 pl-6 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="mb-1 mt-1 text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
             {description}
           </p>
         ) : null}
       </div>
 
       {project.attention_items.length > 0 ? (
-        <div className="space-y-2 px-4 pb-3.5">
+        <div className="space-y-2 px-4 pb-2">
           {project.attention_items.map((item) => {
             if (item.kind === "approval" && item.approval_target?.approval_id && onApproveRuntimeApproval) {
               return (
@@ -1500,6 +1532,7 @@ function RuntimeApprovalAttentionCard({
     return () => { mountedRef.current = false; };
   }, []);
 
+  const context = `${item.project_name} · ${item.title || target.session_key}`;
   const submit = async (decision: ApprovalDecisionPayload["decision"]) => {
     setErrorKey(null);
     try {
@@ -1530,7 +1563,15 @@ function RuntimeApprovalAttentionCard({
         summary={target.summary}
         command={target.command}
         approvalId={target.approval_id}
-        contextLabel={`${item.project_name} · ${item.title || target.session_key}`}
+        contextLabel={item.session_key ? (
+          <button type="button" data-focus-id={`attention:${item.id}`}
+            onClick={() => onOpenChat(item.session_key!, `attention:${item.id}`)}
+            className="inline-flex items-center gap-1 rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            {context}
+            <span className="sr-only">{t("projects.actions.openChat")}</span>
+            <ChevronRight className="size-4 shrink-0" aria-hidden />
+          </button>
+        ) : context}
         busy={isStale}
         resetSignal={resetSignal}
         saveExclusionCommand={target.save_exclusion_command ?? undefined}
@@ -1546,18 +1587,6 @@ function RuntimeApprovalAttentionCard({
         >
           {t(`projects.approval.${errorKey}`)}
         </p>
-      ) : null}
-      {item.session_key ? (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            data-focus-id={`attention:${item.id}`}
-            onClick={() => onOpenChat(item.session_key!, `attention:${item.id}`)}
-            className="touch-target inline-flex min-h-11 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-accent/50"
-          >
-            {t("projects.actions.openChat")}
-          </button>
-        </div>
       ) : null}
     </div>
   );
@@ -1577,55 +1606,58 @@ function AttentionRow({
   const focusId = `attention:${item.id}`;
   const Icon = item.kind === "approval" ? ShieldAlert : CircleHelp;
 
-  return (
-    <div
-      data-testid={`attention-item-${item.id}`}
-      className="flex flex-col items-start gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2.5 sm:flex-row sm:justify-between"
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
-        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-foreground">
-            <span>{t("projects.attention.needsKind", { kind: kindLabel })}</span>
-            {item.title ? (
-              <span className="text-muted-foreground">· {item.title}</span>
-            ) : null}
-            {isStale ? (
-              <span className="rounded border border-border/80 px-1 text-[10px] text-muted-foreground">
-                {t("projects.stale.badge")}
-              </span>
-            ) : null}
-          </div>
-          <p className="break-words text-[13px] text-foreground [overflow-wrap:anywhere]">
-            {item.prompt || item.approval_target?.summary}
-          </p>
-          {item.approval_target?.command ? (
-            <p className="break-all font-mono text-[11px] text-muted-foreground">
-              {item.approval_target.command}
-            </p>
+  const content = (
+    <span className="flex min-w-0 flex-1 items-start gap-2">
+      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs font-medium text-foreground [overflow-wrap:anywhere]">
+          <span>{t("projects.attention.needsKind", { kind: kindLabel })}</span>
+          {item.title ? (
+            <span className="text-muted-foreground"><span className="max-[360px]:hidden">· </span>{item.title}</span>
           ) : null}
-        </div>
-      </div>
+          {isStale ? (
+            <span className="rounded border border-border/80 px-1 text-[10px] text-muted-foreground">
+              {t("projects.stale.badge")}
+            </span>
+          ) : null}
+        </span>
+        <span className="block break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
+          {item.prompt || item.approval_target?.summary}
+        </span>
+        {item.approval_target?.command ? (
+          <span className="block break-all font-mono text-[11px] text-muted-foreground">
+            {item.approval_target.command}
+          </span>
+        ) : null}
+      </span>
+    </span>
+  );
+  return (
+    <div data-testid={`attention-item-${item.id}`} className="border-t border-border/60 pt-1.5">
       {item.session_key ? (
-        <button
-          type="button"
-          data-focus-id={focusId}
+        <button type="button" data-focus-id={focusId}
           onClick={() => onOpenChat(item.session_key!, focusId)}
-          className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md border border-border/80 bg-background px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-accent/60 sm:min-h-8"
-        >
-          {t("projects.actions.openChat")}
+          className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring">
+          {content}
+          <span className="sr-only">{t("projects.actions.openChat")}</span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         </button>
-      ) : null}
+      ) : (
+        <div className="py-2">{content}</div>
+      )}
     </div>
   );
 }
 
-function CardMenu({ label, children }: { label: string; children: React.ReactNode }) {
+function CardMenu({ label, children, session = false }: { label: string; children: React.ReactNode; session?: boolean }) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger
         aria-label={label}
-        className="touch-target relative z-[1] -my-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8 sm:min-w-8"
+        className={cn(
+          "touch-target relative z-[1] -my-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          !session && "sm:min-h-8 sm:min-w-8",
+        )}
       >
         <MoreHorizontal className="size-4" aria-hidden />
       </DropdownMenuTrigger>
@@ -1695,7 +1727,8 @@ function SessionAssignmentRow({
 
   const [reportOpen, setReportOpen] = useState(false);
   const state = sessionState(row);
-  const { Icon, color } = stateStyle(state);
+  const { Icon } = stateStyle(state);
+  const color = state === "failed" ? "text-destructive" : "text-muted-foreground";
   const { progress, attention, live_activity: live } = row;
   const deliveries = pendingDeliveries(row);
   const active = hasOpenRun(row, state);
@@ -1767,12 +1800,18 @@ function SessionAssignmentRow({
       data-state={state}
       className="flex items-start gap-2.5 py-2.5"
     >
-      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color,
+      <Icon aria-hidden className={cn("mt-1.5 size-4 shrink-0", color,
         state === "running" && "animate-spin motion-reduce:animate-none")} />
       <div className="min-w-0 flex-1 text-[13px] leading-snug">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="font-medium text-foreground [overflow-wrap:anywhere]">{sessionTitle(row)}</span>
-          <span className={cn("text-xs font-medium", color)}>{sessionStateLabel(state, t)}</span>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-5">
+          <button type="button" data-focus-id={focusId}
+            onClick={() => onOpenChat(row.session_key, focusId)}
+            className="touch-target -my-2 inline-flex min-h-11 min-w-0 items-center gap-1 rounded text-left font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="[overflow-wrap:anywhere]">{sessionTitle(row)}</span>
+            <span className="sr-only">{t("projects.actions.openChat")}</span>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          </button>
+          <span className={color}>{sessionStateLabel(state, t)}</span>
           {stamp && time ? (
             <time dateTime={stamp} title={new Date(stamp).toLocaleString(i18n.language)}
               className="text-xs tabular-nums text-muted-foreground">{time}</time>
@@ -1829,7 +1868,7 @@ function SessionAssignmentRow({
         ) : null}
       </div>
 
-      <div className="-my-1 flex shrink-0 flex-wrap items-center justify-end gap-1">
+      <div className="-my-1 flex max-w-[42%] shrink-0 flex-wrap items-center justify-end gap-1 empty:hidden">
         {canReconnect ? (
           <button
             type="button"
@@ -1847,14 +1886,6 @@ function SessionAssignmentRow({
             </span>
           </button>
         ) : null}
-        <button
-          type="button"
-          data-focus-id={focusId}
-          onClick={() => onOpenChat(row.session_key, focusId)}
-          className="touch-target inline-flex min-h-11 shrink-0 items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-        >
-          {t("projects.actions.openChat")}
-        </button>
         {onRestore ? (
           <button type="button" disabled={isStale || archiving} onClick={onRestore}
             aria-label={t("projects.assignments.restoreNamed", { name: sessionTitle(row) })}
@@ -1863,7 +1894,7 @@ function SessionAssignmentRow({
           </button>
         ) : null}
         {onArchive ? (
-          <CardMenu label={t("projects.card.more", { name: sessionTitle(row) })}>
+          <CardMenu session label={t("projects.card.more", { name: sessionTitle(row) })}>
             <CardMenuItem title={t("projects.assignments.archive")}
               hint={t(working ? "projects.card.archiveBusyHint" : "projects.card.archiveHint")}
               disabled={isStale || archiving || busyAction !== null || working}

@@ -401,6 +401,20 @@ function pickFromMenu(scope: HTMLElement, menu: string, item: string) {
 }
 
 describe("ProjectsView", () => {
+  it("sorts projects from the shared menu and opens a question directly", async () => {
+    const onOpenChat = vi.fn();
+    render(<ProjectsView overview={sampleOverview()} loading={false} isStale={false}
+      onRefresh={vi.fn()} onOpenChat={onOpenChat} />);
+    const trigger = screen.getByRole("button", { name: "Sort projects" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitemradio", { name: "Recent activity", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Name (A–Z)" }));
+    expect(trigger).toHaveTextContent("Name (A–Z)");
+    expect(screen.getAllByTestId(/^project-row-/)[0]).toHaveAttribute("data-testid", "project-row-proj_acme");
+    fireEvent.click(screen.getByText("Choose a budget for the cost section"));
+    expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting", "attention:att_budget");
+  });
+
   it("shows the latest session on a closed card and project details on expansion", () => {
     const onOpenChat = vi.fn();
     const props = { overview: sampleOverview(), loading: false, isStale: false, onRefresh: vi.fn(), onOpenChat };
@@ -506,7 +520,7 @@ describe("ProjectsView", () => {
     expect(screen.getByTestId("projects-totals")).toHaveTextContent("2 projects · 1 running · 1 needs you · Stale");
 
     const openChatButton = within(screen.getByTestId("session-row-asg_research")).getByRole("button", {
-      name: "Open chat",
+      name: /Open chat/,
     });
     expect(openChatButton).toBeEnabled();
     fireEvent.click(openChatButton);
@@ -788,7 +802,7 @@ describe("LiveWorkStrip", () => {
     expect(details).toHaveTextContent("External wait: Waiting for a paired phone");
     expect(within(details).queryByRole("button", { name: /send|approve|route|answer/i })).not.toBeInTheDocument();
 
-    fireEvent.click(within(details).getAllByRole("button", { name: "Open chat" })[0]!);
+    fireEvent.click(within(details).getAllByRole("button", { name: /Open chat/ })[0]!);
     expect(onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting");
   });
 });
@@ -1806,7 +1820,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
       expect(group).toHaveTextContent("Archived sessions (1)");
       const row = within(group).getByTestId("session-row-asg_drafting");
       expect(within(row).queryByText("Reconnect this chat")).not.toBeInTheDocument();
-      fireEvent.click(within(row).getByText("Open chat"));
+      fireEvent.click(within(row).getByRole("button", { name: /Drafting.*Open chat/ }));
       expect(props.onOpenChat).toHaveBeenCalledWith("websocket:acme-drafting", "session:asg_drafting");
       fireEvent.click(within(row).getByText("Restore"));
       await waitFor(() => expect(requestMutation).toHaveBeenCalledWith("projects.assignment.archive",
@@ -2008,7 +2022,7 @@ describe("ProjectsView Increment 2 owner mutations", () => {
     const question = screen.getByTestId("attention-item-att_budget");
     expect(question).toHaveTextContent("Choose a budget for the cost section");
     expect(within(question).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(question).getByRole("button", { name: "Open chat" }));
+    fireEvent.click(within(question).getByRole("button", { name: /Open chat/ }));
     expect(onOpenChat.mock.calls[0]![0]).toBe("websocket:acme-drafting");
     expect(requestMutation).not.toHaveBeenCalled();
 

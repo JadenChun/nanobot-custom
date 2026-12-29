@@ -1,3 +1,4 @@
+import { ProjectsView } from "@/components/projects/ProjectsView";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BoardAlarmSync, BoardNotices, BoardSections, parseNoteBlocks, parseRepeat } from "@/components/board/Board";
@@ -59,12 +60,52 @@ describe("Board components", () => {
   beforeEach(() => {
     readBoardSpy.mockReset();
     requestMutation.mockReset();
-    window.location.hash = "#/projects";
+    window.history.replaceState(null, "", "#/projects");
   });
 
   afterEach(() => {
     cleanup();
     delete window.syncBoardAlarms;
+  });
+
+  function renderBoard(showProjects = true) {
+    readBoardSpy.mockResolvedValue({ items: [], more: false });
+    return render(
+      <ClientProvider client={fakeClient} token="tok" board>
+        <ProjectsView board showProjects={showProjects} overview={null} loading={false}
+          isStale={false} onRefresh={vi.fn()} onOpenChat={vi.fn()} onBack={vi.fn()} />
+      </ClientProvider>,
+    );
+  }
+
+  it("shows one compact panel, supports keyboard selection and keeps note drafts", async () => {
+    renderBoard();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    const projects = screen.getByRole("tab", { name: "Projects", selected: true });
+    fireEvent.keyDown(projects, { key: "ArrowLeft" });
+    const notes = screen.getByRole("tab", { name: "Notes", selected: true });
+    expect(document.activeElement).toBe(notes);
+    expect(screen.getByRole("tabpanel").id).toBe(notes.getAttribute("aria-controls"));
+    fireEvent.click(await screen.findByRole("button", { name: /Take a note/ }));
+    fireEvent.change(screen.getByLabelText("Note title"), { target: { value: "Draft" } });
+    requestMutation.mockResolvedValueOnce({ id: "saved", revision: 1, title: "Draft", body: "", pinned: false });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText("Draft");
+    fireEvent.click(projects);
+    expect(screen.queryByRole("button", { name: "Edit note" })).toBeNull();
+    fireEvent.click(notes);
+    expect(screen.getByText("Draft")).toBeTruthy();
+  });
+
+  it("follows links between Board tabs when Projects is disabled", async () => {
+    window.history.replaceState(null, "", "#/projects?notes=n1");
+    renderBoard(false);
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getByRole("tabpanel", { name: "Notes" })).toBeTruthy();
+    window.history.replaceState(null, "", "#/projects?history=r1");
+    fireEvent(window, new Event("hashchange"));
+    expect(await screen.findByRole("tabpanel", { name: "Reminders" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Upcoming" })).toBeTruthy();
   });
 
   it("switches to history view when hash targets ?history=<id> and links completed notices to history", async () => {
@@ -152,7 +193,7 @@ describe("Board components", () => {
     serverNote = { ...serverNote, revision: 2, body: "Updated elsewhere" };
 
     fireEvent.change(titleInput, { target: { value: "My edit" } });
-    fireEvent.blur(titleInput);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
     // Conflict should immediately refresh notes and show saved version comparison
     expect(await screen.findByText(/Updated elsewhere/)).toBeTruthy();
@@ -161,6 +202,7 @@ describe("Board components", () => {
     // Accept saved version, then delete the note
     fireEvent.click(screen.getByRole("button", { name: "Use saved version" }));
     requestMutation.mockResolvedValueOnce({ id: "n-1", revision: 3, deleted: true });
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
 
     await waitFor(() => {
@@ -208,6 +250,27 @@ describe("Board components", () => {
     expect(screen.queryByLabelText("Note text")).not.toBeInTheDocument();
   });
 
+  it("creates a checklist and reopens it as editable items", async () => {
+    showBoard({});
+    await screen.findByText("No notes");
+    fireEvent.click(screen.getByRole("button", { name: "New checklist" }));
+    const first = screen.getByLabelText("List item 1");
+    fireEvent.change(first, { target: { value: "Milk" } });
+    fireEvent.keyDown(first, { key: "Enter" });
+    await waitFor(() => expect(screen.getByLabelText("List item 2")).toHaveFocus());
+    fireEvent.change(screen.getByLabelText("List item 2"), { target: { value: "Tea" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Milk" }));
+    const body = "- [x] Milk\n- [ ] Tea";
+    requestMutation.mockResolvedValueOnce({ ...note, title: "", body });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(sent()[0]).toMatchObject({ action: "note.create", body }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
+    expect(screen.getByLabelText("List item 1")).toHaveValue("Milk");
+    expect(screen.getByRole("checkbox", { name: "Milk" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Remove item 1" }));
+    expect(screen.getByLabelText("List item 1")).toHaveValue("Tea");
+  });
+
   it("opens a note for editing from its text and saves on Done", async () => {
     showBoard({ notes: [note] });
     fireEvent.click(await screen.findByText("Buy milk"));
@@ -224,7 +287,8 @@ describe("Board components", () => {
     const items = { notes: [note] };
     showBoard(items);
     requestMutation.mockImplementationOnce(async () => { items.notes = []; return { id: "n-1", deleted: true }; });
-    fireEvent.click(await screen.findByRole("button", { name: "Delete note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
     expect(await screen.findByText("Note deleted")).toBeTruthy();
     expect(screen.queryByText("Buy milk")).not.toBeInTheDocument();
 
@@ -242,6 +306,7 @@ describe("Board components", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit note" }));
     fireEvent.change(screen.getByLabelText("Note text"), { target: { value: "Changed" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit note" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
     expect(sent().map((call) => call.action)).toEqual(["note.update"]);
     requestMutation.mockResolvedValueOnce({ id: "n-1", deleted: true });

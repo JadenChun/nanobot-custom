@@ -9,7 +9,7 @@ export interface ApprovalRequestCardProps {
   summary: string;
   command?: string | null;
   approvalId?: string | null;
-  contextLabel?: string;
+  contextLabel?: React.ReactNode;
   requestLabel?: string;
   description?: string;
   busy?: boolean;

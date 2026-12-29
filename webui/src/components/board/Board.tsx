@@ -1,4 +1,7 @@
-import { Bell, ChevronDown, Circle, Pencil, Pin, Plus, StickyNote, Trash2 } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { NoteChecklist } from "./NoteChecklist";
+import { panelProps, type BoardTab } from "./BoardTabs";
+import { Bell, ChevronDown, Circle, ListChecks, Pin, Plus, StickyNote, Trash2 } from "lucide-react";
 import { MarkdownText } from "@/components/MarkdownText";
 import { ProjectActionConfirm } from "@/components/projects/ProjectActionConfirm";
 import { useEffect, useRef, useState } from "react";
@@ -77,12 +80,9 @@ export function parseNoteBlocks(body: string): NoteBlock[] {
 const link =
   "touch-target rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground";
 const field =
-  "min-w-0 w-full resize-none rounded bg-transparent px-1 outline-none focus:ring-1 focus:ring-ring";
+  "min-w-0 w-full resize-none rounded bg-transparent px-1 outline-none focus-visible:bg-muted/20";
 const iconButton =
   "touch-target inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-// WebKit does not focus a clicked button, so a click here would blur the editor and
-// redraw the note before the click lands.
-const keepFocus = (event: React.MouseEvent) => event.preventDefault();
 const changed = (kind?: "note" | "reminder") =>
   window.dispatchEvent(new CustomEvent("board-change", { detail: { kind } }));
 
@@ -94,18 +94,19 @@ function matchesBoardChange(listKind: string, event: Event): boolean {
   return changedKind === "reminder";
 }
 
-function useList<T extends Item>(kind: string, active: boolean, session = "") {
+function useList<T extends Item>(kind: string, active: boolean, session = "", minimum = 0) {
   const { t } = useTranslation();
   const { getToken } = useClient();
   const [rows, setRows] = useState<T[]>([]);
-  const [limit, setLimit] = useState(kind === "notes" ? 2 : 3);
+  const [requested, setRequested] = useState(kind === "notes" ? 2 : 3);
+  const limit = Math.max(requested, minimum);
   const [more, setMore] = useState(false);
   const [error, setError] = useState(false);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     setRows([]);
     setReady(false);
-    setLimit(kind === "notes" ? 2 : 3);
+    setRequested(kind === "notes" ? 2 : 3);
   }, [kind, session]);
   useEffect(() => {
     if (!active) return;
@@ -195,7 +196,7 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
           </button>
         )}
         {more && (
-          <button className={link} onClick={() => setLimit((n) => n + 10)}>
+          <button className={link} onClick={() => setRequested(limit + 10)}>
             {t("board.showMore", { defaultValue: "Show more" })}
           </button>
         )}
@@ -205,12 +206,14 @@ function useList<T extends Item>(kind: string, active: boolean, session = "") {
 }
 
 function NoteEditor({
-  note,
+  note, active, newChecklist,
   onCreated,
   onDeleted,
   onDiscard,
 }: {
   note: Note;
+  active: boolean;
+  newChecklist?: boolean;
   onCreated?: (n: Note) => void;
   onDeleted?: (n: Note) => void;
   /** Closes a new note that was left empty. */
@@ -220,6 +223,7 @@ function NoteEditor({
   const { client } = useClient();
   const [draft, setDraft] = useState(note);
   const [editing, setEditing] = useState(!note.id);
+  const [checklist, setChecklist] = useState(Boolean(newChecklist));
   const [issue, setIssue] = useState("");
   const latest = useRef(note);
   const saved = useRef(note);
@@ -243,6 +247,10 @@ function NoteEditor({
     if (!dirty && note.revision > saved.current.revision) {
       saved.current = latest.current = note;
       setDraft(note);
+      // A remote edit can turn a list into ordinary text while the editor is open.
+      if (note.body && parseNoteBlocks(note.body).some(block => block.kind !== "task")) {
+        setChecklist(false);
+      }
     }
   }, [note, dirty]);
 
@@ -358,10 +366,9 @@ function NoteEditor({
     }
   }
 
-  function close(refocus = false) {
+  function close() {
     setEditing(false);
-    // The field that had focus is about to go away.
-    if (refocus) requestAnimationFrame(() => editButton.current?.focus());
+    requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
     if (!latest.current.id && !latest.current.title.trim() && !latest.current.body.trim()) onDiscard?.();
     else void save();
   }
@@ -374,111 +381,97 @@ function NoteEditor({
     timer.current = setTimeout(save, 600);
   }
 
-  const lines = draft.body.split("\n");
   const blocks = parseNoteBlocks(draft.body);
+  function open() {
+    setChecklist(blocks.length > 0 && blocks.every(block => block.kind === "task"));
+    setEditing(true);
+  }
+
+  const pin = (
+    <button type="button" className={iconButton + " aria-pressed:text-foreground"}
+      aria-label={draft.pinned ? t("board.unpin") : t("board.pin")}
+      title={draft.pinned ? t("board.unpin") : t("board.pin")}
+      aria-pressed={draft.pinned} onClick={() => edit({ pinned: !draft.pinned })}>
+      <Pin className="size-4" fill={draft.pinned ? "currentColor" : "none"} aria-hidden />
+    </button>
+  );
+  const status = issue ? (
+    <div role="alert" className="text-xs">
+      {issue}
+      {note.revision > saved.current.revision ? (
+        <>
+          <pre className="whitespace-pre-wrap">
+            {t("board.savedVersion", { defaultValue: "Saved version" })} — {note.title}
+            {"\n"}
+            {note.body}
+          </pre>
+          <button
+            className={link}
+            onClick={() => {
+              saved.current = latest.current = note;
+              pending.current = null;
+              setDraft(note);
+              setChecklist(parseNoteBlocks(note.body).every(block => block.kind === "task"));
+              setDirty(false);
+              setIssue("");
+            }}
+          >
+            {t("board.useSavedVersion", { defaultValue: "Use saved version" })}
+          </button>
+          <button
+            className={link}
+            onClick={() => {
+              saved.current = note;
+              pending.current = null;
+              void save();
+            }}
+          >
+            {t("board.saveMyVersion", { defaultValue: "Save my version" })}
+          </button>
+        </>
+      ) : dirty ? (
+        <button className={link} onClick={() => void save()}>
+          {t("board.retry", { defaultValue: "Retry" })}
+        </button>
+      ) : null}
+    </div>
+  ) : (
+    dirty && (
+      <span className="text-xs text-muted-foreground">
+        {t("board.unsavedChanges", { defaultValue: "Unsaved changes" })}
+      </span>
+    )
+  );
 
   return (
-    <article
-      id={note.id}
-      className="min-w-0 scroll-mt-24 rounded-lg border border-border/70 bg-background p-3 transition-colors focus-within:border-ring/60 hover:border-border [overflow-wrap:anywhere]"
-      onBlur={(e) => {
-        if (editing && !e.currentTarget.contains(e.relatedTarget)) close();
-      }}
-      onKeyDown={(e) => {
-        if (editing && e.key === "Escape") {
-          e.stopPropagation();
-          close(true);
-        }
-      }}
-    >
-      <div className="flex items-start gap-1">
-        {editing ? (
-          <input
-            aria-label={t("board.noteTitleLabel", { defaultValue: "Note title" })}
-            className={field + " min-h-8 text-sm font-semibold"}
-            maxLength={200}
-            placeholder={t("board.noteTitlePlaceholder", { defaultValue: "Title" })}
-            value={draft.title}
-            onChange={(e) => edit({ title: e.target.value })}
-          />
-        ) : (
-          <h3
-            className="min-h-8 min-w-0 flex-1 cursor-text px-1 py-1.5 text-sm font-semibold leading-snug text-foreground"
-            onClick={() => setEditing(true)}
-          >
-            {draft.title}
-          </h3>
-        )}
-        {!editing && (
-          <button
-            ref={editButton}
-            type="button"
-            className={iconButton}
-            title={t("board.editNote", { defaultValue: "Edit note" })}
-            aria-label={t("board.editNote", { defaultValue: "Edit note" })}
-            onClick={() => setEditing(true)}
-          >
-            <Pencil className="size-4" aria-hidden />
-          </button>
-        )}
-        <button
-          type="button"
-          className={iconButton + " aria-pressed:text-foreground"}
-          aria-label={draft.pinned ? t("board.unpin") : t("board.pin")}
-          title={draft.pinned ? t("board.unpin") : t("board.pin")}
-          aria-pressed={draft.pinned}
-          onMouseDown={keepFocus}
-          onClick={() => edit({ pinned: !draft.pinned })}
-        >
-          <Pin className="size-4" fill={draft.pinned ? "currentColor" : "none"} aria-hidden />
+    <article id={note.id}
+      className="min-w-0 cursor-pointer scroll-mt-24 rounded-2xl border border-border bg-background p-4 transition-colors hover:border-muted-foreground/50 [overflow-wrap:anywhere]"
+      onClick={e => {
+        // Dialog events also bubble through the React tree.
+        if (!e.currentTarget.contains(e.target as Node) ||
+          (e.target as Element).closest("a,button,input,label,[role=alert]") ||
+          window.getSelection()?.toString()) return;
+        open();
+      }}>
+      <div className="flex items-start justify-between gap-2">
+        <button type="button" ref={editButton} onClick={open}
+          aria-label={t("board.editNote")} title={t("board.editNote")}
+          className="min-h-6 min-w-0 flex-1 rounded text-left text-base font-semibold leading-6 focus-visible:ring-2 focus-visible:ring-ring">
+          {draft.title || <span className="sr-only">{t("board.editNote")}</span>}
         </button>
-        <button
-          type="button"
-          className={iconButton + " hover:text-destructive"}
-          title={t("board.deleteNote")}
-          aria-label={t("board.deleteNote", { defaultValue: "Delete note" })}
-          onMouseDown={keepFocus}
-          onClick={() => void remove()}
-        >
-          <Trash2 className="size-4" aria-hidden />
-        </button>
+        <div className="-mr-2 -mt-2 shrink-0">{pin}</div>
       </div>
-      {editing ? (
-        <>
-          <textarea
-            autoFocus
-            aria-label={t("board.noteTextLabel", { defaultValue: "Note text" })}
-            className={field + " text-sm leading-6"}
-            rows={Math.min(16, Math.max(3, lines.length))}
-            placeholder={t("board.noteTextPlaceholder", { defaultValue: "Write a note…" })}
-            maxLength={16000}
-            value={draft.body}
-            onChange={(e) => edit({ body: e.target.value })}
-          />
-          <div className="flex justify-end">
-            <button type="button" className={link} onMouseDown={keepFocus} onClick={() => close(true)}>
-              {t("board.done", { defaultValue: "Done" })}
-            </button>
-          </div>
-        </>
-      ) : draft.body.trim() ? (
-        <div
-          className="cursor-text break-words px-1 text-sm leading-relaxed text-foreground/85"
-          onClick={(e) => {
-            // Links and checkboxes keep their own action, and selecting text is not a click.
-            if ((e.target as Element).closest("a,button,input,label") || window.getSelection()?.toString()) return;
-            setEditing(true);
-          }}
-        >
+      {draft.body.trim() ? (
+        <div className="break-words text-sm leading-relaxed text-foreground/85">
           {blocks.map((block) =>
             block.kind === "task" ? (
               <label
                 key={block.lineIndex}
-                className="flex items-start gap-2 break-words text-sm"
+                className="flex min-h-10 cursor-pointer items-start gap-2 break-words py-1.5 text-sm"
               >
                 <input
                   type="checkbox"
-                  className="mt-1"
+                  className="mt-0.5 size-4 shrink-0 accent-foreground"
                   checked={block.checked}
                   onChange={(e) => {
                     const nextLines = draft.body.split("\n");
@@ -489,7 +482,7 @@ function NoteEditor({
                     edit({ body: nextLines.join("\n") });
                   }}
                 />
-                <span className="min-w-0 flex-1">
+                <span className={block.checked ? "min-w-0 flex-1 text-muted-foreground line-through" : "min-w-0 flex-1"}>
                   <MarkdownText>{block.text || " "}</MarkdownText>
                 </span>
               </label>
@@ -499,60 +492,51 @@ function NoteEditor({
           )}
         </div>
       ) : null}
-      {issue ? (
-        <div role="alert" className="text-xs">
-          {issue}
-          {note.revision > saved.current.revision ? (
-            <>
-              <pre className="whitespace-pre-wrap">
-                {t("board.savedVersion", { defaultValue: "Saved version" })} — {note.title}
-                {"\n"}
-                {note.body}
-              </pre>
-              <button
-                className={link}
-                onClick={() => {
-                  saved.current = latest.current = note;
-                  pending.current = null;
-                  setDraft(note);
-                  setDirty(false);
-                  setIssue("");
-                }}
-              >
-                {t("board.useSavedVersion", { defaultValue: "Use saved version" })}
+      {!editing && status}
+      <Dialog open={editing && active} onOpenChange={value => { if (!value) close(); }}>
+        <DialogContent showCloseButton={false} aria-describedby={undefined}
+          onOpenAutoFocus={event => {
+            event.preventDefault();
+            (event.target as HTMLElement).querySelector<HTMLElement>("textarea, [data-list-item]")?.focus();
+          }}
+          className="flex max-h-[85dvh] flex-col gap-1 overflow-hidden rounded-2xl p-4 max-sm:h-[85dvh]">
+          <DialogTitle className="sr-only">{note.id ? t("board.editNote") : t("board.addNote")}</DialogTitle>
+          <div className="flex shrink-0 items-center gap-1">
+            {pin}
+            {draft.id && (
+              <button type="button" className={iconButton + " hover:text-destructive"}
+                aria-label={t("board.deleteNote")} title={t("board.deleteNote")} onClick={() => void remove()}>
+                <Trash2 className="size-4" aria-hidden />
               </button>
-              <button
-                className={link}
-                onClick={() => {
-                  saved.current = note;
-                  pending.current = null;
-                  void save();
-                }}
-              >
-                {t("board.saveMyVersion", { defaultValue: "Save my version" })}
-              </button>
-            </>
-          ) : dirty ? (
-            <button className={link} onClick={() => void save()}>
-              {t("board.retry", { defaultValue: "Retry" })}
+            )}
+            <button type="button" className="touch-target ml-auto rounded-lg px-3 py-2 text-sm font-semibold text-foreground hover:bg-muted" onClick={close}>
+              {t("board.done")}
             </button>
-          ) : null}
-        </div>
-      ) : (
-        dirty && (
-          <span className="text-xs text-muted-foreground">
-            {t("board.unsavedChanges", { defaultValue: "Unsaved changes" })}
-          </span>
-        )
-      )}
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1">
+            <input aria-label={t("board.noteTitleLabel")} className={field + " min-h-11 shrink-0 text-xl font-semibold"}
+              maxLength={200} placeholder={t("board.noteTitlePlaceholder")} value={draft.title}
+              onChange={e => edit({ title: e.target.value })} />
+            {checklist ? (
+              <NoteChecklist body={draft.body} onChange={body => edit({ body })} />
+            ) : (
+              <textarea aria-label={t("board.noteTextLabel")} className={field + " min-h-48 flex-1 text-base leading-7"}
+                placeholder={t("board.noteTextPlaceholder")} maxLength={16000} value={draft.body}
+                onChange={e => edit({ body: e.target.value })} />
+            )}
+            {status}
+          </div>
+        </DialogContent>
+      </Dialog>
     </article>
   );
 }
 
-function Notes({ active }: { active: boolean }) {
+function Notes({ active, tab }: { active: boolean; tab?: BoardTab }) {
   const { t } = useTranslation();
   const { client } = useClient();
-  const { rows, footer, more, ready } = useList<Note>("notes", active);
+  const { rows, footer, more, ready } = useList<Note>("notes", active, "", tab ? 10 : 0);
+  const [newChecklist, setNewChecklist] = useState(false);
   const [newNote, setNewNote] = useState<Note | null>(null);
   const [held, setHeld] = useState<Note[]>([]);
 
@@ -596,28 +580,35 @@ function Notes({ active }: { active: boolean }) {
     }
   }
 
+  function create(list: boolean) {
+    setNewChecklist(list);
+    setNewNote({ id: "", revision: 0, body: "", title: "", pinned: false });
+  }
+
   const visible = [...held.filter((n) => !rows.some((row) => row.id === n.id)), ...rows]
     .filter((n) => !gone.has(n.id));
   const draftKey = useRef(crypto.randomUUID());
   const keys = useRef(new Map<string, string>());
   return (
     <section
-      className="min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"
+      className={tab ? "min-w-0" : "min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"}
       aria-labelledby="board-notes"
+      {...panelProps(tab, "notes")}
     >
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-        <h2 id="board-notes" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
-          <StickyNote className="size-4 text-muted-foreground" aria-hidden />
-          {t("board.notes")}
-          {ready && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{visible.length}{more && "+"}</span>}
-        </h2>
-        <button
-          type="button"
-          className="flex min-h-11 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-          onClick={() => setNewNote({ id: "", revision: 0, body: "", title: "", pinned: false })}
-        >
-          <Plus className="size-4 shrink-0" aria-hidden />
-          {t("board.addNote", { defaultValue: "Take a note…" })}
+      <h2 id="board-notes" className={tab ? "sr-only" : "flex min-h-8 items-center gap-2 text-base font-semibold"}>
+        <StickyNote className="size-4 text-muted-foreground" aria-hidden />
+        {t("board.notes")}
+        {ready && !tab && <span className="text-xs text-muted-foreground">{visible.length}{more && "+"}</span>}
+      </h2>
+      <div className="mb-3 flex items-center rounded-2xl bg-muted/70 px-1.5">
+        <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 text-left text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => create(false)}>
+          <Plus className="size-5 shrink-0" aria-hidden />
+          {t("board.addNote")}
+        </button>
+        <button type="button" className={iconButton + " size-11"} aria-label={t("board.newChecklist")}
+          title={t("board.newChecklist")} onClick={() => create(true)}>
+          <ListChecks className="size-5" aria-hidden />
         </button>
       </div>
       {deleted && (
@@ -633,7 +624,7 @@ function Notes({ active }: { active: boolean }) {
         </div>
       )}
       {ready && !newNote && visible.length === 0 ? (
-        <p className="sr-only">
+        <p className={tab ? "py-10 text-center text-sm text-muted-foreground" : "sr-only"}>
           {t("board.noNotes", { defaultValue: "No notes" })}
         </p>
       ) : (
@@ -642,6 +633,8 @@ function Notes({ active }: { active: boolean }) {
             <NoteEditor
               key={n.id ? (keys.current.get(n.id) ?? n.id) : draftKey.current}
               note={n}
+              active={active && (!tab || tab === "notes")}
+              newChecklist={!n.id && newChecklist}
               onCreated={
                 n.id
                   ? undefined
@@ -680,7 +673,7 @@ export function parseRepeat(expr = ""): Repeat | null {
 const UNITS = [["days", 86400], ["hours", 3600], ["minutes", 60]] as const;
 const localInput = (ms: number) =>
   new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const control = "min-h-9 min-w-0 rounded-md border border-border bg-background px-2 text-sm";
+const control = "min-h-11 sm:min-h-9 min-w-0 max-w-full rounded-md border border-border bg-background px-2 text-sm";
 
 function RescheduleControls({ r, onSave, onClose }: {
   r: Reminder;
@@ -919,12 +912,17 @@ function hashTargetsHistory(): boolean {
   return Boolean(new URLSearchParams(location.hash.split("?")[1]).get("history"));
 }
 
-export function BoardSections({ active }: { active: boolean }) {
+export function BoardSections({ active, tab, sideColumn }: {
+  active: boolean;
+  tab?: BoardTab;
+  sideColumn?: boolean;
+}) {
   const { t } = useTranslation();
   const [history, setHistory] = useState(hashTargetsHistory);
   useEffect(() => {
     const syncHistory = () => {
       if (hashTargetsHistory()) setHistory(true);
+      else if (new URLSearchParams(location.hash.split("?")[1]).get("reminders")) setHistory(false);
     };
     syncHistory();
     window.addEventListener("hashchange", syncHistory);
@@ -932,10 +930,13 @@ export function BoardSections({ active }: { active: boolean }) {
   }, []);
   const list = useList<Reminder>(history ? "history" : "reminders", active);
   return (
-    <div className="board-tools grid min-w-0 grid-cols-1 items-start gap-2">
+    <div className={tab ? "contents" : sideColumn
+      ? "grid min-w-0 grid-cols-1 items-start gap-2"
+      : "grid min-w-0 grid-cols-2 items-start gap-2"}>
       <section
-        className="min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"
+        className={tab ? "min-w-0" : "min-w-0 rounded-xl border border-border/70 bg-muted/20 px-4 py-2.5"}
         aria-labelledby="board-reminders"
+        {...panelProps(tab, "reminders")}
       >
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <h2 id="board-reminders" tabIndex={-1} className="flex min-w-0 scroll-mt-24 flex-wrap items-center gap-2 text-base font-semibold [overflow-wrap:anywhere]">
@@ -953,13 +954,13 @@ export function BoardSections({ active }: { active: boolean }) {
           <ReminderRow r={r} key={r.id} />
         ))}
         {list.ready && !list.rows.length && (
-          <p className="sr-only">
+          <p className={tab ? "py-10 text-center text-sm text-muted-foreground" : "sr-only"}>
             {t("board.noReminders", { defaultValue: "No reminders" })}
           </p>
         )}
         {list.footer}
       </section>
-      <Notes active={active} />
+      <Notes active={active} tab={tab} />
     </div>
   );
 }
