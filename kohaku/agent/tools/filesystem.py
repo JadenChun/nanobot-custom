@@ -557,6 +557,30 @@ def _is_blocked_device(path: str | Path) -> bool:
     return False
 
 
+def _skill_rel_parts(
+    path: str,
+    workspace: Path | None,
+) -> tuple[tuple[str, ...] | None, bool]:
+    """Return ``(parts_under_skills, is_relative)`` for a skill path, or ``(None, False)``."""
+    requested = Path(path).expanduser()
+    if not requested.is_absolute():
+        parts = requested.parts
+        if len(parts) >= 2 and parts[0] == "skills":
+            return parts[1:], True
+        return None, False
+    if workspace is None:
+        return None, False
+    workspace_skills = workspace.expanduser().resolve(strict=False) / "skills"
+    try:
+        resolved = requested.resolve(strict=False)
+        rel = resolved.relative_to(workspace_skills)
+    except (OSError, RuntimeError, ValueError):
+        return None, False
+    if not rel.parts:
+        return None, False
+    return rel.parts, False
+
+
 def _builtin_skill_read_path(
     path: str,
     workspace: Path | None = None,
@@ -567,17 +591,16 @@ def _builtin_skill_read_path(
     A selected project may contain its own ``skills/<name>/SKILL.md``. The
     summary labels the bundled entry as ``skills/<name>/SKILL.md``, so the read
     must follow the same source identity instead of a same-path project file.
+    Absolute paths under ``<agent_workspace>/skills/<name>/...`` also fall back
+    to the bundled body when the active skill source is ``builtin``.
     """
     from kohaku.agent.skills import BUILTIN_SKILLS_DIR, SkillsLoader
 
-    requested = Path(path)
-    if requested.is_absolute():
-        return None
-    parts = requested.parts
-    if len(parts) < 2 or parts[0] != "skills":
+    rel_parts, _is_relative = _skill_rel_parts(path, workspace)
+    if not rel_parts:
         return None
     root = BUILTIN_SKILLS_DIR.resolve()
-    candidate = (root / Path(*parts[1:])).resolve()
+    candidate = (root / Path(*rel_parts)).resolve()
     if candidate != root and root not in candidate.parents:
         return None
     if not candidate.is_file():
@@ -589,11 +612,44 @@ def _builtin_skill_read_path(
         (
             item
             for item in loader.list_skills(filter_unavailable=False)
-            if item["name"] == parts[1]
+            if item["name"] == rel_parts[0]
         ),
         None,
     )
     if entry is None or entry.get("source") != "builtin":
+        return None
+    return candidate
+
+
+def _workspace_skill_read_path(
+    path: str,
+    workspace: Path | None = None,
+    resource_policy: Any | None = None,
+) -> Path | None:
+    """Return an agent-home skill file for relative ``skills/<name>/...`` reads."""
+    if workspace is None:
+        return None
+    from kohaku.agent.skills import SkillsLoader
+
+    rel_parts, is_relative = _skill_rel_parts(path, workspace)
+    if not is_relative or not rel_parts:
+        return None
+    root = workspace.expanduser().resolve(strict=False) / "skills"
+    candidate = (root / Path(*rel_parts)).resolve(strict=False)
+    if candidate != root and root not in candidate.parents:
+        return None
+    if not candidate.is_file():
+        return None
+    loader = SkillsLoader(workspace, resource_policy=resource_policy)
+    entry = next(
+        (
+            item
+            for item in loader.list_skills(filter_unavailable=False)
+            if item["name"] == rel_parts[0]
+        ),
+        None,
+    )
+    if entry is None or entry.get("source") != "workspace":
         return None
     return candidate
 
@@ -780,15 +836,26 @@ class ReadFileTool(_FsTool):
                 return ToolResult.error(f"Error: Reading {path} is blocked (device path that could hang or produce infinite output).")
 
             fp = self._resolve_read(path)
+            is_abs_request = Path(path).expanduser().is_absolute()
             builtin_skill = _builtin_skill_read_path(
                 path,
                 self._workspace,
                 self._resource_policy,
             )
-            if builtin_skill is not None and (
-                self._workspace is not None or not fp.exists()
+            if (
+                builtin_skill is not None
+                and (not is_abs_request or not fp.exists())
+                and (self._workspace is not None or not fp.exists())
             ):
                 fp = builtin_skill
+            elif not is_abs_request:
+                workspace_skill = _workspace_skill_read_path(
+                    path,
+                    self._workspace,
+                    self._resource_policy,
+                )
+                if workspace_skill is not None:
+                    fp = self._resolve_read(str(workspace_skill))
             if _is_blocked_device(fp):
                 return ToolResult.error(f"Error: Reading {fp} is blocked (device path that could hang or produce infinite output).")
             if not fp.exists():

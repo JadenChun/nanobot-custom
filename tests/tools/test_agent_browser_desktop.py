@@ -146,8 +146,58 @@ async def test_refusal_stops_before_any_process(monkeypatch):
     host = FakeHost()
     process = _setup(monkeypatch, host)
     outcome = await AgentBrowserTool().execute(["tab", "list"])
-    assert outcome.stop_reason == "policy_blocked"
+    assert outcome.stop_reason == "tool_error"
+    assert outcome.policy_metadata["policy"] == "desktop_browser"
     assert "not available in Kohaku's browser" in outcome.content
+    process.assert_not_awaited()
+    assert host.opened == []
+
+
+@pytest.mark.asyncio
+async def test_skills_docs_command_runs_on_desktop_without_opening_view(monkeypatch):
+    host = FakeHost()
+    process = _setup(monkeypatch, host, _result(out="# agent-browser core guide\n"))
+    raw = await AgentBrowserTool().execute(["skills", "get", "core"])
+    payload = json.loads(raw)
+    assert payload["exitCode"] == 0
+    assert payload["command"] == ["npx", "--yes", "agent-browser", "skills", "get", "core"]
+    assert payload["browser_session"]["attached"] is False
+    assert host.opened == []
+
+    # Mutating/external meta commands are still refused as recoverable tool errors.
+    process.reset_mock()
+    outcome = await AgentBrowserTool().execute(["dashboard", "start"])
+    assert outcome.stop_reason == "tool_error"
+    assert "'dashboard' is not available in Kohaku's browser" in outcome.content
+    process.assert_not_awaited()
+    assert host.opened == []
+
+
+@pytest.mark.asyncio
+async def test_desktop_refusal_is_recoverable_in_tool_execution(monkeypatch):
+    from kohaku.agent.hook import AgentHook, AgentHookContext
+    from kohaku.agent.tools.execution import execute_tool_calls
+    from kohaku.agent.tools.registry import ToolRegistry
+    from kohaku.agent.turn import ToolOutcome
+    from kohaku.providers.base import ToolCallRequest
+
+    host = FakeHost()
+    process = _setup(monkeypatch, host)
+    registry = ToolRegistry()
+    registry.register(AgentBrowserTool())
+    results, events = await execute_tool_calls(
+        registry,
+        [ToolCallRequest(id="call_1", name="agent_browser", arguments={"args": ["record", "start", "a.webm"]})],
+        concurrent=False,
+        external_lookup_counts={},
+        workspace_violation_counts={},
+        hook=AgentHook(),
+        context=AgentHookContext(iteration=0, messages=[]),
+        fail_on_tool_error=False,
+    )
+    assert not isinstance(results[0], ToolOutcome)
+    assert "'record' is not available in Kohaku's browser" in str(results[0])
+    assert events[0]["status"] == "error"
     process.assert_not_awaited()
     assert host.opened == []
 

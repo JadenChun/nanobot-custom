@@ -102,6 +102,78 @@ async def test_selected_project_collision_cannot_replace_bundled_body(tmp_path: 
     assert "Memory" in str(text)
 
 
+@pytest.mark.asyncio
+async def test_agent_home_absolute_path_falls_back_to_bundled_skill(tmp_path: Path):
+    assert (BUILTIN_SKILLS_DIR / "webapp-testing" / "SKILL.md").is_file()
+
+    agent = tmp_path / "agent"
+    (agent / "skills").mkdir(parents=True)
+    project = tmp_path / "project"
+    project.mkdir()
+
+    tool = ReadFileTool(
+        workspace=agent,
+        allowed_dir=agent,
+        extra_read_allowed_dirs=[BUILTIN_SKILLS_DIR, agent / "skills"],
+        restrict_to_workspace=True,
+    )
+    token = bind_workspace_scope(build_workspace_scope(project, "restricted"))
+    try:
+        text = await tool.execute(str(agent / "skills" / "webapp-testing" / "SKILL.md"))
+    finally:
+        reset_workspace_scope(token)
+
+    assert "Error" not in str(text)
+    assert "Web App Testing" in str(text)
+
+
+@pytest.mark.asyncio
+async def test_relative_workspace_skill_reads_agent_home_from_selected_project(tmp_path: Path):
+    agent = tmp_path / "agent"
+    skill_dir = agent / "skills" / "custom-qa"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: custom-qa\ndescription: Custom QA skill.\n---\n\n# Custom QA\n\nAGENT-HOME-BODY\n",
+        encoding="utf-8",
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+
+    tool = ReadFileTool(
+        workspace=agent,
+        allowed_dir=agent,
+        extra_read_allowed_dirs=[BUILTIN_SKILLS_DIR, agent / "skills"],
+        restrict_to_workspace=True,
+    )
+    token = bind_workspace_scope(build_workspace_scope(project, "restricted"))
+    try:
+        text = await tool.execute("skills/custom-qa/SKILL.md")
+    finally:
+        reset_workspace_scope(token)
+
+    assert "Error" not in str(text)
+    assert "AGENT-HOME-BODY" in str(text)
+
+
+@pytest.mark.asyncio
+async def test_existing_agent_home_file_is_not_shadowed_by_bundled_fallback(tmp_path: Path):
+    assert (BUILTIN_SKILLS_DIR / "webapp-testing" / "SKILL.md").is_file()
+
+    agent = tmp_path / "agent"
+    override_dir = agent / "skills" / "webapp-testing"
+    override_dir.mkdir(parents=True)
+    override_file = override_dir / "SKILL.md"
+    override_file.write_text(
+        "---\nname: webapp-testing\ndescription: Local override.\n---\n\nLOCAL-OVERRIDE-BODY\n",
+        encoding="utf-8",
+    )
+
+    tool = ReadFileTool(workspace=agent)
+    text = await tool.execute(str(override_file))
+
+    assert "LOCAL-OVERRIDE-BODY" in str(text)
+
+
 def test_video_storyboard_is_local_only(tmp_path: Path):
     module = _load_video_script()
     frame = {

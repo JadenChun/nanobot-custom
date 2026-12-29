@@ -560,6 +560,10 @@ class AgentBrowserTool(Tool):
         self._last_launch_attempt = time.monotonic()
         return await self._launch_shared_browser()
 
+    # Read-only CLI documentation commands that never touch a browser session.
+    _DOC_COMMANDS = frozenset({
+        "skills",
+    })
     _META_COMMANDS = frozenset({
         "dashboard",
         "doctor",
@@ -567,14 +571,16 @@ class AgentBrowserTool(Tool):
         "mcp",
         "plugin",
         "session",
-        "skills",
         "upgrade",
-    })
+    }) | _DOC_COMMANDS
 
     def _needs_browser_session(self, args: Sequence[str]) -> bool:
         if any(arg in {"--help", "-h", "--version", "-V"} for arg in args):
             return False
-        first_positional = next((arg for arg in args if not arg.startswith("-")), "")
+        first_positional = next(
+            (arg.strip().lower() for arg in args if arg.strip() and not arg.strip().startswith("-")),
+            "",
+        )
         return first_positional not in self._META_COMMANDS
 
     async def _reset_pinned_tab(self, npx_command: str, cwd: str) -> bool:
@@ -630,7 +636,9 @@ class AgentBrowserTool(Tool):
         desktop_hint = (
             " When Kohaku Desktop is running, the browser is one page per chat that the user "
             "watches live and can click in. It keeps Kohaku's own sign-ins, not the user's Chrome "
-            "profile; tabs, cookies, saved state and recording are unavailable. If the user has "
+            "profile; tabs, cookies, saved state, viewport/device emulation, traces, dashboard, "
+            "and recording are unavailable (use single-page open, click, fill, snapshot, "
+            "screenshot, console, errors, and network requests). If the user has "
             "taken control, wait or ask them to hand it back."
             if self.target in {"auto", "desktop"}
             else ""
@@ -826,17 +834,21 @@ class AgentBrowserTool(Tool):
         desktop: ViewHandle | None = None
         daemon = ""
         if host is not None:
-            first = next((arg for arg in args if not arg.startswith("-")), "")
+            first = next(
+                (arg.strip().lower() for arg in args if arg.strip() and not arg.strip().startswith("-")),
+                "",
+            )
             refusal = (
                 desktop_refusal(args)
                 if needs_session
                 else (f"'{first}' is not available in Kohaku's browser"
-                      if first in self._META_COMMANDS else None)
+                      if first in self._META_COMMANDS and first not in self._DOC_COMMANDS
+                      else None)
             )
             if refusal is not None:
                 return ToolOutcome(
                     content=f"Error: {refusal}",
-                    stop_reason="policy_blocked",
+                    stop_reason="tool_error",
                     policy_metadata={
                         "policy": "desktop_browser",
                         "reason": refusal,

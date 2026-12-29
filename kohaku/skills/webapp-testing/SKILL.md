@@ -58,6 +58,16 @@ kohaku artifacts clean
 
 ## Visible Browser Workflow
 
+### Kohaku Desktop In-App Browser (`target: "desktop"` or `"auto"` in Kohaku Desktop)
+
+When Kohaku Desktop is running with browser target `auto` or `desktop`, `agent_browser` automatically drives Kohaku Desktop's embedded single-page browser panel (tool results report `"browser_session": {"target": "desktop", ...}`). The user already watches this page live and can click in it.
+
+- Start directly with `agent_browser(args=["open", "http://127.0.0.1:3000"])` and `agent_browser(args=["wait", "--load", "networkidle"])`.
+- Supported desktop actions: `open`/`navigate`/`goto`, `back`, `forward`, `reload`, `snapshot`, `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `check`, `uncheck`, `select`, `scroll`, `scrollintoview`, `wait`, `get` (except `get cdp-url`), `is`, `find`, `eval`, `screenshot`, `dialog`, `console`, `errors`, `network requests`, `url`, `title`, and `close`.
+- Unavailable in Kohaku Desktop's single-page browser: `dashboard`, `install`, `tab`, `set viewport`, `set device`, `record`, `trace`, `inspect`, `cookies`, `storage`, and `state`. Skip them and use screenshots (`agent_browser(args=["screenshot"])` or `agent_browser(args=["screenshot", "<path>", "--annotate"])`) for visual evidence. If the user needs mobile device emulation, video recording, or traces, switch the browser target to External or Isolated in Settings, or run Playwright tests.
+
+### External or Isolated Chrome Target
+
 Start the observability dashboard before testing if the user wants live progress:
 
 ```text
@@ -79,7 +89,7 @@ If the browser binary is missing, install it once and retry:
 agent_browser(args=["install"])
 ```
 
-If the user wants the agent to drive an existing Chrome session they can also inspect directly, the shared browser session must be configured by the operator in nanobot config (`tools.agent_browser.cdp_url`, plus `tools.agent_browser.launch_command` when nanobot should start it). When `cdp_url` is reachable the wrapper attaches to it automatically and the shared profile sessions apply. Caller-supplied connection flags (`--cdp`, `--session`, `--pin-tab`, `--no-pin-tab`, `--executable-path`) are blocked; do not pass them.
+If the user wants the agent to drive an existing Chrome session they can also inspect directly, the shared browser session must be configured by the operator in Kohaku config (`tools.agent_browser.cdp_url`, plus `tools.agent_browser.launch_command` when Kohaku should start it). When `cdp_url` is reachable the wrapper attaches to it automatically and the shared profile sessions apply. Caller-supplied connection flags (`--cdp`, `--session`, `--pin-tab`, `--no-pin-tab`, `--executable-path`) are blocked; do not pass them.
 
 ## Standard Test Flow
 
