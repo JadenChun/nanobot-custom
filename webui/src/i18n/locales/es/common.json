@@ -746,7 +746,8 @@
         "linear": "Busca y administra incidencias, proyectos y comentarios de Linear.",
         "github": "Administra repositorios, incidencias y pull requests de GitHub.",
         "supabase": "Consulta y administra proyectos de Supabase.",
-        "cloudflare": "Inspecciona y administra Workers, Pages, DNS y recursos de tu cuenta de Cloudflare."
+        "cloudflare": "Inspecciona y administra Workers, Pages, DNS y recursos de tu cuenta de Cloudflare.",
+        "comfy": "Generación y edición local de imágenes y videos con ComfyUI."
       }
     },
     "api": {

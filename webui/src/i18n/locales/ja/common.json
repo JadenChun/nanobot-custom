@@ -746,7 +746,8 @@
         "linear": "Linear の課題、プロジェクト、コメントを検索・管理します。",
         "github": "GitHub のリポジトリ、Issue、Pull Request を管理します。",
         "supabase": "Supabase プロジェクトを確認・管理します。",
-        "cloudflare": "Cloudflare の Workers、Pages、DNS、およびアカウントリソースを確認・管理します。"
+        "cloudflare": "Cloudflare の Workers、Pages、DNS、およびアカウントリソースを確認・管理します。",
+        "comfy": "ComfyUI を使ってローカルで画像・動画の生成や編集を行います。"
       }
     },
     "api": {

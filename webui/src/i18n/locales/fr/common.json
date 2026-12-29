@@ -746,7 +746,8 @@
         "linear": "Recherchez et gérez les tickets, projets et commentaires Linear.",
         "github": "Gérez les dépôts, tickets et pull requests GitHub.",
         "supabase": "Consultez et gérez les projets Supabase.",
-        "cloudflare": "Inspectez et gérez vos Workers, Pages, DNS et ressources de compte Cloudflare."
+        "cloudflare": "Inspectez et gérez vos Workers, Pages, DNS et ressources de compte Cloudflare.",
+        "comfy": "Génération et édition locales d'images et de vidéos avec ComfyUI."
       }
     },
     "api": {

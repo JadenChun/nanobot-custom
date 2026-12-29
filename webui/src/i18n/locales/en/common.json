@@ -550,7 +550,8 @@
         "linear": "Find and manage Linear issues, projects, and comments.",
         "github": "Manage GitHub repositories, issues, and pull requests.",
         "supabase": "Inspect and manage Supabase projects.",
-        "cloudflare": "Inspect and manage Cloudflare Workers, Pages, DNS, and account resources."
+        "cloudflare": "Inspect and manage Cloudflare Workers, Pages, DNS, and account resources.",
+        "comfy": "Local image, edit, and video generation through ComfyUI."
       }
     },
     "values": {

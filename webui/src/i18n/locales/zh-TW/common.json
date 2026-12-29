@@ -746,7 +746,8 @@
         "linear": "尋找和管理 Linear 議題、專案和留言。",
         "github": "管理 GitHub 儲存庫、議題和 Pull Request。",
         "supabase": "查看並管理 Supabase 專案。",
-        "cloudflare": "查看並管理 Cloudflare Workers、Pages、DNS 與帳戶資源。"
+        "cloudflare": "查看並管理 Cloudflare Workers、Pages、DNS 與帳戶資源。",
+        "comfy": "透過 ComfyUI 進行本地圖片、編輯與影片生成。"
       }
     },
     "api": {

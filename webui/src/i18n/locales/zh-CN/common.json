@@ -550,7 +550,8 @@
         "linear": "查找和管理 Linear 议题、项目和评论。",
         "github": "管理 GitHub 仓库、议题和拉取请求。",
         "supabase": "查看和管理 Supabase 项目。",
-        "cloudflare": "查看和管理 Cloudflare Workers、Pages、DNS 及账户资源。"
+        "cloudflare": "查看和管理 Cloudflare Workers、Pages、DNS 及账户资源。",
+        "comfy": "通过 ComfyUI 进行本地图像、编辑和视频生成。"
       }
     },
     "values": {

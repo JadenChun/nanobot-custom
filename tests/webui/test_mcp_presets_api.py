@@ -934,3 +934,53 @@ async def test_cloudflare_preset_matches_existing_oauth_config_and_preserves_acc
     assert rows[0]["auth"] == "oauth"
     assert rows[0]["required_fields"] == []
     assert rows[0]["access_mode"] == "full"
+
+
+def test_custom_comfy_mcp_uses_comfyui_branding_and_keeps_custom_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_config(tmp_path, monkeypatch)
+    config_path = tmp_path / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["tools"] = {
+        "mcpServers": {
+            "comfy": {
+                "type": "stdio",
+                "command": "node",
+                "args": ["/opt/comfy/server.js"],
+            },
+            "comfyui": {
+                "type": "stdio",
+                "command": "node",
+                "args": ["/opt/comfyui/server.js"],
+            },
+            "my-local-mcp": {
+                "type": "stdio",
+                "command": "node",
+                "args": ["/opt/custom/server.js"],
+            },
+        }
+    }
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    by_name = {item["name"]: item for item in mcp_presets_payload()["presets"]}
+    expected_logo = "https://www.google.com/s2/favicons?domain=comfy.org&sz=64"
+    for name in ("comfy", "comfyui"):
+        row = by_name[name]
+        assert row["source"] == "custom"
+        assert row["display_name"] == "ComfyUI"
+        assert row["logo_url"] == expected_logo
+        assert row["brand_color"] == "#211927"
+        assert row["docs_url"] == "https://docs.comfy.org/"
+        assert row["manifest"]["display_name"] == "ComfyUI"
+        assert row["manifest"]["logo_url"] == expected_logo
+        assert row["manifest"]["brand_color"] == "#211927"
+        assert row["manifest"]["docs_url"] == "https://docs.comfy.org/"
+
+    plain = by_name["my-local-mcp"]
+    assert plain["source"] == "custom"
+    assert plain["display_name"] == "my-local-mcp"
+    assert plain["logo_url"] is None
+    assert plain["brand_color"] == "#64748B"
+    assert plain["docs_url"] == ""

@@ -204,6 +204,34 @@ def test_payload_uses_anygen_official_domain_for_logo(tmp_path: Path) -> None:
     assert app["logo_url"] == "https://www.google.com/s2/favicons?domain=anygen.io&sz=64"
 
 
+def test_payload_uses_comfy_official_domain_for_logo(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    _write_cache(manager._cache_path("harness"), {"meta": {"updated": "2026-04-16"}, "clis": []})
+    _write_cache(
+        manager._cache_path("public"),
+        {
+            "meta": {"updated": "2026-04-18"},
+            "clis": [
+                {
+                    "name": "comfyui",
+                    "display_name": "ComfyUI",
+                    "description": "Local node-based image and video generation",
+                    "category": "generation",
+                    "install_cmd": "pip install cli-anything-comfyui",
+                    "entry_point": "cli-anything-comfyui",
+                }
+            ],
+        },
+    )
+    _write_cache(manager._cache_path("extensions"), {"meta": {}, "clis": []})
+
+    app = manager.payload()["apps"][0]
+
+    assert app["name"] == "comfyui"
+    assert app["brand_color"] == "#211927"
+    assert app["logo_url"] == "https://www.google.com/s2/favicons?domain=comfy.org&sz=64"
+
+
 def test_payload_resolves_obsidian_agent_cli_brand(tmp_path: Path) -> None:
     manager = _manager(tmp_path)
     _write_cache(

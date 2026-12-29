@@ -62,6 +62,7 @@ _DEFAULT_TEST_TIMEOUT = 20
 _DEFAULT_CUSTOM_TIMEOUT = 30
 _CUSTOM_ACTIONS = {"custom", "import", "import-cursor", "tools"}
 _MCP_RUNTIME_STATUSES = {"connecting", "connected", "failed"}
+_PLUGIN_MCP_PREFIX = "@plugin/"
 
 McpReload = Callable[[], Awaitable[dict[str, Any]]]
 McpRuntimeStatus = Callable[[], Mapping[str, str]]
@@ -106,6 +107,42 @@ class McpPreset:
 
 def _favicon_url(domain: str) -> str:
     return f"https://www.google.com/s2/favicons?domain={domain}&sz=64"
+
+
+@dataclass(frozen=True)
+class _CustomMcpBrand:
+    display_name: str
+    description: str
+    brand_domain: str
+    brand_color: str
+    docs_url: str = ""
+
+
+_CUSTOM_MCP_BRANDS: dict[str, _CustomMcpBrand] = {
+    "comfy": _CustomMcpBrand(
+        display_name="ComfyUI",
+        description="Local image, edit, and video generation through ComfyUI.",
+        brand_domain="comfy.org",
+        brand_color="#211927",
+        docs_url="https://docs.comfy.org/",
+    ),
+}
+
+_CUSTOM_MCP_BRAND_ALIASES: dict[str, str] = {
+    "comfyui": "comfy",
+    "comfy-ui": "comfy",
+    "comfy_ui": "comfy",
+    "comfy-mcp": "comfy",
+    "comfy_mcp": "comfy",
+}
+
+
+def _custom_mcp_brand(name: str) -> _CustomMcpBrand | None:
+    key = name.strip().lower()
+    if not key or key.startswith(_PLUGIN_MCP_PREFIX):
+        return None
+    canonical = _CUSTOM_MCP_BRAND_ALIASES.get(key, key)
+    return _CUSTOM_MCP_BRANDS.get(canonical)
 
 
 MCP_PRESETS: tuple[McpPreset, ...] = (
@@ -876,13 +913,17 @@ def _preset_manifest(preset: McpPreset, *, logo_url: str) -> dict[str, Any]:
 def _custom_manifest(name: str, cfg: MCPServerConfig) -> dict[str, Any]:
     transport = cfg.type or ("stdio" if cfg.command else "streamableHttp")
     managed_paths: list[str] = []
+    brand = _custom_mcp_brand(name)
+    logo_url = _favicon_url(brand.brand_domain) if brand else None
     return app_manifest(
         app_id=name,
-        display_name=name,
-        description="Custom MCP server from kohaku config.",
+        display_name=brand.display_name if brand else name,
+        description=brand.description if brand else "Custom MCP server from kohaku config.",
         category="custom",
         source="mcp-custom",
-        brand_color="#64748B",
+        docs_url=brand.docs_url or None if brand else None,
+        logo_url=logo_url,
+        brand_color=brand.brand_color if brand else "#64748B",
         capabilities=[
             compact_dict({
                 "type": "mcp",
@@ -966,12 +1007,14 @@ def _custom_payload(
     else:
         status = "missing_dependency" if cfg.command and not _command_available(cfg.command) else "configured"
     configured = status != "authorization_required"
+    brand = _custom_mcp_brand(name)
+    logo_url = _favicon_url(brand.brand_domain) if brand else None
     return {
         "name": name,
-        "display_name": name,
+        "display_name": brand.display_name if brand else name,
         "category": "custom",
-        "description": "Custom MCP server from kohaku config.",
-        "docs_url": "",
+        "description": brand.description if brand else "Custom MCP server from kohaku config.",
+        "docs_url": brand.docs_url if brand else "",
         "transport": transport,
         "auth": cfg.auth,
         "requires": "",
@@ -981,8 +1024,8 @@ def _custom_payload(
         "configured": configured,
         "available": configured and _config_available(cfg),
         "status": status,
-        "logo_url": None,
-        "brand_color": "#64748B",
+        "logo_url": logo_url,
+        "brand_color": brand.brand_color if brand else "#64748B",
         "required_fields": [],
         "connection_summary": _connection_summary(cfg),
         "enabled_tools": _tool_allowlist(cfg),
@@ -1016,9 +1059,6 @@ def _agent_plugin_payload(plugin: AgentPlugin) -> dict[str, Any]:
         "connection_summary": ", ".join(plugin.mcp_servers),
         "source": "agent-plugin",
     }
-
-
-_PLUGIN_MCP_PREFIX = "@plugin/"
 
 
 def _plugin_connections(config: Config) -> dict[str, MCPServerConfig]:
