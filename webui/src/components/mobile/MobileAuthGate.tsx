@@ -6,7 +6,7 @@ import {
   checkMobileAccess, onMobileResume, waitForMobileTransport,
   type MobilePairingBridge, type MobilePairingTarget,
 } from "@/lib/mobile-pairing-bridge";
-import type { MobileTransport } from "@/lib/mobile-runtime";
+import { markMobileAccessFresh, type MobileTransport } from "@/lib/mobile-runtime";
 
 import { MobilePairingScreen } from "./MobilePairingScreen";
 import { MobileAuthLayout, MobileReauthScreen } from "./MobileReauthScreen";
@@ -36,7 +36,10 @@ async function verifyTarget(
 
   const access = await checkMobileAccess(pairing, transport, signal);
   if (signal.aborted || access === "unreachable") return reauth;
-  if (access === "ok") return { kind: "ready" };
+  if (access === "ok") {
+    markMobileAccessFresh();
+    return { kind: "ready" };
+  }
   if (access === "repair") {
     try {
       await pairing.logout(true);

@@ -504,6 +504,7 @@ export class KohakuClient {
   private reconnectAttempts = 0;
   private authRetryFailures = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryInFlight: Promise<void> | null = null;
   private readonly shouldReconnect: boolean;
   private readonly maxBackoffMs: number;
   private maxFrameBytes: number | undefined;
@@ -1562,34 +1563,41 @@ export class KohakuClient {
     sock.onclose = (ev) => this.handleClose(sock, ev);
   }
 
-  async retry(): Promise<void> {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.intentionallyClosed = false;
-    this.reconnectAttempts = 0;
-    this.authRetryFailures = 0;
-    // Force-close an existing half-open or wedged socket so manual/resume retry
-    // always establishes a fresh connection instead of returning early in connect().
-    if (this.socket && this.socket.readyState < WS_CLOSING) {
-      const stale = this.socket;
-      this.socket = null;
-      try {
-        stale.close();
-      } catch {
-        // ignore close errors on already-broken sockets
+  retry(): Promise<void> {
+    if (this.retryInFlight !== null) return this.retryInFlight;
+    const promise = (async () => {
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
       }
-    }
-    if (this.options.onReauth) {
-      try {
-        const refreshed = await this.options.onReauth();
-        if (refreshed) this.currentUrl = refreshed;
-      } catch {
-        // Keep the current URL; the notice remains actionable.
+      this.intentionallyClosed = false;
+      this.reconnectAttempts = 0;
+      this.authRetryFailures = 0;
+      // Force-close an existing half-open or wedged socket so manual/resume retry
+      // always establishes a fresh connection instead of returning early in connect().
+      if (this.socket && this.socket.readyState < WS_CLOSING) {
+        const stale = this.socket;
+        this.socket = null;
+        try {
+          stale.close();
+        } catch {
+          // ignore close errors on already-broken sockets
+        }
       }
-    }
-    this.connect();
+      if (this.options.onReauth) {
+        try {
+          const refreshed = await this.options.onReauth();
+          if (refreshed) this.currentUrl = refreshed;
+        } catch {
+          // Keep the current URL; the notice remains actionable.
+        }
+      }
+      this.connect();
+    })();
+    this.retryInFlight = promise.finally(() => {
+      if (this.retryInFlight === promise) this.retryInFlight = null;
+    });
+    return this.retryInFlight;
   }
 
   close(): void {

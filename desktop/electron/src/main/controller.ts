@@ -25,6 +25,8 @@ import type { ShellHost } from "./shell-host";
 
 /** Normal interval between lifecycle status polls of a known gateway. */
 export const STATUS_POLL_INTERVAL = 1_000;
+/** Faster interval while waiting for a newly started gateway to become ready. */
+export const STARTING_STATUS_POLL_INTERVAL = 200;
 /** Upper bound for the poll interval while status checks keep failing. */
 export const STATUS_POLL_MAX_BACKOFF = 8_000;
 /** Consecutive failed polls before an outage becomes user-visible. */
@@ -1061,13 +1063,18 @@ export class Controller implements DesktopController {
     await this.advanceStopResponse();
 
     const now = this.now();
+    const basePollInterval = this.statusHealth.pollInterval();
+    const pollInterval =
+      this.current.state === "starting" && basePollInterval === STATUS_POLL_INTERVAL
+        ? STARTING_STATUS_POLL_INTERVAL
+        : basePollInterval;
     if (
       this.pendingStart === null &&
       this.pendingStop === null &&
       !this.quitRequested &&
       !this.uncertainStop &&
       this.handle !== null &&
-      now - this.lastStatusPoll >= this.statusHealth.pollInterval()
+      now - this.lastStatusPoll >= pollInterval
     ) {
       await this.pollKnownStatus();
     }

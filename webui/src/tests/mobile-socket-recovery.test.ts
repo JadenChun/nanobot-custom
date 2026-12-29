@@ -120,4 +120,54 @@ describe("KohakuClient with the actual mobile socket adapter", () => {
       await flushSocketWork();
     }
   });
+
+  it("skips a duplicate refresh on handshake immediately after recover() or markAccessFresh()", async () => {
+    let listener: ((event: MobileEvent) => void) | null = null;
+    const transport: MobileTransport = {
+      start: vi.fn(async () => undefined),
+      status: vi.fn(async () => ({})),
+      http: vi.fn(async () => {
+        queueMicrotask(() => {
+          listener?.({
+            type: "http_response",
+            request_id: 1,
+            status: 200,
+            headers: {},
+            body_base64: btoa(JSON.stringify({ capabilities: {} })),
+          });
+        });
+        return 1;
+      }),
+      cancel: vi.fn(async () => undefined),
+      onEvent: vi.fn(async (callback) => {
+        listener = callback;
+        return () => { listener = null; };
+      }),
+      openLogin: vi.fn(async () => undefined),
+      refresh: vi.fn(async () => true),
+      wsOpen: vi.fn(async () => 1),
+      wsSend: vi.fn(async () => undefined),
+      wsClose: vi.fn(async () => undefined),
+      wsPing: vi.fn(async () => false),
+      stop: vi.fn(async () => undefined),
+    };
+    const runtime = createMobileRuntime(transport);
+    try {
+      const socket = runtime.createWebSocket("wss://host/mobile/v1/ws");
+      await flushSocketWork();
+      expect(socket.readyState).toBe(1);
+
+      await runtime.recover();
+      expect(transport.refresh).toHaveBeenCalledTimes(1);
+
+      await runtime.handshake();
+      expect(transport.refresh).toHaveBeenCalledTimes(1);
+
+      runtime.markAccessFresh?.();
+      await runtime.handshake();
+      expect(transport.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      runtime.dispose();
+    }
+  });
 });

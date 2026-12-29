@@ -152,7 +152,7 @@ func (c *Core) WSClose(wsID uint64) error {
 	return nil
 }
 
-// WSPing sends one protocol ping and waits for its pong within five seconds.
+// WSPing sends one protocol ping and waits for its pong within two seconds.
 // If the ping fails, the dead session is closed so subsequent WSOpen calls do
 // not fail with ErrBusy against a zombie socket.
 func (c *Core) WSPing(wsID uint64) error {
@@ -162,7 +162,7 @@ func (c *Core) WSPing(wsID uint64) error {
 	if session == nil || session.id != wsID {
 		return ErrNotFound
 	}
-	ctx, cancel := context.WithTimeout(session.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(session.ctx, 2*time.Second)
 	defer cancel()
 	if err := session.conn.Ping(ctx); err != nil {
 		session.close(websocket.StatusAbnormalClosure, "ping failed")

@@ -130,6 +130,15 @@ class _ProcessBusObserver:
         self._loop.call_soon_threadsafe(self._bus.publish_nowait, event)
 
 
+async def _connect_mcp_background(provider: MCPProvider) -> None:
+    try:
+        await provider.connect()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Background MCP connection failed")
+
+
 class _MCPReadinessHook(AgentHook):
     """Retry application-owned MCP connections before the runner reads tools."""
 
@@ -934,6 +943,7 @@ def _run_gateway(
         local_trigger_task: asyncio.Task[None] | None = None
         identity_publish_task: asyncio.Task[None] | None = None
         token_warmup_task: asyncio.Task[None] | None = None
+        mcp_connect_task: asyncio.Task[None] | None = None
         projects_retention: ProjectsRetentionRuntime | None = None
         shutdown = asyncio.Event()
         processes = None
@@ -1018,7 +1028,6 @@ def _run_gateway(
                 mode="skip" if desktop_managed else webui_bundle_mode,
                 webui_static_dist=webui_static_dist,
             )
-            await handle.mcp.connect()
             assert recovery is not None
             await recovery.scan()
             from kohaku.board import Board
@@ -1261,6 +1270,7 @@ def _run_gateway(
                             )
                         )
                 channel_tasks.append(asyncio.create_task(channels.start_all()))
+                mcp_connect_task = asyncio.create_task(_connect_mcp_background(handle.mcp))
                 tasks.extend([
                     asyncio.create_task(
                         watch_config_file(
@@ -1330,6 +1340,10 @@ def _run_gateway(
                 await projects_retention.close()
             if dispatch_runtime is not None:
                 await dispatch_runtime.close()
+            if mcp_connect_task is not None and not mcp_connect_task.done():
+                mcp_connect_task.cancel()
+                with suppress(BaseException):
+                    await mcp_connect_task
             if token_warmup_task is not None and not token_warmup_task.done():
                 token_warmup_task.cancel()
                 with suppress(asyncio.CancelledError, Exception):

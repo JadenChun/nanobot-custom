@@ -2590,12 +2590,20 @@ function Shell({
   useEffect(() => {
     const reviveIfDisconnected = () => {
       if (document.visibilityState !== "visible") return;
-      if (client.status === "error" || client.status === "closed") {
+      if (
+        client.status === "error"
+        || client.status === "closed"
+        || client.status === "reconnecting"
+      ) {
         void client.retry();
       }
     };
     const reviveOnOnline = () => {
-      if (client.status === "error" || client.status === "closed") {
+      if (
+        client.status === "error"
+        || client.status === "closed"
+        || client.status === "reconnecting"
+      ) {
         void client.retry();
       }
     };

@@ -119,6 +119,8 @@ class DesktopAdapter:
         self._runtime: GatewayRuntime | None = None
         # The desktop app process this adapter published the browser descriptor for.
         self._browser_host_pid: int | None = None
+        # Cache verified webui assets per (gateway_id, origin) so bootstrap and polls don't re-download them.
+        self._verified_assets_key: tuple[str, str] | None = None
 
     def handle(self, op: str, params: dict[str, object]) -> dict[str, object]:
         if op == "prepare_default_config":
@@ -159,6 +161,7 @@ class DesktopAdapter:
             runtime.release_desktop_lease()
         self._selection = None
         self._runtime = None
+        self._verified_assets_key = None
 
     def _hello(self, params: dict[str, object]) -> dict[str, object]:
         raw_config = params.get("config_path")
@@ -466,10 +469,13 @@ class DesktopAdapter:
         health_object = cast(dict[str, object], health)
         if health_object.get("ready") is not True:
             return False, "gateway_unavailable"
-        try:
-            _probe_assets(selection, deadline=deadline)
-        except DesktopError as exc:
-            return False, exc.code
+        assets_key = (identity.gateway_id, selection.origin)
+        if self._verified_assets_key != assets_key:
+            try:
+                _probe_assets(selection, deadline=deadline)
+            except DesktopError as exc:
+                return False, exc.code
+            self._verified_assets_key = assets_key
         try:
             terminal_status, terminal = _request_json(
                 selection.websocket.host,

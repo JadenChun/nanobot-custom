@@ -1602,3 +1602,49 @@ def test_browser_host_requires_hello(tmp_path: Path) -> None:
         DesktopAdapter().handle("browser_host", _browser_host_params("h"))
 
     assert error.value.code == "hello_required"
+
+
+def test_ready_caches_verified_assets_per_gateway_and_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import cast
+
+    from kohaku.desktop import adapter as adapter_module
+
+    adapter = DesktopAdapter()
+    _hello(adapter, tmp_path)
+    selection = adapter._selection
+    assert selection is not None
+    identity = SimpleNamespace(
+        starting=False,
+        gateway_id="gw-1",
+        backend_version=adapter_module.__version__,
+        capability=adapter_module._CAPABILITY,
+        python_executable=sys.executable,
+    )
+    probes = 0
+
+    def fake_probe(_sel: Any, *, deadline: float) -> None:
+        nonlocal probes
+        probes += 1
+
+    def fake_request_json(_host: str, _port: int, path: str, **_kwargs: Any) -> tuple[int, object]:
+        if path == "/health":
+            return 200, {"ready": True}
+        if path == "/webui/terminal":
+            return 200, {"protocolVersion": 1, "gatewayId": identity.gateway_id}
+        raise AssertionError(path)
+
+    monkeypatch.setattr(adapter_module, "_probe_assets", fake_probe)
+    monkeypatch.setattr(adapter_module, "_request_json", fake_request_json)
+
+    assert adapter._ready(selection, cast(Any, identity)) == (True, "gateway_ready")
+    assert adapter._ready(selection, cast(Any, identity)) == (True, "gateway_ready")
+    assert probes == 1
+
+    identity.gateway_id = "gw-2"
+    assert adapter._ready(selection, cast(Any, identity)) == (True, "gateway_ready")
+    assert probes == 2
+
+    adapter.close()
+    assert adapter._verified_assets_key is None

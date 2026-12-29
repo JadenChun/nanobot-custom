@@ -71,6 +71,8 @@ export interface MobileRuntime {
   recover(): Promise<void>;
   /** Refresh access and retire live sockets for the owning client's reconnect. */
   renew(): Promise<void>;
+  /** Mark the current access token as freshly verified so an immediate handshake skips rotation. */
+  markAccessFresh?(): void;
   dispose?(): void;
 }
 
@@ -115,6 +117,10 @@ export function isMobileRuntimeActive(): boolean {
 
 export function recoverMobileRuntime(): Promise<void> {
   return installedMobileRuntime?.recover() ?? Promise.resolve();
+}
+
+export function markMobileAccessFresh(): void {
+  installedMobileRuntime?.markAccessFresh?.();
 }
 
 export function resetMobileRuntime(): void {
@@ -317,6 +323,9 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
       scheduleRenewal(payload);
       return payload;
     },
+    markAccessFresh() {
+      lastRefreshedAt = Date.now();
+    },
     async read(path = "/mobile/v1/read") {
       const response = await request({ operation: "mobile_read", method: "GET", path });
       if (response.status !== 200) throw new MobileRuntimeError(`read_status_${response.status}`);
@@ -329,7 +338,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
     },
     createWebSocket(url) {
       if (disposed) throw new MobileRuntimeError("mobile runtime disposed");
-      const socket = new MobileWebSocket(runtime, url, orderSocketWork, credentialMaintenance);
+      const socket = new MobileWebSocket(runtime, url, orderSocketWork, credentialMaintenance, refreshCredentials);
       sockets.add(socket);
       return socket as unknown as WebSocket;
     },
@@ -420,6 +429,7 @@ class MobileWebSocket {
     url: string,
     private orderSocketWork: (work: () => Promise<void>) => Promise<void>,
     private credentialsReady: Promise<void>,
+    private refreshCredentials: () => Promise<boolean>,
   ) {
     this.url = url;
     const parsed = new URL(url);
@@ -456,7 +466,7 @@ class MobileWebSocket {
       if (healthy) return;
       confirmedDead = true;
     }
-    const refreshed = await this.runtime.transport.refresh().catch(() => false);
+    const refreshed = await this.refreshCredentials();
     if (this.retired) return;
     // If ping already proved the native socket is dead, close it even when
     // refresh fails (e.g., Tailscale still waking up) so the client transitions
