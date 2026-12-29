@@ -380,9 +380,10 @@ describe("ChatList", () => {
 
     expect(screen.getByRole("region", { name: "nanobot-bench" })).toBeInTheDocument();
     expect(projectSurface).toHaveClass(
-      "rounded-es-[16px]",
-      "border-s-2",
+      "ml-3",
+      "border-s",
       "border-sidebar-foreground/10",
+      "pl-1.5",
     );
     expect(within(nanobotSection).getByText("Alpha task")).toBeInTheDocument();
     expect(
@@ -590,12 +591,11 @@ describe("ChatList", () => {
     );
 
     const projectButton = screen.getByRole("button", { name: "Alpha project" });
-    const disclosureButton = screen.getByRole("button", {
+    expect(screen.queryByRole("button", {
       name: "Projects: Alpha project",
-    });
+    })).not.toBeInTheDocument();
     expect(projectButton).toHaveAttribute("aria-expanded", "true");
-    expect(disclosureButton).toHaveAttribute("aria-expanded", "true");
-    const expandedIcon = disclosureButton
+    const expandedIcon = projectButton
       .querySelector("[data-sidebar-project-disclosure-icon]");
     expect(expandedIcon).toHaveClass(
       "transition-transform",
@@ -604,18 +604,16 @@ describe("ChatList", () => {
       "motion-reduce:transition-none",
     );
     expect(expandedIcon).not.toHaveClass("-rotate-90");
-    expect(screen.getByRole("button", { name: "Topic actions for Alpha project" })
-      .compareDocumentPosition(disclosureButton) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy();
+    expect(expandedIcon).toHaveAttribute("aria-hidden", "true");
 
-    fireEvent.click(disclosureButton);
+    fireEvent.click(projectButton);
     expect(onToggleGroup).toHaveBeenCalledWith("project:/Users/me/alpha");
     collapsed = true;
     rerender(
       <ChatList {...props} collapsedGroups={{ "project:/Users/me/alpha": true }} />,
     );
 
-    expect(screen.getByRole("button", { name: "Projects: Alpha project" })
+    expect(screen.getByRole("button", { name: "Alpha project" })
       .querySelector("[data-sidebar-project-disclosure-icon]"))
       .toHaveClass("-rotate-90");
     expect(projectButton).toHaveAttribute("aria-expanded", "false");

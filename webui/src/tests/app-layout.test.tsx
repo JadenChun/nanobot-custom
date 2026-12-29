@@ -3996,14 +3996,17 @@ describe("App layout", () => {
       const page = within(await screen.findByRole("region", { name: board ? "Board" : "Projects" }));
       expect(window.location.hash).toContain("#/projects");
       if (board) {
-        expect(page.getByRole("heading", { name: "Notes" })).toBeInTheDocument();
-        expect(page.getByRole("heading", { name: "Reminders" })).toBeInTheDocument();
+        fireEvent.click(page.getByRole("tab", { name: "Notes" }));
+        expect(page.getByRole("tabpanel", { name: "Notes" })).toBeInTheDocument();
+        fireEvent.click(page.getByRole("tab", { name: "Reminders" }));
+        expect(page.getByRole("tabpanel", { name: "Reminders" })).toBeInTheDocument();
+        if (superagent) fireEvent.click(page.getByRole("tab", { name: "Projects" }));
       }
       expect(Boolean(page.queryByRole("heading", { name: "Projects" }))).toBe(superagent);
       expect(Boolean(page.queryByRole("button", { name: "New project" }))).toBe(superagent);
     });
 
-    it("keeps the collapsed rail New chat control when SuperAgent is enabled", async () => {
+    it("omits the extra collapsed rail New chat control and connection badge when SuperAgent is enabled", async () => {
       enableSuperAgent();
       mockSessions = [existingChat];
       stubDesktopMatchMedia();
@@ -4019,6 +4022,7 @@ describe("App layout", () => {
         "aria-keyshortcuts",
         "Meta+Shift+O Control+Shift+O",
       );
+      expect(within(sidebar).queryByRole("status")).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
       const sidebarAside = container.querySelector('aside[data-testid="host-sidebar-flow"]') as HTMLElement;
@@ -4026,18 +4030,12 @@ describe("App layout", () => {
 
       const rail = screen.getByRole("navigation", { name: "Sidebar navigation" });
       expect(within(rail).queryByTestId("sidebar-new-manual-chat")).not.toBeInTheDocument();
-      const railNewChat = within(rail).getByRole("button", { name: "New chat" });
+      expect(within(rail).queryByRole("button", { name: "New chat" })).not.toBeInTheDocument();
+      expect(within(rail).queryByRole("status")).not.toBeInTheDocument();
+      expect(within(rail).getByRole("button", { name: "Kohaku" })).toHaveAttribute("aria-current", "page");
+      expect(within(rail).getByRole("button", { name: "Projects" })).toBeInTheDocument();
       const railSearch = within(rail).getByRole("button", { name: "Search" });
-      expect(railNewChat).toHaveAttribute("title", "New chat (Ctrl+Shift+O)");
-      expect(railNewChat).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+O Control+Shift+O");
-      expect(railNewChat).toHaveClass("touch-target", "h-8", "w-9");
       expect(railSearch).toHaveClass("touch-target", "h-8", "w-9");
-
-      fireEvent.click(railNewChat);
-      await waitFor(() => expect(window.location.hash).toBe("#/new"));
-      expect(within(rail).getByRole("button", { name: "Kohaku" })).not.toHaveAttribute("aria-current");
-      expect(within(rail).getByRole("button", { name: "New chat" })).toHaveAttribute("aria-current", "page");
-      expect(screen.queryByTestId("live-work-strip")).not.toBeInTheDocument();
     });
 
     it("shows the Kohaku conversation only on the Kohaku button and can start a fresh one", async () => {

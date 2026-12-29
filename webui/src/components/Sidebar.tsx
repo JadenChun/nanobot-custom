@@ -25,7 +25,6 @@ import {
   type SidebarActivityState,
   type SidebarDeleteItem,
 } from "@/components/ChatList";
-import { ConnectionBadge } from "@/components/ConnectionBadge";
 import { SidebarQuotaWidget } from "@/components/SidebarQuotaWidget";
 import {
   SIDEBAR_SELECTION_ACTION_ITEM_CLASS,
@@ -129,9 +128,9 @@ export function Sidebar(props: SidebarProps) {
   const homeEnabled = Boolean(props.onGoHome);
   const homeActive = homeEnabled && Boolean(props.homeActive);
   const projectsActive = Boolean(props.projectsActive);
-  // With Home enabled, the expanded sidebar offers New chat beside "Chats";
-  // the collapsed rail keeps a full-size New chat button.
-  const showNewChatAction = !homeEnabled || collapsed;
+  // With Home enabled, New chat lives beside "Chats" in the expanded sidebar;
+  // don't add another New chat button on the collapsed rail.
+  const showNewChatAction = !homeEnabled;
   const activeActionId = homeActive
     ? "kohaku-home"
     : showNewChatAction && props.newChatActive
@@ -413,13 +412,13 @@ export function Sidebar(props: SidebarProps) {
         collapsed={collapsed}
         enabled={props.settingsAvailable !== false}
       />
-      <div
-        className={cn(
-          "flex items-center gap-1 bg-sidebar/55 px-2.5 py-3 text-xs",
-          collapsed && "w-14 flex-col px-0",
-        )}
-      >
-        {props.settingsAvailable !== false ? (
+      {props.settingsAvailable !== false ? (
+        <div
+          className={cn(
+            "flex items-center gap-1 bg-sidebar/55 px-2.5 py-3 text-xs",
+            collapsed && "w-14 flex-col px-0",
+          )}
+        >
           <SidebarActionButton
             collapsed={collapsed}
             label={t("sidebar.settings")}
@@ -428,9 +427,8 @@ export function Sidebar(props: SidebarProps) {
             className={collapsed ? undefined : "flex-1"}
             icon={<Settings className="h-4 w-4" />}
           />
-        ) : null}
-        <ConnectionBadge />
-      </div>
+        </div>
+      ) : null}
       </nav>
     </TooltipProvider>
   );

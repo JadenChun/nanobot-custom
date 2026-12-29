@@ -509,6 +509,7 @@ export const ChatList = memo(function ChatList({
                     <ProjectGroupHeader
                       label={group.label}
                       path={group.projectPath}
+                      sessionCount={group.sessions.length}
                       actionMenuId={`project:${group.id}`}
                       actionMenus={actionMenus}
                       collapsed={projectCollapsed}
@@ -535,7 +536,7 @@ export const ChatList = memo(function ChatList({
                   data-sidebar-project-surface={group.kind === "project" ? "true" : undefined}
                   className={cn(
                     group.kind === "project"
-                      && "rounded-es-[16px] border-s-2 border-sidebar-foreground/10 pb-1",
+                      && "ml-3 mt-0.5 border-s border-sidebar-foreground/10 pl-1.5 pb-0.5",
                   )}
                 >
                   <ul className="space-y-0.5">
@@ -897,6 +898,7 @@ function TemporaryChatSection({
 function ProjectGroupHeader({
   label,
   path,
+  sessionCount = 0,
   actionMenuId,
   actionMenus,
   collapsed,
@@ -908,6 +910,7 @@ function ProjectGroupHeader({
 }: {
   label: string;
   path?: string;
+  sessionCount?: number;
   actionMenuId: string;
   actionMenus: SidebarActionMenuController;
   collapsed: boolean;
@@ -923,13 +926,20 @@ function ProjectGroupHeader({
       type="button"
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+      className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
     >
-      <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <ChevronDown
+        data-sidebar-project-disclosure-icon
+        aria-hidden
+        className={cn(
+          "h-3 w-3 shrink-0 text-muted-foreground/55 transition-transform duration-200 ease-out motion-reduce:transition-none",
+          collapsed && "-rotate-90",
+        )}
+      />
+      <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground/75" aria-hidden />
       <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
-  const disclosureLabel = `${t("chat.groups.projects")}: ${label}`;
 
   return (
       <div
@@ -937,7 +947,7 @@ function ProjectGroupHeader({
           ? (event) => actionMenus.openFromContextMenu(event, actionMenuId)
           : undefined}
         className={cn(
-          "group flex min-h-8 min-w-0 items-center gap-1 rounded-xl px-2 text-[12px] font-medium text-muted-foreground/85",
+          "group flex min-h-7 min-w-0 items-center gap-1 rounded-lg px-1.5 text-[12.5px] font-medium text-sidebar-foreground/85",
           "transition-colors duration-150 ease-out motion-reduce:transition-none",
           "hover:bg-sidebar-foreground/[0.04] hover:text-sidebar-foreground dark:hover:bg-white/[0.06]",
           actionMenus.openId === actionMenuId
@@ -952,6 +962,11 @@ function ProjectGroupHeader({
             </TooltipContent>
           </Tooltip>
         ) : projectButton}
+        {collapsed && sessionCount > 0 ? (
+          <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground/50">
+            {sessionCount}
+          </span>
+        ) : null}
         {updatedAt ? (
           <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground/55">
             {relativeTime(updatedAt)}
@@ -965,11 +980,13 @@ function ProjectGroupHeader({
           >
             <DropdownMenuTrigger
               className={cn(
-                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60 transition-colors duration-150 ease-out motion-reduce:transition-none",
-                "group-hover:text-muted-foreground/85",
+                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/60",
+                "opacity-0 transition-[opacity,background-color,color] duration-150 ease-out motion-reduce:transition-none",
+                "group-hover:opacity-100 group-hover:text-muted-foreground/85",
                 "hover:bg-sidebar-foreground/[0.08] hover:text-sidebar-foreground dark:hover:bg-white/[0.1]",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
-                "data-[state=open]:bg-sidebar-foreground/[0.08] data-[state=open]:text-sidebar-foreground dark:data-[state=open]:bg-white/[0.1]",
+                "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
+                "data-[state=open]:opacity-100 data-[state=open]:bg-sidebar-foreground/[0.08] data-[state=open]:text-sidebar-foreground dark:data-[state=open]:bg-white/[0.1]",
+                "[@media(hover:none)]:opacity-100",
               )}
               aria-label={t("chat.actions", { title: label })}
               onClick={(event) => event.stopPropagation()}
@@ -997,31 +1014,6 @@ function ProjectGroupHeader({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-        <SidebarItemTooltip label={disclosureLabel}>
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            aria-label={disclosureLabel}
-            onClick={onToggle}
-            className={cn(
-              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
-              "text-muted-foreground/60 transition-[background-color,color,transform] duration-150 ease-out",
-              "group-hover:text-muted-foreground/85",
-              "hover:bg-sidebar-foreground/[0.08] hover:text-sidebar-foreground dark:hover:bg-white/[0.1] active:scale-[0.96]",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:text-sidebar-foreground",
-              "motion-reduce:transition-none motion-reduce:active:scale-100",
-            )}
-          >
-            <ChevronDown
-              data-sidebar-project-disclosure-icon
-              aria-hidden
-              className={cn(
-                "h-3.5 w-3.5 transition-transform duration-200 ease-out motion-reduce:transition-none",
-                collapsed && "-rotate-90",
-              )}
-            />
-          </button>
-        </SidebarItemTooltip>
       </div>
   );
 }
