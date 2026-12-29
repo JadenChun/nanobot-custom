@@ -49,7 +49,7 @@ class PlanToolConfig(Base):
     - ``off``: not registered, so neither the tool nor its guidance reaches the prompt.
     """
 
-    mode: PlanMode = "auto"
+    mode: PlanMode = "on"
 
 
 def _validate_plan(plan: object, explanation: object) -> tuple[list[dict[str, str]], str] | str:
@@ -130,7 +130,7 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
         sessions: SessionManager,
         bus: MessageBus | None = None,
         *,
-        mode: PlanMode = "auto",
+        mode: PlanMode = "on",
     ) -> None:
         GoalToolsMixin.__init__(self, sessions, bus)
         self._mode: PlanMode = mode

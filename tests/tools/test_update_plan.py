@@ -411,7 +411,7 @@ async def test_failed_validation_publishes_nothing(tmp_path):
 
 
 def test_plan_mode_config_defaults_aliases_and_validation():
-    assert ToolsConfig().plan == PlanToolConfig(mode="auto")
+    assert ToolsConfig().plan == PlanToolConfig(mode="on")
     assert ToolsConfig.model_validate({"plan": {"mode": "on"}}).plan.mode == "on"
     assert Config.model_validate({"tools": {"plan": {"mode": "off"}}}).tools.plan.mode == "off"
     with pytest.raises(ValueError):

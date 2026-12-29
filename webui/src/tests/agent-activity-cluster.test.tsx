@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentActivityCluster } from "@/components/thread/AgentActivityCluster";
 import { preloadMarkdownText } from "@/components/MarkdownText";
@@ -139,6 +139,14 @@ function installReducedMotion() {
   };
 }
 
+function enableVerboseLiveActivity(): void {
+  writeLocalPreferences({ ...DEFAULT_LOCAL_PREFS, activityMode: "expanded" });
+}
+
+afterEach(() => {
+  window.localStorage.clear();
+});
+
 describe("AgentActivityCluster", () => {
   it("shows model retries in the existing live activity header", () => {
     render(
@@ -190,6 +198,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("jumps to the latest activity when opened", () => {
+    enableVerboseLiveActivity();
     const raf = installAnimationFrameQueue();
     try {
       render(
@@ -218,6 +227,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("follows new reasoning and tool activity while the user is at the bottom", () => {
+    enableVerboseLiveActivity();
     const raf = installAnimationFrameQueue();
     try {
       const { rerender } = render(
@@ -269,6 +279,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("does not pull the user down after they scroll up inside the activity pane", () => {
+    enableVerboseLiveActivity();
     const raf = installAnimationFrameQueue();
     try {
       const { rerender } = render(
@@ -316,6 +327,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("feathers only the activity edges with clipped content", () => {
+    enableVerboseLiveActivity();
     const raf = installAnimationFrameQueue();
     try {
       render(
@@ -429,7 +441,11 @@ describe("AgentActivityCluster", () => {
           hasBodyBelow
         />,
       );
-      expect(screen.getByTestId("agent-activity-scroll")).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-activity-scroll")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Working" })).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
 
       rerender(
         <AgentActivityCluster
@@ -443,10 +459,6 @@ describe("AgentActivityCluster", () => {
         />,
       );
 
-      expect(screen.getByTestId("agent-activity-scroll")).toBeInTheDocument();
-      act(() => {
-        vi.advanceTimersByTime(301);
-      });
       expect(screen.queryByTestId("agent-activity-scroll")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Worked" })).toHaveAttribute(
         "aria-expanded",
@@ -455,6 +467,45 @@ describe("AgentActivityCluster", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("opens the live tool timeline when Activity detail is set to expanded and closes immediately on completion", () => {
+    enableVerboseLiveActivity();
+    const liveReasoning: UIMessage = {
+      id: "r-verbose",
+      role: "assistant",
+      content: "",
+      reasoning: "streaming detail",
+      reasoningStreaming: true,
+      isStreaming: true,
+      createdAt: 1,
+    };
+    const { rerender } = render(
+      <AgentActivityCluster
+        messages={[liveReasoning]}
+        isTurnStreaming
+        hasBodyBelow
+      />,
+    );
+    expect(screen.getByTestId("agent-activity-scroll")).toBeInTheDocument();
+
+    rerender(
+      <AgentActivityCluster
+        messages={[{
+          ...liveReasoning,
+          reasoningStreaming: false,
+          isStreaming: false,
+        }]}
+        isTurnStreaming={false}
+        hasBodyBelow
+      />,
+    );
+
+    expect(screen.queryByTestId("agent-activity-scroll")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Worked" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 
   it("keeps chevron color feedback faster than the drawer rotation", () => {
@@ -524,7 +575,7 @@ describe("AgentActivityCluster", () => {
       );
 
       const live = screen.getByRole("button", { name: "Working · 12s" });
-      expect(live).toHaveAttribute("aria-expanded", "true");
+      expect(live).toHaveAttribute("aria-expanded", "false");
 
       act(() => { vi.advanceTimersByTime(3_000); });
       expect(screen.getByRole("button", { name: "Working · 15s" })).toBeInTheDocument();
@@ -534,6 +585,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("uses the larger preview height while live and when completed activity is expanded", () => {
+    enableVerboseLiveActivity();
     const { rerender } = render(
       <AgentActivityCluster
         messages={activityMessages()}
@@ -552,6 +604,7 @@ describe("AgentActivityCluster", () => {
         turnLatencyMs={12_400}
       />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "Worked for 12s" }));
     expect(screen.getByTestId("agent-activity-scroll")).toHaveClass("max-h-[min(60vh,520px)]");
   });
 
@@ -679,6 +732,7 @@ describe("AgentActivityCluster", () => {
         .toBeTruthy();
     };
 
+    enableVerboseLiveActivity();
     const { rerender } = render(
       <AgentActivityCluster
         messages={[before, fileEdit("editing"), after]}
@@ -1382,6 +1436,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("renders streaming reasoning as a Thinking… row with its live body below", () => {
+    enableVerboseLiveActivity();
     render(
       <AgentActivityCluster
         messages={[{
@@ -1515,6 +1570,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("shows live ComfyUI progress text and percentage on the running MCP row", () => {
+    enableVerboseLiveActivity();
     render(
       <AgentActivityCluster
         messages={[{
@@ -2367,6 +2423,7 @@ describe("AgentActivityCluster", () => {
   });
 
   it("discloses full shell commands, MCP parameters/errors, and grouped tool items underneath each action line", () => {
+    enableVerboseLiveActivity();
     const execLine = 'exec({"command":"cd /tmp/work && python3 run.py\\nAPI_KEY=sk-proj-secret1234567890 echo done"})';
     const mcpLine = 'mcp_comfy_generate_image({"workflow":"qwen_image_2_1","width":720,"height":1280})';
     const readA = 'read_file({"path":"/home/alice/project/a.ts"})';
@@ -2431,5 +2488,83 @@ describe("AgentActivityCluster", () => {
     const readBody = document.getElementById(readToggle.getAttribute("aria-controls")!)!;
     expect(readBody).toHaveTextContent("~/project/a.ts");
     expect(readBody).toHaveTextContent("~/project/b.ts");
+  });
+
+  it("shows the running tool label on the collapsed live header and keeps expanded tool groups mounted during rapid appends", () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = 1_800_000_000_000;
+      vi.setSystemTime(startedAt + 5_000);
+      const readA = 'read_file({"path":"/Users/test/project/a.ts"})';
+      const readB = 'read_file({"path":"/Users/test/project/b.ts"})';
+      const mcpLine = 'mcp_comfy_generate_video({"workflow":"wan"})';
+
+      const { rerender } = render(
+        <AgentActivityCluster
+          messages={[{
+            id: "t-live-collapsed",
+            role: "tool",
+            kind: "trace",
+            content: mcpLine,
+            traces: [mcpLine],
+            toolEvents: [{
+              phase: "start",
+              call_id: "call-live",
+              name: "mcp_comfy_generate_video",
+              arguments: { workflow: "wan" },
+            }],
+            createdAt: startedAt,
+          }]}
+          isTurnStreaming
+          hasBodyBelow={false}
+          startedAtMs={startedAt}
+          mcpPresets={[{ ...BROWSERBASE_MCP, name: "comfy", display_name: "ComfyUI" }]}
+        />,
+      );
+
+      expect(screen.getByRole("button", { name: /Running ComfyUI · Generating video · wan · 5s/i }))
+        .toHaveAttribute("aria-expanded", "false");
+
+      // Expand and verify the grouped read_file disclosure stays open as another line appends.
+      enableVerboseLiveActivity();
+      rerender(
+        <AgentActivityCluster
+          messages={[{
+            id: "t-rapid",
+            role: "tool",
+            kind: "trace",
+            content: readA,
+            traces: [readA],
+            createdAt: startedAt,
+          }]}
+          isTurnStreaming
+          hasBodyBelow={false}
+          startedAtMs={startedAt}
+        />,
+      );
+      const initialToggle = screen.getByRole("button", { name: /Reading file/i });
+      fireEvent.click(initialToggle);
+      expect(initialToggle).toHaveAttribute("aria-expanded", "true");
+
+      rerender(
+        <AgentActivityCluster
+          messages={[{
+            id: "t-rapid",
+            role: "tool",
+            kind: "trace",
+            content: [readA, readB].join("\n"),
+            traces: [readA, readB],
+            createdAt: startedAt,
+          }]}
+          isTurnStreaming
+          hasBodyBelow={false}
+          startedAtMs={startedAt}
+        />,
+      );
+      expect(screen.getByRole("button", { name: /Reading file · 2 files/i }))
+        .toHaveAttribute("aria-expanded", "true");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

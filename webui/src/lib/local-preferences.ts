@@ -38,6 +38,10 @@ export const DEFAULT_LOCAL_PREFS: LocalPreferences = {
   textSize: "default",
 };
 
+export function normalizeActivityMode(value: unknown): LocalActivityMode {
+  return value === "expanded" ? "expanded" : "auto";
+}
+
 export function normalizeFileEditDisplayMode(value: unknown): FileEditDisplayMode {
   return value === "diff" || value === "collapsed_diff" ? value : "summary";
 }
@@ -49,7 +53,7 @@ export function readLocalPreferences(): LocalPreferences {
     const parsed = JSON.parse(raw) as PersistedLocalPreferences;
     return {
       density: parsed.density === "compact" ? "compact" : "comfortable",
-      activityMode: parsed.activityMode === "expanded" ? "expanded" : "auto",
+      activityMode: normalizeActivityMode(parsed.activityMode),
       codeWrap: parsed.codeWrap !== false,
       brandLogos: parsed.schemaVersion === LOCAL_PREFS_SCHEMA_VERSION
         ? parsed.brandLogos !== false

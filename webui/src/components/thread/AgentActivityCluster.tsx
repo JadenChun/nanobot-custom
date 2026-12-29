@@ -59,6 +59,7 @@ import { LivePlanCard } from "@/components/thread/LivePlanCard";
 import { useLivePlan, useLiveRunState } from "@/components/thread/live-plan-context";
 import { webSearchRunsByTraceLine } from "@/components/thread/activity/web-search-model";
 import {
+  describeRunningWork,
   formatWorkDuration,
   progressPercent,
   titleFromPresetName,
@@ -68,6 +69,7 @@ import {
   isAgentActivityMember,
   isReasoningOnlyAssistant,
 } from "@/lib/activity-timeline";
+import { useActivityMode } from "@/hooks/useActivityMode";
 import { useFileEditDisplayMode } from "@/hooks/useFileEditDisplayMode";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
@@ -225,6 +227,8 @@ export function AgentActivityCluster({
   runState: runStateProp,
 }: AgentActivityClusterProps) {
   const { t } = useTranslation();
+  const activityMode = useActivityMode();
+  const verboseLiveActivity = activityMode === "expanded";
   const fileEditDisplayMode = useFileEditDisplayMode();
   const pageVisible = usePageVisibility();
   const activityMessages = useMemo(() => coalesceActivityMessages(messages), [messages]);
@@ -276,7 +280,6 @@ export function AgentActivityCluster({
 
   const [userToggledOuter, setUserToggledOuter] = useState(false);
   const [outerOpenLocal, setOuterOpenLocal] = useState(false);
-  const [completionHoldOpen, setCompletionHoldOpen] = useState(false);
   const now = useWorkingNow(
     isTurnStreaming && (retryStatus?.state === "waiting" || showTurnDuration),
     pageVisible,
@@ -294,15 +297,13 @@ export function AgentActivityCluster({
     (message) => LIVE_CHILD_STATES.has(message.delegatedChild?.state ?? ""),
   );
   const hasOnlyChildren = children.length > 0 && children.length === activityMessages.length;
-  /** Keep the last visible activity available when the run stops. */
+  /** Respect Activity detail preference while streaming; Auto keeps live tool rows collapsed. */
   const outerExpanded = userToggledOuter
     ? outerOpenLocal
     : defaultExpanded
-      || isTurnStreaming
+      || (isTurnStreaming && verboseLiveActivity)
       || hasLiveChild
-      || stopped
-      || completionHoldOpen
-      || (wasTurnStreaming && !isTurnStreaming);
+      || stopped;
 
   const hasVisibleActivity = reasoningSteps > 0 || toolCalls > 0 || modelSegments > 0 || cliCount > 0 || mcpCount > 0 || fileCount > 0 || children.length > 0;
   const hasOnlyFileActivity = fileCount > 0 && activityMessages.every(messageHasOnlyFileActivity);
@@ -329,11 +330,24 @@ export function AgentActivityCluster({
   const retrySeconds = retryStatus?.next_retry_at === undefined
     ? 0
     : Math.max(0, Math.ceil(retryStatus.next_retry_at - now / 1000));
-  // Live work names the agent's direction; the step running now stays in the rows
-  // below. The ticking elapsed time proves the request is progressing even when
-  // rows are folded away.
+  const liveRunningWork = useMemo(() => {
+    if (!isTurnStreaming || !showTurnDuration || outerExpanded) return null;
+    return describeRunningWork(activityMessages, mcpPresets);
+  }, [activityMessages, isTurnStreaming, mcpPresets, outerExpanded, showTurnDuration]);
+  // Live work names the agent's direction; when folded under a live plan (or
+  // with no direction yet), surface the active tool + elapsed time on one line.
+  const liveLabel = liveRunningWork && (!liveDirection || plan !== null)
+    ? (
+        /^running\b/i.test(liveRunningWork.label)
+          ? liveRunningWork.label
+          : t("message.activityRunning", {
+              label: liveRunningWork.label,
+              defaultValue: "Running {{label}}",
+            })
+      )
+    : liveDirection || t("message.activityWorking", { defaultValue: "Working" });
   const elapsedLabel = isTurnStreaming
-    ? liveDirection || t("message.activityWorking", { defaultValue: "Working" })
+    ? liveLabel
     : durationMs <= 0
       ? t("message.activityWorked", { defaultValue: "Worked" })
       : t("message.activityWorkedFor", {
@@ -392,12 +406,12 @@ export function AgentActivityCluster({
   }, [syncActivityScrollFade]);
 
   const scheduleActivityScrollToBottom = useCallback(() => {
-    cancelActivityScrollFrame();
+    if (scrollFrameRef.current !== null) return;
     scrollFrameRef.current = window.requestAnimationFrame(() => {
       scrollFrameRef.current = null;
       scrollActivityToBottom();
     });
-  }, [cancelActivityScrollFrame, scrollActivityToBottom]);
+  }, [scrollActivityToBottom]);
 
   const toggleOuter = () => {
     const nextOpen = userToggledOuter ? !outerOpenLocal : !outerExpanded;
@@ -419,8 +433,11 @@ export function AgentActivityCluster({
 
   useLayoutEffect(() => {
     if (childJump || !activityScrollRef.current || !outerExpanded || !autoFollowActivityRef.current) return;
-    scrollActivityToBottom();
-    scheduleActivityScrollToBottom();
+    if (isTurnStreaming) {
+      scheduleActivityScrollToBottom();
+    } else {
+      scrollActivityToBottom();
+    }
   }, [childJump, outerExpanded, activityMessages, isTurnStreaming, scrollActivityToBottom, scheduleActivityScrollToBottom]);
 
   useEffect(() => {
@@ -434,7 +451,6 @@ export function AgentActivityCluster({
     if (!target || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (autoFollowActivityRef.current) {
-        scrollActivityToBottom();
         scheduleActivityScrollToBottom();
       } else {
         syncActivityScrollFade();
@@ -442,22 +458,13 @@ export function AgentActivityCluster({
     });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [childJump, outerExpanded, scrollActivityToBottom, scheduleActivityScrollToBottom, syncActivityScrollFade]);
+  }, [childJump, outerExpanded, scheduleActivityScrollToBottom, syncActivityScrollFade]);
 
   useEffect(() => cancelActivityScrollFrame, [cancelActivityScrollFrame]);
 
   useEffect(() => {
-    const wasStreaming = wasTurnStreamingRef.current;
     wasTurnStreamingRef.current = isTurnStreaming;
-    if (isTurnStreaming) {
-      setCompletionHoldOpen(false);
-      return undefined;
-    }
-    if (!wasStreaming || userToggledOuter) return undefined;
-    setCompletionHoldOpen(true);
-    const timeout = window.setTimeout(() => setCompletionHoldOpen(false), 300);
-    return () => window.clearTimeout(timeout);
-  }, [isTurnStreaming, userToggledOuter]);
+  }, [isTurnStreaming]);
 
   const onActivityScroll = useCallback(() => {
     const el = activityScrollRef.current;
@@ -733,12 +740,13 @@ function ActivityTraceList({
 }) {
   const items: ReactNode[] = [];
   let genericItems: GenericToolRunItem[] = [];
+  let genericStartIndex = 0;
 
-  const flushGenericItems = (suffix: string) => {
+  const flushGenericItems = () => {
     if (!genericItems.length) return;
     items.push(
       <GenericToolRun
-        key={`generic-tool:${genericItems[0].trace.groupKey}:${suffix}`}
+        key={`generic-tool:${genericItems[0].trace.groupKey}:${genericStartIndex}`}
         items={genericItems}
       />,
     );
@@ -757,12 +765,13 @@ function ActivityTraceList({
         error: explicitState?.error,
       };
       const previous = genericItems[genericItems.length - 1];
-      if (previous && !canGroupGenericToolRuns(previous, item)) flushGenericItems(String(index));
+      if (previous && !canGroupGenericToolRuns(previous, item)) flushGenericItems();
+      if (!genericItems.length) genericStartIndex = index;
       genericItems.push(item);
       return;
     }
 
-    flushGenericItems(String(index));
+    flushGenericItems();
     items.push(
       <ActivityTraceRow
         key={`${line}-${index}`}
@@ -772,7 +781,7 @@ function ActivityTraceList({
       />,
     );
   });
-  flushGenericItems("tail");
+  flushGenericItems();
 
   return (
     <>
@@ -800,12 +809,13 @@ function ActivityTraceTimeline({
   const renderedRunKeys = new Set<string>();
   const items: ReactNode[] = [];
   let normalLines: string[] = [];
+  let normalStartIndex = 0;
 
-  const flushNormalLines = (suffix: string) => {
+  const flushNormalLines = () => {
     if (!normalLines.length) return;
     items.push(
       <ActivityTraceList
-        key={`${message.id}:trace:${suffix}`}
+        key={`${message.id}:trace:${normalStartIndex}`}
         lines={normalLines}
         active={active}
         stateByLine={genericStateByLine}
@@ -818,7 +828,7 @@ function ActivityTraceTimeline({
     const traceKey = canonicalToolTrace(line);
     const webSearchRun = webSearchRunsByLine.get(traceKey);
     if (webSearchRun) {
-      flushNormalLines(String(index));
+      flushNormalLines();
       renderedRunKeys.add(webSearchRun.key);
       items.push(
         <WebSearchRun
@@ -832,7 +842,7 @@ function ActivityTraceTimeline({
 
     const cliRun = cliRunsByLine.get(traceKey) ?? parseCliRunTrace(line);
     if (cliRun) {
-      flushNormalLines(String(index));
+      flushNormalLines();
       renderedRunKeys.add(cliRun.key);
       items.push(
         <CliRunGroup
@@ -847,7 +857,7 @@ function ActivityTraceTimeline({
 
     const mcpRun = mcpRunsByLine.get(traceKey) ?? parseMcpRunTrace(line);
     if (mcpRun) {
-      flushNormalLines(String(index));
+      flushNormalLines();
       renderedRunKeys.add(mcpRun.key);
       items.push(
         <McpRunGroup
@@ -860,10 +870,11 @@ function ActivityTraceTimeline({
       return;
     }
 
+    if (!normalLines.length) normalStartIndex = index;
     normalLines.push(line);
   });
 
-  flushNormalLines("tail");
+  flushNormalLines();
 
   for (const run of webSearchRunsByLine.values()) {
     if (renderedRunKeys.has(run.key)) continue;

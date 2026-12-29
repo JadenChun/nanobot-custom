@@ -429,7 +429,13 @@ export function AppearanceSettings({
               }
             />
           </SettingsRow>
-          <SettingsRow title={tx("settings.rows.activityMode", "Activity detail")}>
+          <SettingsRow
+            title={tx("settings.rows.activityMode", "Activity detail")}
+            description={tx(
+              "settings.help.activityMode",
+              "Auto hides the live tool timeline while working (click to expand). Expanded keeps the live tool timeline open while working.",
+            )}
+          >
             <SegmentedControl
               value={localPrefs.activityMode}
               options={[

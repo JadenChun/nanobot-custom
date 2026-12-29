@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useLayoutEffect, useState, type ReactNode, type Ref } from "react";
 
 import { cn } from "@/lib/utils";
@@ -87,10 +87,10 @@ export function ThinkingReasoningShell({
             className={cn(
               "mt-[3px] inline-flex shrink-0 transition-transform [transition-duration:220ms] ease-out sm:mt-0",
               "motion-reduce:transition-none",
-              expanded && "rotate-180",
+              expanded && "rotate-90",
             )}
           >
-            <ChevronDown
+            <ChevronRight
               className={cn(
                 "h-3 w-3 text-muted-foreground/60 transition-colors duration-200",
                 "group-hover:text-muted-foreground motion-reduce:transition-none",
