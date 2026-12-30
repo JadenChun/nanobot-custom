@@ -33,6 +33,8 @@ _RECEIPT_PUBLICATION_LOCK_TIMEOUT_SECONDS = 5.0
 _LAUNCH_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _LOCAL_LAUNCHES_LOCK = threading.RLock()
 _LOCAL_LAUNCHES: dict[str, set[str]] = {}
+_QUIESCENT_LISTENERS_LOCK = threading.RLock()
+_QUIESCENT_LISTENERS: dict[tuple[str, str], Callable[[], None]] = {}
 
 ReservationState = Literal["starting", "active", "unknown"]
 AdmissionOutcome = Literal["quiescent", "unknown_after_boot", "not_started"]
@@ -143,6 +145,15 @@ class NativeProcessReservation:
     def mark_unproven(self) -> None:
         self.ledger.mark_unproven(self)
 
+    def register_quiescence_listener(self, callback: Callable[[], None]) -> None:
+        self.ledger.register_quiescence_listener(self.launch_id, callback)
+
+    def unregister_quiescence_listener(self, callback: Callable[[], None] | None = None) -> None:
+        self.ledger.unregister_quiescence_listener(self.launch_id, callback)
+
+    def is_reconciled_quiescent(self) -> bool:
+        return self.ledger.is_reconciled_quiescent(self.launch_id)
+
     def admit_launch(self, supervisor_pid: int, supervisor_starttime: int, open_gate: Callable[[], None]) -> None:
         """Acknowledge and open the spawn gate while private authority is fenced."""
         def admit() -> None:
@@ -186,9 +197,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(consumed)
+                self._commit_reconciled(reconciled, consumed)
             if managed():
                 return None
             identity = current_host_identity()
@@ -224,9 +233,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(consumed)
+                self._commit_reconciled(reconciled, consumed)
             if len(reconciled["reservations"]) >= _MAX_RESERVATIONS:
                 raise ValueError("native process admission ledger is full")
             identity = current_host_identity()
@@ -314,15 +321,68 @@ class NativeAdmissionLedger:
             self._write(ledger)
             self._forget_local(reservation.launch_id)
 
+    def register_quiescence_listener(self, launch_id: str, callback: Callable[[], None]) -> None:
+        """Notify an in-process handle when reconciliation consumes its receipt."""
+        with _QUIESCENT_LISTENERS_LOCK:
+            _QUIESCENT_LISTENERS[(str(self.path), launch_id)] = callback
+
+    def unregister_quiescence_listener(
+        self,
+        launch_id: str,
+        callback: Callable[[], None] | None = None,
+    ) -> None:
+        key = (str(self.path), launch_id)
+        with _QUIESCENT_LISTENERS_LOCK:
+            current = _QUIESCENT_LISTENERS.get(key)
+            if current is None:
+                return
+            if callback is None or current is callback:
+                _QUIESCENT_LISTENERS.pop(key, None)
+
+    def _notify_quiescent(self, launch_ids: list[str]) -> None:
+        if not launch_ids:
+            return
+        ledger_key = str(self.path)
+        callbacks: list[Callable[[], None]] = []
+        with _QUIESCENT_LISTENERS_LOCK:
+            for launch_id in launch_ids:
+                callback = _QUIESCENT_LISTENERS.pop((ledger_key, launch_id), None)
+                if callback is not None:
+                    callbacks.append(callback)
+        for callback in callbacks:
+            callback()
+
+    def _commit_reconciled(
+        self,
+        reconciled: AdmissionLedgerRecord,
+        consumed: list[str],
+    ) -> None:
+        self._write(reconciled)
+        self._notify_quiescent(consumed)
+        self._cleanup_receipts(reconciled)
+        self._forget_local(consumed)
+
+    def is_reconciled_quiescent(self, launch_id: str) -> bool:
+        """Return whether *launch_id* was already reconciled as quiescent on disk."""
+        try:
+            with self.locked():
+                ledger = self._read()
+        except (OSError, ValueError):
+            return False
+        if any(item["launch_id"] == launch_id for item in ledger["reservations"]):
+            return False
+        return any(
+            item["launch_id"] == launch_id and item["result"] == "quiescent"
+            for item in ledger["outcomes"]
+        )
+
     def reconcile(self) -> bool:
         """Consume valid supervisor receipts and return whether activation is blocked."""
         with self.locked():
             ledger = self._read()
             reconciled, changed, _consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(_consumed)
+                self._commit_reconciled(reconciled, _consumed)
             return bool(reconciled["reservations"])
 
     def owner_counts(self, owner: NativeOwnerTag) -> tuple[int, int]:
@@ -332,9 +392,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(consumed)
+                self._commit_reconciled(reconciled, consumed)
             owned = [
                 item for item in reconciled["reservations"]
                 if item["owner"] == checked
@@ -357,9 +415,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(consumed)
+                self._commit_reconciled(reconciled, consumed)
             owned = [
                 item for item in reconciled["reservations"]
                 if item["owner"] is not None
@@ -391,9 +447,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(consumed)
+                self._commit_reconciled(reconciled, consumed)
             owned = [
                 item for item in reconciled["reservations"]
                 if item["owner"] is not None
@@ -415,9 +469,7 @@ class NativeAdmissionLedger:
             ledger = self._read()
             reconciled, changed, _consumed = self._reconcile(ledger)
             if changed:
-                self._write(reconciled)
-                self._cleanup_receipts(reconciled)
-                self._forget_local(_consumed)
+                self._commit_reconciled(reconciled, _consumed)
             if reconciled["reservations"]:
                 if any(item["state"] == "unknown" for item in reconciled["reservations"]):
                     raise NativeAdmissionUnknownError("native_processes_unknown")

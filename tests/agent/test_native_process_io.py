@@ -809,3 +809,135 @@ async def test_root_stdio_drains_while_another_receipt_publisher_holds_fsync(
     )
     assert output == (b"o" * output_size, b"e" * output_size)
     assert ledger.reconcile() is False
+
+
+@requires_native_supervisor
+@pytest.mark.asyncio
+async def test_handle_keeps_quiescence_proof_after_concurrent_begin_deletes_receipt(
+    tmp_path: Path,
+) -> None:
+    ledger = NativeAdmissionLedger(tmp_path / "native-admissions.json")
+    reservation = ledger.begin(managed=lambda: False)
+    assert reservation is not None
+    handle = await spawn_native_process(
+        command=_python_command("print('ok')"),
+        cwd=str(tmp_path),
+        env=dict(os.environ),
+        shell_program="/bin/bash",
+        login=False,
+        reservation=reservation,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(handle.communicate(), timeout=8)
+        assert stdout == b"ok\n"
+        assert stderr == b""
+        assert await asyncio.wait_for(handle._supervisor.wait(), timeout=8) == 0
+        receipt_path = ledger.receipt_dir / f"{reservation.launch_id}.receipt"
+        assert receipt_path.is_file()
+
+        other = ledger.begin(managed=lambda: False)
+        assert other is not None
+        other.cancel_before_launch()
+        assert receipt_path.exists() is False
+
+        assert await handle.wait_quiescent(timeout=2) is True
+        assert handle.quiescence_proven() is True
+        await handle.kill_process_tree()
+    finally:
+        if handle.returncode is None:
+            await _finish_after_failure(handle)
+
+
+@requires_native_supervisor
+@pytest.mark.asyncio
+async def test_handle_recovers_quiescence_proof_from_ledger_when_listener_missed(
+    tmp_path: Path,
+) -> None:
+    ledger = NativeAdmissionLedger(tmp_path / "native-admissions.json")
+    reservation = ledger.begin(managed=lambda: False)
+    assert reservation is not None
+    handle = await spawn_native_process(
+        command=_python_command("print('ok')"),
+        cwd=str(tmp_path),
+        env=dict(os.environ),
+        shell_program="/bin/bash",
+        login=False,
+        reservation=reservation,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(handle.communicate(), timeout=8)
+        assert stdout == b"ok\n"
+        assert stderr == b""
+        assert await asyncio.wait_for(asyncio.shield(handle._reap_task), timeout=8) is None
+        receipt_path = ledger.receipt_dir / f"{reservation.launch_id}.receipt"
+        assert receipt_path.is_file()
+
+        # Simulate another process reconciling the receipt before this handle checks proof.
+        reservation.unregister_quiescence_listener(handle._mark_quiescence_proven)
+        handle._quiescence_proven = False
+        reconciled_by_peer = NativeAdmissionLedger(ledger.path)
+        assert reconciled_by_peer.reconcile() is False
+        assert receipt_path.exists() is False
+
+        assert handle.quiescence_proven() is True
+        assert await handle.wait_quiescent(timeout=2) is True
+        await handle.kill_process_tree()
+    finally:
+        if handle.returncode is None:
+            await _finish_after_failure(handle)
+
+
+@requires_native_supervisor
+@pytest.mark.asyncio
+async def test_exec_session_idle_cleanup_succeeds_after_concurrent_begin_deletes_receipt(
+    tmp_path: Path,
+) -> None:
+    ledger = NativeAdmissionLedger(tmp_path / "native-admissions.json")
+    reservation = ledger.begin(managed=lambda: False)
+    assert reservation is not None
+    manager = ExecSessionManager(idle_timeout=0.05)
+    try:
+        session_id, _initial = await manager.start(
+            command=_python_command("print('done')"),
+            cwd=str(tmp_path),
+            env=dict(os.environ),
+            timeout=10,
+            shell_program="/bin/bash",
+            login=False,
+            yield_time_ms=0,
+            max_output_chars=1000,
+            native_admission=reservation,
+        )
+        session = manager._sessions[session_id]
+        assert isinstance(session.process, NativeProcessHandle)
+        assert await asyncio.wait_for(session.process._supervisor.wait(), timeout=8) == 0
+        receipt_path = ledger.receipt_dir / f"{reservation.launch_id}.receipt"
+        assert receipt_path.is_file()
+
+        # Simulate a concurrent exec reconciling and unlinking the receipt before idle cleanup.
+        reservation.unregister_quiescence_listener(session.process._mark_quiescence_proven)
+        session.process._quiescence_proven = False
+        other = ledger.begin(managed=lambda: False)
+        assert other is not None
+        assert receipt_path.exists() is False
+
+        await asyncio.sleep(0.1)
+        assert await manager.list() == []
+        assert session_id not in manager._sessions
+
+        follow_up_id, follow_up = await manager.start(
+            command=_python_command("print('next')"),
+            cwd=str(tmp_path),
+            env=dict(os.environ),
+            timeout=10,
+            shell_program="/bin/bash",
+            login=False,
+            yield_time_ms=2000,
+            max_output_chars=1000,
+            native_admission=other,
+        )
+        assert follow_up_id
+        assert follow_up.done is True
+        assert "next" in follow_up.output
+    finally:
+        await manager.close_all()
