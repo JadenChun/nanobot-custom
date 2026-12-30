@@ -8646,6 +8646,47 @@ describe("ThreadShell", () => {
     }
   });
 
+  it("opens a folder linked in an assistant reply in the desktop preview panel", async () => {
+    await preloadMarkdownText();
+    const resizeObserver = stubThreadResizeObserver();
+    const client = makeClient();
+    const label = "Records/invoices/invoicely-2025";
+    const project = "/home/jaden/Documents/Freelance";
+    const path = `${project}/${label}`;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/webui-thread")) {
+        return httpJson(transcriptFromSimpleMessages([
+          { role: "assistant", content: `**Stored in** [${label}](${path}/):` },
+        ]));
+      }
+      if (url.pathname.endsWith("/file-preview") && url.searchParams.get("path") === path + "/") {
+        if (url.searchParams.has("probe")) return httpJson({ available: true });
+        return httpJson({
+          kind: "directory", path, display_path: label, project_path: project,
+          language: "", content: "", size: 0, truncated: false,
+          entries: [{ name: "README.md", path: path + "/README.md", kind: "file", size: 12 }],
+        });
+      }
+      return new Response(null, { status: 404 });
+    }));
+    try {
+      const { container } = render(wrap(client, (
+        <ThreadShell session={session("folder-link")} title="Folder" onToggleSidebar={() => {}} />
+      )));
+      const shell = container.querySelector("section") as HTMLElement;
+      Object.defineProperty(shell, "clientWidth", { configurable: true, value: 1_400 });
+      const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+      act(() => observer!.callback([], observer as unknown as ResizeObserver));
+      const link = await screen.findByText(label);
+      await waitFor(() => expect(link).toBeEnabled());
+      fireEvent.click(link);
+      await waitFor(() => expect(screen.getByTestId("file-preview-panel")).toHaveTextContent("README.md"));
+    } finally {
+      resizeObserver.restore();
+    }
+  });
+
   it("opens every previewed file as its own tab, refocuses a reopened file, and clears the tabs on a session switch", async () => {
     await preloadMarkdownText();
     const resizeObserver = stubThreadResizeObserver();

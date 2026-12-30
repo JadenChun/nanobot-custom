@@ -802,3 +802,50 @@ describe("MarkdownTextRenderer", () => {
     },
   );
 });
+
+describe("Markdown folder links", () => {
+  async function renderMarkdown(target: string, resolve: (path: string) => Promise<boolean>) {
+    const onOpenFilePreview = vi.fn();
+    await act(async () => {
+      render(
+        <FilePreviewAvailabilityProvider resolve={resolve}>
+          <MarkdownTextRenderer onOpenFilePreview={onOpenFilePreview}>
+            {`[Folder](${target})`}
+          </MarkdownTextRenderer>
+        </FilePreviewAvailabilityProvider>,
+      );
+    });
+    return onOpenFilePreview;
+  }
+
+  it.each([
+    "Records/invoices/invoicely-2025",
+    "Records/invoices/invoicely-2025/",
+    "/home/jaden/Records/invoices/invoicely-2025",
+    "/home/jaden/Records/invoices/invoicely-2025/",
+  ])("opens the available folder %s", async (target) => {
+    const open = await renderMarkdown(target, async () => true);
+    fireEvent.click(screen.getByText("Folder"));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith(target);
+  });
+
+  it.each([
+    ["/docs/getting-started", false],
+    ["https://example.com/invoices", true],
+  ] as const)("keeps %s as a normal link", async (target, available) => {
+    const open = await renderMarkdown(target, async () => available);
+    const link = screen.getByText("Folder").closest("a")!;
+    expect(link?.getAttribute("href")).toBe(target);
+
+    let prevented: boolean | undefined;
+    document.addEventListener("click", (event) => {
+      prevented = event.defaultPrevented;
+      event.preventDefault();
+    }, { once: true });
+
+    fireEvent.click(link);
+    expect(prevented).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  });
+});

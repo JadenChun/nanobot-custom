@@ -74,11 +74,15 @@ type AvailabilityResult = {
   resolve: FilePreviewAvailabilityResolver;
 };
 
-function InferredFileReferenceChip({
+function InferredPathReference({
   path,
   onOpen,
+  label,
+  fallback,
 }: {
   path: string;
+  label?: ReactNode;
+  fallback?: ReactNode;
   onOpen?: (path: string) => void;
 }) {
   const resolve = useFilePreviewAvailabilityResolver();
@@ -99,15 +103,26 @@ function InferredFileReferenceChip({
     };
   }, [onOpen, path, resolve]);
 
-  const resolvedAvailable = !resolve || (
-    result?.resolve === resolve
-    && result.path === path
-    && result.available
+  const available = !resolve || (
+    result?.resolve === resolve && result.path === path ? result.available : undefined
   );
+  if (label && onOpen) {
+    if (available === false) return <>{fallback}</>;
+    return (
+      <button
+        type="button"
+        className="cursor-pointer text-left text-sky-600 underline underline-offset-2 dark:text-sky-300"
+        disabled={!available}
+        onClick={() => onOpen(path)}
+      >
+        {label}
+      </button>
+    );
+  }
   return (
     <FileReferenceChip
       path={path}
-      onOpen={onOpen && resolvedAvailable ? onOpen : undefined}
+      onOpen={onOpen && available ? onOpen : undefined}
     />
   );
 }
@@ -310,7 +325,7 @@ const SAFE_MARKDOWN_PROTOCOL = /^(https?|ircs?|mailto|xmpp)$/i;
 /** Preserve react-markdown's URL policy when rendering through Streamdown, plus safe local file links. */
 const safeMarkdownUrl: NonNullable<StreamdownProps["urlTransform"]> = (url) => {
   if (/^file:\/\//i.test(url)) {
-    return fileReferenceFromLink(url) ? url : "";
+    return fileReferenceFromLink(url) || folderReferenceFromLink(url) ? url : "";
   }
   const colon = url.indexOf(":");
   const questionMark = url.indexOf("?");
@@ -373,6 +388,20 @@ function fileReferenceFromLink(href: string | undefined): string | null {
   if (!href || /^https?:\/\//i.test(href) || href.startsWith("#")) return null;
   const target = cleanFileReferenceTarget(href);
   return isPreviewableFileTarget(target) ? target : null;
+}
+
+function folderReferenceFromLink(href: string): string | null {
+  // Extensionless paths can also be web routes. Check them against the session workspace.
+  if (/^file:\/\//i.test(href)) {
+    if (!/^file:\/\/\//i.test(href)) return null;
+  } else if (/^[a-z][a-z0-9+.-]*:|^\/\/|[?#]/i.test(href)) {
+    return null;
+  }
+  const path = cleanFileReferenceTarget(href);
+  if (!/[\\/]/.test(path) || isFilePatternReference(path) || /^\/(api|auth|webui)\//.test(path)) {
+    return null;
+  }
+  return path;
 }
 
 function sessionReferenceHref(href: string): string | null {
@@ -563,7 +592,7 @@ export default function MarkdownTextRenderer({
         const raw = String(kids).replace(/\n$/, "");
         if (isLikelyFilePath(raw)) {
           return (
-            <InferredFileReferenceChip
+            <InferredPathReference
               path={raw}
               onOpen={onOpenFilePreview}
             />
@@ -678,10 +707,10 @@ export default function MarkdownTextRenderer({
             />
           );
         }
-        if (isNonNavigableFilePatternLink(href) || /^file:/i.test(href)) {
+        if (isNonNavigableFilePatternLink(href)) {
           return <>{markdownChildren}</>;
         }
-        return (
+        const fallback = /^file:/i.test(href) ? <>{markdownChildren}</> : (
           <a
             href={href}
             target="_blank"
@@ -691,6 +720,16 @@ export default function MarkdownTextRenderer({
           >
             {markdownChildren}
           </a>
+        );
+        const folder = onOpenFilePreview && folderReferenceFromLink(href);
+        if (!folder) return fallback;
+        return (
+          <InferredPathReference
+            path={folder}
+            onOpen={onOpenFilePreview}
+            label={markdownChildren}
+            fallback={fallback}
+          />
         );
       },
       // Streamdown decorates emphasis with spans by default. Preserve native
