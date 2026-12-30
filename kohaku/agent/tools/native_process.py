@@ -46,6 +46,8 @@ class NativeProcessHandle:
         self._root_started: asyncio.Future[int] = loop.create_future()
         self._root_done = asyncio.Event()
         self._receipt_path: Path | None = None
+        self._reservation: NativeProcessReservation | None = None
+        self._quiescence_proven = False
         # Set for a launch with no admission ledger: its private receipt folder,
         # and the proof read from it just before the folder is removed.
         self._ephemeral_directory: Path | None = None
@@ -70,19 +72,46 @@ class NativeProcessHandle:
         """Replace the internal owner cleanup hook after handle registration."""
         self._on_supervisor_exit = callback
 
-    def set_receipt_path(self, path: Path, *, ephemeral_directory: Path | None = None) -> None:
+    def _mark_quiescence_proven(self) -> None:
+        self._quiescence_proven = True
+
+    def unregister_quiescence_listener(self) -> None:
+        """Detach any in-process admission reconciliation listener for this handle."""
+        if self._reservation is not None:
+            self._reservation.unregister_quiescence_listener(self._mark_quiescence_proven)
+
+    def set_receipt_path(
+        self,
+        path: Path,
+        *,
+        ephemeral_directory: Path | None = None,
+        reservation: NativeProcessReservation | None = None,
+    ) -> None:
         """Bind the supervisor's quiescence receipt for this launch.
 
         An ephemeral directory holds a receipt nothing else will read; it is
         removed when the supervisor exits.
         """
+        if self._reservation is not None:
+            self._reservation.unregister_quiescence_listener(self._mark_quiescence_proven)
         self._receipt_path = path
         self._ephemeral_directory = ephemeral_directory
+        self._reservation = reservation
+        if reservation is not None:
+            reservation.register_quiescence_listener(self._mark_quiescence_proven)
 
     def _receipt_published(self) -> bool:
         if self._ephemeral_directory is not None:
             return self._ephemeral_proof
-        return self._receipt_path is not None and self._receipt_path.is_file()
+        if self._quiescence_proven:
+            return True
+        if self._receipt_path is not None and self._receipt_path.is_file():
+            self._quiescence_proven = True
+            return True
+        if self._reservation is not None and self._reservation.is_reconciled_quiescent():
+            self._quiescence_proven = True
+            return True
+        return False
 
     def quiescence_proven(self) -> bool:
         """Return true only after the supervisor published its tree proof."""
@@ -168,7 +197,16 @@ class NativeProcessHandle:
                     self._receipt_path is not None and self._receipt_path.is_file()
                 )
                 shutil.rmtree(self._ephemeral_directory, ignore_errors=True)
+            elif not self._quiescence_proven:
+                if self._receipt_path is not None and self._receipt_path.is_file():
+                    self._quiescence_proven = True
+                elif self._reservation is not None and await asyncio.to_thread(
+                    self._reservation.is_reconciled_quiescent
+                ):
+                    self._quiescence_proven = True
         finally:
+            if self._reservation is not None:
+                self._reservation.unregister_quiescence_listener(self._mark_quiescence_proven)
             await self.close_control()
             if self._on_supervisor_exit is not None:
                 self._on_supervisor_exit()
@@ -376,6 +414,7 @@ async def spawn_native_process(
         handle.set_receipt_path(
             receipt_dir / f"{launch_id}.receipt",
             ephemeral_directory=ephemeral_directory,
+            reservation=reservation,
         )
         control_write = -1
         config: dict[str, object] = {
@@ -460,6 +499,7 @@ async def spawn_native_process(
             with suppress(OSError):
                 status_stream.close()
         if handle is not None and not transferred:
+            handle.unregister_quiescence_listener()
             await handle.close_control()
         # Once a handle exists, it removes the folder when the supervisor exits.
         if handle is None and ephemeral_directory is not None:

@@ -212,3 +212,65 @@ def test_owned_launch_upgrades_legacy_ledger_without_adopting_old_rows(tmp_path,
     assert ledger.owner_counts(owner_tag) == (0, 1)
     previous.cancel_before_launch()
     assert ledger.session_owner_counts(session_key="websocket:chat-a") == (0, 1)
+
+
+def test_is_reconciled_quiescent_and_listener_fire_only_for_quiescent_receipts(
+    tmp_path,
+    monkeypatch,
+):
+    _configure_identity(monkeypatch)
+    ledger = NativeAdmissionLedger(tmp_path / "admissions.json")
+
+    starting = ledger.begin(managed=lambda: False)
+    assert starting is not None
+    assert starting.is_reconciled_quiescent() is False
+
+    cancelled = ledger.begin(managed=lambda: False)
+    assert cancelled is not None
+    cancelled_events: list[str] = []
+    cancelled.register_quiescence_listener(lambda: cancelled_events.append("cancelled"))
+    cancelled.cancel_before_launch()
+    assert cancelled.is_reconciled_quiescent() is False
+    assert cancelled_events == []
+
+    starting.acknowledge(4321, 77)
+    assert starting.is_reconciled_quiescent() is False
+    receipt_exists_at_callback: list[bool] = []
+    receipt_path = ledger.receipt_dir / f"{starting.launch_id}.receipt"
+    starting.register_quiescence_listener(
+        lambda: receipt_exists_at_callback.append(receipt_path.is_file())
+    )
+    native_admission.write_quiescence_receipt(
+        ledger.receipt_dir,
+        {
+            "version": 1,
+            "launch_id": starting.launch_id,
+            "host_id": "host-a",
+            "boot_id": "boot-a",
+            "pid_namespace": 101,
+            "supervisor_pid": 4321,
+            "supervisor_starttime": 77,
+            "result": "quiescent",
+            "completed_ns": 1,
+        },
+    )
+
+    next_reservation = ledger.begin(managed=lambda: False)
+    assert next_reservation is not None
+    assert receipt_path.exists() is False
+    assert receipt_exists_at_callback == [True]
+    assert starting.is_reconciled_quiescent() is True
+
+    # Unknown reservations cleared by a later boot are never reported quiescent.
+    next_reservation.acknowledge(4322, 77)
+    boot_events: list[str] = []
+    next_reservation.register_quiescence_listener(lambda: boot_events.append("boot"))
+    monkeypatch.setattr(
+        native_admission,
+        "current_host_identity",
+        lambda: HostIdentity("host-a", "boot-b", 101),
+    )
+    assert ledger.reconcile() is False
+    assert boot_events == []
+    assert next_reservation.is_reconciled_quiescent() is False
+    assert starting.is_reconciled_quiescent() is True
