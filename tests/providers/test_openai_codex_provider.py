@@ -880,3 +880,50 @@ async def test_certificate_failure_never_retries_without_verification(monkeypatc
     assert isinstance(contexts[0], ssl.SSLContext)
     assert contexts[0].verify_mode == ssl.CERT_REQUIRED
     assert contexts[0].check_hostname
+
+
+@pytest.mark.asyncio
+async def test_codex_retries_keepalive_stall_via_sse_idle_timeout(monkeypatch) -> None:
+    _mock_codex_token(monkeypatch)
+    monkeypatch.setenv("KOHAKU_STREAM_IDLE_TIMEOUT_S", "0.05")
+    original_client = httpx.AsyncClient
+    attempts = 0
+
+    class _KeepaliveStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                await asyncio.sleep(0.015)
+                yield b": keepalive\n\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=_KeepaliveStream(),
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=(
+                'data: {"type":"response.output_text.delta","delta":"recovered"}\n\n'
+                + _TERMINAL_SSE_EVENT
+            ),
+            request=request,
+        )
+
+    def fake_client(*, timeout: float, verify: bool, **_kwargs: object) -> httpx.AsyncClient:
+        _ = verify
+        return original_client(transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("kohaku.providers.openai_codex_provider.httpx.AsyncClient", fake_client)
+
+    provider = OpenAICodexProvider()
+    response = await provider.chat_with_retry([{"role": "user", "content": "hello"}])
+
+    assert attempts == 2
+    assert response.finish_reason == "stop"
+    assert response.content == "recovered"
