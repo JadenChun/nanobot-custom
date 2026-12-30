@@ -98,18 +98,18 @@ describe("ThreadMessages", () => {
     act(() => { vi.advanceTimersByTime(10_000); });
     live.set("Planning");
     rerender(<ThreadMessages messages={messages.slice(0, 3)} isStreaming activeTurnId={turnId} />);
-    // The server's direction for the progress note shows beside the timer.
-    expect(screen.getByRole("button", { name: /^Planning · \d+s$/ })).toHaveAttribute("aria-expanded", "false");
+    // The direction already appears in the inline note.
+    expect(screen.getByRole("button", { name: /^Working · \d+s$/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("Planning", { selector: "p" })).toBeVisible();
 
     act(() => { vi.advanceTimersByTime(10_000); });
     live.set("Checking");
     rerender(<ThreadMessages messages={messages.slice(0, 5)} isStreaming activeTurnId={turnId} />);
-    expect(screen.getAllByRole("button", { name: /^Checking · \d+s$/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Working · \d+s$/ })).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Searched the web" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByText("Planning", { selector: "p" })).toBeVisible();
     expect(screen.getByText("Checking", { selector: "p" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /^Checking · \d+s$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Working · \d+s$/ }));
     const work = screen.getByTestId("agent-activity-scroll");
     expect(within(work).getByTestId("activity-read-file-reference")).toHaveTextContent("frame.png");
 
@@ -2075,7 +2075,7 @@ describe("ThreadMessages", () => {
       />,
     );
 
-    const liveComfyFold = screen.getByRole("button", { name: "Rendering style probes now · 3m 8s" });
+    const liveComfyFold = screen.getByRole("button", { name: "Working · 3m 8s" });
     expect(liveComfyFold).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("status", { name: /^Working(?: · |$)/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Explored file" })).toBeInTheDocument();

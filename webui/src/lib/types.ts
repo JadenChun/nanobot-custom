@@ -638,10 +638,10 @@ export interface GoalStateWsPayload {
   ui_summary?: string;
   objective?: string;
   recap?: string;
-  /**
-   * Agent checklist for the active goal (<=20 ordered steps). Present only when the goal is
-   * active or blocked and the plan is non-empty; a snapshot without it clears the checklist.
-   */
+  /** Ordinary checklists belong to one turn. Sustained goals span turns. */
+  plan_turn_id?: string;
+  /** Orders saved updates and clears across reconnects. */
+  plan_revision?: number;
   plan?: GoalPlanStep[];
   /** Completed/total counts for `plan`; sent together with it. */
   plan_progress?: GoalPlanProgress;

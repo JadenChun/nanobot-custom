@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime
+from time import time_ns
 from typing import TYPE_CHECKING, Any
 
 from kohaku.agent.goal_permission import (
@@ -36,6 +37,7 @@ from kohaku.session.goal_state import (
 from kohaku.session.manager import SessionWriteConflict
 from kohaku.session.turn_continuation import reset_goal_continuation_rounds
 from kohaku.utils.prompt_templates import render_template
+from kohaku.webui.metadata import WEBUI_REQUEST_INTENT_METADATA_KEY, WEBUI_TURN_METADATA_KEY
 
 if TYPE_CHECKING:
     from kohaku.session.manager import Session, SessionManager
@@ -105,6 +107,15 @@ class GoalToolsMixin:
     ) -> None:
         """Apply goal/plan metadata in one commit, restoring the session if it fails."""
         previous_metadata = deepcopy(sess.metadata)
+        # Order WebSocket snapshots, including clears, across reconnects.
+        request = current_request_context()
+        if request and request.channel == "websocket" and (
+            request.turn_id or request.metadata.get(WEBUI_TURN_METADATA_KEY)
+        ):
+            previous = previous_metadata.get("plan_revision")
+            updates["plan_revision"] = max(
+                time_ns() // 1000, previous + 1 if type(previous) is int else 0,
+            )
         sess.metadata.update(updates)
         for name in drop:
             sess.metadata.pop(name, None)
@@ -113,7 +124,6 @@ class GoalToolsMixin:
         if reset_continuation:
             reset_goal_continuation_rounds(sess.metadata)
         try:
-            request = current_request_context()
             if request is not None and request.source_state is not None:
                 self._save_source_metadata(sess, previous_metadata, request, tuple(updates))
             else:
@@ -184,7 +194,6 @@ class GoalToolsMixin:
         if not session_key:
             return
         from kohaku.agent.delegation import current_turn_context
-        from kohaku.webui.metadata import WEBUI_TURN_METADATA_KEY
 
         turn = current_turn_context()
         source_state = rc.source_state
@@ -302,7 +311,8 @@ class CreateGoalTool(Tool, GoalToolsMixin):
         ) if goal_start_requested else ""
         state_lines = active_goal_runtime_lines(session.metadata)
         if goal_active:
-            state_lines = [*state_lines, *active_plan_runtime_lines(session.metadata)]
+            steering = request.metadata.get(WEBUI_REQUEST_INTENT_METADATA_KEY) == "steer"
+            state_lines.extend(active_plan_runtime_lines(session.metadata, steering=steering))
         state = wrap_runtime_context_lines(state_lines)
         content = "\n\n".join(part for part in (guidance, state) if part)
         return RuntimeContextBlock(

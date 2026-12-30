@@ -504,3 +504,50 @@ async def test_on_mode_defers_to_the_goal_block_while_a_goal_is_active(tmp_path)
     assert provider is not None and await provider(ordinary) is None
     goal_block = await env.create._provide_runtime_context(ordinary)
     assert goal_block is not None and "Plan (0/1 completed)" in goal_block.content
+
+
+def test_ordinary_plan_snapshot_identifies_its_turn():
+    items = _plan(("Inspect", "in_progress"))
+    blob = goal_state_ws_blob({
+        PLAN_STATE_KEY: {"goal_id": None, "turn_id": "t", "items": items},
+    })
+    assert blob == {
+        "active": False, "plan_turn_id": "t", "plan": items,
+        "plan_progress": {"completed": 0, "total": 1},
+    }
+
+
+async def test_ordinary_checklist_revision_after_steering(tmp_path):
+    env = _Env(tmp_path, mode="on")
+    env.ctx = replace(env.ctx, metadata={"webui_turn_id": "t"}, turn_id="t")
+    await env.set_plan(("Inspect", "completed"), ("Draft", "in_progress"), ("Publish", "pending"))
+    await env.set_plan(("Inspect", "completed"), ("Revise", "in_progress"), ("Review", "pending"))
+    snapshot = goal_state_ws_blob(env.reloaded())
+    assert snapshot["plan_turn_id"] == "t"
+    assert snapshot["plan"] == _plan(
+        ("Inspect", "completed"), ("Revise", "in_progress"), ("Review", "pending"),
+    )
+
+
+async def test_completed_ordinary_checklist_stays_out_of_later_context(tmp_path):
+    env = _Env(tmp_path, mode="on")
+    env.ctx = replace(env.ctx, metadata={}, turn_id="t")
+    await env.set_plan(("Inspect", "completed"))
+    provider = env.plan.runtime_context_provider()
+    assert provider is not None
+    assert await provider(replace(env.ctx, turn_id="later")) is None
+
+
+async def test_steer_reads_target_checklist_without_leaking_to_another_request(tmp_path):
+    env = _Env(tmp_path, mode="on")
+    env.ctx = replace(env.ctx, metadata={"webui_turn_id": "A"}, turn_id="A")
+    await env.set_plan(("Sort words", "in_progress"))
+    provider = env.plan.runtime_context_provider()
+    assert provider is not None
+    steer = replace(env.ctx, turn_id="B", original_user_text="Also include each word’s count.",
+                    metadata={"webui_turn_id": "B", "webui_request_intent": "steer",
+                              "webui_target_turn_id": "A"})
+    block = await provider(steer)
+    assert block is not None and "Sort words" in block.content
+    unrelated = replace(env.ctx, turn_id="C", metadata={"webui_turn_id": "C"})
+    assert await provider(unrelated) is None

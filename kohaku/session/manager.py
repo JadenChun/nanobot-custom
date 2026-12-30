@@ -135,6 +135,7 @@ _FORK_VOLATILE_METADATA_KEYS = {
     "workspace_access_request",
     "goal_state",
     "plan_state",
+    "plan_revision",
     "pending_user_turn",
     "pending_user_followups",
     "runtime_checkpoint",

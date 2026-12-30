@@ -3,6 +3,8 @@ import type {
   GoalPlanStep,
   GoalPlanStepStatus,
   GoalStateWsPayload,
+  ToolProgressEvent,
+  UIMessage,
 } from "@/lib/types";
 
 /** Server caps the checklist at 20 items; mirror it so a bad frame cannot flood the sheet. */
@@ -48,8 +50,7 @@ function normalizePlanProgress(raw: unknown): GoalPlanProgress | undefined {
  * Malformed steps and unknown statuses are dropped; invalid plan progress is
  * derived from the remaining steps; an empty plan is omitted so the goal renders
  * exactly as it does without a plan.
- * Payloads that carry neither field (and every inactive goal) are returned as-is
- * apart from stripping plan fields on inactive goals.
+ * An ordinary checklist requires an explicit turn owner.
  */
 export function normalizeGoalState(goal: GoalStateWsPayload): GoalStateWsPayload;
 export function normalizeGoalState(goal: undefined): undefined;
@@ -65,7 +66,7 @@ export function normalizeGoalState(
     plan?: unknown;
     plan_progress?: unknown;
   };
-  if (!goal.active) return rest;
+  if (!goal.active && !(typeof goal.plan_turn_id === "string" && goal.plan_turn_id.trim())) return rest;
   const next: GoalStateWsPayload = { ...rest };
   const plan = normalizePlanSteps(rawPlan);
   if (plan.length > 0) {
@@ -79,3 +80,39 @@ export function normalizeGoalState(
   return next;
 }
 
+export function reconcileGoalState(
+  previous: GoalStateWsPayload | undefined,
+  incoming: GoalStateWsPayload,
+): GoalStateWsPayload {
+  if (previous?.plan_revision !== undefined && incoming.plan_revision !== undefined
+      && incoming.plan_revision < previous.plan_revision) return previous;
+  return normalizeGoalState(incoming);
+}
+
+// Older gateways and external agents can report steps only through tool events.
+export function liveWorkSteps(messages: UIMessage[], turnId: string): GoalPlanStep[] {
+  const calls = new Map<string, ToolProgressEvent>();
+  for (const message of messages) {
+    if (message.turnId !== turnId || message.kind !== "trace") continue;
+    for (const event of message.toolEvents ?? []) {
+      if (event.name !== "update_plan" && event.name !== "update_steps") continue;
+      if (!event.call_id || event.phase === "progress") continue;
+      const previous = calls.get(event.call_id);
+      if (previous?.phase === "end" || previous?.phase === "error") continue;
+      calls.set(event.call_id, { ...previous, ...event });
+    }
+  }
+
+  for (const event of Array.from(calls.values()).reverse()) {
+    if (event.phase !== "end" || !isRecord(event.arguments)) continue;
+    const { plan, steps } = event.arguments;
+    if (event.name === "update_plan" && Array.isArray(plan)) return normalizePlanSteps(plan);
+    if (event.name === "update_steps" && Array.isArray(steps)) {
+      return normalizePlanSteps(steps.filter(isRecord).map(({ title, status }) => ({
+        step: title,
+        status: status === "done" ? "completed" : status,
+      })));
+    }
+  }
+  return [];
+}

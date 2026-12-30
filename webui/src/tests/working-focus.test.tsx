@@ -109,6 +109,19 @@ describe("live working header", () => {
     }
   });
 
+  it("does not repeat the preceding inline note beside the timer", () => {
+    render(
+      <AgentActivityCluster
+        messages={[]}
+        fallbackDirectionNote="Inspect."
+        runState={{ ...BASE_RUN_STATE, working_direction: "Inspect" }}
+        isTurnStreaming
+        hasBodyBelow={false}
+      />,
+    );
+    expect(screen.getByText("Working")).toBeInTheDocument();
+  });
+
   it("says Working while no direction is known", () => {
     vi.useFakeTimers();
     try {
@@ -159,7 +172,7 @@ describe("live plan card", () => {
     const items = within(card).getAllByRole("listitem");
     expect(items.map((item) => item.dataset.status)).toEqual(["completed", "in_progress", "pending"]);
     expect(items[1]).toHaveAttribute("aria-current", "step");
-    expect(card.compareDocumentPosition(screen.getByRole("button", { name: /^Build the status line/ }))
+    expect(card.compareDocumentPosition(screen.getByRole("button", { name: /^Working/ }))
       & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -277,15 +290,13 @@ describe("server working_direction parity", () => {
     }
   });
 
-  it("keeps the ordinary chat header when the gateway sends no working_direction", () => {
+  it("keeps the timer without repeating the current checklist step", () => {
     // A gateway with SuperAgent off never adds the field; the header stays as in base.
     vi.useFakeTimers();
     try {
       const start = 1_800_000_000_000;
       vi.setSystemTime(start + 4_000);
       const messages = [note("n1", "Reviewing proposal v1.2.3.", { createdAt: start })];
-      const expected = describeWorkingDirection(messages, PLAN);
-      expect(expected).toBeTruthy();
       render(
         <LivePlanContext.Provider value={PLAN}>
           <AgentActivityCluster
@@ -297,7 +308,7 @@ describe("server working_direction parity", () => {
           />
         </LivePlanContext.Provider>,
       );
-      expect(screen.getByRole("button", { name: `${expected} · 4s` })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Working · 4s" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

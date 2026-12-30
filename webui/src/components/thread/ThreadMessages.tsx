@@ -420,6 +420,10 @@ export const ThreadMessages = memo(function ThreadMessages({
         unit={unit}
         isPendingActivity={isPendingActivity}
         activityHeaderClassName={activityHeaderClassName}
+        inlineNote={isActivityLive && prev?.type === "message"
+          && prev.message.role === "assistant" && !prev.message.isStreaming
+          && (!prev.message.turnId || prev.message.turnId === unitTurnId)
+          ? prev.message.content : undefined}
         animateEnter={animateEnter}
         onEnterAnimationEnd={handlePromptEnterAnimationEnd}
         marginTop={marginTop}
@@ -529,6 +533,7 @@ interface ThreadDisplayUnitProps {
   hasBodyBelow: boolean;
   stoppedActivity: boolean;
   isTurnStreaming: boolean;
+  inlineNote?: string;
   suppressReservedFooter: boolean;
   hideFooter: boolean;
   showTurnDuration: boolean;
@@ -563,6 +568,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   hasBodyBelow,
   stoppedActivity,
   isTurnStreaming,
+  inlineNote,
   suppressReservedFooter,
   hideFooter,
   showTurnDuration,
@@ -610,6 +616,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
         {unit.type === "activity" ? (
           <AgentActivityCluster
             messages={unit.messages}
+            fallbackDirectionNote={inlineNote}
             isTurnStreaming={isTurnStreaming}
             retryStatus={retryStatus}
             hasBodyBelow={hasBodyBelow}
@@ -669,6 +676,7 @@ function threadDisplayUnitPropsEqual(
     && previous.hasBodyBelow === next.hasBodyBelow
     && previous.stoppedActivity === next.stoppedActivity
     && previous.isTurnStreaming === next.isTurnStreaming
+    && previous.inlineNote === next.inlineNote
     && previous.suppressReservedFooter === next.suppressReservedFooter
     && previous.hideFooter === next.hideFooter
     && previous.showTurnDuration === next.showTurnDuration

@@ -113,7 +113,11 @@ class WebUISessionProjection:
         """Return reconnect events for durable and same-process session state."""
         events: list[dict[str, Any]] = []
         goal_state = self.persisted_goal_state(session_key)
-        if goal_state is not None:
+        active_turn = self.active_turn_status(chat_id)
+        if goal_state is not None and (
+            not goal_state.get("plan_turn_id")
+            or (active_turn and active_turn[1] == goal_state["plan_turn_id"])
+        ):
             events.append(
                 {
                     "event": "goal_state",
@@ -121,7 +125,6 @@ class WebUISessionProjection:
                     "goal_state": goal_state,
                 }
             )
-        active_turn = self.active_turn_status(chat_id)
         if active_turn is not None:
             started_at, turn_id = active_turn
             event: dict[str, Any] = {
@@ -157,7 +160,7 @@ class WebUISessionProjection:
         raw_metadata = snapshot.get("metadata") if snapshot is not None else None
         metadata = cast(dict[str, Any], raw_metadata) if isinstance(raw_metadata, dict) else {}
         goal_state = goal_state_ws_blob(metadata)
-        if not goal_state.get("active") and goal_state.get("status") != "blocked":
+        if not (goal_state.get("status") or goal_state.get("plan_turn_id")):
             return None
         return goal_state
 

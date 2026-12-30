@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any, Literal, cast
 
 from kohaku.agent.tools.base import Tool, ToolResult, tool_parameters
-from kohaku.agent.tools.context import RequestContext, ToolContext
+from kohaku.agent.tools.context import RequestContext, ToolContext, current_request_context
 from kohaku.agent.tools.long_task import GoalToolsMixin, iso_now
 from kohaku.agent.tools.schema import (
     ArraySchema,
@@ -32,9 +32,15 @@ from kohaku.session.goal_state import (
     parse_goal_state,
     plan_current_step,
     plan_progress,
+    plan_state_items,
     sustained_goal_active,
 )
 from kohaku.session.manager import SessionManager
+from kohaku.webui.metadata import (
+    WEBUI_REQUEST_INTENT_METADATA_KEY,
+    WEBUI_TARGET_TURN_METADATA_KEY,
+    WEBUI_TURN_METADATA_KEY,
+)
 
 PlanMode = Literal["auto", "on", "off"]
 
@@ -153,11 +159,15 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
     @property
     def description(self) -> str:
         return (
-            "Use for multi-step work that will span many tool calls or may be resumed after "
-            "compaction: write 3-8 outcome-level steps, keep exactly one in_progress, and mark "
-            "steps completed as soon as they are verified. Skip it for single-step or quick "
-            "tasks, and do not update it after every tool call. For a design or plan the user "
-            'should review, use publish_artifact(kind="plan") instead.'
+            "For multi-step work, show a checklist as soon as the approach is clear. "
+            "Skip it for single-step lookups, even if they need several commands. "
+            "List outcomes and a final check. Mark one step in_progress and later steps pending. "
+            "After each verified outcome, mark it completed and advance the current step. "
+            "After steering or new findings, check which results remain valid. "
+            "Resend the full list. Keep verified steps completed, reopen invalid results, "
+            "and replace obsolete steps. Leave blocked work open. "
+            "Mark the final step completed only after verification. "
+            'For a plan the user should review, use publish_artifact(kind="plan").'
         )
 
     def runtime_context_provider(self):
@@ -173,9 +183,23 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
         metadata = self._sessions.get_or_create(request.session_key).metadata
         if explicit_goal_requested(request.metadata) or sustained_goal_active(metadata):
             return None
-        lines = active_plan_runtime_lines(metadata)
-        if not lines:
+        state = metadata.get(PLAN_STATE_KEY)
+        if not isinstance(state, dict):
             return None
+        owner = cast(dict[str, object], state).get("turn_id")
+        turn = request.metadata.get(WEBUI_TURN_METADATA_KEY) or request.turn_id
+        steering = request.metadata.get(WEBUI_REQUEST_INTENT_METADATA_KEY) == "steer"
+        if steering:
+            turn = request.metadata.get(WEBUI_TARGET_TURN_METADATA_KEY)
+        recovering = bool(request.metadata.get("_webui_recovery_id"))
+        if request.channel == "websocket" and owner != turn and not recovering:
+            return None
+        items = plan_state_items(metadata)
+        if not plan_current_step(items):
+            return None
+        lines = active_plan_runtime_lines(metadata, steering=steering or recovering)
+        if recovering:
+            lines.append("Restore this checklist with update_plan before you resume the work.")
         return RuntimeContextBlock(
             source="plan", content=wrap_runtime_context_lines(lines), retention="turn_only",
         )
@@ -197,9 +221,14 @@ class UpdatePlanTool(Tool, GoalToolsMixin):
         updates: dict[str, Any] = {}
         drop: tuple[str, ...] = ()
         goal_id = current_plan_goal_id(sess.metadata)
+        request = current_request_context()
+        turn = None
+        if request and request.channel == "websocket" and not goal_id and self._mode == "on":
+            turn = request.metadata.get(WEBUI_TURN_METADATA_KEY) or request.turn_id
         if items:
             updates[PLAN_STATE_KEY] = {
                 "goal_id": goal_id,
+                **({"turn_id": turn} if turn else {}),
                 "items": items,
                 "explanation": note,
                 "updated_at": iso_now(),

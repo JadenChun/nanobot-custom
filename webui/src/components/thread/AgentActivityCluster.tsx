@@ -51,7 +51,7 @@ import {
   type TraceDescription,
 } from "@/components/thread/activity/trace-activity-model";
 import { WebSearchRun } from "@/components/thread/activity/WebSearchRun";
-import { describeWorkingDirection } from "@/components/thread/activity/working-focus";
+import { describeWorkingDirection, lastSentence } from "@/components/thread/activity/working-focus";
 import { LivePlanCard } from "@/components/thread/LivePlanCard";
 import { useLivePlan, useLiveRunState } from "@/components/thread/live-plan-context";
 import { webSearchRunsByTraceLine } from "@/components/thread/activity/web-search-model";
@@ -371,8 +371,14 @@ export function AgentActivityCluster({
                 })
           )
         : t("message.activityWorking", { defaultValue: "Working" });
+  const repeatedDirection = liveDirection && (
+    (plan && lastSentence(liveDirection) === lastSentence(
+      plan.find((item) => item.status === "in_progress")?.step ?? "",
+    ))
+    || (fallbackDirectionNote && lastSentence(liveDirection) === lastSentence(fallbackDirectionNote))
+  );
   const elapsedLabel = isTurnStreaming
-    ? liveLabel
+    ? repeatedDirection ? t("message.activityWorking", { defaultValue: "Working" }) : liveLabel
     : durationMs <= 0
       ? t("message.activityWorked", { defaultValue: "Worked" })
       : t("message.activityWorkedFor", {

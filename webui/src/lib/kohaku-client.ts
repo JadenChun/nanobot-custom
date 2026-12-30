@@ -47,7 +47,7 @@ export {
   type FetchProjectsOverviewOptions,
 } from "./api";
 import { createHostWebSocket } from "./runtime";
-import { normalizeGoalState } from "./goal-plan";
+import { reconcileGoalState } from "./goal-plan";
 import { mergeRunStateSnapshot, parseRunState } from "./run-state";
 import {
   inputAttemptFingerprint,
@@ -1480,12 +1480,9 @@ export class KohakuClient {
   }
 
   private recordGoalStateSnapshot(chatId: string, ev: InboundEvent): void {
-    if (ev.event === "goal_state") {
-      this.goalStateByChatId.set(chatId, normalizeGoalState(ev.goal_state));
-      return;
-    }
-    if (ev.event === "turn_end" && ev.goal_state != null && typeof ev.goal_state === "object") {
-      this.goalStateByChatId.set(chatId, normalizeGoalState(ev.goal_state));
+    if ((ev.event === "goal_state" || ev.event === "turn_end") && ev.goal_state) {
+      const previous = this.goalStateByChatId.get(chatId);
+      this.goalStateByChatId.set(chatId, reconcileGoalState(previous, ev.goal_state));
     }
   }
 

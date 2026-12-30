@@ -113,3 +113,24 @@ def test_hydration_events_are_quiet_without_actionable_state(
         "websocket:chat-1",
         "chat-1",
     ) == ()
+
+
+def test_ordinary_checklist_reconnect_matches_running_turn(monkeypatch):
+    sessions = MagicMock()
+    items = [{"step": "Sort words", "status": "in_progress"}]
+    sessions.read_session_metadata.return_value = {
+        "metadata": {"plan_state": {"goal_id": None, "turn_id": "A", "items": items}},
+    }
+    projection = WebUISessionProjection(sessions)
+    monkeypatch.setattr("kohaku.webui.session_projection.websocket_turn_wall_started_at",
+                        lambda _chat_id: 42.5)
+    for turn in ("A", "B"):
+        monkeypatch.setattr("kohaku.webui.session_projection.websocket_turn_id",
+                            lambda _chat_id, current=turn: current)
+        events = projection.hydration_events("websocket:chat-1", "chat-1")
+        snapshots = [event["goal_state"] for event in events if event["event"] == "goal_state"]
+        if turn == "A":
+            assert snapshots[0]["plan_turn_id"] == "A"
+            assert snapshots[0]["plan"] == items
+        else:
+            assert snapshots == []

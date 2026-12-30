@@ -191,15 +191,25 @@ def plan_current_step(items: Sequence[Mapping[str, str]]) -> str | None:
     return None
 
 
-def active_plan_runtime_lines(metadata: Mapping[str, Any] | None) -> list[str]:
+def active_plan_runtime_lines(
+    metadata: Mapping[str, Any] | None, *, steering: bool = False,
+) -> list[str]:
     """Bounded plan view: progress header, in-progress step, next 3 pending, last 2 done.
 
-    Each step is capped at 120 characters and the whole block at 900. When the budget
+    Steering needs the full checklist for replacement. In the compact view,
+    each step is capped at 120 characters and the whole block at 900. When the budget
     runs out, lines are dropped in the order: oldest completed, furthest pending.
     """
     items = plan_state_items(metadata)
     if not items:
         return []
+    if steering:
+        return [
+            "Check the new instruction against the current checklist before continuing.",
+            "If the approach changes, revise the full checklist and retain valid results.",
+            *(f"- {item['status']}: {_runtime_line(item['step'], MAX_PLAN_STEP_CHARS)}"
+              for item in items),
+        ]
     done, total = plan_progress(items)
     header = f"Plan ({done}/{total} completed)"
     in_progress = [item for item in items if item["status"] == "in_progress"][:1]
@@ -240,16 +250,25 @@ def goal_state_ws_blob(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
         recap = str(goal.get("recap") or "").strip()[:240]
         if recap:
             blob["recap"] = recap
-        plan = plan_state_items(metadata)
-        if plan:
-            done, total = plan_progress(plan)
-            blob["plan"] = [
-                {"step": _bounded(item["step"], _MAX_PLAN_STEP_WS), "status": item["status"]}
-                for item in plan
-            ]
-            blob["plan_progress"] = {"completed": done, "total": total}
-        return blob
-    return {"active": False}
+    else:
+        blob = {"active": False}
+        state = metadata.get(PLAN_STATE_KEY) if metadata else None
+        if isinstance(state, dict):
+            turn = cast(dict[str, object], state).get("turn_id")
+            if isinstance(turn, str) and turn:
+                blob["plan_turn_id"] = turn
+    revision = metadata.get("plan_revision") if metadata else None
+    if type(revision) is int:
+        blob["plan_revision"] = revision
+    plan = plan_state_items(metadata) if "status" in blob or "plan_turn_id" in blob else []
+    if plan:
+        done, total = plan_progress(plan)
+        blob["plan"] = [
+            {"step": _bounded(item["step"], _MAX_PLAN_STEP_WS), "status": item["status"]}
+            for item in plan
+        ]
+        blob["plan_progress"] = {"completed": done, "total": total}
+    return blob
 
 
 def _bounded(value: str, limit: int) -> str:

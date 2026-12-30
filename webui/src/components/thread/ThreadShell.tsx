@@ -146,6 +146,7 @@ import type {
   WorkspacesPayload,
 } from "@/lib/types";
 import { projectWebuiThreadMessages } from "@/lib/thread-display-compat";
+import { liveWorkSteps } from "@/lib/goal-plan";
 import { LivePlanContext, LiveRunStateContext } from "@/components/thread/live-plan-context";
 import { useClient } from "@/providers/ClientProvider";
 
@@ -2068,7 +2069,6 @@ export function ThreadShell({
     [displayMessages],
   );
   const currentGoalState = messagesReady ? goalState : undefined;
-  const livePlan = currentGoalState?.plan?.length ? currentGoalState.plan : null;
   // Decision states freeze the interrupted turn and hand the next action to
   // the recovery notice. ``resuming`` remains active; ``recovered`` is only
   // historical metadata and must not suppress a later normal turn.
@@ -2440,6 +2440,13 @@ export function ThreadShell({
       ?? historyActiveTurnId
       ?? restoredViewportTurnId
     : null;
+  const livePlan = useMemo(() => {
+    if (currentGoalState?.active || currentGoalState?.plan_turn_id === viewportTurnId) {
+      return currentGoalState?.plan ?? null;
+    }
+    if (!viewportTurnId) return null;
+    return liveWorkSteps(displayMessages, viewportTurnId);
+  }, [currentGoalState, displayMessages, viewportTurnId]);
   const activeTurnStartedHere =
     viewportTurnId !== null && viewportTurnId === submittedViewportTurnId;
   useEffect(() => {
