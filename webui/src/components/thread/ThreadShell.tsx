@@ -812,6 +812,7 @@ function preserveUnknownDeliveryStatus(
       ...message,
       deliveryStatus: "unknown",
       deliveryErrorKind: uncertain.deliveryErrorKind,
+      deliveryStartedAt: uncertain.deliveryStartedAt ?? uncertain.createdAt,
     };
   });
   // A bounded/reset page can omit an UNKNOWN attempt. Retain its local row
@@ -3710,6 +3711,27 @@ export function ThreadShell({
       workspaceAccessRequest],
   );
 
+  const retryingMessageRef = useRef<string | null>(null);
+  const lastMessage = viewportMessages.at(-1);
+  const retryMessage = lastMessage?.role === "user" && lastMessage.retryableText
+    && lastMessage.deliveryStatus === "failed" && lastMessage.deliveryErrorKind === "turn_rejected"
+    && chatId && connectionOpen && !turnActive && !hasUnknownMessageSend && !historyAccessDenied
+    && !viewingHistoricalWindow && !recoveryNeedsDecision && !reasoningPending && !modelBadge.needsSetup
+    && workspacePermissions?.state !== "retiring"
+    ? lastMessage : null;
+  const handleRetryMessage = useCallback(async () => {
+    if (!retryMessage || retryingMessageRef.current === retryMessage.id) return;
+    retryingMessageRef.current = retryMessage.id;
+    const result = handleThreadSend(retryMessage.content);
+    const submitted = result instanceof Promise ? await result : result;
+    // A second tap can arrive before React removes the original button.
+    if (!submitted) {
+      if (retryingMessageRef.current === retryMessage.id) retryingMessageRef.current = null;
+    } else if (nextTurnChatIdRef.current === chatId) {
+      setMessages((rows) => rows.filter((row) => row.id !== retryMessage.id));
+    }
+  }, [chatId, handleThreadSend, retryMessage, setMessages]);
+
   const handleAdmissionRejectedPromptRestored = useCallback((turnId: string) => {
     setMessages((prev) => prev.filter(
       (message) => !(message.role === "user" && message.turnId === turnId),
@@ -5120,6 +5142,7 @@ export function ThreadShell({
                 onNeedSessionTurns={handleNeedSessionTurns}
                 onJumpToTurn={handleJumpToTurn}
                 onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined}
+                onRetryMessage={retryMessage ? handleRetryMessage : undefined}
                 onForkFromMessage={onForkChat && !claudeChat && !showingOpeningPage ? handleForkFromMessage : undefined}
                 onOpenChildHistory={handleOpenChildHistory}
                 delegatedStatusAvailable={delegatedStatusAvailable}

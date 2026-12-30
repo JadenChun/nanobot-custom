@@ -62,6 +62,69 @@ afterEach(() => {
 });
 
 describe("send uncertainty integration", () => {
+  it.each(["gateway uncertainty", "manual reconnect"])(
+    "preserves the message until exact confirmation after %s",
+    async (scenario) => {
+      vi.stubGlobal("crypto", webcrypto);
+      const chatId = "mobile-send";
+      const client = new KohakuClient({
+        url: "wss://host/mobile/v1/ws",
+        socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+      });
+      clients.push(client);
+      client.connect();
+      let socket = FakeSocket.instances[0]!;
+      socket.fakeOpen();
+      const { result } = renderHook(() => useKohakuStream(chatId, []), {
+        wrapper: ({ children }) => <ClientProvider client={client} token="tok">{children}</ClientProvider>,
+      });
+      const source = {
+        version: 1 as const,
+        source: {
+          store_identity: "a".repeat(64), session_key: `websocket:${chatId}`,
+          incarnation: "chat-incarnation", generation: 0,
+        },
+        source_token: "b".repeat(32), principal: "c".repeat(64),
+      };
+      act(() => socket.fakeMessage({ event: "attached", chat_id: chatId, input_attempt_source: source }));
+      act(() => { result.current.send("Keep this message"); });
+      const sends = () => FakeSocket.instances.flatMap((s) => s.sent.map((f) => JSON.parse(f)))
+        .filter((f) => f.type === "message");
+      await waitFor(() => expect(sends()).toHaveLength(1));
+      const sent = sends()[0];
+      expect(result.current.messages[0]?.deliveryStatus).toBe("sending");
+      if (scenario === "manual reconnect") {
+        await act(async () => {
+          await client.retry();
+          socket = FakeSocket.instances.at(-1)!;
+          socket.fakeOpen();
+        });
+      } else {
+        act(() => socket.fakeMessage({
+          event: "error", chat_id: chatId, turn_id: sent.turn_id,
+          detail: "input_attempt_unknown", reason: "busy_new_request",
+        }));
+      }
+      const expectPending = () => expect(result.current.messages).toEqual([
+        expect.objectContaining({ content: "Keep this message", deliveryStatus: "unknown" }),
+      ]);
+      expectPending();
+      act(() => socket.fakeMessage({ event: "message_admitted", chat_id: chatId, turn_id: "other" }));
+      expectPending();
+      act(() => socket.fakeMessage({
+        event: "message_admitted", chat_id: chatId, turn_id: sent.turn_id,
+        input_attempt_proof: {
+          ...source, turn_id: sent.turn_id, fingerprint: sent.input_attempt.fingerprint,
+          event_id: "event-1", run_id: "run-1",
+        },
+      }));
+      expect(result.current.messages).toEqual([
+        expect.objectContaining({ content: "Keep this message", deliveryStatus: "accepted" }),
+      ]);
+      expect(sends()).toHaveLength(1);
+    },
+  );
+
   it("projects an ACK-lost frame as unknown and reconnects without replaying it", () => {
     vi.useFakeTimers();
     FakeSocket.instances = [];
@@ -267,7 +330,7 @@ describe("canonical activity projection over the actual client and shell", () =>
     expect(await screen.findByText(omitted ? "latest reset reply" : "one completed reply")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText(/^Working(?: · |$)/)).not.toBeInTheDocument());
     expect(screen.getAllByText("one unknown attempt")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Awaiting confirmation" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Awaiting confirmation" })).toBeNull();
     expect(client.hasUnknownMessageSend(chatId)).toBe(true);
     expect(client.hasUnsettledRun(chatId)).toBe(false);
     expect(screen.getByRole("button", { name: "Choose folder" })).toBeDisabled();

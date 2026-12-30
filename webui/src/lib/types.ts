@@ -19,6 +19,7 @@ export type MessageDeliveryErrorKind =
   | "message_too_big"
   | "workspace_scope_rejected"
   | "connection_closed"
+  | "admission_unknown"
   | "session_recovery_required"
   | "turn_rejected";
 
@@ -320,6 +321,9 @@ export interface UIMessage {
   promptId?: string;
   /** Ephemeral delivery lifecycle for optimistic user messages. */
   deliveryStatus?: MessageDeliveryStatus;
+  /** Keep the local send time when history supplies a different timestamp. */
+  deliveryStartedAt?: number;
+  retryableText?: boolean;
   /** Structured rejection reason shown with a failed optimistic message. */
   deliveryErrorKind?: MessageDeliveryErrorKind;
 }

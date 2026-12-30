@@ -228,8 +228,8 @@ export type StreamError =
       attempts?: number;
     }
   | {
-      /** The socket closed before the gateway acknowledged this send. */
-      kind: "connection_closed";
+      /** Delivery still needs confirmation from the session owner. */
+      kind: "connection_closed" | "admission_unknown";
       chatId: string;
       turnId: string;
     }
@@ -1570,9 +1570,9 @@ export class KohakuClient {
       this.authRetryFailures = 0;
       // Force-close an existing half-open or wedged socket so manual/resume retry
       // always establishes a fresh connection instead of returning early in connect().
-      if (this.socket && this.socket.readyState < WS_CLOSING) {
+      if (this.socket) {
         const stale = this.socket;
-        this.socket = null;
+        this.handleClose(stale, undefined, true);
         try {
           stale.close();
         } catch {
@@ -2551,6 +2551,10 @@ export class KohakuClient {
           this.socketPendingMessageSendKeys.delete(key);
           this.retireRejectedRun(correlatedChatId, turnId);
           this.emitError({ kind: "session_recovery_required", chatId: correlatedChatId, turnId });
+        } else if (this.socketPendingMessageSendKeys.delete(key)) {
+          // A route error cannot prove rejection. Query the owner without resending the text.
+          this.emitError({ kind: "admission_unknown", chatId: correlatedChatId, turnId });
+          this.attach(correlatedChatId);
         }
         return;
       }
@@ -2986,14 +2990,14 @@ export class KohakuClient {
     }
   }
 
-  private handleClose(sock: WebSocket, event?: { code?: number }): void {
+  private handleClose(sock: WebSocket, event?: { code?: number }, manualRetry = false): void {
     if (this.socket !== sock) return;
     this.socket = null;
     this.inputAttemptSources.clear();
     this.inputAttemptQueries.clear();
     // A reconnect gap always needs a fresh attach for every known chat.
     this.attachedSockets.clear();
-    const willReconnect = !this.intentionallyClosed && this.shouldReconnect;
+    const willReconnect = manualRetry || (!this.intentionallyClosed && this.shouldReconnect);
     if (this.pendingNewChat) {
       clearTimeout(this.pendingNewChat.timer);
       this.pendingNewChat.reject(new Error("socket closed"));
@@ -3078,6 +3082,7 @@ export class KohakuClient {
     }
     this.socketPendingMessageSendKeys.clear();
     this.lastSocketMessageSendKey = null;
+    if (manualRetry) return;
     if (!willReconnect) {
       this.setStatus("closed");
       return;

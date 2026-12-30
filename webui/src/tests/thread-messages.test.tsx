@@ -2052,15 +2052,13 @@ describe("ThreadMessages", () => {
       { wrapper: live.wrapper },
     );
 
-    // Phase 2: after intermediate commentary and before the ComfyUI tool trace
-    // arrives, earlier inspection shows its contextual summary above the text and Working stays at the bottom.
+    // The earlier inspection stays available while the commentary streams.
     const earlierFold = screen.getByRole("button", { name: "Explored file" });
     const commentary = screen.getByText("Checked the project state first. Rendering style probes now.");
-    const pendingBottom = screen.getByRole("status", { name: "Working · 45s" });
+    expect(screen.queryByRole("status", { name: /^Working/ })).toBeNull();
     expect(earlierFold.compareDocumentPosition(commentary) & Node.DOCUMENT_POSITION_FOLLOWING)
       .toBeTruthy();
-    expect(commentary.compareDocumentPosition(pendingBottom) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy();
+
 
     // Phase 3: the tool starts, keeping the progress note visible inline above the live fold.
     act(() => { vi.advanceTimersByTime(143_000); });
@@ -2332,7 +2330,7 @@ describe("ThreadMessages", () => {
     expect(liveButton.closest("[data-state='thinking']")).toBe(shell);
   });
 
-  it("replaces the reserved assistant footer slot with pending Working while streaming text", () => {
+  it("keeps the footer slot stable without a second Working indicator during streaming", () => {
     const turnId = "turn-direct-stream";
     const prompt: UIMessage = {
       id: "u-direct",
@@ -2359,9 +2357,8 @@ describe("ThreadMessages", () => {
       />,
     );
 
-    expect(container.querySelector("[data-assistant-footer]")).toBeNull();
-    const pendingStatus = screen.getByRole("status", { name: /^Working/ });
-    expect(pendingStatus).toHaveClass("min-h-8");
+    expect(screen.queryByRole("status", { name: /^Working/ })).toBeNull();
+    expect(container.querySelector("[data-assistant-footer]")).toHaveAttribute("data-state", "reserved");
 
     rerender(
       <ThreadMessages

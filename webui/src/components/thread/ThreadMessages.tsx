@@ -33,6 +33,7 @@ interface ThreadMessagesProps {
   slashCommands?: SlashCommand[];
   forkBoundaryMessageCount?: number | null;
   onOpenFilePreview?: (path: string) => void;
+  onRetryMessage?: () => void;
   onForkFromMessage?: (beforeUserIndex: number) => void;
   onQuoteSelection?: (text: string) => void;
   onOpenChildHistory?: (child: DelegatedChildReference, trigger: HTMLButtonElement) => void;
@@ -98,6 +99,7 @@ export const ThreadMessages = memo(function ThreadMessages({
   slashCommands = [],
   forkBoundaryMessageCount = null,
   onOpenFilePreview,
+  onRetryMessage,
   onForkFromMessage,
   onQuoteSelection,
   onOpenChildHistory,
@@ -149,7 +151,12 @@ export const ThreadMessages = memo(function ThreadMessages({
   const activeStartedAtMs = runStartedAt != null
     ? runStartedAt * 1000
     : promptStartedAtMs;
+  const tail = units.at(-1);
+  const streamingAnswer = tail?.type === "message" && tail.message.role === "assistant"
+    && tail.message.isStreaming && (!activeTurnId || !tail.message.turnId || tail.message.turnId === activeTurnId);
   const showPendingActivity = isStreaming
+    && !streamingAnswer
+    && !(activePrompt?.deliveryStatus === "unknown" && runStartedAt == null)
     && liveActivityClusterIndices.size === 0
     && (activePrompt !== null || activeStartedAtMs !== undefined);
   const pendingTurnId = activeTurnId ?? activePrompt?.turnId;
@@ -406,11 +413,10 @@ export const ThreadMessages = memo(function ThreadMessages({
     const showTurnDuration = unit.type === "activity"
       ? (isActivityLive || (unit.showTurnDuration === true && !isUnitInActiveTurn))
       : false;
-    // Match the 32px assistant footer slot when pending "Working" sits right
-    // beneath a streaming answer so turn_end swaps them with zero vertical shift.
+    // Match the answer footer while a closed segment waits for tools or turn_end.
     const activityHeaderClassName =
       isPendingActivity && prev?.type === "message" && prev.message.role === "assistant"
-        ? "min-h-8"
+        ? "min-h-8 [@media(pointer:coarse)]:min-h-11 thread-followup-working"
         : undefined;
 
     return (
@@ -462,6 +468,7 @@ export const ThreadMessages = memo(function ThreadMessages({
         mcpPresets={mcpPresets}
         slashCommands={slashCommands}
         onOpenFilePreview={onOpenFilePreview}
+        onRetryMessage={index === units.length - 1 ? onRetryMessage : undefined}
         onForkFromMessage={onForkFromMessage}
         onOpenChildHistory={onOpenChildHistory}
         delegatedStatusAvailable={delegatedStatusAvailable}
@@ -546,6 +553,7 @@ interface ThreadDisplayUnitProps {
   mcpPresets: McpPresetInfo[];
   slashCommands: SlashCommand[];
   onOpenFilePreview?: (path: string) => void;
+  onRetryMessage?: () => void;
   onForkFromMessage?: (beforeUserIndex: number) => void;
   onOpenChildHistory?: (child: DelegatedChildReference, trigger: HTMLButtonElement) => void;
   delegatedStatusAvailable: boolean;
@@ -581,6 +589,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   mcpPresets,
   slashCommands,
   onOpenFilePreview,
+  onRetryMessage,
   onForkFromMessage,
   onOpenChildHistory,
   delegatedStatusAvailable,
@@ -644,6 +653,7 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
             mcpPresets={mcpPresets}
             slashCommands={slashCommands}
             onOpenFilePreview={onOpenFilePreview}
+            onRetryMessage={onRetryMessage}
             onForkFromHere={
               forkIndex !== undefined && onForkFromMessage ? onForkFromHere : undefined
             }
@@ -693,6 +703,7 @@ function threadDisplayUnitPropsEqual(
     && previous.delegatedStatusAvailable === next.delegatedStatusAvailable
     && previous.childJump === next.childJump
     && previous.expandActivity === next.expandActivity
+    && previous.onRetryMessage === next.onRetryMessage
     && previous.onForkFromMessage === next.onForkFromMessage
   );
 }

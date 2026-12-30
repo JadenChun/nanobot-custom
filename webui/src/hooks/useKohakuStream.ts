@@ -805,7 +805,7 @@ export function useKohakuStream(
     // belongs only to its target chat. An uncorrelated transport close can
     // still be shown in the mounted thread, but cannot roll back any turn.
     if (!chatId || (err.chatId && err.chatId !== chatId)) return;
-    if (err.kind === "connection_closed" || err.kind === "session_recovery_required") {
+    if (err.kind === "connection_closed" || err.kind === "admission_unknown" || err.kind === "session_recovery_required") {
       const currentRow = messagesRef.current.find((message) => (
         message.role === "user" && message.turnId === err.turnId
       ));
@@ -1327,7 +1327,8 @@ export function useKohakuStream(
         resolveAdmission(admission.turnId, true);
         setMessages((prev) => transitionTurnDelivery(prev, admission.turnId, "accepted", true));
         setStreamError((current) => (
-          (current?.kind === "connection_closed" || current?.kind === "session_recovery_required")
+          (current?.kind === "connection_closed" || current?.kind === "admission_unknown"
+            || current?.kind === "session_recovery_required")
           && current.turnId === admission.turnId
             ? null
             : current
@@ -2196,6 +2197,9 @@ export function useKohakuStream(
             turnPhase: "user",
             turnSeq: 0,
             deliveryStatus: "sending",
+            retryableText: startsNewRun && !queuedAttempt && !hasAttachments
+              && !options?.quotedContext && !options?.cliApps?.length && !options?.mcpPresets?.length
+              && !options?.sessionMentions?.length && !/^[!/]/.test(content.trimStart()),
             createdAt: Date.now(),
             ...(previews ? { media: previews } : {}),
             ...(options?.cliApps?.length ? { cliApps: options.cliApps } : {}),

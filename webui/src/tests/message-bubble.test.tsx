@@ -309,25 +309,44 @@ describe("MessageBubble", () => {
     }
   });
 
+  it("keeps interruptions quiet until 15 seconds from send and clears on confirmation", () => {
+    vi.useFakeTimers();
+    try {
+      const message: UIMessage = {
+        id: "delayed", role: "user", content: "Hello", createdAt: Date.now(), deliveryStatus: "sending",
+      };
+      const { rerender } = render(<MessageBubble message={message} />);
+      act(() => { vi.advanceTimersByTime(2_000); });
+      expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+      rerender(<MessageBubble message={{ ...message, deliveryStatus: "unknown" }} />);
+      act(() => { vi.advanceTimersByTime(12_999); });
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Awaiting confirmation|Retry/ })).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      const icon = screen.getByRole("button", { name: "Awaiting confirmation" });
+      expect(icon).toHaveTextContent(/^$/);
+      fireEvent.focus(icon);
+      rerender(<MessageBubble message={{ ...message, deliveryStatus: "accepted" }} />);
+      expect(screen.queryByRole("button", { name: /Awaiting confirmation|Retry/ })).toBeNull();
+      expect(screen.queryByRole("tooltip")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders uncertain delivery neutrally with truthful disconnect details", async () => {
     const message: UIMessage = {
       id: "u-uncertain-delivery",
       role: "user",
       content: "hello",
-      createdAt: Date.now(),
+      createdAt: Date.now() - 15_000,
       deliveryStatus: "unknown",
       deliveryErrorKind: "connection_closed",
     };
     render(<MessageBubble message={message} />);
 
     const status = screen.getByRole("button", { name: "Awaiting confirmation" });
-    expect(status).toHaveTextContent("Awaiting confirmation");
-    expect(status).toHaveClass(
-      "text-amber-700",
-      "dark:text-amber-300",
-      "max-w-full",
-      "flex-wrap",
-    );
+    expect(status).toHaveTextContent(/^$/);
     expect(screen.queryByRole("button", { name: /Not sent/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /retry|send again/i })).not.toBeInTheDocument();
     expect(screen.queryByText("Message was not sent")).not.toBeInTheDocument();
@@ -356,7 +375,7 @@ describe("MessageBubble", () => {
       id: "u-uncertain-touch-details",
       role: "user",
       content: "hello",
-      createdAt: Date.now(),
+      createdAt: Date.now() - 15_000,
       deliveryStatus: "unknown",
       deliveryErrorKind: "connection_closed",
     };
