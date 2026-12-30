@@ -2330,6 +2330,10 @@
     "loadFailed": "Could not load projects",
     "unavailableHint": "Work tracking is currently unavailable. Direct chats and Stop controls remain usable.",
     "activity": {
+      "history": "Activity history",
+      "result": "Result",
+      "progress": "Progress",
+      "blocker": "Blocker",
       "directionUnavailable": "Running · direction unavailable",
       "waitingApproval": "Waiting for approval",
       "stoppingDirection": "Stopping · {{direction}}",

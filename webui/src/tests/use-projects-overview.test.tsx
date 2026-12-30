@@ -754,7 +754,7 @@ describe("useProjectsOverview", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith("/api/projects/overview")) return jsonResponse(overview);
-      const id = url.split("/").at(-1)!;
+      const id = new URL(url, "http://localhost").pathname.split("/").at(-1)!;
       return new Promise<Response>(resolve => { resolvers[id] = resolve; });
     }));
     const { result } = renderHook(() => useProjectsOverview({ expandedIds: new Set(["proj_acme", "proj_other"]) }),

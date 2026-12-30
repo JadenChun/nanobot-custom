@@ -2330,6 +2330,10 @@
     "loadFailed": "プロジェクトを読み込めませんでした",
     "unavailableHint": "現在、作業の追跡を利用できません。直接チャットと停止操作は引き続き利用できます。",
     "activity": {
+      "history": "アクティビティ履歴",
+      "result": "結果",
+      "progress": "進捗",
+      "blocker": "障害",
       "directionUnavailable": "実行中 · 方針を取得できません",
       "waitingApproval": "承認待ち",
       "stoppingDirection": "停止中 · {{direction}}",

@@ -2330,6 +2330,10 @@
     "loadFailed": "Không thể tải dự án",
     "unavailableHint": "Tính năng theo dõi công việc hiện không khả dụng. Bạn vẫn có thể trò chuyện trực tiếp và dùng nút Dừng.",
     "activity": {
+      "history": "Lịch sử hoạt động",
+      "result": "Kết quả",
+      "progress": "Tiến độ",
+      "blocker": "Trở ngại",
       "directionUnavailable": "Đang chạy · chưa rõ hướng xử lý",
       "waitingApproval": "Đang chờ phê duyệt",
       "stoppingDirection": "Đang dừng · {{direction}}",

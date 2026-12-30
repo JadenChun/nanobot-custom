@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from kohaku.projects.models import SourceOrigin, utc_now
+from kohaku.projects.models import SourceOrigin, WorkEntryPayload, utc_now
 from kohaku.projects.mutations import (
     ForbiddenMutationError,
     ProjectsMutationError,
@@ -102,6 +102,31 @@ async def _shown(projection: ProjectsReadProjection) -> tuple[list[str], list[st
         listed, [row.assignment_id for row in detail.archived_sessions],
         overview.needs_attention_count,
     )
+
+
+async def test_project_history_combines_active_and_archived_reports(tmp_path: Path) -> None:
+    store = await _store(tmp_path)
+    await store.create_project(name="Other", project_id="other")
+    for project, assignment in [("p", "active"), ("other", "outside")]:
+        await store.link_session(
+            project_id=project, assignment_id=assignment, role=assignment,
+            origin=ORIGIN.model_copy(update={"session_key": f"websocket:{assignment}"}),
+        )
+    for day, assignment in [(1, "active"), (2, "a"), (3, "active"), (4, "outside")]:
+        await store.seed_fixture_entry(
+            project_id="other" if assignment == "outside" else "p",
+            assignment_id=assignment, kind="result",
+            created_at=datetime(2026, 5, day, 12, tzinfo=timezone.utc),
+            payload=WorkEntryPayload(summary=f"May {day} report. Full details for day {day}."),
+        )
+    await _archive(ProjectsMutationService(store), "archive", True, 1)
+    detail = await _projection(store).detail("p", include_history=True)
+    assert detail is not None
+    assert [(item.assignment_id, item.summary) for item in detail.activity] == [
+        ("active", "May 3 report. Full details for day 3."),
+        ("a", "May 2 report. Full details for day 2."),
+        ("active", "May 1 report. Full details for day 1."),
+    ]
 
 
 async def test_archive_keeps_link_replays_and_restores(tmp_path: Path) -> None:

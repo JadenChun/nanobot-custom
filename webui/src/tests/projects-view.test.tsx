@@ -590,6 +590,38 @@ describe("ProjectsView detail freshness", () => {
     };
   }
 
+  it("shows dated reports across sessions only inside project history", async () => {
+    vi.useRealTimers();
+    const overview = sampleOverview();
+    const detail = detailFor(overview);
+    const [active, archived] = detail.project.project_sessions;
+    detail.project.project_sessions = [active!];
+    detail.archived_sessions = [archived!];
+    overview.projects[0] = detail.project;
+    detail.activity = [3, 2, 1].map(day => ({
+      id: String(day), assignment_id: (day === 2 ? archived : active)!.assignment_id,
+      created_at: `2026-05-0${day}T12:00:00Z`, kind: "result",
+      summary: `May ${day} report. Full details for day ${day}.`, next_action: null, blocker: null,
+    }));
+    const props = { overview, loading: false, isStale: false, onOpenChat: vi.fn(),
+      onRefresh: vi.fn(), detailsByProjectId: { proj_acme: detail } };
+    const view = render(<ProjectsView {...props} expandedProjectIds={new Set()} />);
+    const card = screen.getByTestId("project-row-proj_acme");
+    expect(card).not.toHaveTextContent(/Activity history|May 3 report/);
+    view.rerender(<ProjectsView {...props} expandedProjectIds={new Set(["proj_acme"])} />);
+    fireEvent.click(within(card).getByText(/Activity history/));
+    const reports = within(await within(card).findByRole("list", { name: "Activity history" })).getAllByRole("listitem");
+    expect(reports).toHaveLength(3);
+    for (const [index, day] of [3, 2, 1].entries()) {
+      const report = reports[index]!;
+      expect(report).toHaveTextContent(day === 2 ? "Drafting" : "Research");
+      fireEvent.click(within(report).getByText(`May ${day} report.`));
+      expect(within(report).getByText(`May ${day} report. Full details for day ${day}.`)).toBeVisible();
+    }
+    view.rerender(<ProjectsView {...props} expandedProjectIds={new Set()} />);
+    expect(card).not.toHaveTextContent(/Activity history|May 3 report/);
+  });
+
   it("uses newer overview names, counts and attention after a cached project is collapsed", () => {
     const overview = sampleOverview();
     const detail = detailFor(overview);

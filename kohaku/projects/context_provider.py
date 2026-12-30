@@ -638,6 +638,10 @@ def build_projects_runtime_context_provider(
             "a blocker) with one report_work_update; a final result sets covers_turn=true. This "
             "applies to turns the owner sends here directly, not only to dispatched work. Skip it "
             "for turns that change nothing.",
+            "Project history: Start each finding with a short sentence that names the work and "
+            "what changed. Include decisions, checks, blockers and next steps when relevant. "
+            "Skip routine tool calls. For a completed result, use project_status for a short "
+            "headline if the finding needs more detail.",
             "Worker_Assignment: "
             f"assignment_id={runtime_metadata_value(assignment.id)} "
             f'role="{runtime_metadata_value(assignment.role)}"'

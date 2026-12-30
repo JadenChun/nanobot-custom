@@ -47,6 +47,7 @@ from kohaku.projects.store import (
 REPORTING_TOOL_NAME = "report_work_update"
 
 MAX_FINDING_CHARS = 1000
+MAX_PROJECT_STATUS_CHARS = 160
 MAX_BLOCKER_CHARS = 500
 MAX_NEXT_STEP_CHARS = 500
 MAX_EVIDENCE_ITEMS = 20
@@ -477,6 +478,7 @@ def _validate_evidence_ref_scope(
 def _parse_report_inputs(
     *,
     finding: object,
+    project_status: object,
     blocker: object,
     permitted_evidence: object,
     next_step: object,
@@ -532,6 +534,16 @@ def _parse_report_inputs(
         "next_step": cleaned_next_step,
         "covers_turn": covers_turn,
     }
+    status = _normalize_optional_text(
+        project_status, field_name="project_status", max_chars=MAX_PROJECT_STATUS_CHARS
+    )
+    if status:
+        if not covers_turn:
+            raise WorkerReportValidationError("A project status requires a completed report")
+        canonical_input["project_status"] = status
+        # Keep the headline in the report so older clients can also display it.
+        if not summary.startswith(status):
+            summary = f"{status}\n{summary}"
     return (
         kind,
         summary,
@@ -573,6 +585,7 @@ async def commit_worker_report(
     request_ctx: RequestContext | None,
     *,
     finding: str | None = None,
+    project_status: str | None = None,
     blocker: str | None = None,
     permitted_evidence: list[str] | None = None,
     next_step: str | None = None,
@@ -609,6 +622,7 @@ async def commit_worker_report(
         canonical_input,
     ) = _parse_report_inputs(
         finding=finding,
+        project_status=project_status,
         blocker=blocker,
         permitted_evidence=permitted_evidence,
         next_step=next_step,
@@ -912,6 +926,15 @@ class ReportWorkUpdateTool(Tool):
                     "maxLength": MAX_FINDING_CHARS,
                     "description": "Concise factual finding or completed result for the assignment.",
                 },
+                "project_status": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": MAX_PROJECT_STATUS_CHARS,
+                    "description": (
+                        "Optional headline for this project history entry. Use only when covers_turn "
+                        "is true. Name the feature and its current status."
+                    ),
+                },
                 "blocker": {
                     "type": ["string", "null"],
                     "minLength": 1,
@@ -950,6 +973,7 @@ class ReportWorkUpdateTool(Tool):
         self,
         *,
         finding: str | None = None,
+        project_status: str | None = None,
         blocker: str | None = None,
         permitted_evidence: list[str] | None = None,
         next_step: str | None = None,
@@ -962,6 +986,7 @@ class ReportWorkUpdateTool(Tool):
                 self._store,
                 request_ctx,
                 finding=finding,
+                project_status=project_status,
                 blocker=blocker,
                 permitted_evidence=permitted_evidence,
                 next_step=next_step,

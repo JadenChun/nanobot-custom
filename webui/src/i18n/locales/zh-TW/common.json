@@ -2330,6 +2330,10 @@
     "loadFailed": "無法載入專案",
     "unavailableHint": "工作追蹤暫時無法使用。仍可使用直接聊天和停止控制。",
     "activity": {
+      "history": "活動歷程",
+      "result": "結果",
+      "progress": "進度",
+      "blocker": "阻礙",
       "directionUnavailable": "執行中 · 方向無法取得",
       "waitingApproval": "等待核准",
       "stoppingDirection": "正在停止 · {{direction}}",

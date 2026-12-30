@@ -2330,6 +2330,10 @@
     "loadFailed": "Gagal memuat proyek",
     "unavailableHint": "Pemantauan pekerjaan sedang tidak tersedia. Chat langsung dan kontrol Hentikan tetap dapat digunakan.",
     "activity": {
+      "history": "Riwayat aktivitas",
+      "result": "Hasil",
+      "progress": "Progres",
+      "blocker": "Kendala",
       "directionUnavailable": "Berjalan · arahan tidak tersedia",
       "waitingApproval": "Menunggu persetujuan",
       "stoppingDirection": "Menghentikan · {{direction}}",

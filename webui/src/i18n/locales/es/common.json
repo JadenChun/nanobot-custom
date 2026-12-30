@@ -2330,6 +2330,10 @@
     "loadFailed": "No se pudieron cargar los proyectos",
     "unavailableHint": "El seguimiento del trabajo no está disponible. Los chats directos y los controles para detener siguen disponibles.",
     "activity": {
+      "history": "Historial de actividad",
+      "result": "Resultado",
+      "progress": "Progreso",
+      "blocker": "Bloqueo",
       "directionUnavailable": "En ejecución · dirección no disponible",
       "waitingApproval": "Esperando aprobación",
       "stoppingDirection": "Deteniendo · {{direction}}",

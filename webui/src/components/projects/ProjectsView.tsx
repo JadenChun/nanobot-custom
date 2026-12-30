@@ -747,6 +747,72 @@ function projectActivity(project: ProjectOverviewPayload) {
     ...project.attention_items.map(item => Date.parse(item.created_at ?? "") || 0));
 }
 
+function ProjectActivityHistory({ detail, onOpenChat }: {
+  detail: ProjectDetailResponse;
+  onOpenChat: ProjectsViewProps["onOpenChat"];
+}) {
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const activity = detail.activity ?? [];
+  const sessions = new Map([
+    ...detail.project.project_sessions, ...(detail.archived_sessions ?? []), ...detail.historical_assignments,
+  ].map(row => [row.assignment_id, row]));
+  const date = new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" });
+  const time = new Intl.DateTimeFormat(i18n.language, { timeStyle: "short" });
+  const labels = {
+    result: t("projects.activity.result"),
+    note: t("projects.activity.progress"),
+    blocker: t("projects.activity.blocker"),
+  };
+  return (
+    <details className="border-t border-border/50 px-4" onToggle={e => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer py-3 text-[13px] font-medium hover:text-foreground">
+        {t("projects.activity.history")} <span className="text-muted-foreground">({activity.length})</span>
+      </summary>
+      {open && <ol aria-label={t("projects.activity.history")} className="max-h-[55vh] overflow-y-auto pb-2 pr-2 text-[13px] leading-5">
+        {activity.map((item, index) => {
+          const row = sessions.get(item.assignment_id);
+          const stamp = new Date(item.created_at);
+          const day = date.format(stamp);
+          const firstOfDay = !index || day !== date.format(new Date(activity[index - 1].created_at));
+          const headline = item.summary.split(/(?<=[.!?])\s+|(?<=[。！？])|\n/, 1)[0];
+          const preview = headline.length > 160 ? headline.slice(0, 157) + "…" : headline;
+          const more = preview !== item.summary || item.blocker || item.next_action;
+          return (
+            <li key={item.id} className="[overflow-wrap:anywhere]">
+              {firstOfDay && <h4 className="py-2 font-medium">{day}</h4>}
+              <div className="relative ml-1 border-l border-border pb-3 pl-4">
+                <span aria-hidden className={cn("absolute -left-1 top-1.5 size-2 rounded-full",
+                  item.kind === "blocker" ? "bg-amber-500" : item.kind === "result" ? "bg-emerald-500" : "bg-muted-foreground")} />
+                <div className="flex flex-wrap items-baseline gap-x-2 text-xs leading-5 text-muted-foreground">
+                  <time dateTime={item.created_at}>{time.format(stamp)}</time>
+                  <span>{labels[item.kind]}</span>
+                  {row?.origin_status === "verified" ? (
+                    <button type="button" className="touch-target relative min-w-0 text-left underline-offset-2 hover:underline"
+                      onClick={() => onOpenChat(row.session_key, `session:${row.assignment_id}`)}>
+                      {sessionTitle(row)}
+                    </button>
+                  ) : row && <span>{sessionTitle(row)}</span>}
+                </div>
+                {more ? (
+                  <details className="group/report">
+                    <summary className="cursor-pointer py-1">
+                      <span className="group-open/report:hidden">{preview}</span>
+                      <span className="hidden whitespace-pre-wrap group-open/report:inline">{item.summary}</span>
+                    </summary>
+                    {item.blocker && <p>{labels.blocker} · {item.blocker}</p>}
+                    {item.next_action && <p className="text-muted-foreground">{t("projects.result.next", { action: item.next_action })}</p>}
+                  </details>
+                ) : <p>{item.summary}</p>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>}
+    </details>
+  );
+}
+
 interface PendingProjectAction {
   projectId: string;
   target: ProjectActionTarget;
@@ -1258,7 +1324,7 @@ function ProjectRow({
               onOpenChat={onOpenChat} onDismiss={onDismissProposal}
               onRefresh={onMutated} />
           ))}
-          {detailLoading ? (
+          {detailLoading && !detail ? (
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
               <span>{t("projects.details.refreshing")}</span>
@@ -1285,6 +1351,10 @@ function ProjectRow({
           ) : null}
         </div>
       ) : null}
+
+      {expanded && !!detail?.activity?.length && (
+        <ProjectActivityHistory detail={detail} onOpenChat={onOpenChat} />
+      )}
 
       {expanded ? (
         <section aria-label={t("projects.card.sessions")} className="border-t border-border/50 px-4 py-1">

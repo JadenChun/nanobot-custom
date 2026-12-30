@@ -157,7 +157,18 @@ export interface SharedArtifactPayload {
   created_at: string;
 }
 
+export interface ProjectActivityPayload {
+  id: string;
+  assignment_id: string;
+  created_at: string;
+  kind: "result" | "note" | "blocker";
+  summary: string;
+  next_action: string | null;
+  blocker: string | null;
+}
+
 export interface ProjectDetailResponse {
+  activity?: ProjectActivityPayload[];
   creation?: ProjectCreationOptions;
   dispatch_capabilities?: DispatchCapabilitiesPayload;
   active_dispatches?: DispatchStatusPayload[];

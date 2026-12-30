@@ -2330,6 +2330,10 @@
     "loadFailed": "无法加载项目",
     "unavailableHint": "工作跟踪暂不可用。仍可使用直接聊天和停止控制。",
     "activity": {
+      "history": "活动历史",
+      "result": "结果",
+      "progress": "进展",
+      "blocker": "阻碍",
       "directionUnavailable": "运行中 · 方向不可用",
       "waitingApproval": "等待批准",
       "stoppingDirection": "正在停止 · {{direction}}",

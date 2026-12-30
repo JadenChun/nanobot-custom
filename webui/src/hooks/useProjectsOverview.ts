@@ -456,7 +456,7 @@ export function useProjectsOverview(
             client.fetchProjectDetail(tok, id, opts)
         : apiFetchProjectDetail;
       const detail = await readDetail(getToken(), projectId, {
-        includeHistory: detailOptions.includeHistory,
+        includeHistory: detailOptions.includeHistory ?? true,
       });
       if (!mountedRef.current || seq !== detailSeqByIdRef.current[projectId]) {
         return null;

@@ -298,6 +298,16 @@ class SharedArtifactSummaryPayload(BaseModel):
     created_at: str
 
 
+class ProjectActivityPayload(BaseModel):
+    id: str
+    assignment_id: str
+    created_at: str
+    kind: Literal["result", "note", "blocker"]
+    summary: str
+    next_action: str | None
+    blocker: str | None
+
+
 class ProjectDetailResponse(BaseModel):
     dispatch_capabilities: DispatchCapabilitiesPayload | None = None
     active_dispatches: list[DispatchStatusPayload] = Field(default_factory=list)
@@ -307,6 +317,7 @@ class ProjectDetailResponse(BaseModel):
     observed_at: str
     freshness: ProjectsFreshnessPolicy
     project: ProjectOverviewPayload
+    activity: list[ProjectActivityPayload] = Field(default_factory=list)
     historical_assignments: list[SessionAssignmentRowPayload] = Field(default_factory=list)
     archived_sessions: list[SessionAssignmentRowPayload] = Field(default_factory=list)
     shared_artifacts: list[SharedArtifactSummaryPayload] = Field(default_factory=list)
@@ -841,10 +852,12 @@ class ProjectsReadProjection:
         project = await self._store.get_project(project_id)
         if project is None:
             return None
+        activity: list[ProjectActivityPayload] = []
         (
             payload, historical, dispatches, archived_sessions,
         ) = await self._project_detail_parts(
-            project, include_history=include_history, metadata=_RequestMetadata()
+            project, include_history=include_history, metadata=_RequestMetadata(),
+            activity=activity if include_history else None,
         )
         artifacts = await SharedArtifactStore(self._store).list_artifacts(
             project_id=project.id,
@@ -866,6 +879,7 @@ class ProjectsReadProjection:
             observed_at=utc_now().isoformat(),
             freshness=self._freshness,
             project=payload,
+            activity=sorted(activity, key=lambda item: (item.created_at, item.id), reverse=True),
             historical_assignments=historical,
             archived_sessions=archived_sessions,
             dispatch_capabilities=self._current_capabilities(),
@@ -892,6 +906,7 @@ class ProjectsReadProjection:
         *,
         include_history: bool,
         metadata: _RequestMetadata,
+        activity: list[ProjectActivityPayload] | None = None,
     ) -> tuple[
         ProjectOverviewPayload,
         list[SessionAssignmentRowPayload],
@@ -928,6 +943,7 @@ class ProjectsReadProjection:
                 project=project,
                 assignment=assignment,
                 entries=entries_by_assignment.get(assignment.id, ()),
+                activity=activity,
                 metadata=metadata,
             )
             if self._dispatcher:
@@ -1117,6 +1133,7 @@ class ProjectsReadProjection:
         assignment: AssignmentRecord,
         entries: Sequence[WorkEntryRecord],
         metadata: _RequestMetadata,
+        activity: list[ProjectActivityPayload] | None = None,
     ) -> tuple[SessionAssignmentRowPayload, list[AttentionItemPayload]]:
         session_key = assignment.origin.session_key
         chat_id = webui_chat_id(session_key)
@@ -1146,6 +1163,20 @@ class ProjectsReadProjection:
         )
 
         matching_entries = self._filter_matching_entries(assignment, entries)
+        if activity is not None:
+            for entry in matching_entries:
+                report = entry.payload
+                summary = report.summary.strip() or report.external_wait
+                if summary:
+                    activity.append(ProjectActivityPayload(
+                        id=entry.id,
+                        assignment_id=assignment.id,
+                        created_at=entry.created_at.isoformat(),
+                        kind="blocker" if report.external_wait else entry.kind,
+                        summary=summary,
+                        next_action=report.next_action,
+                        blocker=report.external_wait if report.external_wait != summary else None,
+                    ))
         progress = self._derive_progress(
             project=project,
             assignment=assignment,

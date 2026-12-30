@@ -2330,6 +2330,10 @@
     "loadFailed": "Impossible de charger les projets",
     "unavailableHint": "Le suivi du travail est indisponible. Les conversations directes et les commandes d’arrêt restent disponibles.",
     "activity": {
+      "history": "Historique des activités",
+      "result": "Résultat",
+      "progress": "Avancement",
+      "blocker": "Blocage",
       "directionUnavailable": "En cours · objectif indisponible",
       "waitingApproval": "En attente d’approbation",
       "stoppingDirection": "Arrêt en cours · {{direction}}",
