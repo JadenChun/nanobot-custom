@@ -3900,7 +3900,7 @@ function QueuedPromptStack({
         "composer-status-strip relative z-0 mx-auto -mb-px min-w-0 w-[calc(100%-1.5rem)] overflow-hidden rounded-t-floating",
         "border border-b-0 border-black/[0.06] bg-muted p-1.5",
         "dark:border-white/[0.08]",
-        isHero ? "max-w-[min(56.5rem,100%)]" : "max-w-[min(48rem,100%)]",
+        isHero ? "max-w-[min(56.5rem,100%)]" : "max-w-[min(44.5rem,100%)]",
         className,
       )}
       style={{ "--composer-strip-max-height": "260px" } as CSSProperties}
