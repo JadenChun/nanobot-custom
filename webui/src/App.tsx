@@ -2666,6 +2666,9 @@ function Shell({
     || deriveTitle(session.preview, t("chat.newChat"))
   ), [sidebarState.title_overrides, t]);
 
+  const questionTitleFor = (key: string) =>
+    sidebarState.title_overrides[key] || sessions.find(row => row.key === key)?.title;
+
   const automaticSidebarSort = sidebarState.view.sort === "manual"
     ? "updated_desc"
     : sidebarState.view.sort;
@@ -2967,8 +2970,7 @@ function Shell({
                 getToken={getToken}
                 connected={connectionStatus === "open"}
                 sessionKey={null}
-                titleFor={key => sidebarState.title_overrides[key]
-                  || sessions.find(row => row.key === key)?.title || key}
+                titleFor={questionTitleFor}
               />
             )}
             <div className="relative min-h-0 flex-1">
@@ -3047,8 +3049,7 @@ function Shell({
                       getToken={getToken}
                       connected={connectionStatus === "open"}
                       sessionKey={isHome ? null : activeKey ?? ""}
-                      titleFor={key => sidebarState.title_overrides[key]
-                        || sessions.find(row => row.key === key)?.title || key}
+                      titleFor={questionTitleFor}
                     />
                   </>
                 ) : null}

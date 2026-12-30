@@ -15,7 +15,7 @@ export function SessionQuestions({
   transport: WebUIMutationTransport;
   getToken: () => string;
   sessionKey: string | null;
-  titleFor: (key: string) => string;
+  titleFor: (key: string) => string | null | undefined;
   connected: boolean;
   variant?: "banner" | "dock";
 }) {
@@ -53,6 +53,22 @@ export function SessionQuestions({
   const visible = items.filter(item => sessionKey === null || item.session_key === sessionKey);
   if (!visible.length && !failed) return null;
 
+  const waiting = t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" });
+  const renderHeader = (item: SessionQuestion) => {
+    const key = item.session_key;
+    const title = sessionKey === null ? titleFor(key)?.trim() : undefined;
+    const showTitle = title && title !== key && title !== key.replace(/^websocket:/, "");
+    return (
+      <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex items-center gap-2 text-sm font-medium">
+          <CircleHelp className="size-4 shrink-0" aria-hidden />
+          {waiting}
+        </span>
+        {showTitle && <span className="truncate text-xs text-muted-foreground">{title}</span>}
+      </div>
+    );
+  };
+
   const renderCard = (item: SessionQuestion) => (
     <fieldset className="min-w-0" disabled={!connected}>
       <SessionQuestionCard request={item} onReply={async answers => {
@@ -82,17 +98,10 @@ export function SessionQuestions({
         {visible.map(item => (
           <section
             key={item.request_id}
-            aria-label={t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" })}
+            aria-label={waiting}
             className="mx-0 mb-2 max-h-[45dvh] min-w-0 space-y-3 overflow-auto overscroll-contain rounded-xl border bg-card p-3.5 [overflow-wrap:anywhere] sm:mx-4 sm:p-4"
           >
-            <div role="status" className="flex items-center gap-2 text-sm font-medium">
-              <CircleHelp className="size-4 shrink-0" aria-hidden />
-              <span>
-                {sessionKey === null
-                  ? `${titleFor(item.session_key)} · ${t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" })}`
-                  : t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" })}
-              </span>
-            </div>
+            {renderHeader(item)}
             {renderCard(item)}
           </section>
         ))}
@@ -116,15 +125,10 @@ export function SessionQuestions({
         {visible.map(item => (
           <section
             key={item.request_id}
-            aria-label={t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" })}
+            aria-label={waiting}
             className="max-h-[45dvh] min-w-0 space-y-3 overflow-auto overscroll-contain rounded-xl border bg-card/95 p-3.5 shadow-lg backdrop-blur-sm [overflow-wrap:anywhere] sm:p-4"
           >
-            <div role="status" className="flex items-center gap-2 text-sm font-medium">
-              <CircleHelp className="size-4 shrink-0" aria-hidden />
-              <span>
-                {titleFor(item.session_key)} · {t("sessionQuestion.waiting", { defaultValue: "Waiting for your input" })}
-              </span>
-            </div>
+            {renderHeader(item)}
             {renderCard(item)}
           </section>
         ))}
