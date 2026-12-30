@@ -171,6 +171,13 @@ Useful docs:
 - [`../webui/README.md`](../webui/README.md) for frontend source development;
 - [`websocket.md`](./websocket.md) for protocol details.
 
+### Agent browser
+
+Desktop currently hosts a Chromium page for each root chat in Electron.
+The agent uses `agent-browser` to interact with the page. The gateway delivers previews to authorized viewers.
+The [browser design](architecture/browser.md) describes the proposed move to Google Chrome with device-local profile selection.
+The [migration plan](roadmap/chrome-browser.md) defines validation and rollback.
+
 ## Managed Process Control Plane
 
 The Managed Process Control Plane owns shell processes that the agent starts with `exec`.

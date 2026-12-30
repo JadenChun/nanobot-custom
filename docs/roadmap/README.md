@@ -6,6 +6,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 
 | Topic | Status | Area | Summary | Document |
 | --- | --- | --- | --- | --- |
+| Chrome browser and profile selection | `planned` | `desktop`, `agent`, `webui`, `remote` | Use one Chrome engine with device-local profiles, background operation, and interactive viewing. | [Implementation plan](chrome-browser.md) |
 | Response stream cleanup and live checklist revisions | `in-progress` | `agent`, `sessions`, `webui` | Remove duplicate updates, isolate task context, and revise working steps and formal plans when the approach changes. | [Implementation plan](live-checklist-revisions.md) |
 | Kohaku Home clear chat and history | `in-progress` | `sessions`, `webui`, `mobile` | The owner can browse past conversations by date. The Home agent can search them on demand. | [Implementation plan](kohaku-home-clear-chat.md) |
 | Android session notifications | `in-progress` | `mobile`, `remote`, `webui` | Send encrypted alerts through FCM and restore session state after sleep. | [Implementation plan](android-session-notifications.md) |

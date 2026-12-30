@@ -43,6 +43,12 @@ Although the frontend lives in `webui/` and runs as a React SPA, actual usage is
 - Reconcile live state on Desktop window focus/visibility restore and Mobile app resume/Tailscale reconnect; avoid spamming continuous high-volume streams over WebSocket.
 - Keep headers, pills, and inspector panels touch-friendly and overflow-safe on narrow mobile viewports.
 
+## Agent browser
+
+Follow the [browser design](../docs/architecture/browser.md) and [migration plan](../docs/roadmap/chrome-browser.md).
+Keep profile selection local to the device. Separate tab ownership, display size, and input control.
+Keep the Electron shell when the browser engine changes. Retain the current browser until the migration checks pass.
+
 ## Deferred design notes
 
 Decisions that are real but deliberately postponed live beside this file so the

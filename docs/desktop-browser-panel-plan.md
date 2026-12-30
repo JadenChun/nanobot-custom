@@ -1,5 +1,8 @@
 # Desktop browser panel: implementation plan
 
+> **Historical plan.** This document records the original Electron panel design. The status below describes the original proposal.
+> See the [current browser architecture](architecture/browser.md) and [Chrome migration plan](roadmap/chrome-browser.md) for subsequent work.
+
 Status: ready for implementation, revised 2026-12-18 after review and the bounded Spike 2.
 Design base: `staging` at `ad704730e`; workspace rechecked at `059da9bb2`. Electron shell,
 SuperAgent, desktop zoom and context menu are merged. Only throwaway feasibility code has run;
