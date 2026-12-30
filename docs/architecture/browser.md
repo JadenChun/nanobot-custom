@@ -36,6 +36,15 @@ The gateway reports the page to the chat. The user can select **Hand back** to l
 If the chat already has a page, **Browser** returns to that page. The host rejects a second request during page creation.
 The launcher does not send a chat message. Mobile and older Desktop builds retain their existing controls.
 
+## Linux Chrome prototype
+
+The [managed launcher](../../desktop/electron/src/main/browser/managed-chrome.ts) discovers standard native and Flatpak installations.
+It creates a dedicated profile for each installation type. It refuses a locked profile.
+The Desktop main process owns the Chrome pipe. Chrome does not need a TCP debugging listener.
+The prototype attaches a separate session to each new page and captures JPEG frames on request.
+Only trusted host code can use the raw connection. Keep the existing page filter between the agent and Chrome.
+See the [initial results](../roadmap/chrome-browser.md#initial-results) for the streaming comparison and outstanding checks.
+
 ## Proposed components
 
 ```text

@@ -1,6 +1,6 @@
 # Move the Kohaku browser panel to Google Chrome
 
-Status: planned
+Status: Phase 1 in progress. Desktop still uses the Electron host.
 
 Area: desktop, agent, webui, remote, mobile
 
@@ -17,6 +17,33 @@ Keep the current Electron browser available for rollback during migration.
 Exclude personal-browser extensions, silent profile imports, and a permanent browser engine selector from this project.
 
 ## 1. Establish feasibility on Fedora and Wayland
+
+### Initial results
+
+The [Linux launcher](../../desktop/electron/src/main/browser/managed-chrome.ts) runs separately from the active Desktop host.
+On Fedora 45, the check used Flatpak Google Chrome 159.0.8154.112 and agent-browser 0.45.1.
+Chrome used its sandbox and a disposable Kohaku profile. The launcher connected through a private pipe.
+One local launch took about 400 ms to answer the first version request. This measurement excludes page load and display time.
+
+- Two pages kept separate form data. Chrome retained site storage after restart. The launcher refused a second writer.
+- The existing page filter let agent-browser inspect a local form, enter text, submit it, and list only the assigned page.
+- The upstream stream delivered a frame with a direct debugging connection. Through the page filter, it delivered status and tab metadata only.
+- The private pipe delivered a JPEG from the same page. After capture stopped, a page change produced no further viewer callbacks.
+
+Keep the agent filter in place. Use the private pipe for the next preview experiment.
+The host still needs navigation enforcement, viewer authorization, control handoff, and cleanup before Desktop can use this launcher.
+
+Run the profile and page checks from the repository root on Linux with Google Chrome installed.
+
+```sh
+cd desktop/electron
+KOHAKU_CHROME_SMOKE=1 bun run test tests/managed-chrome.test.ts
+```
+
+The automated check uses a local server and a temporary directory. The agent and preview checks above were separate manual experiments.
+Native Chrome, the private graphical display, interactive performance, and authenticated sites still need validation.
+
+### Validation checklist
 
 - Record the installed Chrome package, sandbox, and `agent-browser` version. Check which stream and tab controls that version supports.
 - Use a disposable profile and a local test page. Compare the existing Electron panel, headless Chrome, and graphical Chrome on a private display.
