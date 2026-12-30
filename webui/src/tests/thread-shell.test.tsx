@@ -8481,6 +8481,45 @@ describe("ThreadShell", () => {
       return Object.assign(resizeObserver, { resize });
     }
 
+    it("opens a user-controlled page from New tab and returns to the same page", async () => {
+      const api = installBridge(true);
+      const open = vi.fn().mockResolvedValue(browserView.view_id);
+      Object.assign(api, { open });
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [] });
+        });
+        fireEvent.click(await screen.findByRole("button", { name: "New tab" }));
+        const field = await screen.findByPlaceholderText("Search session files or enter a URL");
+        const url = "https://example.org";
+        fireEvent.change(field, { target: { value: url } });
+        fireEvent.submit(field.closest("form")!);
+        await waitFor(() => expect(open).toHaveBeenCalledWith({
+          session_key: browserView.session_key, action: "go", url,
+        }));
+        const page = { ...browserView, url, user_control: true };
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [page] });
+        });
+        expect(await screen.findByDisplayValue(url)).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Hand back" })).toBeEnabled();
+        const destination = url + "/about";
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [{ ...page, url: destination }] });
+        });
+        fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+        const launcher = await screen.findByRole("tabpanel", { name: "New tab" });
+        fireEvent.click(within(launcher).getByRole("button", { name: "Browser" }));
+        expect(await screen.findByDisplayValue(destination)).toBeVisible();
+        expect(open).toHaveBeenCalledTimes(1);
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
     it("does not pop the panel open for a new page in a narrow window", async () => {
       installBridge(true);
       const client = makeClient();

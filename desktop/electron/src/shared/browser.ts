@@ -1,6 +1,7 @@
 // The chat page's side of the in-app browser: channel names, message shapes and the one place
 // that validates them. The chat preload only forwards; main checks everything again.
 
+export const BROWSER_OPEN_CHANNEL = "kohaku-browser:open";
 export const BROWSER_AVAILABLE_CHANNEL = "kohaku-browser:available";
 export const BROWSER_PLACE_CHANNEL = "kohaku-browser:place";
 export const BROWSER_NAVIGATE_CHANNEL = "kohaku-browser:navigate";

@@ -2,7 +2,7 @@ import { BoardNotices } from "@/components/board/Board";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bot, FilePen, FileText, Globe, Layers, ListTodo, Loader2, PanelRight, RotateCcw, Terminal, X } from "lucide-react";
+import { Bot, FilePen, FileText, Globe, Layers, ListTodo, Loader2, PanelRight, Plus, RotateCcw, Terminal, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FilePreviewAvailabilityProvider } from "@/components/FilePreviewAvailabilityContext";
@@ -106,7 +106,8 @@ import {
   installedCliAppsFromPayload,
   isCliAppsPayload,
 } from "@/lib/cli-app-events";
-import { isDesktopShell } from "@/lib/desktop-host";
+import { NewTabPanel } from "./NewTabPanel";
+import { desktopBrowserApi, isDesktopShell } from "@/lib/desktop-host";
 import { isMobileRuntimeActive, mobileOwnerCapability } from "@/lib/mobile-runtime";
 import {
   MCP_PRESETS_CHANGED_EVENT,
@@ -4468,6 +4469,17 @@ export function ThreadShell({
   const canToggleInspector = Boolean(historyKey) || hasSessionProcesses || inspectorTab !== null;
   const generatedAssetsAction = canToggleInspector ? (
     <>
+      {historyKey && !historyAccessDenied && desktopBrowserAvailable && desktopBrowserApi()?.open ? (
+        <Button
+          type="button" variant="ghost" size="icon"
+          aria-label={t("thread.newTab.title", "New tab")}
+          title={t("thread.newTab.title", "New tab")}
+          className="host-no-drag size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+          onClick={() => { openInspectorTab("new"); setInspectorCollapsed(false); }}
+        >
+          <Plus className="size-4" aria-hidden />
+        </Button>
+      ) : null}
       {browserView ? (() => {
         const status = browserViewStatus(browserView);
         const dotClass = status === "working"
@@ -4729,6 +4741,31 @@ export function ThreadShell({
         label: t("thread.inspector.subagents", "Subagents"),
         closeLabel: t("thread.delegatedChild.closeActivity", "Close subagent activity"),
         content: childHistoryOverlay,
+      });
+    } else if (key === "new") {
+      if (!historyKey) continue;
+      const label = t("thread.newTab.title", "New tab");
+      const closeLabel = t("thread.newTab.close", "Close new tab");
+      const visible = inspectorVisible && isSelected;
+      inspectorTabs.push({
+        key, label, closeLabel, icon: Plus,
+        content: (
+          <InspectorTabFrame title={label} closeLabel={closeLabel} modal={standaloneModal}
+            visible={visible} onClose={() => closeInspectorTab(key)}>
+            <NewTabPanel
+              key={historyKey}
+              sessionKey={historyKey}
+              visible={visible}
+              files={sessionArtifacts.artifacts.map((item) => item.previewPath)}
+              browserId={browserViewId}
+              onSelect={(next) => replaceInspectorTab(key, next)}
+              onOpened={(id) => {
+                setInteractiveView(id);
+                replaceInspectorTab(key, "browser");
+              }}
+            />
+          </InspectorTabFrame>
+        ),
       });
     } else if (key === "browser") {
       if (!historyKey || !browserView) continue;

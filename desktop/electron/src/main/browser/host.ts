@@ -172,7 +172,19 @@ export class BrowserHost implements BridgeBackend {
     return task;
   }
 
-  async #open(sessionKey: string): Promise<{ viewId: string; pageToken: string }> {
+  /** Reserve the session before the first await. Never redirect an existing or pending agent page. */
+  async openUserPage(sessionKey: string, url: string): Promise<string | null> {
+    if (!validSessionKey(sessionKey) || !this.#deps.policy.navigationAllowed(url)
+      || this.#bySession.has(sessionKey) || this.#opening.has(sessionKey)) return null;
+    const task = this.#open(sessionKey, true).finally(() => this.#opening.delete(sessionKey));
+    this.#opening.set(sessionKey, task);
+    const { viewId } = await task;
+    if (this.navigate(viewId, "go", url)) return viewId;
+    this.closeView(viewId);
+    return null;
+  }
+
+  async #open(sessionKey: string, userControl = false): Promise<{ viewId: string; pageToken: string }> {
     const existingId = this.#bySession.get(sessionKey);
     const existing = existingId === undefined ? undefined : this.#entries.get(existingId);
     if (existing && !existing.crashed && !existing.view.webContents.isDestroyed()) {
@@ -189,7 +201,7 @@ export class BrowserHost implements BridgeBackend {
     }
     this.#creating++;
     try {
-      const entry = await this.#create(sessionKey);
+      const entry = await this.#create(sessionKey, userControl);
       return { viewId: entry.viewId, pageToken: entry.pageToken };
     } finally {
       this.#creating--;
@@ -213,7 +225,7 @@ export class BrowserHost implements BridgeBackend {
     return oldest;
   }
 
-  async #create(sessionKey: string): Promise<Entry> {
+  async #create(sessionKey: string, userControl: boolean): Promise<Entry> {
     const generation = this.#generation;
     const view = this.#deps.createView();
     const contents = view.webContents;
@@ -247,7 +259,7 @@ export class BrowserHost implements BridgeBackend {
       pageToken: newToken(24),
       ownTargetId,
       target: undefined as unknown as PageTarget,
-      userControl: false,
+      userControl,
       crashed: false,
       lastUsed: this.#now(),
       inflight: 0,

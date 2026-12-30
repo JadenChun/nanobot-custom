@@ -4,6 +4,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import {
   BROWSER_AVAILABLE_CHANNEL,
+  BROWSER_OPEN_CHANNEL,
   BROWSER_CONTROL_CHANNEL,
   BROWSER_EVENT_CHANNEL,
   BROWSER_NAVIGATE_CHANNEL,
@@ -41,6 +42,8 @@ if (preloadBridge(location.origin) === "desktop") {
           fields.rect = pick(fields.rect, ["x", "y", "width", "height"]);
           ipcRenderer.send(BROWSER_PLACE_CHANNEL, fields);
         },
+        open: (message: unknown): Promise<string | null> =>
+          ipcRenderer.invoke(BROWSER_OPEN_CHANNEL, pick(message, ["session_key", "action", "url"])),
         navigate: (message: unknown) =>
           ipcRenderer.send(BROWSER_NAVIGATE_CHANNEL, pick(message, ["session_key", "action", "url"])),
         takeControl: (message: unknown) =>

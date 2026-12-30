@@ -103,11 +103,12 @@ export function overlayCovers(element: HTMLElement, rect: PlacedRect): boolean {
 }
 
 /** What to open for text typed in the address bar. Null for an empty entry. */
-export function normalizeAddress(input: string): string | null {
+export function normalizeAddress(input: string, allowSearch = true): string | null {
   const text = input.trim();
   if (!text) return null;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
   if (/^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?([/?#]|$)/i.test(text)) return `http://${text}`;
   if (!/\s/.test(text) && /^[^./]+(\.[^./]+)+(:\d+)?([/?#].*)?$/.test(text)) return `https://${text}`;
+  if (!allowSearch) return null;
   return `https://duckduckgo.com/?q=${encodeURIComponent(text)}`;
 }

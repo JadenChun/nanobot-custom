@@ -5,6 +5,7 @@
 
 import {
   BROWSER_AVAILABLE_CHANNEL,
+  BROWSER_OPEN_CHANNEL,
   BROWSER_CONTROL_CHANNEL,
   BROWSER_NAVIGATE_CHANNEL,
   BROWSER_PLACE_CHANNEL,
@@ -22,11 +23,12 @@ type Sender = { senderFrame?: { url: string; parent: unknown } | null };
 export type ChatBridgeDeps = {
   ipcMain: {
     on(channel: string, listener: (event: Sender, value: unknown) => void): unknown;
-    handle(channel: string, listener: (event: Sender) => unknown): unknown;
+    handle(channel: string, listener: (event: Sender, value?: unknown) => unknown): unknown;
   };
   gateway: Pick<GatewayOrigin, "current">;
   host: Pick<
     BrowserHost,
+    | "openUserPage"
     | "viewIdFor"
     | "showInMain"
     | "parkView"
@@ -119,6 +121,13 @@ export function installBrowserChatBridge(deps: ChatBridgeDeps): { dispose(): voi
   ipcMain.handle(BROWSER_AVAILABLE_CHANNEL, (event) =>
     fromGatewayTopFrame(event, gateway) && deps.available(),
   );
+
+  ipcMain.handle(BROWSER_OPEN_CHANNEL, (event, value) => {
+    if (!fromGatewayTopFrame(event, gateway) || !deps.available()) return null;
+    const message = parseNavigate(value);
+    if (message?.action !== "go" || !message.url) return null;
+    return host.openUserPage(message.session_key, message.url).catch(() => null);
+  });
 
   ipcMain.on(BROWSER_PLACE_CHANNEL, (event, value) => {
     if (!fromGatewayTopFrame(event, gateway)) return;

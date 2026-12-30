@@ -19,6 +19,7 @@ export interface DesktopBrowserEvent {
 /** The desktop app's side of the in-app browser. Absent in desktop apps without it. */
 export interface DesktopBrowserApi {
   available(): Promise<boolean>;
+  open?(message: { session_key: string; action: "go"; url: string }): Promise<string | null>;
   /** `rect` is in CSS pixels of this page. */
   place(message: {
     session_key: string;

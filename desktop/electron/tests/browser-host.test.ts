@@ -178,6 +178,22 @@ describe("clampRect", () => {
   });
 });
 
+describe("BrowserHost.openUserPage", () => {
+  it("keeps the user's current page when opening a page in another chat", async () => {
+    const { host } = setup();
+    const first = await host.openUserPage("s1", "https://example.org");
+    expect(first).toBeTruthy();
+    expect(host.getView(first!)).toMatchObject({ user_control: true, url: "https://example.org" });
+    const destination = "https://example.org/about";
+    host.navigate(first!, "go", destination);
+    await host.openUserPage("s2", "https://example.com");
+    await host.openUserPage("s1", "https://example.net");
+    expect(host.viewIdFor("s1")).toBe(first);
+    expect(host.getView(first!)?.url).toBe(destination);
+    expect(host.getView(host.viewIdFor("s2")!)?.url).toBe("https://example.com");
+  });
+});
+
 describe("BrowserHost.openView", () => {
   it("creates one parked view per session and reuses it", async () => {
     const { host, views, parks, events } = setup();
