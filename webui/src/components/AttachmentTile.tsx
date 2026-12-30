@@ -1,13 +1,17 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileIcon, ImageIcon, Loader2, PlaySquare } from "lucide-react";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Trigger as DialogTrigger } from "@radix-ui/react-dialog";
+import { Download, FileIcon, ImageIcon, Loader2, PlaySquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { MobileVideoPlayer } from "@/components/MobileVideoPlayer";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { useMediaSource } from "@/lib/mobile-media";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
 import type { UIMediaAttachment } from "@/lib/types";
+
+const LazyPdfPreview = lazy(() => import("@/components/PdfPreview"));
 
 interface AttachmentTileProps {
   attachment: UIMediaAttachment;
@@ -132,19 +136,53 @@ export function AttachmentTile({ attachment, className, inline = false, variant 
   );
 
   if (hasUrl && !failed) {
+    const fileName = attachment.name ?? label;
+    const tileClassName = cn(
+      "flex max-w-[18rem] items-center gap-2 rounded-control",
+      "border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground",
+      "transition-colors hover:bg-muted/55 hover:text-foreground",
+      variant === "compact" && "max-w-[14rem] rounded-xl px-2.5 py-1.5 text-[11.5px]",
+      className,
+    );
+    if (attachment.kind === "file" && /\.pdf(?:[?#]|$)/i.test(attachment.name || resolvedUrl)) {
+      return (
+        <Dialog>
+          <DialogTrigger
+            className={tileClassName}
+            title={fileName}
+            aria-label={t("message.openAttachment", { name: fileName })}
+          >
+            {body}
+          </DialogTrigger>
+          <DialogContent
+            aria-describedby={undefined}
+            className="h-full max-w-5xl grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0"
+          >
+            <div className="flex min-w-0 items-center gap-2 pl-4 pr-12">
+              <DialogTitle className="min-w-0 flex-1 truncate text-sm">{fileName}</DialogTitle>
+              <a
+                href={resolvedUrl}
+                download={fileName}
+                aria-label={t("filePreview.download", { defaultValue: "Download file" })}
+                className="inline-flex h-12 w-10 shrink-0 items-center justify-center"
+              >
+                <Download className="h-4 w-4" aria-hidden />
+              </a>
+            </div>
+            <Suspense fallback={<Loader2 className="m-auto animate-spin" aria-hidden />}>
+              <LazyPdfPreview src={resolvedUrl} fileName={fileName} />
+            </Suspense>
+          </DialogContent>
+        </Dialog>
+      );
+    }
     return (
       <a
         href={resolvedUrl}
-        download={attachment.name ?? label}
+        download={fileName}
         title={attachment.name ?? undefined}
         aria-label={label}
-        className={cn(
-          "flex max-w-[18rem] items-center gap-2 rounded-control",
-          "border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground",
-          "transition-colors hover:bg-muted/55 hover:text-foreground",
-          variant === "compact" && "max-w-[14rem] rounded-xl px-2.5 py-1.5 text-[11.5px]",
-          className,
-        )}
+        className={tileClassName}
       >
         {body}
       </a>
