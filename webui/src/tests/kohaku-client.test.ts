@@ -3525,6 +3525,32 @@ describe("bounded mobile recovery", () => {
     expect(client.status).toBe("open");
   });
 
+  it("shows progress during shared retry and allows another attempt after failure", async () => {
+    let resume!: (url: string) => void;
+    const reauth = vi.fn().mockResolvedValue("ws://test")
+      .mockImplementationOnce(() => new Promise<string>(resolve => { resume = resolve; }));
+    const client = new KohakuClient({
+      url: "ws://test", reconnect: false, onReauth: reauth,
+      socketFactory: url => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    lastSocket().fakeCloseWithCode(1006);
+    const first = client.retry();
+    const second = client.retry();
+    expect(client.status).toBe("reconnecting");
+    expect(reauth).toHaveBeenCalledOnce();
+    resume("ws://test");
+    await Promise.all([first, second]);
+    expect(FakeSocket.instances).toHaveLength(2);
+    lastSocket().fakeCloseWithCode(1006);
+    expect(client.status).toBe("closed");
+    await client.retry();
+    expect(reauth).toHaveBeenCalledTimes(2);
+    expect(FakeSocket.instances).toHaveLength(3);
+    lastSocket().fakeOpen();
+    expect(client.status).toBe("open");
+  });
+
   it("force-closes a half-open socket when retry() is invoked", async () => {
     const client = new KohakuClient({
       url: "ws://test",

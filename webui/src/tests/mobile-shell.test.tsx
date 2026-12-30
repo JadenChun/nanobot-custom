@@ -27,14 +27,20 @@ describe("mobile shell", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("shows connecting, reconnecting and error states on mobile", () => {
+  it("only offers Retry while disconnected or after failure", () => {
     installMobileRuntime(runtime());
-    const { rerender } = render(<MobileConnectionNotice status="connecting" />);
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    rerender(<MobileConnectionNotice status="reconnecting" />);
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    rerender(<MobileConnectionNotice status="error" />);
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    const retry = vi.fn();
+    const { rerender } = render(<MobileConnectionNotice status="connecting" onRetry={retry} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting");
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<MobileConnectionNotice status="closed" onRetry={retry} />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+    rerender(<MobileConnectionNotice status="reconnecting" onRetry={retry} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<MobileConnectionNotice status="open" onRetry={retry} />);
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("offers an actionable retry after a failed mobile connection", () => {

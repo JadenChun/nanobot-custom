@@ -349,6 +349,22 @@ describe("MobileAuthGate", () => {
     },
   );
 
+  it("replaces the connection failure and Retry with progress during a retry", async () => {
+    const { bridge } = pairingFixture(snapshot("idle"), target);
+    const { transport } = transportFixture(500, 200);
+    const onReady = vi.fn();
+    render(<MobileAuthGate pairing={bridge} transport={transport} onReady={onReady} />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    let resume!: () => void;
+    transport.start.mockReturnValueOnce(new Promise<void>(resolve => { resume = resolve; }));
+    fireEvent.click(retry);
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting to your desktop");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText(/can’t reach/)).toBeNull();
+    await act(async () => { resume(); });
+    await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  });
+
   it.each(["Retry", "kohaku-native-resume", "online"])("reconnects on %s", async (trigger) => {
     const { bridge } = pairingFixture(snapshot("idle"), target);
     const { transport } = transportFixture(500, 200);

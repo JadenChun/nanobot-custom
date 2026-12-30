@@ -1579,6 +1579,7 @@ export class KohakuClient {
         }
       }
       if (this.options.onReauth) {
+        this.setStatus("reconnecting");
         try {
           const refreshed = await this.options.onReauth();
           if (refreshed) this.currentUrl = refreshed;
@@ -1589,7 +1590,7 @@ export class KohakuClient {
       this.connect();
     })();
     this.retryInFlight = promise.finally(() => {
-      if (this.retryInFlight === promise) this.retryInFlight = null;
+      this.retryInFlight = null;
     });
     return this.retryInFlight;
   }

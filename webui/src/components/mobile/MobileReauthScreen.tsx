@@ -50,6 +50,17 @@ export function MobileReauthScreen({
   origin, needsLogin, pending, error, onRetry, onLogin, onUnpair,
 }: MobileReauthScreenProps) {
   const host = desktopHost(origin) ?? origin;
+  if (pending === "retry") {
+    return (
+      <MobileAuthLayout
+        title="Connecting to your desktop…"
+        subtitle={host}
+        icon={<LoaderCircle size={32} className="text-muted-foreground motion-safe:animate-spin" aria-hidden />}
+      >
+        <span role="status" className="sr-only">Connecting to your desktop…</span>
+      </MobileAuthLayout>
+    );
+  }
   const subtitle = needsLogin
     ? `Sign in to Tailscale to reconnect to ${host}. Tap × or the notification when done.`
     : `Your pairing with ${host} is saved, but Kohaku can’t reach it right now.`;
@@ -62,11 +73,7 @@ export function MobileReauthScreen({
       {pending && (
         <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
           <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
-          {pending === "retry"
-            ? "Connecting to your desktop…"
-            : pending === "login"
-              ? "Opening Tailscale…"
-              : "Clearing saved pairing…"}
+          {pending === "login" ? "Opening Tailscale…" : "Clearing saved pairing…"}
         </p>
       )}
       {error && (
