@@ -1,5 +1,6 @@
 """Tests for the shared openai_responses converters and parsers."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1270,6 +1271,42 @@ class TestConsumeSse:
 
         assert tool_calls[0].arguments == arguments
         assert type(tool_calls[0].arguments) is type(arguments)
+
+    @pytest.mark.asyncio
+    async def test_idle_timeout_fires_on_keepalive_only_stream(self):
+        class _KeepaliveOnlyResponse:
+            async def aiter_lines(self):
+                while True:
+                    await asyncio.sleep(0.015)
+                    yield ": keepalive"
+                    yield ""
+
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(
+                consume_sse_with_reasoning(_KeepaliveOnlyResponse(), idle_timeout_s=0.05),
+                timeout=0.5,
+            )
+
+    @pytest.mark.asyncio
+    async def test_idle_timeout_resets_on_each_event(self):
+        class _SlowEventsResponse:
+            async def aiter_lines(self):
+                for chunk in ("a", "b", "c", "d", "e"):
+                    await asyncio.sleep(0.03)
+                    yield f'data: {json.dumps({"type": "response.output_text.delta", "delta": chunk})}'
+                    yield ""
+                await asyncio.sleep(0.03)
+                yield f'data: {json.dumps({"type": "response.completed", "response": {"status": "completed"}})}'
+                yield ""
+
+        content, tool_calls, finish_reason, _, _ = await consume_sse_with_reasoning(
+            _SlowEventsResponse(),
+            idle_timeout_s=0.1,
+        )
+
+        assert content == "abcde"
+        assert tool_calls == []
+        assert finish_reason == "stop"
 
 
 # ======================================================================

@@ -478,6 +478,7 @@ async def _request_codex(
                 on_tool_call_delta=on_tool_call_delta,
                 on_reasoning_delta=on_thinking_delta,
                 capture=capture,
+                idle_timeout_s=idle_timeout_s,
             )
             result = LLMResponse(
                 content=content,

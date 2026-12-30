@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -402,6 +403,7 @@ async def consume_sse_with_reasoning(
     on_reasoning_delta: Callable[[str], Awaitable[None]] | None = None,
     on_response_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     capture: ResponsesStreamCapture | None = None,
+    idle_timeout_s: float | None = None,
 ) -> tuple[str, list[ToolCallRequest], str, LLMUsage | None, str | None]:
     """Consume a Responses API SSE stream, including visible reasoning summaries."""
     content = ""
@@ -417,188 +419,199 @@ async def consume_sse_with_reasoning(
     terminal_seen = False
     refusal_deltas: dict[tuple[str | None, int | None], str] = {}
     emitted_refusal_text = ""
-    async for event in iter_sse(response):
-        if on_response_event:
-            await on_response_event(event)
-        event_type = event.get("type")
-        if on_tool_call_delta and (
-            hosted_event := _hosted_web_search_event(event, event_type)
-        ):
-            await on_tool_call_delta(hosted_event)
-        if event_type == "response.output_item.added":
-            item = _as_json_object(event.get("item")) or {}
-            if item.get("type") == "function_call":
-                call_id = item.get("call_id")
-                if not call_id:
-                    continue
-                arguments = item.get("arguments")
-                tool_call_buffers[call_id] = {
-                    "id": item.get("id") or "fc_0",
-                    "name": item.get("name"),
-                    "arguments": "" if arguments is None else arguments,
-                }
-                if on_tool_call_delta:
-                    await on_tool_call_delta({
-                        "call_id": str(call_id),
-                        "name": str(item.get("name") or ""),
-                        "arguments_delta": "",
-                    })
-        elif event_type == "response.output_text.delta":
-            delta_text = event.get("delta") or ""
-            content += delta_text
-            if on_content_delta and delta_text:
-                await on_content_delta(delta_text)
-        elif event_type == "response.refusal.delta":
-            refusal_seen = True
-            delta_text = event.get("delta")
-            if isinstance(delta_text, str) and delta_text:
+    events = iter_sse(response)
+    try:
+        while True:
+            try:
+                if idle_timeout_s is not None:
+                    event = await asyncio.wait_for(anext(events), timeout=idle_timeout_s)
+                else:
+                    event = await anext(events)
+            except StopAsyncIteration:
+                break
+            if on_response_event:
+                await on_response_event(event)
+            event_type = event.get("type")
+            if on_tool_call_delta and (
+                hosted_event := _hosted_web_search_event(event, event_type)
+            ):
+                await on_tool_call_delta(hosted_event)
+            if event_type == "response.output_item.added":
+                item = _as_json_object(event.get("item")) or {}
+                if item.get("type") == "function_call":
+                    call_id = item.get("call_id")
+                    if not call_id:
+                        continue
+                    arguments = item.get("arguments")
+                    tool_call_buffers[call_id] = {
+                        "id": item.get("id") or "fc_0",
+                        "name": item.get("name"),
+                        "arguments": "" if arguments is None else arguments,
+                    }
+                    if on_tool_call_delta:
+                        await on_tool_call_delta({
+                            "call_id": str(call_id),
+                            "name": str(item.get("name") or ""),
+                            "arguments_delta": "",
+                        })
+            elif event_type == "response.output_text.delta":
+                delta_text = event.get("delta") or ""
+                content += delta_text
+                if on_content_delta and delta_text:
+                    await on_content_delta(delta_text)
+            elif event_type == "response.refusal.delta":
+                refusal_seen = True
+                delta_text = event.get("delta")
+                if isinstance(delta_text, str) and delta_text:
+                    key = _refusal_event_key(
+                        event.get("item_id"),
+                        event.get("content_index"),
+                    )
+                    refusal_deltas[key] = refusal_deltas.get(key, "") + delta_text
+                    content += delta_text
+                    emitted_refusal_text += delta_text
+                    if on_content_delta:
+                        await on_content_delta(delta_text)
+            elif event_type == "response.refusal.done":
+                refusal_seen = True
+                refusal_text = event.get("refusal")
                 key = _refusal_event_key(
                     event.get("item_id"),
                     event.get("content_index"),
                 )
-                refusal_deltas[key] = refusal_deltas.get(key, "") + delta_text
-                content += delta_text
-                emitted_refusal_text += delta_text
-                if on_content_delta:
-                    await on_content_delta(delta_text)
-        elif event_type == "response.refusal.done":
-            refusal_seen = True
-            refusal_text = event.get("refusal")
-            key = _refusal_event_key(
-                event.get("item_id"),
-                event.get("content_index"),
-            )
-            streamed_text = refusal_deltas.pop(key, "")
-            if isinstance(refusal_text, str) and refusal_text:
-                remaining_text = _remaining_refusal_text(streamed_text, refusal_text)
-                content += remaining_text
-                emitted_refusal_text += remaining_text
-                if on_content_delta and remaining_text:
-                    await on_content_delta(remaining_text)
-        elif event_type == "response.reasoning_summary_text.delta":
-            delta_text = event.get("delta") or ""
-            if delta_text:
-                summary_key = _reasoning_summary_event_key(
-                    event.get("item_id"),
-                    event.get("summary_index"),
-                )
-                if (
-                    summary_key is not None
-                    and reasoning_summary_key is not None
-                    and summary_key != reasoning_summary_key
-                ):
-                    delta_text = _separate_reasoning_part(reasoning_content, delta_text)
-                if summary_key is not None:
-                    reasoning_summary_key = summary_key
-                reasoning_content = (reasoning_content or "") + delta_text
-                streamed_reasoning = True
-                if on_reasoning_delta:
-                    await on_reasoning_delta(delta_text)
-        elif event_type == "response.reasoning_summary_text.done":
-            text = event.get("text") or ""
-            if text and not streamed_reasoning and not reasoning_content:
-                reasoning_content = text
-                if on_reasoning_delta:
-                    await on_reasoning_delta(text)
-        elif event_type == "response.reasoning_summary_part.done":
-            part = _as_json_object(event.get("part")) or {}
-            text = part.get("text") if part.get("type") == "summary_text" else None
-            if text and not streamed_reasoning and not reasoning_content:
-                reasoning_content = text
-                if on_reasoning_delta:
-                    await on_reasoning_delta(text)
-        elif event_type == "response.function_call_arguments.delta":
-            call_id = event.get("call_id")
-            if call_id and call_id in tool_call_buffers:
-                delta = event.get("delta") or ""
-                current = tool_call_buffers[call_id].get("arguments")
-                if not isinstance(current, str):
-                    current = ""
-                tool_call_buffers[call_id]["arguments"] = current + delta
-                if on_tool_call_delta and delta:
-                    await on_tool_call_delta({
-                        "call_id": str(call_id),
-                        "name": str(tool_call_buffers[call_id].get("name") or ""),
-                        "arguments_delta": str(delta),
-                    })
-        elif event_type == "response.function_call_arguments.done":
-            call_id = event.get("call_id")
-            if call_id and call_id in tool_call_buffers:
-                arguments = event.get("arguments")
-                tool_call_buffers[call_id]["arguments"] = arguments
-                if on_tool_call_delta:
-                    tool_call_args_emitted.add(str(call_id))
-                    await on_tool_call_delta({
-                        "call_id": str(call_id),
-                        "name": str(tool_call_buffers[call_id].get("name") or ""),
-                        "arguments": "" if arguments is None else str(arguments),
-                    })
-        elif event_type == "response.output_item.done":
-            item = _as_json_object(event.get("item")) or {}
-            if capture is not None:
-                capture.record_output_item(event.get("output_index"), item)
-            if item.get("type") == "function_call":
-                call_id = item.get("call_id")
-                if not call_id:
-                    continue
-                buf = tool_call_buffers.get(call_id) or {}
-                args_raw = _tool_arguments_source(buf.get("arguments"), item.get("arguments"))
-                if on_tool_call_delta and str(call_id) not in tool_call_args_emitted:
-                    tool_call_args_emitted.add(str(call_id))
-                    await on_tool_call_delta({
-                        "call_id": str(call_id),
-                        "name": str(buf.get("name") or item.get("name") or ""),
-                        "arguments": str(args_raw),
-                    })
-                args = _parse_tool_call_arguments(
-                    args_raw,
-                    buf.get("name") or item.get("name"),
-                )
-                tool_calls.append(
-                    ToolCallRequest(
-                        id=f"{call_id}|{buf.get('id') or item.get('id') or 'fc_0'}",
-                        name=buf.get("name") or item.get("name") or "",
-                        arguments=args,
+                streamed_text = refusal_deltas.pop(key, "")
+                if isinstance(refusal_text, str) and refusal_text:
+                    remaining_text = _remaining_refusal_text(streamed_text, refusal_text)
+                    content += remaining_text
+                    emitted_refusal_text += remaining_text
+                    if on_content_delta and remaining_text:
+                        await on_content_delta(remaining_text)
+            elif event_type == "response.reasoning_summary_text.delta":
+                delta_text = event.get("delta") or ""
+                if delta_text:
+                    summary_key = _reasoning_summary_event_key(
+                        event.get("item_id"),
+                        event.get("summary_index"),
                     )
-                )
-            elif item.get("type") == "reasoning" and not reasoning_content:
-                summary = _extract_reasoning_summary_from_output([item])
-                if summary:
-                    reasoning_content = summary
+                    if (
+                        summary_key is not None
+                        and reasoning_summary_key is not None
+                        and summary_key != reasoning_summary_key
+                    ):
+                        delta_text = _separate_reasoning_part(reasoning_content, delta_text)
+                    if summary_key is not None:
+                        reasoning_summary_key = summary_key
+                    reasoning_content = (reasoning_content or "") + delta_text
+                    streamed_reasoning = True
                     if on_reasoning_delta:
-                        await on_reasoning_delta(summary)
-        elif event_type in {"response.completed", "response.incomplete"}:
-            terminal_seen = True
-            response_obj = _response_object(event.get("response")) or {}
-            if capture is not None:
-                capture.record_completed(response_obj, event_type=event_type)
-            finish_reason = _response_finish_reason(
-                response_obj,
-                fallback_status=event_type.removeprefix("response."),
-            )
-            usage = _usage_from_response_obj(response_obj) or usage
-            terminal_refusal, terminal_refusal_text = _extract_refusal_text_from_output(
-                response_obj.get("output")
-            )
-            if terminal_refusal:
-                refusal_seen = True
-                remaining_text = _remaining_refusal_text(
-                    emitted_refusal_text,
-                    terminal_refusal_text,
-                )
-                content += remaining_text
-                emitted_refusal_text += remaining_text
-                if on_content_delta and remaining_text:
-                    await on_content_delta(remaining_text)
-            if not reasoning_content:
-                summary = _extract_reasoning_summary_from_output(response_obj.get("output"))
-                if summary:
-                    reasoning_content = summary
+                        await on_reasoning_delta(delta_text)
+            elif event_type == "response.reasoning_summary_text.done":
+                text = event.get("text") or ""
+                if text and not streamed_reasoning and not reasoning_content:
+                    reasoning_content = text
                     if on_reasoning_delta:
-                        await on_reasoning_delta(summary)
-        elif event_type in {"error", "response.failed"}:
-            detail = event.get("error") or event.get("message") or event
-            raise RuntimeError(f"Response failed: {str(detail)[:500]}")
+                        await on_reasoning_delta(text)
+            elif event_type == "response.reasoning_summary_part.done":
+                part = _as_json_object(event.get("part")) or {}
+                text = part.get("text") if part.get("type") == "summary_text" else None
+                if text and not streamed_reasoning and not reasoning_content:
+                    reasoning_content = text
+                    if on_reasoning_delta:
+                        await on_reasoning_delta(text)
+            elif event_type == "response.function_call_arguments.delta":
+                call_id = event.get("call_id")
+                if call_id and call_id in tool_call_buffers:
+                    delta = event.get("delta") or ""
+                    current = tool_call_buffers[call_id].get("arguments")
+                    if not isinstance(current, str):
+                        current = ""
+                    tool_call_buffers[call_id]["arguments"] = current + delta
+                    if on_tool_call_delta and delta:
+                        await on_tool_call_delta({
+                            "call_id": str(call_id),
+                            "name": str(tool_call_buffers[call_id].get("name") or ""),
+                            "arguments_delta": str(delta),
+                        })
+            elif event_type == "response.function_call_arguments.done":
+                call_id = event.get("call_id")
+                if call_id and call_id in tool_call_buffers:
+                    arguments = event.get("arguments")
+                    tool_call_buffers[call_id]["arguments"] = arguments
+                    if on_tool_call_delta:
+                        tool_call_args_emitted.add(str(call_id))
+                        await on_tool_call_delta({
+                            "call_id": str(call_id),
+                            "name": str(tool_call_buffers[call_id].get("name") or ""),
+                            "arguments": "" if arguments is None else str(arguments),
+                        })
+            elif event_type == "response.output_item.done":
+                item = _as_json_object(event.get("item")) or {}
+                if capture is not None:
+                    capture.record_output_item(event.get("output_index"), item)
+                if item.get("type") == "function_call":
+                    call_id = item.get("call_id")
+                    if not call_id:
+                        continue
+                    buf = tool_call_buffers.get(call_id) or {}
+                    args_raw = _tool_arguments_source(buf.get("arguments"), item.get("arguments"))
+                    if on_tool_call_delta and str(call_id) not in tool_call_args_emitted:
+                        tool_call_args_emitted.add(str(call_id))
+                        await on_tool_call_delta({
+                            "call_id": str(call_id),
+                            "name": str(buf.get("name") or item.get("name") or ""),
+                            "arguments": str(args_raw),
+                        })
+                    args = _parse_tool_call_arguments(
+                        args_raw,
+                        buf.get("name") or item.get("name"),
+                    )
+                    tool_calls.append(
+                        ToolCallRequest(
+                            id=f"{call_id}|{buf.get('id') or item.get('id') or 'fc_0'}",
+                            name=buf.get("name") or item.get("name") or "",
+                            arguments=args,
+                        )
+                    )
+                elif item.get("type") == "reasoning" and not reasoning_content:
+                    summary = _extract_reasoning_summary_from_output([item])
+                    if summary:
+                        reasoning_content = summary
+                        if on_reasoning_delta:
+                            await on_reasoning_delta(summary)
+            elif event_type in {"response.completed", "response.incomplete"}:
+                terminal_seen = True
+                response_obj = _response_object(event.get("response")) or {}
+                if capture is not None:
+                    capture.record_completed(response_obj, event_type=event_type)
+                finish_reason = _response_finish_reason(
+                    response_obj,
+                    fallback_status=event_type.removeprefix("response."),
+                )
+                usage = _usage_from_response_obj(response_obj) or usage
+                terminal_refusal, terminal_refusal_text = _extract_refusal_text_from_output(
+                    response_obj.get("output")
+                )
+                if terminal_refusal:
+                    refusal_seen = True
+                    remaining_text = _remaining_refusal_text(
+                        emitted_refusal_text,
+                        terminal_refusal_text,
+                    )
+                    content += remaining_text
+                    emitted_refusal_text += remaining_text
+                    if on_content_delta and remaining_text:
+                        await on_content_delta(remaining_text)
+                if not reasoning_content:
+                    summary = _extract_reasoning_summary_from_output(response_obj.get("output"))
+                    if summary:
+                        reasoning_content = summary
+                        if on_reasoning_delta:
+                            await on_reasoning_delta(summary)
+            elif event_type in {"error", "response.failed"}:
+                detail = event.get("error") or event.get("message") or event
+                raise RuntimeError(f"Response failed: {str(detail)[:500]}")
+    finally:
+        await events.aclose()
 
     if not terminal_seen:
         # A clean EOF is not a completed Responses request. Keep any visible

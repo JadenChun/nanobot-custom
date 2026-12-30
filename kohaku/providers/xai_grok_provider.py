@@ -476,7 +476,8 @@ async def _request_xai(
         if hosted_event is not None:
             await _track_and_forward_tool_event(hosted_event)
 
-    client_kwargs: dict[str, Any] = {"timeout": resolve_stream_idle_timeout_s()}
+    idle_timeout_s = resolve_stream_idle_timeout_s()
+    client_kwargs: dict[str, Any] = {"timeout": idle_timeout_s}
     if proxy:
         client_kwargs.update(proxy=proxy, trust_env=False)
     async with httpx.AsyncClient(**client_kwargs) as client:
@@ -496,6 +497,7 @@ async def _request_xai(
                     _forward_thinking_delta if on_thinking_delta is not None else None
                 ),
                 on_response_event=_on_response_event,
+                idle_timeout_s=idle_timeout_s,
             )
             if result[2] != "error" and active_hosted_tools:
                 active = list(active_hosted_tools.values())
