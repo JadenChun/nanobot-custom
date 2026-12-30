@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from kohaku.agent.permission_rules import match_explicit_rule, sandbox_exec_risk_reason
+from kohaku.agent.permission_rules import (
+    match_explicit_rule,
+    mcp_destructive_reason,
+    sandbox_exec_risk_reason,
+)
 from kohaku.agent.shell_guard import match_builtin_exec_deny
 from kohaku.providers.base import ToolCallRequest
 
@@ -105,7 +109,7 @@ _CODE_FENCE_RE = re.compile(
 
 _SYSTEM_PROMPT = (
     "You are a security reviewer evaluating whether a proposed live permission "
-    "escalation (shell command, browser/device/desktop action, file edit, or host "
+    "escalation (shell command, browser/device/desktop action, file edit, MCP tool call, or host "
     "tool call) may be auto-approved without interrupting the user.\n\n"
     "Context & Trust Hierarchy:\n"
     "- Actions sent to you may cross the OS sandbox (for example, talking to Docker/local "
@@ -143,6 +147,17 @@ class AutoReviewContext:
     recent_assistant_replies: tuple[str, ...] = ()
     active_goal: str | None = None
     turn_tools_used: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class MCPAutoReviewInfo:
+    """Normalized MCP metadata passed to the unified two-stage auto-reviewer."""
+
+    server_name: str
+    original_tool_name: str
+    tool_description: str = ""
+    read_only_hint: bool | None = None
+    destructive_hint: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,6 +393,7 @@ def check_auto_review_eligibility(
     *,
     permissions: ToolPermissionsConfig | None,
     workspace: Path,
+    mcp_info: MCPAutoReviewInfo | None = None,
 ) -> str | None:
     """Return an ineligibility reason if Stage 1 requires human approval, else None."""
     if not isinstance(call.arguments, Mapping):
@@ -450,6 +466,16 @@ def check_auto_review_eligibility(
     )
     if explicit in {"ask", "deny"}:
         return f"explicit '{explicit}' permission rule requires human approval"
+
+    if mcp_info is not None or call.name.startswith("mcp_"):
+        original_name = mcp_info.original_tool_name if mcp_info is not None else call.name
+        destructive_hint = mcp_info.destructive_hint if mcp_info is not None else None
+        if destructive := mcp_destructive_reason(
+            original_name,
+            arguments,
+            destructive_hint=destructive_hint,
+        ):
+            return destructive
 
     if call.name in {"agent_browser", "agent_device"}:
         return _check_browser_or_device_args(call.name, arguments, workspace)
@@ -590,6 +616,7 @@ def _build_review_user_message(
     summary: str,
     recent_conversation: Sequence[Mapping[str, str]] | None = None,
     review_context: AutoReviewContext | None = None,
+    mcp_info: MCPAutoReviewInfo | None = None,
 ) -> str:
     if call.name == "exec":
         raw_command = call.arguments.get("command")
@@ -604,6 +631,18 @@ def _build_review_user_message(
             "name": call.name,
             "command": command,
             "working_dir": working_dir,
+        }
+    elif mcp_info is not None:
+        tool_payload = {
+            "name": call.name,
+            "mcp_server": mcp_info.server_name,
+            "original_name": mcp_info.original_tool_name,
+            "description": _truncate_text(mcp_info.tool_description, 500),
+            "annotations": {
+                "readOnlyHint": mcp_info.read_only_hint,
+                "destructiveHint": mcp_info.destructive_hint,
+            },
+            "arguments": sanitize_tool_arguments(call.arguments),
         }
     else:
         tool_payload = {
@@ -710,6 +749,7 @@ async def review_sandbox_escalation(
     user_prompt: str,
     recent_conversation: Sequence[Mapping[str, str]] | None = None,
     review_context: AutoReviewContext | None = None,
+    mcp_info: MCPAutoReviewInfo | None = None,
     timeout_s: float = DEFAULT_AUTO_REVIEW_TIMEOUT_S,
     max_tokens: int = DEFAULT_AUTO_REVIEW_MAX_TOKENS,
 ) -> AutoReviewResult:
@@ -722,6 +762,7 @@ async def review_sandbox_escalation(
         call,
         permissions=permissions,
         workspace=workspace,
+        mcp_info=mcp_info,
     )
     if ineligible_reason is not None:
         return AutoReviewResult(
@@ -744,6 +785,7 @@ async def review_sandbox_escalation(
         summary=summary,
         recent_conversation=recent_conversation,
         review_context=review_context,
+        mcp_info=mcp_info,
     )
     messages: list[dict[str, object]] = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -782,245 +824,4 @@ async def review_sandbox_escalation(
             stage="llm",
         )
 
-    return _parse_review_response(response.content)
-
-
-_MCP_NAME_SPLIT_RE = re.compile(r"[_\-\s]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-
-_MCP_ALWAYS_ASK_TOKENS = frozenset({
-    "delete", "remove", "drop", "destroy", "purge", "wipe", "reset", "truncate",
-    "create", "add", "new", "insert", "apply", "deploy", "publish", "merge",
-    "rebase", "pause", "restore", "update", "edit", "write", "modify", "patch",
-    "put", "set", "upsert", "replace", "confirm", "submit", "send", "post",
-    "revoke", "rotate", "cancel", "kill", "terminate", "stop", "start",
-    "restart", "scale", "transfer", "charge", "pay", "purchase", "upload",
-    "import", "migrate", "grant", "chmod", "chown",
-})
-
-_SQL_ARG_KEYS = frozenset({"query", "sql", "statement", "statements", "script"})
-_SQL_MUTATING_PATTERN = re.compile(
-    r"\b(?:INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|REPLACE|MERGE|UPSERT"
-    r"|GRANT|REVOKE|COPY|VACUUM|REINDEX|CLUSTER|LOCK|CALL|EXECUTE|PREPARE"
-    r"|DEALLOCATE|DISCARD|LISTEN|NOTIFY)\b"
-    r"|\bDO\s+\$"
-    r"|\bSET\s+(?:LOCAL\s+|SESSION\s+)?(?:ROLE|SESSION|TRANSACTION|CONSTRAINTS|CONFIG|SEARCH_PATH)\b",
-    re.IGNORECASE,
-)
-_SQL_MULTI_STATEMENT_PATTERN = re.compile(r";\s*\S")
-
-_SCRIPT_ARG_KEYS = frozenset({"code", "script", "javascript", "js"})
-_SCRIPT_MUTATING_HTTP_PATTERN = re.compile(
-    r"\bmethod\s*:\s*['\"](?:POST|PUT|PATCH|DELETE)['\"]|\.(?:post|put|patch|delete)\s*\(",
-    re.IGNORECASE,
-)
-
-_MCP_REVIEW_SYSTEM_PROMPT = (
-    "You are a security reviewer evaluating an MCP tool call on a connection configured "
-    "as 'Ask before changes'.\n\n"
-    "Rules:\n"
-    "- Return {\"decision\": \"approve\", \"reason\": \"<short reason>\"} ONLY when the "
-    "tool call is strictly a read-only, lookup, inspection, search, listing, or diagnostic "
-    "operation (for example, a SELECT-only SQL query, a GET-only API request, or reading "
-    "logs, tables, docs, status, or schema) that aligns with `trusted_user_intent` and "
-    "does NOT create, alter, update, delete, deploy, pause, restore, bill, send external "
-    "messages, or access/exfiltrate secrets or credentials.\n"
-    "- Return {\"decision\": \"ask_user\", \"reason\": \"<short reason>\"} whenever the "
-    "action could alter, create, update, remove, deploy, reset, pause, send, incur cost, "
-    "or trigger external side effects; whenever arguments are ambiguous, obfuscated, or "
-    "cannot be confidently verified as read-only; or when unrelated to "
-    "`trusted_user_intent`.\n"
-    "- Respond ONLY with a single valid JSON object matching "
-    "{\"decision\": \"approve\" | \"ask_user\", \"reason\": \"<short reason>\"}. "
-    "Do not include any other text."
-)
-
-
-def _tokenize_tool_name(name: str) -> set[str]:
-    return {part.lower() for part in _MCP_NAME_SPLIT_RE.split(name) if part}
-
-
-def _check_mcp_mutating_arguments(
-    tool_name: str,
-    arguments: Mapping[str, object],
-) -> str | None:
-    tokens = _tokenize_tool_name(tool_name)
-    is_sql_tool = "sql" in tokens
-    is_script_tool = bool(tokens & {"execute", "exec", "run"})
-    for key, value in arguments.items():
-        key_lower = key.lower()
-        check_sql = is_sql_tool or key_lower in _SQL_ARG_KEYS
-        check_script = is_script_tool or key_lower in _SCRIPT_ARG_KEYS
-        if not check_sql and not check_script:
-            continue
-        for text in _iter_string_values(value):
-            if check_sql and (
-                _SQL_MUTATING_PATTERN.search(text)
-                or _SQL_MULTI_STATEMENT_PATTERN.search(text)
-            ):
-                return "SQL statement appears to modify data or schema"
-            if check_script and _SCRIPT_MUTATING_HTTP_PATTERN.search(text):
-                return "script appears to perform a write HTTP request"
-    return None
-
-
-def check_mcp_auto_review_eligibility(
-    call: ToolCallRequest,
-    *,
-    original_tool_name: str,
-    permissions: ToolPermissionsConfig | None,
-    workspace: Path,
-    destructive_hint: bool | None = None,
-) -> str | None:
-    """Return an ineligibility reason if Stage 1 requires human approval, else None."""
-    if destructive_hint is True:
-        return "destructive MCP tool requires human approval"
-    if not isinstance(call.arguments, Mapping):
-        return "malformed tool arguments require human approval"
-    arguments = cast(Mapping[str, object], call.arguments)
-    explicit = match_explicit_rule(permissions, call, workspace=workspace)
-    if explicit in {"ask", "deny"}:
-        return f"explicit '{explicit}' permission rule requires human approval"
-    if _tokenize_tool_name(original_tool_name) & _MCP_ALWAYS_ASK_TOKENS:
-        return "mutating MCP tool requires human approval"
-    for text in _iter_string_values(arguments):
-        if sensitive := _check_sensitive_text(text, workspace=workspace):
-            return f"{call.name} {sensitive}"
-    return _check_mcp_mutating_arguments(original_tool_name, arguments)
-
-
-def _build_mcp_review_user_message(
-    *,
-    user_prompt: str,
-    server_name: str,
-    original_tool_name: str,
-    tool_description: str,
-    call: ToolCallRequest,
-    workspace: Path,
-    read_only_hint: bool | None,
-    destructive_hint: bool | None,
-    review_context: AutoReviewContext | None,
-) -> str:
-    trusted_intent: dict[str, Any] = {
-        "current_user_request": user_prompt.strip() or "(no explicit user prompt provided)",
-    }
-    untrusted_context: dict[str, Any] = {}
-    if review_context is not None:
-        if review_context.active_goal:
-            trusted_intent["active_goal"] = review_context.active_goal
-        if review_context.opening_user_request:
-            trusted_intent["opening_user_request"] = review_context.opening_user_request
-        if review_context.recent_user_messages:
-            trusted_intent["recent_user_messages"] = list(review_context.recent_user_messages)
-        if review_context.recent_assistant_replies:
-            untrusted_context["recent_assistant_replies"] = list(
-                review_context.recent_assistant_replies
-            )
-        if review_context.turn_tools_used:
-            untrusted_context["turn_tools_used"] = list(review_context.turn_tools_used)
-
-    payload: dict[str, Any] = {
-        "trusted_user_intent": trusted_intent,
-        "workspace": str(workspace),
-        "mcp_server": server_name,
-        "tool_call": {
-            "name": call.name,
-            "original_name": original_tool_name,
-            "description": _truncate_text(tool_description, 500),
-            "annotations": {
-                "readOnlyHint": read_only_hint,
-                "destructiveHint": destructive_hint,
-            },
-            "arguments": sanitize_tool_arguments(call.arguments),
-        },
-    }
-    if untrusted_context:
-        payload["untrusted_agent_context"] = untrusted_context
-    return json.dumps(payload, ensure_ascii=False, indent=2)
-
-
-async def review_mcp_tool_call(
-    *,
-    runtime: LLMRuntime | None,
-    permissions: ToolPermissionsConfig | None,
-    workspace: Path,
-    server_name: str,
-    original_tool_name: str,
-    tool_description: str,
-    call: ToolCallRequest,
-    user_prompt: str,
-    read_only_hint: bool | None = None,
-    destructive_hint: bool | None = None,
-    review_context: AutoReviewContext | None = None,
-    timeout_s: float = DEFAULT_AUTO_REVIEW_TIMEOUT_S,
-    max_tokens: int = DEFAULT_AUTO_REVIEW_MAX_TOKENS,
-) -> AutoReviewResult:
-    """Evaluate an MCP call on an 'ask_changes' connection using Stage 1 + Stage 2 review.
-
-    Always fails closed to ``decision="ask_user"`` on any ineligible action,
-    missing runtime, provider error, timeout, or invalid JSON.
-    """
-    ineligible_reason = check_mcp_auto_review_eligibility(
-        call,
-        original_tool_name=original_tool_name,
-        permissions=permissions,
-        workspace=workspace,
-        destructive_hint=destructive_hint,
-    )
-    if ineligible_reason is not None:
-        return AutoReviewResult(
-            decision="ask_user",
-            reason=ineligible_reason,
-            stage="filter",
-        )
-    if runtime is None:
-        return AutoReviewResult(
-            decision="ask_user",
-            reason="missing active LLM runtime",
-            stage="filter",
-        )
-    user_message = _build_mcp_review_user_message(
-        user_prompt=user_prompt,
-        server_name=server_name,
-        original_tool_name=original_tool_name,
-        tool_description=tool_description,
-        call=call,
-        workspace=workspace,
-        read_only_hint=read_only_hint,
-        destructive_hint=destructive_hint,
-        review_context=review_context,
-    )
-    messages: list[dict[str, object]] = [
-        {"role": "system", "content": _MCP_REVIEW_SYSTEM_PROMPT},
-        {"role": "user", "content": user_message},
-    ]
-    try:
-        response = await asyncio.wait_for(
-            runtime.provider.chat(
-                messages=messages,
-                tools=None,
-                model=runtime.model,
-                max_tokens=max_tokens,
-                temperature=0.0,
-                reasoning_effort="none",
-            ),
-            timeout=timeout_s,
-        )
-    except TimeoutError:
-        return AutoReviewResult(
-            decision="ask_user",
-            reason="auto-reviewer timed out",
-            stage="llm",
-        )
-    except Exception as exc:
-        return AutoReviewResult(
-            decision="ask_user",
-            reason=f"auto-reviewer error: {type(exc).__name__}",
-            stage="llm",
-        )
-    if response.finish_reason == "error":
-        return AutoReviewResult(
-            decision="ask_user",
-            reason="auto-reviewer provider returned error",
-            stage="llm",
-        )
     return _parse_review_response(response.content)

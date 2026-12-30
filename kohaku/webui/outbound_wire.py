@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, NotRequired, TypeAlias, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
 
+from kohaku.agent.approvals import format_approval_display_command
 from kohaku.bus.outbound_events import (
     ContextCompactionEvent,
     ContextUsageEvent,
@@ -163,14 +163,11 @@ def encode_external_approval(chat_id: str, event: ExternalApprovalEvent) -> Exte
     pending = event.approval
     approval: ExternalApprovalPayload | None = None
     if pending is not None:
-        raw: object = json.loads(pending.arguments_json)
-        args = cast(dict[object, object], raw) if isinstance(raw, dict) else {}
-        command = args.get("command")
         approval = {
             "session_key": pending.session_key, "session_incarnation": pending.session_incarnation,
             "run_id": pending.run_id, "generation": pending.runtime_generation,
             "effect_id": pending.tool_call_id, "summary": pending.reason,
-            "command": command if isinstance(command, str) else None,
+            "command": format_approval_display_command(pending.tool_name, pending.arguments_json),
             "save_exclusion_command": pending.save_exclusion_command,
         }
     payload: ExternalApprovalWirePayload = {

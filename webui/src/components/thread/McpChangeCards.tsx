@@ -14,9 +14,7 @@ export function McpChangeCards({
   transport,
   getToken,
   connected,
-  sessionKey = null,
 }: {
-  sessionKey?: string | null;
   transport: WebUIMutationTransport;
   getToken: () => string;
   connected: boolean;
@@ -60,7 +58,7 @@ export function McpChangeCards({
       {activated && !items.length && <p role="status" className="mb-2 text-sm">
         {activated} · <span>{t("settings.mcp.connected")}</span>
       </p>}
-      {items.filter(item => sessionKey === null || (item.action === "approve_call" && item.session_key === sessionKey)).map((item) => {
+      {items.map((item) => {
         const reply = async (approve: boolean, values: Record<string, string> = {}) => {
           try {
             await transport.requestMutation("mcp.change.reply", {
@@ -226,8 +224,7 @@ export function McpChangeCardView({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const missing = card.fields.some((field) => field.required && !values[field.id]?.trim());
-  const isCall = card.action === "approve_call";
-  const title = isCall ? t("mcpCard.call", { defaultValue: "Approve one call to {{name}}?", name: card.name }) : t(`mcpCard.title.${card.action}`, { name: card.name });
+  const title = t(`mcpCard.title.${card.action}`, { name: card.name });
 
   async function reply(approve: boolean) {
     if (busy) return;
@@ -254,15 +251,9 @@ export function McpChangeCardView({
         <Server className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0">{title}</span>
       </div>
-      {isCall ? (
-        <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">{card.session_key}</p>
-          <code className="block font-semibold">{card.tool}</code>
-          <pre className="max-h-[20dvh] overflow-auto whitespace-pre-wrap rounded-control bg-muted p-2 text-xs">{card.arguments}</pre>
-        </div>
-      ) : <p className="text-xs text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {card.catalog ? t("mcpCard.catalog") : t("mcpCard.custom")}
-      </p>}
+      </p>
       {card.command.length > 0 && (
         <div>
           <p className="text-xs font-medium">{t("mcpCard.runs")}</p>
@@ -311,7 +302,7 @@ export function McpChangeCardView({
           variant={card.action === "remove" ? "destructive" : "default"}
           disabled={busy || disabled || missing}
         >
-          {isCall ? t("mcpCard.once", { defaultValue: "Approve once" }) : t(`mcpCard.approve.${card.action}`)}
+          {t(`mcpCard.approve.${card.action}`)}
         </Button>
       </div>
     </form>

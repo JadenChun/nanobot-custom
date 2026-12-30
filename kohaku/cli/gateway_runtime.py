@@ -1096,7 +1096,6 @@ def _run_gateway(
                         mcp_cards = http_handler.mcp_cards = McpChangeCards(
                             handle.mcp, http_handler.settings.config, invalidate_questions, _home_key,
                         )
-                        handle.mcp.set_approval_handler(mcp_cards.approve_call)
                     attach_reporting_tool(
                         agent.tools,
                         work_store,

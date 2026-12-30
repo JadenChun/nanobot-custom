@@ -3012,12 +3012,13 @@ function Shell({
                 ) : null}
                 sessionQuestions={projectsOwnerAllowed && view === "chat" ? (
                   <>
-                    <McpChangeCards
-                      sessionKey={isHome ? null : activeKey ?? ""}
-                      transport={client}
-                      getToken={getToken}
-                      connected={connectionStatus === "open"}
-                    />
+                    {isHome && (
+                      <McpChangeCards
+                        transport={client}
+                        getToken={getToken}
+                        connected={connectionStatus === "open"}
+                      />
+                    )}
                     <SessionQuestions
                       variant="dock"
                       transport={client}

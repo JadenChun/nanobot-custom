@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import hashlib
 import json
@@ -12,9 +13,16 @@ import shutil
 import urllib.parse
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
-from contextlib import AsyncExitStack, suppress
-from copy import deepcopy
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeGuard, TypeVar, cast, overload
@@ -23,6 +31,7 @@ from urllib.parse import urlparse
 import httpx
 from loguru import logger
 
+from kohaku.agent.permission_rules import mcp_destructive_reason
 from kohaku.agent.tools.base import (
     Tool,
     ToolDenialKind,
@@ -52,7 +61,7 @@ if TYPE_CHECKING:
     from mcp.types import Tool as MCPToolDefinition
 
     from kohaku.agent.tools.mcp_oauth import MCPOAuthHandlers
-    from kohaku.config.schema import Config, MCPServerConfig
+    from kohaku.config.schema import Config, MCPAccessMode, MCPServerConfig
 
 # Transient connection errors that warrant a single retry.
 # These typically happen when an MCP server restarts or a network
@@ -73,7 +82,6 @@ _WINDOWS_SHELL_LAUNCHERS: frozenset[str] = frozenset(("npx", "npm", "pnpm", "yar
 # Characters allowed in tool names by model providers (Anthropic, OpenAI, etc.).
 # Replace anything outside [a-zA-Z0-9_-] with underscore and collapse runs.
 _SANITIZE_RE = re.compile(r"_+")
-MCPApproval = Callable[[str, str, dict[str, Any]], Awaitable[bool]]
 _ReconnectCallback = Callable[[str, str, Tool], Awaitable[Tool | None]]
 MCPServerLoader = Callable[[], Mapping[str, "MCPServerConfig"]]
 MCPRuntimeStatus = Literal["connecting", "connected", "failed"]
@@ -1099,6 +1107,36 @@ def is_read_only_mcp_tool(tool: Tool) -> bool:
     """Return whether a wrapped MCP tool is classified as read-only."""
     return isinstance(tool, MCPMetaTool) or isinstance(tool, MCPToolWrapper) and tool.is_read_only
 
+
+@dataclass(frozen=True, slots=True)
+class _ApprovedMCPCall:
+    tool: MCPToolWrapper
+    requires_fresh_generation: bool = False
+
+
+_APPROVED_MCP_CALL: contextvars.ContextVar[_ApprovedMCPCall | None] = contextvars.ContextVar(
+    "kohaku_approved_mcp_call",
+    default=None,
+)
+
+
+@contextmanager
+def bind_approved_mcp_call(
+    tool: Tool | None,
+    *,
+    requires_fresh_generation: bool = False,
+) -> Generator[None]:
+    if not isinstance(tool, MCPToolWrapper):
+        yield
+        return
+    token = _APPROVED_MCP_CALL.set(
+        _ApprovedMCPCall(tool=tool, requires_fresh_generation=requires_fresh_generation)
+    )
+    try:
+        yield
+    finally:
+        _APPROVED_MCP_CALL.reset(token)
+
 class MCPToolWrapper(_MCPWrapperBase):
     """Wraps a single MCP server tool as a nanobot Tool."""
 
@@ -1122,10 +1160,8 @@ class MCPToolWrapper(_MCPWrapperBase):
         normalized_schema: dict[str, Any] | None = None,
         defer_loading: bool = True,
         access_config: MCPServerConfig | None = None,
-        approve_call: MCPApproval | None = None,
     ):
-        self.approve_call = approve_call
-        self._access_mode = access_config.access_mode if access_config else "full"
+        self._access_mode: MCPAccessMode = access_config.access_mode if access_config else "full"
         self._set_mcp_connection(session, server_name)
         self.generation = generation
         self._kohaku_media_stop_enabled = (
@@ -1218,6 +1254,18 @@ class MCPToolWrapper(_MCPWrapperBase):
     @property
     def is_read_only(self) -> bool:
         return self._mcp_metadata.read_only
+
+    @property
+    def access_mode(self) -> MCPAccessMode:
+        return self._access_mode
+
+    @property
+    def verified_read(self) -> bool:
+        return self._verified_read
+
+    @property
+    def safe_read_default(self) -> bool:
+        return self._safe_read_default
 
     @property
     def kohaku_media_stop_enabled(self) -> bool:
@@ -1401,22 +1449,41 @@ class MCPToolWrapper(_MCPWrapperBase):
     @_admitted_generation
     async def execute(self, **kwargs: Any) -> Any:
         if self._access_mode == "read_only" and not self._verified_read:
-            return ToolDenialResult("This connection permits only owner-selected read tools.", kind=ToolDenialKind.MCP_ACCESS)
-        needs_approval = self._access_mode == "always_ask" or (
+            return ToolDenialResult(
+                "This connection permits only owner-selected read tools.",
+                kind=ToolDenialKind.MCP_ACCESS,
+            )
+        is_protected_call = self._access_mode == "always_ask" or (
             self._access_mode == "ask_changes"
-            and not self._verified_read
-            and not self._safe_read_default
+            and (
+                not (self._verified_read or self._safe_read_default)
+                or mcp_destructive_reason(
+                    self._original_name,
+                    kwargs,
+                    destructive_hint=self._mcp_metadata.destructive_hint,
+                ) is not None
+            )
         )
-        if needs_approval:
-            kwargs = deepcopy(kwargs)
-            if self.approve_call is None or not await self.approve_call(
-                self.server_name, self._original_name, deepcopy(kwargs),
-            ):
-                return ToolDenialResult("The owner did not approve this MCP call.", kind=ToolDenialKind.MCP_ACCESS)
-            if self.binding_error() or (
-                self.generation_lease is not None and self.generation_lease.retired
-            ):
-                return ToolDenialResult("The MCP connection changed. Request approval again.", kind=ToolDenialKind.MCP_ACCESS)
+        approved_ctx = _APPROVED_MCP_CALL.get()
+        policy_authorized = approved_ctx is not None and approved_ctx.tool is self
+        if is_protected_call and not policy_authorized:
+            return ToolDenialResult(
+                "This MCP call requires owner approval.",
+                kind=ToolDenialKind.MCP_ACCESS,
+            )
+        if (
+            policy_authorized
+            and approved_ctx is not None
+            and approved_ctx.requires_fresh_generation
+            and (
+                self.binding_error()
+                or (self.generation_lease is not None and self.generation_lease.retired)
+            )
+        ):
+            return ToolDenialResult(
+                "The MCP connection changed. Request approval again.",
+                kind=ToolDenialKind.MCP_ACCESS,
+            )
         retried_transient = False
         refreshed_session = False
         progress_callback = self._mcp_progress_callback()
@@ -1487,7 +1554,7 @@ class MCPToolWrapper(_MCPWrapperBase):
                         "(MCP tool call refused: the bound connection generation ended)"
                     )
                 if _is_transient(exc):
-                    if not retried_transient and not needs_approval:
+                    if not retried_transient and not is_protected_call:
                         retried_transient = True
                         logger.warning(
                             "MCP tool '{}' hit transient error ({}), retrying once...",
@@ -2568,7 +2635,6 @@ class MCPProvider:
         data_dir: Path | None = None,
     ) -> None:
         self._servers = dict(servers)
-        self._approval_handler: MCPApproval | None = None
         self._data_dir = Path(data_dir) if data_dir is not None else None
         self._registry = registry
         self._server_loader = server_loader or _load_current_servers
@@ -3055,22 +3121,6 @@ class MCPProvider:
             "requires_restart": True,
         }
 
-    def set_approval_handler(self, handler: MCPApproval) -> None:
-        self._approval_handler = handler
-        for tool in self._registry.iter_tools():
-            if isinstance(tool, MCPToolWrapper):
-                tool.approve_call = handler
-
-    def tool_for(self, server_name: str, original_name: str) -> MCPToolWrapper | None:
-        for tool in self._registry.iter_tools():
-            if (
-                isinstance(tool, MCPToolWrapper)
-                and tool.server_name == server_name
-                and tool.mcp_metadata.original_name == original_name
-            ):
-                return tool
-        return None
-
     def _attach_reconnect_handlers(self, server_names: Iterable[str]) -> None:
         async def reconnect(
             server_name: str,
@@ -3090,8 +3140,6 @@ class MCPProvider:
                     continue
                 if isinstance(tool, _MCPWrapperBase):
                     tool.set_reconnect_handler(reconnect)
-                    if isinstance(tool, MCPToolWrapper):
-                        tool.approve_call = self._approval_handler
                 elif isinstance(tool, MCPMetaTool):
                     tool.servers[server_name].reconnect = reconnect
 

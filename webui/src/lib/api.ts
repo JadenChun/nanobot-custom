@@ -2868,9 +2868,7 @@ export function fetchSessionQuestions(token: string) {
 export interface McpChangeCard {
   request_id: string;
   session_key: string;
-  action: "add" | "change" | "remove" | "sign_in" | "approve_call";
-  tool?: string;
-  arguments?: string;
+  action: "add" | "change" | "remove" | "sign_in";
   transport?: string;
   name: string;
   catalog: boolean;

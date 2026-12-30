@@ -71,15 +71,20 @@ class AuthoritativeLiveApproval:
     child_id: str | None = None
 
 
-def _safe_display_command(arguments_json: str) -> str | None:
+def format_approval_display_command(tool_name: str, arguments_json: str) -> str | None:
     try:
         raw: object = json.loads(arguments_json)
     except (TypeError, ValueError):
         return None
     if not isinstance(raw, dict):
         return None
-    command = cast(dict[object, object], raw).get("command")
-    return command if isinstance(command, str) else None
+    args = cast(dict[object, object], raw)
+    if not tool_name.startswith("mcp_"):
+        command = args.get("command")
+        return command if isinstance(command, str) else None
+    if not args:
+        return None
+    return json.dumps(args, ensure_ascii=False, indent=2)
 
 
 @dataclass(slots=True)
@@ -179,7 +184,7 @@ class TurnApprovalRegistry:
                 generation=approval.runtime_generation,
                 tool_name=approval.tool_name,
                 summary=approval.reason,
-                command=_safe_display_command(approval.arguments_json),
+                command=format_approval_display_command(approval.tool_name, approval.arguments_json),
                 save_exclusion_command=approval.save_exclusion_command,
             ))
         return tuple(results)

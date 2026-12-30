@@ -4727,6 +4727,7 @@ class AgentLoop:
         if (
             not self.tools_config.permissions.sandbox_auto_review
             or decision.metadata.get("private_network_exception")
+            or decision.metadata.get("skip_auto_review")
         ):
             return None
         resolved = prepared or self._build_live_pending_approval(context, decision)
@@ -4735,7 +4736,29 @@ class AgentLoop:
         key, _run, pending, current_run = resolved
         if not current_run():
             return None
-        from kohaku.agent.auto_review import build_auto_review_context, review_sandbox_escalation
+        from kohaku.agent.auto_review import (
+            MCPAutoReviewInfo,
+            build_auto_review_context,
+            review_sandbox_escalation,
+        )
+
+        raw_mcp = decision.metadata.get("mcp_tool")
+        mcp_info: MCPAutoReviewInfo | None = None
+        if isinstance(raw_mcp, dict):
+            mcp_meta = cast(dict[str, Any], raw_mcp)
+            server_name = mcp_meta.get("server_name")
+            original_name = mcp_meta.get("original_tool_name")
+            if isinstance(server_name, str) and isinstance(original_name, str):
+                raw_desc = mcp_meta.get("tool_description")
+                raw_ro = mcp_meta.get("read_only_hint")
+                raw_dest = mcp_meta.get("destructive_hint")
+                mcp_info = MCPAutoReviewInfo(
+                    server_name=server_name,
+                    original_tool_name=original_name,
+                    tool_description=raw_desc if isinstance(raw_desc, str) else "",
+                    read_only_hint=raw_ro if isinstance(raw_ro, bool) else None,
+                    destructive_hint=raw_dest if isinstance(raw_dest, bool) else None,
+                )
 
         review_workspace = context.policy.workspace or self.workspace
         history_messages = (
@@ -4757,6 +4780,7 @@ class AgentLoop:
             summary=pending.summary,
             user_prompt=user_prompt,
             review_context=review_context,
+            mcp_info=mcp_info,
         )
         if review.decision == "approve" and current_run():
             logger.info(

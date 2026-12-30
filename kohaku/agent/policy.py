@@ -36,10 +36,12 @@ from kohaku.agent.permission_rules import (
     is_large_replacement,
     match_exec_risk_reason,
     match_explicit_rule,
+    mcp_destructive_reason,
     sandbox_exec_risk_reason,
 )
-from kohaku.agent.tools.base import Tool
+from kohaku.agent.tools.base import Tool, ToolDenialKind, ToolDenialResult
 from kohaku.agent.tools.filesystem import EditCandidate, EditContentBinding, EditFileTool
+from kohaku.agent.tools.mcp import MCPToolWrapper
 from kohaku.agent.tools.shell import ExecTool
 from kohaku.agent.turn import ToolOutcome, TurnContext
 from kohaku.agent.turn_admission import EffectApprovalAuthority
@@ -92,6 +94,8 @@ class ToolPolicyDecision:
     exec_cwd: Path | None = None
     exec_unsandboxed: bool = False
     exec_private_network: bool = False
+    mcp_authorized: bool = False
+    mcp_requires_fresh_generation: bool = False
 
 
 class ToolPolicy:
@@ -161,6 +165,8 @@ class CompositeToolPolicy(ToolPolicy):
         exec_cwd = None
         exec_unsandboxed = False
         exec_private_network = False
+        mcp_authorized = False
+        mcp_requires_fresh_generation = False
         for policy in self.policies:
             decision = policy.authorize_dispatch(tool_call, arguments, turn_context)
             if decision.action != "allow" or decision.preflight_result is not None:
@@ -171,11 +177,17 @@ class CompositeToolPolicy(ToolPolicy):
                 exec_cwd = decision.exec_cwd
                 exec_unsandboxed = decision.exec_unsandboxed
                 exec_private_network = decision.exec_private_network
+            if decision.mcp_authorized:
+                mcp_authorized = True
+            if decision.mcp_requires_fresh_generation:
+                mcp_requires_fresh_generation = True
         return ToolPolicyDecision(
             edit_binding=edit_binding,
             exec_cwd=exec_cwd,
             exec_unsandboxed=exec_unsandboxed,
             exec_private_network=exec_private_network,
+            mcp_authorized=mcp_authorized,
+            mcp_requires_fresh_generation=mcp_requires_fresh_generation,
         )
 
     def validate_write_target_binding(
@@ -337,6 +349,10 @@ class _EffectAssessment:
     private_network_exception: bool = False
     save_exclusion_command: str | None = None
     refusal: str | ToolOutcome | None = None
+    skip_auto_review: bool = False
+    mcp_generation: str | None = None
+    mcp_tool_metadata: dict[str, Any] | None = None
+    mcp_authorized: bool = False
 
 
 @dataclass(slots=True)
@@ -370,6 +386,7 @@ class RiskyActionPolicy(ToolPolicy):
     # Host-process tools stay available; in Sandbox, actions that cross the
     # Sandbox boundary ask first, regardless of profile, like exec exceptions.
     sandbox_active: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+    full_access_active: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
     _tools: ToolRegistry | None = field(default=None, repr=False, compare=False)
     _write_guard: WriteTargetGuard = field(init=False, repr=False, compare=False)
     _risky_calls: dict[str, tuple[str, str]] = field(
@@ -447,6 +464,8 @@ class RiskyActionPolicy(ToolPolicy):
                             reason,
                             assessment.save_exclusion_command,
                             private_network_exception=assessment.private_network_exception,
+                            skip_auto_review=assessment.skip_auto_review,
+                            mcp_tool_metadata=assessment.mcp_tool_metadata,
                         ),
                     ))
         if self._blocked_calls:
@@ -460,11 +479,12 @@ class RiskyActionPolicy(ToolPolicy):
         """Recheck prepared arguments and consume only at actual dispatch."""
         prepared = ToolCallRequest(id=tool_call.id, name=tool_call.name, arguments=arguments)
         assessed = self._risky_calls.get(tool_call.id)
-        # Reprepare concrete edits and shell calls after hooks. Project
-        # selection, grants and file contents can change after batch review.
+        # Reprepare concrete edits, shell calls, and MCP wrappers after hooks.
+        # Project selection, grants, file contents, and MCP generation can change after batch review.
+        tool = self._tools.get(prepared.name) if self._tools is not None else None
         assessment = (
             self._assess(prepared, previous_reason=assessed[1] if assessed else None)
-            if assessed is None or prepared.name in {"exec", "edit_file"}
+            if assessed is None or prepared.name in {"exec", "edit_file"} or isinstance(tool, MCPToolWrapper)
             else _EffectAssessment(reason=assessed[1])
         )
         if isinstance(assessment, ToolPolicyDecision):
@@ -476,7 +496,10 @@ class RiskyActionPolicy(ToolPolicy):
         if self.effect_authority is not None and effect_id == self.effect_authority.effect_id:
             reason = reason or "repeat the previously approved risky action"
         if reason is None:
-            return ToolPolicyDecision(edit_binding=assessment.edit_binding)
+            return ToolPolicyDecision(
+                edit_binding=assessment.edit_binding,
+                mcp_authorized=assessment.mcp_authorized,
+            )
         live_authority = (
             turn_context.live_effect_approvals.pop(tool_call.id, None)
             if turn_context is not None else None
@@ -492,12 +515,16 @@ class RiskyActionPolicy(ToolPolicy):
                 exec_cwd=assessment.exec_cwd,
                 exec_unsandboxed=assessment.sandbox_exception,
                 exec_private_network=assessment.private_network_exception,
+                mcp_authorized=assessment.mcp_authorized,
+                mcp_requires_fresh_generation=assessment.mcp_authorized,
             )
         return self._request_approval(
             effect_id,
             reason,
             assessment.save_exclusion_command,
             private_network_exception=assessment.private_network_exception,
+            skip_auto_review=assessment.skip_auto_review,
+            mcp_tool_metadata=assessment.mcp_tool_metadata,
         )
 
     def validate_write_target(self, tool_call: ToolCallRequest, tool: Any) -> str | None:
@@ -516,6 +543,11 @@ class RiskyActionPolicy(ToolPolicy):
 
     def _effective_profile(self) -> PermissionProfile:
         return "strict" if self.permissions is None else self.permissions.profile
+
+    def _is_full_access(self) -> bool:
+        if self.full_access_active is not None:
+            return bool(self.full_access_active())
+        return current_full_access() is not None
 
     def _prepare_effect_call(self, call: ToolCallRequest) -> ToolCallRequest | None:
         tools = self._tools
@@ -567,6 +599,8 @@ class RiskyActionPolicy(ToolPolicy):
             )
 
         tool = self._tools.get(call.name) if self._tools is not None else None
+        if isinstance(tool, MCPToolWrapper):
+            return self._assess_mcp(call, tool, previous_reason=previous_reason)
         sandbox_exception = False
         private_network_exception = False
         save_exclusion_command = None
@@ -796,6 +830,79 @@ class RiskyActionPolicy(ToolPolicy):
             return None
         return f"run {name} outside Sandbox"
 
+    def _assess_mcp(
+        self,
+        call: ToolCallRequest,
+        tool: MCPToolWrapper,
+        *,
+        previous_reason: str | None = None,
+    ) -> _EffectAssessment | ToolPolicyDecision:
+        explicit = match_explicit_rule(self.permissions, call, workspace=self.workspace)
+        if explicit == "deny":
+            return self._refuse_denied_rule(call)
+        if tool.access_mode == "read_only" and not tool.verified_read:
+            return _EffectAssessment(
+                refusal=ToolDenialResult(
+                    "This connection permits only owner-selected read tools.",
+                    kind=ToolDenialKind.MCP_ACCESS,
+                ),
+            )
+        meta = tool.mcp_metadata
+        desc = tool.description.strip()
+        if len(desc) > 500:
+            desc = desc[:499].rstrip() + "…"
+        mcp_tool_info: dict[str, Any] = {
+            "server_name": meta.server_name,
+            "original_tool_name": meta.original_name,
+            "tool_description": desc,
+            "read_only_hint": meta.read_only_hint,
+            "destructive_hint": meta.destructive_hint,
+        }
+        if explicit == "allow":
+            return _EffectAssessment(
+                reason=previous_reason,
+                mcp_generation=tool.generation,
+                mcp_tool_metadata=mcp_tool_info,
+                mcp_authorized=True,
+            )
+        label = f"{meta.server_name}/{meta.original_name}"
+        arguments: dict[str, object] = (
+            cast(dict[str, object], call.arguments)
+            if isinstance(call.arguments, dict)
+            else {}
+        )
+        destructive = mcp_destructive_reason(
+            meta.original_name,
+            arguments,
+            destructive_hint=meta.destructive_hint,
+        )
+        reason: str | None = None
+        skip_auto_review = False
+        if tool.access_mode == "always_ask":
+            reason = f"run MCP tool {label}"
+            skip_auto_review = True
+        elif tool.access_mode == "ask_changes":
+            if destructive is not None:
+                reason = f"run destructive MCP tool {label}"
+                skip_auto_review = True
+            elif tool.verified_read or tool.safe_read_default:
+                reason = f"run MCP tool {label}" if explicit == "ask" else None
+            elif explicit == "ask":
+                reason = f"run MCP tool {label}"
+            elif self._is_full_access() and self._effective_profile() != "strict":
+                reason = None
+            else:
+                reason = f"run MCP tool {label}"
+        else:
+            reason = f"run MCP tool {label}" if explicit == "ask" else None
+        return _EffectAssessment(
+            reason=reason or previous_reason,
+            skip_auto_review=skip_auto_review,
+            mcp_generation=tool.generation,
+            mcp_tool_metadata=mcp_tool_info,
+            mcp_authorized=True,
+        )
+
     def _request_approval(
         self,
         effect_id: str,
@@ -803,6 +910,8 @@ class RiskyActionPolicy(ToolPolicy):
         save_exclusion_command: str | None = None,
         *,
         private_network_exception: bool = False,
+        skip_auto_review: bool = False,
+        mcp_tool_metadata: dict[str, Any] | None = None,
     ) -> ToolPolicyDecision:
         """One decision identifies one concrete effect, never an entire batch."""
         approval_id = uuid.uuid4().hex
@@ -825,6 +934,8 @@ class RiskyActionPolicy(ToolPolicy):
                 "effect_id": effect_id or None,
                 **({"save_exclusion_command": save_exclusion_command} if save_exclusion_command else {}),
                 **({"private_network_exception": True} if private_network_exception else {}),
+                **({"skip_auto_review": True} if skip_auto_review else {}),
+                **({"mcp_tool": mcp_tool_metadata} if mcp_tool_metadata else {}),
             },
             requires_approval=True,
         )
@@ -910,6 +1021,8 @@ class RiskyActionPolicy(ToolPolicy):
                 payload["exec_unsandboxed"] = True
             if assessment.private_network_exception:
                 payload["exec_private_network"] = True
+            if assessment.mcp_generation:
+                payload["mcp_generation"] = assessment.mcp_generation
         encoded = json.dumps(
             payload,
             sort_keys=True,

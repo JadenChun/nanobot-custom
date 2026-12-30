@@ -18,9 +18,6 @@ from uuid import uuid4
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
-from kohaku.agent.auto_review import review_mcp_tool_call
-from kohaku.agent.tools.context import current_request_context
-from kohaku.providers.base import ToolCallRequest
 from kohaku.security.network import NetworkPolicy, validate_url_target
 from kohaku.webui.mcp_presets_api import (
     MCP_PRESETS,
@@ -63,9 +60,7 @@ class CardField(BaseModel):
 class PendingChange(BaseModel):
     request_id: str
     session_key: str
-    action: Literal["add", "change", "remove", "sign_in", "approve_call"]
-    tool: str = ""
-    arguments: str = ""
+    action: Literal["add", "change", "remove", "sign_in"]
     name: str
     catalog: bool
     replaces: bool
@@ -146,7 +141,7 @@ class McpChangeCards:
         pair = self._pending.get(reply.request_id)
         if not pair or pair[1].done() or pair[0].session_key != reply.session_key:
             return False
-        if reply.approve and pair[0].action != "approve_call" and self._home_key() != reply.session_key:
+        if reply.approve and self._home_key() != reply.session_key:
             pair[1].set_exception(CardError("Home changed. Nothing was saved."))
             return False
         if reply.approve:
@@ -383,9 +378,7 @@ class McpChangeCards:
         return load_config(path, apply_network_policy=False).tools.mcp_servers.get(card.name)
 
     async def _ask(self, card: PendingChange) -> Reply:
-        if card.action != "approve_call" and any(
-            item.action != "approve_call" for item, _ in self._pending.values()
-        ):
+        if self._pending:
             raise CardError("Another MCP card is waiting for an answer.")
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         self._pending[card.request_id] = card, future
@@ -396,70 +389,6 @@ class McpChangeCards:
             self._pending.pop(card.request_id, None)
             await self._notify()
         return reply
-
-    async def approve_call(self, server: str, tool: str, arguments: dict[str, Any]) -> bool:
-        """Ask the owner once. Keep the arguments out of logs and chat history."""
-        ctx = current_request_context()
-        if not ctx or ctx.channel != "websocket" or not ctx.session_key or not ctx.persistent_session:
-            return False
-        cfg = self._provider.server_configs().get(server)
-        if cfg is None:
-            return False
-        if cfg.access_mode == "ask_changes" and ctx.runtime is not None and self._config is not None:
-            try:
-                loaded = await asyncio.to_thread(self._config.load)
-            except Exception as exc:
-                logger.warning("Could not load permissions for MCP auto-review: {}", type(exc).__name__)
-                loaded = None
-            if loaded is not None and loaded.tools.permissions.sandbox_auto_review:
-                wrapper = self._provider.tool_for(server, tool)
-                call = ToolCallRequest(
-                    id=f"mcp:{server}:{tool}",
-                    name=wrapper.name if wrapper is not None else f"mcp_{server}_{tool}",
-                    arguments=dict(arguments),
-                )
-                review = await review_mcp_tool_call(
-                    runtime=ctx.runtime,
-                    permissions=loaded.tools.permissions,
-                    workspace=ctx.workspace or loaded.workspace_path,
-                    server_name=server,
-                    original_tool_name=tool,
-                    tool_description=wrapper.description if wrapper is not None else "",
-                    call=call,
-                    user_prompt=ctx.original_user_text or "",
-                    read_only_hint=wrapper.mcp_metadata.read_only_hint if wrapper is not None else None,
-                    destructive_hint=wrapper.mcp_metadata.destructive_hint if wrapper is not None else None,
-                )
-                if review.decision == "approve":
-                    logger.info(
-                        "MCP auto-review approved server={!r} tool={!r} session={!r} reason={!r}",
-                        server, tool, ctx.session_key, review.reason,
-                    )
-                    return True
-                logger.info(
-                    "MCP auto-review deferred server={!r} tool={!r} stage={} session={!r} reason={!r}",
-                    server, tool, review.stage, ctx.session_key, review.reason,
-                )
-        target = urllib.parse.urlsplit(cfg.url).hostname if cfg.url else cfg.command
-        details = json.dumps(arguments, ensure_ascii=True, indent=2, allow_nan=False)
-        if len(details) > 32000 or len(self._pending) >= 12:
-            return False
-        card = PendingChange(
-            request_id=uuid4().hex, session_key=ctx.session_key, action="approve_call",
-            name=server, tool=tool, arguments=details, url=target or "",
-            catalog=False, replaces=False,
-        )
-        decision = "cancelled"
-        try:
-            reply = await asyncio.wait_for(self._ask(card), timeout=180)
-            decision = "approved" if reply.approve else "denied"
-            return reply.approve
-        except asyncio.TimeoutError:
-            decision = "expired"
-            return False
-        finally:
-            logger.info("MCP owner decision={} request={} server={!r} tool={!r} session={!r}",
-                        decision, card.request_id, server, tool, ctx.session_key)
 
     async def sign_in(self, name: str, session_key: str) -> dict[str, Any]:
         if self._home_key() != session_key:

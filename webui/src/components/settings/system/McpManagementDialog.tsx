@@ -230,7 +230,7 @@ export function McpManagementDialog({
                     : mode === "read_only" ? tx("settings.mcp.readHelp", "Only enabled tools that you mark as read-only can run.")
                     : tx(
                         "settings.mcp.changeHelp",
-                        "Safe read actions run automatically, and auto-review checks ambiguous calls when enabled. Actions that alter or remove data require your approval.",
+                        "Safe read actions run automatically. Non-destructive changes use Sandbox auto-review (or run directly in Full access), while destructive actions always require your approval.",
                       )}
                 </p>
                 {mode === "read_only" && (

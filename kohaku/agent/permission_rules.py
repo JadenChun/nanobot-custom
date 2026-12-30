@@ -6,7 +6,7 @@ import difflib
 import fnmatch
 import re
 import shlex
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -158,6 +158,79 @@ def rule_candidates(
     return ()
 
 
+_MCP_NAME_SPLIT_RE = re.compile(r"[_\-\s]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+MCP_DESTRUCTIVE_TOKENS: frozenset[str] = frozenset({
+    "delete", "remove", "drop", "destroy", "purge", "wipe", "reset", "truncate",
+    "erase", "uninstall", "revoke", "rotate", "deploy", "publish", "migrate",
+    "migration", "kill", "terminate", "grant", "chmod", "chown", "transfer",
+    "charge", "pay", "purchase", "refund",
+})
+
+_MCP_SQL_ARG_KEYS = frozenset({"query", "sql", "statement", "statements", "script"})
+_MCP_SQL_DESTRUCTIVE_PATTERN = re.compile(
+    r"\b(?:DELETE|DROP|ALTER|TRUNCATE|GRANT|REVOKE|COPY|VACUUM|REINDEX|CLUSTER|LOCK|DISCARD|REPLACE)\b"
+    r"|\bDO\s+\$"
+    r"|\bSET\s+(?:LOCAL\s+|SESSION\s+)?(?:ROLE|SESSION|TRANSACTION|CONSTRAINTS|CONFIG|SEARCH_PATH)\b",
+    re.IGNORECASE,
+)
+_MCP_SQL_MULTI_STATEMENT_PATTERN = re.compile(r";\s*\S")
+
+_MCP_SCRIPT_ARG_KEYS = frozenset({"code", "script", "javascript", "js"})
+_MCP_SCRIPT_DESTRUCTIVE_HTTP_PATTERN = re.compile(
+    r"\bmethod\s*:\s*['\"]DELETE['\"]|\.(?:delete)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def tokenize_mcp_tool_name(name: str) -> set[str]:
+    """Split an MCP tool name (snake/kebab/camel/space) into lowercase tokens."""
+    return {part.lower() for part in _MCP_NAME_SPLIT_RE.split(name) if part}
+
+
+def _iter_mcp_arg_strings(value: object) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, Mapping):
+        for item in cast(Mapping[object, object], value).values():
+            yield from _iter_mcp_arg_strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in cast(list[object] | tuple[object, ...], value):
+            yield from _iter_mcp_arg_strings(item)
+
+
+def mcp_destructive_reason(
+    tool_name: str,
+    arguments: Mapping[str, object] | None,
+    *,
+    destructive_hint: bool | None = None,
+) -> str | None:
+    """Return a reason if an MCP tool call is destructive, else None."""
+    if destructive_hint is True:
+        return "destructive MCP tool requires human approval"
+    tokens = tokenize_mcp_tool_name(tool_name)
+    if tokens & MCP_DESTRUCTIVE_TOKENS:
+        return "destructive MCP tool requires human approval"
+    if isinstance(arguments, Mapping):
+        is_sql_tool = "sql" in tokens
+        is_script_tool = bool(tokens & {"execute", "exec", "run"})
+        for key, value in arguments.items():
+            key_lower = key.lower()
+            check_sql = is_sql_tool or key_lower in _MCP_SQL_ARG_KEYS
+            check_script = is_script_tool or key_lower in _MCP_SCRIPT_ARG_KEYS
+            if not check_sql and not check_script:
+                continue
+            for text in _iter_mcp_arg_strings(value):
+                if check_sql and (
+                    _MCP_SQL_DESTRUCTIVE_PATTERN.search(text)
+                    or _MCP_SQL_MULTI_STATEMENT_PATTERN.search(text)
+                ):
+                    return "SQL statement appears to perform a destructive or privileged operation"
+                if check_script and _MCP_SCRIPT_DESTRUCTIVE_HTTP_PATTERN.search(text):
+                    return "script appears to perform a DELETE HTTP request"
+    return None
+
+
 def match_explicit_rule(
     permissions: ToolPermissionsConfig | None,
     tool_call: ToolCallRequest,
@@ -175,7 +248,12 @@ def match_explicit_rule(
     )
     matched: PermissionAction | None = None
     for key, rule in permissions.rules.items():
-        if key != "*" and key not in aliases:
+        key_matches = (
+            key == "*"
+            or key in aliases
+            or (any(ch in key for ch in "*?[") and fnmatch.fnmatchcase(tool_call.name, key))
+        )
+        if not key_matches:
             continue
         if isinstance(rule, str):
             matched = rule

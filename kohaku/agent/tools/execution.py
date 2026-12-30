@@ -33,6 +33,7 @@ from kohaku.agent.tools.filesystem_effect import (
     FilesystemEffectFact,
     FilesystemEffectReconciliationRequiredError,
 )
+from kohaku.agent.tools.mcp import bind_approved_mcp_call
 from kohaku.agent.tools.progress import bind_tool_progress_sink
 from kohaku.agent.tools.registry import ToolRegistry, is_tool_error_result
 from kohaku.agent.tools.shell import ExecProcessStopped, ExecTool, bind_approved_exec_cwd
@@ -679,6 +680,8 @@ async def _execute_tool_call(
     exec_cwd: Path | None = None
     exec_unsandboxed = False
     exec_private_network = False
+    mcp_authorized = False
+    mcp_requires_fresh_generation = False
     with tools.dispatch_admission(tool_call.name) as dispatch_error:
         if dispatch_error is not None:
             payload = _with_retry_hint(dispatch_error)
@@ -736,6 +739,8 @@ async def _execute_tool_call(
             exec_cwd = decision.exec_cwd
             exec_unsandboxed = decision.exec_unsandboxed
             exec_private_network = decision.exec_private_network
+            mcp_authorized = decision.mcp_authorized
+            mcp_requires_fresh_generation = decision.mcp_requires_fresh_generation
         dispatched = preflight_result is None
         if dispatched and tool_dispatch_callback is not None:
             tool_dispatch_callback(ordinal, bool(getattr(tool, "read_only", False)))
@@ -751,6 +756,9 @@ async def _execute_tool_call(
                     exec_cwd,
                     unsandboxed=exec_unsandboxed,
                     private_network=exec_private_network,
+                ), bind_approved_mcp_call(
+                    tool if mcp_authorized else None,
+                    requires_fresh_generation=mcp_requires_fresh_generation,
                 ), bind_tool_progress_sink(progress_sink):
                     if preflight_result is not None:
                         result = preflight_result
