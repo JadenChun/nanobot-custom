@@ -1,12 +1,17 @@
+import importlib
+import inspect
+import pkgutil
 import shlex
 import socket
 import subprocess
 import sys
-from typing import Any
+from typing import Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
 
+import kohaku
 from kohaku.agent.tools import (
     ArraySchema,
     IntegerSchema,
@@ -16,9 +21,15 @@ from kohaku.agent.tools import (
     tool_parameters,
     tool_parameters_schema,
 )
-from kohaku.agent.tools.base import Tool
+from kohaku.agent.tools.artifact_handoff import ArtifactHandoffTool
+from kohaku.agent.tools.base import Tool, unsupported_json_schema_constraint
+from kohaku.agent.tools.crawler import CrawlResearchTool
+from kohaku.agent.tools.delegation import DelegateTaskTool, PlanTaskTool, ReviewWorkTool
+from kohaku.agent.tools.explore import ExploreTool
+from kohaku.agent.tools.mcp import MCPMetaTool
 from kohaku.agent.tools.registry import ToolRegistry
 from kohaku.agent.tools.shell import ExecTool, ExecToolConfig
+from kohaku.board.tools import BoardTool
 from kohaku.security.network import configure_ssrf_whitelist
 
 
@@ -991,3 +1002,94 @@ async def test_registry_does_not_dispatch_out_of_range_numeric_arguments() -> No
     assert "Invalid parameters" in str(invalid)
     assert str(valid) == "ok"
     assert calls == [{"steps": 5, "share": 99.5}]
+
+
+def _contains_key(value: Any, key: str) -> bool:
+    if isinstance(value, dict):
+        if key in value:
+            return True
+        return any(_contains_key(child, key) for child in value.values())
+    if isinstance(value, list):
+        return any(_contains_key(item, key) for item in value)
+    return False
+
+
+def test_artifact_reference_tools_emit_only_supported_schema_keywords() -> None:
+    manager = cast(Any, None)
+    tools: list[Tool] = [
+        PlanTaskTool(manager),
+        DelegateTaskTool(manager),
+        ReviewWorkTool(manager),
+        ExploreTool(manager, max_iterations=4),
+        CrawlResearchTool(manager),
+        ArtifactHandoffTool(cast(Any, None)),
+    ]
+
+    for tool in tools:
+        assert unsupported_json_schema_constraint(tool.parameters) is None, tool.name
+        assert not _contains_key(tool.to_schema(), "uniqueItems"), tool.name
+
+
+def test_all_builtin_tool_schemas_use_only_supported_keywords() -> None:
+    dynamic_wrappers = {
+        "kohaku.agent.tools.loader._LegacyErrorPrefixTool",
+        "kohaku.agent.tools.mcp.MCPToolWrapper",
+        "kohaku.agent.tools.mcp.MCPPromptWrapper",
+        "kohaku.agent.tools.mcp.MCPResourceWrapper",
+        "kohaku.agent.tools.mcp.MCPMetaTool",
+        "kohaku.agent.tools.registry._CapturedParameterSchema",
+        "kohaku.board.tools.BoardTool",
+    }
+    checked = 0
+    failures: list[str] = []
+
+    for modinfo in pkgutil.walk_packages(kohaku.__path__, prefix="kohaku."):
+        name = modinfo.name
+        if ".tests" in name or "test_" in name:
+            continue
+        if not any(part in name for part in (".tools", ".projects.", ".board.")):
+            continue
+        if name.endswith("._windows_job"):
+            continue
+        mod = importlib.import_module(name)
+        for _, cls in inspect.getmembers(mod, inspect.isclass):
+            if (
+                not issubclass(cls, Tool)
+                or cls is Tool
+                or cls.__module__ != name
+                or inspect.isabstract(cls)
+            ):
+                continue
+            fqname = f"{cls.__module__}.{cls.__name__}"
+            if fqname in dynamic_wrappers:
+                continue
+            inst = object.__new__(cls)
+            raw_prop = cls.__dict__.get("parameters")
+            if isinstance(raw_prop, property) and raw_prop.fget is not None:
+                params = raw_prop.fget(inst)
+            else:
+                params = getattr(cls, "parameters", None)
+                if isinstance(params, property) and params.fget is not None:
+                    params = params.fget(inst)
+            assert isinstance(params, dict), f"{fqname} did not expose a dict parameters schema"
+            checked += 1
+            error = unsupported_json_schema_constraint(params)
+            if error is not None:
+                failures.append(f"{fqname}: {error}")
+
+    server = MagicMock()
+    server.name = "fixture"
+    explicit_tools: list[Tool] = [
+        BoardTool(cast(Any, None), {}, "notes"),
+        BoardTool(cast(Any, None), {}, "reminders"),
+        MCPMetaTool("resources", server),
+        MCPMetaTool("prompts", server),
+    ]
+    for tool in explicit_tools:
+        checked += 1
+        error = unsupported_json_schema_constraint(tool.parameters)
+        if error is not None:
+            failures.append(f"{type(tool).__name__}({tool.name}): {error}")
+
+    assert checked >= 50
+    assert failures == []

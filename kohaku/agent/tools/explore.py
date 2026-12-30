@@ -74,9 +74,11 @@ class ExploreTool(Tool):
             },
             "artifact_references": {
                 "type": "array",
-                "items": {"type": "string", "pattern": "^artifact:[0-9a-f]{32}$"},
+                "description": (
+                    "Up to 16 unique opaque artifact references (artifact:<32 lowercase hex chars>)."
+                ),
+                "items": {"type": "string"},
                 "maxItems": 16,
-                "uniqueItems": True,
             },
         },
         "required": ["task"],
