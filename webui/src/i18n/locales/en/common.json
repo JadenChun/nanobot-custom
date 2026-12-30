@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Kohaku chat options",
+    "history": "Chat history",
+    "clear": "Clear chat",
+    "confirm": "Clear this conversation?",
+    "description": "Kohaku will start with an empty chat. You can still view this conversation in Chat history. Kohaku will keep saved memories and project information.",
+    "empty": "This chat is empty.",
+    "busy": "Wait for Kohaku to finish or resolve pending requests first.",
+    "draft": "Send or discard your draft and queued messages first.",
+    "failed": "Could not load Home. Check the connection and try again.",
+    "changed": "Home may have changed. Check the current conversation and try again.",
+    "readOnly": "You can read previous conversations here.",
+    "older": "Show older entries",
+    "you": "You",
+    "none": "No previous conversations yet."
+  },
   "sessionQuestion": {
     "recommended": "Recommended",
     "custom": "Type your answer",

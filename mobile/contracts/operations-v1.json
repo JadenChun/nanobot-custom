@@ -987,6 +987,66 @@
       }
     },
     {
+      "id": "home.claim",
+      "inventory_row": "chat.home.claim",
+      "category": "chat",
+      "kind": "mutation",
+      "method": null,
+      "path": "/api/webui/home/claim",
+      "action": "home.claim",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 262144,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "home.clear",
+      "inventory_row": "chat.home.clear",
+      "category": "chat",
+      "kind": "mutation",
+      "method": null,
+      "path": "/api/webui/home/clear",
+      "action": "home.clear",
+      "ws_type": "webui_request",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "submit",
+      "bounds": {
+        "max_request_bytes": 262144,
+        "max_response_bytes": null,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "home.history",
+      "inventory_row": "chat.home.history",
+      "category": "chat",
+      "kind": "read",
+      "method": "GET",
+      "path": "/api/webui/home/history",
+      "action": null,
+      "ws_type": null,
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": null,
+        "max_response_bytes": 1048576,
+        "timeout_s": 30,
+        "range_requests": false
+      }
+    },
+    {
       "id": "lifecycle.restart",
       "inventory_row": "lifecycle.restart",
       "category": "lifecycle",

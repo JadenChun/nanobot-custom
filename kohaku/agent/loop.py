@@ -7313,6 +7313,15 @@ class AgentLoop:
                 workspace_full_reference
             )
         )
+        from kohaku.webui.home_history import is_archived
+        from kohaku.webui.sidebar_state import read_webui_sidebar_state
+
+        if is_archived(key) or (
+            key.startswith("websocket:") and context.request is not None
+            and context.request.content.strip().lower() in {"/new", "/clear"}
+            and read_webui_sidebar_state().get("home_session_key") == key
+        ):
+            raise SourceOriginMismatchError()
         expected_full_key = delegated_full_root_key or key
         if workspace_full_reference is not None and (
             (not persistent and not temporary_full)
@@ -7509,6 +7518,8 @@ class AgentLoop:
             reconcile_stale=reconcile_stale,
             validate_extra=_validate_full_access if workspace_full_reference is not None else None,
         ) as owner:
+            if is_archived(key):
+                raise SourceOriginMismatchError()
             attempt = request.metadata.get(INPUT_ATTEMPT_METADATA_KEY) if request else None
             if type(attempt) is InputAttempt:
                 snapshot = owner.read_snapshot()

@@ -109,6 +109,13 @@ from kohaku.webui.generated_asset_index import (
     load_or_build_generated_asset_index,
 )
 from kohaku.webui.generated_assets import build_generated_assets_payload_from_groups
+from kohaku.webui.home_history import (
+    archive_matches,
+    archived_keys,
+    home_request,
+    is_archived,
+    project_home,
+)
 from kohaku.webui.http_utils import (
     accepts_gzip as _accepts_gzip,
 )
@@ -337,6 +344,8 @@ WEBSOCKET_MUTATION_ROUTES = {
     "skill.install": "/api/webui/skills/install",
     "skill.update": "/api/webui/skills/update",
     "skill.delete": "/api/webui/skills/delete",
+    "home.clear": "/api/webui/home/clear",
+    "home.claim": "/api/webui/home/claim",
     "sidebar.update": "/api/webui/sidebar-state/update",
     "workspace.pick_folder": "/api/workspaces/pick-folder",
     "workspace.grant.upsert": "/api/workspaces/grants/upsert",
@@ -669,6 +678,7 @@ _CHILD_FINISHED_STATES = frozenset({"completed", "failed", "uncertain", "stopped
 
 _MOBILE_COMMAND_NAMES = frozenset({
     "/new",
+    "/clear",
     "/compact",
     "/stop",
     "/status",
@@ -830,6 +840,7 @@ class GatewayHTTPHandler:
         self.read_session_process_output = read_session_process_output
         self.projects_projection = projects_projection
         self.projects_mutations = projects_mutations
+        self.home_candidates: dict[Any, str] = {}
         self.projects_unavailable_detail = projects_unavailable_detail
         self.projects_invalidator = projects_invalidator
         self.live_approvals_for_key: Callable[[str], list[ExternalApprovalWirePayload]] | None = None
@@ -1065,6 +1076,10 @@ class GatewayHTTPHandler:
         run_state_reader: Callable[[str], RunState | None] | None = None,
     ) -> tuple[int, dict[str, Any]]:
         """Project the requested thread view after the mobile edge checks scope."""
+        if is_archived(key) and (
+            not owner or self.session_manager is None or not archive_matches(self.session_manager, key)
+        ):
+            return 404, {"error": "session not found"}
         suffix = f"?{urlencode(query, doseq=True)}" if query else ""
         path = f"/api/sessions/{quote(key, safe='')}/webui-thread{suffix}"
         request = WsRequest(path, Headers())
@@ -1391,6 +1406,8 @@ class GatewayHTTPHandler:
             "/api/webui/skills/install",
             "/api/webui/skills/update",
             "/api/webui/skills/delete",
+            "/api/webui/home/clear",
+            "/api/webui/home/claim",
             "/api/webui/sidebar-state/update",
             "/api/workspaces/pick-folder",
             "/api/workspaces/grants/upsert",
@@ -1772,6 +1789,15 @@ class GatewayHTTPHandler:
         request: WsRequest,
         got: str,
     ) -> Response | None:
+        route = re.match(r"^/api/sessions/([^/]+)/", got)
+        if route:
+            key = _decode_api_key(route.group(1))
+            if key and is_archived(key):
+                if (getattr(request, "_projects_mobile_read_owner", True) is False
+                        or attached_mobile_identity(connection) is not None and not _typed_owner_identity(connection)
+                        or not self.check_api_token(request) or self.session_manager is None
+                        or not archive_matches(self.session_manager, key)):
+                    return _http_error(404, "session not found")
         m = re.match(r"^/api/sessions/([^/]+)/processes$", got)
         if m:
             return await self._handle_session_processes(request, m.group(1))
@@ -2030,7 +2056,12 @@ class GatewayHTTPHandler:
         assert self.session_manager is not None
         from kohaku.session.webui_turns import websocket_turn_wall_started_at
 
-        sessions = list_webui_sessions(self.session_manager)
+        home_key = project_home({}).get("home_session_key")
+        hidden = archived_keys()
+        sessions = [s for s in list_webui_sessions(self.session_manager) if s.get("key") not in hidden]
+        # Resume the same claimed key if the client disconnected before its first send.
+        if home_key and home_key not in hidden and not any(s.get("key") == home_key for s in sessions):
+            sessions.append({"key": home_key, "title": "Kohaku", "preview": "", HAS_HISTORY_FIELD: False})
         cleaned: list[dict[str, Any]] = []
         default_scope: WorkspaceScope | None = None
         for s in sessions:
@@ -2040,7 +2071,7 @@ class GatewayHTTPHandler:
             chat_id = key.split(":", 1)[1]
             started_at = websocket_turn_wall_started_at(chat_id)
             # A chat appears once it has history, or while its first turn runs.
-            if s.get(HAS_HISTORY_FIELD) is False and started_at is None:
+            if key != home_key and s.get(HAS_HISTORY_FIELD) is False and started_at is None:
                 continue
             row = {
                 k: v
@@ -2061,6 +2092,8 @@ class GatewayHTTPHandler:
                 scope_present=scope_present,
                 default_scope=default_scope,
             )
+            if key == home_key and not scope_present and not s.get(HAS_HISTORY_FIELD):
+                scope = self.workspaces.restricted_default_scope()
             row["workspace_scope"] = self.workspaces.scope_payload(scope)
             cleaned.append(row)
         return {"sessions": cleaned, "harness_capabilities": harness_capabilities()}
@@ -3379,6 +3412,8 @@ class GatewayHTTPHandler:
             return _http_error(400, "invalid session key")
         if not _is_websocket_channel_session_key(decoded_key):
             return _http_error(404, "session not found")
+        if is_archived(decoded_key) or decoded_key == project_home({}).get("home_session_key"):
+            return _http_error(409, "home_read_only")
         query = _request_query(request)
         delete_automations = (_query_first(query, "delete_automations") or "").lower()
         automation_jobs = session_automation_jobs(
@@ -3473,6 +3508,8 @@ class GatewayHTTPHandler:
         """Home never approves cascading deletion of associated automations."""
         key = origin.session_key
         if not self.session_manager or not _is_websocket_channel_session_key(key):
+            return False
+        if is_archived(key) or key == project_home({}).get("home_session_key"):
             return False
         if session_automation_jobs(self.cron_service, key, local_trigger_store=self.local_trigger_store):
             return False
@@ -4749,6 +4786,47 @@ class GatewayHTTPHandler:
             return await asyncio.to_thread(
                 self._handle_webui_skill_detail, request, m.group(1),
             )
+        if got in {"/api/webui/home/history", "/api/webui/home/clear", "/api/webui/home/claim"}:
+            if not self.check_api_token(request):
+                return _http_error(401, "Unauthorized")
+            if getattr(request, "_projects_mobile_read_owner", True) is False or (
+                attached_mobile_identity(connection) is not None and not _typed_owner_identity(connection)
+            ):
+                return _http_json_response({"error": "owner_required"}, status=403)
+            if self.session_manager is None or self.projects_mutations is None:
+                return _http_error(404, "home_unavailable")
+            action = "home." + got.rsplit("/", 1)[1]
+            data = _mutation_payload(request) or {}
+            if action == "home.history":
+                before = _query_first(_request_query(request), "before")
+                data = {"before": before} if before else {}
+            key = data.get("session_key")
+            busy = False
+            if action == "home.clear" and isinstance(key, str):
+                run = self.run_state_for_key(key) if self.run_state_for_key else None
+                busy = bool(
+                    (run and run.get("state") != "idle")
+                    or (self.live_approvals_for_key and self.live_approvals_for_key(key))
+                    or any(item.get("session_key") == key for provider in (self.questions, self.mcp_cards)
+                           if provider for item in provider.pending())
+                )
+                creation = self.projects_mutations.creation
+                if creation:
+                    busy = busy or await creation.store.run_read(lambda db: bool(db.execute(
+                        "SELECT 1 FROM work_proposals WHERE json_extract(source,'$.session_key')=? "
+                        "AND (state IN ('sending','uncertain') OR (state='pending' AND expires_at>?)) LIMIT 1",
+                        (key, time.time()),
+                    ).fetchone()))
+            try:
+                result = await asyncio.to_thread(
+                    home_request, self.session_manager, action, data, busy=busy,
+                    issued_key=self.home_candidates.get(connection),
+                )
+            except (ValueError, OverflowError) as exc:
+                return _http_error(409, "home_busy" if str(exc) == "home_busy" else "home_changed")
+            except (OSError, sqlite3.Error):
+                return _http_error(503, "home_unavailable")
+            return _http_json_response(result, extra_headers=_NO_STORE_HEADERS)
         if got == "/api/webui/sidebar-state":
             return await asyncio.to_thread(self._handle_webui_sidebar_state, request)
         if got == "/api/webui/sidebar-state/update":
@@ -5578,6 +5656,11 @@ class GatewayHTTPHandler:
     def _handle_webui_sidebar_state(self, request: WsRequest) -> Response:
         if not self.check_api_token(request):
             return _http_error(401, "Unauthorized")
+        if self.projects_mutations is not None and self.session_manager is not None:
+            try:
+                home_request(self.session_manager, "home.history", {})
+            except (OSError, sqlite3.Error, ValueError):
+                return _http_error(503, "home_unavailable")
         return _http_json_response(read_webui_sidebar_state())
 
     def _handle_webui_sidebar_state_update(self, request: WsRequest) -> Response:

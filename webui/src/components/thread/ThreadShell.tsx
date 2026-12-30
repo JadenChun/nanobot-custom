@@ -52,6 +52,7 @@ import {
   loadComposerDraft,
   NEW_CHAT_DRAFT_KEY,
 } from "@/lib/composer-drafts";
+import { HomeHistory, type HomeDraft, type HomeClearRequest } from "./HomeHistory";
 import { ThreadComposer } from "@/components/thread/ThreadComposer";
 import { HarnessControl } from "@/components/thread/HarnessControl";
 import type {
@@ -897,6 +898,9 @@ interface ThreadShellProps {
   onOpenModelSettings?: () => void;
   skills?: SkillSummary[];
   homeMode?: boolean;
+  homeRevision?: number;
+  homeModel?: string | null;
+  onRefreshHome?: () => Promise<void>;
   liveWorkStrip?: ReactNode;
   homeWorkRail?: ReactNode;
   onHomeProposals?: (sessionKey: string, proposals: WorkProposalPayload[]) => void;
@@ -1232,6 +1236,7 @@ export function ThreadShell({
   onOpenModelSettings,
   skills = [],
   homeMode = false,
+  homeRevision, homeModel, onRefreshHome,
   liveWorkStrip = null,
   homeWorkRail = null,
   onHomeProposals,
@@ -1681,6 +1686,8 @@ export function ThreadShell({
   const [fullSetupError, setFullSetupError] = useState<string | null>(null);
   // Home starts in Sandbox: a choice made on another new-chat screen, or for an
   // earlier Home conversation, never carries into it (or out of it).
+  const homeDraft = useRef<HomeDraft | null>(null);
+  const [clearRequest, setClearRequest] = useState<HomeClearRequest | null>(null);
   const draftAccessOwner = homeMode ? `home:${historyKey ?? ""}` : "chat";
   const [draftAccessModeOwner, setDraftAccessModeOwner] = useState(draftAccessOwner);
   if (draftAccessModeOwner !== draftAccessOwner) {
@@ -2592,7 +2599,7 @@ export function ThreadShell({
   const showHeroComposer = viewportMessages.length === 0 && !conversationLoading;
   const composerVariant = showHeroComposer ? emptyComposerVariant : "thread";
   const wasShowingHeroComposerRef = useRef(showHeroComposer);
-  const sessionModelPreset = session?.modelPreset?.trim() || null;
+  const sessionModelPreset = session?.modelPreset?.trim() || (homeMode && !historyKey ? homeModel : null) || null;
   const [localModelPreset, setLocalModelPreset] = useState<string | null>(null);
   const [localReasoning, setLocalReasoning] = useState<{
     chatId: string | null;
@@ -2728,7 +2735,16 @@ export function ThreadShell({
     () => modelPresetOptionsFromSettings(settings),
     [settings],
   );
-  const availableSlashCommands = slashCommands;
+  const availableSlashCommands = useMemo(() => {
+    if (!homeMode) return slashCommands;
+    const rest = slashCommands.filter(c => c.command !== "/new" && c.command !== "/clear");
+    if (homeRevision === undefined) return rest;
+    const commands: SlashCommand[] = ["/clear", "/new"].map(command => ({
+      command, title: t("homeHistory.clear"), description: t("homeHistory.description"),
+      icon: "archive", acceptsArgs: false, lifecycle: "side_channel",
+    }));
+    return [...commands, ...rest];
+  }, [homeMode, homeRevision, slashCommands, t]);
   const modelBadge = useMemo(
     () => toModelBadgeInfo(modelName, settings, activeModelPreset),
     [activeModelPreset, modelName, settings],
@@ -4226,6 +4242,8 @@ export function ThreadShell({
           />
         ) : null}
         homeMode={homeMode}
+        homeDraft={homeMode ? homeDraft : undefined}
+        onClearHome={homeRevision === undefined ? undefined : () => setClearRequest({ revision: homeRevision })}
         onSend={session || historyKey ? handleThreadSend : handleWelcomeSend}
         onJoinQueuedAttempt={session || historyKey ? joinQueuedAttempt : undefined}
         onConsumeQueuedAttempt={session || historyKey ? consumeQueuedAttempt : undefined}
@@ -4862,7 +4880,16 @@ export function ThreadShell({
       hideSidebarToggle={hideSidebarToggle}
       hideThemeButton={hideThemeButton}
       hideTitle={hideHeaderIdentity || hideHeaderTitle}
-      actions={<>{headerActions}<ComputerUseHeaderButton /></>}
+      actions={<>{headerActions}
+        {homeMode && homeRevision !== undefined && (
+          <HomeHistory key={homeRevision} sessionKey={historyKey} revision={homeRevision}
+            empty={!displayMessages.some(m => m.role === "user" || m.role === "assistant")}
+            onRequestHandled={() => setClearRequest(null)}
+            model={activeModelPreset} busy={turnActive || hasOwnedWork || booting}
+            draft={homeDraft} request={clearRequest?.revision === homeRevision ? clearRequest : null}
+            refresh={onRefreshHome} />
+        )}
+        <ComputerUseHeaderButton /></>}
       minimal={!session && !conversationLoading}
       promptNavigatorAction={promptNavigatorAction}
       sessionInfoAction={sessionInfoAction}

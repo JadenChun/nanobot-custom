@@ -128,7 +128,9 @@ class ProjectCreation:
 
         name = normalize_session_handle(handle)
         seen = ctx.listed_chats.get(name)
-        if not seen or seen.session_key == ctx.session_key or not webui_chat_id(seen.session_key):
+        from kohaku.webui.home_history import is_archived
+
+        if not seen or seen.session_key == ctx.session_key or is_archived(seen.session_key) or not webui_chat_id(seen.session_key):
             raise ValueError("Use list_sessions in this turn and select another app chat by @handle.")
         current = await asyncio.to_thread(SessionHandleResolver(self.sessions).resolve, name)
         saved = self.sessions.read_saved_source_metadata(seen.session_key)
@@ -222,7 +224,11 @@ class ProjectCreation:
         origin = p.expected_origin
         if not origin or not p.destination_assignment_id or not self.mutations:
             raise LaunchHeldError("Action unavailable")
+        from kohaku.webui.home_history import is_archived
+
         key = origin.session_key
+        if is_archived(key):
+            raise LaunchHeldError("Home history is read-only")
         assignment = await self.store.get_assignment(p.destination_assignment_id)
         saved = self.sessions.read_saved_source_metadata(key)
         if (not assignment or not assignment.active or assignment.revision != p.assignment_revision

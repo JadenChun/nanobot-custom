@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Options de Kohaku",
+    "history": "Historique des discussions",
+    "clear": "Vider la discussion",
+    "confirm": "Vider cette discussion ?",
+    "description": "Kohaku ouvrira une discussion vide. Cette conversation restera dans l’historique. Les souvenirs enregistrés et les données des projets seront conservés.",
+    "empty": "Cette discussion est vide.",
+    "busy": "Attendez la fin de la tâche ou traitez les demandes en attente.",
+    "draft": "Envoyez ou abandonnez le brouillon et les messages en attente.",
+    "failed": "Impossible de charger l’accueil. Vérifiez la connexion et réessayez.",
+    "changed": "L’accueil a pu changer. Vérifiez la discussion et réessayez.",
+    "readOnly": "Vous pouvez lire les discussions précédentes ici.",
+    "older": "Afficher les entrées précédentes",
+    "you": "Vous",
+    "none": "Aucune discussion précédente."
+  },
   "sessionQuestion": {
     "recommended": "Recommandé",
     "custom": "Saisissez votre réponse",

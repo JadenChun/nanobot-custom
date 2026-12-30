@@ -672,6 +672,14 @@ async def cmd_status(ctx: CommandContext) -> OutboundMessage:
 
 async def cmd_new(ctx: CommandContext) -> OutboundMessage:
     """Stop active task and start a fresh session."""
+    from kohaku.webui.home_history import is_archived
+    from kohaku.webui.sidebar_state import read_webui_sidebar_state
+
+    if ctx.key.startswith("websocket:") and (
+        is_archived(ctx.key) or read_webui_sidebar_state().get("home_session_key") == ctx.key
+    ):
+        return OutboundMessage(channel=ctx.msg.channel, chat_id=ctx.msg.chat_id,
+                               content="Use Clear chat in Kohaku Home.")
     loop = ctx.loop
     await loop._cancel_active_tasks(ctx.key)  # pyright: ignore[reportPrivateUsage]
     loop.discard_session_file_state(ctx.key)

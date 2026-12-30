@@ -12,7 +12,7 @@ import {
 import { McpChangeCards } from "@/components/thread/McpChangeCards";
 import { SessionQuestions } from "@/components/thread/SessionQuestions";
 import { createPortal } from "react-dom";
-import { clearComposerDraftsForSession } from "@/lib/composer-drafts";
+import { clearComposerDraftsForSession, draftNamespaceFor, loadComposerDraft, saveComposerDraft } from "@/lib/composer-drafts";
 import { Eye, EyeOff, Moon, PanelLeft, ShieldCheck, Sun, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { channelUiPresentation } from "@/channel-plugins/registry";
@@ -1127,6 +1127,7 @@ function Shell({
     state: sidebarState,
     loading: sidebarStateLoading,
     update: updateSidebarState,
+    refreshHome,
   } =
     useSidebarState(sessions, !loading && !sessionsError);
   const initialRouteRef = useRef<ShellRoute | null>(null);
@@ -1404,6 +1405,25 @@ function Shell({
   const activePaneSession = activeSession;
   const activeChatId = activePaneSession?.chatId ?? null;
   const homeSessionKey = superAgent ? sidebarState.home_session_key ?? null : null;
+  const previousHome = useRef(homeSessionKey);
+  useEffect(() => {
+    const previous = previousHome.current;
+    previousHome.current = homeSessionKey;
+    if (sidebarState.home_revision === undefined || previous === homeSessionKey) return;
+    if (!homeAllocatingRef.current) void refresh();
+    if (previous && activeKey === previous) {
+      // Preserve a draft from a sleeping device without sending it or its old quote.
+      const namespace = draftNamespaceFor(token);
+      const draft = loadComposerDraft({ namespace, key: previous, persist: true });
+      const target = { namespace, key: homeSessionKey ?? HOME_EMPTY_DRAFT_KEY, persist: !!homeSessionKey };
+      if (draft && !/^\/(new|clear)$/i.test(draft.text.trim()) && !loadComposerDraft(target)) {
+        saveComposerDraft(target, { ...draft, incarnation: null, quotedContext: null, mentions: [] });
+      }
+      setLandingMode("home");
+      setHomeDraftWorkspaceScope(null);
+      navigate({ view: "chat", activeKey: homeSessionKey, settingsSection: "overview" }, { replace: true });
+    }
+  }, [activeKey, homeSessionKey, navigate, refresh, sidebarState.home_revision, token]);
   const isHome = superAgent
     && view === "chat"
     && (
@@ -1781,6 +1801,7 @@ function Shell({
     _initialMessage?: string,
     modelPreset?: string | null,
     options?: { fullAccess?: boolean; harness?: ChatHarness; reasoningEffort?: string | null },
+    homeRevision?: number,
   ) => {
     try {
       const scope = workspaceScope ?? activeWorkspaceScope;
@@ -1814,6 +1835,18 @@ function Shell({
           // empty. Remove it rather than leave an empty chat in the sidebar.
           void deleteChat(key).catch(() => {});
           throw error;
+        }
+      }
+      if (homeRevision !== undefined) {
+        try {
+          const id = crypto.randomUUID();
+          await client.requestMutation("home.claim", {
+            revision: homeRevision, session_key: key, operation_id: id,
+          }, 20_000, id);
+        } catch {
+          void refreshHome().catch(() => {});
+          setWorkspaceError(t("homeHistory.changed"));
+          return null;
         }
       }
       pendingCreatedSessionKeyRef.current = key;
@@ -1850,7 +1883,7 @@ function Shell({
       }
       return null;
     }
-  }, [activeWorkspaceScope, acknowledgeWorkspaceScope, client, createChat, deleteChat, getToken, navigate, t, workspaces?.default_scope]);
+  }, [activeWorkspaceScope, acknowledgeWorkspaceScope, client, createChat, deleteChat, getToken, navigate, refreshHome, t, workspaces?.default_scope]);
 
   const onCreateHomeChat = useCallback(async (
     workspaceScope?: WorkspaceScopePayload | null,
@@ -1868,14 +1901,15 @@ function Shell({
       const chatId = await onCreateChat(
         restrictedScope,
         initialMessage,
-        modelPreset,
+        modelPreset ?? sidebarState.home_model,
         options,
+        sidebarState.home_revision,
       );
       if (chatId) {
         const key = `websocket:${chatId}`;
         setLandingMode("home");
         setHomeDraftWorkspaceScope(null);
-        void updateSidebarState((current) => (
+        if (sidebarState.home_revision === undefined) void updateSidebarState((current) => (
           current.home_session_key ? current : { ...current, home_session_key: key }
         ));
       }
@@ -1883,7 +1917,7 @@ function Shell({
     } finally {
       homeAllocatingRef.current = false;
     }
-  }, [onCreateChat, updateSidebarState, workspaces?.default_scope]);
+  }, [onCreateChat, sidebarState.home_model, sidebarState.home_revision, updateSidebarState, workspaces?.default_scope]);
 
   const onForkChat = useCallback(async (
     sourceChatId: string,
@@ -1938,20 +1972,6 @@ function Shell({
   }, [navigate]);
 
   const onNewChat = onNewManualChat;
-
-  // Start a fresh Kohaku conversation. The previous one stays available as an
-  // ordinary chat; Projects and memory carry the long-lived context forward.
-  const onNewHomeConversation = useCallback(() => {
-    void updateSidebarState((current) => (
-      current.home_session_key ? { ...current, home_session_key: null } : current
-    ));
-    setLandingMode("home");
-    setDraftWorkspaceScope(null);
-    setWorkspaceError(null);
-    setSessionSearchOpen(false);
-    setMobileSidebarOpen(false);
-    navigate({ view: "chat", activeKey: null, settingsSection: "overview" });
-  }, [navigate, updateSidebarState]);
 
   const onNewChatInProject = useCallback(
     (projectPath: string, projectName: string) => {
@@ -2732,7 +2752,6 @@ function Shell({
       ? {
           homeActive: isHome,
           homeActivity,
-          onNewHomeConversation: homeSidebarSession ? onNewHomeConversation : undefined,
           projectsBadgeCount: projectsOverview.overview?.needs_attention_count ?? 0,
           onGoHome,
           onNewManualChat,
@@ -2974,6 +2993,9 @@ function Shell({
                 onNewChat={onNewChat}
                 onCreateChat={isHome ? onCreateHomeChat : onCreateChat}
                 homeMode={isHome}
+                homeRevision={isHome && projectsOwnerAllowed ? sidebarState.home_revision : undefined}
+                homeModel={isHome ? sidebarState.home_model : null}
+                onRefreshHome={refreshHome}
                 onHomeProposals={superAgent ? onHomeProposals : undefined}
                 emptyDraftKey={isHome ? HOME_EMPTY_DRAFT_KEY : null}
                 liveWorkStrip={isHome ? (

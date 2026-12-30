@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
-from typing import Any, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 from kohaku.runtime_context import (
     RuntimeContextBlock,
@@ -15,6 +15,7 @@ from kohaku.runtime_context import (
 from kohaku.session.history_visibility import is_hidden_history_message
 from kohaku.session.manager import SessionManager
 from kohaku.session.session_handles import SessionHandleResolver
+from kohaku.webui.home_history import can_read_archive, is_archived
 from kohaku.webui.session_list_index import (
     CANONICAL_ROW_SOURCE,
     list_webui_sessions,
@@ -36,6 +37,8 @@ class SessionMention(TypedDict):
 
 class SessionMessage(TypedDict):
     message_index: int
+    prompt_id: NotRequired[str]
+    message_id: NotRequired[str]
     role: str
     timestamp: str | int | None
     content: str
@@ -66,10 +69,11 @@ def _message_text(message: Mapping[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
-def _visible_messages(raw_messages: object) -> list[SessionMessage]:
+def _visible_messages(raw_messages: object, *, history: bool = False) -> list[SessionMessage]:
     if not isinstance(raw_messages, list):
         return []
     visible: list[SessionMessage] = []
+    prompt = None
     for index, raw_message in enumerate(cast(list[object], raw_messages)):
         if not isinstance(raw_message, dict):
             continue
@@ -77,6 +81,10 @@ def _visible_messages(raw_messages: object) -> list[SessionMessage]:
         role = message.get("role")
         if role not in _VISIBLE_ROLES or message.get("_command") or is_hidden_history_message(message):
             continue
+        if history and message.get("kind") not in (None, "message"):
+            continue
+        if role == "user":
+            prompt = message.get("promptId")
         public = public_history_message(message)
         text = _message_text(public)
         if not text:
@@ -88,6 +96,10 @@ def _visible_messages(raw_messages: object) -> list[SessionMessage]:
             "timestamp": timestamp if isinstance(timestamp, (str, int)) else None,
             "content": text,
         })
+        if history and isinstance(prompt, str):
+            visible[-1]["prompt_id"] = prompt
+            if isinstance(message.get("id"), str):
+                visible[-1]["message_id"] = message["id"]
     return visible
 
 
@@ -117,7 +129,9 @@ class WebuiSessionAccess:
         *,
         exclude_session_key: str | None,
     ) -> dict[str, Any] | None:
-        if session_key == exclude_session_key:
+        if session_key == exclude_session_key or not can_read_archive(
+            self._sessions, session_key, exclude_session_key,
+        ):
             return None
         return self._sessions.read_session_metadata(session_key)
 
@@ -157,8 +171,29 @@ class WebuiSessionAccess:
             canonical_events_loader=canonical_events_loader,
         )
         if thread is not None:
-            return _visible_messages(thread.get("messages"))
-        return _visible_messages(load_session_messages())
+            history = is_archived(session_key)
+            messages = _visible_messages(thread.get("messages"), history=history)
+            if history:
+                # A saved Home can span many history pages. Search each visible page.
+                seen: set[str] = set()
+                while (page := thread.get("page")) and page.get("has_more_before"):
+                    cursor = page.get("before_cursor")
+                    if not cursor or cursor in seen:
+                        break
+                    seen.add(cursor)
+                    earlier = build_webui_thread_response(
+                        session_key, session_messages_loader=load_session_messages,
+                        expected_source=source_state, canonical_events_loader=canonical_events_loader,
+                        limit=80, direction="before", before=cursor,
+                    )
+                    if not earlier:
+                        break
+                    thread = earlier
+                    messages = _visible_messages(thread.get("messages"), history=True) + messages
+                for index, message in enumerate(messages):
+                    message["message_index"] = index
+            return messages
+        return [] if is_archived(session_key) else _visible_messages(load_session_messages())
 
     def search(
         self,
@@ -166,12 +201,15 @@ class WebuiSessionAccess:
         limit: int,
         *,
         exclude_session_key: str | None = None,
+        home_history: bool = False,
     ) -> list[SessionMatch]:
         needle = query.casefold()
         rows: list[dict[str, Any]] = []
         for row in list_webui_sessions(self._sessions):
             key = row.get("key")
             if not isinstance(key, str) or key == exclude_session_key:
+                continue
+            if home_history and not is_archived(key):
                 continue
             # Every hit must be readable through ``read``. Transcript-only
             # display rows have no session metadata, so rejecting rows whose
@@ -191,7 +229,7 @@ class WebuiSessionAccess:
                 else 2 if needle in folded
                 else None
             )
-            if rank is None:
+            if home_history or rank is None:
                 remaining.append(row)
                 continue
             updated = row.get("updated_at")
@@ -263,6 +301,8 @@ class WebuiSessionAccess:
         for raw_mention in normalize_session_mentions_metadata(raw):
             mention = raw_mention
             key = mention["session_key"]
+            if is_archived(key):
+                continue
             payload = self._metadata(key, exclude_session_key=exclude_session_key)
             if payload is None or key in seen_keys:
                 continue

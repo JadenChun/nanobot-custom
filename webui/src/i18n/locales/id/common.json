@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Opsi obrolan Kohaku",
+    "history": "Riwayat obrolan",
+    "clear": "Kosongkan obrolan",
+    "confirm": "Kosongkan obrolan ini?",
+    "description": "Kohaku akan membuka obrolan kosong. Obrolan ini tetap ada di riwayat. Memori tersimpan dan informasi proyek tetap tersedia.",
+    "empty": "Obrolan ini kosong.",
+    "busy": "Tunggu hingga Kohaku selesai atau tanggapi permintaan tertunda.",
+    "draft": "Kirim atau buang draf dan pesan dalam antrean.",
+    "failed": "Beranda gagal dimuat. Periksa koneksi dan coba lagi.",
+    "changed": "Beranda mungkin berubah. Periksa obrolan dan coba lagi.",
+    "readOnly": "Anda dapat membaca obrolan sebelumnya di sini.",
+    "older": "Tampilkan yang lebih lama",
+    "you": "Anda",
+    "none": "Belum ada obrolan sebelumnya."
+  },
   "sessionQuestion": {
     "recommended": "Disarankan",
     "custom": "Ketik jawaban Anda",

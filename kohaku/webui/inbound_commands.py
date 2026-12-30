@@ -78,6 +78,7 @@ from kohaku.webui.computer_use_ws import (
 )
 from kohaku.webui.forking import handle_webui_fork_chat
 from kohaku.webui.gateway_services import GatewayServices
+from kohaku.webui.home_history import is_archived
 from kohaku.webui.mcp_presets_api import normalize_mcp_preset_mentions
 from kohaku.webui.metadata import (
     WEBSOCKET_TURN_OWNER_METADATA_KEY,
@@ -99,7 +100,7 @@ from kohaku.webui.session_identity import (
     webui_session_key,
 )
 from kohaku.webui.session_processes import is_process_id
-from kohaku.webui.sidebar_state import write_webui_sidebar_state
+from kohaku.webui.sidebar_state import read_webui_sidebar_state, write_webui_sidebar_state
 from kohaku.webui.transcription_stream_ws import LiveTranscriptionWire
 from kohaku.webui.transcription_ws import webui_transcription_event
 from kohaku.workspace_access_recovery import FolderAccessRequest, WorkspaceScopePayload
@@ -497,6 +498,7 @@ class WebUICommandRouter:
         for chat_id in chat_ids:
             self._transport.webui_detach(connection, chat_id)
         self._transport.webui_clear_connection_default(connection)
+        self._http_router.home_candidates.pop(connection, None)
         self.gateway.endpoint.discard_connection(connection)
         self.discard_request_lock_if_idle(connection)
         await self.live_transcription.cleanup_connection(connection)
@@ -851,6 +853,11 @@ class WebUICommandRouter:
                 await self._transport.webui_send_event(connection, "error", detail="scope_denied")
                 return
         command_type = envelope.get("type")
+        if command_type in ("attach", "set_workspace_scope", "fork_chat"):
+            target = envelope.get("source_chat_id" if command_type == "fork_chat" else "chat_id")
+            if is_valid_webui_chat_id(target) and is_archived(webui_session_key(target)):
+                await self._transport.webui_send_event(connection, "error", detail="home_read_only")
+                return
         if command_type == "attachment":
             await self._handle_attachment_upload(connection, envelope)
             return
@@ -930,6 +937,8 @@ class WebUICommandRouter:
                     requested_preset,
                     requested_effort,
                 )
+            if requested_harness in (None, "native"):
+                self._http_router.home_candidates[connection] = webui_session_key(new_id)
             self._transport.webui_attach(connection, new_id)
             fields = self._session_projection.attach_fields(webui_session_key(new_id))
             if _typed_mobile_identity(connection) is not None and "harness_capabilities" not in fields:
@@ -1296,6 +1305,18 @@ class WebUICommandRouter:
             "chat_id": chat_id,
             **({"turn_id": turn_id} if turn_id else {}),
         }
+        key = webui_session_key(chat_id)
+        if is_archived(key) or (
+            isinstance(content, str) and content.strip().lower() in {"/new", "/clear"}
+            and read_webui_sidebar_state().get("home_session_key") == key
+        ):
+            await self._transport.webui_send_event(
+                connection, "error", detail="not_admitted", reason="home_changed", **rejection_fields,
+            )
+            return
+        # Once an ordinary conversation accepts input it cannot become a fresh Home.
+        if self._http_router.home_candidates.get(connection) == key:
+            self._http_router.home_candidates.pop(connection, None)
         negotiated = "input_attempt" in envelope
         attempt: InputAttempt | None = None
         if set(envelope) & {"_input_attempt", "principal", "event_id", "run_id", "_event_id", "_run_id", INPUT_ATTEMPT_METADATA_KEY}:
@@ -2541,7 +2562,9 @@ class WebUICommandRouter:
         if not self._result_has_effect(result):
             return
         sidebar_state = result.result
-        if action != "sidebar.update" or not isinstance(sidebar_state, dict):
+        if action in {"home.claim", "home.clear"}:
+            sidebar_state = await asyncio.to_thread(read_webui_sidebar_state)
+        elif action != "sidebar.update" or not isinstance(sidebar_state, dict):
             return
         try:
             await self.broadcast_webui_event(

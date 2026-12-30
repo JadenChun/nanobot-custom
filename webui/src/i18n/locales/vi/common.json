@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Tùy chọn trò chuyện Kohaku",
+    "history": "Lịch sử trò chuyện",
+    "clear": "Làm trống cuộc trò chuyện",
+    "confirm": "Làm trống cuộc trò chuyện này?",
+    "description": "Kohaku sẽ mở cuộc trò chuyện trống. Bạn vẫn có thể xem cuộc trò chuyện này trong lịch sử. Bộ nhớ đã lưu và dữ liệu dự án được giữ lại.",
+    "empty": "Cuộc trò chuyện đang trống.",
+    "busy": "Chờ Kohaku hoàn tất hoặc xử lý yêu cầu đang chờ.",
+    "draft": "Gửi hoặc bỏ bản nháp và các tin đang chờ trước.",
+    "failed": "Không thể tải trang chủ. Kiểm tra kết nối và thử lại.",
+    "changed": "Trang chủ có thể đã thay đổi. Kiểm tra cuộc trò chuyện và thử lại.",
+    "readOnly": "Bạn có thể đọc các cuộc trò chuyện trước tại đây.",
+    "older": "Hiện mục cũ hơn",
+    "you": "Bạn",
+    "none": "Chưa có cuộc trò chuyện trước."
+  },
   "sessionQuestion": {
     "recommended": "Đề xuất",
     "custom": "Nhập câu trả lời",

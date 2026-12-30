@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Opções do Kohaku",
+    "history": "Histórico de conversas",
+    "clear": "Limpar conversa",
+    "confirm": "Limpar esta conversa?",
+    "description": "O Kohaku abrirá uma conversa vazia. Esta conversa ficará no histórico. As memórias salvas e os dados dos projetos serão mantidos.",
+    "empty": "A conversa está vazia.",
+    "busy": "Aguarde o Kohaku terminar ou resolva as solicitações pendentes.",
+    "draft": "Envie ou descarte o rascunho e as mensagens na fila.",
+    "failed": "Falha ao carregar o início. Verifique a conexão e tente novamente.",
+    "changed": "O início pode ter mudado. Confira a conversa e tente novamente.",
+    "readOnly": "Você pode ler conversas anteriores aqui.",
+    "older": "Mostrar anteriores",
+    "you": "Você",
+    "none": "Nenhuma conversa anterior."
+  },
   "sessionQuestion": {
     "recommended": "Recomendado",
     "custom": "Digite sua resposta",

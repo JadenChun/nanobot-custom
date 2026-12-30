@@ -636,6 +636,19 @@ export default function MarkdownTextRenderer({
         if (href === "streamdown:incomplete-link") {
           return <>{markdownChildren}</>;
         }
+        if (href.startsWith("#home-history/")) {
+          const [path, query] = href.split("?", 2);
+          const reference = sessionReferenceHref(path.replace("#home-history/", "#session/"));
+          const params = new URLSearchParams(query);
+          if (!reference) return <>{markdownChildren}</>;
+          const key = decodeURIComponent(reference.slice("#/chat/".length));
+          return <button type="button" className="text-primary underline underline-offset-2"
+            onClick={() => window.dispatchEvent(new CustomEvent("kohaku-home-history", {
+              detail: { key, prompt: params.get("prompt"), message: params.get("message") },
+            }))}>
+            {markdownChildren}
+          </button>;
+        }
         const sessionHref = sessionReferenceHref(href);
         if (sessionHref) {
           return (

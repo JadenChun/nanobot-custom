@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Kohaku 聊天選項",
+    "history": "聊天記錄",
+    "clear": "清空聊天",
+    "confirm": "清空目前的對話？",
+    "description": "Kohaku 將開啟新對話。你仍可在聊天記錄中查看此對話。已儲存的記憶和專案資訊會保留。",
+    "empty": "目前聊天為空。",
+    "busy": "請先等待任務結束或處理待辦請求。",
+    "draft": "請先傳送或捨棄草稿和佇列訊息。",
+    "failed": "無法載入首頁。請檢查連線並重試。",
+    "changed": "首頁可能有變動。請確認目前對話並重試。",
+    "readOnly": "可在此閱讀先前的對話。",
+    "older": "顯示更早的記錄",
+    "you": "你",
+    "none": "尚無歷史對話。"
+  },
   "sessionQuestion": {
     "recommended": "建議",
     "custom": "輸入你的回答",

@@ -8,7 +8,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from kohaku.agent.tools.base import Tool, ToolResult, tool_parameters
 from kohaku.agent.tools.context import ToolContext, current_request_session_key
@@ -18,7 +18,7 @@ from kohaku.session.session_handles import (
     SessionHandleResolver,
     normalize_session_handle,
 )
-from kohaku.webui.session_access import WebuiSessionAccess
+from kohaku.webui.session_access import SessionMatch, WebuiSessionAccess
 
 _SEARCH_LIMIT = 5
 _READ_LIMIT = 8
@@ -47,8 +47,18 @@ def _excerpt(text: str, needle: str, limit: int) -> str:
     return ("…" if start else "") + compact[start:end].strip() + ("…" if end < len(compact) else "")
 
 
-def _session_ref(session_key: str) -> str:
-    return f"#session/{quote(session_key, safe='')}"
+def _session_ref(match: SessionMatch) -> str:
+    from kohaku.webui.home_history import is_archived
+
+    key = match["session_key"]
+    if not is_archived(key):
+        return f"#session/{quote(key, safe='')}"
+    ref = f"#home-history/{quote(key, safe='')}"
+    if match["messages"]:
+        target = match["messages"][-1]
+        if prompt := target.get("prompt_id"):
+            ref += "?" + urlencode({"prompt": prompt, "message": target.get("message_id", "")})
+    return ref
 
 
 class _SessionTool(Tool):
@@ -108,10 +118,14 @@ class SearchSessionsTool(_SessionTool):
         query = query.strip()
         if not query:
             return ToolResult.error("Error: search query must not be empty")
+        return await self.search(query, home_history=False)
+
+    async def search(self, query: str, *, home_history: bool) -> str:
         matches = await asyncio.to_thread(
             self._access.search,
             query,
             _SEARCH_LIMIT,
+            home_history=home_history,
             exclude_session_key=current_request_session_key(),
         )
         needle = query.casefold()
@@ -121,7 +135,7 @@ class SearchSessionsTool(_SessionTool):
             "results": [
                 {
                     "session_key": match["session_key"],
-                    "session_ref": _session_ref(match["session_key"]),
+                    "session_ref": _session_ref(match),
                     "title": match["title"],
                     "updated_at": match["updated_at"],
                     "excerpts": [
@@ -162,6 +176,7 @@ class ReadSessionTool(_SessionTool):
     def __init__(self, sessions: SessionManager) -> None:
         super().__init__(sessions)
         self._handles = SessionHandleResolver(sessions)
+        self._history = SearchSessionsTool(sessions)
 
     @property
     def name(self) -> str:
@@ -203,6 +218,10 @@ class ReadSessionTool(_SessionTool):
                 "Error: query matches literal substrings; '*' and '.*' do not mean match all. "
                 "Omit query to read the latest messages."
             )
+        if session_key == "home-history":
+            if not query_text:
+                return ToolResult.error("Enter a literal search term for Home history.")
+            return await self._history.search(query_text, home_history=True)
         match = await asyncio.to_thread(
             self._access.read,
             session_key,
@@ -229,7 +248,7 @@ class ReadSessionTool(_SessionTool):
         else:
             result.update({
                 "session_key": match["session_key"],
-                "session_ref": _session_ref(session_key),
+                "session_ref": _session_ref(match),
                 "title": match["title"],
             })
         return json.dumps(result, ensure_ascii=False)

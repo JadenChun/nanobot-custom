@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Kohaku 聊天选项",
+    "history": "聊天历史",
+    "clear": "清空聊天",
+    "confirm": "清空当前对话？",
+    "description": "Kohaku 将开始新对话。你仍可在聊天历史中查看此对话。已保存的记忆和项目信息会保留。",
+    "empty": "当前聊天为空。",
+    "busy": "请先等待任务结束或处理待办请求。",
+    "draft": "请先发送或放弃草稿和排队消息。",
+    "failed": "无法加载主页。请检查连接并重试。",
+    "changed": "主页可能有变动。请确认当前对话并重试。",
+    "readOnly": "可在此阅读之前的对话。",
+    "older": "显示更早的记录",
+    "you": "你",
+    "none": "暂无历史对话。"
+  },
   "sessionQuestion": {
     "recommended": "推荐",
     "custom": "输入你的回答",

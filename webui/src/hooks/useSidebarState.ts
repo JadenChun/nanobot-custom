@@ -94,6 +94,10 @@ function normalizeSidebarState(raw: unknown): SidebarStatePayload {
     project_name_overrides: stringMap(value.project_name_overrides),
     tags_by_key: tagsMap(value.tags_by_key),
     collapsed_groups: boolMap(value.collapsed_groups),
+    ...(typeof value.home_revision === "number" ? {
+      home_revision: value.home_revision,
+      home_model: value.home_model ?? null,
+    } : {}),
     home_session_key:
       typeof value.home_session_key === "string" && value.home_session_key.trim()
         ? value.home_session_key.trim()
@@ -130,7 +134,7 @@ function pruneMissingSessions(
     title_overrides: filterMap(state.title_overrides),
     tags_by_key: filterMap(state.tags_by_key),
     home_session_key:
-      state.home_session_key && valid.has(state.home_session_key)
+      state.home_session_key && (state.home_revision !== undefined || valid.has(state.home_session_key))
         ? state.home_session_key
         : null,
   };
@@ -146,6 +150,7 @@ export function useSidebarState(
 ): {
   state: SidebarStatePayload;
   loading: boolean;
+  refreshHome: () => Promise<void>;
   /** Optimistic local save status; a failed save stays visible until retry/readback. */
   saveState: "saved" | "pending" | "failed";
   update: (
@@ -174,11 +179,11 @@ export function useSidebarState(
     (async () => {
       try {
         const loaded = normalizeSidebarState(await fetchSidebarState(tokenRef.current));
-        if (cancelled) return;
+        if (cancelled || (loaded.home_revision ?? -1) < (stateRef.current.home_revision ?? -1)) return;
         stateRef.current = loaded;
         setState(loaded);
       } catch {
-        if (cancelled) return;
+        if (cancelled || stateRef.current.home_revision !== undefined) return;
         stateRef.current = DEFAULT_SIDEBAR_STATE;
         setState(DEFAULT_SIDEBAR_STATE);
       } finally {
@@ -189,6 +194,36 @@ export function useSidebarState(
       cancelled = true;
     };
   }, []);
+
+  const mergeHome = useCallback((incoming: SidebarStatePayload) => {
+    const current = stateRef.current;
+    if (incoming.home_revision === undefined || incoming.home_revision <= (current.home_revision ?? -1)) return;
+    const next = { ...current, home_revision: incoming.home_revision,
+      home_session_key: incoming.home_session_key, home_model: incoming.home_model };
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const refreshHome = useCallback(async () => {
+    if (stateRef.current.home_revision === undefined) return;
+    mergeHome(await fetchSidebarState(tokenRef.current));
+  }, [mergeHome]);
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void refreshHome().catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("nanobot-native-resume", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const off = client.onStatus(status => { if (status === "open") refresh(); });
+    return () => {
+      off();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("nanobot-native-resume", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [client, refreshHome]);
 
   const flushPersistence = useCallback(() => {
     if (
@@ -219,6 +254,12 @@ export function useSidebarState(
         pendingSavePayloadRef.current = null;
         if (pendingPersistenceRef.current === null) {
           const canonical = normalizeSidebarState(saved);
+          const current = stateRef.current;
+          if ((canonical.home_revision ?? -1) < (current.home_revision ?? -1)) {
+            canonical.home_session_key = current.home_session_key;
+            canonical.home_revision = current.home_revision;
+            canonical.home_model = current.home_model;
+          }
           stateRef.current = canonical;
           setState(canonical);
         }
@@ -262,6 +303,8 @@ export function useSidebarState(
   }, []);
 
   useEffect(() => client.onSidebarStateUpdate((incoming) => {
+    if ((incoming.home_revision ?? -1) < (stateRef.current.home_revision ?? -1)) return;
+    mergeHome(incoming);
     if (
       persistenceInFlightRef.current
       || pendingPersistenceRef.current !== null
@@ -269,7 +312,7 @@ export function useSidebarState(
     const loaded = normalizeSidebarState(incoming);
     stateRef.current = loaded;
     setState(loaded);
-  }), [client]);
+  }), [client, mergeHome]);
 
   const update = useCallback(
     async (updater: (current: SidebarStatePayload) => SidebarStatePayload) => {
@@ -292,5 +335,5 @@ export function useSidebarState(
     void update(() => pruned);
   }, [loading, pruned, sessionsLoaded, state, update]);
 
-  return { state, loading, saveState, update };
+  return { state, loading, saveState, update, refreshHome };
 }

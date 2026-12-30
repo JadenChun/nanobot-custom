@@ -3802,7 +3802,7 @@ describe("App layout", () => {
       expect(within(rail).queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
     });
 
-    it("shows the Kohaku conversation only on the Kohaku button and can start a fresh one", async () => {
+    it("opens the existing Kohaku conversation without a second action on hover", async () => {
       enableSuperAgent();
       const homeChat = {
         ...existingChat,
@@ -3830,20 +3830,12 @@ describe("App layout", () => {
       expect(within(sidebar).getByText("Existing chat")).toBeInTheDocument();
       expect(within(sidebar).queryByText("Kohaku planning thread")).not.toBeInTheDocument();
 
-      fireEvent.click(within(sidebar).getByTestId("sidebar-new-kohaku-conversation"));
-
-      await waitFor(() => expect(setSidebarStateSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ home_session_key: null }),
-        expect.any(String),
-      ));
-      expect(window.location.hash).not.toMatch(/^#\/chat\//);
-      expect(within(sidebar).getByRole("button", { name: "Kohaku" })).toHaveAttribute(
-        "aria-current",
-        "page",
-      );
-      // The previous Kohaku conversation is now an ordinary chat.
-      expect(await within(sidebar).findByText("Kohaku planning thread")).toBeInTheDocument();
-      expect(within(sidebar).queryByTestId("sidebar-new-kohaku-conversation")).not.toBeInTheDocument();
+      fireEvent.click(within(sidebar).getByText("Existing chat"));
+      const homeRow = within(sidebar).getByTestId("sidebar-kohaku-home");
+      fireEvent.mouseOver(homeRow);
+      expect(within(homeRow).getAllByRole("button")).toHaveLength(1);
+      fireEvent.click(within(homeRow).getByRole("button", { name: "Kohaku" }));
+      await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
     });
 
     const homeAccessScope = (accessMode: "restricted" | "full") => ({

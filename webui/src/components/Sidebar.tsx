@@ -10,7 +10,6 @@ import {
   Images,
   LayoutDashboard,
   Menu,
-  MessageSquarePlus,
   Plus,
   Settings,
   SquarePen,
@@ -44,8 +43,6 @@ interface SidebarProps {
   homeActive?: boolean;
   /** Activity of the Kohaku Home conversation, shown on the Kohaku button. */
   homeActivity?: SidebarActivityState;
-  /** Starts a fresh Kohaku conversation; the current one moves to Chats. */
-  onNewHomeConversation?: () => void;
   projectsActive?: boolean;
   projectsLabel?: string;
   projectsBadgeCount?: number;
@@ -206,10 +203,7 @@ export function Sidebar(props: SidebarProps) {
         {props.onGoHome ? (
           <div
             data-testid="sidebar-kohaku-home"
-            className={cn(
-              "group/home relative",
-              collapsed ? "flex justify-center" : "w-full",
-            )}
+            className={collapsed ? "flex justify-center" : "w-full"}
           >
             <SidebarActionButton
               collapsed={collapsed}
@@ -217,7 +211,6 @@ export function Sidebar(props: SidebarProps) {
               onClick={props.onGoHome}
               active={homeActive}
               selectionRef={activeActionRef}
-              className={!collapsed && props.onNewHomeConversation ? "pr-9" : undefined}
               icon={(
                 <span className="relative flex">
                   <img
@@ -241,27 +234,6 @@ export function Sidebar(props: SidebarProps) {
                 <SessionActivityIndicator state={props.homeActivity} />
               ) : undefined}
             />
-            {!collapsed && props.onNewHomeConversation ? (
-              <button
-                type="button"
-                data-testid="sidebar-new-kohaku-conversation"
-                aria-label={t("sidebar.newKohakuConversation", {
-                  defaultValue: "New Kohaku conversation",
-                })}
-                title={t("sidebar.newKohakuConversationHint", {
-                  defaultValue: "Start a new Kohaku conversation. The current one moves to Chats.",
-                })}
-                onClick={props.onNewHomeConversation}
-                className={cn(
-                  "touch-target absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md",
-                  "text-muted-foreground/80 opacity-0 transition-opacity hover:bg-sidebar-accent/75 hover:text-sidebar-foreground",
-                  "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                  "group-hover/home:opacity-100 [@media(hover:none)]:opacity-100",
-                )}
-              >
-                <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            ) : null}
           </div>
         ) : null}
         {showNewChatAction ? (

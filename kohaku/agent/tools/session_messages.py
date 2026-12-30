@@ -134,7 +134,10 @@ class ListSessionsTool(Tool):
 
     def _listed_handles(self, request: RequestContext) -> list[SessionHandle]:
         with self._sessions.locked_session_files():
-            handles = self._handles.list_all()
+            from kohaku.webui.home_history import archived_keys
+
+            hidden = archived_keys()
+            handles = [h for h in self._handles.list_all() if h.session_key not in hidden]
             origins: dict[str, SourceState] = {}
             for handle in handles:
                 if handle.session_key != request.session_key and webui_chat_id(handle.session_key):
@@ -313,7 +316,9 @@ class SendSessionMessageTool(Tool):
         except ValueError as exc:
             raise SessionMessageError(str(exc)) from exc
         target = await asyncio.to_thread(self._handles.resolve, target_name)
-        if target is None:
+        from kohaku.webui.home_history import is_archived
+
+        if target is None or is_archived(target.session_key):
             raise SessionMessageError(f"session @{target_name} was not found")
 
         source = await asyncio.to_thread(

@@ -18,6 +18,7 @@ from typing import Any, cast
 from loguru import logger
 
 from kohaku.config.paths import get_webui_dir
+from kohaku.webui.home_history import project_home
 
 WEBUI_SIDEBAR_STATE_SCHEMA_VERSION = 1
 _MAX_STATE_FILE_BYTES = 256 * 1024
@@ -224,6 +225,10 @@ def normalize_webui_sidebar_state(raw: Any) -> dict[str, Any]:
 
 
 def read_webui_sidebar_state(*, strict: bool = False) -> dict[str, Any]:
+    return project_home(_read_preferences(strict=strict))
+
+
+def _read_preferences(*, strict: bool) -> dict[str, Any]:
     path = webui_sidebar_state_path()
     if not path.is_file():
         return default_webui_sidebar_state()
@@ -261,7 +266,7 @@ def write_webui_sidebar_state(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _write_webui_sidebar_state(raw: dict[str, Any]) -> dict[str, Any]:
-    state = normalize_webui_sidebar_state(raw)
+    state = project_home(normalize_webui_sidebar_state(raw))
     state["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     encoded = json.dumps(
         state,

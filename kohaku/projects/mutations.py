@@ -780,7 +780,11 @@ class ProjectsMutationService:
         cleaned_op = _require_non_empty(operation_id, field_name="operation_id")
         cleaned_proj = _require_non_empty(project_id, field_name="project_id")
         cleaned_role = _require_non_empty(role, field_name="role")
+        from kohaku.webui.home_history import is_archived
+
         cleaned_key = _require_non_empty(session_key, field_name="session_key")
+        if is_archived(cleaned_key):
+            raise ForbiddenMutationError("Home history is read-only")
 
         parsed_expected_origin: SourceOrigin | None = None
         if expected_origin is not None:

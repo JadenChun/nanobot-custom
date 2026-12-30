@@ -972,6 +972,15 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === "/api/webui/home/history") {
+        return Response.json({ ...appSidebarState, source: { revision: 5 }, items: [{
+          session_key: "websocket:old", title: "Previous topic", cleared_at: "2026-12-12T10:00:00Z",
+        }] });
+      }
+      if (url.startsWith("/api/sessions/websocket%3Aold/webui-thread")) {
+        return Response.json({ view: "history", schemaVersion: 3, sessionKey: "websocket:old",
+          messages: [{ id: "old", role: "user", content: "Earlier question" }] });
+      }
       if (url === "/api/webui/sidebar-state") {
         return new Response(JSON.stringify(appSidebarState), {
           status: 200,
@@ -1502,7 +1511,56 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
     expect(document.activeElement).toBe(projectsButton);
   });
 
-  it("starts a new Kohaku conversation and lets the previous one be deleted from Chats", async () => {
+  it.each(["/new", "/clear", "menu"])("confirms Home clear from %s and preserves history", async (action) => {
+    appMockSessions = [{
+      key: "websocket:home-1", channel: "websocket", chatId: "home-1",
+      title: "Kohaku Home", preview: "Home conversation", createdAt: "2026-12-13T10:00:00Z",
+      updatedAt: "2026-12-13T10:00:00Z",
+    }];
+    appSidebarState = { home_session_key: "websocket:home-1", home_revision: 2 };
+    appHomeMessages = [{ id: "hello", createdAt: 1, role: "user", content: "Current question" }];
+    window.location.hash = "#/chat/websocket%3Ahome-1";
+    render(<App />);
+    const menu = await screen.findByRole("button", { name: "Kohaku chat options" });
+    const input = await screen.findByLabelText("Message Kohaku Home");
+    const open = async (label: string) => {
+      fireEvent.keyDown(menu, { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+    };
+    const start = async () => {
+      if (action === "menu") await open("Clear chat");
+      else {
+        fireEvent.change(input, { target: { value: action } });
+        fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      }
+      await screen.findByText("Clear this conversation?");
+    };
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(appRequestMutationSpy).not.toHaveBeenCalled();
+    if (action !== "menu") expect(input).toHaveValue(action);
+    await open("Chat history");
+    fireEvent.click(await screen.findByText("Previous topic"));
+    expect(await screen.findByText("Earlier question")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    await start();
+    const confirm = await screen.findByRole("button", { name: "Clear chat" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    appRequestMutationSpy.mockImplementationOnce(async () => {
+      appSidebarState = { home_session_key: null, home_revision: 3 };
+      appMockSessions = [];
+      return appSidebarState;
+    });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(appRequestMutationSpy).toHaveBeenCalledWith("home.clear",
+      expect.objectContaining({ revision: 2, session_key: "websocket:home-1" }),
+      expect.any(Number), expect.any(String)));
+    await waitFor(() => expect(window.location.hash).not.toContain("home-1"));
+    expect(screen.queryByText("Current question")).toBeNull();
+  });
+
+  it("keeps the main Kohaku conversation available after opening a regular new chat", async () => {
     appMockSessions = [
       {
         key: "websocket:home-1",
@@ -1543,27 +1601,11 @@ describe("Kohaku Home, Projects navigation, and Chats + separation", () => {
       name: "Topic actions for Kohaku Home",
     })).not.toBeInTheDocument();
 
-    fireEvent.click(await within(sidebar).findByTestId("sidebar-new-kohaku-conversation"));
-    await waitFor(() => {
-      const lastSidebarSave = appSetSidebarStateSpy.mock.calls.at(-1)?.[0] as SidebarStatePayload | undefined;
-      expect(lastSidebarSave?.home_session_key).toBeNull();
-    });
-    expect(window.location.hash).not.toMatch(/^#\/chat\//);
-    expect(await screen.findByTestId("live-work-strip")).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByTestId("sidebar-new-manual-chat"));
+    await waitFor(() => expect(window.location.hash).not.toMatch(/^#\/chat\//));
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Kohaku" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/chat/websocket%3Ahome-1"));
     expect(appCreateChatSpy).not.toHaveBeenCalled();
-
-    // The previous conversation is now an ordinary chat that can be deleted.
-    const actionsBtn = await within(sidebar).findByRole("button", {
-      name: "Topic actions for Kohaku Home",
-    });
-    fireEvent.pointerDown(actionsBtn, { button: 0, ctrlKey: false });
-    fireEvent.click(actionsBtn);
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
-
-    await waitFor(() => expect(appDeleteChatSpy).toHaveBeenCalledWith("websocket:home-1"));
-    const lastSidebarSave = appSetSidebarStateSpy.mock.calls.at(-1)?.[0] as SidebarStatePayload | undefined;
-    expect(lastSidebarSave?.home_session_key).toBeNull();
   });
 });
 

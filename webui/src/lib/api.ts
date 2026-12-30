@@ -2096,6 +2096,21 @@ export async function listSlashCommands(
     });
 }
 
+export interface HomeHistoryPage {
+  home_revision: number;
+  home_session_key: string | null;
+  home_model: string | null;
+  source: { store_identity: string; incarnation: string; generation: number; revision: number } | null;
+  items: { session_key: string; revision: number; cleared_at: string; title: string }[];
+  before: number | null;
+}
+
+export function fetchHomeHistory(token: string, before?: number): Promise<HomeHistoryPage> {
+  return request<HomeHistoryPage>(
+    `/api/webui/home/history${before ? `?before=${before}` : ""}`, token, undefined, API_READ_TIMEOUT_MS,
+  );
+}
+
 export async function fetchSidebarState(
   token: string,
   base: string = "",

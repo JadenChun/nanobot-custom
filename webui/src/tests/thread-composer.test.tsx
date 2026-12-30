@@ -3379,6 +3379,17 @@ describe("ThreadComposer", () => {
     expect(onSend).toHaveBeenCalledWith("/status", undefined, undefined);
   });
 
+  it.each(["/new details", "/clear details"])("keeps %s as a Home message", (text) => {
+    const onSend = vi.fn();
+    const onClearHome = vi.fn();
+    render(<ThreadComposer homeMode onSend={onSend} onClearHome={onClearHome}
+      placeholder="Type your message..." />);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onClearHome).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledWith(text, undefined, undefined);
+  });
+
   it("marks new chat commands as side-channel sends that finalize the active turn", () => {
     const onSend = vi.fn();
     render(

@@ -441,6 +441,8 @@ interface ThreadComposerProps {
   draftAccessMode?: WorkspaceAccessMode;
   onDraftAccessModeChange?: (mode: WorkspaceAccessMode) => void;
   homeMode?: boolean;
+  homeDraft?: { current: import("./HomeHistory").HomeDraft | null };
+  onClearHome?: () => void;
   initialDraft?: string | null;
   onInitialDraftConsumed?: () => void;
   pendingQueueKey?: string | null;
@@ -1306,6 +1308,7 @@ export function ThreadComposer({
   draftAccessMode,
   onDraftAccessModeChange,
   homeMode = false,
+  homeDraft, onClearHome,
   initialDraft = null,
   onInitialDraftConsumed,
   pendingQueueKey = null,
@@ -2609,7 +2612,29 @@ export function ThreadComposer({
     resizeTextarea(restoreFocus);
   }, [resizeTextarea]);
 
+  const homeCommand = homeMode && /^\/(new|clear)$/i.test(value.trim());
+  useLayoutEffect(() => {
+    if (!homeDraft) return;
+    homeDraft.current = {
+      blocked: Boolean((value.trim() && !homeCommand) || images.length || reattachNames.length
+        || referencedArtifacts.length || normalizedQuotedContext || queuedPrompts.length || sendPending),
+      consume: () => {
+        if (homeCommand && draftScopeId(draftScopeRef.current) === draftScopeId_
+          && draftLiveRef.current.value === value) clearComposerText();
+      },
+    };
+    return () => { homeDraft.current = null; };
+  }, [homeDraft, value, draftScopeId_, homeCommand, images, reattachNames, referencedArtifacts,
+    normalizedQuotedContext, queuedPrompts, sendPending, clearComposerText]);
+
+  const requestClear = useCallback(() => {
+    setSlashMenuDismissed(true);
+    if (onClearHome) onClearHome();
+    else setInlineError(t("homeHistory.failed"));
+  }, [onClearHome, t]);
+
   const queueGuidancePrompt = useCallback(() => {
+    if (homeCommand) return requestClear();
     const text = formatArtifactReferencesMessage(value.trim(), referencedArtifacts);
     if (!canQueueGuidance || (!text && readyImages.length === 0)) return;
     if (utf8Bytes(formatQuotedUserMessage(text, normalizedQuotedContext)) > maxTextBytes) {
@@ -2636,6 +2661,7 @@ export function ThreadComposer({
     onClearReferencedArtifacts?.();
   }, [
     activeSessionMentions,
+    homeCommand, requestClear,
     canQueueGuidance,
     clear,
     clearComposerText,
@@ -2856,6 +2882,7 @@ export function ThreadComposer({
     workspaceFullRetiring]);
 
   const submit = useCallback((steer = false) => {
+    if (homeCommand) return requestClear();
     const content = value.trim();
     if (
       !steer
@@ -2982,6 +3009,7 @@ export function ThreadComposer({
     activeCliMentionApps,
     activeMcpPresetMentions,
     activeSessionMentions,
+    homeCommand, requestClear,
     canQueueGuidance,
     canSend,
     clear,
@@ -3040,6 +3068,11 @@ export function ThreadComposer({
         setCliAppMenuDismissed(true);
         return;
       }
+    }
+    if (homeCommand && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      requestClear();
+      return;
     }
     if (showSlashMenu) {
       if (e.key === "ArrowDown") {

@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, media",
       "required": true,
-      "row_count": 60,
+      "row_count": 63,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -2491,6 +2491,181 @@
             "mobile_implementation": "present",
             "evidence": [
               "mobile mutation allowlist includes recovery.dismiss"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.home.history",
+          "category": "chat",
+          "feature": "Kohaku Home",
+          "action": "Read Home history",
+          "desktop": {
+            "source": [
+              "kohaku/webui/home_history.py:home_request"
+            ],
+            "tests": [
+              "tests/webui/test_home_history.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "http",
+            "method": "GET",
+            "path": "/api/webui/home/history"
+          },
+          "ui": {
+            "entry": "Kohaku Home"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "home.history",
+            "bounds": {
+              "max_response_bytes": 1048576,
+              "timeout_s": 30
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "Read Home history"
+            ],
+            "negative": [
+              "Reject unauthorized access"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Home history gateway checks"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.home.claim",
+          "category": "chat",
+          "feature": "Kohaku Home",
+          "action": "Claim the first Home chat",
+          "desktop": {
+            "source": [
+              "kohaku/webui/home_history.py:home_request"
+            ],
+            "tests": [
+              "tests/webui/test_home_history.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "mutation_action": "home.claim",
+            "path": "/api/webui/home/claim"
+          },
+          "ui": {
+            "entry": "Kohaku Home"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "home.claim",
+            "bounds": {
+              "max_request_bytes": 262144,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "Claim the first Home chat"
+            ],
+            "negative": [
+              "Reject unauthorized access"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Home history gateway checks"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.home.clear",
+          "category": "chat",
+          "feature": "Kohaku Home",
+          "action": "Clear Home",
+          "desktop": {
+            "source": [
+              "kohaku/webui/home_history.py:home_request"
+            ],
+            "tests": [
+              "tests/webui/test_home_history.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "webui_request",
+            "mutation_action": "home.clear",
+            "path": "/api/webui/home/clear"
+          },
+          "ui": {
+            "entry": "Kohaku Home"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "none",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "home.clear",
+            "bounds": {
+              "max_request_bytes": 262144,
+              "timeout_s": 30
+            },
+            "replay": "submit"
+          },
+          "dependency": [
+            "M12",
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "Clear Home"
+            ],
+            "negative": [
+              "Reject unauthorized access"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "present",
+            "evidence": [
+              "Home history gateway checks"
             ]
           },
           "exception": null,

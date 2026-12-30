@@ -1,4 +1,20 @@
 {
+  "homeHistory": {
+    "menu": "Opciones de Kohaku",
+    "history": "Historial de chats",
+    "clear": "Limpiar chat",
+    "confirm": "¿Limpiar esta conversación?",
+    "description": "Kohaku abrirá un chat vacío. Podrás consultar esta conversación en el historial. Se conservarán los recuerdos guardados y los datos de proyectos.",
+    "empty": "El chat está vacío.",
+    "busy": "Espera a que Kohaku termine o resuelve las solicitudes pendientes.",
+    "draft": "Envía o descarta el borrador y los mensajes en cola.",
+    "failed": "No se pudo cargar Inicio. Comprueba la conexión e inténtalo de nuevo.",
+    "changed": "Inicio puede haber cambiado. Revisa la conversación y vuelve a intentarlo.",
+    "readOnly": "Puedes leer conversaciones anteriores aquí.",
+    "older": "Mostrar anteriores",
+    "you": "Tú",
+    "none": "No hay conversaciones anteriores."
+  },
   "sessionQuestion": {
     "recommended": "Recomendado",
     "custom": "Escribe tu respuesta",

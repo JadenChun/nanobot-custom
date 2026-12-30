@@ -146,6 +146,10 @@ class ProjectMemoryGuard:
         """
         if not isinstance(cast(object, session_key), str) or not session_key.strip():
             return False
+        from kohaku.webui.home_history import is_archived
+
+        if is_archived(session_key):
+            return False
         if isinstance(generation, bool) or (generation is not None and generation < 0):
             return False
         if (self._orphan_exclusions is not None

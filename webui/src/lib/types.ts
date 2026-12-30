@@ -1088,6 +1088,8 @@ export interface SidebarStatePayload {
   tags_by_key: Record<string, string[]>;
   collapsed_groups: Record<string, boolean>;
   home_session_key?: string | null;
+  home_revision?: number;
+  home_model?: string | null;
   /** Legacy pane-group state. The gateway still stores and validates it. */
   workbench?: unknown;
   view: SidebarViewState;
