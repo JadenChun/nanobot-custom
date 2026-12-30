@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "Sending…",
       "failed": "Not sent",
-      "awaitingConfirmation": "Awaiting confirmation"
+      "awaitingConfirmation": "Awaiting confirmation",
+      "unconfirmedBody": "The server did not confirm this message. Check the chat before you send it again."
     },
     "assistantTyping": "Assistant is typing",
     "toolSingle": "Using a tool",

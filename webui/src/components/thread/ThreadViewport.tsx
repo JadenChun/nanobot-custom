@@ -106,6 +106,7 @@ interface ThreadViewportProps {
   onNeedSessionTurns?: () => void;
   onJumpToTurn?: (cursor: string) => void;
   onOpenFilePreview?: (path: string) => void;
+  onRetryMessage?: () => void;
   onForkFromMessage?: (beforeUserIndex: number) => void;
   onOpenChildHistory?: (child: DelegatedChildReference, trigger: HTMLButtonElement) => void;
   delegatedStatusAvailable?: boolean;
@@ -486,6 +487,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
   onNeedSessionTurns,
   onJumpToTurn,
   onOpenFilePreview,
+  onRetryMessage,
   onForkFromMessage,
   onOpenChildHistory,
   delegatedStatusAvailable = true,
@@ -1700,6 +1702,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                       slashCommands={slashCommands}
                       forkBoundaryMessageCount={visibleForkBoundaryMessageCount}
                       onOpenFilePreview={onOpenFilePreview}
+                      onRetryMessage={onRetryMessage}
                       onForkFromMessage={onForkFromMessage}
                       onOpenChildHistory={onOpenChildHistory}
                       delegatedStatusAvailable={delegatedStatusAvailable}

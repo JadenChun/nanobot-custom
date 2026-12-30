@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "Đang gửi…",
       "failed": "Chưa gửi",
-      "awaitingConfirmation": "Đang chờ xác nhận"
+      "awaitingConfirmation": "Đang chờ xác nhận",
+      "unconfirmedBody": "Máy chủ chưa xác nhận tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại."
     },
     "assistantTyping": "Trợ lý đang nhập",
     "toolSingle": "Đang dùng một công cụ",

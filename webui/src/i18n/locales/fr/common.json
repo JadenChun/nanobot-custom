@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "Envoi…",
       "failed": "Non envoyé",
-      "awaitingConfirmation": "En attente de confirmation"
+      "awaitingConfirmation": "En attente de confirmation",
+      "unconfirmedBody": "Le serveur n’a pas confirmé ce message. Vérifiez la conversation avant de le renvoyer."
     },
     "assistantTyping": "L’assistant est en train d’écrire",
     "toolSingle": "Utilisation d’un outil",

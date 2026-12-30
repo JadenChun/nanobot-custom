@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "送信中…",
       "failed": "未送信",
-      "awaitingConfirmation": "確認待ち"
+      "awaitingConfirmation": "確認待ち",
+      "unconfirmedBody": "サーバーからこのメッセージの受信確認がありません。再送する前にチャットを確認してください。"
     },
     "assistantTyping": "アシスタントが入力中",
     "toolSingle": "ツールを使用中",

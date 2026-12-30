@@ -83,6 +83,11 @@ function resolveCopy(
         body: t(`${key}.body`),
       };
     }
+    case "admission_unknown":
+      return {
+        title: t("message.delivery.awaitingConfirmation"),
+        body: t("message.delivery.unconfirmedBody"),
+      };
     case "connection_closed":
       return {
         title: t("errors.connectionClosed.title"),

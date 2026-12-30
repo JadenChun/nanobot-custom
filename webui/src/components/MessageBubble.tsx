@@ -15,8 +15,7 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
-  CircleHelp,
-  Clock3,
+  TriangleAlert,
   Copy,
   FileText,
   ImageIcon,
@@ -89,6 +88,7 @@ interface MessageBubbleProps {
   mcpPresets?: McpPresetInfo[];
   slashCommands?: SlashCommand[];
   onOpenFilePreview?: (path: string) => void;
+  onRetryMessage?: () => void;
   onForkFromHere?: () => void;
   onOpenChildHistory?: (child: DelegatedChildReference, trigger: HTMLButtonElement) => void;
   delegatedStatusAvailable?: boolean;
@@ -300,6 +300,11 @@ function deliveryErrorCopy(
         title: t("errors.workspaceScopeRejected.title"),
         body: t("errors.workspaceScopeRejected.body"),
       };
+    case "admission_unknown":
+      return {
+        title: t("message.delivery.awaitingConfirmation"),
+        body: t("message.delivery.unconfirmedBody"),
+      };
     case "connection_closed":
       return {
         title: t("errors.connectionClosed.title"),
@@ -324,41 +329,42 @@ function deliveryErrorCopy(
 }
 
 const SENDING_STATUS_DELAY_MS = 1_500;
+const CONFIRMATION_WARNING_DELAY_MS = 15_000;
 
 function UserDeliveryStatus({
   status,
   errorKind,
+  sentAt,
+  onRetry,
 }: {
   status: MessageDeliveryStatus | undefined;
   errorKind: MessageDeliveryErrorKind | undefined;
+  sentAt: number;
+  onRetry?: () => void;
 }) {
   const { t } = useTranslation();
   const finePointer = useMediaQuery("(hover: hover) and (pointer: fine)", true);
-  const [showStalledSending, setShowStalledSending] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const elapsed = Math.max(0, now - sentAt);
+  const waiting = status === "sending" || status === "unknown";
+  const delay = status === "sending" && elapsed < SENDING_STATUS_DELAY_MS
+    ? SENDING_STATUS_DELAY_MS
+    : CONFIRMATION_WARNING_DELAY_MS;
 
   useEffect(() => {
-    if (status !== "sending") {
-      setShowStalledSending(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setShowStalledSending(true);
-    }, SENDING_STATUS_DELAY_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [status]);
+    if (!waiting || elapsed >= delay) return;
+    const timer = window.setTimeout(() => setNow(Date.now()),
+      Math.max(0, sentAt + delay - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [waiting, elapsed, delay, sentAt]);
 
-  if (status !== "sending" && status !== "failed" && status !== "unknown") return null;
-  if (status === "sending") {
-    if (!showStalledSending) return null;
+  if (!waiting && status !== "failed") return null;
+  if (status === "sending" && elapsed < CONFIRMATION_WARNING_DELAY_MS) {
+    if (elapsed < SENDING_STATUS_DELAY_MS) return null;
     return (
-      <span
-        role="status"
-        className="inline-flex items-center gap-1 text-[12px] leading-none text-muted-foreground"
-      >
-        <Clock3 className="h-3.5 w-3.5" aria-hidden />
-        {t("message.delivery.sending")}
+      <span role="status" className="inline-flex items-center text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden />
+        <span className="sr-only">{t("message.delivery.sending")}</span>
       </span>
     );
   }
@@ -373,22 +379,22 @@ function UserDeliveryStatus({
     );
   }
 
-  if (status === "unknown") {
+  if (waiting) {
+    if (elapsed < CONFIRMATION_WARNING_DELAY_MS) return null;
     const label = t("message.delivery.awaitingConfirmation");
-    const { title, body } = deliveryErrorCopy(errorKind ?? "connection_closed", t);
+    const { title, body } = deliveryErrorCopy(errorKind ?? "admission_unknown", t);
     const trigger = (
       <button
         type="button"
         aria-label={label}
         className={cn(
-          "inline-flex max-w-full flex-wrap items-center gap-1 rounded-sm text-right",
+          "touch-target inline-flex h-8 w-8 items-center justify-center rounded-full",
           "text-[12px] leading-4 text-amber-700 transition-colors hover:text-amber-800",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           "dark:text-amber-300 dark:hover:text-amber-200",
         )}
       >
-        <CircleHelp className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {label}
+        <TriangleAlert className="h-4 w-4" aria-hidden />
       </button>
     );
     const details = (
@@ -458,6 +464,12 @@ function UserDeliveryStatus({
           <p className="mt-1 leading-relaxed text-muted-foreground">{body}</p>
         </TooltipContent>
       </Tooltip>
+      {onRetry ? (
+        <button type="button" onClick={onRetry}
+          className="touch-target h-8 rounded-control px-2 text-xs font-medium text-foreground hover:bg-muted">
+          {t("common.retry", { defaultValue: "Retry" })}
+        </button>
+      ) : null}
       <span role="alert" aria-live="assertive" className="sr-only">
         {title}. {body}
       </span>
@@ -537,6 +549,7 @@ export function MessageBubble({
   mcpPresets = [],
   slashCommands = [],
   onOpenFilePreview,
+  onRetryMessage,
   onForkFromHere,
   onOpenChildHistory,
   delegatedStatusAvailable = true,
@@ -654,6 +667,14 @@ export function MessageBubble({
         {showDeliveryStatus || showCreatedAt || (hasText && showCopyAction) ? (
           <TooltipProvider delayDuration={220} skipDelayDuration={80}>
             <div className="flex min-h-8 items-center justify-end gap-1.5 text-muted-foreground">
+              {showDeliveryStatus ? (
+                <UserDeliveryStatus
+                  sentAt={message.deliveryStartedAt ?? message.createdAt}
+                  onRetry={onRetryMessage}
+                  status={message.deliveryStatus}
+                  errorKind={message.deliveryErrorKind}
+                />
+              ) : null}
               {showCreatedAt ? (
                 <MessageTimestamp
                   data-message-created-at
@@ -663,10 +684,6 @@ export function MessageBubble({
                   {createdAtLabel}
                 </MessageTimestamp>
               ) : null}
-              <UserDeliveryStatus
-                status={message.deliveryStatus}
-                errorKind={message.deliveryErrorKind}
-              />
               {hasText && showCopyAction ? <MessageCopyButton content={message.content} /> : null}
             </div>
           </TooltipProvider>
@@ -774,7 +791,7 @@ export function MessageBubble({
             data-state={showAssistantFooterRow ? "visible" : "reserved"}
             aria-hidden={showAssistantFooterRow ? undefined : true}
             className={cn(
-              "mt-2 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground",
+              "mt-2 flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground [@media(pointer:coarse)]:min-h-11",
               "transition-opacity duration-300 ease-out motion-reduce:transition-none",
               showAssistantFooterRow
                 ? "opacity-100"

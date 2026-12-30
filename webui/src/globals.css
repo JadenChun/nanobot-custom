@@ -387,15 +387,19 @@
   @keyframes thread-user-message-enter {
     from {
       opacity: 0;
-      transform: translateY(6px);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
     }
   }
   .thread-user-message-enter {
-    animation: thread-user-message-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: thread-user-message-enter 120ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* A final stream segment can close just before turn_end. Keep its footer
+     space stable without flashing Working between the answer and actions. */
+  .thread-followup-working {
+    animation: thread-user-message-enter 120ms ease-out 350ms backwards;
   }
 
   @keyframes thread-working-enter {
@@ -531,6 +535,7 @@
     .queued-prompt-row {
       animation: none;
     }
+    .thread-followup-working,
     .thread-user-message-enter,
     .thread-working-enter,
     .working-label-pulse {

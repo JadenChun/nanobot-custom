@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "Mengirim…",
       "failed": "Belum terkirim",
-      "awaitingConfirmation": "Menunggu konfirmasi"
+      "awaitingConfirmation": "Menunggu konfirmasi",
+      "unconfirmedBody": "Server belum mengonfirmasi pesan ini. Periksa percakapan sebelum mengirimnya lagi."
     },
     "assistantTyping": "Asisten sedang mengetik",
     "toolSingle": "Menggunakan sebuah alat",

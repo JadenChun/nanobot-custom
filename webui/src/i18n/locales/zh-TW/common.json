@@ -1832,7 +1832,8 @@
     "delivery": {
       "sending": "傳送中…",
       "failed": "未傳送",
-      "awaitingConfirmation": "等待確認"
+      "awaitingConfirmation": "等待確認",
+      "unconfirmedBody": "伺服器尚未確認收到此訊息。請先檢查聊天記錄，再決定是否重新傳送。"
     },
     "assistantTyping": "助理正在輸入",
     "toolSingle": "正在使用工具",

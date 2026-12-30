@@ -5295,11 +5295,18 @@ describe("ThreadShell", () => {
     const sendOptions = client.sendMessage.mock.calls[0]?.[3] as { turnId?: string } | undefined;
     expect(sendOptions?.turnId).toBeTruthy();
 
-    act(() => client._emitError({
-      kind: "connection_closed",
-      chatId: "uncertain-history",
-      turnId: sendOptions!.turnId!,
-    }));
+    vi.useFakeTimers();
+    try {
+      act(() => client._emitError({
+        kind: "connection_closed",
+        chatId: "uncertain-history",
+        turnId: sendOptions!.turnId!,
+      }));
+      expect(screen.queryByRole("button", { name: /Awaiting confirmation/ })).toBeNull();
+      act(() => { vi.advanceTimersByTime(15_000); });
+    } finally {
+      vi.useRealTimers();
+    }
     const status = screen.getByRole("button", { name: /Awaiting confirmation/ });
     expect(status).toBeInTheDocument();
 
@@ -7472,6 +7479,24 @@ describe("ThreadShell", () => {
     expect(banner).toHaveTextContent("Start a new chat");
     expect(banner).toHaveTextContent("larger context window");
     expect(banner).not.toHaveTextContent("provider configuration");
+  });
+
+  it("retries a rejected text message once while the new send is pending", async () => {
+    const client = makeClient();
+    const chatId = "retry-text";
+    render(wrap(client, <ThreadShell session={session(chatId)} title="Retry text" onToggleSidebar={() => {}} />));
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "Try this text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(client.sendMessage).toHaveBeenCalledTimes(1));
+    const turnId = client.sendMessage.mock.calls[0][3]?.turnId;
+    act(() => client._emitError({ kind: "turn_rejected", chatId, turnId,
+      detail: "not_admitted", reason: "busy_new_request" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    act(() => { retry.click(); retry.click(); });
+    await waitFor(() => expect(client.sendMessage).toHaveBeenCalledTimes(2));
+    expect(client.sendMessage.mock.calls[1][1]).toBe("Try this text");
+    await waitFor(() => expect(screen.getAllByText("Try this text")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("moves a correlated delivery error from the banner into the failed message tooltip", async () => {
