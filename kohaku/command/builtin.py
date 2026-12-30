@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from loguru import logger
 
 from kohaku import __version__
+from kohaku.agent.browser_host import close_session_browser
 from kohaku.agent.child_sessions import OriginalChatStopAdmission
 from kohaku.agent.stop_target import StopExpectation, parse_stop_expectation
 from kohaku.bus.events import (
@@ -683,6 +684,7 @@ async def cmd_new(ctx: CommandContext) -> OutboundMessage:
     loop = ctx.loop
     await loop._cancel_active_tasks(ctx.key)  # pyright: ignore[reportPrivateUsage]
     loop.discard_session_file_state(ctx.key)
+    await close_session_browser(ctx.key)
     session = ctx.session or loop.sessions.get_or_create(ctx.key)
     snapshot = list(session.messages)
     archive_snapshot = None

@@ -650,103 +650,31 @@ describe("Computer use preview docked under the session summary", () => {
     expect(docked).toHaveAttribute("data-placement", "dock");
     expect(screen.getByTestId("dock")).toContainElement(docked);
   });
-});
 
-describe("Computer use preview with browser tiles", () => {
-  const browser = (over: Partial<ComputerUseStateEvent> = {}) =>
-    state({
-      window_id: "browser:view-1",
-      session: "websocket:chat-a",
-      app: "Browser",
-      title: "Sign in",
-      ...over,
-    });
-
-  function setup() {
+  it("resets a manual tile pick when switching sessions", () => {
     const client = makeClient();
     client.connect();
     const socket = lastSocket();
     socket.fakeOpen();
-    const openPanel = vi.fn();
-    render(
+    const { rerender } = render(
       <ClientProvider client={client} token="t">
-        <ComputerUseProvider sessionKey={null}>
-          <div className="relative">
-            <ComputerUsePip
-              browserView={{
-                view_id: "view-1", session_key: "websocket:chat-a",
-                title: "Sign in", url: "https://example.com/",
-                loading: false, can_go_back: false, can_go_forward: false,
-                user_control: false, crashed: false,
-              }}
-              onOpenBrowser={openPanel}
-            />
-          </div>
+        <ComputerUseProvider sessionKey="websocket:chat-a">
+          <ComputerUsePip />
         </ComputerUseProvider>
       </ClientProvider>,
     );
-    return { socket, openPanel };
-  }
+    act(() => socket.fakeMessage(state({ window_id: "100:1", app: "Safari", session: "websocket:chat-a" })));
+    act(() => socket.fakeMessage(state({ window_id: "200:2", app: "Notes", session: "websocket:chat-b" })));
+    fireEvent.click(screen.getByRole("tab", { name: "Show Safari" }));
+    expect(screen.getByRole("tab", { name: "Show Safari" })).toHaveAttribute("aria-selected", "true");
 
-  const takeControl = vi.fn();
-
-  beforeEach(() => {
-    window.localStorage.clear();
-    takeControl.mockClear();
-    (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop = {
-      browser: { available: async () => true, place: vi.fn(), navigate: vi.fn(), takeControl, onEvent: () => () => {} },
-    };
-  });
-
-  afterEach(() => {
-    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
-  });
-
-  it("opens the side panel from the preview without taking control", () => {
-    const { socket, openPanel } = setup();
-    act(() => socket.fakeMessage(browser()));
-    act(() => socket.fakeMessage(frame({ window_id: "browser:view-1", ts: 1 })));
-    expect(screen.queryByRole("button", { name: /Take over|Preview options|Stop/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open in side panel" }));
-    expect(openPanel).toHaveBeenCalledOnce();
-    expect(takeControl).not.toHaveBeenCalled();
-  });
-
-  it("resizes and hides just the preview", () => {
-    const { socket, openPanel } = setup();
-    act(() => socket.fakeMessage(browser()));
-    fireEvent.click(screen.getByRole("button", { name: "Enlarge preview" }));
-    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-size", "large");
-    fireEvent.click(screen.getByRole("button", { name: "Shrink preview" }));
-    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-size", "compact");
-    fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
-    expect(screen.queryByTestId("computer-use-pip")).toBeNull();
-    expect(openPanel).not.toHaveBeenCalled();
-    expect(socket.frames().some((f) => f.type === "computer_use_stop")).toBe(false);
-  });
-
-  it("asks the gateway when there is no desktop bridge, as Mobile does", () => {
-    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
-    const { socket } = setup();
-    act(() => socket.fakeMessage(browser()));
-    fireEvent.click(screen.getByTestId("computer-use-take-over"));
-    expect(takeControl).not.toHaveBeenCalled();
-    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
-      type: "browser_take_control", session: "websocket:chat-a", held: true,
-    });
-
-    act(() => socket.fakeMessage(browser({ state: "paused" })));
-    fireEvent.click(screen.getByTestId("computer-use-take-over"));
-    expect(socket.sent.map((raw) => JSON.parse(raw)).at(-1)).toEqual({
-      type: "browser_take_control", session: "websocket:chat-a", held: false,
-    });
-  });
-
-  it("keeps Stop for screen windows and marks the card as an overlay", () => {
-    const { socket } = setup();
-    act(() => socket.fakeMessage(state()));
-    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
-    expect(screen.queryByTestId("computer-use-take-over")).toBeNull();
-    expect(screen.getByTestId("computer-use-pip")).toHaveAttribute("data-browser-overlay");
+    rerender(
+      <ClientProvider client={client} token="t">
+        <ComputerUseProvider sessionKey="websocket:chat-b">
+          <ComputerUsePip />
+        </ComputerUseProvider>
+      </ClientProvider>,
+    );
+    expect(screen.getByRole("tab", { name: "Show Notes" })).toHaveAttribute("aria-selected", "true");
   });
 });

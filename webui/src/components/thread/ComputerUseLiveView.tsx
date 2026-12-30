@@ -1,6 +1,5 @@
 import {
   ArrowRightLeft,
-  Hand,
   Maximize2,
   Minimize2,
   Minus,
@@ -30,10 +29,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { usePageVisibility } from "@/hooks/usePageVisibility";
-import { desktopBrowserApi } from "@/lib/desktop-host";
 import type { KohakuClient } from "@/lib/kohaku-client";
 import type {
-  BrowserViewState,
   ComputerUseFrameEvent,
   ComputerUseStateEvent,
   ComputerUseTileState,
@@ -139,7 +136,6 @@ export interface PipPrefs {
 
 const PIP_STORAGE_KEY = "kohaku.computerUse.pip.v1";
 const DEFAULT_PIP_PREFS: PipPrefs = { placement: "dock", size: "compact", collapsed: false };
-const BROWSER_PIP_PREFS: PipPrefs = { ...DEFAULT_PIP_PREFS, placement: "tr" };
 const CORNER_ORDER: readonly PipCorner[] = ["tr", "br", "bl", "tl"];
 /** Order the move button cycles through; the dock is skipped where there is none. */
 const PLACEMENT_ORDER: readonly PipPlacement[] = ["dock", ...CORNER_ORDER];
@@ -243,22 +239,25 @@ const ComputerUseContext = createContext<ComputerUseContextValue | null>(null);
 export function ComputerUseProvider({
   children,
   sessionKey = null,
-  displayedBrowserId,
 }: {
   children: ReactNode;
   sessionKey?: string | null;
-  displayedBrowserId?: string;
 }) {
   const { client } = useClient();
   const tiles = useComputerUseTiles(client);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
-  const [storedPrefs, setPrefsState] = useState<PipPrefs>(readPipPrefs);
+  const [prefs, setPrefsState] = useState<PipPrefs>(readPipPrefs);
   const list = useMemo(
     () => Object.values(tiles).sort((a, b) => a.windowId.localeCompare(b.windowId)),
     [tiles],
   );
   const tile = pickComputerUseTile(list, selectedId, sessionKey);
+
+  // Switching chats clears a manual pick so the active chat's OS window wins by default.
+  useEffect(() => {
+    setSelectedId(null);
+  }, [sessionKey]);
 
   // A window we have not seen before brings the preview back; no windows resets it.
   const knownIds = useRef<Set<string>>(new Set());
@@ -270,20 +269,15 @@ export function ComputerUseProvider({
     knownIds.current = ids;
   }, [list]);
 
-  // Apply the floating default before size and collapse updates save the placement.
-  const defaults = tile && isBrowserTile(tile) ? BROWSER_PIP_PREFS : DEFAULT_PIP_PREFS;
-  const prefs = storedPrefs === DEFAULT_PIP_PREFS ? defaults : storedPrefs;
   const setPrefs = useCallback((update: (prev: PipPrefs) => PipPrefs) => {
     setPrefsState((prev) => {
-      const next = update(prev === DEFAULT_PIP_PREFS ? defaults : prev);
+      const next = update(prev);
       writePipPrefs(next);
       return next;
     });
-  }, [defaults]);
+  }, []);
 
-  // Keep the frame available to the Browser tab, but avoid a second preview and its toggle.
-  const duplicate = displayedBrowserId && list.length === 1 && tile?.windowId === `browser:${displayedBrowserId}`;
-  const previewAvailable = list.length > 0 && !duplicate;
+  const previewAvailable = list.length > 0;
   const shown = previewAvailable && !dismissed;
   const value = useMemo<ComputerUseContextValue>(
     () => ({
@@ -318,19 +312,6 @@ function useComputerUse(): ComputerUseContextValue | null {
 /* Presentation                                                        */
 /* ------------------------------------------------------------------ */
 
-/** Share the Live View subscription with the Browser tab. */
-export function useBrowserFrame(viewId: string, sessionKey: string, active: boolean) {
-  const live = useComputerUse();
-  const client = live?.client;
-  const visible = usePageVisibility();
-  useEffect(() => {
-    if (client && active && visible) return client.subscribeComputerUse(true);
-  }, [client, active, visible]);
-  const tile = live?.list.find((item) =>
-    item.windowId === `browser:${viewId}` && item.session === sessionKey);
-  return active && tile?.frame ? frameSrc(tile.frame) : null;
-}
-
 const BADGE_CLASS: Record<ComputerUseTile["state"], string> = {
   working: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
   paused: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
@@ -347,11 +328,6 @@ const DOT_CLASS: Record<ComputerUseTile["state"], string> = {
 
 function frameSrc(frame: string): string {
   return `data:image/jpeg;base64,${frame}`;
-}
-
-/** Tiles of the agent's in-app browser (window id `browser:<view_id>`), not of a screen window. */
-function isBrowserTile(tile: ComputerUseTile): boolean {
-  return tile.windowId.startsWith("browser:");
 }
 
 function tileLabel(tile: ComputerUseTile): string {
@@ -569,14 +545,10 @@ interface PipDragSession {
  * right corners keep clear of.
  */
 export function ComputerUsePip({
-  browserView,
-  onOpenBrowser,
   dock = null,
   rightInset = 0,
   bottomInset = PIP_BOTTOM_INSET_PX,
 }: {
-  browserView?: BrowserViewState | null;
-  onOpenBrowser?: () => void;
   dock?: HTMLElement | null;
   rightInset?: number;
   bottomInset?: number;
@@ -619,7 +591,6 @@ export function ComputerUsePip({
 
   // Drag handlers run from window listeners, long after the render that attached them.
   const snapshot = {
-    browser: !!live?.tile && isBrowserTile(live.tile),
     placement,
     dock,
     dockAvailable,
@@ -728,7 +699,6 @@ export function ComputerUsePip({
     const floatWidth = fromDock
       ? Math.min(
           (view.size === "large" ? PIP_LARGE_WIDTH_REM : PIP_COMPACT_WIDTH_REM) * rem,
-          view.browser && view.size === "large" ? Math.max(18 * rem, area.width * 0.6) : Infinity,
           area.width - 2 * PIP_MARGIN_PX,
         )
       : start.width;
@@ -885,15 +855,6 @@ export function ComputerUsePip({
   if (!live || !live.shown || !live.tile) return null;
   const { tile, list } = live;
   const stateLabel = (state: ComputerUseTile["state"]) => t(`thread.computerUse.state.${state}`);
-  const desktop = !!desktopBrowserApi();
-  const browser = isBrowserTile(tile);
-  const currentPage = browserView && tile.windowId === `browser:${browserView.view_id}`
-    && tile.session === browserView.session_key ? browserView : null;
-  const openPanel = currentPage ? onOpenBrowser : undefined;
-  const site = currentPage && URL.canParse(currentPage.url)
-    ? new URL(currentPage.url).hostname.replace(/^www\./, "") : "";
-  const localPage = site === "localhost" || site === "127.0.0.1" || site === "[::1]";
-  const pageLabel = localPage && currentPage?.title ? currentPage.title : site;
   const toggleSize = () => live.setPrefs((prev) => ({
     ...prev, size: prev.size === "large" ? "compact" : "large",
   }));
@@ -911,9 +872,7 @@ export function ComputerUsePip({
     live.setPrefs((prev) => ({ ...prev, collapsed }));
   };
 
-  const controlClass = browser
-    ? "size-7 shrink-0 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:size-9"
-    : "size-6 shrink-0";
+  const controlClass = "size-6 shrink-0";
   const body = prefs.collapsed ? (
     <div
       key="pill"
@@ -932,7 +891,7 @@ export function ComputerUsePip({
       )}
     >
       <span className={cn("h-2 w-2 shrink-0 rounded-full", DOT_CLASS[tile.state])} aria-hidden />
-      <span className="min-w-0 truncate font-medium">{pageLabel || tile.app}</span>
+      <span className="min-w-0 truncate font-medium">{tile.app}</span>
       <span data-testid="computer-use-badge" className="shrink-0 text-muted-foreground">
         {stateLabel(tile.state)}
       </span>
@@ -976,54 +935,33 @@ export function ComputerUsePip({
           : prefs.size === "large"
             ? "w-[min(34rem,calc(100%-1.5rem))]"
             : "w-72 max-w-[calc(100%-1.5rem)]"),
-        browser && !docked && !narrow && prefs.size === "large" && "max-w-[max(18rem,60%)]",
         !docked && !dragView && "transition-[width] duration-150",
         dragView && "cursor-grabbing select-none border-border/70 bg-card/95 shadow-2xl ring-1 ring-primary/30 backdrop-blur will-change-transform [&_*]:cursor-grabbing",
       )}
     >
       <div
         data-testid="computer-use-pip-handle"
-        onClick={openPanel ? (event) => {
-          if (!(event.target as Element).closest("button")) openPanel();
-        } : undefined}
         data-pip-drag-surface={canDrag ? "" : undefined}
         className={cn(
           "flex items-center gap-1 px-2.5 py-1.5 text-xs",
-          browser && "gap-0.5 pl-3 pr-1.5",
           canDrag && "cursor-grab touch-none select-none active:cursor-grabbing",
         )}
       >
         <span
-          className={cn("size-2 shrink-0 rounded-full", browser && "mr-1.5 size-1.5", DOT_CLASS[tile.state])}
+          className={cn("size-2 shrink-0 rounded-full", DOT_CLASS[tile.state])}
           title={stateLabel(tile.state)}
           aria-hidden
         />
-        <div className="min-w-0 flex-1 truncate font-medium" title={site ? `${site} · ${tile.title || tile.app}` : tileLabel(tile)}>
-          {pageLabel || tileLabel(tile)}
+        <div className="min-w-0 flex-1 truncate font-medium" title={tileLabel(tile)}>
+          {tileLabel(tile)}
         </div>
         <span
           data-testid="computer-use-badge"
-          className={browser ? "sr-only" : cn("shrink-0 rounded-full px-2 py-0.5 text-[11px]", BADGE_CLASS[tile.state])}
+          className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px]", BADGE_CLASS[tile.state])}
         >
           {stateLabel(tile.state)}
         </span>
-        {browser && !desktop ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 shrink-0 gap-1.5 rounded-lg bg-foreground/[0.06] px-2 text-xs hover:bg-foreground/10 [@media(pointer:coarse)]:h-9"
-            data-testid="computer-use-take-over"
-            disabled={tile.state === "stopped"}
-            onClick={() => live.client.takeBrowserControl(tile.session, tile.state !== "paused")}
-          >
-            <Hand className="size-3.5" aria-hidden />
-            {tile.state === "paused"
-              ? t("thread.browser.handBack", "Hand back")
-              : t("thread.browser.takeOver", "Take over")}
-          </Button>
-        ) : null}
-        {narrow || browser ? null : (
+        {narrow ? null : (
           <Button
             type="button"
             variant="ghost"
@@ -1036,7 +974,7 @@ export function ComputerUsePip({
             <ArrowRightLeft className="h-3 w-3" aria-hidden />
           </Button>
         )}
-        {!fixedSize || browser ? (
+        {!fixedSize ? (
           <Button
             type="button"
             variant="ghost"
@@ -1045,29 +983,26 @@ export function ComputerUsePip({
             aria-label={sizeLabel}
             title={sizeLabel}
             data-pip-focus="size"
-            disabled={fixedSize && !tile.frame}
-            onClick={fixedSize ? () => setEnlarged(true) : toggleSize}
+            onClick={toggleSize}
           >
-            {!fixedSize && prefs.size === "large" ? (
+            {prefs.size === "large" ? (
               <Minimize2 className="size-3.5" aria-hidden />
             ) : (
               <Maximize2 className="size-3.5" aria-hidden />
             )}
           </Button>
         ) : null}
-        {!browser ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-6 shrink-0"
-            aria-label={t("thread.computerUse.collapse")}
-            data-pip-focus="collapse"
-            onClick={() => setCollapsed(true)}
-          >
-            <Minus className="size-3" aria-hidden />
-          </Button>
-        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-6 shrink-0"
+          aria-label={t("thread.computerUse.collapse")}
+          data-pip-focus="collapse"
+          onClick={() => setCollapsed(true)}
+        >
+          <Minus className="size-3" aria-hidden />
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -1088,13 +1023,11 @@ export function ComputerUsePip({
         data-pip-focus="frame"
         data-pip-drag-surface={canDrag ? "" : undefined}
         className={cn("block w-full bg-muted/40", canDrag && "touch-none")}
-        aria-label={openPanel
-          ? t("thread.browser.openPanel", "Open in side panel")
-          : t("thread.computerUse.enlarge", { app: tile.app })}
-        aria-disabled={openPanel || tile.frame ? undefined : true}
-        onClick={openPanel ?? (() => {
+        aria-label={t("thread.computerUse.enlarge", { app: tile.app })}
+        aria-disabled={tile.frame ? undefined : true}
+        onClick={() => {
           if (tile.frame) setEnlarged(true);
-        })}
+        }}
       >
         {tile.frame ? (
           <img
@@ -1111,61 +1044,57 @@ export function ComputerUsePip({
         )}
       </button>
 
-      {!browser || list.length > 1 ? (
-        <div className="flex items-center gap-1 px-2.5 py-1.5 text-xs">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
-            {list.length > 1 ? (
-              list.map((entry) => (
-                <button
-                  key={entry.windowId}
-                  type="button"
-                  role="tab"
-                  aria-selected={entry.windowId === tile.windowId}
-                  aria-label={t("thread.computerUse.switchTo", { app: entry.app })}
-                  onClick={() => live.selectTile(entry.windowId)}
-                  className={cn(
-                    "shrink-0 rounded-full px-2 py-0.5 text-[11px]",
-                    entry.windowId === tile.windowId
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {entry.app}
-                </button>
-              ))
-            ) : (
-              <span className="truncate text-muted-foreground" title={tile.session}>
-                {tile.session}
-              </span>
-            )}
-          </div>
-          {!browser ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-6 shrink-0 px-2"
-              disabled={tile.state === "stopped"}
-              onClick={() => live.client.stopComputerUse(tile.session)}
-            >
-              <Square className="mr-1 h-3 w-3" aria-hidden />
-              {t("thread.computerUse.stop")}
-            </Button>
-          ) : null}
-          {list.some((entry) => !isBrowserTile(entry)) && list.length > 1 ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-6 shrink-0 px-2"
-              data-testid="computer-use-stop-all"
-              onClick={() => live.client.stopAllComputerUse()}
-            >
-              {t("thread.computerUse.stopAll")}
-            </Button>
-          ) : null}
+      <div className="flex items-center gap-1 px-2.5 py-1.5 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
+          {list.length > 1 ? (
+            list.map((entry) => (
+              <button
+                key={entry.windowId}
+                type="button"
+                role="tab"
+                aria-selected={entry.windowId === tile.windowId}
+                aria-label={t("thread.computerUse.switchTo", { app: entry.app })}
+                onClick={() => live.selectTile(entry.windowId)}
+                className={cn(
+                  "shrink-0 rounded-full px-2 py-0.5 text-[11px]",
+                  entry.windowId === tile.windowId
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {entry.app}
+              </button>
+            ))
+          ) : (
+            <span className="truncate text-muted-foreground" title={tile.session}>
+              {tile.session}
+            </span>
+          )}
         </div>
-      ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-2"
+          disabled={tile.state === "stopped"}
+          onClick={() => live.client.stopComputerUse(tile.session)}
+        >
+          <Square className="mr-1 h-3 w-3" aria-hidden />
+          {t("thread.computerUse.stop")}
+        </Button>
+        {list.length > 1 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-6 shrink-0 px-2"
+            data-testid="computer-use-stop-all"
+            onClick={() => live.client.stopAllComputerUse()}
+          >
+            {t("thread.computerUse.stopAll")}
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 

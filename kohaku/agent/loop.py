@@ -36,6 +36,7 @@ from kohaku.agent.automation_turns import (
     ProcessContinuationCancelledError,
     publish_next_deferred_turn,
 )
+from kohaku.agent.browser_host import close_browser_host
 from kohaku.agent.child_backend import ChildApprovalResume, ChildTurnRequest
 from kohaku.agent.child_sessions import (
     STOP_SETTLE_TIMEOUT,
@@ -6993,6 +6994,7 @@ class AgentLoop:
             self.subagents.close,
             self._exec_session_manager.close_all,
             close_computer_use,
+            close_browser_host,
             *((external.shutdown,) if external is not None else ()),
         )
         for cleanup in cleanup_steps:

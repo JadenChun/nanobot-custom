@@ -2,11 +2,12 @@ import { ArrowLeft, ArrowRight, Hand, Loader2, RotateCw, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useBrowserFrame } from "@/components/thread/ComputerUseLiveView";
 import { InspectorTabFrame } from "@/components/thread/InspectorTabFrame";
 import { Button } from "@/components/ui/button";
+import { useBrowserViewFrame } from "@/hooks/useBrowserViews";
 import { desktopBrowserApi, type DesktopBrowserEvent } from "@/lib/desktop-host";
 import type { BrowserViewState } from "@/lib/types";
+import { useOptionalClient } from "@/providers/ClientProvider";
 
 import { normalizeAddress } from "./placement";
 import { useBrowserPlacement } from "./useBrowserPlacement";
@@ -15,6 +16,8 @@ interface BrowserPanelProps {
   sessionKey: string;
   /** The gateway's last report of this page; the desktop app's live events refine it. */
   view: BrowserViewState;
+  /** Whether the Electron native view bridge is available for this window. */
+  nativeAvailable?: boolean;
   /** The panel is docked beside the chat (not the narrow-window modal). */
   docked: boolean;
   embedded?: boolean;
@@ -22,28 +25,42 @@ interface BrowserPanelProps {
   onPreviewChange?: (preview: boolean) => void;
   /** This tab is the selected one and the panel is open. */
   visible: boolean;
+  /** Dismisses the tab/modal (on narrow/Mobile modal, Android Back calls this). */
   onClose: () => void;
+  /** Explicitly closes the browser view and stops its daemon (offered on narrow/Mobile modal). */
+  onCloseBrowser?: () => void;
 }
 
-/** The page the agent browses, shown by the desktop app in a native view over this panel. */
+/** The page the agent browses, shown natively on Desktop or as a live stream elsewhere. */
 export function BrowserPanel({
-  sessionKey, view, docked, embedded, visible, preview, onPreviewChange, onClose,
+  sessionKey,
+  view,
+  nativeAvailable,
+  docked,
+  embedded,
+  visible,
+  preview,
+  onPreviewChange,
+  onClose,
+  onCloseBrowser,
 }: BrowserPanelProps) {
   const { t } = useTranslation();
   const api = useMemo(() => desktopBrowserApi(), []);
+  const client = useOptionalClient()?.client ?? null;
+  const hasNative = nativeAvailable ?? api !== null;
   const [live, setLive] = useState<DesktopBrowserEvent | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [still, setStill] = useState<string | null>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!api) return undefined;
+    if (!api || !hasNative) return undefined;
     return api.onEvent((event) => {
       if (event.session_key !== sessionKey || event.view_id !== view.view_id) return;
       if (!event.closed && event.still !== undefined) setStill(event.still);
       setLive(event);
     });
-  }, [api, sessionKey, view.view_id]);
+  }, [api, hasNative, sessionKey, view.view_id]);
 
   const current = live && !live.closed ? live : null;
   const url = current?.url ?? view.url;
@@ -55,17 +72,20 @@ export function BrowserPanel({
   const crashed = current?.crashed ?? view.crashed;
   const closed = live?.closed === true;
 
-  // In preview the page stays at the agent's size, even when the panel fills the window.
-  const usable = (docked || !!onPreviewChange) && !closed && !crashed;
-  const placed = !preview && visible && usable;
-  const frame = useBrowserFrame(view.view_id, sessionKey, !!preview && visible && usable);
-  const { covered } = useBrowserPlacement(placeholderRef, api, sessionKey, placed);
+  // Stream-only clients always preview; native Desktop can toggle between preview and interactive.
+  const effectivePreview = !hasNative || !!preview;
+  const usable = (hasNative ? (docked || !!onPreviewChange) : true) && !closed && !crashed;
+  const placed = hasNative && !effectivePreview && visible && usable;
+  const frame = useBrowserViewFrame(sessionKey, view.view_id, effectivePreview && visible && usable);
+  const { covered } = useBrowserPlacement(placeholderRef, hasNative ? api : null, sessionKey, placed);
 
   const navigate = (action: "back" | "forward" | "reload" | "stop") => {
+    if (!hasNative) return;
     api?.navigate({ session_key: sessionKey, action });
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!hasNative) return;
     const address = normalizeAddress(draft ?? "");
     setDraft(null);
     if (address) api?.navigate({ session_key: sessionKey, action: "go", url: address });
@@ -86,21 +106,21 @@ export function BrowserPanel({
           <Button
             type="button" variant="ghost" size="icon" className={iconButton}
             aria-label={t("thread.browser.back", "Back")}
-            disabled={!usable || !canGoBack} onClick={() => navigate("back")}
+            disabled={!hasNative || !usable || !canGoBack} onClick={() => navigate("back")}
           >
             <ArrowLeft className="size-4" aria-hidden />
           </Button>
           <Button
             type="button" variant="ghost" size="icon" className={iconButton}
             aria-label={t("thread.browser.forward", "Forward")}
-            disabled={!usable || !canGoForward} onClick={() => navigate("forward")}
+            disabled={!hasNative || !usable || !canGoForward} onClick={() => navigate("forward")}
           >
             <ArrowRight className="size-4" aria-hidden />
           </Button>
           <Button
             type="button" variant="ghost" size="icon" className={iconButton}
             aria-label={loading ? t("thread.browser.stop", "Stop loading") : t("thread.browser.reload", "Reload")}
-            disabled={!usable}
+            disabled={!hasNative || !usable}
             onClick={() => navigate(loading ? "stop" : "reload")}
           >
             {loading ? <X className="size-4" aria-hidden /> : <RotateCw className="size-4" aria-hidden />}
@@ -114,7 +134,7 @@ export function BrowserPanel({
               autoCorrect="off"
               aria-label={t("thread.browser.address", "Address")}
               title={title || undefined}
-              disabled={!usable}
+              disabled={!hasNative || !usable}
               value={draft ?? url}
               onChange={(event) => setDraft(event.target.value)}
               onFocus={(event) => event.currentTarget.select()}
@@ -124,7 +144,7 @@ export function BrowserPanel({
             />
           </form>
           {loading ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : null}
-          {onPreviewChange ? (
+          {hasNative && onPreviewChange ? (
             <Button
               type="button"
               variant="outline"
@@ -146,8 +166,12 @@ export function BrowserPanel({
             aria-pressed={userControl}
             disabled={!usable && !userControl}
             onClick={() => {
-              if (preview && !userControl) onPreviewChange?.(false);
-              api?.takeControl({ session_key: sessionKey, held: !userControl });
+              if (hasNative) {
+                if (effectivePreview && !userControl) onPreviewChange?.(false);
+                api?.takeControl({ session_key: sessionKey, held: !userControl });
+              } else {
+                client?.takeBrowserControl(sessionKey, !userControl);
+              }
             }}
           >
             <Hand className="size-3.5" aria-hidden />
@@ -155,6 +179,17 @@ export function BrowserPanel({
               ? t("thread.browser.handBack", "Hand back")
               : t("thread.browser.takeOver", "Take over")}
           </Button>
+          {!docked && onCloseBrowser ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 shrink-0 rounded-md px-2 text-[12px] text-muted-foreground hover:text-foreground"
+              onClick={onCloseBrowser}
+            >
+              {t("thread.browser.close", "Close browser")}
+            </Button>
+          ) : null}
         </div>
         {userControl ? (
           <div
@@ -172,7 +207,7 @@ export function BrowserPanel({
           {covered && still ? (
             <img src={still} alt="" className="absolute inset-0 size-full object-contain" />
           ) : null}
-          {preview && usable ? (
+          {effectivePreview && usable ? (
             <div className="absolute inset-0 flex items-center justify-center text-sm text-muted-foreground">
               {frame ? (
                 <img src={frame} alt={title || url} draggable={false} className="size-full object-contain" />

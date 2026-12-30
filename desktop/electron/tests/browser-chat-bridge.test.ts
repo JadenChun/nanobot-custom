@@ -27,6 +27,7 @@ function viewState(overrides: Partial<ViewState> = {}): ViewState {
     can_go_forward: false,
     user_control: false,
     crashed: false,
+    last_used_at: 0,
     ...overrides,
   };
 }

@@ -33,6 +33,7 @@ from websockets.datastructures import Headers
 from websockets.http11 import Request as WsRequest
 from websockets.http11 import Response
 
+from kohaku.agent.browser_host import schedule_close_session_browser
 from kohaku.agent.tools.exec_session import DEFAULT_PROCESS_OUTPUT_CHARS, MAX_OUTPUT_CHARS
 from kohaku.bus.outbound_events import SessionUpdatedEvent, process_payload
 from kohaku.command.builtin import builtin_command_palette
@@ -717,8 +718,11 @@ def _delete_chat_data(
             return {"deleted": False, "complete": False, "remaining": []}
         draft_deleted = handler.workspaces.discard_draft_scope(decoded_key)
     transcript = delete_webui_transcript_result(decoded_key)
+    deleted = bool(draft_deleted or session_deleted or transcript.deleted)
+    if deleted:
+        schedule_close_session_browser(decoded_key)
     return {
-        "deleted": bool(draft_deleted or session_deleted or transcript.deleted),
+        "deleted": deleted,
         "complete": transcript.complete,
         "remaining": list(transcript.remaining),
     }

@@ -416,3 +416,167 @@ async def test_current_host_follows_the_descriptor(tmp_path: Path, monkeypatch: 
         assert browser_host.current_host() is None
     finally:
         browser_host.configure_state_path(None)
+
+
+# ---- centralized lifecycle: activity, daemons, close_session, module helpers
+
+
+async def test_track_activity_emits_edge_transitions(fake: tuple[FakeHost, HostDescriptor]) -> None:
+    _host, descriptor = fake
+    client = DesktopBrowserHost(descriptor)
+    events: list[dict[str, Any]] = []
+    client.add_listener(events.append)
+    with client.track_activity("s1"):
+        assert client.is_active("s1") is True
+        with client.track_activity("s1"):
+            assert client.is_active("s1") is True
+        assert client.is_active("s1") is True
+    assert client.is_active("s1") is False
+    assert events == [
+        {"type": "activity", "session_key": "s1", "active": True},
+        {"type": "activity", "session_key": "s1", "active": False},
+    ]
+
+
+async def test_register_daemon_and_close_events_stop_daemons(
+    fake: tuple[FakeHost, HostDescriptor],
+) -> None:
+    host, descriptor = fake
+    stopped: list[tuple[str, str, str, str]] = []
+
+    async def fake_close(npx: str, package: str, session_key: str, cwd: str) -> None:
+        stopped.append((npx, package, session_key, cwd))
+
+    client = DesktopBrowserHost(descriptor, transport=host.transport, close_daemon=fake_close)
+    try:
+        first = await client.view_for("websocket:a")
+        await client.register_daemon(first, npx_command="npx", package="agent-browser", cwd="/tmp")
+        assert stopped == []
+
+        # Re-registering for a new view stops the stale daemon first.
+        host.counter = 1
+        client.discard("websocket:a")
+        second = await client.view_for("websocket:a")
+        await client.register_daemon(second, npx_command="npx", package="agent-browser", cwd="/tmp")
+        assert stopped == [("npx", "agent-browser", "websocket:a", "/tmp")]
+
+        # Explicit close_session deletes the view and stops the daemon once.
+        assert await client.close_session("websocket:a") is True
+        assert ("DELETE", f"/views/{second.view_id}", f"Bearer {TOKEN}") in host.requests
+        assert len(stopped) == 2
+
+        # Repeated close_session is idempotent and does not raise.
+        assert await client.close_session("websocket:a") is False
+        assert len(stopped) == 2
+
+        # view_closed from the event stream also stops any registered daemon.
+        third = await client.view_for("websocket:b")
+        await client.register_daemon(third, npx_command="npx", package="agent-browser", cwd="/tmp")
+        await until(lambda: host.event_sockets)
+        await host.event_sockets[0].send(json.dumps({
+            "type": "view_closed", "view_id": third.view_id, "session_key": "websocket:b",
+        }))
+        await until(lambda: len(stopped) == 3)
+        assert stopped[-1] == ("npx", "agent-browser", "websocket:b", "/tmp")
+    finally:
+        await client.close()
+
+
+async def test_module_close_helpers_and_lifecycle_hooks(
+    fake: tuple[FakeHost, HostDescriptor], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host, descriptor = fake
+    client = DesktopBrowserHost(descriptor, transport=host.transport)
+    monkeypatch.setattr(browser_host, "_host", client)
+    monkeypatch.setattr(browser_host, "current_host", lambda: client)
+
+    view = await client.view_for("websocket:hook")
+    assert await browser_host.close_session_browser("websocket:hook") is True
+    assert ("DELETE", f"/views/{view.view_id}", f"Bearer {TOKEN}") in host.requests
+
+    # close_browser_host drains pending tasks and shuts down the global host.
+    view2 = await client.view_for("websocket:sched")
+    browser_host.schedule_close_session_browser("websocket:sched")
+    await browser_host.close_browser_host()
+    assert ("DELETE", f"/views/{view2.view_id}", f"Bearer {TOKEN}") in host.requests
+    assert browser_host._host is None  # noqa: SLF001
+
+
+async def test_cmd_new_closes_session_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kohaku.command import builtin
+
+    closed: list[str] = []
+
+    async def fake_close(key: str) -> bool:
+        closed.append(key)
+        return True
+
+    monkeypatch.setattr(builtin, "close_session_browser", fake_close)
+    session = MagicMock(messages=[], metadata={}, last_archived=0, key="websocket:reset")
+    session.policy.persist = False
+    loop = MagicMock()
+    loop._cancel_active_tasks = AsyncMock()
+    ctx = MagicMock(key="websocket:reset", session=session, loop=loop, runtime=None)
+    ctx.msg.channel = "websocket"
+    ctx.msg.chat_id = "reset"
+    ctx.msg.metadata = {}
+
+    await builtin.cmd_new(ctx)
+    assert closed == ["websocket:reset"]
+
+
+def test_delete_chat_data_schedules_browser_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    from kohaku.webui import ws_http
+
+    scheduled: list[str] = []
+    monkeypatch.setattr(ws_http, "schedule_close_session_browser", scheduled.append)
+    monkeypatch.setattr(
+        ws_http,
+        "delete_webui_transcript_result",
+        lambda _key: MagicMock(deleted=False, complete=True, remaining=[]),
+    )
+    handler = MagicMock()
+    handler.workspaces.discard_draft_scope.return_value = False
+    handler.session_manager.delete_session.return_value = True
+
+    result = ws_http._delete_chat_data(handler, "websocket:gone")  # noqa: SLF001
+    assert result["deleted"] is True
+    assert scheduled == ["websocket:gone"]
+
+
+async def test_agent_loop_close_shuts_down_browser_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from kohaku.agent import loop as loop_module
+
+    called: list[str] = []
+
+    async def fake_close_browser_host() -> None:
+        called.append("browser")
+
+    async def fake_close_computer_use() -> None:
+        called.append("computer_use")
+
+    monkeypatch.setattr(loop_module, "close_browser_host", fake_close_browser_host)
+    monkeypatch.setattr(loop_module, "close_computer_use", fake_close_computer_use)
+
+    fake_loop = MagicMock()
+    fake_loop._close_draining_tasks = set()
+    fake_loop._close_initiator = None
+    fake_loop._active_tasks = {}
+    fake_loop._compact_dispatches = {}
+    fake_loop._background_tasks = set()
+    fake_loop._pending_republish = {}
+    fake_loop._owned_foreground_manager = None
+    fake_loop.external_harness = None
+    fake_loop._plan_state_unsubscribe = None
+    fake_loop._loop_task = None
+    fake_loop.subagents.close = AsyncMock()
+    fake_loop._exec_session_manager.close_all = AsyncMock()
+
+    await loop_module.AgentLoop._aclose_operation(fake_loop)  # noqa: SLF001
+    assert called == ["computer_use", "browser"]

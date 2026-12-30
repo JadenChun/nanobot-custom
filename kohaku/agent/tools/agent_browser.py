@@ -485,14 +485,6 @@ class AgentBrowserTool(Tool):
         self._last_launch_attempt = 0.0
         self.target = target if target in _VALID_TARGETS else "auto"
         self._root_session = root_session
-        # The CDP URL each Kohaku session's agent-browser daemon was last started against.
-        self._desktop_urls: dict[str, str] = {}
-        # view_id -> (session key, cwd) of the daemon attached to that view, so the daemon
-        # stops when the host closes the view (idle sweep, gateway switch, crash).
-        self._desktop_views: dict[str, tuple[str, str]] = {}
-        self._watched_host: DesktopBrowserHost | None = None
-        self._unwatch_host: Callable[[], None] | None = None
-        self._closing: set[asyncio.Task[None]] = set()
 
     @property
     def read_only(self) -> bool:
@@ -715,54 +707,6 @@ class AgentBrowserTool(Tool):
             )
         return host, None
 
-    async def _close_daemon(self, npx_command: str, name: str, cwd: str) -> None:
-        """Stop an agent-browser daemon that still holds a CDP socket to a view that is gone."""
-        with contextlib.suppress(Exception):
-            await run_owned_process(
-                [npx_command, "--yes", self.package, "--session", name, "close"],
-                timeout=15,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                cwd=cwd,
-            )
-
-    def _track_daemon(
-        self,
-        host: DesktopBrowserHost,
-        npx_command: str,
-        session_key: str,
-        view: ViewHandle,
-        cwd: str,
-    ) -> None:
-        """Remember which view a session's daemon is attached to, and watch the host for closes."""
-        if self._watched_host is not host:
-            if self._unwatch_host is not None:
-                self._unwatch_host()
-            self._desktop_views.clear()
-            self._watched_host = host
-            self._unwatch_host = host.add_listener(
-                lambda event: self._on_host_event(event, npx_command),
-            )
-        for view_id, (key, _cwd) in list(self._desktop_views.items()):
-            if key == session_key:
-                del self._desktop_views[view_id]
-        self._desktop_views[view.view_id] = (session_key, cwd)
-        self._desktop_urls[session_key] = view.ws_url
-
-    def _on_host_event(self, event: dict[str, Any], npx_command: str) -> None:
-        if event.get("type") != "view_closed":
-            return
-        tracked = self._desktop_views.pop(str(event.get("view_id")), None)
-        if tracked is None:
-            return
-        session_key, cwd = tracked
-        self._desktop_urls.pop(session_key, None)
-        task = asyncio.ensure_future(
-            self._close_daemon(npx_command, desktop_session_name(session_key), cwd),
-        )
-        self._closing.add(task)
-        task.add_done_callback(self._closing.discard)
-
     async def execute(
         self,
         args: list[str],
@@ -859,8 +803,9 @@ class AgentBrowserTool(Tool):
                     return _USER_CONTROL_MESSAGE
                 width, height = int(args[2]), int(args[3])
                 try:
-                    desktop = await host.view_for(session_key)
-                    await host.set_viewport(desktop.view_id, width, height)
+                    with host.track_activity(session_key):
+                        desktop = await host.view_for(session_key)
+                        await host.set_viewport(desktop.view_id, width, height)
                 except BrowserHostError as exc:
                     if str(exc) == "viewport_unavailable":
                         return "Error: The user must return to Preview and hand back control first."
@@ -885,6 +830,22 @@ class AgentBrowserTool(Tool):
                     content=f"Error: {refusal}",
                     stop_reason="tool_error",
                 )
+            if needs_session and first == "close":
+                if host.user_controlled(session_key):
+                    return _USER_CONTROL_MESSAGE
+                try:
+                    closed = await host.close_session(session_key)
+                except BrowserHostError as exc:
+                    return self._desktop_error(str(exc), None)
+                return json.dumps(
+                    {
+                        "exitCode": 0,
+                        "closed": closed,
+                        "action_class": classify_browser_action(args),
+                        "browser_session": {"attached": False, "target": "desktop"},
+                    },
+                    ensure_ascii=False,
+                )
             if needs_session:
                 if host.user_controlled(session_key):
                     return _USER_CONTROL_MESSAGE
@@ -893,10 +854,9 @@ class AgentBrowserTool(Tool):
                 except BrowserHostError as exc:
                     return self._desktop_error(str(exc), None)
                 daemon = desktop_session_name(session_key)
-                previous = self._desktop_urls.get(session_key)
-                if previous is not None and previous != desktop.ws_url:
-                    await self._close_daemon(npx_command, daemon, cwd)
-                self._track_daemon(host, npx_command, session_key, desktop, cwd)
+                await host.register_daemon(
+                    desktop, npx_command=npx_command, package=self.package, cwd=cwd,
+                )
 
         attached = False
         if desktop is not None:
@@ -948,42 +908,49 @@ class AgentBrowserTool(Tool):
                 cwd=cwd,
             )
 
-        try:
-            result = await run()
-        except Exception as e:
-            return redacted(f"Error: failed to start agent-browser: {e}")
-
-        stdout_text = result.stdout.decode("utf-8", errors="replace")
-        stderr_text = result.stderr.decode("utf-8", errors="replace")
-
-        # The view can vanish while the event stream was down, or its page can crash.
-        # Reading and navigating again is harmless; anything that changes the page is not
-        # repeated, because the first attempt may have partly happened.
-        if (
-            desktop is not None
-            and host is not None
-            and result.returncode != 0
-            and not result.timed_out
-            and classify_browser_action(args) == "read_navigation"
-            and (
-                _DISCONNECTED_PATTERN.search(stdout_text + stderr_text) is not None
-                or bool((host.state_of(session_key) or {}).get("crashed"))
-            )
-        ):
-            host.discard(session_key)
-            try:
-                desktop = await host.view_for(session_key)
-            except BrowserHostError as exc:
-                return self._desktop_error(str(exc), None)
-            await self._close_daemon(npx_command, daemon, cwd)
-            self._track_daemon(host, npx_command, session_key, desktop, cwd)
-            command = command_for(desktop)
+        activity = (
+            host.track_activity(session_key)
+            if desktop is not None and host is not None
+            else contextlib.nullcontext()
+        )
+        with activity:
             try:
                 result = await run()
             except Exception as e:
                 return redacted(f"Error: failed to start agent-browser: {e}")
+
             stdout_text = result.stdout.decode("utf-8", errors="replace")
             stderr_text = result.stderr.decode("utf-8", errors="replace")
+
+            # The view can vanish while the event stream was down, or its page can crash.
+            # Reading and navigating again is harmless; anything that changes the page is not
+            # repeated, because the first attempt may have partly happened.
+            if (
+                desktop is not None
+                and host is not None
+                and result.returncode != 0
+                and not result.timed_out
+                and classify_browser_action(args) == "read_navigation"
+                and (
+                    _DISCONNECTED_PATTERN.search(stdout_text + stderr_text) is not None
+                    or bool((host.state_of(session_key) or {}).get("crashed"))
+                )
+            ):
+                host.discard(session_key)
+                try:
+                    desktop = await host.view_for(session_key)
+                except BrowserHostError as exc:
+                    return self._desktop_error(str(exc), None)
+                await host.register_daemon(
+                    desktop, npx_command=npx_command, package=self.package, cwd=cwd,
+                )
+                command = command_for(desktop)
+                try:
+                    result = await run()
+                except Exception as e:
+                    return redacted(f"Error: failed to start agent-browser: {e}")
+                stdout_text = result.stdout.decode("utf-8", errors="replace")
+                stderr_text = result.stderr.decode("utf-8", errors="replace")
 
         # A pinned tab can disappear (the user closed it). Recreate a bound tab
         # once and retry so the session does not stay wedged.

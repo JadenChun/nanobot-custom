@@ -11,9 +11,7 @@ The WebSocket channel owns transport; this module owns the four client actions
 
 Server events are ``computer_use_state`` and ``computer_use_frame`` (see
 ``kohaku.computer_use.live_view``). Only authenticated WebUI connections may use these.
-When ``computer_use`` is disabled or its extra is missing, there are no windows to show; the
-subscription still serves Kohaku Desktop's browser tiles (``kohaku.webui.browser_live``), which
-use the same events with window ids ``browser:<view_id>``.
+When ``computer_use`` is disabled or its extra is missing, subscriptions are harmless no-ops.
 """
 
 from __future__ import annotations
@@ -26,8 +24,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from loguru import logger
-
-from kohaku.webui.browser_live import BrowserLiveSource
 
 if TYPE_CHECKING:
     from kohaku.computer_use.live_view import FrameEvent, LiveView, StateEvent
@@ -85,13 +81,6 @@ class _Subscription:
     viewers: int = 0  # subscriptions that want frames
 
 
-async def _configured_fps(config_path: Path | None) -> float:
-    from kohaku.config.loader import load_config
-
-    config = await asyncio.to_thread(load_config, config_path)
-    return float(config.tools.computer_use.live_view_fps)
-
-
 async def _default_live_view(config_path: Path | None) -> LiveView | None:
     from kohaku.agent.tools.computer_use import live_view_for
     from kohaku.config.loader import load_config
@@ -114,14 +103,12 @@ class ComputerUseWire:
         trusted: Callable[[Any], bool],
         live_view: Callable[[], Awaitable[LiveView | None]],
         service: Callable[[], ComputerUseService | None] = _default_service,
-        browser: BrowserLiveSource | None = None,
         frame_interval: Callable[[Any], float] = lambda _connection: 0.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._send = send_event
         self._frame_interval = frame_interval
         self._clock = clock
-        self._browser = browser if browser is not None else BrowserLiveSource()
         self._trusted = trusted
         self._live_view = live_view
         self._service = service
@@ -135,7 +122,6 @@ class ComputerUseWire:
     ) -> ComputerUseWire:
         return cls(send_event, trusted=trusted,
                    live_view=lambda: _default_live_view(config_path()),
-                   browser=BrowserLiveSource(fps=lambda: _configured_fps(config_path())),
                    frame_interval=frame_interval)
 
     def subscriber_count(self, connection: Any) -> tuple[int, int]:
@@ -182,15 +168,9 @@ class ComputerUseWire:
         return sink
 
     async def _subscribe(self, connection: Any, *, frames: bool) -> None:
-        await self._browser.subscribe(connection, self._sink(connection), frames=frames)
-        try:
-            live = await self._live_view()
-        except Exception:
-            # Unwind, so a failed subscribe does not keep a browser stream counted until disconnect.
-            await self._browser.unsubscribe(connection, frames=frames)
-            raise
+        live = await self._live_view()
         if live is None:
-            return  # computer_use disabled or not installed: only the browser tiles remain
+            return
         sub = self._subs.get(connection)
         if sub is None:
             sub = self._subs[connection] = _Subscription(self._sink(connection))
@@ -201,7 +181,6 @@ class ComputerUseWire:
         await live.subscribe(sub.sink, frames=sub.viewers > 0)
 
     async def _unsubscribe(self, connection: Any, *, frames: bool) -> None:
-        await self._browser.unsubscribe(connection, frames=frames)
         sub = self._subs.get(connection)
         if sub is None:
             return
@@ -218,10 +197,6 @@ class ComputerUseWire:
             await live.subscribe(sub.sink, frames=sub.viewers > 0)
 
     async def cleanup_connection(self, connection: Any) -> None:
-        try:
-            await self._browser.cleanup_connection(connection)
-        except Exception as exc:  # disconnect cleanup must not fail the transport
-            logger.debug("computer_use: browser cleanup failed: {}", exc)
         sub = self._subs.pop(connection, None)
         if sub is None:
             return

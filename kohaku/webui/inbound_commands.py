@@ -432,10 +432,14 @@ class WebUICommandRouter:
                 MOBILE_FRAME_INTERVAL_S if _typed_mobile_identity(connection) is not None else 0.0
             ),
         )
-        self.browser_view = BrowserViewWire(
+        self.browser_view = BrowserViewWire.for_config_path(
             lambda connection, event, fields: self._transport.webui_send_event(
                 connection, event, **fields),
             trusted=lambda connection: connection in self._webui_connections,
+            config_path=lambda: self.gateway.settings.config.path,
+            frame_interval=lambda connection: (
+                MOBILE_FRAME_INTERVAL_S if _typed_mobile_identity(connection) is not None else 0.0
+            ),
         )
         self.live_transcription = LiveTranscriptionWire(
             lambda connection, event, fields: self._transport.webui_send_event(

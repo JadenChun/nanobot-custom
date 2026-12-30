@@ -31,6 +31,7 @@ import type {
   WorkspacePermissionProjection,
   WorkspaceScopePayload,
   WorkspacesPayload,
+  BrowserViewFrameEvent,
   BrowserViewStateEvent,
 } from "@/lib/types";
 import {
@@ -54,6 +55,8 @@ function replyText(expected: string) {
 function makeClient() {
   const errorHandlers = new Set<(err: StreamError) => void>();
   const browserViewHandlers = new Set<(event: BrowserViewStateEvent | null) => void>();
+  const browserViewFrameHandlers = new Set<(event: BrowserViewFrameEvent | null) => void>();
+  const browserFrameSubs: Array<{ action: "subscribe" | "unsubscribe"; session: string }> = [];
   const statusHandlers = new Set<(status: ConnectionStatus) => void>();
   const chatHandlers = new Map<string, Set<(ev: import("@/lib/types").InboundEvent) => void>>();
   const runtimeModelHandlers = new Set<
@@ -183,6 +186,24 @@ function makeClient() {
     emitBrowserViews: (event: BrowserViewStateEvent) => {
       for (const handler of browserViewHandlers) handler(event);
     },
+    onBrowserViewFrame: (handler: (event: BrowserViewFrameEvent | null) => void) => {
+      browserViewFrameHandlers.add(handler);
+      return () => {
+        browserViewFrameHandlers.delete(handler);
+      };
+    },
+    subscribeBrowserViewFrames: (session: string) => {
+      browserFrameSubs.push({ action: "subscribe", session });
+      return () => {
+        browserFrameSubs.push({ action: "unsubscribe", session });
+      };
+    },
+    emitBrowserViewFrame: (event: BrowserViewFrameEvent | null) => {
+      for (const handler of browserViewFrameHandlers) handler(event);
+    },
+    browserFrameSubs,
+    closeBrowserView: vi.fn(),
+    takeBrowserControl: vi.fn(),
     onRunStatus: (handler: (chatId: string, startedAt: number | null) => void) => {
       runStatusHandlers.add(handler);
       for (const [chatId, startedAt] of runStartedAtByChatId) handler(chatId, startedAt);
@@ -8544,6 +8565,123 @@ describe("ThreadShell", () => {
       } finally {
         resizeObserver.restore();
         delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it("hides Session A's preview and unsubscribes its frames when switching to Session B", async () => {
+      installBridge(true);
+      const client = makeClient();
+      const resizeObserver = stubThreadResizeObserver();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL) => Promise.resolve(
+          String(input).includes("webui-thread")
+            ? httpJson(transcriptFromSimpleMessages([{ role: "user", content: "hi" }]))
+            : new Response(null, { status: 404 }),
+        )),
+      );
+      try {
+        const { container, rerender } = render(wrap(
+          client,
+          <ThreadShell session={session("browser-tab")} title="Chat A" onToggleSidebar={() => {}} />,
+        ));
+        await screen.findByText("hi");
+        const shell = container.querySelector("section") as HTMLElement;
+        Object.defineProperty(shell, "clientWidth", { configurable: true, value: 2_000 });
+        const observer = resizeObserver.observers.find((entry) => entry.elements.includes(shell));
+        act(() => {
+          observer!.callback([], observer as unknown as ResizeObserver);
+        });
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        expect(await screen.findByTestId("browser-preview-pip")).toBeInTheDocument();
+        expect(client.browserFrameSubs).toContainEqual({
+          action: "subscribe", session: "websocket:browser-tab",
+        });
+
+        rerender(wrap(
+          client,
+          <ThreadShell session={session("other-chat")} title="Chat B" onToggleSidebar={() => {}} />,
+        ));
+        await waitFor(() => {
+          expect(screen.queryByTestId("browser-preview-pip")).not.toBeInTheDocument();
+        });
+        expect(client.browserFrameSubs).toContainEqual({
+          action: "unsubscribe", session: "websocket:browser-tab",
+        });
+
+        rerender(wrap(
+          client,
+          <ThreadShell session={session("browser-tab")} title="Chat A" onToggleSidebar={() => {}} />,
+        ));
+        expect(await screen.findByTestId("browser-preview-pip")).toBeInTheDocument();
+        expect(
+          client.browserFrameSubs.filter(
+            (entry) => entry.action === "subscribe" && entry.session === "websocket:browser-tab",
+          ),
+        ).toHaveLength(2);
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it("closes the browser view on tab X and PiP X, while header toggle and PiP minimize only hide UI", async () => {
+      installBridge(true);
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({ event: "browser_view_state", available: true, views: [browserView] });
+        });
+        const pip = await screen.findByTestId("browser-preview-pip");
+        // Minimize only hides the floating preview.
+        fireEvent.click(within(pip).getByRole("button", { name: "Hide preview" }));
+        expect(screen.queryByTestId("browser-preview-pip")).not.toBeInTheDocument();
+        expect(client.closeBrowserView).not.toHaveBeenCalled();
+
+        // Header Globe button opens the tab (and un-minimizes), and toggling it again hides only the tab.
+        fireEvent.click(await screen.findByRole("button", { name: "Browser" }));
+        expect(await screen.findByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
+        fireEvent.click(screen.getByRole("button", { name: "Browser" }));
+        expect(screen.queryByRole("tab", { name: "Browser" })).not.toBeInTheDocument();
+        expect(client.closeBrowserView).not.toHaveBeenCalled();
+
+        // PiP X explicitly closes the browser view.
+        const restoredPip = await screen.findByTestId("browser-preview-pip");
+        fireEvent.click(within(restoredPip).getByRole("button", { name: "Close browser" }));
+        expect(client.closeBrowserView).toHaveBeenCalledWith("websocket:browser-tab");
+
+        // Docked tab X also explicitly closes the browser view.
+        client.closeBrowserView.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: "Browser" }));
+        expect(await screen.findByRole("tab", { name: "Browser" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+        expect(client.closeBrowserView).toHaveBeenCalledWith("websocket:browser-tab");
+      } finally {
+        resizeObserver.restore();
+        delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      }
+    });
+
+    it("shows stream-only browser preview and status dot outside the desktop shell", async () => {
+      delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+      const client = makeClient();
+      const resizeObserver = await renderWide(client);
+      try {
+        await act(async () => {
+          client.emitBrowserViews({
+            event: "browser_view_state",
+            available: true,
+            views: [{ ...browserView, state: "working" }],
+          });
+        });
+        expect(await screen.findByTestId("browser-preview-pip")).toBeInTheDocument();
+        expect(screen.getByTestId("browser-preview-take-over")).toBeInTheDocument();
+        expect(screen.getByTestId("browser-header-status-dot")).toHaveClass("bg-emerald-500");
+      } finally {
+        resizeObserver.restore();
       }
     });
   });

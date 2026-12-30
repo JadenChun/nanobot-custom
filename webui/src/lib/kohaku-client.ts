@@ -1,6 +1,7 @@
 import { decodeNotification } from "../../../packages/client-events/notifications";
 import type {
   ApprovalDecisionPayload,
+  BrowserViewFrameEvent,
   BrowserViewStateEvent,
   ChatHarness,
   ComputerUseFrameEvent,
@@ -144,6 +145,7 @@ type ProjectsInvalidatedHandler = (event: ProjectsInvalidatedEvent) => void;
 type ComputerUseHandler = (event: ComputerUseStateEvent | ComputerUseFrameEvent | null) => void;
 /** `null`: the socket reopened and the gateway dropped the subscription (it is re-sent). */
 type BrowserViewHandler = (event: BrowserViewStateEvent | null) => void;
+type BrowserViewFrameHandler = (event: BrowserViewFrameEvent | null) => void;
 type SettingsUpdatedHandler = () => void;
 type RunStatusHandler = (chatId: string, startedAt: number | null) => void;
 
@@ -430,6 +432,8 @@ export class KohakuClient {
   private computerUseSubs = { watch: 0, view: 0 };
   private browserViewHandlers = new Set<BrowserViewHandler>();
   private browserViewSubs = 0;
+  private browserViewFrameHandlers = new Set<BrowserViewFrameHandler>();
+  private browserViewFrameSubs = new Map<string, number>();
   private settingsUpdatedHandlers = new Set<SettingsUpdatedHandler>();
   private runStatusHandlers = new Set<RunStatusHandler>();
   private taskNotificationHandlers = new Set<TaskNotificationHandler>();
@@ -2223,6 +2227,38 @@ export class KohakuClient {
     };
   }
 
+  onBrowserViewFrame(handler: BrowserViewFrameHandler): Unsubscribe {
+    this.browserViewFrameHandlers.add(handler);
+    return () => {
+      this.browserViewFrameHandlers.delete(handler);
+    };
+  }
+
+  /** Watch live frames for one session's in-app browser view. Counted per session. */
+  subscribeBrowserViewFrames(session: string): Unsubscribe {
+    const count = (this.browserViewFrameSubs.get(session) ?? 0) + 1;
+    this.browserViewFrameSubs.set(session, count);
+    if (this.socket?.readyState === WS_OPEN) {
+      this.rawSend({ type: "browser_view_frames_subscribe", session });
+    }
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const next = (this.browserViewFrameSubs.get(session) ?? 1) - 1;
+      if (next > 0) this.browserViewFrameSubs.set(session, next);
+      else this.browserViewFrameSubs.delete(session);
+      if (this.socket?.readyState === WS_OPEN) {
+        this.rawSend({ type: "browser_view_frames_unsubscribe", session });
+      }
+    };
+  }
+
+  /** Close the session's in-app browser view and stop its agent-browser daemon. */
+  closeBrowserView(session: string): void {
+    this.queueSend({ type: "browser_close", session });
+  }
+
   stopComputerUse(session: string): void {
     this.queueSend({ type: "computer_use_stop", session });
   }
@@ -2310,6 +2346,12 @@ export class KohakuClient {
     for (const handler of this.browserViewHandlers) handler(null);
     for (let i = 0; i < this.browserViewSubs; i += 1) {
       this.rawSend({ type: "browser_view_subscribe" });
+    }
+    for (const handler of this.browserViewFrameHandlers) handler(null);
+    for (const [session, count] of this.browserViewFrameSubs) {
+      for (let i = 0; i < count; i += 1) {
+        this.rawSend({ type: "browser_view_frames_subscribe", session });
+      }
     }
   }
 
@@ -2541,6 +2583,11 @@ export class KohakuClient {
 
     if (parsed.event === "browser_view_state") {
       for (const handler of this.browserViewHandlers) handler(parsed);
+      return;
+    }
+
+    if (parsed.event === "browser_view_frame") {
+      for (const handler of this.browserViewFrameHandlers) handler(parsed);
       return;
     }
 

@@ -687,6 +687,26 @@
       }
     },
     {
+      "id": "chat.browser.close",
+      "inventory_row": "chat.browser.close",
+      "category": "chat",
+      "kind": "ws_frame",
+      "method": null,
+      "path": null,
+      "action": null,
+      "ws_type": "browser_close",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": 512,
+        "max_response_bytes": null,
+        "timeout_s": 10,
+        "range_requests": false
+      }
+    },
+    {
       "id": "chat.browser.take_control",
       "inventory_row": "chat.browser.take_control",
       "category": "chat",
@@ -695,6 +715,46 @@
       "path": null,
       "action": null,
       "ws_type": "browser_take_control",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": 512,
+        "max_response_bytes": null,
+        "timeout_s": 10,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "chat.browser_view.frames_subscribe",
+      "inventory_row": "chat.browser_view.frames_subscribe",
+      "category": "chat",
+      "kind": "ws_frame",
+      "method": null,
+      "path": null,
+      "action": null,
+      "ws_type": "browser_view_frames_subscribe",
+      "scope": "owner",
+      "enabled": true,
+      "planned_task": null,
+      "replay": "none",
+      "bounds": {
+        "max_request_bytes": 512,
+        "max_response_bytes": null,
+        "timeout_s": 10,
+        "range_requests": false
+      }
+    },
+    {
+      "id": "chat.browser_view.frames_unsubscribe",
+      "inventory_row": "chat.browser_view.frames_unsubscribe",
+      "category": "chat",
+      "kind": "ws_frame",
+      "method": null,
+      "path": null,
+      "action": null,
+      "ws_type": "browser_view_frames_unsubscribe",
       "scope": "owner",
       "enabled": true,
       "planned_task": null,

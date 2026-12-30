@@ -3,8 +3,14 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BrowserPanel } from "@/components/thread/browser/BrowserPanel";
+import { BrowserPreviewPip } from "@/components/thread/browser/BrowserPreviewPip";
 import { normalizeAddress, OVERLAY_SELECTOR } from "@/components/thread/browser/placement";
-import { useBrowserViews, useDesktopBrowserAvailable } from "@/hooks/useBrowserViews";
+import {
+  browserViewStatus,
+  useBrowserViewFrame,
+  useBrowserViews,
+  useDesktopBrowserAvailable,
+} from "@/hooks/useBrowserViews";
 import type { DesktopBrowserApi, DesktopBrowserEvent } from "@/lib/desktop-host";
 import { KohakuClient } from "@/lib/kohaku-client";
 import type { BrowserViewState } from "@/lib/types";
@@ -511,5 +517,203 @@ describe("useBrowserViews", () => {
       socket.fakeMessage({ event: "browser_view_state", available: false, views: [] });
     });
     expect(screen.getByTestId("probe").textContent).toBe("false|false|");
+  });
+
+  it("subscribes in stream-only mode outside the desktop shell", async () => {
+    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+    const socket = mount();
+    expect(socket.sent.map((raw) => JSON.parse(raw).type)).toContain("browser_view_subscribe");
+    await act(async () => {
+      socket.fakeMessage({ event: "browser_view_state", available: true, views: [viewState()] });
+    });
+    expect(screen.getByTestId("probe").textContent).toBe(`true|false|${SESSION}`);
+  });
+});
+
+function FrameProbe({ session, viewId, active }: { session: string; viewId: string; active: boolean }) {
+  const src = useBrowserViewFrame(session, viewId, active);
+  return createElement("output", { "data-testid": "frame-probe" }, src ?? "none");
+}
+
+describe("useBrowserViewFrame and BrowserPreviewPip", () => {
+  beforeEach(() => {
+    FakeSocket.instances = [];
+    window.localStorage.clear();
+  });
+
+  function mountClient() {
+    const client = new KohakuClient({
+      url: "ws://test",
+      reconnect: false,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket,
+    });
+    client.connect();
+    const socket = FakeSocket.instances.at(-1)!;
+    act(() => socket.fakeOpen());
+    return { client, socket };
+  }
+
+  it("subscribes only to the active session and ignores other sessions or stale frames", async () => {
+    const { client, socket } = mountClient();
+    const { rerender, unmount } = render(
+      <ClientProvider client={client} token="t">
+        <FrameProbe session={SESSION} viewId="view-1" active />
+      </ClientProvider>,
+    );
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_view_frames_subscribe", session: SESSION,
+    });
+
+    await act(async () => {
+      socket.fakeMessage({
+        event: "browser_view_frame", view_id: "view-9", session: "websocket:other", jpeg_b64: "OTHER", ts: 5,
+      });
+    });
+    expect(screen.getByTestId("frame-probe").textContent).toBe("none");
+
+    await act(async () => {
+      socket.fakeMessage({
+        event: "browser_view_frame", view_id: "view-1", session: SESSION, jpeg_b64: "NEW", ts: 10,
+      });
+      socket.fakeMessage({
+        event: "browser_view_frame", view_id: "view-1", session: SESSION, jpeg_b64: "OLD", ts: 5,
+      });
+    });
+    expect(screen.getByTestId("frame-probe").textContent).toBe("data:image/jpeg;base64,NEW");
+
+    // Reconnect clears the stale picture and re-subscribes.
+    socket.sent = [];
+    await act(async () => socket.fakeOpen());
+    expect(screen.getByTestId("frame-probe").textContent).toBe("none");
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_view_frames_subscribe", session: SESSION,
+    });
+
+    rerender(
+      <ClientProvider client={client} token="t">
+        <FrameProbe session="websocket:chat-b" viewId="view-2" active />
+      </ClientProvider>,
+    );
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_view_frames_unsubscribe", session: SESSION,
+    });
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_view_frames_subscribe", session: "websocket:chat-b",
+    });
+
+    unmount();
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_view_frames_unsubscribe", session: "websocket:chat-b",
+    });
+  });
+
+  it("derives lifecycle state cleanly", () => {
+    expect(browserViewStatus(viewState())).toBe("idle");
+    expect(browserViewStatus(viewState({ loading: true }))).toBe("working");
+    expect(browserViewStatus(viewState({ user_control: true, loading: true }))).toBe("paused");
+    expect(browserViewStatus(viewState({ crashed: true, user_control: true }))).toBe("crashed");
+    expect(browserViewStatus(viewState({ state: "working" }))).toBe("working");
+  });
+
+  it("renders BrowserPreviewPip controls for desktop and mobile stream-only", async () => {
+    const { client, socket } = mountClient();
+    const onOpenPanel = vi.fn();
+    const onMinimize = vi.fn();
+    const onCloseBrowser = vi.fn();
+    const { rerender } = render(
+      <ClientProvider client={client} token="t">
+        <div className="relative">
+          <BrowserPreviewPip
+            sessionKey={SESSION}
+            view={viewState({ state: "idle" })}
+            nativeAvailable
+            onOpenPanel={onOpenPanel}
+            onMinimize={onMinimize}
+            onCloseBrowser={onCloseBrowser}
+          />
+        </div>
+      </ClientProvider>,
+    );
+
+    const pip = screen.getByTestId("browser-preview-pip");
+    expect(pip).toHaveAttribute("data-placement", "tr");
+    expect(pip).toHaveAttribute("data-browser-overlay");
+    expect(screen.getByTestId("browser-preview-badge")).toHaveTextContent("Idle");
+    expect(screen.queryByTestId("browser-preview-take-over")).toBeNull();
+
+    await act(async () => {
+      socket.fakeMessage({
+        event: "browser_view_frame", view_id: "view-1", session: SESSION, jpeg_b64: "AAAA", ts: 1,
+      });
+    });
+    expect(screen.getByAltText("Example")).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge preview" }));
+    expect(pip).toHaveAttribute("data-size", "large");
+    fireEvent.click(screen.getByRole("button", { name: "Shrink preview" }));
+    expect(pip).toHaveAttribute("data-size", "compact");
+    fireEvent.click(screen.getByTestId("browser-preview-tile"));
+    expect(onOpenPanel).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+    expect(onMinimize).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Close browser" }));
+    expect(onCloseBrowser).toHaveBeenCalledOnce();
+
+    // Mobile / stream-only offers Take over / Hand back through the gateway.
+    rerender(
+      <ClientProvider client={client} token="t">
+        <div className="relative">
+          <BrowserPreviewPip
+            sessionKey={SESSION}
+            view={viewState({ user_control: false, state: "working" })}
+            nativeAvailable={false}
+            onOpenPanel={onOpenPanel}
+            onMinimize={onMinimize}
+            onCloseBrowser={onCloseBrowser}
+          />
+        </div>
+      </ClientProvider>,
+    );
+    fireEvent.click(screen.getByTestId("browser-preview-take-over"));
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_take_control", session: SESSION, held: true,
+    });
+  });
+
+  it("supports stream-only BrowserPanel with gateway take-over and explicit close", async () => {
+    delete (window as unknown as { kohakuDesktop?: unknown }).kohakuDesktop;
+    const { client, socket } = mountClient();
+    const onClose = vi.fn();
+    const onCloseBrowser = vi.fn();
+    render(
+      <ClientProvider client={client} token="t">
+        <BrowserPanel
+          sessionKey={SESSION}
+          view={viewState({ can_go_back: true })}
+          nativeAvailable={false}
+          docked={false}
+          visible
+          onClose={onClose}
+          onCloseBrowser={onCloseBrowser}
+        />
+      </ClientProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Address" })).toBeDisabled();
+    await act(async () => {
+      socket.fakeMessage({
+        event: "browser_view_frame", view_id: "view-1", session: SESSION, jpeg_b64: "BBBB", ts: 2,
+      });
+    });
+    expect(screen.getByAltText("Example")).toHaveAttribute("src", "data:image/jpeg;base64,BBBB");
+    fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+    expect(socket.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "browser_take_control", session: SESSION, held: true,
+    });
+    const closeButtons = screen.getAllByRole("button", { name: "Close browser" });
+    fireEvent.click(closeButtons.at(-1)!);
+    expect(onCloseBrowser).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

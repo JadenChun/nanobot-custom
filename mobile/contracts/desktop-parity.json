@@ -75,7 +75,7 @@
       "id": "chat",
       "label": "Chat, history, sessions, media",
       "required": true,
-      "row_count": 63,
+      "row_count": 66,
       "rows": [
         {
           "id": "chat.projects.overview",
@@ -1982,7 +1982,7 @@
             "path": "/api/generated-assets"
           },
           "ui": {
-            "entry": "Session header generated-assets button \u2192 All sessions"
+            "entry": "Session header generated-assets button → All sessions"
           },
           "auth": {
             "owner": "read",
@@ -3568,13 +3568,13 @@
           "id": "chat.live_view.subscribe",
           "category": "chat",
           "feature": "Live View",
-          "action": "Watch the agent's browser and windows (preview tiles)",
+          "action": "Watch OS computer-use windows (preview tiles)",
           "desktop": {
             "source": [
               "kohaku/webui/computer_use_ws.py:ComputerUseWire.handle"
             ],
             "tests": [
-              "tests/webui/test_browser_live.py"
+              "kohaku/channels/websocket/tests/test_websocket_computer_use.py"
             ],
             "implementation": "present"
           },
@@ -3625,13 +3625,13 @@
           "id": "chat.live_view.unsubscribe",
           "category": "chat",
           "feature": "Live View",
-          "action": "Stop watching the preview",
+          "action": "Stop watching OS computer-use windows",
           "desktop": {
             "source": [
               "kohaku/webui/computer_use_ws.py:ComputerUseWire.handle"
             ],
             "tests": [
-              "tests/webui/test_browser_live.py"
+              "kohaku/channels/websocket/tests/test_websocket_computer_use.py"
             ],
             "implementation": "present"
           },
@@ -3835,6 +3835,178 @@
             "negative": [
               "unknown session or missing host reports browser_view_unavailable",
               "non-owner denied",
+              "malformed payload rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser_view.frames_subscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Subscribe to live frames for one session's in-app browser",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_view_frames_subscribe"
+          },
+          "ui": {
+            "entry": "Browser preview stream"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser_view.frames_subscribe",
+            "bounds": {
+              "max_request_bytes": 512,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner receives capped-rate browser_view_frame events only for the subscribed session"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied",
+              "malformed payload rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser_view.frames_unsubscribe",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Unsubscribe from live frames for one session's in-app browser",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_view_frames_unsubscribe"
+          },
+          "ui": {
+            "entry": "Browser preview stream stop"
+          },
+          "auth": {
+            "owner": "read",
+            "legacy": "chat.read",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser_view.frames_unsubscribe",
+            "bounds": {
+              "max_request_bytes": 512,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "unsubscribing stops that session's frame pump when the last viewer leaves"
+            ],
+            "negative": [
+              "viewer without chat.read or owner scope denied",
+              "malformed payload rejected"
+            ]
+          },
+          "status": {
+            "desktop_implementation": "present",
+            "mobile_implementation": "partial",
+            "evidence": [
+              "shared WebUI preview"
+            ]
+          },
+          "exception": null,
+          "notes": ""
+        },
+        {
+          "id": "chat.browser.close",
+          "category": "chat",
+          "feature": "Live View",
+          "action": "Close the session's in-app browser view and daemon",
+          "desktop": {
+            "source": [
+              "kohaku/webui/browser_view_ws.py:BrowserViewWire.handle"
+            ],
+            "tests": [
+              "tests/webui/test_browser_view_ws.py"
+            ],
+            "implementation": "present"
+          },
+          "api": {
+            "kind": "ws",
+            "ws_type": "browser_close"
+          },
+          "ui": {
+            "entry": "Close browser button"
+          },
+          "auth": {
+            "owner": "write",
+            "legacy": "chat.write",
+            "local_only": false,
+            "current_local_only": false
+          },
+          "native": {
+            "operation": "chat.browser.close",
+            "bounds": {
+              "max_request_bytes": 512,
+              "timeout_s": 10
+            },
+            "replay": "none"
+          },
+          "dependency": [
+            "M31"
+          ],
+          "checks": {
+            "positive": [
+              "owner closes the session's browser view and stops its daemon"
+            ],
+            "negative": [
+              "missing host reports browser_view_unavailable",
+              "non-owner or read-only viewer denied",
               "malformed payload rejected"
             ]
           },

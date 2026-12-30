@@ -29,6 +29,7 @@ CHAT_MUTATIONS = frozenset({
 VIEW_ONLY_FRAMES = frozenset({
     "computer_use_subscribe", "computer_use_unsubscribe",
     "browser_view_subscribe", "browser_view_unsubscribe",
+    "browser_view_frames_subscribe", "browser_view_frames_unsubscribe",
 })
 
 

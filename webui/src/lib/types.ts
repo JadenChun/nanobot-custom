@@ -2101,6 +2101,9 @@ export interface ComputerUseStateEvent {
   state: ComputerUseTileState;
 }
 
+/** Lifecycle state of a session's in-app browser view. */
+export type BrowserViewLifecycleState = "working" | "idle" | "paused" | "crashed";
+
 /** One page of Kohaku Desktop's in-app browser, as the gateway reports it. */
 export interface BrowserViewState {
   view_id: string;
@@ -2112,6 +2115,8 @@ export interface BrowserViewState {
   can_go_forward: boolean;
   user_control: boolean;
   crashed: boolean;
+  state?: BrowserViewLifecycleState;
+  last_used_at?: number;
 }
 
 /** The full list on every change; `available` is false when no Desktop host is published. */
@@ -2119,6 +2124,14 @@ export interface BrowserViewStateEvent {
   event: "browser_view_state";
   available: boolean;
   views: BrowserViewState[];
+}
+
+export interface BrowserViewFrameEvent {
+  event: "browser_view_frame";
+  view_id: string;
+  session: string;
+  jpeg_b64: string;
+  ts: number;
 }
 
 export interface ComputerUseFrameEvent {
@@ -2134,6 +2147,7 @@ export type InboundEvent =
   | ComputerUseStateEvent
   | ComputerUseFrameEvent
   | BrowserViewStateEvent
+  | BrowserViewFrameEvent
   | {
       event: "external_approval";
       chat_id: string;
@@ -2721,7 +2735,10 @@ export type Outbound =
   | { type: "computer_use_stop_all" }
   | { type: "browser_view_subscribe" }
   | { type: "browser_view_unsubscribe" }
+  | { type: "browser_view_frames_subscribe"; session: string }
+  | { type: "browser_view_frames_unsubscribe"; session: string }
   | { type: "browser_take_control"; session: string; held: boolean }
+  | { type: "browser_close"; session: string }
   | {
       type: "attachment";
       request_id: string;

@@ -28,6 +28,7 @@ import {
   ComputerUseProvider,
 } from "@/components/thread/ComputerUseLiveView";
 import { BrowserPanel } from "@/components/thread/browser/BrowserPanel";
+import { BrowserPreviewPip } from "@/components/thread/browser/BrowserPreviewPip";
 import { Button } from "@/components/ui/button";
 import { PromptNavigator } from "@/components/thread/PromptNavigator";
 import { RecoveryNotice } from "@/components/thread/RecoveryNotice";
@@ -62,7 +63,7 @@ import type {
 import type { ModelPresetOption } from "@/components/thread/ModelPresetBadge";
 import { ThreadHeader } from "@/components/thread/ThreadHeader";
 import { SessionProcessStrip } from "@/components/thread/SessionProcessList";
-import { useBrowserViews, useDesktopBrowserAvailable } from "@/hooks/useBrowserViews";
+import { browserViewStatus, useBrowserViews, useDesktopBrowserAvailable } from "@/hooks/useBrowserViews";
 import { isActivityTabKey, useInspectorTabs, type InspectorTabKey } from "@/components/thread/inspector-tabs";
 import { SessionChangesPanel } from "@/components/thread/changes/SessionChangesPanel";
 import { ProcessTerminalPanel } from "@/components/thread/process/ProcessTerminalPanel";
@@ -105,6 +106,7 @@ import {
   installedCliAppsFromPayload,
   isCliAppsPayload,
 } from "@/lib/cli-app-events";
+import { isDesktopShell } from "@/lib/desktop-host";
 import { isMobileRuntimeActive, mobileOwnerCapability } from "@/lib/mobile-runtime";
 import {
   MCP_PRESETS_CHANGED_EVENT,
@@ -2109,12 +2111,27 @@ export function ThreadShell({
   const activeChildHistoryInspection = childHistoryInspection?.parentKey === historyKey
     ? childHistoryInspection
     : null;
-  // The agent's browser, when this is the desktop app and the gateway has a page for the chat.
+  // The agent's browser: native view on Desktop with bridge, stream-only elsewhere.
   const { gatewayAvailable: browserGatewayAvailable, views: browserViews } = useBrowserViews();
-  const browserAvailable = useDesktopBrowserAvailable(browserGatewayAvailable);
+  const desktopBrowserAvailable = useDesktopBrowserAvailable(browserGatewayAvailable);
+  const browserAvailable = isDesktopShell() ? desktopBrowserAvailable : browserGatewayAvailable;
   const browserView = browserAvailable && historyKey
     ? browserViews.find((candidate) => candidate.session_key === historyKey) ?? null
     : null;
+  const [minimizedBrowserViews, setMinimizedBrowserViews] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    setMinimizedBrowserViews((prev) => {
+      if (prev.size === 0) return prev;
+      const liveIds = new Set(browserViews.map((candidate) => candidate.view_id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (liveIds.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [browserViews]);
   const availableInspectorEntries = openInspectorEntries.filter(({ key }) => {
     if (key === "browser") return browserView !== null;
     if (key === "subagent") return activeChildHistoryInspection !== null;
@@ -3924,14 +3941,30 @@ export function ThreadShell({
     });
   }, [messages, openFilePaths]);
 
+  const handleCloseBrowserView = useCallback(() => {
+    setInteractiveView(null);
+    closeInspectorTab("browser");
+    if (historyKey && typeof client.closeBrowserView === "function") {
+      client.closeBrowserView(historyKey);
+    }
+  }, [client, closeInspectorTab, historyKey]);
+
   const handleToggleBrowserInspector = useCallback(() => {
     if (inspectorTab === "browser" && !inspectorCollapsed) {
       closeInspectorTab("browser");
       return;
     }
+    if (browserViewId) {
+      setMinimizedBrowserViews((prev) => {
+        if (!prev.has(browserViewId)) return prev;
+        const next = new Set(prev);
+        next.delete(browserViewId);
+        return next;
+      });
+    }
     openInspectorTab("browser");
     setInspectorCollapsed(false);
-  }, [closeInspectorTab, inspectorCollapsed, inspectorTab, openInspectorTab]);
+  }, [browserViewId, closeInspectorTab, inspectorCollapsed, inspectorTab, openInspectorTab]);
 
   const hasSessionProcesses = !!processControls?.processes.length;
 
@@ -4435,19 +4468,34 @@ export function ThreadShell({
   const canToggleInspector = Boolean(historyKey) || hasSessionProcesses || inspectorTab !== null;
   const generatedAssetsAction = canToggleInspector ? (
     <>
-      {browserView ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("thread.browser.open", "Browser")}
-          aria-pressed={inspectorOpen && inspectorTab === "browser"}
-          onClick={handleToggleBrowserInspector}
-          className="host-no-drag h-8 w-8 shrink-0 rounded-full text-muted-foreground/85 hover:bg-accent/40 hover:text-foreground"
-        >
-          <Globe className="h-4 w-4" aria-hidden />
-        </Button>
-      ) : null}
+      {browserView ? (() => {
+        const status = browserViewStatus(browserView);
+        const dotClass = status === "working"
+          ? "bg-emerald-500"
+          : status === "paused"
+            ? "bg-amber-500"
+            : null;
+        return (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("thread.browser.open", "Browser")}
+            aria-pressed={inspectorOpen && inspectorTab === "browser"}
+            onClick={handleToggleBrowserInspector}
+            className="host-no-drag relative h-8 w-8 shrink-0 rounded-full text-muted-foreground/85 hover:bg-accent/40 hover:text-foreground"
+          >
+            <Globe className="h-4 w-4" aria-hidden />
+            {dotClass ? (
+              <span
+                aria-hidden
+                data-testid="browser-header-status-dot"
+                className={cn("absolute right-1.5 top-1.5 size-1.5 rounded-full", dotClass)}
+              />
+            ) : null}
+          </Button>
+        );
+      })() : null}
       <Button
         type="button"
         variant="ghost"
@@ -4694,12 +4742,16 @@ export function ThreadShell({
             key={browserView.view_id}
             sessionKey={historyKey}
             view={browserView}
+            nativeAvailable={desktopBrowserAvailable}
             docked={inspectorDocked}
-            preview={interactiveView !== browserView.view_id}
-            onPreviewChange={(preview) => setInteractiveView(preview ? null : browserView.view_id)}
+            preview={!desktopBrowserAvailable || interactiveView !== browserView.view_id}
+            onPreviewChange={desktopBrowserAvailable
+              ? (preview) => setInteractiveView(preview ? null : browserView.view_id)
+              : undefined}
             embedded={sessionDrawer}
             visible={inspectorVisible && isSelected}
             onClose={() => closeInspectorTab(key)}
+            onCloseBrowser={!inspectorDocked ? handleCloseBrowserView : undefined}
           />
         ),
       });
@@ -4839,6 +4891,7 @@ export function ThreadShell({
 
   const closePreview = (key: InspectorTabKey) => {
     if (key === "subagent") handleCloseChildHistory();
+    else if (key === "browser" && !sessionDrawer) handleCloseBrowserView();
     else closeInspectorTab(key);
     if (sessionDrawer && inspectorTabs.length === 1) showOverview();
   };
@@ -4905,10 +4958,7 @@ export function ThreadShell({
   ) : null;
 
   return (
-    <ComputerUseProvider
-      sessionKey={historyKey ?? processSessionKey}
-      displayedBrowserId={inspectorOpen && inspectorTab === "browser" ? browserView?.view_id : undefined}
-    >
+    <ComputerUseProvider sessionKey={historyKey ?? processSessionKey}>
     <section ref={shellRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
         ref={chatPaneRef}
@@ -5042,16 +5092,41 @@ export function ThreadShell({
             </LivePlanContext.Provider>
           </FilePreviewAvailabilityProvider>
           {composerActive ? (
-            <ComputerUsePip
-              browserView={browserView}
-              onOpenBrowser={() => {
-                setInteractiveView(null);
-                openInspectorTab("browser");
-                setInspectorCollapsed(false);
-              }}
-              dock={rightRailReserved ? computerUseDock : null}
-              rightInset={rightRailReserved ? sessionSummaryGutterWidth : 0}
-            />
+            <>
+              <ComputerUsePip
+                dock={rightRailReserved ? computerUseDock : null}
+                rightInset={rightRailReserved ? sessionSummaryGutterWidth : 0}
+              />
+              {historyKey && browserView && !(inspectorOpen && inspectorTab === "browser") && !minimizedBrowserViews.has(browserView.view_id) ? (
+                <BrowserPreviewPip
+                  sessionKey={historyKey}
+                  view={browserView}
+                  nativeAvailable={desktopBrowserAvailable}
+                  onOpenPanel={() => {
+                    setInteractiveView(null);
+                    setMinimizedBrowserViews((prev) => {
+                      if (!prev.has(browserView.view_id)) return prev;
+                      const next = new Set(prev);
+                      next.delete(browserView.view_id);
+                      return next;
+                    });
+                    openInspectorTab("browser");
+                    setInspectorCollapsed(false);
+                  }}
+                  onMinimize={() => {
+                    setMinimizedBrowserViews((prev) => {
+                      if (prev.has(browserView.view_id)) return prev;
+                      const next = new Set(prev);
+                      next.add(browserView.view_id);
+                      return next;
+                    });
+                  }}
+                  onCloseBrowser={handleCloseBrowserView}
+                  dock={rightRailReserved ? computerUseDock : null}
+                  rightInset={rightRailReserved ? sessionSummaryGutterWidth : 0}
+                />
+              ) : null}
+            </>
           ) : null}
           {rightRailReserved ? (
             <div

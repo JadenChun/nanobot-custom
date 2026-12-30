@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import json
+from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -29,6 +30,9 @@ class FakeHost:
         self.crashed = False
         self.opened: list[str] = []
         self.discarded: list[str] = []
+        self.closed_sessions: list[str] = []
+        self.registered: list[tuple[str, str, str, str]] = []
+        self.activity_events: list[tuple[str, bool]] = []
         self.fail: str | None = None
         self.generation = 0
         self.listeners: list[Any] = []
@@ -47,6 +51,25 @@ class FakeHost:
         self.opened.append(session_key)
         url = WS_URL if self.generation == 0 else f"{WS_URL}{self.generation}"
         return ViewHandle(view_id=f"view-{self.generation}", session_key=session_key, ws_url=url)
+
+    async def register_daemon(
+        self, view: ViewHandle, *, npx_command: str, package: str, cwd: str,
+    ) -> None:
+        self.registered.append((view.view_id, view.session_key, npx_command, package))
+
+    async def close_session(self, session_key: str) -> bool:
+        if self.fail:
+            raise BrowserHostError(self.fail)
+        self.closed_sessions.append(session_key)
+        return True
+
+    @contextlib.contextmanager
+    def track_activity(self, session_key: str) -> Iterator[None]:
+        self.activity_events.append((session_key, True))
+        try:
+            yield
+        finally:
+            self.activity_events.append((session_key, False))
 
     def user_controlled(self, _session_key: str) -> bool:
         return self.user_control
@@ -326,14 +349,15 @@ async def test_read_navigation_reopens_once_after_disconnect(monkeypatch):
     process = _setup(
         monkeypatch, host,
         _result(code=1, err="ECONNREFUSED"),   # first attempt
-        _result(),                              # daemon close
         _result(out="page"),                    # retry
     )
     payload = json.loads(await AgentBrowserTool().execute(["snapshot"]))
     assert payload["exitCode"] == 0 and payload["stdout"] == "page"
     assert payload["browser_session"]["view_id"] == "view-1"
     assert host.discarded == ["kohaku-default"]
-    assert process.await_count == 3
+    assert [entry[0] for entry in host.registered] == ["view-0", "view-1"]
+    assert host.activity_events == [("kohaku-default", True), ("kohaku-default", False)]
+    assert process.await_count == 2
     assert TOKEN not in json.dumps(payload)
 
 
@@ -348,38 +372,37 @@ async def test_state_changing_action_is_not_retried(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_new_view_stops_the_old_daemon(monkeypatch):
+async def test_close_action_closes_session_and_respects_user_control(monkeypatch):
     host = FakeHost()
     process = _setup(monkeypatch, host)
     tool = AgentBrowserTool()
-    await tool.execute(["snapshot"])
-    host.generation = 1  # the host reopened the view with a new socket
-    await tool.execute(["snapshot"])
-    calls = [call.args[0] for call in process.await_args_list]
-    assert calls[1][-1] == "close" and calls[1][3] == "--session"
-    assert "--cdp" in calls[2]
+    raw = await tool.execute_with_context(SimpleNamespace(session_key="websocket:a"), args=["close"])
+    payload = json.loads(raw)
+    assert payload["exitCode"] == 0
+    assert payload["closed"] is True
+    assert payload["browser_session"] == {"attached": False, "target": "desktop"}
+    assert host.closed_sessions == ["websocket:a"]
+    process.assert_not_awaited()
+
+    blocked_host = FakeHost(user_control=True)
+    _setup(monkeypatch, blocked_host)
+    text = await tool.execute_with_context(SimpleNamespace(session_key="websocket:a"), args=["close"])
+    assert "user is controlling the browser" in text
+    assert blocked_host.closed_sessions == []
 
 
 @pytest.mark.asyncio
-async def test_closed_view_stops_its_daemon(monkeypatch):
+async def test_multiple_tool_instances_register_without_adding_host_listeners(monkeypatch):
     host = FakeHost()
-    process = _setup(monkeypatch, host)
-    tool = AgentBrowserTool()
-    await tool.execute_with_context(SimpleNamespace(session_key="websocket:a"), args=["snapshot"])
-    assert len(host.listeners) == 1
-
-    host.emit({"type": "view_closed", "view_id": "other", "session_key": ""})
-    host.emit({"type": "view_closed", "view_id": "view-0", "session_key": "websocket:a"})
-    await asyncio.gather(*tool._closing)
-
-    calls = [call.args[0] for call in process.await_args_list]
-    assert len(calls) == 2
-    assert calls[1][-3:] == ["--session", desktop_session_name("websocket:a"), "close"]
-    assert tool._desktop_urls == {} and tool._desktop_views == {}
-    # A later command starts a fresh daemon without closing it first; one listener remains.
-    await tool.execute_with_context(SimpleNamespace(session_key="websocket:a"), args=["snapshot"])
-    assert "--cdp" in process.await_args_list[2].args[0]
-    assert len(host.listeners) == 1
+    _setup(monkeypatch, host)
+    for idx in range(3):
+        tool = AgentBrowserTool(read_only=True, root_session=lambda _key: "websocket:root")
+        await tool.execute_with_context(
+            SimpleNamespace(session_key=f"child:{idx}"), args=["snapshot"],
+        )
+    assert host.listeners == []
+    assert len(host.registered) == 3
+    assert all(entry[1] == "websocket:root" for entry in host.registered)
 
 
 def test_redact_cdp_covers_other_page_sockets():

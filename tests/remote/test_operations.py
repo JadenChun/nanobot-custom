@@ -28,7 +28,7 @@ def test_registry_matches_m36_inventory() -> None:
     }
     registry = load_registry()
     assert set(registry.operations) == expected
-    assert len(registry.operations) == 155
+    assert len(registry.operations) == 158
     assert all(spec.enabled for spec in registry.operations.values())
     artifacts_op = registry.by_id("sessions.artifacts")
     assert artifacts_op is not None
@@ -193,18 +193,26 @@ def test_live_view_frames_are_view_only_and_take_over_needs_write() -> None:
     for kind in (
         "computer_use_subscribe", "computer_use_unsubscribe",
         "browser_view_subscribe", "browser_view_unsubscribe",
+        "browser_view_frames_subscribe", "browser_view_frames_unsubscribe",
     ):
         assert any(spec.enabled for spec in registry.ws_frames[kind]), kind
-        frame = {"type": kind}
+        frame = (
+            {"type": kind, "session": "websocket:a"}
+            if kind.startswith("browser_view_frames_")
+            else {"type": kind}
+        )
         assert mobile_frame_allowed(("owner", "chat.read"), frame), kind
         assert mobile_frame_allowed(("owner", "chat.read", "chat.write"), frame), kind
         for scopes in (("chat.read",), ("owner",), ("owner", "chat.write"), ()):
             assert not mobile_frame_allowed(scopes, frame), (kind, scopes)
 
-    take = {"type": "browser_take_control", "session": "websocket:a", "held": True}
-    assert mobile_frame_allowed(("owner", "chat.write"), take)
-    for scopes in (("owner", "chat.read"), ("chat.write",), ("chat.read",)):
-        assert not mobile_frame_allowed(scopes, take)
+    for write_frame in (
+        {"type": "browser_take_control", "session": "websocket:a", "held": True},
+        {"type": "browser_close", "session": "websocket:a"},
+    ):
+        assert mobile_frame_allowed(("owner", "chat.write"), write_frame)
+        for scopes in (("owner", "chat.read"), ("chat.write",), ("chat.read",)):
+            assert not mobile_frame_allowed(scopes, write_frame)
 
 
 def test_screen_window_stop_is_not_exposed_to_mobile() -> None:

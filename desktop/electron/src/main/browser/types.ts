@@ -25,6 +25,7 @@ export type ViewState = {
   can_go_forward: boolean;
   user_control: boolean;
   crashed: boolean;
+  last_used_at: number;
 };
 
 export type ViewEvent =

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BrowserHost,
   clampRect,
+  CRASHED_CLOSE_MS,
   IDLE_CLOSE_MS,
   MAX_LIVE_VIEWS,
   type CapturedImage,
@@ -249,19 +250,53 @@ describe("BrowserHost.openView", () => {
     const { host, views } = setup();
     const ids: string[] = [];
     for (let i = 0; i < MAX_LIVE_VIEWS; i++) ids.push((await host.openView(`k${i}`)).viewId);
-    for (const viewId of ids) host.showInMain(viewId, { x: 0, y: 0, width: 100, height: 100 });
+    // Single view in main + remaining views mid-command: none may be evicted.
+    host.showInMain(ids[0]!, { x: 0, y: 0, width: 100, height: 100 });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const busyCalls: Promise<unknown>[] = [];
+    for (let i = 1; i < MAX_LIVE_VIEWS; i++) {
+      views[i]!.webContents.holdCommand = held;
+      busyCalls.push(host.pageTarget(ids[i]!)!.debugger.send("Page.reload", {}));
+    }
     await expect(host.openView("extra")).rejects.toMatchObject({ code: "view_limit" });
     expect(views).toHaveLength(MAX_LIVE_VIEWS);
+    release();
+    await Promise.all(busyCalls);
 
     host.parkAll();
-    let release!: () => void;
-    views[0]!.webContents.holdCommand = new Promise<void>((resolve) => (release = resolve));
+    let releaseOne!: () => void;
+    views[0]!.webContents.holdCommand = new Promise<void>((resolve) => (releaseOne = resolve));
     const busy = host.pageTarget(ids[0]!)!.debugger.send("Page.reload", {});
-    // Everyone else is older than the busy view's refreshed time? Keep them all idle.
     await host.openView("extra");
     expect(host.getView(ids[0]!)).toBeDefined();
-    release();
+    releaseOne();
     await busy;
+  });
+
+  it("evicts crashed views before normal parked views, and normal before user-controlled", async () => {
+    const { host, views, now } = setup();
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_LIVE_VIEWS; i++) {
+      now.t += 10;
+      ids.push((await host.openView(`k${i}`)).viewId);
+    }
+    // Make k0 user-controlled (oldest, but protected over normal parked views).
+    await host.setUserControl(ids[0]!, true);
+    // Make k3 crashed (newest, but evicted first).
+    now.t += 10;
+    views[3]!.webContents.emit("render-process-gone");
+
+    // Opening one more evicts crashed k3 first, keeping k0 and k1.
+    await host.openView("extra-1");
+    expect(host.getView(ids[3]!)).toBeUndefined();
+    expect(host.getView(ids[0]!)).toBeDefined();
+    expect(host.getView(ids[1]!)).toBeDefined();
+
+    // Next eviction picks oldest normal parked view (k1), still keeping user-controlled k0.
+    await host.openView("extra-2");
+    expect(host.getView(ids[1]!)).toBeUndefined();
+    expect(host.getView(ids[0]!)).toBeDefined();
   });
 
   it("replaces a crashed view", async () => {
@@ -343,6 +378,20 @@ describe("BrowserHost placement", () => {
     expect(main.children.size).toBe(0);
   });
 
+  it("parks any previously shown view when another view enters main", async () => {
+    const { host, views, parks, main } = setup();
+    const first = await host.openView("s1");
+    const second = await host.openView("s2");
+    expect(host.showInMain(first.viewId, { x: 0, y: 0, width: 100, height: 100 })).toBe(true);
+    expect(host.onScreen(first.viewId)).toBe(true);
+    expect(host.showInMain(second.viewId, { x: 10, y: 10, width: 200, height: 200 })).toBe(true);
+    expect(host.onScreen(first.viewId)).toBe(false);
+    expect(host.onScreen(second.viewId)).toBe(true);
+    expect(main.children.size).toBe(1);
+    expect(main.children.has(views[1]!)).toBe(true);
+    expect(parks[0]!.children.has(views[0]!)).toBe(true);
+  });
+
   it("does not show anything without a usable chat window", async () => {
     const { host, main } = setup();
     const { viewId } = await host.openView("s1");
@@ -367,6 +416,25 @@ describe("BrowserHost lifetime", () => {
     expect(host.getView(shown.viewId)).toBeDefined();
     expect(views[0]!.webContents.destroyed).toBe(true);
     expect(events.at(-1)).toEqual({ type: "view_closed", view_id: idle.viewId, session_key: "idle" });
+  });
+
+  it("closes crashed off-screen views sooner than idle ones and reports last_used_at", async () => {
+    const { host, views, now } = setup();
+    const healthy = await host.openView("healthy");
+    const crashed = await host.openView("crashed");
+    expect(host.getView(healthy.viewId)?.last_used_at).toBe(now.t);
+    now.t += 100;
+    views[1]!.webContents.emit("render-process-gone");
+    expect(host.getView(crashed.viewId)?.last_used_at).toBe(now.t);
+
+    now.t += CRASHED_CLOSE_MS - 1;
+    host.sweep();
+    expect(host.getView(crashed.viewId)).toBeDefined();
+
+    now.t += 1;
+    host.sweep();
+    expect(host.getView(crashed.viewId)).toBeUndefined();
+    expect(host.getView(healthy.viewId)).toBeDefined();
   });
 
   it("counts commands as use", async () => {

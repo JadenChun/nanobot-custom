@@ -22,7 +22,8 @@ import {
 } from "./types";
 
 export const MAX_LIVE_VIEWS = 6;
-export const IDLE_CLOSE_MS = 30 * 60 * 1000;
+export const IDLE_CLOSE_MS = 15 * 60 * 1000;
+export const CRASHED_CLOSE_MS = 2 * 60 * 1000;
 export const SWEEP_INTERVAL_MS = 60 * 1000;
 export const DEFAULT_VIEW_SIZE = { width: 1280, height: 800 } as const;
 
@@ -195,12 +196,19 @@ export class BrowserHost implements BridgeBackend {
     }
   }
 
-  /** Not on screen, not mid-command: the only views that may be closed to make room. */
+  /** Not on screen, not mid-command: crashed first, then normal parked, then user-controlled. */
   #leastRecentlyUsed(): Entry | undefined {
+    const rank = (entry: Entry): number => (entry.crashed ? 0 : entry.userControl ? 2 : 1);
     let oldest: Entry | undefined;
     for (const entry of this.#entries.values()) {
       if (entry.location === "main" || entry.inflight > 0) continue;
-      if (oldest === undefined || entry.lastUsed < oldest.lastUsed) oldest = entry;
+      if (
+        oldest === undefined
+        || rank(entry) < rank(oldest)
+        || (rank(entry) === rank(oldest) && entry.lastUsed < oldest.lastUsed)
+      ) {
+        oldest = entry;
+      }
     }
     return oldest;
   }
@@ -288,6 +296,7 @@ export class BrowserHost implements BridgeBackend {
     const changed: Listener = () => this.#emit({ type: "view_state", view: this.#state(entry) });
     const gone: Listener = () => {
       entry.crashed = true;
+      entry.lastUsed = this.#now();
       this.#emit({ type: "crashed", view: this.#state(entry) });
     };
     const events = [
@@ -474,6 +483,9 @@ export class BrowserHost implements BridgeBackend {
     const { width, height } = main.getContentBounds();
     const bounds = clampRect(rect, { width, height });
     if (bounds === null) return false;
+    for (const other of this.#entries.values()) {
+      if (other !== entry && other.location === "main") this.#moveToPark(other);
+    }
     if (entry.location === "park") {
       this.#park?.contentView.removeChildView(entry.view);
       main.contentView.addChildView(entry.view);
@@ -527,12 +539,17 @@ export class BrowserHost implements BridgeBackend {
 
   // ---- lifetime
 
-  /** Closes views idle for 30 minutes that are off screen and not mid-command. */
+  /** Closes off-screen, idle views (sooner for crashed views) that are not mid-command. */
   sweep(): void {
     const now = this.#now();
     for (const entry of [...this.#entries.values()]) {
       if (entry.location === "main" || entry.inflight > 0) continue;
-      if (now - entry.lastUsed >= IDLE_CLOSE_MS) this.#destroy(entry);
+      if (
+        (entry.crashed && now - entry.lastUsed >= CRASHED_CLOSE_MS)
+        || now - entry.lastUsed >= IDLE_CLOSE_MS
+      ) {
+        this.#destroy(entry);
+      }
     }
   }
 
@@ -603,6 +620,7 @@ export class BrowserHost implements BridgeBackend {
       can_go_forward: live && contents.navigationHistory.canGoForward(),
       user_control: entry.userControl,
       crashed: entry.crashed,
+      last_used_at: entry.lastUsed,
     };
   }
 
