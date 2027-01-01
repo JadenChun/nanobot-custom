@@ -9652,6 +9652,10 @@ class AgentLoop:
         if ctx.suppress_response:
             ctx.outbound = None
             return
+        final_content = ctx.final_content if ctx.final_content is not None else ""
+        if ctx.kind is TurnKind.USER and not final_content.strip():
+            final_content = EMPTY_FINAL_RESPONSE_MESSAGE
+            ctx.final_content = final_content
         if ctx.kind is TurnKind.SYSTEM:
             ctx.outbound = ctx.delivery.background_response(
                 ctx.final_content,
@@ -9662,7 +9666,7 @@ class AgentLoop:
             return
         ctx.outbound = self._assemble_outbound(
             ctx.delivery.delivery_message,
-            cast(str, ctx.final_content),
+            final_content,
             ctx.stop_reason,
             ctx.streamed_content,
             log_content=ctx.require_session().policy.log_content,

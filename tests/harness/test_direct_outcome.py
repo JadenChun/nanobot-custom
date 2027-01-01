@@ -46,3 +46,36 @@ def test_role_continuation_defaults_and_recorded_values():
     # Corrupt or out-of-range recorded values fall back to the role default.
     assert _budget_continuations("worker", 99) == 4
     assert _budget_continuations("worker", True) == 4
+
+
+async def test_prepare_outbound_handles_none_final_content_on_user_turn():
+    from types import SimpleNamespace
+
+    from kohaku.agent.loop import AgentLoop, TurnContext, TurnKind
+    from kohaku.bus.events import InboundMessage
+    from kohaku.utils.runtime import EMPTY_FINAL_RESPONSE_MESSAGE
+
+    msg = InboundMessage(channel="websocket", sender_id="u1", chat_id="c1", content="hi")
+    recorded: list[tuple[str, object, object]] = []
+    delivery = SimpleNamespace(
+        delivery_message=msg,
+        record_stop_reason=lambda stop_reason, **kwargs: recorded.append((stop_reason, kwargs, None)),
+    )
+    session = SimpleNamespace(policy=SimpleNamespace(log_content=True))
+    ctx = TurnContext(
+        msg=msg,
+        session_key="websocket:c1",
+        turn_id="t1",
+        runtime=SimpleNamespace(),  # type: ignore[arg-type]
+        kind=TurnKind.USER,
+        delivery=delivery,  # type: ignore[arg-type]
+        session=session,  # type: ignore[arg-type]
+        final_content=None,
+        stop_reason="completed",
+    )
+    loop = AgentLoop.__new__(AgentLoop)
+    await loop._prepare_outbound(ctx)
+    assert ctx.outbound is not None
+    assert ctx.outbound.content == EMPTY_FINAL_RESPONSE_MESSAGE
+    assert ctx.final_content == EMPTY_FINAL_RESPONSE_MESSAGE
+    assert recorded and recorded[0][0] == "completed"

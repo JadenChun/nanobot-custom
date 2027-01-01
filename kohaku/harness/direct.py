@@ -410,7 +410,7 @@ async def run_direct_turn(
         if child is not None and outcome.status == "completed" and acknowledge is not None:
             acknowledge(tuple(context.pending_followup_acknowledgments))
             context.pending_followup_acknowledgments.clear()
-        content = _outcome_content(outcome) if child is not None else outcome.content or outcome.error
+        content = _outcome_content(outcome) if child is not None else (outcome.content or outcome.error or "")
         details: dict[str, object] = {}
         if outcome.continuation_rounds:
             details["budget_continuations"] = outcome.continuation_rounds
