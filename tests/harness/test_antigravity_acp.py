@@ -439,5 +439,6 @@ async def test_antigravity_acp_emits_error_result_for_cancelled_or_denied_tool_u
     assert len(results) == 1
     assert results[0].call_id == "call-1"
     assert results[0].is_error is True
+    assert results[0].dispatched is (status not in {"denied", "rejected"})
     assert results[0].content == f"tool {status}"
     assert isinstance(events[-1], ExternalTurnFinished)

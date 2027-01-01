@@ -270,6 +270,7 @@ class _AntigravityACPProcess:
         self._active_request: ExternalTurnRequest | None = None
         self._active_policy: ExternalPathPolicy | None = None
         self._active_approve: RequestApproval | None = None
+        self._denied_calls: set[str] = set()
         self._client = ACPClient(
             cmd,
             cwd=str(workspace),
@@ -338,9 +339,11 @@ class _AntigravityACPProcess:
                 return _select_permission_option(options, allow=False)
             return _select_permission_option(options, allow=True)
         # Shared ExternalPathPolicy guard (private_roots, write_scope, allowed_tools).
+        call_id = str(tool_call.get("toolCallId") or f"acp-{time.monotonic_ns()}")
         if policy is not None:
             decision, reason, _updated = policy.check_tool(raw_name, raw_args)
             if decision == "deny":
+                self._denied_calls.add(call_id)
                 logger.info(
                     "Antigravity ACP policy denied tool={} session={} reason={!r}",
                     raw_name,
@@ -349,6 +352,7 @@ class _AntigravityACPProcess:
                 )
                 return _select_permission_option(options, allow=False)
         if request.authorize_tool is not None and not request.authorize_tool(raw_name, raw_args):
+            self._denied_calls.add(call_id)
             logger.info(
                 "Antigravity ACP authorize_tool denied tool={} session={}",
                 raw_name,
@@ -356,12 +360,15 @@ class _AntigravityACPProcess:
             )
             return _select_permission_option(options, allow=False)
         if approve is None:
+            self._denied_calls.add(call_id)
             return _select_permission_option(options, allow=False)
-        call_id = str(tool_call.get("toolCallId") or f"acp-{time.monotonic_ns()}")
         title = str(tool_call.get("title") or name)
         call = ExternalToolCall(id=call_id, name=name, arguments=args)
         decision = await approve(call, title, False)
-        return _select_permission_option(options, allow=(decision in {"approve", "approve_and_save"}))
+        allow = decision in {"approve", "approve_and_save"}
+        if not allow:
+            self._denied_calls.add(call_id)
+        return _select_permission_option(options, allow=allow)
 
     async def _ensure_session(self, request: ExternalTurnRequest) -> str:
         if self._session_id is not None:
@@ -521,11 +528,17 @@ class _AntigravityACPProcess:
                                 and after.text != tracker.before.text
                             ):
                                 file_edit = dict(build_file_edit_end_event(tracker))
+                        denied = (
+                            call_id in self._denied_calls
+                            or status in {"denied", "rejected"}
+                        )
+                        self._denied_calls.discard(call_id)
                         content: object = update.get("content") or update.get("title") or status
                         yield ExternalToolResult(
                             call_id=call_id,
                             content=content,
                             is_error=(status != "completed"),
+                            dispatched=not denied,
                             file_edit=file_edit,
                         )
         except asyncio.CancelledError:
@@ -538,6 +551,7 @@ class _AntigravityACPProcess:
             self._active_request = None
             self._active_policy = None
             self._active_approve = None
+            self._denied_calls.clear()
 
     async def close(self) -> None:
         try:
