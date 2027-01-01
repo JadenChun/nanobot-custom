@@ -376,3 +376,68 @@ def test_record_usage_normalizes_non_cached_and_inclusive_input_tokens(
     assert recorded[-1].usage.cache_read_tokens == 10000
     assert recorded[-1].usage.output_tokens == 100
     assert recorded[-1].usage.total_tokens == 30100
+
+
+@pytest.mark.parametrize("status", ["cancelled", "canceled", "denied", "rejected"])
+async def test_antigravity_acp_emits_error_result_for_cancelled_or_denied_tool_updates(
+    tmp_path: Path, status: str,
+) -> None:
+    from kohaku.harness.antigravity_acp import _AntigravityACPProcess
+    from kohaku.harness.backend import ExternalToolIntent, ExternalToolResult, ExternalTurnFinished
+
+    class _FakeClient:
+        async def initialize(self) -> None:
+            return None
+
+        async def session_new(self, *_args: object, **_kwargs: object) -> dict[str, object]:
+            return {"sessionId": "sid-1"}
+
+        async def set_config_option(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        async def stream_prompt(self, _sid: str, _blocks: object):
+            yield (
+                "update",
+                {
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "call-1",
+                        "name": "write_file",
+                        "args": {"Path": str(tmp_path / "qa_verdict.json")},
+                    },
+                },
+            )
+            yield (
+                "update",
+                {
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "call-1",
+                        "status": status,
+                        "content": f"tool {status}",
+                    },
+                },
+            )
+            yield ("result", {"stopReason": "end_turn"})
+
+        async def close(self) -> None:
+            return None
+
+    proc = _AntigravityACPProcess(
+        cmd=["fake-agy"],
+        bridge=None,
+        workspace=tmp_path,
+        extra_dirs=[],
+        resume=None,
+        fork_session=False,
+    )
+    proc._client = _FakeClient()  # type: ignore[assignment]
+    req = _make_turn_request(tmp_path, policy=ExternalToolPolicy(write_scope=(tmp_path,)))
+    events = [event async for event in proc.run(req, approve=None)]
+    assert any(isinstance(e, ExternalToolIntent) and e.call.id == "call-1" for e in events)
+    results = [e for e in events if isinstance(e, ExternalToolResult)]
+    assert len(results) == 1
+    assert results[0].call_id == "call-1"
+    assert results[0].is_error is True
+    assert results[0].content == f"tool {status}"
+    assert isinstance(events[-1], ExternalTurnFinished)

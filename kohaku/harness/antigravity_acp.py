@@ -339,10 +339,21 @@ class _AntigravityACPProcess:
             return _select_permission_option(options, allow=True)
         # Shared ExternalPathPolicy guard (private_roots, write_scope, allowed_tools).
         if policy is not None:
-            decision, _reason, _updated = policy.check_tool(raw_name, raw_args)
+            decision, reason, _updated = policy.check_tool(raw_name, raw_args)
             if decision == "deny":
+                logger.info(
+                    "Antigravity ACP policy denied tool={} session={} reason={!r}",
+                    raw_name,
+                    request.session_key,
+                    reason,
+                )
                 return _select_permission_option(options, allow=False)
         if request.authorize_tool is not None and not request.authorize_tool(raw_name, raw_args):
+            logger.info(
+                "Antigravity ACP authorize_tool denied tool={} session={}",
+                raw_name,
+                request.session_key,
+            )
             return _select_permission_option(options, allow=False)
         if approve is None:
             return _select_permission_option(options, allow=False)
@@ -491,7 +502,15 @@ class _AntigravityACPProcess:
                 elif update_kind == "tool_call_update":
                     call_id = str(update.get("toolCallId") or "")
                     status = str(update.get("status") or "").lower()
-                    if call_id and status in {"completed", "failed", "error"}:
+                    if call_id and status in {
+                        "completed",
+                        "failed",
+                        "error",
+                        "cancelled",
+                        "canceled",
+                        "denied",
+                        "rejected",
+                    }:
                         raw_name, _args, tracker = active_calls.pop(call_id, ("", {}, None))
                         file_edit: dict[str, object] | None = None
                         if tracker is not None and status == "completed":
