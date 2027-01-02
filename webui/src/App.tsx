@@ -2458,6 +2458,14 @@ function Shell({
   }, [client]);
 
   useEffect(() => {
+    const bridge = window.nanobotMobileRunKeepAlive;
+    let disconnected = false;
+    if (bridge) {
+      bridge.onDisconnect = () => {
+        disconnected = true;
+        client.close();
+      };
+    }
     const reviveIfDisconnected = () => {
       if (document.visibilityState !== "visible") return;
       if (
@@ -2468,7 +2476,9 @@ function Shell({
         void client.retry();
       }
     };
-    const reviveOnOnline = () => {
+    const reviveOnOnline = (event: Event) => {
+      if (disconnected && event.type === "online" && document.visibilityState !== "visible") return;
+      disconnected = false;
       if (
         client.status === "error"
         || client.status === "closed"
@@ -2490,6 +2500,7 @@ function Shell({
     window.addEventListener("nanobot-native-resume", reviveOnOnline);
     window.addEventListener("nanobot:desktop-gateway-ready", reviveOnDesktopGatewayReady);
     return () => {
+      if (bridge) delete bridge.onDisconnect;
       document.removeEventListener("visibilitychange", reviveIfDisconnected);
       window.removeEventListener("pageshow", reviveIfDisconnected);
       window.removeEventListener("online", reviveOnOnline);

@@ -1895,6 +1895,42 @@ describe("useSessions", () => {
     expect(result.current.workspaceAccessRequestLoading).toBe(true);
   });
 
+  it("keeps confirmed access during foreground refresh without carrying it to another chat", async () => {
+    const full = {
+      version: 1 as const, runtime_id: "a".repeat(32), revision: 1,
+      mode: "full" as const, state: "active" as const, can_enable_full: false,
+      full_access_unavailable_reason: null, task_access: null, retirement: null,
+    };
+    const restricted = { ...full, revision: 2, mode: "restricted" as const, can_enable_full: true };
+    const page = { schemaVersion: 1, sessionKey: "websocket:a", view: "history" as const, messages: [] };
+    let release!: () => void;
+    const pause = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(api.fetchWebuiThread)
+      .mockResolvedValueOnce(page)
+      .mockImplementationOnce(async () => { await pause; return page; })
+      .mockResolvedValueOnce({ ...page, sessionKey: "websocket:b" });
+    vi.mocked(api.fetchWebuiThreadControls)
+      .mockResolvedValueOnce({ view: "controls", workspace_permissions: full })
+      .mockImplementationOnce(async () => {
+        await pause;
+        return { view: "controls", workspace_permissions: restricted };
+      })
+      .mockReturnValueOnce(new Promise(() => {}));
+    const { result, rerender } = renderHook((key) => useSessionHistory(key), {
+      initialProps: page.sessionKey, wrapper: wrap(fakeClient()),
+    });
+    await waitFor(() => expect(result.current.workspacePermissions?.mode).toBe("full"));
+    act(() => result.current.refresh());
+    expect(result.current.workspacePermissions?.mode).toBe("full");
+    expect(result.current.workspacePermissionsLoading).toBe(false);
+    expect(result.current.workspacePermissionsError).toBe(false);
+    release();
+    await waitFor(() => expect(result.current.workspacePermissions?.mode).toBe("restricted"));
+    rerender("websocket:b");
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.workspacePermissions).toBeNull();
+  });
+
   it("keeps permission revisions monotonic within a runtime and rereads a changed runtime", async () => {
     const current = {
       version: 1 as const,

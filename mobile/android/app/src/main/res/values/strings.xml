@@ -7,8 +7,14 @@
     <string name="back_press_again">Press back again to exit</string>
     <string name="run_keepalive_channel_name">Background task</string>
     <string name="run_keepalive_channel_description">Keeps Kohaku connected while a task runs</string>
-    <string name="run_keepalive_title">Kohaku is working</string>
-    <string name="run_keepalive_text">Waiting for the current task to finish</string>
+    <string name="run_keepalive_title">Active task</string>
+    <string name="run_keepalive_text">Kohaku is working</string>
+    <string name="run_keepalive_chip">Working</string>
+    <string name="run_keepalive_disconnect">Disconnect</string>
+    <plurals name="run_keepalive_count">
+        <item quantity="one">%d active task</item>
+        <item quantity="other">%d active tasks</item>
+    </plurals>
     <string name="push_completed">Task completed</string>
     <string name="push_failed">Task failed</string>
     <string name="push_attention">Action required</string>

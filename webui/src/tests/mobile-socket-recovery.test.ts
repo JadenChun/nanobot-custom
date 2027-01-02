@@ -171,3 +171,107 @@ describe("KohakuClient with the actual mobile socket adapter", () => {
     }
   });
 });
+
+describe("authenticated Android foreground recovery", () => {
+  function gateway() {
+    let listener: ((event: MobileEvent) => void) | undefined;
+    let access = 0;
+    let expires = 0;
+    let id = 0;
+    const sockets = new Map<number, number>();
+    const delivered: string[] = [];
+    const read = { operation: "mobile_read", method: "GET", path: "/mobile/v1/read" } as const;
+    const valid = (token: number | undefined) => token === access && Date.now() < expires;
+    const transport: MobileTransport = {
+      start: async () => {}, status: async () => ({}), cancel: async () => {},
+      openLogin: async () => {}, stop: async () => {},
+      onEvent: async (callback) => {
+        listener = callback;
+        return () => { listener = undefined; };
+      },
+      refresh: async () => {
+        access++;
+        expires = Date.now() + 600_000;
+        return true;
+      },
+      http: async ({ operation }) => {
+        const request_id = ++id;
+        const status = valid(access) ? 200 : 401;
+        const body = operation === "mobile_handshake"
+          ? { limits: { access_ttl_seconds: 600 } } : { sessions: [] };
+        queueMicrotask(() => listener?.({ type: "http_response", request_id, status,
+          body_base64: btoa(JSON.stringify(status === 200 ? body : {})) }));
+        return request_id;
+      },
+      wsOpen: async () => {
+        if (!valid(access)) throw new Error("Expired access");
+        sockets.set(++id, access);
+        return id;
+      },
+      wsClose: async (socket) => { sockets.delete(socket); },
+      wsPing: async (socket) => sockets.has(socket),
+      wsRefreshAuth: async (socket) => {
+        if (!sockets.has(socket) || !valid(access)) return false;
+        sockets.set(socket, access);
+        return true;
+      },
+      wsSend: async (socket, bytes) => {
+        const frame = JSON.parse(new TextDecoder().decode(bytes));
+        if (valid(sockets.get(socket)) && frame.type === "message") delivered.push(frame.content);
+      },
+    };
+    const runtime = createMobileRuntime(transport);
+    const client = new KohakuClient({
+      url: "wss://host/mobile/v1/ws", maxBackoffMs: 50,
+      socketFactory: (url) => runtime.createWebSocket(url),
+      onReauth: async () => { await runtime.handshake(); return "wss://host/mobile/v1/ws"; },
+    });
+    return { runtime, transport, client, delivered, read };
+  }
+
+  it.each(["resume", "concurrent reads", "send during recovery"])("restores chat after sleep with %s", async (scenario) => {
+    vi.useFakeTimers();
+    const { runtime, transport, client, delivered, read } = gateway();
+    try {
+      expect(await runtime.handshake()).toMatchObject({ limits: { access_ttl_seconds: 600 } });
+      client.connect();
+      await flushSocketWork();
+      expect(client.status).toBe("open");
+      if (scenario === "send during recovery") {
+        client.sendMessage("chat", "A", undefined, { turnId: "a" });
+        await flushSocketWork();
+      }
+      // Android suspends JavaScript timers while the access credential ages.
+      vi.setSystemTime(Date.now() + 601_000);
+      if (scenario === "concurrent reads") {
+        const results = await Promise.all([runtime.request(read), runtime.request(read)]);
+        for (const result of results) {
+          expect(result.status).toBe(200);
+          expect(JSON.parse(atob(result.bodyBase64))).toEqual({ sessions: [] });
+        }
+      } else if (scenario === "send during recovery") {
+        let release!: () => void;
+        const paused = new Promise<void>((resolve) => { release = resolve; });
+        const refresh = transport.refresh;
+        transport.refresh = async () => { await paused; return refresh(); };
+        const recovery = runtime.recover();
+        await flushSocketWork();
+        client.sendMessage("chat", "B", undefined, { turnId: "b" });
+        release();
+        await recovery;
+      } else {
+        await runtime.recover();
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      expect(client.status).toBe("open");
+      if (scenario !== "send during recovery") client.sendMessage("chat", "B", undefined, { turnId: "b" });
+      await flushSocketWork();
+      expect(delivered).toEqual(scenario === "send during recovery" ? ["A", "B"] : ["B"]);
+      if (scenario === "resume") expect((await runtime.request(read)).status).toBe(200);
+    } finally {
+      client.close();
+      runtime.dispose();
+      await flushSocketWork();
+    }
+  });
+});

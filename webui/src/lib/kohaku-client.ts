@@ -421,7 +421,7 @@ interface PendingMessageSend {
  * per chat. Reconnects are transparent and re-attach every known chat_id.
  */
 export class KohakuClient {
-  private socket: WebSocket | null = null;
+  private socket: (WebSocket & { sendBarrier?: Promise<void> | null }) | null = null;
   private statusHandlers = new Set<StatusHandler>();
   private runtimeModelHandlers = new Set<RuntimeModelHandler>();
   private sessionUpdateHandlers = new Set<SessionUpdateHandler>();
@@ -1588,7 +1588,7 @@ export class KohakuClient {
           // Keep the current URL; the notice remains actionable.
         }
       }
-      this.connect();
+      if (!this.intentionallyClosed) this.connect();
     })();
     this.retryInFlight = promise.finally(() => {
       this.retryInFlight = null;
@@ -2334,7 +2334,7 @@ export class KohakuClient {
     }
     // Flush anything queued during reconnect.
     const queued = this.sendQueue.splice(0);
-    for (const frame of queued) this.rawSend(frame);
+    for (const frame of queued) this.queueSend(frame);
     // The gateway dropped our Live View subscriptions with the old socket.
     for (const handler of this.computerUseHandlers) handler(null);
     for (let i = 0; i < this.computerUseSubs.watch; i += 1) {
@@ -3196,12 +3196,24 @@ export class KohakuClient {
           return;
         }
       }
-      this.connect();
+      if (!this.intentionallyClosed) this.connect();
     }, delay);
   }
 
   private queueSend(frame: Outbound): void {
-    if (this.socket?.readyState === WS_OPEN) {
+    const socket = this.socket;
+    if (socket?.readyState === WS_OPEN && socket.sendBarrier && frame.type === "message") {
+      // Only defer frames that have never left the client. If recovery closes
+      // the socket, handleOpen drains the queue on its replacement.
+      this.sendQueue.push(frame);
+      void socket.sendBarrier.then(() => {
+        if (this.socket !== socket || this.intentionallyClosed) return;
+        const index = this.sendQueue.indexOf(frame);
+        if (index === -1) return;
+        this.sendQueue.splice(index, 1);
+        this.queueSend(frame);
+      });
+    } else if (socket?.readyState === WS_OPEN) {
       this.rawSend(frame);
     } else {
       this.sendQueue.push(frame);

@@ -8,6 +8,8 @@
  * never interfere with chat.
  */
 interface MobileRunKeepAliveBridge {
+  setTitleResolver?: (resolve?: (chatId: string) => string | undefined) => void;
+  onDisconnect?: () => void;
   start?: (chatId: string) => Promise<void> | void;
   stop?: (chatId?: string) => Promise<void> | void;
 }

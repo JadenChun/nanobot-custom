@@ -1240,8 +1240,10 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             delegatedChildrenLoading: true,
             workspaceAccessRequestLoading: true,
             workspaceAccessRequestError: false,
-            workspacePermissionsLoading: true,
-            workspacePermissionsError: false,
+            // A history refresh does not invalidate confirmed controls for
+            // this chat. Preserve explicit permission checks and failures.
+            workspacePermissionsLoading: prev.workspacePermissionsLoading
+              || !prev.workspacePermissions || prev.workspacePermissionsError,
           }
         : {
             client,
@@ -1286,6 +1288,11 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             nextTurnRevision: null,
           });
     }
+    // On a known split-view chat, refresh controls alongside history. Never
+    // reuse another chat's permission state or read controls for a new draft.
+    const refreshControlsNow = !keyChanged && stateRef.current.separateControls
+      && stateRef.current.workspacePermissions !== null && !stateRef.current.historyAccessDenied;
+    if (refreshControlsNow) void readLiveControls(key, controller.signal);
     (async () => {
       try {
         const body = await fetchWebuiThread(getToken(), key, {
@@ -1579,10 +1586,10 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
             workspaceAccessRequestError: applyRequest
               ? false
               : prev.workspaceAccessRequestError,
-            workspacePermissions: applyPermissions
+            workspacePermissions: replaced && separateControls ? null : applyPermissions
               ? mergePermissionProjection(prev.key === key ? prev.workspacePermissions : null, permissionProjection)
               : prev.workspacePermissions,
-            workspacePermissionsLoading: applyPermissions
+            workspacePermissionsLoading: replaced && separateControls ? true : applyPermissions
               ? false
               : prev.workspacePermissionsLoading,
             workspacePermissionsError: applyPermissions
@@ -1612,7 +1619,9 @@ export function useSessionHistory(key: string | null, includeDelegatedInventory 
           return;
         }
         // Do not await controls before making the saved window renderable.
-        if (separateControls) void readLiveControls(key, controller.signal);
+        if (separateControls && (!refreshControlsNow || lifetimeReplaced)) {
+          void readLiveControls(key, controller.signal);
+        }
 
         // The route scans the session store. Normal history reads only
         // hydrate children when the latest page shows a child row.

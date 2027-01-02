@@ -20,6 +20,13 @@ export function useTaskNotifications(thread?: (id: string) => { threadTitle?: st
   const threadRef = useRef(thread);
   useLayoutEffect(() => { threadRef.current = thread; }, [thread]);
 
+  useLayoutEffect(() => {
+    const bridge = window.nanobotMobileRunKeepAlive;
+    if (!bridge) return;
+    bridge.setTitleResolver?.((chatId) => thread?.(chatId)?.threadTitle);
+    return () => bridge.setTitleResolver?.();
+  }, [thread]);
+
   useEffect(() => {
     const mobile = window.nanobotMobileNotifications;
     if (!mobile?.syncPush) return;

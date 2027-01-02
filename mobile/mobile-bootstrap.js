@@ -130,10 +130,36 @@
     stop: async () => { await plugin.stop(); },
   };
 
+  const runTitles = new Map();
+  let titleForChat;
   window.nanobotMobileRunKeepAlive = {
-    start: async (chatId) => { await plugin.startRunKeepAlive({ chatId }); },
-    stop: async (chatId) => { await plugin.stopRunKeepAlive({ chatId }); },
+    setTitleResolver(resolve) {
+      titleForChat = resolve;
+      if (!resolve) return;
+      for (const [chatId, previous] of runTitles) {
+        const title = resolve(chatId) || "";
+        if (title === previous) continue;
+        runTitles.set(chatId, title);
+        void plugin.updateRunTitle({ chatId, title }).catch(() => {});
+      }
+    },
+    async start(chatId) {
+      const title = titleForChat?.(chatId) || "";
+      runTitles.set(chatId, title);
+      const result = await plugin.startRunKeepAlive({ chatId, title });
+      if (!result?.running) runTitles.delete(chatId);
+    },
+    async stop(chatId) {
+      if (chatId) runTitles.delete(chatId);
+      else runTitles.clear();
+      await plugin.stopRunKeepAlive({ chatId });
+    },
   };
+  if (plugin.addListener) {
+    void subscribe("runDisconnect", () => {
+      window.nanobotMobileRunKeepAlive.onDisconnect?.();
+    }).catch(() => {});
+  }
 
   // Mirror console output to logcat for packaged WebViews without devtools.
   const probe = window.KohakuNativeProbe;

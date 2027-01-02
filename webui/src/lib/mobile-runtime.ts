@@ -191,11 +191,26 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
     return result;
   };
   let renewalTimer: ReturnType<typeof setTimeout> | null = null;
+  let handshakeComplete = false;
   let lastRefreshedAt = 0;
+  let accessGeneration = 0;
+  const handshakeRequest = {
+    operation: "mobile_handshake", method: "GET", path: "/mobile/v1/handshake",
+  } as const;
+
+  // Keep unsent messages in the client's queue until this socket is usable or
+  // retired. A replacement only waits for credentials, never its own opening.
+  const guardSends = (active: MobileWebSocket[], work: Promise<void>) => {
+    credentialMaintenance = work.catch(() => undefined);
+    for (const socket of active) socket.holdSends(credentialMaintenance);
+  };
 
   const refreshCredentials = async (): Promise<boolean> => {
     const ok = await transport.refresh().catch(() => false);
-    if (ok) lastRefreshedAt = Date.now();
+    if (ok) {
+      accessGeneration++;
+      lastRefreshedAt = Date.now();
+    }
     return ok;
   };
 
@@ -271,11 +286,29 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
     });
   };
 
+  // Reissuing access invalidates the credential pinned to the old socket.
+  // Late 401s from that generation must not rotate the replacement again.
+  const restoreAccess = (generation: number): Promise<boolean> => {
+    const active = [...sockets].filter((socket) => !socket.isRetired());
+    const work = credentialMaintenance.then(async () => {
+      if (disposed) return false;
+      if (generation !== accessGeneration) return true;
+      const refreshed = await refreshCredentials();
+      for (const socket of active) {
+        socket.close();
+        sockets.delete(socket);
+      }
+      return refreshed;
+    });
+    guardSends(active, work.then(() => undefined));
+    return work;
+  };
+
   const request = async (input: MobileHttpRequest, timeoutMs = 30_000): Promise<MobileHttpResponse> => {
+    const generation = accessGeneration;
     let response = await execute(input, timeoutMs);
-    if (response.status === 401) {
-      const refreshed = await transport.refresh().catch(() => false);
-      if (refreshed) response = await execute(input, timeoutMs);
+    if (response.status === 401 && await restoreAccess(generation)) {
+      response = await execute(input, timeoutMs);
     }
     return response;
   };
@@ -295,13 +328,14 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
       if (listening) void listening.then((remove) => remove()).catch(() => undefined);
     },
     async handshake() {
-      // Rotate the access token unless a recent refresh already succeeded
-      // (e.g., during renew()/recover() right before reconnect), avoiding
-      // redundant double-rotation round-trips.
-      if (Date.now() - lastRefreshedAt >= 15_000) {
-        await refreshCredentials();
+      // Join foreground recovery before reconnecting. A redundant rotation
+      // would invalidate a live socket that still uses the current token.
+      await credentialMaintenance;
+      const connected = [...sockets].some((socket) => !socket.isRetired());
+      if (!connected && Date.now() - lastRefreshedAt >= 15_000) {
+        await restoreAccess(accessGeneration);
       }
-      const response = await request({ operation: "mobile_handshake", method: "GET", path: "/mobile/v1/handshake" });
+      const response = await request(handshakeRequest);
       if (response.status !== 200) throw new MobileRuntimeError(`handshake_status_${response.status}`);
       const payload = JSON.parse(decodeBase64(response.bodyBase64)) as Record<string, unknown>;
       const capabilities = payload.capabilities;
@@ -320,6 +354,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
           && (capabilities as Record<string, unknown>).standard_dispatch === true
         ),
       );
+      handshakeComplete = true;
       scheduleRenewal(payload);
       return payload;
     },
@@ -349,11 +384,17 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
       const work = credentialMaintenance.then(async () => {
         if (disposed) return;
         for (const socket of active) {
-          await socket.recover();
+          // A pong only verifies transport. The access token can expire while
+          // Android suspends timers, including a token reused at app startup.
+          await socket.recover(async () => {
+            if (!handshakeComplete) return true;
+            const response = await execute(handshakeRequest, 5_000);
+            return response.status === 200;
+          });
           if (socket.isRetired()) sockets.delete(socket);
         }
       });
-      credentialMaintenance = work.catch(() => undefined);
+      guardSends(active, work);
       recovery = work.then(async () => {
         for (const socket of active) await socket.waitForClose();
       }).finally(() => {
@@ -385,7 +426,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
           scheduleRenewal({});
         }
       });
-      credentialMaintenance = work.catch(() => undefined);
+      guardSends(active, work);
       renewal = work.then(async () => {
         for (const socket of active) await socket.waitForClose();
       }).finally(() => {
@@ -454,24 +495,31 @@ class MobileWebSocket {
     }
   }
 
-  async recover(): Promise<void> {
+  sendBarrier: Promise<void> | null = null;
+
+  holdSends(work: Promise<void>): void {
+    this.sendBarrier = work;
+    void work.then(() => {
+      if (this.sendBarrier === work) this.sendBarrier = null;
+    });
+  }
+
+  async recover(checkAccess: () => Promise<boolean>): Promise<void> {
     if (this.retired) return;
     const wsId = this.wsId;
-    let confirmedDead = false;
+    let unusable = false;
     if (this.readyState === 1 && wsId) {
       const ping = this.runtime.transport.wsPing;
-      if (!ping) return;
-      const healthy = await ping.call(this.runtime.transport, wsId).catch(() => false);
+      const healthy = !ping || await ping.call(this.runtime.transport, wsId).catch(() => false);
       if (this.retired || this.wsId !== wsId) return;
-      if (healthy) return;
-      confirmedDead = true;
+      if (healthy && await checkAccess().catch(() => false)) return;
+      if (this.retired || this.wsId !== wsId) return;
+      unusable = true;
     }
     const refreshed = await this.refreshCredentials();
     if (this.retired) return;
-    // If ping already proved the native socket is dead, close it even when
-    // refresh fails (e.g., Tailscale still waking up) so the client transitions
-    // to reconnecting instead of staying stuck in a false "open" zombie state.
-    if (!refreshed && !confirmedDead) return;
+    // Let the client reconnect even if the network is still waking up.
+    if (!refreshed && !unusable) return;
     this.close();
   }
 

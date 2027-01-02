@@ -140,6 +140,7 @@ class NativeNetworkPlugin : Plugin() {
 
     override fun load() {
         super.load()
+        RunKeepAliveRegistry.onDisconnect = { notifyListeners("runDisconnect", JSObject()) }
         SessionPush.tokenChanged = { notifyListeners("pushTokenChanged", JSObject()) }
         // Capacitor keeps the default tone when createChannel omits sound.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -326,7 +327,7 @@ class NativeNetworkPlugin : Plugin() {
             return
         }
         mainHandler.removeCallbacks(stopIdleKeepAlive)
-        RunKeepAliveRegistry.add(chatId)
+        RunKeepAliveRegistry.add(chatId, call.getString("title").orEmpty().trim())
         try {
             RunKeepAliveService.start(context.applicationContext)
             call.resolve(JSObject().put("running", true))
@@ -334,6 +335,12 @@ class NativeNetworkPlugin : Plugin() {
             RunKeepAliveRegistry.remove(chatId)
             call.reject(exception.message ?: "foreground service start failed")
         }
+    }
+
+    @PluginMethod
+    fun updateRunTitle(call: PluginCall) {
+        RunKeepAliveRegistry.update(call.getString("chatId").orEmpty().trim(), call.getString("title").orEmpty().trim())
+        call.resolve()
     }
 
     @PluginMethod
@@ -1748,6 +1755,7 @@ class NativeNetworkPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        RunKeepAliveRegistry.onDisconnect = null
         SessionPush.tokenChanged = null
         SessionPush.resumed = false
         destroyed = true

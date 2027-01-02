@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 class RunKeepAliveService : Service() {
     companion object {
         private const val TAG = "NanobotKeepAlive"
+        private const val DISCONNECT = "ai.kohaku.mobile.DISCONNECT"
         private const val CHANNEL_ID = "nanobot_run_keepalive"
         private const val NOTIFICATION_ID = 0x4E42
         private const val MAX_RUNTIME_MS = 6L * 60L * 60L * 1000L
@@ -55,9 +56,24 @@ class RunKeepAliveService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        RunKeepAliveRegistry.onChange = {
+            handler.post {
+                if (!RunKeepAliveRegistry.isEmpty()) {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification())
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == DISCONNECT) {
+            if (!RunKeepAliveRegistry.isEmpty()) {
+                RunKeepAliveRegistry.clear()
+                RunKeepAliveRegistry.onDisconnect?.invoke()
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return try {
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -88,7 +104,8 @@ class RunKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(timeout)
+        RunKeepAliveRegistry.onChange = null
+        handler.removeCallbacksAndMessages(null)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -121,9 +138,22 @@ class RunKeepAliveService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val disconnect = PendingIntent.getService(
+            this, 0, Intent(this, RunKeepAliveService::class.java).setAction(DISCONNECT),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val titles = RunKeepAliveRegistry.snapshot()
+        val title = when {
+            titles.size > 1 -> resources.getQuantityString(R.plurals.run_keepalive_count, titles.size, titles.size)
+            else -> titles.singleOrNull()?.takeIf { it.isNotBlank() } ?: getString(R.string.run_keepalive_title)
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_kohaku)
-            .setContentTitle(getString(R.string.run_keepalive_title))
+            .setContentTitle(title)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setShortCriticalText(getString(R.string.run_keepalive_chip))
+            .setRequestPromotedOngoing(true)
+            .addAction(0, getString(R.string.run_keepalive_disconnect), disconnect)
             .setContentText(getString(R.string.run_keepalive_text))
             .setContentIntent(openApp)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
