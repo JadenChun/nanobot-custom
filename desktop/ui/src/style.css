@@ -44,11 +44,11 @@ main {
 }
 
 .fallback {
-  padding: 20px;
+  padding: 22px;
   border: 1px solid hsl(var(--border));
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
   background: hsl(var(--card));
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.14);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.12);
 }
 
 .fallback-header {
@@ -120,15 +120,16 @@ input {
 
 button {
   min-height: 34px;
-  padding: 7px 13px;
+  padding: 7px 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   color: hsl(var(--primary-foreground));
   background: hsl(var(--primary));
   font: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease;
 }
 
 button:hover {
@@ -144,4 +145,9 @@ button.secondary {
   border: 1px solid hsl(var(--border));
   color: hsl(var(--foreground));
   background: transparent;
+}
+
+button.secondary:hover {
+  opacity: 1;
+  background: hsl(var(--accent));
 }

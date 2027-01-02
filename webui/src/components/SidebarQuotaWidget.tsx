@@ -231,7 +231,7 @@ export function SidebarQuotaWidget({
       : `${shortenProviderLabel(primary)} quota: ${overallLowest}% lowest remaining`;
 
   return (
-    <div className={cn("px-2 pb-1.5 pt-1", collapsed && "flex w-14 justify-center px-0")}>
+    <div className="px-2.5 pb-1.5 pt-1">
       <Popover>
         <PopoverTrigger asChild>
           {collapsed ? (

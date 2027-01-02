@@ -1,21 +1,90 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'">
-<title>Gateways</title><link rel="stylesheet" href="style.css"></head>
-<body>
-<main role="dialog" aria-modal="true" aria-labelledby="heading">
-<header><h1 id="heading">Choose a gateway</h1><button hidden id="close" aria-label="Close">×</button></header>
-<p>Chats, files and models belong to the selected gateway.</p>
-<div id="list"></div>
-<details id="add"><summary>＋ Add a remote gateway</summary>
-<p>On the host, open Settings → Remote Access. Paste its pairing link or enter its HTTPS address and setup code.</p>
-<form autocomplete="off">
-<label>Pairing link or Tailscale address<input id="address" required placeholder="https://machine.tailnet.ts.net" spellcheck="false"></label>
-<label id="codeField">Setup code<input id="code" inputmode="numeric" maxlength="8" placeholder="8 digits"></label>
-<button class="primary">Pair gateway</button>
-</form></details>
-<p id="message" role="status"></p>
-<button hidden id="login" class="primary">Sign in to Tailscale</button>
-<button hidden id="cancel">Cancel</button>
-</main>
-<script src="picker.js"></script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'"
+    />
+    <title>Gateways</title>
+    <link rel="stylesheet" href="./tokens.css" />
+    <link rel="stylesheet" href="./boot-splash.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script src="./theme.js"></script>
+  </head>
+  <body data-mode="picker">
+    <div class="window-drag-area" aria-hidden="true"></div>
+
+    <section id="boot" class="boot-splash" aria-live="polite">
+      <img
+        class="boot-splash-icon"
+        src="./icon.png"
+        alt=""
+        width="64"
+        height="64"
+        draggable="false"
+      />
+      <p class="boot-splash-row">
+        <span class="boot-spinner" aria-hidden="true"></span>
+        <span id="boot-status">Connecting…</span>
+      </p>
+      <div class="boot-splash-actions">
+        <button hidden id="boot-login" class="primary" type="button">Sign in to Tailscale</button>
+        <button id="boot-choose" class="ghost" type="button">Choose gateway</button>
+      </div>
+    </section>
+
+    <div id="picker-backdrop" class="picker-backdrop">
+      <main role="dialog" aria-modal="true" aria-labelledby="heading">
+        <header class="picker-header">
+          <div class="picker-title-wrap">
+            <img class="picker-icon" src="./icon.png" alt="" width="24" height="24" draggable="false" />
+            <h1 id="heading">Gateways</h1>
+          </div>
+          <button hidden id="close" class="icon-btn" type="button" aria-label="Close">×</button>
+        </header>
+        <p class="picker-subtitle">Chats, files and models belong to the selected gateway.</p>
+
+        <div id="list" class="gateway-list"></div>
+
+        <details id="add" class="add-gateway">
+          <summary>＋ Add a remote gateway</summary>
+          <p class="add-hint">
+            On the host, open Settings → Remote Access. Paste its pairing link or enter its HTTPS
+            address and setup code.
+          </p>
+          <form autocomplete="off">
+            <label>
+              <span>Pairing link or Tailscale address</span>
+              <input
+                id="address"
+                required
+                placeholder="https://machine.tailnet.ts.net"
+                spellcheck="false"
+              />
+            </label>
+            <label id="codeField">
+              <span>Setup code</span>
+              <input id="code" inputmode="numeric" maxlength="8" placeholder="8 digits" />
+            </label>
+            <div class="form-actions">
+              <button class="primary" type="submit">Pair gateway</button>
+            </div>
+          </form>
+        </details>
+
+        <div id="status-bar" class="status-bar" hidden>
+          <p id="message" role="status"></p>
+          <div class="status-actions">
+            <button hidden id="login" class="primary" type="button">Sign in to Tailscale</button>
+            <button hidden id="cancel" class="secondary" type="button">Cancel</button>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script src="./picker.js"></script>
+  </body>
+</html>

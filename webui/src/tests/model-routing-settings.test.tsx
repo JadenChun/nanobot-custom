@@ -268,10 +268,10 @@ describe("ModelRoutingSection & Settings -> Model routing", () => {
   });
 });
 
-describe("SettingsView -> Models -> Model routing integration", () => {
+describe("SettingsView -> Models -> Model routing tab integration", () => {
   installSettingsViewTestHooks();
 
-  it("renders Model routing inside Settings -> Models when superagent_model_routing is present and saves via ClientProvider", async () => {
+  it("renders Model routing in its own tab under Settings -> Models, saves via ClientProvider, and preserves saved state across tab switches", async () => {
     const base = settingsPayload();
     const routing = makeModelRoutingPayload();
     const initial: SettingsPayload = {
@@ -296,6 +296,13 @@ describe("SettingsView -> Models -> Model routing integration", () => {
 
     renderSettingsView({ initialSection: "models", initialSettings: initial, superAgent: true });
 
+    // Default tab is Models & presets; Model routing is not inline there.
+    expect(await screen.findByText("Automatic fallback")).toBeInTheDocument();
+    expect(screen.queryByTestId("model-routing-section")).not.toBeInTheDocument();
+
+    // Switch to the Model routing tab.
+    fireEvent.click(screen.getByRole("button", { name: "Model routing" }));
+
     const section = await screen.findByTestId("model-routing-section");
     expect(within(section).getByText("Model routing")).toBeInTheDocument();
 
@@ -312,9 +319,18 @@ describe("SettingsView -> Models -> Model routing integration", () => {
       ),
     );
     expect(await within(section).findByTestId("model-routing-saved")).toBeInTheDocument();
+
+    // Switching away and back preserves the saved routing state.
+    fireEvent.click(screen.getByRole("button", { name: "Models & presets" }));
+    expect(await screen.findByText("Automatic fallback")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Model routing" }));
+
+    const reopened = await screen.findByTestId("model-routing-section");
+    expect(within(reopened).getByTestId("model-routing-main-preset")).toHaveTextContent("strata");
+    expect(within(reopened).getByTestId("model-routing-main-locality")).toHaveTextContent("Local");
   });
 
-  it("hides Model routing when the SuperAgent capability is off, even if routing is present", async () => {
+  it("opens directly to the Model routing tab when initialSection is model_routing", async () => {
     const initial: SettingsPayload = {
       ...settingsPayload(),
       superagent_model_routing: makeModelRoutingPayload(),
@@ -328,11 +344,38 @@ describe("SettingsView -> Models -> Model routing integration", () => {
       }),
     );
 
-    renderSettingsView({ initialSection: "models", initialSettings: initial });
+    renderSettingsView({
+      initialSection: "model_routing",
+      initialSettings: initial,
+      superAgent: true,
+    });
 
-    // The Models section has rendered (routing would follow Automatic fallback).
+    expect(await screen.findByTestId("model-routing-section")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model routing" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("hides the Model routing tab when the SuperAgent capability is off, even if routing is present", async () => {
+    const initial: SettingsPayload = {
+      ...settingsPayload(),
+      superagent_model_routing: makeModelRoutingPayload(),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/settings") return jsonResponse(initial);
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }),
+    );
+
+    renderSettingsView({ initialSection: "model_routing", initialSettings: initial });
+
+    // Falls back to Models & presets and hides the Model routing tab.
     expect(await screen.findByText("Automatic fallback")).toBeInTheDocument();
     expect(screen.queryByTestId("model-routing-section")).not.toBeInTheDocument();
-    expect(screen.queryByText("Model routing")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Model routing" })).not.toBeInTheDocument();
   });
 });

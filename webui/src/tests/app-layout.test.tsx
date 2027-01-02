@@ -591,7 +591,7 @@ describe("App layout", () => {
 
     expect(newTopicButton).toHaveAttribute("aria-current", "page");
     expect(newTopicButton).not.toHaveClass("bg-sidebar-accent");
-    expect(newTopicButton).toHaveClass("transition-[width,padding,color]");
+    expect(newTopicButton).toHaveClass("transition-[color,background-color]");
     expect(within(sidebar).getByTestId("actions-selection-highlight")).toHaveAttribute(
       "data-active-id",
       "new-chat",

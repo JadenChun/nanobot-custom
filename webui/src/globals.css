@@ -981,6 +981,42 @@
   }
 }
 
+/* Smoothly glide the chat column, composer, prompt rail, and scroll button when
+   the right summary / work-status rail toggles open or closed, matching
+   .thread-inspector-dock's timing. Left/right panel resizes drive the layout
+   continuously via ResizeObserver, so these transitions only activate on
+   summary rail toggles to avoid lag or rubber-banding. */
+[data-column-transition="opening"] .thread-column-insets {
+  transition:
+    padding-left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding-right 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-column-transition="closing"] .thread-column-insets {
+  transition:
+    padding-left 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    padding-right 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-column-transition="opening"] .thread-column-position {
+  transition:
+    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-out;
+}
+
+[data-column-transition="closing"] .thread-column-position {
+  transition:
+    left 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-column-transition] .thread-column-insets,
+  [data-column-transition] .thread-column-position {
+    transition: none;
+  }
+}
+
 /* Reduced motion: keep enter/exit fades (tailwindcss-animate) but drop the
    slide, zoom and spin distances. Applied globally because per-component
    `motion-reduce:animate-none` loses to `data-[state=*]:animate-*` variants
@@ -1016,6 +1052,9 @@
   pointer-events: auto;
   -webkit-app-region: drag;
 }
+#desktop-title-bar [data-mac-layout] :is(button, a, input, [role="button"], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
 #desktop-title-bar [data-mac-layout] img {
   display: none;
 }
@@ -1029,9 +1068,12 @@
   border-top: 0;
 }
 #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-testid="thread-header"] {
-  min-height: max(44px, var(--desktop-title-bar-height));
+  min-height: max(40px, var(--desktop-title-bar-height));
   flex-shrink: 0;
-  padding-left: calc(env(titlebar-area-x, 80px) + 48px);
+  /* Use margin-left (not padding-left) so this drag region never overlaps the
+     sidebar toggle button in #desktop-title-bar and steals its clicks. */
+  margin-left: calc(env(titlebar-area-x, 80px) + 44px);
+  padding-left: 4px;
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -1040,10 +1082,29 @@
 }
 @media (min-width: 900px) {
   #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="open"] ~ main [data-testid="thread-header"] {
+    margin-left: 0;
     padding-left: 12px;
   }
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] {
+    background-color: hsl(var(--background));
+  }
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] > div:first-child {
+    top: var(--desktop-title-bar-height);
+    height: calc(100% - var(--desktop-title-bar-height));
+    padding-top: 6px;
+    background-color: hsl(var(--background));
+    border-right: 1px solid hsl(var(--sidebar-border) / 0.5);
+  }
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] nav {
+    background-color: transparent;
+  }
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] ~ main {
+    border-left: 0;
+    border-top-left-radius: 0;
+  }
   #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] ~ main [data-testid="thread-header"] {
-    padding-left: calc(env(titlebar-area-x, 80px) + 48px - 56px);
+    margin-left: calc(env(titlebar-area-x, 80px) + 44px - 56px);
+    padding-left: 4px;
   }
 }
 #desktop-title-bar:has([data-mac-layout="settings"]) + #root aside.bg-settings-surface {

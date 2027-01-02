@@ -171,6 +171,18 @@ export function useSettingsController({
     [onSettingsChange],
   );
 
+  const updateModelRouting = useCallback(
+    (updated: NonNullable<SettingsPayload["superagent_model_routing"]>) => {
+      setSettings((current) => {
+        if (!current) return current;
+        const next = { ...current, superagent_model_routing: updated };
+        onSettingsChange?.(next);
+        return next;
+      });
+    },
+    [onSettingsChange],
+  );
+
   const refreshSettings = useCallback(async () => {
     try {
       const payload = await fetchSettings(getToken());
@@ -641,6 +653,7 @@ export function useSettingsController({
     transcriptionDirty,
     transcriptionForm,
     transcriptionSaving,
+    updateModelRouting,
     visibleProviderKeys,
     webSearchForm,
     webSearchKeyEditing,

@@ -43,6 +43,8 @@ interface DesktopWindowOptions {
   session: Session;
   preload?: "setup" | "remote";
   title?: string;
+  show?: boolean;
+  bounds?: Electron.Rectangle;
   gateway: GatewayOrigin;
   backgrounds: WindowBackgrounds | null;
   quit: () => void;
@@ -55,15 +57,17 @@ interface DesktopWindowOptions {
 /** Gateway selection changes the session and its capabilities, not the window. */
 export function createDesktopWindow(options: DesktopWindowOptions) {
   const statePath = join(app.getPath("userData"), "window-state.json");
-  const { maximized, ...bounds } = placeWindow(
+  const { maximized, ...placedBounds } = placeWindow(
     readWindowState(statePath),
     screen.getAllDisplays().map((display) => display.workArea),
     screen.getPrimaryDisplay().workArea,
     process.platform,
   );
+  const bounds = options.bounds ?? placedBounds;
   const window = new BrowserWindow({
     title: options.title ?? "Kohaku",
     ...bounds,
+    show: options.show ?? true,
     // Painted before any page, so opening the window does not flash another colour.
     backgroundColor: windowBackground(options.backgrounds, nativeTheme.shouldUseDarkColors),
     minWidth: MIN_SIZE.width,
@@ -84,7 +88,7 @@ export function createDesktopWindow(options: DesktopWindowOptions) {
       webSecurity: true,
     },
   });
-  if (maximized) window.maximize();
+  if (maximized && options.show !== false) window.maximize();
 
   const saveState = () => saveWindowState(statePath, window, process.platform);
   const updateBackground = () => {

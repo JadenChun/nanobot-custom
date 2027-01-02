@@ -212,6 +212,7 @@ const SETTINGS_SECTION_KEYS: SettingsSectionKey[] = [
   "general",
   "models",
   "providers",
+  "model_routing",
   "capabilities",
   "apps",
   "skills",
@@ -973,9 +974,11 @@ export default function App() {
   }, [bootstrapWithSecret]);
 
   if (state.status === "loading") {
+    const spinnerDelayMs =
+      typeof performance !== "undefined" ? Math.round(performance.now() % 850) : 0;
     return (
       // The same screen as index.html's (src/theme/boot-splash.css), so taking over from it
-      // changes nothing on screen.
+      // changes nothing on screen; negative animationDelay keeps the spinner angle continuous.
       <div className="boot-splash" role="status">
         <img
           className="boot-splash-icon"
@@ -986,7 +989,11 @@ export default function App() {
           draggable={false}
         />
         <p className="boot-splash-row">
-          <span className="boot-spinner" aria-hidden="true" />
+          <span
+            className="boot-spinner"
+            aria-hidden="true"
+            style={spinnerDelayMs > 0 ? { animationDelay: `-${spinnerDelayMs}ms` } : undefined}
+          />
           <span>{t("app.loading.boot")}</span>
         </p>
       </div>
@@ -1197,6 +1204,7 @@ function Shell({
   const copyToastPresence = useExitPresence(copyToast);
   const copyToastTimerRef = useRef<number | null>(null);
   const [isRestarting, setIsRestarting] = useState(false);
+  const restartingPresence = useExitPresence(isRestarting ? true : null);
   const [pairingRequests, setPairingRequests] = useState<PairingRequestInfo[]>([]);
   const [pairingBusyCode, setPairingBusyCode] = useState<string | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
@@ -3288,6 +3296,33 @@ function Shell({
               />
             </Suspense>
           </ErrorBoundary>
+        ) : null}
+        {restartingPresence.value ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="gateway-restarting-overlay"
+            data-state={restartingPresence.open ? "open" : "closed"}
+            className={cn(
+              "boot-splash z-50 bg-background/85 backdrop-blur-sm",
+              "transition-opacity duration-200 ease-out motion-reduce:transition-none",
+              "data-[state=open]:animate-in data-[state=open]:fade-in-0",
+              "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
+            )}
+          >
+            <img
+              className="boot-splash-icon"
+              src="/brand/kohaku_icon_192.png"
+              alt=""
+              width={64}
+              height={64}
+              draggable={false}
+            />
+            <p className="boot-splash-row">
+              <span className="boot-spinner" aria-hidden="true" />
+              <span>{t("app.restart.inProgress", { defaultValue: "Restarting Kohaku…" })}</span>
+            </p>
+          </div>
         ) : null}
         {restartToastPresence.value || copyToastPresence.value ? (
           <div className="fixed left-1/2 top-[calc(0.75rem+env(safe-area-inset-top))] z-50 flex w-[min(32rem,calc(100vw-1rem))] -translate-x-1/2 flex-col items-center gap-2">

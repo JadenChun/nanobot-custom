@@ -24,6 +24,8 @@ const roots = defaultRoots();
 const scheme = REMOTE_SCHEME;
 const selectionFile = "selected-gateway";
 
+const SHARED_THEME_ASSETS = new Set(["/tokens.css", "/boot-splash.css", "/icon.png", "/theme.js"]);
+
 export function gatewayMenu(quit: () => unknown, choose: () => void) {
   const menu = applicationMenuTemplate(process.platform, quit) ?? [];
   menu.push({ label: "Gateway", submenu: [
@@ -67,6 +69,7 @@ export class Gateways {
     private readonly local: () => BrowserWindow | null,
     private readonly gateway: GatewayOrigin,
     private readonly backgrounds: WindowBackgrounds | null,
+    private readonly setupRoot: string,
   ) {
     ipcMain.on("choose-gateway", event => {
       if (event.senderFrame === event.sender.mainFrame &&
@@ -75,7 +78,7 @@ export class Gateways {
     });
     ipcMain.handle("gateway-picker", async (event, action, value, code) => {
       if (event.sender !== this.picker?.webContents || event.senderFrame !== event.sender.mainFrame ||
-          event.senderFrame.url !== GATEWAY_PICKER_URL) throw Error("Invalid window");
+          event.senderFrame.url.replace(/#.*$/, "") !== GATEWAY_PICKER_URL) throw Error("Invalid window");
       if (this.switching) return;
       if (action === "list") {
         const items = [{ id: "", name: "This computer", host: "Local gateway" }];
@@ -182,7 +185,7 @@ export class Gateways {
         isQuitting: () => this.quitting,
       });
     }
-    this.choose();
+    this.choose({ boot: this.opening });
   }
 
   reveal() {
@@ -196,7 +199,7 @@ export class Gateways {
     window?.focus();
   }
 
-  choose() {
+  choose(options?: { boot?: boolean }) {
     if (this.picker) return this.reveal();
     const pickerSession = session.fromPartition("kohaku-gateway-picker");
     pickerSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -204,16 +207,19 @@ export class Gateways {
     if (pickerSession.protocol.isProtocolHandled(GATEWAY_SCHEME)) {
       pickerSession.protocol.unhandle(GATEWAY_SCHEME);
     }
-    pickerSession.protocol.handle(GATEWAY_SCHEME, request =>
-      serveSchemeFile({
+    pickerSession.protocol.handle(GATEWAY_SCHEME, request => {
+      let pathname = "";
+      try { pathname = decodeURIComponent(new URL(request.url).pathname); } catch {}
+      const root = SHARED_THEME_ASSETS.has(pathname) ? this.setupRoot : this.pickerRoot;
+      return serveSchemeFile({
         scheme: GATEWAY_SCHEME,
         host: GATEWAY_PICKER_HOST,
-        root: this.pickerRoot,
+        root,
         requestUrl: request.url,
         method: request.method,
         csp: GATEWAY_PICKER_CSP,
-      }),
-    );
+      });
+    });
     const host = this.pickerHost = this.chat ?? this.local() ?? undefined;
     if (!host) {
       pickerSession.protocol.unhandle(GATEWAY_SCHEME);
@@ -249,7 +255,8 @@ export class Gateways {
     installEditContextMenu(picker.webContents, template =>
       Menu.buildFromTemplate(template).popup({ window: host }));
     this.reveal();
-    void picker.webContents.loadURL(GATEWAY_PICKER_URL).then(() => {
+    const targetUrl = options?.boot ? `${GATEWAY_PICKER_URL}#boot` : GATEWAY_PICKER_URL;
+    void picker.webContents.loadURL(targetUrl).then(() => {
       if (this.picker === picker) picker.webContents.focus();
     });
   }
@@ -327,6 +334,13 @@ export class Gateways {
     this.activeId = profile.id;
     const previousDesktop = this.desktop;
     const previousClient = this.client;
+    const previousWindow = previousDesktop?.window;
+    const previousBounds = previousWindow && !previousWindow.isDestroyed()
+      ? previousWindow.getBounds()
+      : undefined;
+    const wasMaximized = previousWindow && !previousWindow.isDestroyed()
+      ? previousWindow.isMaximized()
+      : false;
     this.swapping = true;
     try {
       if (previousClient) {
@@ -336,14 +350,19 @@ export class Gateways {
       }
       this.connecting = undefined;
       this.client = attempt;
-      this.closePicker();
+      this.progress("Loading Kohaku…", false, true);
       previousDesktop?.saveState();
-      this.createChat(profile);
-      await this.showChat(profile);
+      // Create the next window hidden at the exact same bounds so the handoff has no blank flash.
+      this.createChat(profile, { show: false, bounds: previousBounds });
+      await this.showChat(profile, { keepPicker: true });
+      if (wasMaximized && this.chat && !this.chat.isDestroyed()) {
+        this.chat.maximize();
+      }
+      this.reveal();
+      this.closePicker();
       if (previousDesktop && !previousDesktop.window.isDestroyed()) {
         previousDesktop.window.destroy();
       }
-      this.reveal();
     } finally {
       this.swapping = false;
     }
@@ -353,12 +372,12 @@ export class Gateways {
     writeChoiceFile(roots, selectionFile, id);
     if (readChoiceFile(roots, selectionFile, 128) !== id) throw Error("Could not save gateway selection.");
     this.switching = true;
-    this.progress("Reopening Kohaku…", false, false);
+    this.progress("Reopening Kohaku…", false, true);
     app.relaunch({ args: process.argv.slice(1).filter(arg => arg !== "--choose-gateway") });
     this.quit();
   }
 
-  private createChat(profile: Profile) {
+  private createChat(profile: Profile, options?: { show?: boolean; bounds?: Electron.Rectangle }) {
     this.chatProfile = profile;
     const partition = session.fromPartition("remote-" + profile.id);
     const root = app.isPackaged ? join(this.base, "web") : resolve(this.base, "../../kohaku/web/dist");
@@ -381,6 +400,8 @@ export class Gateways {
       session: partition,
       preload: "remote",
       title: "Kohaku · " + gatewayName(profile),
+      show: options?.show,
+      bounds: options?.bounds,
       gateway: this.gateway,
       backgrounds: this.backgrounds,
       quit: this.quit,
@@ -414,7 +435,7 @@ export class Gateways {
     });
   }
 
-  private async showChat(profile: Profile) {
+  private async showChat(profile: Profile, options?: { keepPicker?: boolean }) {
     if (!this.chat) throw Error("Gateway window closed");
     const chat = this.chat;
     const host = new URL(profile.origin).host;
@@ -429,8 +450,9 @@ export class Gateways {
         this.picker?.webContents.send("gateway-disconnected");
       }
     };
+    this.progress("Loading Kohaku…", false, true);
     this.gateway.allow(new URL(`${scheme}://${host}/`));
     await chat.loadURL(`${scheme}://${host}/index.html`);
-    if (this.client === client) this.closePicker();
+    if (this.client === client && !options?.keepPicker) this.closePicker();
   }
 }

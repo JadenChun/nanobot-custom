@@ -1,6 +1,7 @@
 /*
- * The loading screen. The desktop startup page (desktop/ui) and the WebUI show the same one,
- * before React mounts and while it connects, so opening Kohaku looks like a single screen.
+ * The loading screen. The desktop startup page (desktop/ui), the remote gateway boot screen,
+ * and the WebUI show the same one before React mounts and while connecting, so opening or
+ * switching gateways looks like a single calm screen.
  * Colours come from tokens.css; the page sets the `dark` class on <html>.
  */
 html,
@@ -19,9 +20,12 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  padding: 16px;
+  gap: 18px;
+  padding: 24px;
   text-align: center;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  user-select: none;
   font-family:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     "Noto Sans", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -33,29 +37,36 @@ body {
   height: 64px;
   border-radius: 16px;
   object-fit: contain;
+  box-shadow: 0 2px 12px hsl(var(--foreground) / 0.06);
   user-select: none;
   -webkit-user-drag: none;
 }
 
+/* Stacked layout keeps the icon and spinner anchored at the exact center regardless of copy length. */
 .boot-splash-row {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 9px;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 44px;
   margin: 0;
   color: hsl(var(--muted-foreground));
   font-size: 13px;
+  font-weight: 450;
+  letter-spacing: -0.006em;
   line-height: 1.4;
 }
 
 .boot-spinner {
   box-sizing: border-box;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex-shrink: 0;
-  border: 2px solid currentColor;
-  border-right-color: transparent;
+  border: 1.5px solid hsl(var(--border));
+  border-top-color: hsl(var(--foreground) / 0.72);
   border-radius: 50%;
-  animation: boot-spin 0.75s linear infinite;
+  animation: boot-spin 0.85s linear infinite;
 }
 
 @keyframes boot-spin {
@@ -67,7 +78,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .boot-spinner {
     animation: none;
-    border-right-color: currentColor;
-    opacity: 0.6;
+    border-color: hsl(var(--muted-foreground) / 0.45);
+    opacity: 0.75;
   }
 }

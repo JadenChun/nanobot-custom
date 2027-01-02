@@ -17,6 +17,7 @@ export type SettingsSectionKey =
   | "overview"
   | "appearance"
   | "providers"
+  | "model_routing"
   | "image"
   | "voice"
   | "browser"
@@ -24,7 +25,7 @@ export type SettingsSectionKey =
   | "advanced";
 
 export type CapabilitiesTabKey = "web" | "image" | "voice";
-export type ModelsTabKey = "presets" | "providers";
+export type ModelsTabKey = "presets" | "providers" | "routing";
 
 export function canonicalSettingsSection(
   section: SettingsSectionKey,
@@ -35,6 +36,7 @@ export function canonicalSettingsSection(
       return "general";
     case "models":
     case "providers":
+    case "model_routing":
       return "models";
     case "capabilities":
     case "browser":
@@ -71,7 +73,14 @@ export function capabilitiesTabForSection(
 export function modelsTabForSection(
   section: SettingsSectionKey,
 ): ModelsTabKey | null {
-  return section === "providers" ? "providers" : null;
+  switch (section) {
+    case "providers":
+      return "providers";
+    case "model_routing":
+      return "routing";
+    default:
+      return null;
+  }
 }
 
 type PendingRestartSection = "runtime" | "browser" | "image";

@@ -138,7 +138,7 @@ async function start(): Promise<void> {
     gateway,
     save: (choice) => writeThemeChoice(roots, choice),
   });
-  const gateways = instance ? new Gateways(() => app.quit(), () => window, gateway, backgrounds) : null;
+  const gateways = instance ? new Gateways(() => app.quit(), () => window, gateway, backgrounds, setupRoot) : null;
   if (gateways?.shouldChoose()) {
     secondLaunch.attach(() => gateways.reveal());
     gateways.startRemote();

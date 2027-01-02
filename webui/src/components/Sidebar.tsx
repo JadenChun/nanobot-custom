@@ -162,8 +162,7 @@ export function Sidebar(props: SidebarProps) {
         <div
           data-testid="sidebar-brand-row"
           className={cn(
-            "flex items-start px-3 pb-2.5 pt-3",
-            collapsed ? "w-14 justify-start" : "justify-between",
+            "flex items-start justify-between px-2.5 pb-2.5 pt-3",
             props.hideBrand && "justify-end",
           )}
         >
@@ -180,8 +179,8 @@ export function Sidebar(props: SidebarProps) {
                 "host-no-drag flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl transition-colors",
                 props.hostChromeInset && "mt-5",
                 canExpand
-                  ? "-ml-0.5 hover:bg-sidebar-accent/75"
-                  : "pointer-events-none -ml-0.5",
+                  ? "hover:bg-sidebar-accent/75"
+                  : "pointer-events-none",
               )}
             >
               <img
@@ -198,7 +197,7 @@ export function Sidebar(props: SidebarProps) {
               size="icon"
               aria-label={t("sidebar.collapse")}
               onClick={props.onCollapse}
-              className="host-no-drag mt-1 h-7 w-7 rounded-lg text-muted-foreground/85 hover:bg-sidebar-accent/75 hover:text-sidebar-foreground"
+              className="host-no-drag mt-1 h-7 w-7 shrink-0 rounded-lg text-muted-foreground/85 hover:bg-sidebar-accent/75 hover:text-sidebar-foreground"
             >
               <Menu className="h-3.5 w-3.5" />
             </Button>
@@ -211,31 +210,27 @@ export function Sidebar(props: SidebarProps) {
         activeId={activeActionId}
         scope="actions"
         className={cn(
-          "relative space-y-1.5 px-2 pb-2",
+          "relative space-y-1.5 px-2.5 pb-2",
           props.hideBrand && !showCollapse && "pt-2",
-          collapsed && "flex w-14 flex-col items-center px-0",
         )}
       >
         {gateway && (
-          <button
-            type="button"
-            data-testid="sidebar-gateway-button"
-            title={gatewayName}
-            aria-label={t("sidebar.gateway", { defaultValue: "Choose gateway" })}
-            className={cn("flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-sidebar-accent",
-              collapsed && "justify-center px-0")}
-            aria-haspopup="dialog"
+          <SidebarActionButton
+            collapsed={collapsed}
+            dataTestId="sidebar-gateway-button"
+            label={gatewayName ?? t("sidebar.gateway", { defaultValue: "Choose gateway" })}
+            ariaLabel={t("sidebar.gateway", { defaultValue: "Choose gateway" })}
+            ariaHasPopup="dialog"
+            titleOverride={gatewayName}
             onClick={() => gateway.choose()}
-          >
-            <Server size={16} className="shrink-0" />
-            {!collapsed && <><span className="flex-1 truncate text-left">{gatewayName}</span>
-              <ChevronDown size={14} /></>}
-          </button>
+            icon={<Server className="h-4 w-4" />}
+            trailing={<ChevronDown className="h-3.5 w-3.5 text-muted-foreground/75" />}
+          />
         )}
         {props.onGoHome ? (
           <div
             data-testid="sidebar-kohaku-home"
-            className={collapsed ? "flex justify-center" : "w-full"}
+            className="w-full"
           >
             <SidebarActionButton
               collapsed={collapsed}
@@ -251,18 +246,19 @@ export function Sidebar(props: SidebarProps) {
                     className="h-4 w-4 shrink-0 rounded-sm object-contain"
                     draggable={false}
                   />
-                  {collapsed && props.homeActivity ? (
+                  {props.homeActivity ? (
                     <span
                       data-testid="sidebar-kohaku-activity-dot"
                       className={cn(
-                        "absolute -right-1 -top-1 h-2 w-2 rounded-full ring-2 ring-sidebar",
+                        "absolute -right-1 -top-1 h-2 w-2 rounded-full ring-2 ring-sidebar transition-opacity duration-150 ease-out motion-reduce:transition-none",
                         props.homeActivity === "running" ? "bg-blue-500" : "bg-[#ff8a3d]",
+                        collapsed ? "opacity-100" : "pointer-events-none opacity-0",
                       )}
                     />
                   ) : null}
                 </span>
               )}
-              trailing={!collapsed && props.homeActivity ? (
+              trailing={props.homeActivity ? (
                 <SessionActivityIndicator state={props.homeActivity} />
               ) : undefined}
             />
@@ -291,7 +287,7 @@ export function Sidebar(props: SidebarProps) {
             selectionRef={activeActionRef}
             icon={<LayoutDashboard className="h-4 w-4" />}
             badge={
-              !collapsed && (props.projectsBadgeCount ?? 0) > 0
+              (props.projectsBadgeCount ?? 0) > 0
                 ? String(props.projectsBadgeCount)
                 : undefined
             }
@@ -393,18 +389,12 @@ export function Sidebar(props: SidebarProps) {
         enabled={props.settingsAvailable !== false}
       />
       {props.settingsAvailable !== false ? (
-        <div
-          className={cn(
-            "flex items-center gap-1 bg-sidebar/55 px-2.5 py-3 text-xs",
-            collapsed && "w-14 flex-col px-0",
-          )}
-        >
+        <div className="flex items-center bg-sidebar/55 px-2.5 py-3 text-xs">
           <SidebarActionButton
             collapsed={collapsed}
             label={t("sidebar.settings")}
             onClick={props.onOpenSettings}
             onIntent={props.onSettingsIntent}
-            className={collapsed ? undefined : "flex-1"}
             icon={<Settings className="h-4 w-4" />}
           />
         </div>
@@ -417,6 +407,10 @@ export function Sidebar(props: SidebarProps) {
 function SidebarActionButton({
   collapsed,
   label,
+  ariaLabel,
+  ariaHasPopup,
+  titleOverride,
+  dataTestId,
   icon,
   onClick,
   active = false,
@@ -430,6 +424,10 @@ function SidebarActionButton({
 }: {
   collapsed: boolean;
   label: string;
+  ariaLabel?: string;
+  ariaHasPopup?: "dialog" | "menu" | "listbox" | "tree" | "grid" | boolean;
+  titleOverride?: string;
+  dataTestId?: string;
   icon: ReactNode;
   onClick: () => void;
   active?: boolean;
@@ -441,14 +439,17 @@ function SidebarActionButton({
   badge?: string;
   trailing?: ReactNode;
 }) {
-  const title = shortcut ? `${label} (${shortcut})` : collapsed ? label : undefined;
+  const title =
+    titleOverride ?? (shortcut ? `${label} (${shortcut})` : collapsed ? label : undefined);
 
   return (
     <Button
       ref={active ? selectionRef : undefined}
       type="button"
       variant={null}
-      aria-label={label}
+      data-testid={dataTestId}
+      aria-label={ariaLabel ?? label}
+      aria-haspopup={ariaHasPopup}
       aria-current={active ? "page" : undefined}
       aria-keyshortcuts={ariaKeyShortcuts}
       title={title}
@@ -456,11 +457,8 @@ function SidebarActionButton({
       onFocus={onIntent}
       onPointerEnter={onIntent}
       className={cn(
-        "touch-target group h-8 min-w-0 gap-2 overflow-hidden rounded-xl font-medium",
+        "touch-target group flex h-8 w-full min-w-0 items-center justify-start gap-2.5 overflow-hidden rounded-xl px-2.5 text-[12.5px] font-medium",
         SIDEBAR_SELECTION_ACTION_ITEM_CLASS,
-        collapsed
-          ? "w-9 justify-center gap-0 px-0"
-          : "w-full justify-start gap-2 px-3 text-[12.5px]",
         active
           ? "text-sidebar-accent-foreground"
           : "text-sidebar-foreground/85 hover:bg-sidebar-foreground/[0.035] hover:text-sidebar-foreground dark:hover:bg-white/[0.05]",
@@ -468,30 +466,42 @@ function SidebarActionButton({
       )}
     >
       <span
-        className={cn(
-          "flex shrink-0 items-center justify-center transition-transform duration-300 ease-out",
-          collapsed ? "translate-x-0" : "translate-x-0",
-        )}
+        className="flex h-4 w-4 shrink-0 items-center justify-center"
         aria-hidden
       >
         {icon}
       </span>
       <span
+        aria-hidden={collapsed || undefined}
         className={cn(
-          "min-w-0 overflow-hidden truncate whitespace-nowrap transition-[max-width,opacity,transform] duration-200 ease-out",
-          collapsed
-            ? "max-w-0 -translate-x-1 opacity-0"
-            : "max-w-[12rem] translate-x-0 opacity-100",
+          "min-w-0 flex-1 truncate whitespace-nowrap text-left transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          collapsed ? "pointer-events-none opacity-0" : "opacity-100",
         )}
       >
         {label}
       </span>
-      {badge && !collapsed ? (
-        <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+      {badge ? (
+        <span
+          aria-hidden={collapsed || undefined}
+          className={cn(
+            "ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground transition-opacity duration-150 ease-out motion-reduce:transition-none",
+            collapsed ? "pointer-events-none opacity-0" : "opacity-100",
+          )}
+        >
           {badge}
         </span>
       ) : null}
-      {trailing && !collapsed ? <span className="ml-auto flex shrink-0">{trailing}</span> : null}
+      {trailing ? (
+        <span
+          aria-hidden={collapsed || undefined}
+          className={cn(
+            "ml-auto flex shrink-0 transition-opacity duration-150 ease-out motion-reduce:transition-none",
+            collapsed ? "pointer-events-none opacity-0" : "opacity-100",
+          )}
+        >
+          {trailing}
+        </span>
+      ) : null}
     </Button>
   );
 }

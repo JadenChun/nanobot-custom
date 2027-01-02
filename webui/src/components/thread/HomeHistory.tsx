@@ -1,13 +1,13 @@
-import { ArrowLeft, ChevronRight, History, MessageSquarePlus, MoreHorizontal } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight, Eraser, History, Loader2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { AttachmentTile } from "@/components/AttachmentTile";
+import { ThreadMessages } from "@/components/thread/ThreadMessages";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useMobileBack } from "@/hooks/useMobileBack";
 import { fetchHomeHistory, fetchWebuiThread, type HomeHistoryPage } from "@/lib/api";
+import { projectWebuiThreadMessages } from "@/lib/thread-display-compat";
 import type { WebuiThreadPersistedPayload } from "@/lib/types";
 import { useClient } from "@/providers/ClientProvider";
 
@@ -17,6 +17,7 @@ export type HomeClearRequest = { revision: number };
 
 export function HomeHistory({
   sessionKey, revision, model, busy, empty, draft, request, refresh, onRequestHandled,
+  onOpenFilePreview,
 }: {
   sessionKey: string | null;
   revision: number;
@@ -27,10 +28,14 @@ export function HomeHistory({
   draft: { current: HomeDraft | null };
   request: HomeClearRequest | null;
   refresh?: () => Promise<void>;
+  onOpenFilePreview?: (path: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { client, getToken } = useClient();
-  const trigger = useRef<HTMLButtonElement>(null);
+  const historyTriggerRef = useRef<HTMLButtonElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"clear" | "history" | null>(null);
   const [page, setPage] = useState<HomeHistoryPage | null>(null);
   const [entry, setEntry] = useState<Entry | null>(null);
@@ -42,12 +47,24 @@ export function HomeHistory({
   const sequence = useRef(0);
   const command = useRef(false);
   const target = useRef<string | null>(null);
-  const match = useRef<HTMLElement>(null);
+
+  const displayMessages = useMemo(
+    () => (thread ? projectWebuiThreadMessages(thread.messages) : []),
+    [thread],
+  );
+
   useEffect(() => {
-    if (thread && target.current) {
-      match.current?.scrollIntoView?.({ block: "center" });
-      target.current = null;
-    }
+    const targetId = target.current;
+    const container = scrollContainerRef.current;
+    if (!thread || !targetId || !container) return;
+    const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(targetId)
+      : targetId.replace(/["\\]/g, "\\$&");
+    const node = container.querySelector<HTMLElement>(
+      `[data-thread-display-unit="message:${escaped}"], [data-user-prompt-id="${escaped}"]`,
+    );
+    node?.scrollIntoView?.({ block: "center" });
+    target.current = null;
   }, [thread]);
 
   function close() {
@@ -129,6 +146,7 @@ export function HomeHistory({
     if (request) {
       onRequestHandled();
       command.current = true;
+      lastTriggerRef.current = clearTriggerRef.current;
       void load("clear");
     }
   }, [request]);
@@ -139,6 +157,7 @@ export function HomeHistory({
         key: string; prompt: string | null; message: string | null;
       }>).detail;
       const id = ++sequence.current;
+      lastTriggerRef.current = historyTriggerRef.current;
       setMode("history");
       setLoading(true);
       setError("");
@@ -178,73 +197,214 @@ export function HomeHistory({
   }
   useMobileBack(() => { back(); return true; }, !!mode);
 
-  return <>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button ref={trigger} size="icon" variant="ghost" className="touch-target size-8"
-          aria-label={t("homeHistory.menu")}><MoreHorizontal className="size-4" /></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem className="touch-target gap-2" onSelect={() => void load("history")}>
-          <History className="size-4" />{t("homeHistory.history")}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!sessionKey || empty} className="touch-target gap-2" onSelect={() => {
+  const historyLabel = t("homeHistory.history");
+  const clearLabel = t("homeHistory.clear");
+
+  return (
+    <>
+      <Button
+        ref={historyTriggerRef}
+        type="button"
+        size="icon"
+        variant="ghost"
+        data-testid="home-history-button"
+        className="touch-target h-7 w-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent/35 hover:text-foreground"
+        aria-label={historyLabel}
+        title={historyLabel}
+        onClick={() => {
+          lastTriggerRef.current = historyTriggerRef.current;
+          void load("history");
+        }}
+      >
+        <History className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+      <Button
+        ref={clearTriggerRef}
+        type="button"
+        size="icon"
+        variant="ghost"
+        data-testid="home-clear-button"
+        disabled={!sessionKey || empty}
+        className="touch-target h-7 w-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent/35 hover:text-foreground disabled:opacity-40"
+        aria-label={clearLabel}
+        title={clearLabel}
+        onClick={() => {
+          lastTriggerRef.current = clearTriggerRef.current;
           command.current = false;
           void load("clear");
-        }}>
-          <MessageSquarePlus className="size-4" />{t("homeHistory.clear")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <Dialog open={!!mode} onOpenChange={open => { if (!open && !saving) close(); }}>
-      <DialogContent onCloseAutoFocus={e => { e.preventDefault(); trigger.current?.focus(); }}
-        className={mode === "history" ? "flex max-h-[85dvh] max-w-2xl flex-col gap-3 overflow-hidden p-4 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:rounded-none max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:pt-[max(1rem,env(safe-area-inset-top))]" : ""}>
-        <DialogTitle className="flex min-w-0 items-center gap-2 pr-8">
-          {entry && page && <Button variant="ghost" size="icon" className="touch-target" onClick={back}
-            aria-label={t("homeHistory.history")}><ArrowLeft className="size-4" /></Button>}
-          <span className="truncate">{entry?.title || t(mode === "clear" ? "homeHistory.confirm" : "homeHistory.history")}</span>
-        </DialogTitle>
-        <DialogDescription className={mode === "history" ? "sr-only" : ""}>
-          {t(mode === "clear" ? "homeHistory.description" : "homeHistory.readOnly")}
-        </DialogDescription>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {loading && <p role="status" className="text-sm text-muted-foreground">{t("common.loading")}</p>}
-        {mode === "clear" ? (
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" disabled={saving} onClick={close}>{t("common.cancel")}</Button>
-            {!error && <Button disabled={busy || saving || !page?.source} onClick={clear}>{t("homeHistory.clear")}</Button>}
-          </div>
-        ) : (
-          <div className="min-h-0 overflow-y-auto overscroll-contain">
-            {entry ? <>
-              {thread?.page?.before_cursor && thread.page.has_more_before &&
-                <Button variant="ghost" className="w-full" disabled={loading}
-                  onClick={() => void show(entry, thread.page?.before_cursor ?? undefined)}>{t("homeHistory.older")}</Button>}
-              {thread?.messages.filter(m => (m.role === "assistant" || m.role === "user") && (!m.kind || m.kind === "message"))
-                .map(m => <article key={m.id} ref={target.current === m.id ? match : undefined} className="space-y-1 border-b py-3 text-sm last:border-none">
-                  <h3 className="font-medium text-muted-foreground">{m.role === "user" ? t("homeHistory.you") : "Kohaku"}</h3>
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{m.content}</p>
-                  {!m.media?.length && m.images?.map((a, i) => <AttachmentTile key={i}
-                    attachment={{ ...a, kind: a.kind === "file" || a.kind === "video" ? a.kind : "image" }} />)}
-                  {m.media?.map((a, i) => <AttachmentTile key={i} attachment={a} />)}
-                </article>)}
-            </> : <>
-              {page?.items.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">{t("homeHistory.none")}</p>}
-              {page?.items.map(item => <button type="button" key={item.session_key} onClick={() => void show(item)}
-                className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-muted">
-                <span className="min-w-0 flex-1">
-                  <time className="block text-xs text-muted-foreground" dateTime={item.cleared_at}>
-                    {new Date(item.cleared_at).toLocaleString(i18n.language, {dateStyle:"medium",timeStyle:"short"})}
-                  </time>
-                  <span className="block truncate text-sm font-medium">{item.title}</span>
-                </span><ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-              </button>)}
-              {page?.before && <Button variant="ghost" disabled={loading} className="w-full"
-                onClick={() => void load("history", page.before ?? undefined)}>{t("homeHistory.older")}</Button>}
-            </>}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  </>;
+        }}
+      >
+        <Eraser className="h-3.5 w-3.5" aria-hidden />
+      </Button>
+
+      <Dialog open={!!mode} onOpenChange={open => { if (!open && !saving) close(); }}>
+        <DialogContent
+          onCloseAutoFocus={e => {
+            e.preventDefault();
+            lastTriggerRef.current?.focus();
+          }}
+          className={
+            mode === "history"
+              ? "flex max-h-[88dvh] w-[min(94vw,52rem)] max-w-[52rem] flex-col gap-0 overflow-hidden p-0 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-screen max-sm:max-w-none max-sm:rounded-none max-sm:pb-[env(safe-area-inset-bottom)] max-sm:pt-[env(safe-area-inset-top)]"
+              : "max-w-md"
+          }
+        >
+          {mode === "clear" ? (
+            <>
+              <DialogTitle className="pr-8">{t("homeHistory.confirm")}</DialogTitle>
+              <DialogDescription>{t("homeHistory.description")}</DialogDescription>
+              {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              {loading && (
+                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  {t("common.loading")}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" disabled={saving} onClick={close}>
+                  {t("common.cancel")}
+                </Button>
+                {!error && (
+                  <Button disabled={busy || saving || !page?.source} onClick={clear}>
+                    {clearLabel}
+                  </Button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-4 py-3 pr-12">
+                {entry && page ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="touch-target h-7 w-7 shrink-0 rounded-md text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                    onClick={back}
+                    aria-label={historyLabel}
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden />
+                  </Button>
+                ) : null}
+                <div className="min-w-0 flex-1">
+                  <DialogTitle className="truncate text-[15px] font-medium">
+                    {entry?.title || historyLabel}
+                  </DialogTitle>
+                  {entry ? (
+                    <time
+                      className="block text-[11.5px] text-muted-foreground"
+                      dateTime={entry.cleared_at}
+                    >
+                      {new Date(entry.cleared_at).toLocaleString(i18n.language, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}
+                    </time>
+                  ) : null}
+                </div>
+                <DialogDescription className="sr-only">
+                  {t("homeHistory.readOnly")}
+                </DialogDescription>
+              </div>
+
+              <div
+                ref={scrollContainerRef}
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6"
+              >
+                {error ? (
+                  <p role="alert" className="py-4 text-center text-sm text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+
+                {entry ? (
+                  <div className="mx-auto w-full max-w-[46rem]">
+                    {thread?.page?.before_cursor && thread.page.has_more_before ? (
+                      <div className="mb-3 flex justify-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="rounded-full text-xs text-muted-foreground"
+                          disabled={loading}
+                          onClick={() => void show(entry, thread.page?.before_cursor ?? undefined)}
+                        >
+                          {t("homeHistory.older")}
+                        </Button>
+                      </div>
+                    ) : null}
+                    {loading && displayMessages.length === 0 ? (
+                      <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                        {t("common.loading")}
+                      </p>
+                    ) : displayMessages.length > 0 ? (
+                      <ThreadMessages
+                        messages={displayMessages}
+                        isStreaming={false}
+                        onOpenFilePreview={onOpenFilePreview}
+                      />
+                    ) : !error ? (
+                      <p className="py-12 text-center text-sm text-muted-foreground">
+                        {t("homeHistory.none")}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    {loading && !page ? (
+                      <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                        {t("common.loading")}
+                      </p>
+                    ) : null}
+                    {page?.items.length === 0 ? (
+                      <p className="py-12 text-center text-sm text-muted-foreground">
+                        {t("homeHistory.none")}
+                      </p>
+                    ) : null}
+                    {page?.items.map(item => (
+                      <button
+                        type="button"
+                        key={item.session_key}
+                        onClick={() => void show(item)}
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted/70"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13.5px] font-medium text-foreground">
+                            {item.title}
+                          </span>
+                          <time
+                            className="mt-0.5 block text-[11.5px] text-muted-foreground"
+                            dateTime={item.cleared_at}
+                          >
+                            {new Date(item.cleared_at).toLocaleString(i18n.language, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })}
+                          </time>
+                        </span>
+                        <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" aria-hidden />
+                      </button>
+                    ))}
+                    {page?.before ? (
+                      <div className="pt-2 flex justify-center">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={loading}
+                          className="rounded-full text-xs text-muted-foreground"
+                          onClick={() => void load("history", page.before ?? undefined)}
+                        >
+                          {t("homeHistory.older")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }

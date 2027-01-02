@@ -387,7 +387,7 @@ export const PromptRail = memo(function PromptRail({
       ref={railRef}
       aria-label={t("thread.promptNavigator.railAria")}
       className={cn(
-        "thread-prompt-rail group pointer-events-auto absolute top-3 z-20 w-9 opacity-100",
+        "thread-prompt-rail thread-column-position group pointer-events-auto absolute top-3 z-20 w-9 opacity-100",
         "transition-opacity duration-200",
         "motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200",
       )}

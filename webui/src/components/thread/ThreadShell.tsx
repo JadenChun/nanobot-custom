@@ -4468,7 +4468,7 @@ export function ThreadShell({
       <div
         role="status"
         data-testid="conversation-loading-state"
-        className="w-full px-3 text-sm text-muted-foreground sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
+        className="thread-column-insets w-full px-3 text-sm text-muted-foreground sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
       >
         <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-3 py-2">
           <div className="flex items-center gap-2">
@@ -4611,7 +4611,28 @@ export function ThreadShell({
   // moves aside for it, and the preview floats over the chat otherwise.
   const rightRailReserved = sessionSummaryGutterAvailable
     && (sessionSummaryVisible || sessionSummaryRendered);
-  const columnInsetStyle = rightRailReserved
+  // Activate column inset transitions only when the summary / work-status rail toggles
+  // open or closed within the same conversation, keeping continuous sidebar/inspector
+  // resizes locked to ResizeObserver with zero lag.
+  const [columnTransition, setColumnTransition] = useState<"opening" | "closing" | null>(null);
+  const prevSummaryLayoutRef = useRef<{ key: string | null; visible: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const prev = prevSummaryLayoutRef.current;
+    prevSummaryLayoutRef.current = { key: historyKey, visible: sessionSummaryVisible };
+    if (!prev || prev.key !== historyKey) {
+      setColumnTransition(null);
+      return;
+    }
+    if (prev.visible === sessionSummaryVisible) return;
+    const next = sessionSummaryVisible ? "opening" : "closing";
+    setColumnTransition(next);
+    const timer = window.setTimeout(
+      () => setColumnTransition((current) => (current === next ? null : current)),
+      next === "opening" ? 280 : 220,
+    );
+    return () => window.clearTimeout(timer);
+  }, [historyKey, sessionSummaryVisible]);
+  const columnInsetStyle = sessionSummaryVisible
     ? ({
         "--thread-column-start": `${columnLayout.columnStart}px`,
         "--thread-column-end": `${columnLayout.columnEnd}px`,
@@ -5006,7 +5027,8 @@ export function ThreadShell({
             onRequestHandled={() => setClearRequest(null)}
             model={activeModelPreset} busy={turnActive || hasOwnedWork || booting}
             draft={homeDraft} request={clearRequest?.revision === homeRevision ? clearRequest : null}
-            refresh={onRefreshHome} />
+            refresh={onRefreshHome}
+            onOpenFilePreview={historyKey ? handleOpenFilePreview : undefined} />
         )}
         <ComputerUseHeaderButton /></>}
       minimal={!session && !conversationLoading}
@@ -5022,6 +5044,7 @@ export function ThreadShell({
       <div
         ref={chatPaneRef}
         data-full-view={fullView ? "true" : undefined}
+        data-column-transition={columnTransition ?? undefined}
         style={columnInsetStyle}
         className={cn(
           "relative flex min-w-0 flex-col overflow-hidden",
@@ -5047,7 +5070,7 @@ export function ThreadShell({
         {!homeMode && linkedAssignmentReconnect ? (
           <div
             data-testid="linked-chat-reconnect-banner"
-            className="w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
+            className="thread-column-insets w-full px-3 pt-1.5 sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
           >
             <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-[12px]">
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -5204,11 +5227,13 @@ export function ThreadShell({
                   <div
                     data-state={sessionSummaryOpen ? "open" : "closed"}
                     className={cn(
-                      "flex min-h-0 w-full flex-col duration-200 ease-out",
+                      "flex min-h-0 w-full flex-col",
                       "data-[state=open]:pointer-events-auto data-[state=open]:animate-in",
                       "data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-3",
+                      "data-[state=open]:duration-[260ms] data-[state=open]:ease-[cubic-bezier(0.22,1,0.36,1)]",
                       "data-[state=closed]:animate-out data-[state=closed]:fade-out-0",
                       "data-[state=closed]:slide-out-to-right-3 data-[state=closed]:fill-mode-forwards",
+                      "data-[state=closed]:duration-200 data-[state=closed]:ease-[cubic-bezier(0.4,0,0.2,1)]",
                     )}
                   >
                     {sessionSummaryCard}

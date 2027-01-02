@@ -15,7 +15,7 @@ export const SIDEBAR_SELECTION_ITEM_CLASS =
   "relative z-[1] transition-[color,background-color] duration-150 ease-out motion-reduce:transition-none";
 
 export const SIDEBAR_SELECTION_ACTION_ITEM_CLASS =
-  "relative z-[1] transition-[width,padding,color] [transition-duration:300ms,300ms,150ms] ease-out motion-reduce:transition-none";
+  "relative z-[1] transition-[color,background-color] duration-150 ease-out motion-reduce:transition-none";
 
 export function SidebarSelectionHighlight({
   targetRef,
@@ -27,6 +27,7 @@ export function SidebarSelectionHighlight({
   const containerRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const positionedRef = useRef(false);
+  const lastActiveIdRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const highlight = highlightRef.current;
@@ -36,12 +37,13 @@ export function SidebarSelectionHighlight({
     if (!activeId || !container || !target) {
       highlight.style.opacity = "0";
       positionedRef.current = false;
+      lastActiveIdRef.current = null;
       return;
     }
 
     let restoreTransitionFrame: number | null = null;
 
-    const position = () => {
+    const position = (animate: boolean) => {
       const containerRect = container.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
       if (targetRect.width === 0 || targetRect.height === 0) {
@@ -50,8 +52,14 @@ export function SidebarSelectionHighlight({
         return;
       }
 
-      const firstPosition = !positionedRef.current;
-      if (firstPosition) highlight.style.transitionProperty = "none";
+      const skipTransition = !positionedRef.current || !animate;
+      if (skipTransition) {
+        if (restoreTransitionFrame !== null) {
+          window.cancelAnimationFrame(restoreTransitionFrame);
+          restoreTransitionFrame = null;
+        }
+        highlight.style.transitionProperty = "none";
+      }
 
       highlight.style.width = `${targetRect.width}px`;
       highlight.style.height = `${targetRect.height}px`;
@@ -61,7 +69,7 @@ export function SidebarSelectionHighlight({
       highlight.style.opacity = "1";
       positionedRef.current = true;
 
-      if (firstPosition) {
+      if (skipTransition) {
         restoreTransitionFrame = window.requestAnimationFrame(() => {
           highlight.style.removeProperty("transition-property");
           restoreTransitionFrame = null;
@@ -69,12 +77,17 @@ export function SidebarSelectionHighlight({
       }
     };
 
-    position();
+    const switchedItem = lastActiveIdRef.current !== null && lastActiveIdRef.current !== activeId;
+    lastActiveIdRef.current = activeId;
+    // Animate smoothly when switching between tabs; snap in lockstep during sidebar resize/collapse.
+    position(switchedItem);
+
+    const onResize = () => position(false);
     const resizeObserver =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onResize);
     resizeObserver?.observe(container);
     resizeObserver?.observe(target);
-    window.addEventListener("resize", position);
+    window.addEventListener("resize", onResize);
 
     return () => {
       if (restoreTransitionFrame !== null) {
@@ -82,7 +95,7 @@ export function SidebarSelectionHighlight({
       }
       highlight?.style.removeProperty("transition-property");
       resizeObserver?.disconnect();
-      window.removeEventListener("resize", position);
+      window.removeEventListener("resize", onResize);
     };
   });
 
@@ -94,7 +107,7 @@ export function SidebarSelectionHighlight({
         data-testid={`${scope}-selection-highlight`}
         data-active-id={activeId ?? undefined}
         aria-hidden="true"
-        className="pointer-events-none absolute left-0 top-0 z-0 !mt-0 rounded-xl bg-sidebar-foreground/[0.055] opacity-0 transition-[transform,width,height] duration-300 ease-out will-change-transform motion-reduce:transition-none dark:bg-white/[0.07]"
+        className="pointer-events-none absolute left-0 top-0 z-0 !mt-0 rounded-xl bg-sidebar-foreground/[0.055] opacity-0 transition-[transform,width,height] duration-200 ease-out will-change-transform motion-reduce:transition-none dark:bg-white/[0.07]"
       />
     </div>
   );

@@ -3,7 +3,7 @@ import { ChevronLeft, Loader2 } from "lucide-react";
 
 import { RemoteAccessSettings } from "@/components/settings/RemoteAccessSettings";
 import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
-import { useClient } from "@/providers/ClientProvider";
+import { useClient, useSuperAgentEnabled } from "@/providers/ClientProvider";
 import { SkillsCatalogSettings } from "@/components/settings/SkillsCatalogSettings";
 import { ImageGenerationSettings } from "@/components/settings/capabilities/ImageGenerationSettings";
 import { AdvancedSettings } from "@/components/settings/capabilities/SecuritySettings";
@@ -16,6 +16,7 @@ import {
   type CapabilitiesTabKey,
   type ModelsTabKey,
 } from "@/components/settings/contracts";
+import { ModelRoutingSection } from "@/components/settings/models/ModelRoutingSection";
 import { ModelsSettings } from "@/components/settings/models/ModelsSettings";
 import { ProviderModelsCatalog } from "@/components/settings/models/ProviderModelsCatalog";
 import {
@@ -83,6 +84,7 @@ export function SettingsPage({
   onPickWorkspaceFolder,
 }: SettingsPageProps) {
   const { client } = useClient();
+  const superAgent = useSuperAgentEnabled();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const {
     activeSection,
@@ -243,6 +245,7 @@ export function SettingsPage({
     transcriptionDirty,
     transcriptionForm,
     transcriptionSaving,
+    updateModelRouting,
     visibleProviderKeys,
     webSearchForm,
     webSearchKeyEditing,
@@ -260,10 +263,14 @@ export function SettingsPage({
   const hasConfiguredProvider = Boolean(settings?.providers.some((provider) => provider.configured));
   const hasNamedPresets = Boolean(settings?.model_presets.some((preset) => !preset.is_default));
   const needsLegacyMigration = settings?.model_configuration_migratable === true;
+  const showModelRoutingTab = Boolean(superAgent && settings?.superagent_model_routing);
+  const defaultModelsTab: ModelsTabKey =
+    hasConfiguredProvider || hasNamedPresets || needsLegacyMigration ? "presets" : "providers";
+  const requestedModelsTab = modelsTabForSection(activeSection) ?? explicitModelsTab;
   const resolvedModelsTab: ModelsTabKey =
-    modelsTabForSection(activeSection)
-    ?? explicitModelsTab
-    ?? (hasConfiguredProvider || hasNamedPresets || needsLegacyMigration ? "presets" : "providers");
+    requestedModelsTab === "routing" && !showModelRoutingTab
+      ? defaultModelsTab
+      : (requestedModelsTab ?? defaultModelsTab);
   const activeCapabilitiesTab: CapabilitiesTabKey = capabilitiesTabForSection(activeSection) ?? "web";
 
   useLayoutEffect(() => {
@@ -293,11 +300,20 @@ export function SettingsPage({
               options={[
                 { value: "presets", label: t("settings.models.tabs.presets", { defaultValue: "Models & presets" }) },
                 { value: "providers", label: t("settings.nav.providers", { defaultValue: "Providers" }) },
+                ...(showModelRoutingTab
+                  ? [{ value: "routing" as const, label: t("settings.modelRouting.title", { defaultValue: "Model routing" }) }]
+                  : []),
               ]}
               onChange={(next) => {
                 const tab = next as ModelsTabKey;
                 setExplicitModelsTab(tab);
-                selectSection(tab === "providers" ? "providers" : "models");
+                selectSection(
+                  tab === "providers"
+                    ? "providers"
+                    : tab === "routing"
+                      ? "model_routing"
+                      : "models",
+                );
               }}
             />
             {resolvedModelsTab === "presets" ? (
@@ -347,6 +363,11 @@ export function SettingsPage({
                   />
                 )}
               </ProviderModelsCatalog>
+            ) : resolvedModelsTab === "routing" && settings.superagent_model_routing ? (
+              <ModelRoutingSection
+                routing={settings.superagent_model_routing}
+                onSaved={updateModelRouting}
+              />
             ) : (
               <ProvidersSettings
                 settings={settings}

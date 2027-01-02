@@ -74,3 +74,92 @@ it("uses the gateway display name and releases its subscription on unmount", () 
     delete window.kohakuGateway;
   }
 });
+
+it("keeps all sidebar tabs on the same fixed icon rail geometry when collapsing", () => {
+  const fakeClient = {
+    status: "open" as ConnectionStatus,
+    onStatus: () => () => {},
+  };
+  window.kohakuGateway = {
+    name: "Mac Studio",
+    choose: vi.fn(),
+  };
+  try {
+    const { rerender } = render(
+      <ClientProvider client={fakeClient as never} token="tok-1">
+        <Sidebar
+          sessions={[]}
+          activeKey={null}
+          loading={false}
+          newChatActive={false}
+          homeActive
+          collapsed={false}
+          onGoHome={vi.fn()}
+          onOpenProjects={vi.fn()}
+          onOpenMedia={vi.fn()}
+          onNewChat={vi.fn()}
+          onSelect={vi.fn()}
+          onRequestDelete={vi.fn()}
+          onTogglePin={vi.fn()}
+          onRequestRename={vi.fn()}
+          onToggleArchive={vi.fn()}
+          onToggleGroup={vi.fn()}
+          onRequestRenameProject={vi.fn()}
+          onNewChatInProject={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenAutomations={vi.fn()}
+          onToggleArchived={vi.fn()}
+        />
+      </ClientProvider>,
+    );
+
+    const checkTabGeometry = () => {
+      const buttons = [
+        screen.getByTestId("sidebar-gateway-button"),
+        screen.getByRole("button", { name: "Kohaku" }),
+        screen.getByRole("button", { name: "Projects" }),
+        screen.getByRole("button", { name: "Media" }),
+        screen.getByRole("button", { name: "Automations" }),
+        screen.getByRole("button", { name: "Settings" }),
+      ];
+      for (const button of buttons) {
+        expect(button).toHaveClass("w-full", "justify-start", "px-2.5");
+        expect(button).not.toHaveClass("justify-center");
+      }
+    };
+
+    checkTabGeometry();
+
+    rerender(
+      <ClientProvider client={fakeClient as never} token="tok-1">
+        <Sidebar
+          sessions={[]}
+          activeKey={null}
+          loading={false}
+          newChatActive={false}
+          homeActive
+          collapsed
+          onGoHome={vi.fn()}
+          onOpenProjects={vi.fn()}
+          onOpenMedia={vi.fn()}
+          onNewChat={vi.fn()}
+          onSelect={vi.fn()}
+          onRequestDelete={vi.fn()}
+          onTogglePin={vi.fn()}
+          onRequestRename={vi.fn()}
+          onToggleArchive={vi.fn()}
+          onToggleGroup={vi.fn()}
+          onRequestRenameProject={vi.fn()}
+          onNewChatInProject={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenAutomations={vi.fn()}
+          onToggleArchived={vi.fn()}
+        />
+      </ClientProvider>,
+    );
+
+    checkTabGeometry();
+  } finally {
+    delete window.kohakuGateway;
+  }
+});

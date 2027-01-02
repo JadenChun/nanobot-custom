@@ -1665,7 +1665,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                   "thread-message-viewport thread-viewport-scrollbar relative col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col",
                   "scroll-auto justify-start overflow-x-hidden overscroll-y-contain px-3 pb-0 pt-3",
                   // The thread shell narrows these insets to make room for its right rail.
-                  "sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]",
+                  "thread-column-insets sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]",
                   !virtualize && (!atBottom || hasMoreAfter)
                     ? "[overflow-anchor:auto]"
                     : "[overflow-anchor:none]",
@@ -1770,7 +1770,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
                 className={cn(
                   "min-w-0",
                   dockedLayout
-                    ? "px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
+                    ? "thread-column-insets px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pl-[var(--thread-column-start,1rem)] sm:pr-[var(--thread-column-end,1rem)]"
                     : "",
                 )}
               >
@@ -1805,7 +1805,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
         <div
           role="status"
           data-testid="prompt-reveal-error"
-          className="absolute top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-border bg-background/95 px-3.5 py-1.5 text-center text-xs text-foreground shadow-md backdrop-blur sm:rounded-full"
+          className="thread-column-position absolute top-4 z-30 flex max-w-[min(92vw,32rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-border bg-background/95 px-3.5 py-1.5 text-center text-xs text-foreground shadow-md backdrop-blur sm:rounded-full"
           style={THREAD_COLUMN_CENTER_STYLE}
         >
           <span>
@@ -1886,7 +1886,7 @@ export const ThreadViewport = forwardRef<ThreadViewportHandle, ThreadViewportPro
 
       {scrollButtonPresence.value && (
         <div
-          className="absolute z-20 -translate-x-1/2"
+          className="thread-column-position absolute z-20 -translate-x-1/2"
           style={{ ...THREAD_COLUMN_CENTER_STYLE, bottom: scrollButtonBottom }}
           // Leaving: keep it painted for the fade, but out of reach.
           aria-hidden={scrollButtonPresence.open ? undefined : true}
