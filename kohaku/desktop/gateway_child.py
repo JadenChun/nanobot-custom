@@ -43,7 +43,7 @@ def _arguments(argv: list[str]) -> tuple[Path, str | None] | None:
     return config_path, workspace
 
 
-def _validate(config: Config) -> None:
+def _validate(config: Config) -> str | None:
     websocket = WebSocketConfig.model_validate(config.channels.websocket)
     if (
         not websocket.enabled
@@ -57,11 +57,16 @@ def _validate(config: Config) -> None:
         or config.gateway.port == websocket.port
     ):
         raise ValueError("desktop_config_invalid")
-    validate_provider_setup(config)
+    provider_error = None
+    try:
+        validate_provider_setup(config)
+    except ValueError as exc:
+        provider_error = str(exc)
     if config.runtime_data_dir is None:
         raise ValueError("config_unavailable")
     sessions_root = config.runtime_data_dir / "sessions"
     runtime_preflight(config, sessions_root=sessions_root)
+    return provider_error
 
 
 def _set_macos_background_policy() -> None:
@@ -103,18 +108,20 @@ def main(argv: list[str] | None = None) -> int:
             workspace_selector = str(Path(workspace_override).expanduser().resolve(strict=False))
             config.agents.defaults.workspace = workspace_selector
         config.agents.defaults.workspace = str(config.workspace_path.resolve(strict=False))
-        _validate(config)
+        provider_error = _validate(config)
         instance = GatewayInstance.resolve(
             config_path=config_path,
             workspace=workspace_selector,
         )
         if sys.platform == "darwin" and config.tools.human_input.enabled:
             _set_macos_background_policy()
+        config.workspace_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         _run_gateway(
             config,
             gateway_instance=instance,
             webui_bundle_mode="skip",
             desktop_managed=True,
+            unconfigured_provider_error=provider_error,
         )
     except RuntimePreflightError:
         sys.stderr.write("Kohaku Desktop gateway child: runtime_preflight_refused\n")

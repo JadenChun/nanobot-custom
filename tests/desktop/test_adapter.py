@@ -110,6 +110,37 @@ def test_first_run_does_not_replace_even_an_invalid_existing_config(
     assert path.read_text(encoding="utf-8") == "not valid JSON"
 
 
+def test_desktop_first_run_can_open_settings_without_a_model_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import kohaku.desktop.gateway_child as child
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+    adapter = DesktopAdapter()
+    config_path = tmp_path / ".kohaku" / "config.json"
+    workspace = tmp_path / ".kohaku" / "workspace"
+    adapter.handle("prepare_default_config", {})
+    before = config_path.read_bytes()
+
+    try:
+        hello = adapter.handle("hello", {"config_path": str(config_path), "workspace": str(workspace)})
+        assert hello["workspace"] == str(workspace.resolve())
+        assert not workspace.exists()
+    finally:
+        adapter.close()
+
+    setup_errors: list[str | None] = []
+
+    def start_gateway(config: Any, *, unconfigured_provider_error: str | None, **_kwargs: Any) -> None:
+        assert config.workspace_path.is_dir()
+        setup_errors.append(unconfigured_provider_error)
+
+    monkeypatch.setattr(child, "_run_gateway", start_gateway)
+    assert child.main(["--config", str(config_path), "--workspace", str(workspace)]) == 0
+    assert len(setup_errors) == 1 and setup_errors[0]
+    assert config_path.read_bytes() == before
+
+
 def test_hello_is_read_only_and_does_not_return_credentials(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     config_path = tmp_path / "profile" / "config.json"

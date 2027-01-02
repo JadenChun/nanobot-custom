@@ -233,6 +233,9 @@ class DesktopAdapter:
             raise DesktopError("webui_assets_unavailable")
         try:
             validate_provider_setup(config)
+        except ValueError:
+            # The authenticated local WebUI can collect first-time model setup.
+            pass
         except Exception:
             raise DesktopError("provider_unavailable") from None
 
@@ -284,7 +287,10 @@ class DesktopAdapter:
     @staticmethod
     def _check_preflight(selection: _Selection) -> None:
         try:
-            validate_provider_setup(selection.config)
+            try:
+                validate_provider_setup(selection.config)
+            except ValueError:
+                pass
             runtime_preflight(selection.config, sessions_root=selection.sessions_root)
         except RuntimePreflightError:
             raise DesktopError("runtime_preflight_refused") from None
