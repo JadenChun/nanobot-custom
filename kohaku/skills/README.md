@@ -30,4 +30,6 @@ The skill format and metadata structure follow OpenClaw's conventions to maintai
 | `webapp-testing` | Test web apps in a visible browser, including desktop/mobile UI checks |
 | `mobile-app-testing` | Drive local iOS simulators and Android emulators with agent_device |
 | `mobile-dogfood` | Explore a mobile app on local emulators/simulators and capture evidence |
+| `engineering-mode` | Verification-first workflow router and playbooks for bug fixes, features, refactors, investigations, shipping, evals, and prototypes |
+| `verify-and-unslop` | Standalone TDD, proof-backed verification, adversarial review, and diff-cleanup skill |
 | `skill-creator` | Create new skills |

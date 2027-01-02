@@ -197,6 +197,7 @@ the agent reads REDLINING.md or OOXML.md only when the user needs those features
 
 - **Avoid deeply nested references** - Keep references one level deep from SKILL.md. All reference files should link directly from SKILL.md.
 - **Structure longer reference files** - For files longer than 100 lines, include a table of contents at the top so the agent can see the full scope when previewing.
+- **Prefer deterministic checks over prose for repeat mistakes** - Before creating a skill to stop a recurring codebase error, check whether a linter rule, type check, or automated test can enforce it programmatically with zero prompt overhead.
 
 ## Skill Creation Process
 
@@ -326,6 +327,7 @@ Write the YAML frontmatter with `name` and `description`:
 - `description`: This is the primary triggering mechanism for your skill, and helps the agent understand when to use the skill.
   - Include both what the Skill does and specific triggers/contexts for when to use it.
   - Include all "when to use" information here - Not in the body. The body is only loaded after triggering, so "When to Use This Skill" sections in the body are not helpful to the agent.
+  - Stress-test the wording against 2–3 realistic user prompts (and 1–2 unrelated prompts) to verify it triggers reliably without causing false activations on simple chats.
   - Example description for a `docx` skill: "Comprehensive document creation, editing, and analysis with support for tracked changes, comments, formatting preservation, and text extraction. Use when the agent needs to work with professional documents (.docx files) for: (1) Creating new documents, (2) Modifying or editing content, (3) Working with tracked changes, (4) Adding comments, or any other document tasks"
 
 Keep frontmatter minimal. In Kohaku, `metadata` and `always` are also supported when needed, but avoid adding extra fields unless they are actually required.
